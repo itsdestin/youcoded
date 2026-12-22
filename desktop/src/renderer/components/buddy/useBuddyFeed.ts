@@ -43,11 +43,11 @@ export function useBuddyFeed(sessionId: string | null): void {
     // (the question never appeared here), the compaction spinner, a usage-limit or trust card, the queued-messages strip, the model and
     // "Conversation cleared" lines. The answer carries all of them, and is played back through the listeners below.
     const loader = createFirstPageLoader({
-      open: async (req) => (window as any).claude.session.open(req),
-      requestPage: async (req) => (window as any).claude?.detach?.requestTranscriptPage?.(req),
+      open: async (req) => window.claude.session.open(req),
+      requestPage: async (req) => window.claude?.detach?.requestTranscriptPage?.(req),
       dispatch: (action) => { if (!cancelled) dispatch(action); },
       flush: () => batcher.flush(),
-      play: (pushes) => { if (!cancelled) (window as any).claude?.session?.play?.(pushes); },
+      play: (pushes) => { if (!cancelled) window.claude?.session?.play?.(pushes); },
     });
 
     // The same listener, translation and batching as the main window (state/screen-feed.ts); the buddy skips NO event type, so it draws the lines
@@ -86,7 +86,7 @@ export function useBuddyFeed(sessionId: string | null): void {
     // Older pages load when the reader scrolls up: the buddy draws the main window's ChatView, which pages itself.
     void loader.load(sessionId);
     // The computer says this window's fill never completed (its 30 s hold expired and the held pushes were dropped): fill again from a fresh page.
-    const unsubRefill = (window as any).claude?.session?.onRefill?.((sid: string) => { if (sid === sessionId) void loader.refill(sessionId, { fresh: true }); });
+    const unsubRefill = window.claude?.session?.onRefill?.((sid: string) => { if (sid === sessionId) void loader.refill(sessionId, { fresh: true }); });
 
     return () => {
       cancelled = true;

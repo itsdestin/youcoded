@@ -161,7 +161,7 @@ export default function MarketplaceScreen({
   // Fetch integrations on mount. Non-blocking — if the namespace is missing
   // (older app version) the catch keeps the rail empty without warning.
   useEffect(() => {
-    const api = (window as any).claude.integrations;
+    const api = window.claude.integrations;
     if (!api?.list) return;
     api.list().then((items: IntegrationCardItem[]) => setIntegrations(items || []))
        .catch(() => setIntegrations([]));
@@ -172,7 +172,7 @@ export default function MarketplaceScreen({
   // caller, because the screen may then be out of date.
   const refreshIntegrations = async (): Promise<IntegrationCardItem[] | null> => {
     try {
-      const items: IntegrationCardItem[] = (await (window as any).claude.integrations.list()) || [];
+      const items: IntegrationCardItem[] = (await window.claude.integrations.list()) || [];
       setIntegrations(items);
       setIntegrationDetail((prev) => (prev ? items.find((it) => it.slug === prev.slug) ?? prev : prev));
       return items;
@@ -216,7 +216,7 @@ export default function MarketplaceScreen({
     // Card #134 round 4: a refused/failed create used to do nothing — the marketplace stayed as it was with no word. Only a real
     // failure speaks: a result without an id, or a rejection.
     try {
-      const info = await startedHere<any>((window as any).claude.session.create({
+      const info = await startedHere<any>(window.claude.session.create({
         name: `Set up ${displayName}`,
         cwd: "",
         skipPermissions: false,
@@ -232,7 +232,7 @@ export default function MarketplaceScreen({
   const installIntegration = async (item: IntegrationCardItem) => {
     if (item.status !== "available") return;
     let result: any;
-    try { result = await (window as any).claude.integrations.install(item.slug); }
+    try { result = await window.claude.integrations.install(item.slug); }
     catch (e) { announceFailed(`install ${item.displayName}`, e); return; }
     // A refused install is recorded by main and shows on the detail page ("Couldn't install" + Try again) once the list is re-read.
     if ((await refreshIntegrations()) === null) announceFailed('refresh the integrations list');
@@ -243,7 +243,7 @@ export default function MarketplaceScreen({
 
   const connectIntegration = async (item: IntegrationCardItem) => {
     let result: any;
-    try { result = await (window as any).claude.integrations.connect(item.slug); }
+    try { result = await window.claude.integrations.connect(item.slug); }
     catch (e) { announceFailed(`connect ${item.displayName}`, e); return; }
     // Unlike install, main does NOT record a refused connect anywhere the page reads, so it is said here.
     if (result?.error) announceFailed(`connect ${item.displayName}`, result.error);
@@ -254,7 +254,7 @@ export default function MarketplaceScreen({
   };
 
   const uninstallIntegration = async (item: IntegrationCardItem) => {
-    try { await (window as any).claude.integrations.uninstall(item.slug); }
+    try { await window.claude.integrations.uninstall(item.slug); }
     catch (e) { announceFailed(`uninstall ${item.displayName}`, e); return false; }
     if ((await refreshIntegrations()) === null) announceFailed('refresh the integrations list');
     // Clear any setup hint for this slug — the command's moot now.

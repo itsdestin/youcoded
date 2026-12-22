@@ -249,7 +249,7 @@ interface DocCommentsIpc {
 
 function getIpc(): DocCommentsIpc | null {
   if (typeof window === 'undefined') return null;
-  const bridge = (window as any).claude?.docComments;
+  const bridge = window.claude?.docComments;
   return bridge && typeof bridge.list === 'function' ? (bridge as DocCommentsIpc) : null;
 }
 

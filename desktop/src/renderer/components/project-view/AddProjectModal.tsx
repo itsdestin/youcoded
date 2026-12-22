@@ -71,7 +71,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
 
   const pickExisting = useCallback(async () => {
     try {
-      const folder: string | null = await (window as any).claude.dialog.openFolder();
+      const folder: string | null = await window.claude.dialog.openFolder();
       if (!folder || cancelledRef.current) return;
       const baseName = folder.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '';
       setError(null);
@@ -89,7 +89,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
     setBusy(true);
     setError(null);
     try {
-      await (window as any).claude.folders.add(step.path);
+      await window.claude.folders.add(step.path);
       if (!cancelledRef.current) onAdded(step.path);
     } catch (err: any) {
       if (!cancelledRef.current) setError(plainMessage(err));

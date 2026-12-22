@@ -1400,7 +1400,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           // WHY here (one-core R4-1, S7): the host says what this screen can do, before anything announces the connection. An
           // older computer sends nothing and gets the conservative defaults. Replaced on EVERY auth:ok: a reconnect or a
           // switch between the Android app's own runtime and a paired computer takes the new host's answer.
-          const bridge = (window as any).claude;
+          const bridge = window.claude;
           if (bridge) {
             bridge.capabilities = normalizeCapabilities(msg.capabilities);
             bridge.protocolVersion = normalizeProtocolVersion(msg.protocolVersion);
@@ -2916,7 +2916,7 @@ export function installShim(): void {
     // Native capability comes from the host handshake, including Android's own backend.
     native: {
 ...shared.native,
-      get supported(): boolean { return (window as any).claude?.capabilities?.nativeSessions === true; },
+      get supported(): boolean { return window.claude?.capabilities?.nativeSessions === true; },
       // M1: invoke — returns {status,reason} so remote UI matches desktop
       send: (sessionId: string, text: string, attachments?: string[], sendId?: string) => (noteSendEpoch(sessionId, sendId), invoke('native:send', { sessionId, text, attachments, sendId })),
       // Fire-and-forget: no response expected
@@ -2952,7 +2952,7 @@ export function installShim(): void {
     // Visiting clients must still see the host account; openExternal separately
     // gates the sign-in button because its browser callback must stay on the host.
     chatgpt: {
-      get supported(): boolean { return (window as any).claude?.capabilities?.chatgptAccount === true; },
+      get supported(): boolean { return window.claude?.capabilities?.chatgptAccount === true; },
       status: () => invoke('chatgpt:status'),
       signIn: () => invoke('chatgpt:sign-in'),
       cancelSignIn: () => invoke('chatgpt:cancel-sign-in'),
@@ -3052,5 +3052,5 @@ export function installShim(): void {
   // A remote browser tab reaches this line (its page is http/https, not file:),
   // so it gets no `voice` at all, the composer's `supported` is false, and no
   // microphone button is drawn: contract row R7.
-  if (!isAndroidLocal()) delete (window as any).claude.voice;
+  if (!isAndroidLocal()) delete window.claude.voice;
 }

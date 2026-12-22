@@ -134,7 +134,7 @@ function CloseSessionPrompt({ open, sessionName, sessionId, onCancel, onCloseAny
       setReadError(reason);
       setMetaLoaded(true);
     };
-    Promise.resolve((window as any).claude.session.getMeta(sessionId))
+    Promise.resolve(window.claude.session.getMeta(sessionId))
       .then((m: SessionMetaResult) => {
         if (cancelled) return;
         if (m?.unreadable) { unreadable(m.unreadable); return; }

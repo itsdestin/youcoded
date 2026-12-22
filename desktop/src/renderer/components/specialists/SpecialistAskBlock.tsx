@@ -80,13 +80,13 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
     if (!sessionId) return;
     const action = { type: 'PERMISSION_RESPONDED' as const, sessionId, requestId };
     dispatch(action);
-    (window as any).claude?.remote?.broadcastAction(action);
+    window.claude?.remote?.broadcastAction(action);
   };
   const onFailed = () => {
     if (!sessionId) return;
     const action = { type: 'PERMISSION_EXPIRED' as const, sessionId, requestId };
     dispatch(action);
-    (window as any).claude?.remote?.broadcastAction(action);
+    window.claude?.remote?.broadcastAction(action);
   };
   const note = compact ? 'text-2xs leading-snug' : 'px-3 pt-2 text-xs';
   const buttons = (

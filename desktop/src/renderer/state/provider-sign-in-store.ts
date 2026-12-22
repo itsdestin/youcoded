@@ -81,7 +81,7 @@ export async function startSignIn(provider: SignInProvider): Promise<void> {
   const attempt = (attempts.get(provider) ?? 0) + 1;
   attempts.set(provider, attempt);
   const stale = () => attempts.get(provider) !== attempt || phases.get(provider)?.phase !== 'checking';
-  const api = (window as any).claude;
+  const api = window.claude;
   try {
     const net = await api.network?.check?.();
     if (stale()) return; // cancelled (or replaced) while the check ran
@@ -146,7 +146,7 @@ async function readOutcome(provider: SignInProvider, api: any): Promise<'done' |
 }
 
 export function cancelSignIn(provider: SignInProvider): void {
-  const api = (window as any).claude;
+  const api = window.claude;
   const cancel = provider === 'claude' ? api.claudeCode?.cancelSignIn
     : provider === 'chatgpt' ? api.chatgpt?.cancelSignIn
     : provider === 'antigravity' ? api.antigravity?.cancelSignIn : api.openrouter?.cancelSignIn;

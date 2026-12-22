@@ -148,7 +148,7 @@ export function usePromptDetector(options: PromptDetectorOptions = {}) {
             for (const toolUseId of expired) {
               const action = { type: 'PERMISSION_CARD_RESOLVED' as const, sessionId: sid, toolUseId };
               chatDispatch(action);
-              (window as any).claude?.remote?.broadcastAction?.(action);
+              window.claude?.remote?.broadcastAction?.(action);
             }
           }
         } else {

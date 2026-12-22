@@ -422,7 +422,7 @@ function AppInner() {
   // phone connecting for the first time opens what the desktop is showing. A no-op
   // on the remote shim (a phone is not a desktop window).
   useEffect(() => {
-    (window.claude as any).session?.noteSelected?.(sessionId);
+    window.claude.session?.noteSelected?.(sessionId);
   }, [sessionId]);
   // Remote access batch 2 (§3): remember this tab's place once it has been decided, so a
   // reconnect or a reload opens where the phone was.
@@ -550,7 +550,7 @@ function AppInner() {
   // catching up instead of offering New session — a tap there created a stray conversation.
   const remoteCatchingUp = isRemoteMode() && (conversationStatus === 'restoring' || conversationStatus === 'reconnecting');
   const handleRefreshConversation = useCallback(() => {
-    void (window.claude as any).remote?.rehydrate?.();
+    void window.claude.remote?.rehydrate?.();
   }, []);
   // The Android app's way out while its computer is unreachable (2026-10-22 phone reliability): it no
   // longer drops to the phone's own runtime on a timer, so the person chooses it. Same call as Settings' Disconnect.
@@ -804,7 +804,7 @@ function AppInner() {
   // Setup screen or app? WHY decideFirstRun (2026-11-25): the old 3-second guess opened a slow phone's app with no
   // account — setup skipped, first message failed. It now waits longer, re-asks, and lets a late "setup needed" win.
   useEffect(() => {
-    const fr = (window as any).claude?.firstRun;
+    const fr = window.claude?.firstRun;
     return decideFirstRun(fr?.getState ? () => fr.getState() : undefined, (needsSetup) => {
       setIsFirstRun(needsSetup);
       markBootReady(); // the Android app's loading screen gives way (boot-ready.ts); a second call is harmless
@@ -857,7 +857,7 @@ function AppInner() {
     // computer's answer carries the newest page AND what only memory holds (state/session-fill.ts). The page request is only the
     // retry while the transcript is not found yet.
     open: async (req) => (window.claude.session as any).open(req),
-    requestPage: async (req) => (window as any).claude?.detach?.requestTranscriptPage?.(req),
+    requestPage: async (req) => window.claude?.detach?.requestTranscriptPage?.(req),
     dispatch,
     gone: (sid) => goneRef.current(sid),
     flush: flushTranscriptActions,
@@ -1305,14 +1305,14 @@ function AppInner() {
         noteSwitchIntent('other'); // switch marks: the buddy window asked for this one
         setSessionId(sid);
         // Notify Android/remote bridge so the native terminal view switches too
-        (window as any).claude?.session?.switch?.(sid);
+        window.claude?.session?.switch?.(sid);
       }
     });
     return off;
   }, []);
 
   // A tapped "needs you" alert (Android) opens its conversation, switching exactly as the buddy's focus request above does.
-  useOpenSessionFromHost(sessions, useCallback((sid: string) => { if (recoveryBatchRef.current || pendingRef.current?.active) { selectCreatedSession(sid); return; } noteSwitchIntent('other'); setSessionId(sid); (window as any).claude?.session?.switch?.(sid); }, []));
+  useOpenSessionFromHost(sessions, useCallback((sid: string) => { if (recoveryBatchRef.current || pendingRef.current?.active) { selectCreatedSession(sid); return; } noteSwitchIntent('other'); setSessionId(sid); window.claude?.session?.switch?.(sid); }, []));
 
   // Push stack-state changes to the host. On Android, MainActivity uses this
   // to flip OnBackPressedCallback.isEnabled so hardware back is intercepted
@@ -1597,7 +1597,7 @@ function AppInner() {
           const next = new Set(prev);
           next.add(event.sessionId);
           // Broadcast so other devices transition out of Initializing too
-          (window as any).claude?.remote?.broadcastAction({ type: '_SESSION_INITIALIZED', sessionId: event.sessionId });
+          window.claude?.remote?.broadcastAction({ type: '_SESSION_INITIALIZED', sessionId: event.sessionId });
           return next;
         });
       }
@@ -1810,9 +1810,9 @@ function AppInner() {
       getSessions: () => sessionsRef.current,
       getSessionArtifacts: (sessionId) => artifactStateRef.current.sessionArtifacts[sessionId] ?? [],
       appendVersion: (projectRoot, sessionId, args) =>
-        (window.claude as any).artifacts?.appendVersion?.(projectRoot, sessionId, args) ?? Promise.resolve(),
+        window.claude.artifacts?.appendVersion?.(projectRoot, sessionId, args) ?? Promise.resolve(),
       listSession: (sessionId, projectRoot) =>
-        (window.claude as any).artifacts?.listSession?.(sessionId, projectRoot) ?? Promise.resolve(undefined),
+        window.claude.artifacts?.listSession?.(sessionId, projectRoot) ?? Promise.resolve(undefined),
       onSessionArtifacts: (sessionId, artifacts) =>
         dispatchArtifact({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: artifacts as any }),
     });
@@ -1911,7 +1911,7 @@ function AppInner() {
   // A round of fills ended (a connect, a reconnect or a Refresh): tell the shim how many conversations could not be filled, so the strip
   // can say they may be behind (and offer Refresh). A no-op on the desktop.
   const reportFillRound = useCallback((outcomes: string[]) => {
-    (window.claude as any).remote?.reportFill?.({ failed: outcomes.filter((o) => o !== 'ok').length });
+    window.claude.remote?.reportFill?.({ failed: outcomes.filter((o) => o !== 'ok').length });
   }, []);
 
   const loadFirstPage = useCallback((sid: string, hint?: PageHint) => firstPages.load(sid, hint), [firstPages]);
@@ -2091,8 +2091,8 @@ function AppInner() {
   // reducer hydrates from disk — the reducer is deterministic from TRANSCRIPT_*
   // events and uuid dedup handles any overlap with live events.
   useEffect(() => {
-    const det = (window as any).claude?.detach;
-    const getId = (window as any).claude?.window?.getId;
+    const det = window.claude?.detach;
+    const getId = window.claude?.window?.getId;
     if (getId) getId().then((id: number) => {
       setMyWindowId(id);
       // Stash globally so non-React code (SessionStrip drop resolution) can
@@ -2318,7 +2318,7 @@ function AppInner() {
   // in the settings panel — i.e., no remote clients are connected
   // WHY no poll (audit W18): the count rides the remote status push now — one read seeds the badge, onStatus keeps it current; a remote browser or phone gets a no-op onStatus and keeps the seed, being a client itself.
   useEffect(() => {
-    const claude = (window as any).claude;
+    const claude = window.claude;
     if (!claude?.remote) return;
     claude.remote.getClientCount().then((count: number) => {
       setSettingsBadge(count === 0);
@@ -2334,7 +2334,7 @@ function AppInner() {
   // .sync-warnings.json source) — the old 15s getStatus poll duplicated data
   // the push already carried and woke the main process for nothing.
   useEffect(() => {
-    const claude = (window as any).claude;
+    const claude = window.claude;
     if (!claude?.sync?.getStatus) return;
     claude.sync.getStatus()
       .then((s: any) => {
@@ -2353,7 +2353,7 @@ function AppInner() {
   // panel uses; refreshed by the engine's own event push, no poll.
   const [spacesFailing, setSpacesFailing] = useState(false);
   useEffect(() => {
-    const api = (window as any).claude?.syncSpaces;
+    const api = window.claude?.syncSpaces;
     if (typeof api?.status !== 'function') return;
     let cancelled = false;
     // Only the newest request may set the dot — answers can arrive out of order.
@@ -2422,7 +2422,7 @@ function AppInner() {
     // Persist preference optimistically — the /model command is reliable,
     // verification is just a safety net. If verification later shows a
     // mismatch, the failure handler overwrites with the actual model.
-    (window.claude as any).model?.setPreference(target);
+    window.claude.model?.setPreference(target);
     return 'sent';
   }, [guardedPtySend, sessions]);
 
@@ -2509,7 +2509,7 @@ function AppInner() {
         // Revert this session's model and persisted preference to what Claude is actually using
         if (actual) {
           if (sessionId) rememberSessionModel(sessionId, actual);
-          (window.claude as any).model?.setPreference(actual);
+          window.claude.model?.setPreference(actual);
         }
         const failures = consecutiveFailures.current + 1;
         consecutiveFailures.current = failures;
@@ -2531,7 +2531,7 @@ function AppInner() {
     // closures don't accumulate and fire on future transcript events.
     return () => {
       if (handler) {
-        (window.claude as any).off?.('transcript:event', handler);
+        window.claude.off?.('transcript:event', handler);
       }
     };
   }, [pendingModel, sessionId]);
@@ -2869,7 +2869,7 @@ function AppInner() {
     // The chat's files, for the Session files button: read by the conversation's own id (there is no open session),
     // shown under this tab. Nothing listed is not an error: the panel says so itself.
     if (chat.projectPath) {
-      void Promise.resolve((window.claude as any).artifacts?.listSession?.(chat.sessionId, chat.projectPath))
+      void Promise.resolve(window.claude.artifacts?.listSession?.(chat.sessionId, chat.projectPath))
         .then((r: any) => { if (pastTabRef.current?.tabId === tabId && Array.isArray(r?.artifacts)) dispatchArtifact({ type: 'SESSION_ARTIFACTS_LOADED', sessionId: tabId, artifacts: r.artifacts }); })
         .catch(() => { /* benign: the panel stays empty and says "Nothing here yet" */ });
     }
@@ -2887,7 +2887,7 @@ function AppInner() {
   }, [pastAsk]); // eslint-disable-line react-hooks/exhaustive-deps
   // Workbench screen chat/past-chat: the oldest previous chat, opened as a past tab.
   useScreenOpen('chat/past-chat', () => {
-    void (window as any).claude.session.browse().then((rows: PastChat[]) => { const r = rows[rows.length - 1]; if (r) openPastChat(r); });
+    void window.claude.session.browse().then((rows: PastChat[]) => { const r = rows[rows.length - 1]; if (r) openPastChat(r); });
   });
   const pastOlderPage = useCallback((cursor: any) => {
     const t = pastTabRef.current;
@@ -2998,7 +2998,7 @@ function AppInner() {
     } : undefined);
     // WHY: only the admitted non-reused writer may move. Carry the unsent
     // draft in the ownership payload before this source window can be closed.
-    if (detach) (window as any).claude?.detach?.openDetached?.({ sessionId: info.id, draft });
+    if (detach) window.claude?.detach?.openDetached?.({ sessionId: info.id, draft });
   };
 
   // The page view blocks the chat's global shortcuts (Destin, 2026-09-17) —
@@ -3070,7 +3070,7 @@ function AppInner() {
     // Launch-in-new-window: hand the freshly-created session off to a peer
     // window via the same ownership-transfer path used by drag-detach.
     if (launchInNewWindow && info?.id) {
-      (window as any).claude?.detach?.openDetached?.({ sessionId: info.id });
+      window.claude?.detach?.openDetached?.({ sessionId: info.id });
     }
   }, [currentModel]);
 
@@ -3275,7 +3275,7 @@ function AppInner() {
       // A reused writer stays in its owner window; transferring from here
       // would create an empty window before ownership validation refuses it.
       if (launchInNewWindow && !nativeSession.reused) {
-        (window as any).claude?.detach?.openDetached?.({ sessionId: nativeSession.id });
+        window.claude?.detach?.openDetached?.({ sessionId: nativeSession.id });
       }
       // Hydrate the chat view from disk — the most recent page only.
       void loadFirstPage(nativeSession.id);
@@ -3302,7 +3302,7 @@ function AppInner() {
       }));
       if (!agySession) return false;
       if (launchInNewWindow && !agySession.reused) {
-        (window as any).claude?.detach?.openDetached?.({ sessionId: agySession.id });
+        window.claude?.detach?.openDetached?.({ sessionId: agySession.id });
       }
       void loadFirstPage(agySession.id);
       return true;
@@ -3325,7 +3325,7 @@ function AppInner() {
 
     // As above, only a newly created writer can be detached from this window.
     if (launchInNewWindow && !newSession.reused) {
-      (window as any).claude?.detach?.openDetached?.({ sessionId: newSession.id });
+      window.claude?.detach?.openDetached?.({ sessionId: newSession.id });
     }
 
     // Load the most recent page into the chat view. The transcript watcher does
@@ -3793,7 +3793,7 @@ function AppInner() {
     if (opensLast) setPhoneLastChat('asking');
     let alive = true;
     Promise.resolve()
-      .then(() => (window as any).claude?.session?.browse?.() as Promise<unknown[]> | undefined)
+      .then(() => window.claude?.session?.browse?.() as Promise<unknown[]> | undefined)
       // Anything that is not a list is not an answer either: an older or remote host that
       // replied with an object must not be read as "you have no past conversations".
       .then((list) => {
@@ -3931,7 +3931,7 @@ function AppInner() {
   // `reason: 'update'` (#183): Restart to update raises the same prompt with restart wording.
   const [quitPrompt, setQuitPrompt] = useState<{ requestId: string; sessions: number; reason?: 'update' } | null>(null);
   useEffect(() => {
-    const api = (window.claude as any).window;
+    const api = window.claude.window;
     return api?.onCloseRequest?.((req: { requestId: string; sessions: number; reason?: 'update' }) => setQuitPrompt(req)) ?? undefined;
   }, []);
   useEffect(() => {
@@ -3941,14 +3941,14 @@ function AppInner() {
     // already closing. Matched by requestId — an unrelated push (there is
     // only ever one prompt per window, but belt-and-suspenders costs nothing)
     // must not clear a DIFFERENT, still-live prompt.
-    const api = (window.claude as any).window;
+    const api = window.claude.window;
     return api?.onCloseRequestCancelled?.((payload: { requestId: string }) => {
       setQuitPrompt((cur) => (cur && cur.requestId === payload.requestId ? null : cur));
     }) ?? undefined;
   }, []);
   const answerClose = useCallback((answer: { close: boolean; reopen?: boolean }) => {
     setQuitPrompt((cur) => {
-      if (cur) (window.claude as any).window?.answerClose?.({ requestId: cur.requestId, ...answer });
+      if (cur) window.claude.window?.answerClose?.({ requestId: cur.requestId, ...answer });
       return null;
     });
   }, []);
@@ -4081,7 +4081,7 @@ function AppInner() {
       void remoteWatchRef.current.watch(id);
       setSessionId(id);
       // Notify Android/remote bridge so the native terminal view switches too
-      (window as any).claude?.session?.switch?.(id);
+      window.claude?.session?.switch?.(id);
     });
   }, [noteUserSwitch]);
   const handleCloseSession = useCallback((id: string, name?: string) => {
@@ -5073,7 +5073,7 @@ function AppInner() {
           rememberSessionModel(sessionId, m);
           setPendingModel(m);
           postSwitchTurnReady.current = false;
-          (window.claude as any).model?.setPreference(m);
+          window.claude.model?.setPreference(m);
         }}
         // /fast and /effort are PTY writes just like /model — route them
         // through the same pending-prompt gate so they can't answer a live Ink
@@ -5363,7 +5363,7 @@ export async function bootBuddyOnLaunch(): Promise<void> {
   // because a remote browser's platform is not one value: a touch-first phone
   // reports 'browser', but a mouse-first browser keeps the host's 'desktop'
   // (remote-shim auth:ok), and the paired Android app reports 'android'.
-  if (!(window as any).claude?.window) return;
+  if (!window.claude?.window) return;
   if (localStorage.getItem('youcoded-buddy-enabled') !== '1') return;
   // show() can now answer "no" (design §5) — a Wayland desktop whose helper has
   // gone missing since last launch refuses rather than putting a buddy on screen

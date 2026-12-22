@@ -18,7 +18,7 @@ const api = (): {
   pluginStatus: () => Promise<AgyReporterStatus | null>;
   installPlugin: () => Promise<AgyReporterResult>;
   removePlugin: () => Promise<AgyReporterResult>;
-} | undefined => (window as any).claude?.antigravity;
+} | undefined => window.claude?.antigravity;
 
 /** Only a cause that is known is named; otherwise what was said to the app is shown as it is (docs/error-message-standards.md). */
 function failed(result: AgyReporterResult | null, verb: 'add' | 'remove'): string | null {

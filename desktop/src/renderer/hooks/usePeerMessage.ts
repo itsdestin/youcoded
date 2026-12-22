@@ -22,7 +22,7 @@ const TITLES_MAX_AGE_MS = 30_000;
 
 function refreshTitles(): void {
   if (inFlight || Date.now() - fetchedAt < TITLES_MAX_AGE_MS) return;
-  const api = (window as any).claude?.session;
+  const api = window.claude?.session;
   if (typeof api?.peerTitles !== 'function') return;
   inFlight = true;
   fetchedAt = Date.now();

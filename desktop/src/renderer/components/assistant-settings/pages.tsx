@@ -364,7 +364,7 @@ function GeneralPage(ctx: PageContext) {
       {/* Round 1, P-10 note: web search lives here. Round 2, R2-1: as one card
           holding the Tavily and Exa rows, not a bare heading over loose cards.
           Only where the native runtime is (the search keys are its). */}
-      {(window as any).claude?.native?.supported === true && <SearchProvidersBlock />}
+      {window.claude?.native?.supported === true && <SearchProvidersBlock />}
     </div>
   );
 }

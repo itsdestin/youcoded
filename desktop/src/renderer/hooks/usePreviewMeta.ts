@@ -63,7 +63,7 @@ export function usePreviewMeta(id: string | null): PreviewMetaApi {
     // window.claude) degrades to the empty state rather than crashing.
     (async () => {
       try {
-        const res: any = await (window as any).claude?.session?.getMeta?.(id);
+        const res: any = await window.claude?.session?.getMeta?.(id);
         if (cancelled) return;
         if (typeof res?.unreadable === 'string' && res.unreadable) {
           setState({ ...EMPTY, unreadable: res.unreadable });
@@ -95,7 +95,7 @@ export function usePreviewMeta(id: string | null): PreviewMetaApi {
     }));
     apply(next);
     try {
-      const res: any = await (window as any).claude.session.setTag(id, tagId, next);
+      const res: any = await window.claude.session.setTag(id, tagId, next);
       if (res && res.ok === false) apply(!next);
     } catch (e) {
       apply(!next);
@@ -110,7 +110,7 @@ export function usePreviewMeta(id: string | null): PreviewMetaApi {
     const prevNote = state.note;
     setState((s) => ({ ...s, note }));
     try {
-      const res: any = await (window as any).claude.session.setNote(id, note);
+      const res: any = await window.claude.session.setNote(id, note);
       if (res && res.ok === false) setState((s) => ({ ...s, note: prevNote }));
     } catch (e) {
       setState((s) => ({ ...s, note: prevNote }));
@@ -125,7 +125,7 @@ export function usePreviewMeta(id: string | null): PreviewMetaApi {
     const apply = (val: boolean) => setState((s) => ({ ...s, flags: { ...s.flags, [flag]: val } }));
     apply(next);
     try {
-      const res: any = await (window as any).claude.session.setFlag(id, flag, next);
+      const res: any = await window.claude.session.setFlag(id, flag, next);
       if (res && res.ok === false) apply(!next);
     } catch (e) {
       apply(!next);

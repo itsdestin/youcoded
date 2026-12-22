@@ -28,7 +28,7 @@ export function AgyStartError({ copy, onRetry, onSignedIn = onRetry, variant = '
   useEffect(() => {
     if (!notInstalled) return;
     let live = true;
-    const api = (window as any).claude?.antigravity as { status?: () => Promise<AgyAccountStatus> } | undefined;
+    const api = window.claude?.antigravity as { status?: () => Promise<AgyAccountStatus> } | undefined;
     void api?.status?.().then((s) => { if (live) setInstallHere(s.installHere === true); }, () => { /* benign: Google's page stays offered */ });
     return () => { live = false; };
   }, [notInstalled]);

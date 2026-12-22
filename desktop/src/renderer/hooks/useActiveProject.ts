@@ -27,7 +27,7 @@ export function useActiveProject(cwd: string | undefined, enabled: boolean): Act
       return;
     }
     let cancelled = false;
-    (window.claude as any).artifacts.listProjectsIndex().then((res: any) => {
+    window.claude.artifacts.listProjectsIndex().then((res: any) => {
       if (cancelled) return;
       if (!res || !res.ok || !Array.isArray(res.projects)) {
         setActiveProject({ id: '', name: 'project', path: cwd });

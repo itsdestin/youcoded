@@ -85,7 +85,7 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
     // A later load wins: a slow earlier one must not overwrite it (and a close-time write is waited for, so reopening reads what was just saved).
     let cancelled = false;
     setLoaded(false);
-    const api = (window.claude as any).settings;
+    const api = window.claude.settings;
     if (!api) {
       setPrefs(DEFAULTS);
       setLoaded(true);
@@ -174,7 +174,7 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
     return result;
   }, []);
   const persist = useCallback((key: keyof PrefsState) => {
-    const api = (window.claude as any).settings;
+    const api = window.claude.settings;
     if (!api) return;
     const fieldMap: Record<keyof PrefsState, string> = {
       defaultMode: 'permissions.defaultMode',
@@ -226,7 +226,7 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
   /** Send every pending text now. `report` says a failure in the app's toast (the popup is gone, so its own notice cannot). */
   const writePending = useCallback((report: boolean): Promise<void> => {
     const keys = Object.keys(timers.current) as (keyof PrefsState)[];
-    const api = (window.claude as any).settings;
+    const api = window.claude.settings;
     return Promise.all(keys.map(async (k) => {
       clearTimeout(timers.current[k]); delete timers.current[k];
       try { await trackText(k, () => api?.set?.(TEXT_FIELD[k] ?? k, latest.current[k]), { quiet: !report, afterClose: report }); } catch { /* reported by trackText */ }

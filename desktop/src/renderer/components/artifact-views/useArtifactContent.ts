@@ -114,7 +114,7 @@ export function useArtifactContent(
     setContent(null);
     setContentInfo(null);
     setContentState({ phase: 'loading' });
-    (window.claude as any).artifacts.get(projectRoot, artifactId).then((res: any) => {
+    window.claude.artifacts.get(projectRoot, artifactId).then((res: any) => {
       if (cancelled || !deliveryScope.active) return;
       if (res && res.ok) {
         setContent(res.content ?? null);

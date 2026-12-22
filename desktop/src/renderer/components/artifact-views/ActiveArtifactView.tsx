@@ -109,7 +109,7 @@ export async function saveParkedDraft(p: {
   if (needsConfirm) opts.confirmed = true;
   let res: any;
   try {
-    res = await (window.claude as any).artifacts.save(p.projectRoot, p.projectId, p.projectName, p.artifact.id, p.draft, p.sessionId, opts);
+    res = await window.claude.artifacts.save(p.projectRoot, p.projectId, p.projectName, p.artifact.id, p.draft, p.sessionId, opts);
   } catch (e) {
     return { error: `Save failed: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -431,7 +431,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   useEffect(() => {
     const scope = readScope.current;
     // artifacts.onChanged is optional — gracefully skip if IPC not wired yet
-    const unsubFn = (window.claude as any).artifacts?.onChanged?.((evt: any) => {
+    const unsubFn = window.claude.artifacts?.onChanged?.((evt: any) => {
       if (!scope.active || evt.projectRoot !== projectRoot || evt.artifactId !== artifact.id) return;
       if (evt.kind === 'remove') return; // orphan handling is the host's concern
       // These files render from their own bytes, never from `content`. Asking
@@ -439,7 +439,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       // `res.content ?? ''` would set an IMAGE's content to the empty string,
       // which downstream reads as an ordinary editable text file (spec §4.1).
       if (rendersFromBytesOnly(artifact.path)) return;
-      (window.claude as any).artifacts.get(projectRoot, artifact.id).then((res: any) => {
+      window.claude.artifacts.get(projectRoot, artifact.id).then((res: any) => {
         if (!scope.active || !res || !res.ok || res.orphan) return;
         // WHY read current state on DELIVERY: typing can begin while this read
         // is pending. Advancing the base text/token would erase that draft and
@@ -479,7 +479,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     // Refresh from disk on entering edit mode: picks up staleness the watcher
     // may have missed AND captures the concurrency token the save round-trips.
     const scope = readScope.current;
-    (window.claude as any).artifacts.get(projectRoot, artifact.id).then((res: any) => {
+    window.claude.artifacts.get(projectRoot, artifact.id).then((res: any) => {
       if (!scope.active || !res || !res.ok || res.orphan) return;
       if (typeof res.mtimeMs === 'number') {
         mtimeRef.current = res.mtimeMs;
@@ -539,7 +539,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     // "Keep mine" (opts.force) skips all of this on purpose: it means overwrite.
     if (!opts?.force && mtimeRef.current === null) {
       let disk: any = null;
-      try { disk = await (window.claude as any).artifacts.get(projectRoot, artifact.id); } catch { disk = null; }
+      try { disk = await window.claude.artifacts.get(projectRoot, artifact.id); } catch { disk = null; }
       if (!(disk && disk.ok && disk.orphan)) {
         if (!disk || !disk.ok || typeof disk.mtimeMs !== 'number') {
           setSaveError("YouCoded couldn't check whether this file changed since you opened it, so nothing was saved. Try saving again.");
@@ -559,7 +559,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     // It is a failed save like an answered one - the same "Save failed: <real reason>" banner, and the editor and draft stay as they are.
     let res: any;
     try {
-      res = await (window.claude as any).artifacts.save(
+      res = await window.claude.artifacts.save(
         projectRoot, projectId, projectName, artifact.id, draft, sessionId, saveOpts
       );
     } catch (e) { res = { ok: false, error: plainMessage(e, 'the file could not be written') }; }
@@ -585,7 +585,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       // silently clobbering whatever was written (spec §12.9).
       // WHY: a failed re-read must land in the 'could not be re-read' banner below, not reject handleSave (Keep mine never catches it).
       let disk: any = null;
-      try { disk = await (window.claude as any).artifacts.get(projectRoot, artifact.id); } catch { disk = null; } // benign: null falls through to the visible 'could not be re-read' message
+      try { disk = await window.claude.artifacts.get(projectRoot, artifact.id); } catch { disk = null; } // benign: null falls through to the visible 'could not be re-read' message
       if (disk && disk.ok && !disk.orphan) {
         if (typeof disk.mtimeMs === 'number') mtimeRef.current = disk.mtimeMs;
         setConflict({ disk: disk.content ?? '' });
@@ -606,7 +606,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (office || editing || content === null || conflict || next === content) return;
     if (!canEditArtifact(contentInfo, content, tier) || tier === 'needs-confirm') return;
     let disk: any = null;
-    try { disk = await (window.claude as any).artifacts.get(projectRoot, artifact.id); } catch { disk = null; }
+    try { disk = await window.claude.artifacts.get(projectRoot, artifact.id); } catch { disk = null; }
     if (!disk || !disk.ok || disk.orphan || typeof disk.mtimeMs !== 'number') {
       setSaveError("YouCoded couldn't check this file before saving, so the checkbox wasn't saved. Try again.");
       return;
@@ -618,7 +618,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       return;
     }
     let res: any;
-    try { res = await (window.claude as any).artifacts.save(projectRoot, projectId, projectName, artifact.id, next, sessionId, { baseMtimeMs: disk.mtimeMs }); }
+    try { res = await window.claude.artifacts.save(projectRoot, projectId, projectName, artifact.id, next, sessionId, { baseMtimeMs: disk.mtimeMs }); }
     catch (e) { res = { ok: false, error: plainMessage(e, 'the file could not be written') }; } // same as above: a rejection is a failed save
     if (res && res.ok) {
       if (typeof res.mtimeMs === 'number') mtimeRef.current = res.mtimeMs;
@@ -634,7 +634,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (res && res.error === 'conflict') {
       // WHY: if this re-read fails, still show the 'checkbox wasn't saved' message below instead of rejecting silently.
       let again: any = null;
-      try { again = await (window.claude as any).artifacts.get(projectRoot, artifact.id); } catch { again = null; } // benign: the message below is still shown
+      try { again = await window.claude.artifacts.get(projectRoot, artifact.id); } catch { again = null; } // benign: the message below is still shown
       if (again && again.ok && !again.orphan) { if (onDiskRead) onDiskRead(again); else onContentChange(again.content ?? ''); }
       setSaveError('This file changed while you had it open, so the checkbox wasn\'t saved. It now shows the latest version.');
       return;
@@ -677,7 +677,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (onDiskRead) {
       // WHY explicit read actions own the same generation as watcher deliveries.
       const scope = readScope.current;
-      (window.claude as any).artifacts.get(projectRoot, artifact.id)
+      window.claude.artifacts.get(projectRoot, artifact.id)
         .then((res: any) => { if (scope.active) onDiskRead(res); })
         .catch(() => { /* keep the disk string already in hand */ });
     } else {
@@ -694,7 +694,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     const scope = readScope.current;
     // Card #134 round 4: a refused or rejected read used to do nothing at all (the banner just stayed). Only the current file's
     // read speaks (scope.active), and a deliberate "file moved" answer (orphan) is not a failure.
-    Promise.resolve((window.claude as any).artifacts.get(projectRoot, artifact.id, { full: true }))
+    Promise.resolve(window.claude.artifacts.get(projectRoot, artifact.id, { full: true }))
       .then((res: any) => {
         if (!scope.active) return;
         if (res && res.ok === false && !res.orphan) { announceFailed('load the whole file', res.error); return; }
@@ -1113,7 +1113,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         <PartialFileBanner
           sizeBytes={contentInfo!.sizeBytes!}
           onLoadFull={loadFull}
-          onOpenExternally={() => (window.claude as any).shell?.openPath?.(absolutePath)}
+          onOpenExternally={() => window.claude.shell?.openPath?.(absolutePath)}
         />
       )}
     </div>

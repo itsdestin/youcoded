@@ -77,7 +77,7 @@ export function useGitFileStatus(
     // only one of them shows two contradictory git states in one panel for a
     // third of a second, on the very click the user is watching.
     const offGit = api.onChanged?.(() => refresh()) ?? (() => {});
-    const offArtifacts = (window as any).claude?.artifacts?.onChanged?.((evt: any) => {
+    const offArtifacts = window.claude?.artifacts?.onChanged?.((evt: any) => {
       if (evt?.projectRoot !== projectRoot) return;
       // A worktree edit to ANOTHER file cannot change this file's status — its
       // +/- counts, staged flag and history are all per-path. Before this filter

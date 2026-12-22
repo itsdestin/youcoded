@@ -297,7 +297,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     if (!drawerOpen || !projectRoot || !sessionId) return;
     let cancelled = false;
     setListError(null);
-    (window.claude as any).artifacts?.listSession?.(sessionId, projectRoot)
+    window.claude.artifacts?.listSession?.(sessionId, projectRoot)
       .then((r: any) => {
         if (cancelled || !r?.ok || !Array.isArray(r.artifacts)) return;
         dispatch({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: r.artifacts });
@@ -484,14 +484,14 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       return;
     }
     let res: any;
-    try { res = await (window.claude as any).artifacts.rename(projectRoot, active.id, next); }
+    try { res = await window.claude.artifacts.rename(projectRoot, active.id, next); }
     catch (e) { // WHY: "not available here" (phone/remote; the shim says so itself) is not a failed rename: close quietly. Any other rejection is (card #134).
       if (isUnsupportedHere(e)) { setRenaming(false); setRenameError(null); return; } res = { ok: false, rejected: e }; }
     if (res?.ok) {
       setRenaming(false);
       setRenameError(null);
       // Re-list from the (now-updated) sidecar so the header + list show the new name.
-      const r = await (window.claude as any).artifacts.listSession(sessionId, projectRoot);
+      const r = await window.claude.artifacts.listSession(sessionId, projectRoot);
       if (r?.ok && Array.isArray(r.artifacts)) {
         dispatch({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: r.artifacts });
       }
@@ -533,7 +533,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   }, [absolutePath]);
 
   const handleReveal = useCallback(() => {
-    if (absolutePath) (window.claude as any).shell?.showItemInFolder?.(absolutePath);
+    if (absolutePath) window.claude.shell?.showItemInFolder?.(absolutePath);
   }, [absolutePath]);
 
   // Open the file with the OS default app (HTML→browser, .docx→Word, etc.) —
@@ -541,7 +541,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // only (shell.openPath); the button is gated on canOpenInOs like Reveal.
   const handleOpenExternal = useCallback(() => {
     // shell.openPath answers with the OS's error text when it fails ('' on success); a rejection is a failure too (card #134).
-    if (absolutePath) void Promise.resolve((window.claude as any).shell?.openPath?.(absolutePath)).then((err) => { if (typeof err === 'string' && err) announceFailed('open the file', err); }, (e) => announceFailed('open the file', e));
+    if (absolutePath) void Promise.resolve(window.claude.shell?.openPath?.(absolutePath)).then((err) => { if (typeof err === 'string' && err) announceFailed('open the file', err); }, (e) => announceFailed('open the file', e));
   }, [absolutePath]);
 
   // Remote access batch 3 (questions deck 2026-09-10, Q-7 yes): a phone cannot
@@ -642,11 +642,11 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // contract as rename on mobile.
   const handleRemoveRecord = useCallback(async (artifactId: string) => {
     let res: any;
-    try { res = await (window.claude as any).artifacts.removeRecord?.(projectRoot, artifactId); } catch (e) { announceFailed('remove this from the list', e); return; }
+    try { res = await window.claude.artifacts.removeRecord?.(projectRoot, artifactId); } catch (e) { announceFailed('remove this from the list', e); return; }
     // An answered refusal is a failure the person should hear about. No removeRecord at all (phone stub) stays quiet: nothing was attempted.
     if (!res?.ok) { if (res) announceFailed('remove this from the list', res.error); return; }
     if (activeArtifactId === artifactId) dispatch({ type: 'ACTIVE_ARTIFACT_CLEARED', sessionId });
-    const refreshed = await (window.claude as any).artifacts.listSession(sessionId, projectRoot);
+    const refreshed = await window.claude.artifacts.listSession(sessionId, projectRoot);
     if (refreshed?.ok && Array.isArray(refreshed.artifacts)) {
       dispatch({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: refreshed.artifacts });
     }
@@ -997,7 +997,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
             // git:changed. Guarded by discardRunRef so a close mid-flight
             // drops this attempt's late result (see discard-guard.ts).
             void runGuardedDiscard(
-              () => (window as any).claude?.git?.discard?.(projectRoot, active.path),
+              () => window.claude?.git?.discard?.(projectRoot, active.path),
               discardRunRef,
               setDiscardError,
             );

@@ -84,7 +84,7 @@ function load() {
   // above", and a failed refresh wiped tags already on screen. The hosts now answer
   // `{ ok: false, error }` when the registry cannot be read (listTagsForHost). A
   // missing namespace still resolves [] exactly as before — out of scope here.
-  Promise.resolve((window as any).claude?.tags?.list?.() ?? [])
+  Promise.resolve(window.claude?.tags?.list?.() ?? [])
     // A failed re-read reports itself and KEEPS what is on screen — never an empty
     // registry (error inventory 2026-09-10 false message 16; 2026-09-11 phone pass).
     .then((list: unknown) => {
@@ -123,7 +123,7 @@ function subscribe(cb: () => void) {
   if (!started) {
     started = true;
     load();
-    const off = (window as any).claude?.on?.tagsChanged?.(() => load());
+    const off = window.claude?.on?.tagsChanged?.(() => load());
     // One reconnect listener for the store, not one per consumer (was
     // useOnRemoteReconnect in each hook instance — same WHY as that hook). These
     // listeners are intentionally never removed while the app runs: the store
@@ -166,19 +166,19 @@ export function useTagRegistry(opts?: { refreshOnMount?: boolean }): TagRegistry
   // only if a tag actually changed.
   useEffect(() => { if (refreshOnMount) refreshTagRegistry(); }, [refreshOnMount]);
   const create = useCallback(async (label: string, color: TagColor) => {
-    const res: any = await settle(() => (window as any).claude.tags.create(label, color));
+    const res: any = await settle(() => window.claude.tags.create(label, color));
     load();
     // Card #134 round 4: a refused create used to just return null and the form did nothing. The registry re-read above shows truth.
     if (!res?.ok) announceFailed('create the tag', res?.error);
     return res?.ok ? (res.tag as TagRecord) : null;
   }, []);
   const update = useCallback(async (id: string, patch: { label?: string; color?: TagColor; archived?: boolean }) => {
-    const res: any = await settle(() => (window as any).claude.tags.update(id, patch)); load();
+    const res: any = await settle(() => window.claude.tags.update(id, patch)); load();
     // Said only when the host answered "no" (ok:false); the re-read above puts the true name/colour back on screen.
     if (res && res.ok === false) announceFailed('save the tag', res.error);
   }, []);
   const remove = useCallback(async (id: string) => {
-    const res: any = await settle(() => (window as any).claude.tags.delete(id)); load();
+    const res: any = await settle(() => window.claude.tags.delete(id)); load();
     if (res && res.ok === false) announceFailed('delete the tag', res.error);
   }, []);
   return useMemo(() => ({ ...s, reload: load, create, update, remove }), [s, create, update, remove]);

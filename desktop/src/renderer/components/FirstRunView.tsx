@@ -25,7 +25,7 @@ import { useEasedProgress } from '../hooks/use-eased-progress';
 // remote clients can view the host account now, but only the backend's own
 // screen (desktop or Android local) can finish the browser callback.
 function isChatGptSupported(): boolean {
-  return (window as any).claude?.chatgpt?.supported === true && getCapabilities().openExternal;
+  return window.claude?.chatgpt?.supported === true && getCapabilities().openExternal;
 }
 
 /**
@@ -34,7 +34,7 @@ function isChatGptSupported(): boolean {
  * missing (it may have been installed in a terminal meanwhile; the settings card does the same).
  */
 function useAntigravityOffer(): { state: AgyAccountStatus['state'] | null; installHere: boolean; look: () => void } {
-  const api = (window as any).claude?.antigravity as { status(o?: { refresh?: boolean }): Promise<AgyAccountStatus> } | undefined;
+  const api = window.claude?.antigravity as { status(o?: { refresh?: boolean }): Promise<AgyAccountStatus> } | undefined;
   const shown = !!api && deviceNoun() !== 'phone' && getCapabilities().openExternal;
   const [state, setState] = useState<AgyAccountStatus['state']>('unknown');
   const [installHere, setInstallHere] = useState(false);
@@ -324,7 +324,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     const handler = api.onStateChanged((s: FirstRunState) => setState(s));
 
     return () => {
-      (window as any).claude.off('first-run:state', handler);
+      window.claude.off('first-run:state', handler);
     };
   }, []);
 
@@ -361,35 +361,35 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
 
   const handleRetry = useCallback(() => {
     if (busy) return;
-    (window as any).claude.firstRun.retry();
+    window.claude.firstRun.retry();
   }, [busy]);
 
   const handleOAuth = useCallback(() => {
-    (window as any).claude.firstRun.startAuth('oauth');
+    window.claude.firstRun.startAuth('oauth');
   }, []);
 
   // The ChatGPT round-trip: main opens chatgpt.com and waits for OpenAI's
   // callback (docs/archive/investigations/2026-09-04-chatgpt-subscription-paths.md §2).
   const handleChatGpt = useCallback(() => {
-    (window as any).claude.firstRun.startAuth('chatgpt');
+    window.claude.firstRun.startAuth('chatgpt');
   }, []);
 
   const handleCancelAuth = useCallback(() => {
-    (window as any).claude.firstRun.cancelAuth?.();
+    window.claude.firstRun.cancelAuth?.();
   }, []);
 
   const handleOpenRouter = useCallback(() => {
-    (window as any).claude.firstRun.startAuth('openrouter');
+    window.claude.firstRun.startAuth('openrouter');
   }, []);
 
   const handleAntigravity = useCallback(() => {
-    (window as any).claude.firstRun.startAuth('antigravity');
+    window.claude.firstRun.startAuth('antigravity');
   }, []);
 
   // F-2: the service travels with the key, because a key now runs on YouCoded's
   // own assistant rather than being handed to Claude Code.
   const handleApiKey = useCallback((key: string, service: KeyService) => {
-    (window as any).claude.firstRun.submitApiKey(key, service);
+    window.claude.firstRun.submitApiKey(key, service);
   }, []);
 
   const launching =

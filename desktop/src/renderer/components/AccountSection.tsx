@@ -154,7 +154,7 @@ function AccountPopup({ onClose }: { onClose: () => void }) {
   // whole Connected-accounts affordance rather than offering a dead flow.
   const [ghStatus, setGhStatus] = useState<import('./ConnectedAccounts').GithubStatus | null | 'unavailable'>(null);
   const refreshGh = React.useCallback(async () => {
-    const fn = (window as any).claude?.github?.status;
+    const fn = window.claude?.github?.status;
     if (typeof fn !== 'function') { setGhStatus('unavailable'); return; }
     try { setGhStatus(await fn()); } catch { setGhStatus('unavailable'); }
   }, []);

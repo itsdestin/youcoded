@@ -321,7 +321,7 @@ function FilesTabImpl({
     const gen = ++allGen.current;
     setAllLoading(true);
     setAllError(null);
-    Promise.resolve((window.claude as any).artifacts.listAllFiles(project.id, { force: true }))
+    Promise.resolve(window.claude.artifacts.listAllFiles(project.id, { force: true }))
       .then((res: any) => {
         if (gen !== allGen.current) return;
         setAllLoading(false);
@@ -380,7 +380,7 @@ function FilesTabImpl({
   loadedCountRef.current = loadedCount;
 
   const listFolderPage = (dir: string, offset: number, limit: number, snapshot?: string): Promise<FolderPage | { ok: false; error: 'unsupported' }> =>
-    Promise.resolve((window.claude as any).artifacts.listFolder?.(project.id, dir, { sort: sortBy, offset, limit, snapshot })
+    Promise.resolve(window.claude.artifacts.listFolder?.(project.id, dir, { sort: sortBy, offset, limit, snapshot })
       ?? { ok: false, error: 'unsupported' });
   const reasonOf = (res: any) => ({ error: String(res?.error ?? ''), detail: res?.detail });
   const rejectionOf = (err: any) => ({ error: 'request-failed', detail: err?.message ? String(err.message) : undefined });
@@ -515,7 +515,7 @@ function FilesTabImpl({
   const missedChangeRef = useRef(false);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const unsub = (window.claude as any).artifacts?.onChanged?.((evt: any) => {
+    const unsub = window.claude.artifacts?.onChanged?.((evt: any) => {
       if (evt.projectRoot !== project.path || evt.by !== 'external') return;
       if (evt.kind !== 'add' && evt.kind !== 'remove') return; // edits refetch per-file
       if (hiddenRef.current) { missedChangeRef.current = true; return; }
@@ -573,7 +573,7 @@ function FilesTabImpl({
     // query that is about to return hits.
     setContentSearching(true);
     const t = setTimeout(() => {
-      Promise.resolve((window.claude as any).artifacts.searchContent?.(project.path, q))
+      Promise.resolve(window.claude.artifacts.searchContent?.(project.path, q))
         .then((res: any) => {
           if (cancelled) return;
           setContentHits(res?.ok ? (res.hits ?? []) : []);
@@ -1264,11 +1264,11 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
 
   // R4-1: `openInOs` capability (was `getPlatform() === 'electron'`): can this screen open files in the computer's apps.
   const canOpenInOs = getCapabilities().openInOs;
-  const handleReveal = () => (window.claude as any).shell?.showItemInFolder?.(absPath);
+  const handleReveal = () => window.claude.shell?.showItemInFolder?.(absPath);
   // Open the file with the OS default app (HTML→browser, .docx→Word, etc.) —
   // the right action for formats the in-app viewer can't render (html) or only
   // renders partially (docx/xlsx). Desktop-only (shell.openPath); no-op on remote.
-  const handleOpenExternal = () => (window.claude as any).shell?.openPath?.(absPath);
+  const handleOpenExternal = () => window.claude.shell?.openPath?.(absPath);
   const office = useOfficeHeaderAction(absPath, dispatch, () => viewRef.current?.cancelEdit());
   // Project and record along with the path (T7 review, finding 9).
   const handleDownload = () => { void downloadFile(absPath, { projectRoot: project.path, artifactId: artifact.id }); };

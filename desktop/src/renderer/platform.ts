@@ -37,7 +37,7 @@ if (typeof window !== 'undefined' && !(window as any).__PLATFORM__) {
   // html[data-platform="android"] CSS onto Windows in v1.1.x. The Electron preload populates window.claude
   // synchronously before any renderer JS runs, so it is the reliable signal. Android's WebView has no preload
   // (window.claude is installed later by remote-shim.ts), so it falls through to the file: branch.
-  if ((window as any).claude) {
+  if (window.claude) {
     (window as any).__PLATFORM__ = 'electron';
   } else if (typeof location !== 'undefined' && isAndroidAppPage()) {
     (window as any).__PLATFORM__ = 'android';
@@ -102,7 +102,7 @@ export function platformAfterHandshake(input: {
  *  older computer that never says) gets the conservative set. */
 export function getCapabilities(): Capabilities {
   if (typeof window === 'undefined') return REMOTE_SCREEN_CAPABILITIES;
-  const raw = (window as any).claude?.capabilities;
+  const raw = window.claude?.capabilities;
   // normalize on every read keeps a half-filled object (a test stub, a newer host with a key we lack) safe to index.
   return raw ? normalizeCapabilities(raw) : REMOTE_SCREEN_CAPABILITIES;
 }

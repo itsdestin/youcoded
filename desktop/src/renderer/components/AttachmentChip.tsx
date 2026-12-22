@@ -40,7 +40,7 @@ export function clearFileHeadCache(): void {
 function readHead(path: string): Promise<ReadHeadResult> {
   let p = headCache.get(path);
   if (!p) {
-    const fn = (window as any).claude?.fs?.readHead as
+    const fn = window.claude?.fs?.readHead as
       | ((filePath: string, maxBytes?: number) => Promise<ReadHeadResult>)
       | undefined;
     p = typeof fn === 'function'

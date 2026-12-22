@@ -24,7 +24,7 @@ import ToolCard from '../ToolCard';
 import { PendingAskBubble } from '../PendingAskBubble';
 import type { ToolCallState } from '../../../shared/types';
 
-function bridge() { return (window as any).claude.browser; }
+function bridge() { return window.claude.browser; }
 
 interface Copy { title: string; body: string }
 

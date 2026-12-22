@@ -137,7 +137,7 @@ export function ArtifactThumbnail({ artifact, projectPath, className = '', bgCla
   useEffect(() => {
     if (!inView || (kind !== 'text' && kind !== 'markdown' && kind !== 'html')) return;
     let cancelled = false;
-    (window.claude as any).artifacts.get(projectPath, artifact.id)
+    window.claude.artifacts.get(projectPath, artifact.id)
       .then((res: any) => {
         if (cancelled) return;
         // A thumbnail shows a few lines. Over-cap files now return a real
