@@ -394,5 +394,7 @@ describe('readBodyCapped reads the page in its own character set', () => {
     expect((await readBodyCapped(body([...ascii('<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">caf'), 0xe9]), 1024)).text).toContain('café');
     expect((await readBodyCapped(body([0xc3, 0xa9], 'text/html; charset=no-such-set'), 1024)).text).toBe('é');
     expect((await readBodyCapped(body([0xc3, 0xa9]), 1024)).text).toBe('é');
+    // A meta tag saying utf-16 was read as plain bytes, so the page is not UTF-16 (the HTML standard's rule).
+    expect((await readBodyCapped(body([...ascii('<meta charset="utf-16">'), 0xc3, 0xa9]), 1024)).text).toContain('é');
   });
 });

@@ -235,8 +235,12 @@ export async function guardedFetch(rawUrl: string, opts: GuardedFetchOpts): Prom
 /** The page's declared character set: the header, else a meta tag near the top, else UTF-8. Older Japanese,
  *  Chinese, Russian and Western European pages read as replacement symbols when assumed to be UTF-8. */
 function decoderFor(contentType: string | null, bytes: Buffer): TextDecoder {
-  const label = /charset\s*=\s*["']?([\w:.-]+)/i.exec(contentType ?? '')?.[1]
-    ?? /<meta[^>]+?charset\s*=\s*["']?([\w:.-]+)/i.exec(bytes.toString('latin1', 0, 4096))?.[1];
+  let label = /charset\s*=\s*["']?([\w:.-]+)/i.exec(contentType ?? '')?.[1];
+  if (!label) {
+    label = /<meta[^>]+?charset\s*=\s*["']?([\w:.-]+)/i.exec(bytes.toString('latin1', 0, 4096))?.[1];
+    // A tag that could be read byte by byte is not UTF-16; the HTML standard reads such a page as UTF-8.
+    if (/^utf-?16/i.test(label ?? '')) label = 'utf-8';
+  }
   if (label) {
     try { return new TextDecoder(label); } catch { /* benign: a name no decoder knows, so read it as UTF-8 */ }
   }
