@@ -168,7 +168,6 @@ class BackendService : Service() {
         ))
         val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up
         // Before the process starts: this can throw, and must not leave a backend waiting on stdin.
-        val secretKey = SecretKeyStore.key(applicationContext)
         val pb = ProcessBuilder(File(installer.bin, "node").path, "dist/main/headless/headless-main.js")
             .directory(installer.backend)
             .redirectErrorStream(true)
@@ -176,7 +175,7 @@ class BackendService : Service() {
         pb.environment().putAll(env)
         val p = pb.start()
         p.outputStream.use { stdin ->
-            val secrets = org.json.JSONObject().put("token", token).put("key", secretKey)
+            val secrets = org.json.JSONObject().put("token", token).put("key", SecretKeyStore.key(applicationContext))
             stdin.write((secrets.toString() + "\n").toByteArray())
         }
         synchronized(this) {
@@ -186,10 +185,8 @@ class BackendService : Service() {
         var ready = false
         val log = File(installer.userData, "backend.log")
         log.parentFile?.mkdirs()
-        // Appended, so a restart or Retry keeps why the last run died; started afresh once it grows large.
-        if (log.length() > 1_000_000) log.delete()
         p.inputStream.bufferedReader().use { reader ->
-            java.io.FileOutputStream(log, true).bufferedWriter().use { out ->
+            log.bufferedWriter().use { out ->
                 while (true) {
                     val line = reader.readLine() ?: break
                     out.write(line); out.newLine(); out.flush()

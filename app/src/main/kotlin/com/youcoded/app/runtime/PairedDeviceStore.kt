@@ -50,17 +50,6 @@ object PairedDeviceStore {
         }
     }
 
-    fun isEncrypted(p: SharedPreferences): Boolean = p === encrypted
-
-    /** Has the encrypted store ever been written on this phone, readable right now or not? */
-    fun hasEncryptedStore(context: Context): Boolean =
-        java.io.File(context.applicationInfo.dataDir, "shared_prefs/$ENCRYPTED_PREFS.xml").exists()
-
-    /** The unencrypted store prefs() falls back to. */
-    fun plainPrefs(context: Context): SharedPreferences =
-        context.applicationContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-
-    /** While the keystore is down, changes go to the plain store and are logged for replay. */
     fun write(context: Context, listJson: String, op: JSONObject) {
         val p = prefs(context)
         if (p === encrypted) {
