@@ -1,32 +1,29 @@
-// One-time tidy-up after Kokoro was dropped (owner, 2026-12-21: "i think we should just drop kokoro tbh").
-// Computers that downloaded the old Kokoro voice still hold ~104 MB of it at `<userData>/voice/tts-model/kokoro-*` (plus a `.complete` marker beside it).
-// Nothing reads it any more, so it is deleted ONCE the window is up. It touches only that exact pattern inside the app's own voice folder: never the shared speech
-// runtime (voice/runtime), voice typing's model (voice/model), or the YouCoded basic voice (voice/basic-voice, except an old eSpeak `package` folder inside it).
+// Deletes what the dropped Kokoro voice left in <userData>/voice (~104 MB).
+// Touches only those exact names: never the runtime, voice typing's model or the
+// current basic voice.
 import { promises as fsp } from 'fs';
 import * as path from 'path';
 import { voiceRoot } from './voice-pin';
 
-/** The folders removed, as paths (for the log line and the tests). Never throws: a failure is logged and ignored (the files are only wasted space). */
+/** Returns the removed paths. Never throws. */
 export async function removeLeftoverKokoro(userData: string, log: (msg: string) => void = () => {}): Promise<string[]> {
   const removed: string[] = [];
   const root = path.join(voiceRoot(userData), 'tts-model');
   try {
-    // WHY async fs: a 150 MB tree takes a moment to delete and the main process never blocks (performance rule 1).
     const names = await fsp.readdir(root).catch(() => [] as string[]);
     for (const n of names) {
-      if (!/^kokoro-/.test(n)) continue; // anything else in there is not ours to delete
+      if (!/^kokoro-/.test(n)) continue; // anything else is not ours
       const p = path.join(root, n);
       await fsp.rm(p, { recursive: true, force: true });
       removed.push(p);
     }
-    // WHY not only when something was removed just now (review 3 F4): an earlier run may have deleted the kokoro-* folders and left the folder with only its `.complete` marker.
-    // The downloader's marker and an empty folder are all that is left then; remove the folder only when nothing but them remains.
+    // Also covers an earlier run that left only the `.complete` marker.
     if (names.length) {
       const left = (await fsp.readdir(root).catch(() => [] as string[])).filter((n) => n !== '.complete');
       if (left.length === 0) { await fsp.rm(root, { recursive: true, force: true }); removed.push(root); }
     }
-    // WHY the old eSpeak basic voice too (review 3 F4): it lived at voice/basic-voice/package (espeak-ng.js + espeak-ng.data) and is read by nothing now. Identified ONLY by the file
-    // the file espeak-ng.js inside that folder, which the Kitten layout (`basic-voice/kitten-nano-*`) never had, so the voice that is installed now is never touched.
+    // The old eSpeak basic voice (basic-voice/package), identified only by
+    // espeak-ng.js, which the Kitten layout never had.
     const basic = path.join(voiceRoot(userData), 'basic-voice');
     const espeakDir = path.join(basic, 'package');
     if (await fsp.stat(path.join(espeakDir, 'espeak-ng.js')).then(() => true, () => false)) {
@@ -34,7 +31,7 @@ export async function removeLeftoverKokoro(userData: string, log: (msg: string) 
       const left = (await fsp.readdir(basic).catch(() => [] as string[])).filter((n) => n !== '.complete');
       if (left.length === 0) { await fsp.rm(basic, { recursive: true, force: true }); removed.push(basic); }
     }
-    // A half-finished Kokoro download or unpack (`tts-model.download` / `.unpacking`) is Kokoro's too: nothing else ever used those names.
+    // Kokoro's half-finished download/unpack.
     for (const sib of [`${root}.download`, `${root}.unpacking`]) {
       if (await fsp.stat(sib).then(() => true, () => false)) { await fsp.rm(sib, { recursive: true, force: true }); removed.push(sib); }
     }

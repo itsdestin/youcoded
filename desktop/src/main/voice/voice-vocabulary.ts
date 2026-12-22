@@ -12,8 +12,7 @@ function normalizePhrases(value: unknown): string[] {
   const keys = new Set<string>();
   for (const item of value) {
     if (typeof item !== 'string') throw new TypeError('Every vocabulary phrase must be text.');
-    // WHY: sherpa's hotword format treats newlines, slash and colon as syntax.
-    // Refuse those characters rather than interpreting a user's phrase as a score.
+    // sherpa hotword syntax uses newline, slash and colon; refuse them.
     if (/[\u0000-\u001f\u007f/:]/.test(item)) throw new TypeError('Vocabulary phrases cannot contain control characters, / or :.');
     const phrase = item.trim();
     if (!phrase) continue;
@@ -33,7 +32,7 @@ function parseSaved(raw: string): string[] {
   return normalizePhrases((data as { phrases?: unknown }).phrases);
 }
 
-/** Per-profile, local-only vocabulary. No startup I/O or sync side effects. */
+/** Per-profile, local only. No startup I/O or sync. */
 export class VoiceVocabularyStore {
   private readonly file: string;
   constructor(userDataPath: string) { this.file = path.join(userDataPath, 'voice-vocabulary.json'); }
@@ -48,7 +47,7 @@ export class VoiceVocabularyStore {
     try { handle = await fs.open(file, 'r'); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
     try {
-      // WHY: bound bytes before reading/parsing even a hand-edited or growing file.
+      // Bound bytes before parsing.
       const chunks: Buffer[] = [];
       let total = 0;
       for (;;) {
@@ -59,8 +58,7 @@ export class VoiceVocabularyStore {
         if (total > MAX_BYTES) throw new Error('The saved vocabulary file is too large.');
         chunks.push(buffer.subarray(0, bytesRead));
       }
-      // WHY: replacement decoding would turn corrupt bytes into a different
-      // phrase and permit a later Save to overwrite the damaged original.
+      // Fatal decoding, or a later Save would overwrite a damaged original with garbage.
       return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
     } finally { await handle.close(); }
   }
@@ -69,8 +67,7 @@ export class VoiceVocabularyStore {
     const phrases = normalizePhrases(value);
     const next = JSON.stringify({ version: 1, phrases });
     if (Buffer.byteLength(next, 'utf8') > MAX_BYTES) throw new TypeError('Vocabulary is too large to save.');
-    // WHY: all windows share this file. Validate the current document inside the
-    // same lock as the atomic write, so corrupt data is never silently replaced.
+    // Validate under the write lock, so corrupt data is never silently replaced.
     const ok = await mutateFileUnderLock(this.file, (current) => {
       if (current !== null) parseSaved(current);
       return next;
