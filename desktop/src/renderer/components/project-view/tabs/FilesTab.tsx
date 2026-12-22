@@ -540,9 +540,13 @@ function FilesTabImpl({
     return () => io.disconnect();
   }, [needNextPage, pageSentinel, narrowViewport, isList, loadedCount]);
   // Content hits not already shown as name matches.
+  // Matches inside files obey the same filters as the files themselves (not the name match).
   const contentRows = useMemo(
-    () => dedupeContentHits(contentHits, new Set(flatResults.map((a) => a.path.replace(/\\/g, '/')))),
-    [contentHits, flatResults],
+    () => dedupeContentHits(
+      contentHits.filter((h) => (showHidden || !isHiddenPath(h.path)) && (types.size === 0 || types.has(fileTypeGroup(h.path)))),
+      new Set(flatResults.map((a) => a.path.replace(/\\/g, '/'))),
+    ),
+    [contentHits, flatResults, types, showHidden],
   );
   // Failed, or stopped at a limit with nothing found: neither may read as "no matches".
   const contentUnfinished = searching && !contentSearching

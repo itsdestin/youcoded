@@ -44,3 +44,22 @@ describe('FilesTab content search that did not finish', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
+
+describe('FilesTab matches inside files', () => {
+  it('follow the file-type filter and "Show hidden files"', async () => {
+    searchContent.mockResolvedValue({ ok: true, truncated: false, hits: [
+      { path: 'notes.md', line: 1, text: 'needle' },
+      { path: '.private/key.md', line: 1, text: 'needle' },
+      { path: 'table.csv', line: 1, text: 'needle' },
+    ] });
+    render(
+      <FilesTab
+        project={{ id: 'p1', path: '/proj', name: 'Proj' } as any} search="needle" types={new Set(['document'])} sortBy="name"
+        view="list" onViewChange={vi.fn()} refreshKey={0} pvActiveId={null} artifactDispatch={vi.fn()}
+      />,
+    );
+    await screen.findByText('notes.md', {}, { timeout: 3000 });
+    expect(screen.queryByText('key.md')).toBeNull();
+    expect(screen.queryByText('table.csv')).toBeNull();
+  });
+});
