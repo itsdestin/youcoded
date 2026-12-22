@@ -10,7 +10,7 @@ vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-
 vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
 import { dispatchSlashCommand, runsWithoutConnection } from '../src/renderer/state/slash-command-dispatcher';
 import { expandWithAliases, YOUCODED_COMMANDS } from '../src/main/youcoded-commands';
-import { summariseAndContinue } from '../src/renderer/state/native-slash-actions';
+import { summariseAndContinue, restartEngineAndContinue } from '../src/renderer/state/native-slash-actions';
 import { getAgySide } from '../src/renderer/state/agy-side-store';
 import { clearChatNotice, getChatNotice } from '../src/renderer/state/chat-notice-store';
 import { noteAgyNotice, resetAgyNotice } from '../src/renderer/state/agy-notice';
@@ -213,6 +213,20 @@ describe('the other ways to ask', () => {
     online.done();
     expect(online.native.compact).toHaveBeenCalledWith('s', undefined);
     expect(online.native.continueTurn).toHaveBeenCalledWith('s');
+  });
+
+  // The button stays on the card while the engine boots (up to 30 s).
+  it('"Restart engine" pressed twice restarts and carries on once', async () => {
+    const box = withScreen(true);
+    let ready!: () => void;
+    const restart = vi.fn(() => new Promise<void>((res) => { ready = res; }));
+    (window as any).claude.engine = { restart };
+    const both = [restartEngineAndContinue('s'), restartEngineAndContinue('s')];
+    ready();
+    await Promise.all(both);
+    box.done();
+    expect(restart).toHaveBeenCalledOnce();
+    expect(box.native.continueTurn).toHaveBeenCalledOnce();
   });
 
   // The button acted only on success: any refusal left the same red card with no reason, however often pressed.

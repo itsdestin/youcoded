@@ -124,14 +124,20 @@ export async function summariseAndContinue(deps: NativeActionDeps): Promise<void
   if (ok) window.claude.native.continueTurn(deps.sessionId);
 }
 
+const restartingFor = new Set<string>();
+
 /** "Restart engine" on the local-engine card: restart it, then run the model again. */
 export async function restartEngineAndContinue(sessionId: string): Promise<void> {
-  if (refusedWhileDisconnected()) return;
+  // The card stays up while the engine boots: a second press must not run the model twice.
+  if (restartingFor.has(sessionId) || refusedWhileDisconnected()) return;
+  restartingFor.add(sessionId);
   try {
     await window.claude.engine.restart();
   } catch (err) {
     announceFailed('restart the local engine', err);
     return;
+  } finally {
+    restartingFor.delete(sessionId);
   }
   window.claude.native.continueTurn(sessionId);
 }
