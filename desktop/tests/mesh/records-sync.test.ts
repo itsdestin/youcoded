@@ -348,3 +348,12 @@ describe('pin, complete and tags are written into the chat\'s record', () => {
     expect(await A.svc.flagsOf(CHAT)).toMatchObject({ priority: true, 'tag:tag_c': true });
   }, 180_000);
 });
+
+describe('effort and Fast chosen before the other devices knew the chat (files.md bug 7)', () => {
+  it('are sent once the Mesh knows the chat, without a restart', async () => {
+    await twoDevices();
+    sides.A.modes[SESSION] = { effort: 'high', fast: true };   // as adoptChatModes leaves them: saved, never announced
+    await W.devs.A.svc.flagChat(CHAT, 'seen', true);
+    await W.until(() => sides.B.modes[SESSION]?.effort === 'high' && sides.B.modes[SESSION]?.fast === true, 'B has them', 30_000);
+  }, 120_000);
+});

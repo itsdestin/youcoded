@@ -14,6 +14,12 @@ export class SessionModeTrust {
   start(sessionId: string, mode: string | null, canBypass: boolean, unsure = false): void { this.sessions.set(sessionId, { mode: mode && isClaudeMode(mode) ? mode : null, canBypass, unsure }); }
   end(sessionId: string): void { this.sessions.delete(sessionId); }
   current(sessionId: string): string | null { return this.sessions.get(sessionId)?.mode ?? null; }
+  /** The mode a move to another device may carry. WHY not `current`: while the chat's own mode was never read, the launch mode is only this device's default,
+   *  and carrying it would make it the chat's mode everywhere. Nothing is carried then. `fromFile` is what the chat's own record says, for a session not tracked here. */
+  moveMode(sessionId: string, fromFile: string | null): string | null {
+    const s = this.sessions.get(sessionId);
+    return s?.unsure ? null : s?.mode ?? fromFile;
+  }
 
   /** A mode read off the screen. Returns it when it may be kept, else null. */
   fromScreen(sessionId: string, mode: string, steppedAt: number | undefined, now: number): string | null {

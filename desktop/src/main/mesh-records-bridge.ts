@@ -113,6 +113,16 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
     const s = await mesh.settingsOf(chat);
     const effort = typeof s.effort === 'string' && (EFFORT_VALUES as readonly string[]).includes(s.effort) ? s.effort : undefined;
     await (d.chatModes?.apply ?? applyChatModes)(p.id, { effort, fast: asBool(s.fast) });
+    await shareChatModes(chat, p.id);
+  }
+  // The values this device holds for a chat the Mesh knows but has no value for: they go in, so the other devices show them. Never over a value the Mesh already has.
+  // WHY on every change of a chat and not only at start: values chosen in a new chat's first seconds are saved before the Mesh knows the chat, and nothing announced them again.
+  async function shareChatModes(chat: string, id: string): Promise<void> {
+    const own = await (d.chatModes?.of ?? chatModesOf)(id); if (own.effort === undefined && own.fast === undefined) return;
+    if (!(await mesh.knowsChat(chat))) return;
+    const have = await mesh.settingsOf(chat);
+    if (own.effort !== undefined && have.effort === undefined) await mesh.setSetting(chat, 'effort', own.effort);
+    if (own.fast !== undefined && have.fast === undefined) await mesh.setSetting(chat, 'fast', own.fast);
   }
   // WHY only a chat this device already has a record for: setNote on an id with no record would make one (a blank "phantom" the app prunes and the other devices would see, conversations/service.ts C1). The note is applied the next time the chat changes
   // (its first claim, a reply), which is when its record appears.
@@ -183,17 +193,9 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       for (const name of on) if (!(name in have)) await mesh.flagChat(key, name, true);
     }
   }
-  // The values this device holds for chats the Mesh knows but has no value for yet (a chat set up before this existed): they go in once, so the other devices show them. Never over a value the Mesh already has.
   async function importChatModes(): Promise<void> {
     const store = d.store(); if (!store) return;
-    for (const rec of await store.list('claude')) {
-      const own = await (d.chatModes?.of ?? chatModesOf)(rec.id); if (own.effort === undefined && own.fast === undefined) continue;
-      const key = `claude-code:${rec.id}`;
-      if (!(await mesh.knowsChat(key))) continue;
-      const have = await mesh.settingsOf(key);
-      if (own.effort !== undefined && have.effort === undefined) await mesh.setSetting(key, 'effort', own.effort);
-      if (own.fast !== undefined && have.fast === undefined) await mesh.setSetting(key, 'fast', own.fast);
-    }
+    for (const rec of await store.list('claude')) await shareChatModes(`claude-code:${rec.id}`, rec.id);
   }
   async function applyAll(): Promise<void> {
     for (const r of await mesh.recordSettings()) await applyKey(r.key);

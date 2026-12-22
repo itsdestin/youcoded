@@ -17,6 +17,7 @@ const bare = (): string => { const d = path.join(tmp('github-'), 'yc-project.git
 const write = (root: string, f: string, text: string): void => { fs.writeFileSync(path.join(root, f), text); };
 const files = (root: string): string[] => fs.readdirSync(root).filter((f) => !f.startsWith('.')).sort();
 const read = (root: string, f: string): string => fs.readFileSync(path.join(root, f), 'utf8');
+const oldHistories = (root: string): string[] => fs.readdirSync(path.join(root, '.youcoded')).filter((n) => n.startsWith('sync.old-'));
 const olderSync = async (name: string, url: string): Promise<{ space: SyncSpace; git: GitTransport }> => {
   const root = path.join(tmp(`gh-${name}-`), 'work'); fs.mkdirSync(root, { recursive: true });
   const space: SyncSpace = { id: 'project:work', kind: 'project', root };
@@ -42,6 +43,14 @@ async function mesh(on: Record<string, string[]>, off: Record<string, string[]> 
   await A.svc.reconcileSyncedProjects(); await B.svc.reconcileSyncedProjects();
   return { A, B };
 }
+async function restart(a: string[], b: string[]): Promise<void> {
+  for (const [n, on] of [['A', a], ['B', b]] as const) {
+    await W.stop(n);
+    const d = await W.boot(n, { oldSyncTwoWay: () => false, syncedProjects: async () => ({ on, off: [] }) });
+    await d.svc.reconcileSyncedProjects();
+    for (const f of on) await d.svc.sharedProject(f)!.pump();
+  }
+}
 const rounds = async (ra: string, rb: string, A: { svc: { sharedProject(f: string): { pump(): Promise<unknown> } | null } }, B: typeof A, cond: () => boolean): Promise<void> => {
   await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); return cond(); }, 'the two copies combine', 120_000, 500);
 };
@@ -56,6 +65,19 @@ describe('projects already synced through GitHub', () => {
     const want = ['edited.txt', 'new-a.txt', 'new-b.txt', 'shared.txt'];
     await rounds(ra, rb, A, B, () => JSON.stringify(files(ra)) === JSON.stringify(want) && JSON.stringify(files(rb)) === JSON.stringify(want));
     expect(read(rb, 'edited.txt')).toBe('first\nmore on A\n');
+    // the set-aside older history is kept for this run; a later start, finding it holds nothing the new one does not, removes it
+    for (const r of [ra, rb]) expect(oldHistories(r)).toHaveLength(1);
+    await restart([ra], [rb]);
+    for (const r of [ra, rb]) expect(oldHistories(r)).toEqual([]);
+  }, 400_000);
+
+  it('an older history holding anything the new one does not is kept', async () => {
+    const { ra, rb } = await synced();
+    const old = (args: string[]): string => execFileSync('git', ['--git-dir', path.join(ra, '.youcoded', 'sync.git'), ...args], { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
+    old(['update-ref', 'refs/heads/kept-aside', old(['commit-tree', 'HEAD^{tree}', '-m', 'only here'])]);
+    await mesh({ A: [ra], B: [rb] });
+    await restart([ra], [rb]);
+    expect(oldHistories(ra)).toHaveLength(1); expect(oldHistories(rb)).toEqual([]);
   }, 400_000);
 
   it('combine when one device had not fetched the newest GitHub version', async () => {

@@ -38,3 +38,28 @@ export function githubProjectId(url: string): string {
   const same = url.trim().toLowerCase().replace(/\/+$/, '').replace(/\.git$/, '');
   return `${GITHUB_PROJECT_PREFIX}${createHash('sha256').update(same).digest('hex').slice(0, 32)}`;
 }
+
+/**
+ * Remove a set-aside older history ONLY when every commit it can still reach (all refs and reflogs) is in the current history, and the current history
+ * is complete. Then it holds nothing the project does not; any doubt (unreadable, untrusted, one commit missing) keeps it.
+ * `justSetAside` is the one set aside by this very start: it stays until a later start has found the new history sound.
+ */
+export async function removeCoveredOldHistories(root: string, histDir: string, justSetAside?: string): Promise<number> {
+  const dir = path.join(root, '.youcoded');
+  const olds = (await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no hidden folder */)).filter((n) => /^sync\.old-\d+\.git$/.test(n) && n !== justSetAside);
+  if (olds.length === 0) return 0;
+  const current = new CarrierGit({ gitDir: histDir, cwd: root });
+  const complete = await current.run(['rev-list', '--objects', '--quiet', 'refs/heads/main'], { ok: true });
+  if (complete.code !== 0) return 0;
+  const held = new Set((await current.run(['rev-list', 'refs/heads/main'])).out.split('\n').filter(Boolean));
+  let removed = 0;
+  for (const name of olds) {
+    const gitDir = path.join(dir, name);
+    if (await inspectSyncRepo(gitDir, root)) continue;
+    const listed = await new CarrierGit({ gitDir, cwd: root }).run(['rev-list', '--all', '--reflog'], { ok: true });
+    const commits = listed.out.split('\n').filter(Boolean);
+    if (listed.code !== 0 || commits.length === 0 || commits.some((c) => !held.has(c))) continue;
+    await fs.promises.rm(gitDir, { recursive: true, force: true }); removed++;
+  }
+  return removed;
+}

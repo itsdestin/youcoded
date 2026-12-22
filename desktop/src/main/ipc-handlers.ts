@@ -2731,7 +2731,7 @@ export function registerIpcHandlers(
     claudeSignIn: async () => { claudeAccount.invalidate(); return signInForTakeover(await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))); },
     providerOf: (id) => runtime?.nativeHost.providerForSession(id) ?? null,
     // WHY the kept value for Claude Code (review F3): this one is sealed into a take-over and launched on the other device
-    modeOf: (id) => (chatOnlyModes.has(id) ? chatOnlyModes.get(id)! : modeTrust.current(id) ?? runtime?.records.facts(id)?.permissionMode ?? null),
+    modeOf: (id) => (chatOnlyModes.has(id) ? chatOnlyModes.get(id)! : modeTrust.moveMode(id, runtime?.records.facts(id)?.permissionMode ?? null)),
     modelsFor: (rt) => rt === 'native' ? nativeModels(runtime) : Promise.resolve(claudeModels()),
     startingFor: (conversationId) => startingConversations.has(conversationId) || sessionManager.listSessions().some((i) => i.status !== 'destroyed' && i.provider !== 'native' && i.resumeSessionId === conversationId),
   }));

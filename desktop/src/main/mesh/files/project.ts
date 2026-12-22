@@ -42,7 +42,7 @@ import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { hasMeshMarker, isOlderSyncHistory, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
 import type { CborValue } from '../crypto/cbor';
-import { GITHUB_PROJECT_PREFIX, githubProjectId, olderGitHubHistory } from './github-history';
+import { GITHUB_PROJECT_PREFIX, githubProjectId, olderGitHubHistory, removeCoveredOldHistories } from './github-history';
 
 /** The part of the link this carrier uses (a real `Link` satisfies it; so does a fake in a test). */
 export interface FilesLink {
@@ -248,9 +248,11 @@ export class MeshProject {
       if (olderHistory && (await (this.o.oldSyncTwoWay?.() ?? true))) throw new Error('This folder is already kept in sync by the older sync; project files cannot share it as well.');
       // WHY moved aside and not adopted (every way of registering a project passes through here): a history with an `origin` and no mesh marker is the older sync's, with GitHub's `main` behind it. The new system starts its OWN
       // history next to it; the old one is renamed, never deleted (the person's GitHub copy and any backup commits stay recoverable).
+      let justSetAside: string | undefined;
       if (olderHistory && !(await hasMeshMarker(this.root))) {
         const dir = path.join(this.root, '.youcoded');
-        await fs.promises.rename(path.join(dir, 'sync.git'), path.join(dir, `sync.old-${Date.now()}.git`));
+        justSetAside = `sync.old-${Date.now()}.git`;
+        await fs.promises.rename(path.join(dir, 'sync.git'), path.join(dir, justSetAside));
       }
       // WHY the marker BEFORE the history exists: a start that fails half way still leaves "this hidden history is mesh's own", so the next try adopts it (after the usual trust check) instead of calling it foreign
       await writeMeshMarker(this.root, this.o.projectId, this.o.unpacking === true);
@@ -273,6 +275,9 @@ export class MeshProject {
       await ensureDir(this.meshDir);
       await this.loadState();
       await this.continueOlderHistory();
+      // WHY after it: an older history whose every commit is now in this one is a second copy of it on the disk
+      try { await removeCoveredOldHistories(this.root, this.histDir, justSetAside); }
+      catch (e) { this.log(`could not tidy an older history (it stays): ${(e as Error).message.slice(0, 120)}`); }
       await this.recoverLocked();
     });
   }
