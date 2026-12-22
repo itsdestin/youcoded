@@ -110,7 +110,7 @@ describe('update', () => {
     await p.install('x'); await p.install('y');
     fs.writeFileSync(path.join(plugins(), 'x', 'MINE.txt'), 'my edit');
 
-    const changed = await p.update('x');
+    const changed = await p.update('x', true);
     const untouched = await p.update('y');
 
     expect(changed.keptCopy).toBeTruthy();
