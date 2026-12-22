@@ -14,12 +14,13 @@ import type { MarketplaceUser } from "../../main/marketplace-auth-store";
 import { useOnRemoteReconnect } from "../hooks/useOnRemoteReconnect";
 import { getCapabilities, deviceNoun } from "../platform";
 import { announceSessionLost } from "../utils/session-lost-notice";
+import { stripInvokeWrapper } from "../utils/ipc-error";
 
 interface AccountCtx {
   signedIn: boolean;
   user: MarketplaceUser | null;
   signInPending: boolean;
-  /** Why the last sign-in attempt failed, else null; cleared when a new one starts. */
+  /** Why the last sign-in attempt failed, as a whole sentence (screens add what to do), else null. */
   signInError: string | null;
   /** Device-code sign-in. On failure sets `signInError` (never rejects). */
   startSignIn(): Promise<void>;
@@ -33,6 +34,12 @@ interface AccountCtx {
   /** Throws with the server's message on 400/409. */
   setHandle(handle: string): Promise<void>;
   deleteAccount(): Promise<void>;
+}
+
+/** "Sign-in failed: <what the server said>." with no doubled full stop. */
+function failedSentence(said?: string): string {
+  const detail = stripInvokeWrapper(said ?? "").replace(/[\s.]+$/, "");
+  return detail ? `Sign-in failed: ${detail}.` : "Sign-in failed.";
 }
 
 const AccountContext = createContext<AccountCtx | null>(null);
@@ -121,7 +128,7 @@ export function AccountProvider({
       const startRes = await window.claude.account.start();
       if (cancelledRef.current || signInEpoch.current !== epoch) return;
       if (!startRes.ok) {
-        throw new Error(`sign-in start failed: ${startRes.message ?? "unknown error"}`);
+        throw new Error(failedSentence(startRes.message));
       }
       const { device_code } = startRes.value;
 
@@ -130,14 +137,14 @@ export function AccountProvider({
       while (true) {
         if (cancelledRef.current || signInEpoch.current !== epoch) return;
         if (Date.now() > deadline) {
-          throw new Error(`Sign-in didn't finish. Finish signing in with your web browser on this ${deviceNoun()}, then try again.`);
+          throw new Error(`Sign-in didn't finish. Finish signing in with your web browser on this ${deviceNoun()}.`);
         }
 
         const pollRes = await window.claude.account.poll(device_code);
         if (cancelledRef.current || signInEpoch.current !== epoch) return;
 
         if (!pollRes.ok) {
-          throw new Error(`sign-in poll failed: ${pollRes.message ?? "unknown error"}`);
+          throw new Error(failedSentence(pollRes.message));
         }
         const pollData = pollRes.value;
 
@@ -152,7 +159,8 @@ export function AccountProvider({
     } catch (err) {
       // Callers `void startSignIn()`, so surface the failure through context.
       if (!cancelledRef.current && signInEpoch.current === epoch) {
-        setSignInError(err instanceof Error ? err.message : "sign-in failed");
+        const text = err instanceof Error ? err.message : "";
+        setSignInError(text.startsWith("Sign-in ") ? text : failedSentence(text));
       }
     } finally {
       if (signInAttempt.current === attempt) setSignInPending(false);

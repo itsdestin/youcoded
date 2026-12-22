@@ -63,7 +63,7 @@ export default function SignInPromptModal({ open, onClose, title, message }: Pro
           )}
           {signInPending && <Button variant="ghost" size="sm" onClick={cancelSignIn}>Cancel</Button>}
           {signInError && !signInPending && (
-            <FieldError as="p" className="text-center">Sign-in failed: {signInError}. Try again.</FieldError>
+            <FieldError as="p" className="text-center">{signInError} Try again.</FieldError>
           )}
         </div>
       </OverlayPanel>

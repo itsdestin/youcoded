@@ -41,7 +41,7 @@ function SignInCard() {
       </Button>
       {signInPending && <Button variant="secondary" className="w-full" onClick={cancelSignIn}>Cancel</Button>}
       {signInError && !signInPending && (
-        <FieldError as="p">Sign-in failed: {signInError}. Try again.</FieldError>
+        <FieldError as="p">{signInError} Try again.</FieldError>
       )}
     </div>
   );

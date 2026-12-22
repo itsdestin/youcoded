@@ -317,7 +317,7 @@ function SignInScreen() {
       {/* knowledge-debt #6: surface a failed sign-in instead of silently
           swallowing it. FieldError: the design guide's error line. */}
       {signInError && !signInPending && (
-        <FieldError as="p" size="2xs" className="text-center max-w-xs">Sign-in failed: {signInError}. Try again.</FieldError>
+        <FieldError as="p" size="2xs" className="text-center max-w-xs">{signInError} Try again.</FieldError>
       )}
     </div>
   );

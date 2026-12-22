@@ -213,7 +213,7 @@ function SignedOutBody({
         {signInPending ? 'Signing in…' : 'Sign in to YouCoded'}
       </Button>
       {signInPending && <Button variant="secondary" className="w-full" onClick={cancelSignIn}>Cancel</Button>}
-      {signInError && !signInPending && <FieldError as="p">Sign-in failed: {signInError}. Try again.</FieldError>}
+      {signInError && !signInPending && <FieldError as="p">{signInError} Try again.</FieldError>}
     </div>
   );
 }

@@ -422,7 +422,8 @@ describe("AccountProvider", () => {
       getByTestId("go").click();
       await vi.advanceTimersByTimeAsync(STEP_MS);
     });
-    expect(getByTestId("signin-error").textContent).toContain("auth server down");
+    // One sentence the screens can put " Try again." after: no internal step name, no doubled full stop.
+    expect(getByTestId("signin-error").textContent).toBe("Sign-in failed: auth server down.");
     expect(getByTestId("pending").textContent).toBe("idle");
 
     // Retry succeeds — startSignIn clears signInError at entry and it stays clear.
