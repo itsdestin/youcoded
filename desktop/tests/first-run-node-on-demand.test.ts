@@ -130,7 +130,6 @@ describe('"Log in with Claude" Cancel during the link wait', () => {
     const kill = vi.fn(() => deliver(null));
     m.startOAuthLogin.mockReturnValue({
       url: null, kill, onExit: vi.fn(),
-      onExit: vi.fn(),
       waitForUrl: () => new Promise<string | null>((r) => { deliver = r; }),
     } as never);
 
