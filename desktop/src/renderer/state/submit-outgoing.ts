@@ -5,6 +5,7 @@
 //
 // Every send carries an id the screen makes up (`newSendId`). The computer's record notes the ids it received, so a screen that loses its connection
 // mid-send can ask afterwards whether the message arrived (state/send-reconcile.ts) instead of guessing. It is NEVER resent by itself.
+import { noteSendFailed } from './chat-notice-store';
 import type { ChatAction, SessionChatState } from './chat-types';
 import type { NativeSendResult, SessionProvider } from '../../shared/types';
 import type { ConversationQueueReply } from '../../shared/conversation-queue-channel-types';
@@ -177,11 +178,12 @@ function sendToClaudeLegacy(o: OutgoingSend, sendId: string): string {
     void requestClaudeControl(o.sessionId, { kind: 'send-text', text: o.ptyText, sendId }).then((result) => {
       if (result.status === 'unavailable') {
         // The transport has positively proved no operation was dispatched. Recheck focus after the round trip.
-        if (screenInputBlock(o.sessionId)) { o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: 'not-sent' }); return; }
+        if (screenInputBlock(o.sessionId)) { o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: 'not-sent' }); noteSendFailed(o.sessionId); return; }
         o.dispatch({ type: 'SEND_TRANSPORT', sessionId: o.sessionId, sendId, transport: 'pty' });
         window.claude.session.sendInput(o.sessionId, o.ptyText + '\r', undefined, sendId);
       } else if (result.status === 'unknown' || result.status === 'rejected') {
         o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: result.status === 'unknown' ? 'unsure' : 'not-sent' });
+        if (result.status === 'rejected') noteSendFailed(o.sessionId);
       }
     });
     if (optimisticScreen()) setTimeout(() => window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT)), CC_SEND_CHECK_MS);
@@ -336,6 +338,7 @@ export function retainFailedOutgoing(o: OutgoingSend, out: Extract<NativeOutcome
   // WHY a recoverable note: never overwrite a newer draft or silently discard the earlier text/files.
   o.dispatch({ type: 'UNSENT_RETAINED', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths,
     sendId: out.sendId, note: out.result ? 'not-sent' : 'unsure' });
+  if (out.result) noteSendFailed(o.sessionId);
   if (!out.result && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
 }
 

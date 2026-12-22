@@ -3787,6 +3787,14 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // rename writer (renames are emitted by the main process's auto-namer), so
   // there is nothing in a browser-only workbench that could trigger one.
   let unseenOpened = false;
+  // `?lights=notify`: one conversation for each word the assistant or the app can put on a light (card #232).
+  const light = (s: Record<string, unknown>) => ({ working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: false, ...s });
+  const PRACTICE_LIGHTS: Record<string, ReturnType<typeof light>> = typeof location === 'undefined' || new URLSearchParams(location.search).get('lights') !== 'notify' ? {} : {
+    'wb-1': light({ working: true, note: 'Draft ready' }),
+    'wb-3': light({ awaitingCount: 1, haltedCount: 1, alerts: 1, note: 'Needs your answer' }),
+    'wb-4': light({ mayNeedYou: true }),
+    'wb-5': light({ ready: true, note: 'Tests passing' }),
+  };
   const summarySubs = new Set<() => void>();
   const on: Ns<'on'> & {
     sessionMetaChanged: (fn: (id: string, meta: any) => void) => () => void;
@@ -3803,7 +3811,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // One finished reply nobody has opened yet, so the blue "Response Ready" light can be reviewed. The real answer comes from the computer
     // (main/reply-attention.ts); opening the chat clears it here too (attention.presence below).
     sessionSummary: (cb) => {
-      const say = () => cb({ summaries: { 'wb-6': { working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: !unseenOpened } } });
+      const say = () => cb({ summaries: { 'wb-6': { working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: !unseenOpened }, ...PRACTICE_LIGHTS } });
       summarySubs.add(say); say();
       return () => { summarySubs.delete(say); };
     },

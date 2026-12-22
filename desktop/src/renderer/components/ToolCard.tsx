@@ -43,6 +43,7 @@ import { AdminRunStrip } from './permissions/AdminRunStrip';
 import { describeChatsearchCall, COPY } from '../../shared/chatsearch-refs';
 import { AgyAskDetails, isAgyAsk, isAgyHelperAsk } from './tool-views/AgyAskDetails';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../shared/send-user-link';
+import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_USER_TOOL, notifyFieldsOf } from '../../shared/notify-user';
 import { bareDocCommentsToolName } from '../../shared/doc-comments-mcp';
 import { endedTag } from '../utils/tool-outcome';
 import { mayReplaceFile, toolActionLabel } from '../utils/tool-group-summary';
@@ -299,6 +300,8 @@ export function friendlyToolDisplay(
       };
     }
 
+    // "Notify user" is not drawn in the chat; this title is for places that list every step.
+    case CLAUDE_CODE_NOTIFY_TOOL: case NOTIFY_USER_TOOL: return { label: 'Notified you', detail: `· ${notifyFieldsOf(input).label}` };
     case 'Write': {
       // Fix: a non-string file_path crashed basename().
       const fp = asString(input.file_path);

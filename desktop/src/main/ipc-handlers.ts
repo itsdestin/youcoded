@@ -1410,7 +1410,6 @@ export function registerIpcHandlers(
     deliver: (payload) => { send(SESSION_SUMMARY_CHANNEL, payload); remoteServer?.broadcast({ type: SESSION_SUMMARY_CHANNEL, payload }); },
     hasAudience: statusPush.hasAudience,
     onPhoneConnected: remoteServer ? (listener) => remoteServer.onStatusChange((status) => { if (status.clientCount > 0) listener(); }) : undefined,
-    hasPhone: () => (remoteServer?.getClientCount() ?? 0) > 0,
   });
   // WHY (one-core R5-3): a dot a phone draws from the summary must change when the session does, not on the next 10 s tick.
   runtime.records.onSummaryChange(() => summaryPush.notify());

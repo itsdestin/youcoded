@@ -1177,13 +1177,12 @@ function AppInner() {
     const withSummaries = mergeSummaryStatuses({ base: merged, sessionIds: sessions.map((s: any) => s.id), summaries: phoneSummaries });
     // WHY its own step AFTER both merges (review 2, B1): mergeSummaryStatuses hands back its input untouched when `summaries`
     // is null (always so on the computer's own window), so a dot added before it would be skipped there. A failure the person
-    // has not seen is red whatever the chat's own colour is.
+    // has not seen is amber, unless the chat is red.
     return withFailureDots(withSummaries, unseenFailureIds);
   }, [sessionAttention, attentionSummary, sessions, windowDirectory, statusData.attentionMap, phoneSummaries, unseenFailureIds]));
 
-  // Play the 'attention' sound when any session transitions to red (awaiting approval). WHY once per burst on a phone: a reconnect
-  // can report many already-waiting sessions at once; see useAttentionSound. The computer's windows are unchanged.
-  useAttentionSound(sessions, sessionStatuses, !!phoneSummaries);
+  // The alert sound: once per card that halts a conversation (useAttentionSound says why it counts cards).
+  useAttentionSound(sessions, sessionStatuses, !!phoneSummaries, sessionSummaries);
   // Remote attention diffing: tracks the last-seen attentionMap from status:data
   // so we only dispatch ATTENTION_STATE_CHANGED when a session's state actually flips.
   // On desktop, useAttentionClassifier already handles this locally (no-op here because
@@ -1245,7 +1244,8 @@ function AppInner() {
       currentIds.add(sid);
       // Thread the same dot color the main switcher renders for this
       // session so the buddy pill's dot is visually identical.
-      const next = { attentionState: info.attentionState, awaitingApproval: info.awaitingApproval, status: info.status };
+      // WHY the merged colour (card #232): this window alone knows of a failure notice it raised, and the buddy must show it too.
+      const next = { attentionState: info.attentionState, awaitingApproval: info.awaitingApproval, status: sessionStatuses.get(sid) ?? info.status };
       const last = prev.get(sid);
       if (!last
         || last.attentionState !== next.attentionState
@@ -1262,7 +1262,7 @@ function AppInner() {
         prev.delete(sid);
       }
     }
-  }, [sessionAttention, sessions]);
+  }, [sessionAttention, sessionStatuses, sessions]);
 
   // The buddy chat is showing one of this window's sessions: its red failure dot was looked at too. (Blue is the computer's to clear.)
   useEffect(() => window.claude?.buddy?.onSeenInBuddy?.((sid: string) => markFailureSeen(sid)), []);

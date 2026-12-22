@@ -1,4 +1,4 @@
-// Attaching YouCoded's SendUserLink tool to a CLAUDE CODE session.
+// Attaching YouCoded's SendUserLink and NotifyUser tools to a CLAUDE CODE session.
 //
 // Claude Code ships SendUserFile and no link equivalent, so the app gives each
 // session it launches a one-tool MCP server of its own. Everything here is
@@ -25,6 +25,7 @@ import type { ToolServerConfig } from './agy/tool-files';
 import fs from 'fs';
 import path from 'path';
 import { CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_MCP_SERVER_ID } from '../shared/send-user-link';
+import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_INSTRUCTION } from '../shared/notify-user';
 
 /** The MCP server, verbatim. Held in String.raw so the embedded copy stays
  *  byte-identical to the Android asset — the server source therefore may not
@@ -87,6 +88,44 @@ var TOOL = {
   },
 };
 
+// Notify the user (shared/notify-user.ts, card #232). This server only checks the input: the app reads the call itself. The wording is the
+// native tool's, pinned by tests/claude-code-mcp.test.ts.
+var NOTIFY_TOOL_NAME = 'NotifyUser';
+var NOTIFY_LABEL_MAX = 24;
+
+var NOTIFY_TOOL = {
+  name: NOTIFY_TOOL_NAME,
+  // Claude Code hides an MCP tool behind its tool search unless it carries this, and a model then never learns what the tool is for.
+  _meta: { 'anthropic/alwaysLoad': true },
+  description: [
+    'Notify the user with a short label of your own. It shows on this conversation in their list, where they may be looking at another one. Nothing of it shows in the conversation itself.',
+    'Use it when something is worth coming back for: a result or draft is ready, a checkpoint they could steer from while you keep working, or a finished job you can name better than the app can.',
+    'The app itself tells them when you finish, so skip this for quick answers, routine progress, and pauses where you only wait for your own helpers or background work.',
+    'Say everything they need to know or decide, a question included, in your reply.',
+  ].join(' '),
+  inputSchema: {
+    type: 'object',
+    properties: {
+      label: { type: 'string', minLength: 1, description: 'Two or three words, such as Draft ready or Tests passing. At most 24 characters.' },
+      needs_answer: { type: 'boolean', description: 'Rare. True only when you are stopping and nothing at all can move forward until the user answers. Leave it out for an optional question, an offer to do more, or when other work can continue.' },
+    },
+    required: ['label'],
+    additionalProperties: false,
+  },
+};
+
+function callNotify(id, args) {
+  var label = typeof args.label === 'string' ? args.label.trim() : '';
+  if (!label) {
+    replyResult(id, { content: [{ type: 'text', text: 'NotifyUser failed — nothing was shown: label must be a non-empty string.' }], isError: true });
+    return;
+  }
+  var text = label.length > NOTIFY_LABEL_MAX
+    ? 'Notified the user. The label was cut to ' + NOTIFY_LABEL_MAX + ' characters in their list; keep labels to two or three words.'
+    : 'Notified the user.';
+  replyResult(id, { content: [{ type: 'text', text: text }], isError: false });
+}
+
 function write(msg) {
   process.stdout.write(JSON.stringify(msg) + '\n');
 }
@@ -135,6 +174,7 @@ function validate(links) {
 
 function callTool(id, params) {
   var name = params && params.name;
+  if (name === NOTIFY_TOOL_NAME) { callNotify(id, (params && params.arguments) || {}); return; }
   if (name !== TOOL_NAME) {
     replyError(id, -32602, 'Unknown tool: ' + String(name));
     return;
@@ -182,7 +222,7 @@ function handle(msg) {
     return;
   }
   if (method === 'ping') { replyResult(id, {}); return; }
-  if (method === 'tools/list') { replyResult(id, { tools: [TOOL] }); return; }
+  if (method === 'tools/list') { replyResult(id, { tools: [TOOL, NOTIFY_TOOL] }); return; }
   if (method === 'tools/call') { callTool(id, msg.params); return; }
   replyError(id, -32601, 'Unknown method: ' + String(method));
 }
@@ -223,6 +263,8 @@ export interface ClaudeCodeMcpDeployment {
   servers: Record<string, ToolServerConfig>;
   /** The exact CLI flags to append when spawning `claude`. */
   args: string[];
+  /** For `--append-system-prompt`: when to use NotifyUser. Text and not a file: it has no quotes or braces for a Windows command line to break. */
+  appendPrompt: string;
 }
 
 /** Directory name under userData — its own folder so the two files are
@@ -270,5 +312,5 @@ export function deployClaudeCodeLinkMcp(baseDir: string, nodePath: string): Clau
   // A FILE path, not inline JSON: --mcp-config accepts either, but these args
   // reach node-pty, which re-joins them into a single command line on Windows.
   // A path carries no quotes or braces that have to survive that; JSON does.
-  return { serverPath, configPath, servers: config.mcpServers, args: ['--mcp-config', configPath, '--allowedTools', CLAUDE_CODE_LINK_TOOL] };
+  return { serverPath, configPath, servers: config.mcpServers, args: ['--mcp-config', configPath, '--allowedTools', CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_NOTIFY_TOOL], appendPrompt: `You are running inside YouCoded. ${NOTIFY_INSTRUCTION}` };
 }
