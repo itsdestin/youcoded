@@ -14,6 +14,7 @@ import { synthesizeLocalThemeEntries, type LocalThemeRecord } from './local-them
 import { generateThemePreview } from './theme-preview-generator';
 import { SkillConfigStore } from './skill-config-store';
 import { themeFingerprint } from '../shared/theme-fingerprint';
+import { marketplaceHome } from './plugin-files';
 import { formatBytes } from '../shared/format-bytes';
 
 // Registry is fetched from this URL (GitHub Pages or raw GitHub)
@@ -209,6 +210,20 @@ export class ThemeMarketplaceProvider {
         }
       }
 
+      // An update replaces the folder's files: keep the old theme (one copy) in case it was edited here,
+      // and remove what the new version dropped. Only files an install itself recorded are removed.
+      const previous = this.configStore?.getPackage?.(`theme:${slug}`);
+      if (previous && fs.existsSync(themeDir)) {
+        const backup = path.join(marketplaceHome(), 'previous', `theme-${slug}`);
+        await fs.promises.rm(backup, { recursive: true, force: true });
+        await fs.promises.cp(themeDir, backup, { recursive: true });
+        const written = new Set(downloads.map((d) => d.resolved));
+        for (const relative of previous.themeFiles ?? []) {
+          const old = path.resolve(themeDir, relative);
+          if (old.startsWith(themeDir + path.sep) && !written.has(old)) await fs.promises.rm(old, { force: true });
+        }
+      }
+
       await fs.promises.mkdir(path.join(themeDir, 'assets'), { recursive: true });
       for (const { resolved, buffer } of downloads) {
         await fs.promises.mkdir(path.dirname(resolved), { recursive: true });
@@ -233,6 +248,7 @@ export class ThemeMarketplaceProvider {
             // WHY: remember which file list we just installed so a later in-place edit (same
             // version number) is noticed. Undefined when the store listed no hashes -> stays quiet.
             themeFingerprint: themeFingerprint(entry),
+            themeFiles: Object.keys(entry.assetUrls ?? {}),
             components: [{
               type: 'theme',
               path: themeDir,

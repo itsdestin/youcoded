@@ -6,6 +6,7 @@ import { scanSkills } from './skill-scanner';
 import { SkillConfigStore } from './skill-config-store';
 import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, materializePinnedSource, readPluginVersion, isPluginInstalled, marketplaceCacheDir, sweepStaleUpgradeDirs, type InstallResult, upgradePluginFromGit } from './plugin-installer';
 import { pluginInstallDir, YOUCODED_PLUGINS_DIR } from './claude-code-registry';
+import { folderHash, readGitHead } from './plugin-files';
 import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } from './plugin-blocklist';
 import { reconcileHooks } from './hook-reconciler';
 import { reconcileMcp } from './mcp-reconciler';
@@ -291,6 +292,8 @@ export class LocalSkillProvider {
         removable: true,
         // The commit actually checked out; the marketplace's update comparison is silent without it.
         ...(result.status === 'installed' && result.commit ? { commit: result.commit } : {}),
+        ...(marketplaceEntry.catalog?.sourceTree ? { tree: marketplaceEntry.catalog.sourceTree } : {}),
+        filesHash: folderHash(pluginInstallDir(id)) || undefined,
         components: [{
           type: 'plugin',
           // New install location under our Claude Code marketplace root —
@@ -311,7 +314,7 @@ export class LocalSkillProvider {
   }
 
   // Update re-runs the install with the latest entry over the same folder.
-  async update(id: string): Promise<{ ok: boolean; newVersion?: string; error?: string }> {
+  async update(id: string): Promise<{ ok: boolean; newVersion?: string; error?: string; keptCopy?: string }> {
     // Built-in plugins move only with the app (to the commit it was built with).
     if (isBundledPlugin(id)) return { ok: false, error: 'Built-in plugins are updated together with the app.' };
     if ((await this.offSwitch.getList()).has(id)) return { ok: false, error: BLOCKED_MESSAGE };
@@ -362,34 +365,43 @@ export class LocalSkillProvider {
       const installDir = pluginInstallDir(id);
       // installPlugin will not overwrite a local-source install, so replace the tree here or Update does nothing.
       let gitUpgradeCommit: string | undefined;
+      let keptCopy: string | undefined;
+      const installedHash = this.configStore.getPackage(id)?.filesHash;
       if (result.status === 'already_installed' && marketplaceEntry.sourceType === 'local') {
         // WHY: the catalog's scanned commit; third-party `local` plugins refuse to update without it.
-        const upgradeResult = await upgradePluginFromLocal(id, marketplaceEntry.sourceRef || id, marketplaceEntry.sourceMarketplace, marketplaceEntry.catalog?.sourceCommit);
+        const upgradeResult = await upgradePluginFromLocal(id, marketplaceEntry.sourceRef || id, marketplaceEntry.sourceMarketplace, marketplaceEntry.catalog?.sourceCommit, installedHash);
         if (upgradeResult.status !== 'installed') {
           return { ok: false, error: (upgradeResult as any).error ?? 'Update failed' };
         }
         // WHY: a pinned third-party update reports the commit it landed on; ours report none.
         gitUpgradeCommit = upgradeResult.commit;
+        keptCopy = upgradeResult.keptCopy;
       } else if (result.status === 'already_installed'
                  && (marketplaceEntry.sourceType === 'url' || marketplaceEntry.sourceType === 'git-subdir')) {
         // Git sources return 'already_installed' before any clone. This clones into staging and swaps only on success.
-        const upgradeResult = await upgradePluginFromGit(marketplaceEntry);
+        // WHY the flattened pin: the listing keeps the scanned commit under `catalog`.
+        const upgradeResult = await upgradePluginFromGit({ ...marketplaceEntry, sourceCommit: marketplaceEntry.catalog?.sourceCommit }, installedHash);
         if (upgradeResult.status !== 'installed') {
           return { ok: false, error: (upgradeResult as any).error ?? 'Update failed' };
         }
         gitUpgradeCommit = upgradeResult.commit;
+        keptCopy = upgradeResult.keptCopy;
       }
       // plugin.json's version, the same number space as the index the screen compares with.
       const newVersion = readPluginVersion(installDir) ?? entry.version;
       // Record a commit only when files were rewritten, or a no-op clears the update badge.
       const landedCommit = result.status === 'installed' ? result.commit : gitUpgradeCommit;
-      this.configStore.updatePackageVersion(id, newVersion || '1.0.0', landedCommit);
+      // WHY stamps only when files were rewritten: otherwise a no-op clears the Update badge.
+      this.configStore.updatePackageVersion(id, newVersion || '1.0.0', landedCommit,
+        result.status === 'installed' || keptCopy !== undefined || gitUpgradeCommit !== undefined || marketplaceEntry.sourceType === 'local'
+          ? { tree: marketplaceEntry.catalog?.sourceTree, filesHash: folderHash(installDir) || undefined }
+          : {});
       this.installedCache = null;
       this.onCacheInvalidated();
 
       // WHY no config check here: the old "required settings missing" result had no reader (no screen ever showed it)
       // and no registry entry declares a settings schema, so it was removed with the unused get/set-config channels.
-      return { ok: true, newVersion };
+      return { ok: true, newVersion, ...(keptCopy ? { keptCopy } : {}) };
     }
 
     return { ok: false, error: result.status === 'failed' ? (result as any).error : 'Update failed' };
@@ -813,7 +825,7 @@ export class LocalSkillProvider {
         continue;
       }
 
-      const r = await upgradePluginFromLocal(id, pin.sourceRef, 'youcoded');
+      const r = await upgradePluginFromLocal(id, pin.sourceRef, 'youcoded', undefined, this.configStore.getPackage(id)?.filesHash);
       if (r.status !== 'installed') {
         out.push({ id, action: 'failed', from: installed ?? undefined, to: available ?? undefined, error: (r as any).error ?? `upgrade did not complete (status: ${r.status})` });
         continue;
@@ -821,7 +833,7 @@ export class LocalSkillProvider {
 
       // The pin's plugin.json may (rarely) carry no version; only record one we actually read.
       const landed = readPluginVersion(installDir) ?? available;
-      if (landed) this.configStore.updatePackageVersion(id, landed);
+      if (landed) this.configStore.updatePackageVersion(id, landed, undefined, { filesHash: folderHash(installDir) || undefined });
       this.installedCache = null;
       this.onCacheInvalidated();
       out.push({ id, action: 'upgraded', from: installed ?? undefined, to: available ?? undefined });
@@ -878,6 +890,11 @@ export class LocalSkillProvider {
           if (!diskVersion) {
             const fallbackDir = resolvePluginDir(id);
             if (fallbackDir) diskVersion = readPluginVersion(fallbackDir);
+          }
+          // Installs from before commits were recorded: a cloned plugin still knows its own.
+          if (!pkg.commit) {
+            const head = readGitHead(pluginComponent.path);
+            if (head) this.configStore.updatePackageVersion(id, pkg.version, head);
           }
           if (!diskVersion || diskVersion === pkg.version) continue;
           // getPackages() returns live objects, so read the old value before the write changes it.
