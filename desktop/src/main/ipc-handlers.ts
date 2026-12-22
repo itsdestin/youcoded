@@ -2,7 +2,7 @@ import { setBrowserAskListener } from './ipc/browser';
 import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
 import type { AgySideUpdateEvent } from '../shared/agy-side-update';
 import { createSessionNamingOps } from './session-naming-ops';
-import { app, IpcMain, BrowserWindow, powerSaveBlocker, webContents } from 'electron';
+import { app, IpcMain, BrowserWindow, webContents } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import { NO_FOLDER_DIR_NAME } from '../shared/no-folder';
@@ -30,6 +30,8 @@ import { RemoteConfig } from './remote-config';
 import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { createStatusFeed } from './status-feed';
+import { createWindowDelivery } from './window-delivery';
+import { createKeepAwake } from './keep-awake';
 import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // Native runtime (platform roadmap Phase 1 Plan A) — the first-party harness
@@ -245,54 +247,7 @@ export function registerIpcHandlers(
   // Broadcast a non-session-scoped event to every renderer. Status data, UI
   // actions, and similar globals must reach every window — not just window 1.
   // Session-scoped events should use sendForSession instead.
-  const send = (channel: string, ...args: any[]) => {
-    if (windowRegistry) {
-      for (const wid of windowRegistry.getWindowIds()) {
-        const wc = webContents.fromId(wid);
-        sendToRenderer(wc, channel, args);
-      }
-      return;
-    }
-    if (!mainWindow.isDestroyed()) sendToRenderer(mainWindow.webContents, channel, args);
-  };
-
-  // Route a session-scoped emit to the owner AND any buddy subscribers.
-  // Ownership and subscription are independent (a buddy window observes a
-  // session without claiming ownership), so events must reach both. Falls
-  // back to the primary mainWindow when neither owner nor subscribers
-  // exist (preserves the existing pre-buddy fallback behavior for
-  // remote-created sessions during Phase 1).
-  // WHY `hold` (one-core R5-2): a window that is being filled with this session (session-open.ts) keeps what it would receive until
-  // its answer is out; `hold` is told each recipient and may take the delivery.
-  const sendForSession = (sessionId: string, channel: string, args: any[], hold?: (windowId: number, deliver: () => void) => boolean) => {
-    // WHY the registry answers this (one-core R5-1): windows and phones are both registry members, one audience question.
-    const audience = windowRegistry?.resolveAudience(sessionId);
-    const ids = audience ? audience.windowIds : [];
-    if (ids.length > 0) {
-      for (const wid of ids) {
-        // wid is a webContents.id, NOT a BrowserWindow.id — different ID
-        // spaces. BrowserWindow.fromId silently returns null for a
-        // webContents.id, so previously every peer-window event fell through
-        // to the mainWindow fallback (window 1). webContents.fromId does the
-        // correct lookup.
-        const generation = rendererGeneration(wid);
-        const deliver = () => {
-          // WHY: a fill held by the old page cannot run in its replacement.
-          sendToRenderer(webContents.fromId(wid), channel, args, generation);
-        };
-        if (hold?.(wid, deliver)) continue;
-        deliver();
-      }
-      return;
-    }
-    // Fallback: no known owner and no subscribers (e.g., remote-created
-    // session pre-assignment). Send to mainWindow so these orphaned events
-    // still reach a renderer. Note: if `ids` was non-empty but every target
-    // webContents was destroyed, the event is silently dropped — the fallback
-    // is only taken when no recipients were identified at all.
-    const leader = windowRegistry?.getLeaderId();
-    sendToRenderer(leader != null ? webContents.fromId(leader) : (!mainWindow.isDestroyed() ? mainWindow.webContents : null), channel, args);
-  };
+  const { send, sendForSession, sendToAllMainWindows, broadcastToAllWindows } = createWindowDelivery(mainWindow, windowRegistry);
 
   // WHY (one-core R5-1): the ONE way a session-scoped push leaves the core — the windows by the registry's audience, every
   // phone, and the session's record. A hand-written sendForSession + broadcast pair is rejected by ast-grep (no-paired-session-send-and-broadcast).
@@ -366,38 +321,7 @@ export function registerIpcHandlers(
     publish(sessionId, IPC.SESSION_META_CHANGED, { sessionId, ...payload }, { windowArgs: [sessionId, payload], everyPhone: true });
   };
 
-  // Broadcast a session-scoped channel to EVERY registered main window. Use this
-  // (not sendForSession) when the payload is self-scoping — i.e. the renderer only
-  // acts on it if it's actually displaying that session — AND the session may have
-  // no registered owner. sendForSession's ownerless fallback targets only the
-  // PRIMARY mainWindow (window 1), which is the wrong window when the session is
-  // shown in a secondary window: the 2026-07-18 "moved pill never appears, session
-  // looks like it vanished" bug. A no-op in non-displaying windows makes the
-  // fan-out safe. (SESSION_MOVED is such a payload: recordMoved is keyed by
-  // sessionId and ignores sessions the window isn't showing.)
-  const sendToAllMainWindows = (channel: string, ...args: any[]) => {
-    const ids = windowRegistry ? windowRegistry.getWindowIds() : [];
-    if (ids.length === 0) {
-      // No registry / nothing registered — preserve the pre-buddy single-window
-      // behavior so the event still reaches a renderer.
-      const leader = windowRegistry?.getLeaderId();
-    sendToRenderer(leader != null ? webContents.fromId(leader) : (!mainWindow.isDestroyed() ? mainWindow.webContents : null), channel, args);
-      return;
-    }
-    for (const wid of ids) {
-      if (windowRegistry && windowRegistry.getKind(wid) !== 'main') continue; // skip buddy floaters
-      const wc = webContents.fromId(wid);
-      if (wc && !wc.isDestroyed()) wc.send(channel, ...args);
-    }
-  };
 
-  // Registry-wide push (not session-scoped): notify every window. Mirrors the
-  // getAllWindows loop already used for 'appearance:sync' / 'update:progress'.
-  const broadcastToAllWindows = (channel: string, payload: any) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) win.webContents.send(channel, payload);
-    }
-  };
 
   // WHY defined here (not next to broadcastSessionMeta above): it needs
   // broadcastToAllWindows, which doesn't exist yet at that point in the
@@ -942,34 +866,7 @@ export function registerIpcHandlers(
   bindIntegrations(integrationInstaller);
 
   // --- Remote access settings ---
-  let keepAwakeBlockerId: number | null = null;
-  let keepAwakeTimeout: ReturnType<typeof setTimeout> | null = null;
-
-  function applyKeepAwake(hours: number) {
-    // Clear existing blocker
-    if (keepAwakeBlockerId !== null) {
-      powerSaveBlocker.stop(keepAwakeBlockerId);
-      keepAwakeBlockerId = null;
-    }
-    if (keepAwakeTimeout) {
-      clearTimeout(keepAwakeTimeout);
-      keepAwakeTimeout = null;
-    }
-    // Start new blocker if hours > 0
-    if (hours > 0) {
-      keepAwakeBlockerId = powerSaveBlocker.start('prevent-app-suspension');
-      keepAwakeTimeout = setTimeout(() => {
-        if (keepAwakeBlockerId !== null) {
-          powerSaveBlocker.stop(keepAwakeBlockerId);
-          keepAwakeBlockerId = null;
-        }
-        if (remoteConfig) {
-          remoteConfig.keepAwakeHours = 0;
-          remoteConfig.save();
-        }
-      }, hours * 60 * 60 * 1000);
-    }
-  }
+  const applyKeepAwake = createKeepAwake(remoteConfig);
 
   bindRemoteAdmin({ config: remoteConfig, server: remoteServer, applyKeepAwake });
   if (remoteConfig) {
