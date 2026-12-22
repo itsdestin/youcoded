@@ -25,10 +25,8 @@ export type ClaudeControlResult =
   | { status: 'unknown'; message: string }
 
 /**
- * How long a /compact that Claude Code has started may run before the app stops waiting for its answer.
- * WHY not the ordinary 60 s: Claude Code answers /compact only once the summary is written. Measured on the owner's history
- * (641 compactions): median 65 s, more than half over 60 s, longest ~290 s. The ordinary limit turned most compactions into a
- * false "can't tell whether /compact went through" warning. This is a backstop for a hung Claude Code, not an expected wait.
+ * How long a started /compact may run before the app stops waiting. WHY not the ordinary 60 s: Claude Code answers only
+ * once the summary is written, which often takes over 60 s (up to ~5 min). A backstop for a hung Claude Code.
  */
 export const COMPACT_CONTROL_TIMEOUT_MS = 15 * 60_000
 

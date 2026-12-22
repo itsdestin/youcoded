@@ -1,32 +1,16 @@
-// Dropping the OLDEST part of a terminal byte stream without breaking the terminal (2026-10-04, review rounds 2-3).
+// Drops the OLDEST part of a terminal byte stream without breaking the terminal. Used by main (output waiting for a
+// terminal to mount) and the renderer (a hidden window's backlog). A blind cut can land inside an escape sequence
+// (prints as text) and loses sticky state set only once (bracketed paste, so a paste submits line by line).
+// So a cut lands after a newline (else CR) outside any escape/OSC/DCS string, and is followed by a restore string:
+// SGR reset + the LAST value of each sticky mode the dropped text touched.
 //
-// WHY: two places keep only the newest N characters of a stream nobody could draw yet (main: output waiting
-// for a terminal to mount; the renderer: a hidden/minimised window's backlog). Cutting at an arbitrary chunk
-// boundary has two failure modes: (1) it can land in the middle of an escape sequence, so the rest prints as
-// text ("38;5;12m"); (2) it loses terminal STATE that programs set once and never repeat — bracketed paste,
-// cursor visibility, mouse modes, the alternate screen — so after a cut a multi-line paste could submit line
-// by line. (Visible text is not at risk: xterm keeps 1,000 lines of scrollback, far less than the 4 M kept.)
-//
-// So a cut (a) lands just after a newline (or, in a newline-free progress stream, a carriage return) that is not
-// inside an escape/OSC/DCS string, and (b) is followed by a short restore string: SGR reset + the LAST value of
-// every sticky mode the dropped text touched.
-//
-// Restored (last value seen in the dropped text):
-//   DEC private modes 1 application cursor keys, 7 auto-wrap, 12 cursor blink, 25 cursor visible,
-//   1000/1002/1003 mouse reporting, 1004 focus reports, 1005/1006/1015/1016 mouse encodings, 2004 bracketed paste;
-//   the alternate screen as ONE state (modes 47/1047/1049): ON -> the mode that turned it on is replayed, OFF ->
-//   `CSI ? 1047 l` (leaves the alternate screen if the terminal is in it, a no-op otherwise, and — unlike 1049 l —
-//   never restores a cursor position that was not saved: xterm runs a cursor RESTORE for 1049 l even from the
-//   normal screen, which threw the cursor to a stale spot);
-//   the scroll region (DECSTBM, `CSI t ; b r`, last one);
-//   the kitty keyboard mode (CSI > flags u push, CSI < n u pop, CSI = flags u set) while it is left pushed.
-// NOT restorable from a dropped region: cursor position, tab stops, charset shifts, colours other than the SGR
-// reset. Programs that redraw with RELATIVE cursor moves (Claude Code's Ink UI) are therefore repainted by a
-// size nudge after a cut (see the callers), not by this module.
-// 8-bit C1 introducers (U+009B CSI, U+009D OSC, U+0090 DCS, U+009F APC, U+009E PM, U+0098 SOS) are recognised as
-// escape starts. A CSI or two-character escape longer than 4,096 characters, or a string sequence (OSC/DCS/APC/PM/SOS)
-// longer than 65,536, is treated as finished — real sequences are far shorter, and a cut inside a payload that
-// large is the lesser harm to waiting forever.
+// Restored: DEC private modes 1, 7, 12, 25, 1000/1002/1003, 1004, 1005/1006/1015/1016, 2004; the alternate screen as
+// ONE state (47/1047/1049): ON replays the mode used, OFF sends `CSI ? 1047 l` (never 1049 l, which makes xterm restore
+// a cursor that was never saved); the scroll region; a pushed kitty keyboard mode.
+// NOT restorable: cursor position, tab stops, charsets, colours beyond SGR reset. Relative-redraw UIs (Ink) are
+// repainted by the callers' size nudge.
+// 8-bit C1 introducers count as escape starts. A CSI/two-char escape over 4,096 chars, or a string sequence over
+// 65,536, is treated as finished.
 
 const STICKY = new Set([1, 7, 12, 25, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 2004]);
 const ALT = new Set([47, 1047, 1049]);
@@ -70,7 +54,7 @@ export function restoreString(m: StickyModes): string {
   let s = '\x1b[0m';
   if (m.alt) s += m.alt.on ? `\x1b[?${m.alt.kind}h` : '\x1b[?1047l';
   for (const [n, on] of m.priv) s += `\x1b[?${n}${on ? 'h' : 'l'}`;
-  // Only on the alternate screen: DECSTBM homes the cursor, so on the normal screen the kept text would start on row 1.
+  // Only on the alternate screen: DECSTBM homes the cursor, so on the normal screen kept text would start on row 1.
   if (m.region && m.alt?.on) s += m.region;
   if (m.kittyDepth > 0 && m.kittyLast) s += m.kittyLast;
   return s;
@@ -80,8 +64,7 @@ const C1_CSI = '\u009b', C1_STRINGS = ['\u009d', '\u0090', '\u009f', '\u009e', '
 const CSI_LIMIT = 4096, STRING_LIMIT = 65536;
 
 /**
- * Start index of an escape sequence that is still unfinished at position `end` of `text`, or -1.
- * Only the last introducer matters: anything earlier either finished or is longer than the limits above.
+ * Start index of an escape sequence still unfinished at `end`, or -1. Only the last introducer matters.
  */
 export function openEscapeStart(text: string, end: number): number {
   let intro = text.lastIndexOf('\x1b', end - 1);
@@ -110,16 +93,14 @@ export function openEscapeStart(text: string, end: number): number {
 }
 
 export interface Chunk { s: string; }
-/** Remembers that a scan found no boundary, so the next one waits for ~256 K more text (a `\r`-only stream is not rescanned per push). */
+/** After a scan finds no boundary, wait for ~256 K more text, so a `\r`-only stream is not rescanned per push. */
 export interface TrimMemo { skipUntil: number; scans: number; }
 const RESCAN_AFTER = 256 * 1024;
 
 /**
- * Drop the oldest text from `queue` (mutated) until about `target` characters remain, if it holds more than
- * `cap`. Returns characters removed and added (the restore string rides at the head of the first kept chunk).
- * Never cuts inside an escape sequence; cuts after a newline, else after a carriage return; waits (up to twice
- * the cap) when the stream has neither; past that falls back to a cut that backs off before an unfinished
- * sequence and never starts the kept text on a lone low surrogate.
+ * Drop the oldest text from `queue` (mutated) down to about `target` chars when it holds more than `cap`; returns
+ * chars removed and added (the restore string leads the first kept chunk). Cuts outside escapes, after a newline,
+ * else CR; waits up to 2×cap; then cuts before an unfinished sequence, never starting on a lone low surrogate.
  */
 export function trimOldest(queue: Chunk[], cap: number, target: number, memo?: TrimMemo): { removed: number; added: number; repaint: boolean } {
   let total = 0;
@@ -151,8 +132,7 @@ export function trimOldest(queue: Chunk[], cap: number, target: number, memo?: T
   let cut = find('\n') ?? find('\r');
   if (!cut) {
     if (total <= cap * 2) { if (memo) memo.skipUntil = total + RESCAN_AFTER; return { removed: 0, added: 0, repaint: false }; }
-    // Over twice the cap with no boundary at all (binary output): cut at the target point, but never inside a sequence
-    // and never leaving a lone low surrogate at the start of what is kept.
+    // Over 2×cap with no boundary (binary output).
     let ci = idx, cl = local;
     const prevTail = ci > 0 ? queue[ci - 1].s.slice(-CSI_LIMIT) : '';
     const open = openEscapeStart(prevTail + queue[ci].s, prevTail.length + cl);

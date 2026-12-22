@@ -1,18 +1,8 @@
-// session-summary-types.ts — the per-session summary the computer pushes about EVERY session (`session:summary`), shared by the computer
-// (main/session-record.ts builds it) and a phone's page (renderer/hooks/useSessionSummaries.ts draws dots and plays the attention sound
-// from it). Types only: nothing here runs.
-//
-// WHY here and not in main/ (one-core R5-3): the renderer reads it, and renderer code does not import from main/.
+// The per-session summary the computer pushes about EVERY session (`session:summary`): built by main/session-record.ts,
+// read by renderer/hooks/useSessionSummaries.ts. In shared/ because renderer code does not import from main/. Types only.
 
-/** What a session strip's dot needs, small enough to push to everyone.
- *
- *  Deliberately NOT here (R5-3 decision, with the reason each is left out):
- *   - the session's name: the strip already receives every rename through `session:renamed` / `session:list`, to every phone, and a
- *     second copy would be a second thing to keep equal;
- *
- *  Card #232 (2026-12-21) put two things here that used to be left out: whether a reply is waiting to be seen, which is now ONE answer
- *  for every screen instead of each screen's own guess, and the last message's time, which never causes a push while a reply streams
- *  (session-summary-push.ts leaves it out of the comparison until the conversation is quiet). */
+/** What a strip's dot needs, small enough to push to everyone. The name is NOT here: the strip already gets renames.
+ *  `lastMessageAt` never causes a push while a reply streams (session-summary-push.ts). */
 export interface SessionSummary {
   /** A turn is in flight (what the chat calls "thinking"). Green. */
   working: boolean;
@@ -23,18 +13,16 @@ export interface SessionSummary {
   /** The conversation has at least one message (the blue "unseen" dot needs something to have been unseen). */
   hasHistory: boolean;
   queuedCount: number;
-  /** The turn is over but something it started still runs (or is about to be picked up): green "Working", no sound (card #232). */
+  /** The turn is over but something it started still runs: green "Working", no sound. */
   holding?: boolean;
   /** A finished reply nobody has seen, on any screen. Blue. Decided by main/reply-attention.ts. WHY optional: an older computer sends none. */
   ready?: boolean;
   /** When the last message (yours or the assistant's) was written; for a conversation with none yet, when it was opened. The idle pill counts from it. */
   lastMessageAt?: number;
-  /** Claude Code has run its first hook, so its startup dialogs are over (record `started`). WHY here (one-core sync-fix2): a phone that missed the moment it
-   *  started (it was away, or not watching that conversation) used to read "initializing" forever, with a "check terminal view" button, for a session that is
-   *  fine on the computer. The summary reaches every phone for every session, on connect and on every change. */
+  /** Claude Code has run its first hook, so startup dialogs are over. Here so a phone that missed it does not read
+   *  "initializing" forever. */
   started: boolean;
-  // WHY no permissionMode / model here (sync-fix3): they were sent and read by no screen. A late-joining screen gets the mode and the model chip from the fill
-  // (`session:open`: liveFill / the native host's facts), which is where the chips are drawn from. Carrying them also made every mode or model change push a summary nobody uses.
+  // No permissionMode or model here: screens get them from the fill (`session:open`), and each change would push for nothing.
 }
 
 /** The push: every session the computer has a record of. */

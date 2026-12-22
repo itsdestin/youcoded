@@ -1,23 +1,19 @@
-// Read aloud (card 267 task 9, rebuilt as tiers 2026-12-13): the shapes the computer's backend, the page and the host apps agree on.
-// Three voices, picked per device in Settings (owner: "offer tiers"):
-//  1. "device": this device's own speech engine, whatever its quality. The PAGE speaks it (the browser's speechSynthesis) or, in the phone apps,
-//     asks the app's host (Android TextToSpeech, iOS AVSpeechSynthesizer) through the speech:* host calls. No download, no cost, offline. Never touches the backend.
-//  2. "basic": the YouCoded basic voice (KittenTTS), run on the computer (sherpa-onnx, downloaded once). Its audio is pushed to the window that asked.
-//  3. "cloud": a paid voice (Google, OpenAI, OpenRouter), charged per reading.
+// Read aloud: the shapes the backend, the page and the host apps agree on. Three tiers, picked per device:
+//  "device": this device's own speech engine, spoken by the PAGE or, in phone apps, the host (speech:*). Never the backend.
+//  "basic": the YouCoded basic voice (KittenTTS), run on the computer; audio pushed to the window that asked.
+//  "cloud": a paid voice, charged per reading.
 
-/** The tiers: this device's own voice, the YouCoded basic voice (KittenTTS nano, ~64 MB; small and quick) and a paid cloud voice.
- *  WHY no 'builtin' (owner, 2026-12-21: "i think we should just drop kokoro tbh"): Kokoro is gone. A saved `mode: 'builtin'` (its old name) is read as 'basic' by parseTier below. */
+/** The three tiers. A saved `mode: 'builtin'` (the removed Kokoro engine) reads as 'basic' (parseTier). */
 export type ReadAloudTier = 'device' | 'basic' | 'cloud';
 
-/** A saved or sent tier as one of today's tiers, or null for anything else. WHY 'builtin' reads as 'basic': the person's saved engine (Kokoro) no longer exists, so every place
- *  that reads a saved choice (the backend file, the page's own copy, the store) shows and uses the basic voice instead. It is a changed choice, not a silent runtime fallback: the saved
- *  file is never rewritten, and if the basic voice is not downloaded the normal "Not downloaded yet" + Download path applies. */
+/** A saved or sent tier, or null. 'builtin' reads as 'basic'; the saved file is not rewritten, and an undownloaded basic
+ *  voice takes the normal Download path. */
 export function parseTier(v: unknown): ReadAloudTier | null {
   return v === 'device' || v === 'basic' || v === 'cloud' ? v : v === 'builtin' ? 'basic' : null;
 }
 
-/** What the setting card stores for ONE device: on a computer and in the Android app, media-prefs.json `readAloud`; in a phone/tablet browser connected to a computer,
- *  that browser's own localStorage (so each device keeps its own choice). `makerId`/`voice` matter only for Cloud. */
+/** ONE device's choice: media-prefs.json `readAloud` on a computer and Android, localStorage in a connected browser.
+ *  `makerId`/`voice` matter only for Cloud. */
 export interface ReadAloudSettings {
   /** The tier chosen on this device; null = never chosen, so the device's default applies (Linux computer: the basic voice; everything else: this device's voice). */
   mode: ReadAloudTier | null;
@@ -27,7 +23,7 @@ export interface ReadAloudSettings {
   voice: string | null;
   /** This device's own voice, as its engine names it (a speech:status voice id); null = the engine's own default. */
   deviceVoice: string | null;
-  /** The YouCoded basic voice's choice (a BASIC_VOICES id, the speaker number as text); null = the default (Bella). Anything else saved (including the old eSpeak names) reads as null. A saved Kokoro speaker (the old `builtinVoice`) is ignored: that voice is gone. */
+  /** A BASIC_VOICES id (speaker number as text); null = default (Bella). Anything else reads as null. */
   basicVoice: string | null;
   /** The basic voice last chosen for each language (a message in Spanish is read by the Spanish one). A language never chosen uses its first voice. */
   basicByLang: Partial<Record<BasicLang, string>>;
@@ -35,10 +31,9 @@ export interface ReadAloudSettings {
   speed: number;
 }
 
-/** Talking speed: the saved number, its bounds, and the one place a stray value becomes a sane one. */
-// WHY 1.75 (owner, 2026-12-21: even 1.5x felt too slow): the speed a person gets until they move the slider. Exported so every default (saved file, page copy, workbench) names this one number.
+// The default speed (the owner found 1.5x too slow), exported so every default names one number.
 export const SPEED_DEFAULT = 1.75; const SPEED_MIN = 0.5, SPEED_MAX = 3.0;
-/** WHY here: the page, the saved file and the backend all take a speed from somewhere untrusted (a phone, an old file); not a number = the default speed, otherwise held inside the bounds. */
+/** Speeds come from untrusted places: not a number = default, else held in bounds. */
 export function clampSpeed(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(SPEED_MAX, Math.max(SPEED_MIN, v)) : SPEED_DEFAULT;
 }
@@ -50,8 +45,8 @@ const BASIC_VOICES: ReadonlyArray<{ id: string; label: string }> = [
 ];
 export const BASIC_DEFAULT_VOICE = '1';
 
-// ── The basic voice in other languages (owner, 2026-12-22: "at least 1 or 2 multilingual options that will still run relatively quickly/well with permissive licenses") ──
-// KittenTTS 2 nano: one small voice pack per language, each downloaded only when it is wanted. English stays the voice above.
+// ── The basic voice in other languages ──
+// KittenTTS 2 nano: one small voice pack per language, downloaded only when wanted.
 export const BASIC_LANGS = ['en', 'es', 'fr', 'de', 'it', 'pt', 'ru', 'hi'] as const;
 export type BasicLang = (typeof BASIC_LANGS)[number];
 export const BASIC_LANG_NAMES: Record<BasicLang, string> = { en: 'English', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian', pt: 'Portuguese', ru: 'Russian', hi: 'Hindi' };
@@ -80,7 +75,7 @@ export function parseBasicByLang(v: unknown): Partial<Record<BasicLang, string>>
   return out;
 }
 
-/** A saved or sent basic-voice choice as an offered id, or null for anything else. WHY: the eSpeak-era names ('en-us', 'gmw/en'…) and any stray value must mean "the default", never an error. */
+/** A saved or sent basic voice as an offered id, else null ("the default"), never an error. */
 export function parseBasicVoice(v: unknown): string | null { return BASIC_LANGS.some((l) => BASIC_VOICES_BY_LANG[l].some((x) => x.id === v)) ? (v as string) : null; }
 /** What the basic voice's one-time download is, in MB (the archive is 63.8 MB). Pinned to the real archive by tests/tts-assets.test.ts. */
 export const BASIC_VOICE_DOWNLOAD_MB = 64;
@@ -148,8 +143,7 @@ export interface TtsSpeakRequest {
   sentences: string[];
   /** Start at this sentence (resuming after Pause). */
   from: number;
-  /** Which paid-or-free backend voice this reading is for. WHY explicit: a reading is charged only when the page SAYS cloud; a missing tier never turns on a paid voice.
-   *  (The device's own voice is never asked of the backend.) */
+  /** Charged only when the page SAYS cloud: a missing tier never turns on a paid voice. */
   tier?: 'basic' | 'cloud';
   /** The basic voice's choice (BASIC_VOICES id); absent = the default. */
   basicVoice?: string;
@@ -187,8 +181,8 @@ export interface TtsBridge {
   onEvent: (cb: (e: TtsEvent | DeviceTtsEvent) => void) => () => void;
 }
 
-/** What a phone app's own speech engine reports through the host (a `speech:event` push). It makes no audio the page can see, so it reports sentence numbers.
- *  The web engine (speechSynthesis) reports the same shapes from the page itself. Contract documented in docs/android-runtime.md → "Device voice host contract". */
+/** What a phone app's speech engine reports (`speech:event`): sentence numbers, since the page sees no audio. The web
+ *  engine reports the same shapes. See docs/android-runtime.md → "Device voice host contract". */
 export type DeviceTtsEvent =
   | { type: 'device-sentence'; readId: string; sentence: number }
   | { type: 'device-done'; readId: string }

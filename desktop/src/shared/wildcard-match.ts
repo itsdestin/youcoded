@@ -1,15 +1,14 @@
 // Wildcard matching for the permission checks, in one pass and without ever going back.
 //
-// WHY not a regular expression: these checks run on the app's main thread, on text an assistant wrote, before any card is drawn. Each `*`
-// used to become `.*` in a pattern, and a pattern with several of those can take exponentially longer with every star, so one crafted
-// command froze every chat and window with nobody able to decline it (2026-12-16).
-// tests/permission-checks-cost.test.ts counts the steps for crafted commands and refuses a new pattern built from command text.
+// WHY not a regular expression: these checks run on the main thread over assistant-written text, and several `*` as
+// `.*` can take exponential time, freezing every window before a card is drawn.
+// tests/permission-checks-cost.test.ts counts steps and refuses a new pattern built from command text.
 import { once, spend } from './work-limit';
 
 /** One character as a caseless pattern compares it. */
 export function foldChar(c: string): string {
   const up = c.toUpperCase();
-  // The same two exceptions a caseless RegExp makes: 'ß' stays itself, and a non-English letter never turns into an English one.
+  // As a caseless RegExp does: 'ß' stays itself, and a non-English letter never turns into an English one.
   return up.length !== 1 || (c > '\x7f' && up <= '\x7f') ? c : up;
 }
 /** Remembered for a long text: every rule asks about the same command. */
@@ -35,8 +34,8 @@ function sitsAt(text: string, literal: string, at: number): boolean {
 }
 
 /**
- * What each `*` of `pattern` stood for in `subject`, or null when it does not match. `*` is any text, `?` any one character, case ignored.
- * The first `*` takes as much as it can, then the second, as a pattern would: that is why the pieces are placed from the right.
+ * What each `*` stood for in `subject`, or null. `?` is one character, case ignored. The first `*` takes as much as
+ * it can (as a pattern would), hence placing pieces from the right.
  */
 export function wildcardParts(pattern: string, subject: string): string[] | null {
   const text = foldText(subject);
@@ -66,10 +65,8 @@ export const wildcardMatches = (pattern: string, subject: string): boolean => wi
 export type NamePiece = { lit: string } | { any: true } | { star: true; /** Stands for a `[…]` that was not worked out, most likely one character. */ set?: true } | { set: Uint8Array };
 
 /**
- * The `[…]` that starts at `at`, or null when nothing closes it (then its characters are plain ones). `isQuoted` says which characters were
- * typed in quotes; `lastClose` is the last `]` that can close a set.
- * WHY so quick to say "any character": what a set may stand for differs between shells and languages. Only plain letters, digits and ranges
- * of them are read; every other form counts as "could match", because a wrong no would let a command through unasked.
+ * The `[…]` at `at`, or null when nothing closes it (then literal). Shells differ, so only plain letters, digits and
+ * ranges are read; every other form counts as "could match", because a wrong no lets a command through unasked.
  */
 function readSet(text: string, at: number, isQuoted: (i: number) => boolean, lastClose: number): { piece: NamePiece; next: number } | null {
   if (lastClose <= at + 1) return null;
@@ -88,7 +85,7 @@ function readSet(text: string, at: number, isQuoted: (i: number) => boolean, las
     end = close + 1;
   }
   if (end > lastClose) return null;
-  // WHY any text and not any one character: a shell that does not know `[:lower:]` ends the set at its first `]`.
+  // Any text, not any one character: a shell without `[:lower:]` ends the set at its first `]`.
   if (!sure) return { piece: { star: true, set: true }, next: end + 1 };
   const listed = new Uint8Array(128);
   const ranges = new Set<string>();
@@ -106,7 +103,7 @@ function readSet(text: string, at: number, isQuoted: (i: number) => boolean, las
     ranges.add(low + high);
     for (let c = low.charCodeAt(0); c <= high.charCodeAt(0); c++) add(String.fromCharCode(c));
   }
-  // WHY letters stay possible in `[!D]`: file names are compared without capitals, and it still allows `d`.
+  // Letters stay possible in `[!D]`: names are compared without capitals, and it still allows `d`.
   if (not) for (let c = 0; c < 128; c++) listed[c] = !listed[c] || /[a-z]/i.test(String.fromCharCode(c)) ? 1 : 0;
   return { piece: { set: listed }, next: end + 1 };
 }

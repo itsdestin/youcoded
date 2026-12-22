@@ -1,26 +1,15 @@
 import { clampToWorkArea, type Point, type Rect, type Size } from './buddy-geometry';
 
 /**
- * Edge snap + peek state machine (spec §6). Pure — the BuddyWindowManager
- * drives it with events and owns the windows.
+ * Edge snap + peek state machine. Pure: BuddyWindowManager drives it with events and owns the windows.
  *
  *   free ──drag-peek/drag-release(near edge)──▶ peeking ──engage──▶ docked
  *     ▲                                            ▲                   │
  *     └──drag-start / drag-release(elsewhere)      │                  │
  *                                                  └─── disengage ────┘
  *
- * Peek is DIRECT and has no timer (Destin 2026-07-17). It engages LIVE, mid-drag:
- * drag the buddy against an edge and `drag-peek` snaps him into peek while you're
- * still holding him (he then slides along the edge); pull him away and `drag-start`
- * frees him again. Releasing at the edge (`drag-release`) just leaves him peeked.
- * There used to be an 8s idle timer between `docked` and `peeking`, which made
- * peek feel like something that happened TO you rather than something you did —
- * you couldn't put him away, you could only wait.
- *
- * `docked` is now the deliberate "out and staying out" state: engage fires when
- * the chat opens or the buddy needs attention, disengage when both are done.
- * Hover is NOT an event here — it's a transient hop the renderer animates
- * locally (BuddyMascot), because it shouldn't change what state he's in.
+ * Peek engages LIVE mid-drag, with no timer. `docked` = out and staying out (chat open or attention needed).
+ * Hover is not an event: BuddyMascot animates it without changing state.
  */
 export type DockEdge = 'left' | 'right' | 'top' | 'bottom';
 export interface DockState { mode: 'free' | 'docked' | 'peeking'; edge: DockEdge | null; }
@@ -39,8 +28,7 @@ export function dockReducer(state: DockState, event: DockEvent): DockState {
     case 'drag-start':
       return FREE_DOCK;
     case 'drag-peek':
-      // Live peek while the drag is still in progress; the same shape a
-      // drag-release near an edge produces, just entered a beat earlier.
+      // The live mid-drag peek: same shape as a drag-release near an edge.
       return { mode: 'peeking', edge: event.edge };
     case 'drag-release':
       return event.snapEdge ? { mode: 'peeking', edge: event.snapEdge } : FREE_DOCK;

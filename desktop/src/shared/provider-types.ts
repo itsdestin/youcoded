@@ -90,8 +90,7 @@ export interface CatalogModel {
   providerId: string;
   label: string;
   contextLength?: number;
-  /** ChatGPT's advertised opt-in maximum, distinct from its default window.
-   *  WHY separate: merely listing a model must not opt a plan into long context. */
+  /** ChatGPT's opt-in maximum, separate from the default window: listing a model must not opt a plan into long context. */
   maxContextLength?: number;
   /** Published maximum output of ONE reply (models.dev `limit.output`, OpenRouter
      *  `max_completion_tokens`). Absent = the session keeps its default. */

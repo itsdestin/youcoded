@@ -1,5 +1,4 @@
-// Git surface IPC payload types (spec docs/archive/specs/2026-07-22-git-surface.md).
-// Shared main <-> renderer; keep JSON-serializable.
+// Git surface IPC payloads, shared main <-> renderer. Keep JSON-serializable.
 import type { StructuredPatchHunk } from './types';
 
 export interface GitFileCounts {
@@ -20,9 +19,7 @@ export interface GitFileStatusResult {
   hasHistory: boolean;
   /** true when this file has staged (index) changes. */
   staged: boolean;
-  /** true when the file is unmerged (mid-merge conflict). WHY: `u` porcelain
-   *  lines used to be dropped by the parser, so a conflicted file read as
-   *  CLEAN in the footer — the mirror must surface an honest Conflict label. */
+  /** Unmerged (mid-merge conflict), so a conflicted file is not shown as clean. */
   conflicted: boolean;
 }
 
@@ -32,21 +29,12 @@ export interface GitLogEntry {
   subject: string;
   /** ISO-8601 author date; relative time is rendered client-side. */
   authorDate: string;
-  // WHY these two: `git log --follow` tracks a file across renames/moves, but
-  // a per-commit diff fetch (`git show`) needs the name the file had AT THAT
-  // COMMIT, not its current name — asking with the current name returns an
-  // empty diff for every commit before the rename. PROJECT-ROOT-relative
-  // (converted from git's repo-relative name-status output by the service).
-  /** The file's path as of this commit. Undefined only for the rare chunk
-   *  with no name-status line (e.g. a surfaced merge commit) — callers fall
-   *  back to the file's current project-relative path. */
+  /** The file's name as of this commit (project-root relative): a diff of a commit before a rename is empty under the current
+   *  name. Undefined only without a name-status line (e.g. a merge commit): use the current path. */
   pathAtCommit?: string;
-  /** Set only on the commit that renamed/moved the file TO its tracked path
-   *  — the old (pre-move) path, so the diff fetch can pair the rename. */
+  /** Only on the commit that renamed the file TO its tracked path: the old path, so the diff can pair the rename. */
   renamedFrom?: string;
-  /** Per-commit added/removed line counts for this file (from --numstat),
-   *  rendered in the card header. Null for a binary file or when the chunk
-   *  has no numstat line at all (e.g. a surfaced merge commit). */
+  /** Lines added/removed in this commit. Null for a binary file or no numstat line. */
   counts: GitFileCounts | null;
 }
 
@@ -59,10 +47,7 @@ export interface GitUncommitted {
    *  repo with no commits yet) — discard then trashes instead of restoring. */
   inHead: boolean;
   binary: boolean;
-  /** true when the file is unmerged (mid-merge conflict) — the review card
-   *  shows a Conflict badge; the diff itself (worktree vs HEAD, conflict
-   *  markers included) renders like any modified file. Viewing only: conflict
-   *  RESOLUTION stays in the editor/terminal, not this surface. */
+  /** Unmerged: the card shows a Conflict badge. Viewing only; resolution happens in the editor or terminal. */
   conflicted: boolean;
 }
 

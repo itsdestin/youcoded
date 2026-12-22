@@ -23,9 +23,7 @@ function validPath(path: string): boolean {
       if (command === 'Z') { command = ''; continue; }
     } else if (!command) return false;
 
-    // WHY: tokenize by argument position, not a loose character allowlist. Arc
-    // flags are single digits (including compact "01"), and every command must
-    // supply complete groups; otherwise browsers silently draw a partial icon.
+    // Tokenize by argument position: arc flags are single digits, and an incomplete group draws a partial icon.
     for (let arg = 0; arg < ARITY[command]; arg++) {
       whitespace();
       if (!firstArgument && path[pos] === ',') { pos++; whitespace(); }
@@ -58,8 +56,7 @@ export function parsePageCustomIcon(value: unknown): PageCustomIcon | undefined 
     if (version !== 1 || !Array.isArray(paths)) return undefined;
     const count = paths.length;
     if (!Number.isInteger(count) || count < 1 || count > 12) return undefined;
-    // WHY: bound all input before grammar scanning, including whitespace-heavy
-    // paths, so untrusted page metadata cannot cause unbounded renderer work.
+    // Bound all input before scanning: page metadata is untrusted.
     let total = 0;
     const normalized: string[] = [];
     for (let index = 0; index < count; index++) {

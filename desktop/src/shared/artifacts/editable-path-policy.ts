@@ -1,30 +1,16 @@
-// editable-path-policy — THE security boundary for artifact writes (D5,
-// resolved 2026-07-22; spec 2026-07-20 §12.1, plan §1).
+// THE security boundary for artifact writes. main only checks path traversal beyond this, and without it code editing
+// would expose .git/hooks and .claude hooks (command execution), .env secrets, and the .youcoded sidecar (whose
+// absolutePath field turns an in-root write into an arbitrary out-of-root write).
 //
-// Why this exists: artifacts:get/save enforce nothing but path traversal in
-// main, so the renderer's old 3-extension allowlist was load-bearing security
-// by accident. Unlocking code editing (D4) without this module would expose
-// .git/hooks (code execution on next commit), .claude hooks/settings (hook
-// config IS command execution), .env secrets, and the .youcoded sidecar (whose
-// tracked absolutePath field converts an in-root write into an arbitrary
-// out-of-root write).
+// main ENFORCES it; the renderer only mirrors it to hide Edit and to ask before an action main would refuse.
 //
-// Placement: lives in shared/ because BOTH sides consume it — main ENFORCES
-// it on the resolved absolute path (Android runs the same main code);
-// the renderer only MIRRORS it to hide the Edit affordance and to show the
-// confirm dialog before offering an action main would refuse.
-//
-// Contract: callers pass a CANONICAL path (canonicalize(p, null)) of the
-// RESOLVED target — after fs.realpath — so symlinks and Windows case tricks
-// cannot dodge a segment match. Pure module (no fs/path imports) so it stays
-// unit-testable; the shared fixture editable-path-policy-cases.json pins its
-// verdicts (TS-only now that the Kotlin port is gone).
+// Callers pass a CANONICAL path of the RESOLVED target (after fs.realpath), so symlinks and Windows case tricks cannot
+// dodge a segment match. Pure module; the fixture editable-path-policy-cases.json pins its verdicts.
 
 export type EditTier = 'free' | 'needs-confirm' | 'denied';
 
-/** Directory segments refused for READS anywhere in the path, even inside an
- * allowed project root. Shared with artifacts:read-binary (which additionally
- * refuses dotenv — see protectedReadPath for why saves differ). */
+/** Directory segments refused for READS anywhere in the path, even inside an allowed project root. Shared with
+ * artifacts:read-binary (which also refuses dotenv; see protectedReadPath). */
 export const SENSITIVE_SEGMENTS = new Set(['.ssh', '.gnupg', '.aws', '.azure', '.kube']);
 
 /** Basenames refused outright (credential stores). */
@@ -39,22 +25,17 @@ export function isDotenvBasename(base: string): boolean {
   return base === '.env' || base === '.envrc' || base.startsWith('.env.');
 }
 
-// Never editable in-pane: no legitimate editing story, and both are escalation
-// vectors — .git/hooks + .git/config run code; .youcoded is the sidecar whose
-// absolutePath field the tracked save branch trusts completely. Matches a `.git`
-// FILE too (the worktree case), since a basename is just the final segment.
+// Never editable: .git/hooks + .git/config run code; .youcoded is the sidecar whose absolutePath the tracked save
+// trusts. Matches a `.git` FILE too (worktree).
 const DENIED_SEGMENTS = new Set(['.git', '.youcoded']);
 
-// Editable behind an explicit confirm: legitimate user flows exist (editing
-// your own rules/skills, pasting an API key into .env), but the consequences
-// deserve one deliberate click — .claude settings/hooks run commands, dotenv
-// holds secrets, .envrc is executed as shell by direnv.
+// Editable behind an explicit confirm: legitimate flows exist (your own rules, an API key in .env), but .claude
+// settings/hooks run commands, dotenv holds secrets and direnv executes .envrc.
 const CONFIRM_SEGMENTS = new Set(['.claude']);
 
 function splitCanonical(canonicalPath: string): { parts: string[]; base: string } {
-  // WHY lowercase here: on Windows/macOS `.GIT/hooks` or `.SSH/id_rsa` is the
-  // very same folder as `.git` / `.ssh`, and realpath keeps the caller's
-  // capitals, so exact matching let those spellings slip past the guards.
+  // WHY lowercase: on Windows/macOS `.GIT/hooks` or `.SSH/id_rsa` is the same folder, and realpath keeps the
+  // caller's capitals.
   const parts = canonicalPath.toLowerCase().split('/');
   return { parts, base: parts[parts.length - 1] ?? '' };
 }
@@ -76,10 +57,8 @@ export function editTier(canonicalPath: string): EditTier {
 }
 
 /**
- * Paths artifacts:get refuses to READ: the sensitive set MINUS dotenv.
- * Deliberate asymmetry with read-binary (which denies dotenv): the agent's
- * tools are hard-denied dotenv, so the pane is the HUMAN escape hatch — a
- * confirm-tier .env edit requires get to serve its content (D5).
+ * Paths artifacts:get refuses to READ: the sensitive set MINUS dotenv. Deliberate: the agent's tools are denied
+ * dotenv, so the pane is the HUMAN escape hatch (a .env edit needs get to serve its content).
  */
 export function protectedReadPath(canonicalPath: string): boolean {
   const { parts, base } = splitCanonical(canonicalPath);
@@ -89,18 +68,12 @@ export function protectedReadPath(canonicalPath: string): boolean {
 }
 
 /**
- * Credential and history files that a RECORDED path (a file the assistant wrote
- * through `../`, write-authorization.ts judgeRelativeRecord) may never be
- * trusted to name — on top of everything editTier already refuses.
+ * Credential and history files that a RECORDED path (a file the assistant wrote through `../`,
+ * write-authorization.ts judgeRelativeRecord) may never be trusted to name, on top of what editTier refuses.
  *
- * WHY a separate list rather than widening SENSITIVE_* (review 2026-09-23, F1):
- * SENSITIVE_* also drives the file VIEWER, and a 2026-09-10 security review kept
- * it narrow on purpose so you can still open your own .npmrc or shell history
- * by clicking it. A planted `../` record is different — nobody chose it — so it
- * gets this stricter check. The names overlap the harness file tools' list
- * (main/harness/tools/credential-paths.ts), which additionally covers browser
- * profiles; that list is home-anchored, this one matches anywhere. Pinned by
- * the shared fixture's `recordPrivate` field. Lowercased before matching.
+ * WHY not widen SENSITIVE_*: that also drives the file VIEWER, kept narrow so you can open your own .npmrc by
+ * clicking it; a planted `../` record is one nobody chose. Overlaps harness/tools/credential-paths.ts, which is
+ * home-anchored while this matches anywhere. Pinned by the fixture's `recordPrivate` field.
  */
 const RECORD_PRIVATE_BASENAMES = new Set([
   '.git-credentials', '.git-credentials-store', '.npmrc', '.pypirc', '.pgpass', '.claude.json',
@@ -114,10 +87,7 @@ const RECORD_PRIVATE_SUBPATHS = [
 ];
 
 export function privateForRecordTrust(canonicalPath: string): boolean {
-  // WHY lowercase BEFORE editTier too (re-review C3): editTier's names are
-  // case-sensitive (.ssh, .env, .netrc), and on a case-insensitive disk
-  // (Windows, macOS) `.SSH/id_rsa` IS the key. A trust decision must not be
-  // dodged by capital letters.
+  // Lowercase BEFORE editTier too: its names are case-sensitive, and on a case-insensitive disk `.SSH/id_rsa` IS the key.
   const lower = canonicalPath.toLowerCase();
   if (editTier(lower) !== 'free') return true;
   const base = lower.split('/').pop() ?? '';
@@ -125,31 +95,15 @@ export function privateForRecordTrust(canonicalPath: string): boolean {
   return RECORD_PRIVATE_SUBPATHS.some((sub) => lower.includes(sub) || lower.endsWith(sub.replace(/\/$/, '')));
 }
 
-/** How much of a text file is served on the FIRST read. A naked multi-MB
- * readFile blocks the main thread, transits IPC/WS whole, then blocks the
- * renderer highlighting it (spec §2.3).
- *
- * This is no longer a wall: above it the file still opens, read-only, showing
- * this much with the rest a click away (spec §4.3). So the number means "this
- * much appears instantly", not "we refuse above this".
- *
- * 3 MB — Destin, 2026-08-25. The measurement (spec §2) put p99.5 of real text
- * files at 206 KB, so any value in this range serves ~100% of first reads
- * whole; the extra megabyte is headroom, not a fix for a measured miss. */
+/** How much of a text file is served on the FIRST read (a multi-MB read blocks main, IPC and the highlighter).
+ * Not a wall: above it the file opens read-only showing this much, with the rest a click away. */
 export const EDIT_MAX_BYTES = 3 * 1024 * 1024;
 
-/** Ceiling on "Load the whole file" from the partial-view banner (spec §4.3).
- * Deliberately expressed as a multiple of the cap rather than an independent
- * magic number: it means "we will load at most four times what we promise to
- * show instantly". A starting value, not a measurement. Past this the renderer
- * blocks long enough to feel frozen -- which is what EDIT_MAX_BYTES exists to
- * prevent in the first place. */
+/** Ceiling on "Load the whole file"; past this the renderer blocks long enough to feel frozen. A starting value, not a measurement. */
 export const FULL_READ_MAX_BYTES = 4 * EDIT_MAX_BYTES;
 
-/** Ceiling for artifacts:read-binary — base64 inflates 33% and it all transits
- * IPC/WS. This is the limit that actually governs images, PDFs and Office docs;
- * EDIT_MAX_BYTES governs only the text editor. Confusing the two is what made
- * the pane refuse a 2.3 MB PNG (spec §1.1). */
+/** Ceiling for artifacts:read-binary (base64 inflates 33% over IPC/WS). Governs images, PDFs and Office docs;
+ * EDIT_MAX_BYTES governs only the text editor. */
 export const READ_BINARY_MAX_BYTES = 50 * 1024 * 1024;
 
 /** git-style binary sniff: a NUL byte in the head slice means not-text. The
