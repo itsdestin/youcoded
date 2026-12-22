@@ -75,6 +75,15 @@ interface CompleteMarker {
   archiveDigest?: string;
 }
 
+const shared = new Map<string, VoiceAssets>();
+/** The app's one installer for a data folder. Voice typing and Read aloud must use the same one, or their
+ *  downloads cannot see each other. `fetchImpl` is for tests. */
+export function sharedVoiceAssets(userDataPath: string, fetchImpl?: VoiceFetch): VoiceAssets {
+  let assets = shared.get(userDataPath);
+  if (!assets) shared.set(userDataPath, (assets = new VoiceAssets(userDataPath, fetchImpl)));
+  return assets;
+}
+
 export class VoiceAssets {
   private fetchImpl: VoiceFetch;
 
@@ -116,8 +125,13 @@ export class VoiceAssets {
   }
 
   private fileSetInFlight = new Map<string, Promise<void>>();
-  /** One at a time: sets share the runtime and delete each other's scratch. */
-  private fileSetTurn: Promise<unknown> = Promise.resolve();
+  /** Every install takes its turn here, voice typing's too: they share the runtime folder, its archive and scratch. */
+  private turn: Promise<unknown> = Promise.resolve();
+  private inTurn<T>(run: () => Promise<T>): Promise<T> {
+    const p = this.turn.then(run);
+    this.turn = p.catch(() => {}); // benign: the next install only waits for this one to end; its own caller got the error
+    return p;
+  }
 
   /** Overridable to test a full disk. */
   protected async freeBytes(dir: string): Promise<number> {
@@ -137,15 +151,8 @@ export class VoiceAssets {
   async installFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void): Promise<void> {
     const running = this.fileSetInFlight.get(set.id);
     if (running) return running;
-    const turn = this.fileSetTurn;
-    const p = (async () => {
-      await turn;
-      // Wait for voice typing's install: they share the runtime folder and scratch.
-      await this.inFlight?.catch(() => {}); // benign: waiting for the earlier install to settle; its own caller already got its error
-      await this.runInstallFileSet(set, onProgress);
-    })().finally(() => this.fileSetInFlight.delete(set.id));
+    const p = this.inTurn(() => this.runInstallFileSet(set, onProgress)).finally(() => this.fileSetInFlight.delete(set.id));
     this.fileSetInFlight.set(set.id, p);
-    this.fileSetTurn = p.catch(() => {}); // benign: the next install only waits for this one to end; its own caller got the error
     return p;
   }
 
@@ -268,8 +275,7 @@ export class VoiceAssets {
   /** Idempotent; a concurrent call joins. */
   async install(onProgress: (p: VoiceAssetProgress) => void): Promise<InstalledVoiceAssets> {
     if (this.inFlight) return this.inFlight;
-    // Wait for a read-aloud install: one runtime folder.
-    this.inFlight = (async () => { await Promise.allSettled([...this.fileSetInFlight.values()]); return this.runInstall(onProgress); })().finally(() => { this.inFlight = null; });
+    this.inFlight = this.inTurn(() => this.runInstall(onProgress)).finally(() => { this.inFlight = null; });
     return this.inFlight;
   }
 
@@ -294,7 +300,9 @@ export class VoiceAssets {
     const modelFinal = this.modelRoot();
     fs.mkdirSync(root, { recursive: true });
 
-    const totalBytes = totalDownloadBytes(runtime);
+    // Read aloud may have installed the runtime already.
+    const needRuntime = !this.isComplete(runtimeFinal);
+    const totalBytes = totalDownloadBytes(runtime) - (needRuntime ? 0 : runtime.bytes + VOICE_WRAPPERS.bytes);
     let carried = 0; // bytes from earlier archives; keeps the bar monotonic
     const report = (receivedInThisArchive: number) => {
       const receivedBytes = carried + receivedInThisArchive;
@@ -314,10 +322,12 @@ export class VoiceAssets {
     }));
 
     try {
-      await this.getVerified(runtime, runtimeArchive, report);
-      carried += runtime.bytes;
-      await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report);
-      carried += VOICE_WRAPPERS.bytes;
+      if (needRuntime) {
+        await this.getVerified(runtime, runtimeArchive, report);
+        carried += runtime.bytes;
+        await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report);
+        carried += VOICE_WRAPPERS.bytes;
+      }
       for (const { file, dest } of modelDownloads) {
         await this.getVerified(
           { label: `the speech model's ${file.name}`, url: file.url, digest: file.digest, bytes: file.bytes, requiredRelPaths: [] },
@@ -331,16 +341,18 @@ export class VoiceAssets {
 
       // Runtime: both tarballs are rooted at `package/`, so wrappers' require of
       // './sherpa-onnx.node' resolves. Order matters: the wrapper's package.json wins.
-      const runtimePartial = `${runtimeFinal}.unpacking`;
-      fs.rmSync(runtimePartial, { recursive: true, force: true });
-      fs.mkdirSync(runtimePartial, { recursive: true });
-      await unpackTarGz(runtimeArchive, runtimePartial);
-      await unpackTarGz(wrapperArchive, runtimePartial);
-      requireLayout(runtimePartial, runtime.requiredRelPaths, 'speech runtime');
-      requireLayout(runtimePartial, VOICE_WRAPPERS.requiredRelPaths, 'speech runtime');
-      writeMarkerAndRename(runtimePartial, runtimeFinal, [
-        ...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths,
-      ]);
+      if (needRuntime) {
+        const runtimePartial = `${runtimeFinal}.unpacking`;
+        fs.rmSync(runtimePartial, { recursive: true, force: true });
+        fs.mkdirSync(runtimePartial, { recursive: true });
+        await unpackTarGz(runtimeArchive, runtimePartial);
+        await unpackTarGz(wrapperArchive, runtimePartial);
+        requireLayout(runtimePartial, runtime.requiredRelPaths, 'speech runtime');
+        requireLayout(runtimePartial, VOICE_WRAPPERS.requiredRelPaths, 'speech runtime');
+        writeMarkerAndRename(runtimePartial, runtimeFinal, [
+          ...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths,
+        ]);
+      }
 
       // The model files only need moving; renames are atomic.
       const modelPartial = `${modelFinal}.unpacking`;

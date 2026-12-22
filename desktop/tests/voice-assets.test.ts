@@ -37,8 +37,8 @@ vi.mock('../src/main/voice/voice-pin', async (importOriginal) => {
   };
 });
 
-import { VoiceAssets } from '../src/main/voice/voice-assets';
-import type { VoiceAssetProgress, VoiceFetch } from '../src/main/voice/voice-assets';
+import { VoiceAssets, sharedVoiceAssets } from '../src/main/voice/voice-assets';
+import type { VoiceAssetProgress, VoiceFetch, VoiceFileSet } from '../src/main/voice/voice-assets';
 import { MODEL_DIR_NAME, SHERPA_VERSION, voiceRoot } from '../src/main/voice/voice-pin';
 import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
 
@@ -494,6 +494,28 @@ describe('VoiceAssets — a hiccup in the download', () => {
     const gone = flaky(99, async () => new Response(null, { status: 404 }));
     await expect(quick(gone.fetch).install(() => {})).rejects.toThrow(/HTTP 404/);
     expect(gone.calls).toHaveLength(1);
+  });
+});
+
+// Voice typing and Read aloud share the speech runtime folder, its archive and its scratch folder.
+describe('VoiceAssets — voice typing and Read aloud downloading at once', () => {
+  const set = (id: string): VoiceFileSet => {
+    const file = makeModelFile(tmp, id, id);
+    served.set(`https://m.test/${id}`, file);
+    return { id, label: id, rootDir: path.join(voiceRoot(userData), id), innerDir: id,
+      files: [{ rel: 'voice.onnx', url: `https://m.test/${id}`, digest: { algo: 'sha256', encoding: 'hex', digest: digestOf(file, 'sha256', 'hex') }, bytes: id.length }] };
+  };
+
+  it('one installer serves both, so they take turns and the runtime is fetched once', async () => {
+    const calls: string[] = [];
+    const assets = sharedVoiceAssets(userData, (url, init) => { calls.push(url); return fetchServing(url, init); });
+    expect(sharedVoiceAssets(userData)).toBe(assets);
+    const a = set('en'), b = set('es');
+    // Queued behind each other in one breath: none may wait on one that is waiting on it.
+    await Promise.all([assets.installFileSet(a, () => {}), assets.installFileSet(b, () => {}), assets.install(() => {})]);
+    expect(assets.installed()).not.toBeNull();
+    expect(assets.fileSetInstalled(a) && assets.fileSetInstalled(b)).toBe(true);
+    expect(calls.filter((u) => u === fixtures.runtime.url)).toHaveLength(1);
   });
 });
 

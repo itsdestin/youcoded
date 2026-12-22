@@ -4,7 +4,7 @@
 import { app, utilityProcess, webContents } from 'electron';
 import { voiceVocabularyAssetPath } from './voice-recognizer-vocabulary';
 import type { VoiceEvent } from '../../shared/voice-types';
-import { VoiceAssets } from './voice-assets';
+import { sharedVoiceAssets } from './voice-assets';
 import { VoiceVocabularyStore } from './voice-vocabulary';
 import {
   VoiceService, voiceWorkerPath,
@@ -60,7 +60,7 @@ export function startVoice(userDataPath: string): void {
 
   // Preferences are per install, not synced.
   vocabulary = new VoiceVocabularyStore(userDataPath);
-  const assets = new VoiceAssets(userDataPath);
+  const assets = sharedVoiceAssets(userDataPath);
   const instance = new VoiceService({
     assets,
     spawnWorker: (phrases) => spawnVoiceWorker(userDataPath, phrases),

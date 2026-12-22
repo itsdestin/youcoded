@@ -137,6 +137,9 @@ export class VoiceService {
     if (this.downloading) return this.downloading;
     const run = (async () => {
       try {
+        // Shown at once: the install may first wait for a Read aloud voice to finish downloading.
+        this.downloadState = { state: 'downloading', engine: VOICE_ENGINE_LABEL, sizeMb: this.downloadSizeMb(), percent: 0 };
+        this.push(webContentsId, { type: 'readiness', readiness: this.downloadState });
         await this.deps.assets.install((p) => {
           const readiness = this.readinessForProgress(p);
           if (!readiness) return;
