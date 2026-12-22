@@ -1468,10 +1468,21 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   }
 }
 
-/* Update-available pulse. */
+/* Update-available pulse: a still soft shadow, and a stronger one on a layer that fades over it. WHY not animate
+   box-shadow: that redraws on every screen frame for as long as the update waits, steps() or not. */
+.update-chip-glow { position: relative; box-shadow: 0 0 4px rgba(234, 179, 8, 0.3); }
+.update-chip-glow::before {
+  content: '';
+  position: absolute;
+  inset: -1px; /* over the 1px border */
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 10px rgba(234, 179, 8, 0.55);
+  animation: version-glow 2s steps(16) infinite;
+}
 @keyframes version-glow {
-  0%, 100% { box-shadow: 0 0 4px rgba(234, 179, 8, 0.3); }
-  50% { box-shadow: 0 0 10px rgba(234, 179, 8, 0.6); }
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
 }
 
 /* Touch: hover-revealed stays visible. */
@@ -2006,22 +2017,34 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
 [data-reduced-effects] .voice-rec-dot { animation: none; }
 @media (prefers-reduced-motion: reduce) { .voice-rec-dot { animation: none; } }
 
-/* Stop button glow while a turn is working (not for stuck or permission waits). Stepped for cost. */
-@keyframes stop-glow {
-  0%, 100% { box-shadow: 0 0 2px 0 color-mix(in srgb, var(--accent) 35%, transparent); }
-  50%      { box-shadow: 0 0 8px 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+/* Stop button glow while a turn is working (not for stuck or permission waits). Only the opacity of the ::before
+   shadow animates (::after is the touch hit area), for the same reason as the update pulse. */
+.stop-live--glow { box-shadow: 0 0 2px 0 color-mix(in srgb, var(--accent) 35%, transparent); }
+.stop-live--glow::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 8px 1px color-mix(in srgb, var(--accent) 55%, transparent);
+  animation: stop-glow 2.2s steps(12) infinite;
 }
-.stop-live--glow { animation: stop-glow 2.2s steps(12) infinite; }
+@keyframes stop-glow {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
+}
 /* Reduced motion: one still ring. Keep the two bodies identical. */
 [data-reduced-effects] .stop-live {
   animation: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
 }
+[data-reduced-effects] .stop-live::before { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .stop-live {
     animation: none;
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
   }
+  .stop-live::before { display: none; }
 }
 
 /* ═══ Screens (page view, Project View): a band over panes. Floating chrome: the sheet is transparent and panes are
