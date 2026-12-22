@@ -783,7 +783,7 @@ export class ChatGptAuth {
       await fail(CALLBACK_PAGE_FAILED, { error: 'OpenAI signed you in but reported no ChatGPT account for this login.' });
       return;
     }
-      // Sign-in without the plan scope would show "Signed in" and fail every message: refuse.
+    // Sign-in without the plan scope would show "Signed in" and fail every message: refuse.
     if (official && grantedScope !== null && !grantedScope.split(/\s+/).includes(CHATGPT_PLAN_USAGE_SCOPE)) {
       this.log('warn', 'sign-in did not grant plan usage; not recorded');
       await fail(CALLBACK_PAGE_FAILED, { error: "You signed in, but didn't allow YouCoded to use your ChatGPT plan. Sign in again and allow it to use ChatGPT models here." });
