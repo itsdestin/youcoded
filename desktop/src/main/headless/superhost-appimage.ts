@@ -42,31 +42,49 @@ export function appImageLayout(home: string, userData: string): AppImageLayout {
 
 /** FIXED text: the paths arrive as arguments, never spliced in, so a space or a quote in one cannot change what runs. */
 export const PRE_START_SCRIPT = `#!/bin/sh
-# Runs before every start of the super-host (and once at setup). $1 = the AppImage file, $2 = the folder for the extracted copy.
-# Extracts when there is no copy yet, or when the AppImage is newer than the copy (an update replaced it). Nothing here needs FUSE or root.
+# $1 = the AppImage file, $2 = the folder for the extracted copy, $3 = why it was called:
+#   (nothing)  before every start of the super-host, and once by setup: unpack when there is no copy or the AppImage is newer
+#   stopped    after every stop (systemd says how it ended): count the start only if it really FAILED
+#   healthy    called by the super-host once it has stayed up two minutes
+# Nothing here needs FUSE or root.
 # WHY no "set -e" (review): the service restarts for ever, so a script that dies on a bad file would loop for ever. Instead:
 #  * the new copy is unpacked BESIDE the old one and swapped in only when it worked; if it did not, the old copy keeps running;
-#  * "$a.prev" is a second name (hard link) for the last AppImage that ran healthily (alive for 2 minutes); an update renames a new file over "$a" and leaves it behind;
-#  * starts are counted in "$d.tries"; the 4th start in a row that did not stay up 2 minutes puts "$a.prev" back, unpacks it, and leaves a note in "$d.rolledback" (status reads it).
-a="$1"; d="$2"
-t="$d.tries"; note="$d.rolledback"; now=$(date +%s)
-n=0; last=0
-if [ -f "$t" ]; then read n last < "$t" || true; fi
-case "$n" in ''|*[!0-9]*) n=0;; esac
-case "$last" in ''|*[!0-9]*) last=0;; esac
-if [ "$n" -gt 0 ] && [ $((now - last)) -ge 120 ]; then
-  n=0
-  if [ -x "$d/youcoded" ] && [ ! "$a" -nt "$d/.from-appimage" ]; then ln -f "$a" "$a.prev" 2>/dev/null || cp -p "$a" "$a.prev" 2>/dev/null || true; fi
+#  * "$a.prev" is a second name (hard link) for the last AppImage that ran healthily; an update renames a new file over "$a" and leaves it behind;
+#  * "$d.tries" counts failed starts in a row; before the start after the 3rd one, "$a.prev" is put back and a note left in "$d.rolledback" (status reads it).
+# WHY failures and not starts (VM test): counting every start within two minutes put a good version back and barred it, just from stops, reboots and setup's own unpacking.
+a="$1"; d="$2"; why="$3"
+t="$d.tries"; note="$d.rolledback"; started="$d.started"; ready="$d.ready"; now=$(date +%s)
+number() { n=""; if [ -f "$1" ]; then read n rest < "$1" || true; fi; case "$n" in ''|*[!0-9]*) n=0;; esac; echo "$n"; }
+# WHY the failures name their file (not "is it newer than them"): a computer with no battery clock can jump in time, and a different file must still start from zero
+this_file() { stat -c '%i.%s.%Y' "$a" 2>/dev/null || stat -f '%i.%z.%m' "$a" 2>/dev/null; }
+failures() { n=""; of=""; if [ -f "$t" ]; then read n of < "$t" || true; fi; case "$n" in ''|*[!0-9]*) n=0;; esac; [ "$of" = "$1" ] || n=0; echo "$n"; }
+keep_previous() { if [ -x "$d/youcoded" ] && [ ! "$a" -nt "$d/.from-appimage" ]; then ln -f "$a" "$a.prev" 2>/dev/null || cp -p "$a" "$a.prev" 2>/dev/null || true; fi; }
+if [ "$why" = healthy ]; then rm -f "$t"; keep_previous; exit 0; fi
+if [ "$why" = stopped ]; then
+  s=$(number "$started")
+  if [ "$s" -gt 0 ] && [ $((now - s)) -ge 120 ]; then rm -f "$t"; keep_previous; exit 0; fi
+  case "$EXIT_STATUS" in 3|4) exit 0;; esac                  # 3 refused on purpose, 4 the password keeper is locked: not this version's fault
+  if [ "\${SERVICE_RESULT:-success}" = success ]; then
+    # a stop, a reboot or a clean signal. The one failure that looks clean: it left by itself, saying all is well, before it was ever up
+    if [ "$EXIT_CODE" != exited ] || [ "$EXIT_STATUS" != 0 ] || [ -f "$ready" ]; then exit 0; fi
+  elif [ "$EXIT_CODE" = killed ] && [ -f "$ready" ]; then
+    case "$EXIT_STATUS" in TERM|KILL|INT|HUP) exit 0;; esac   # somebody ended a super-host that was up and working
+  fi
+  # the failure belongs to the file that was STARTED: an update may already have put a new one in place
+  ran=""; if [ -f "$started" ]; then read x ran < "$started" || true; fi
+  printf '%s %s\\n' $(($(failures "$ran") + 1)) "$ran" > "$t"
+  exit 0
 fi
-n=$((n + 1))
-printf '%s %s\\n' "$n" "$now" > "$t"
+rm -f "$ready"
+printf '%s %s\\n' "$now" "$(this_file)" > "$started"
 force=0
-if [ "$n" -ge 4 ] && [ -f "$a.prev" ] && [ ! "$a.prev" -ef "$a" ]; then
-  echo "The newest version keeps stopping at start-up: going back to the previous one." >&2
+# a different file from the one that failed (an update, or setup run with a newer download) counts zero here, so it is never put back
+if [ "$(failures "$(this_file)")" -ge 3 ] && [ -f "$a.prev" ] && [ ! "$a.prev" -ef "$a" ]; then
+  echo "The newest version keeps failing at start-up: going back to the previous one." >&2
   # WHY the failed version is written down (review follow-up): the night update must not fetch the same bad version again; it skips any version at or below this one. Asked of the build that is failing (its own package.json); if it cannot answer, nothing is recorded.
   bad=$(ELECTRON_RUN_AS_NODE=1 "$d/youcoded" -e 'process.stdout.write(String(require(process.argv[1]).version))' "$d/resources/app.asar/package.json" 2>/dev/null) || bad=""
   case "$bad" in ''|*[!0-9A-Za-z.+-]*) bad="";; esac
-  if mv -f "$a.prev" "$a"; then [ -n "$bad" ] && printf '%s\\n' "$bad" > "$d.skip"; touch "$a"; force=1; printf '%s\\n' "$now" > "$note"; printf '0 %s\\n' "$now" > "$t"; fi
+  if mv -f "$a.prev" "$a"; then [ -n "$bad" ] && printf '%s\\n' "$bad" > "$d.skip"; touch "$a"; force=1; printf '%s\\n' "$now" > "$note"; rm -f "$t"; fi
 fi
 if [ "$force" = 0 ] && [ -x "$d/youcoded" ] && [ ! "$a" -nt "$d/.from-appimage" ]; then exit 0; fi
 extract() {
@@ -84,6 +102,12 @@ if [ -f "$a.prev" ] && [ ! "$a.prev" -ef "$a" ]; then
 fi
 exit 1
 `;
+
+/** The super-host says it is up (the start script treats a later outside kill as harmless), and after two minutes that this version is good. */
+export async function reportUp(appDir: string): Promise<void> {
+  await fs.promises.writeFile(`${appDir}.ready`, `${Math.floor(Date.now() / 1000)}\n`, { mode: 0o600 });
+}
+export const HEALTHY_AFTER_MS = 120_000;
 
 /** The version the start script gave up on (written next to the extracted copy); the night update skips it and anything older. */
 const skippedVersionFile = (userData: string): string => path.join(userData, 'app.skip');
