@@ -6,6 +6,7 @@
 import { ruleMatches, type MatchContext } from '../../shared/subject-glob';
 import { withinLimit, type Allowance } from '../../shared/work-limit';
 import { downloadHostVerdict } from '../../shared/download-host';
+import { permissionToolName } from '../../shared/edit-grants';
 import type { PermissionDecision, PermissionRule } from '../../shared/permission-types';
 
 export interface PermissionLayers {
@@ -34,8 +35,10 @@ function decideByRules(
     ...layers.rememberedRules.map((r) => ({ r, deny: false })),
   ];
   let winner: { r: PermissionRule; deny: boolean } | null = null;
+  // MakeDocument answers to Write's rules in every layer.
+  const ruleTool = permissionToolName(tool);
   for (const entry of ordered) {
-    if (entry.r.tool !== '*' && entry.r.tool !== tool) continue;
+    if (entry.r.tool !== '*' && entry.r.tool !== ruleTool) continue;
     // ruleMatches owns a WHOLE rule's meaning, including the safety rules that stop a wildcard grant
     // swallowing a second command or destructive flag. Never call subjectMatches from a decision path.
     if (!ruleMatches(entry.r, subject ?? '', context)) continue;
