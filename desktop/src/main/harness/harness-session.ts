@@ -23,6 +23,7 @@ import type { LanguageModel, ModelMessage } from 'ai';
 import { ai } from './ai-sdk';
 import { SessionTools } from './session-tools';
 import { ModelHistory } from './model-history';
+import { TurnUsageMeter } from './turn-usage';
 import { CompactionSummary } from './compaction-summary';
 import { openAIContinuationBinding, openAIContinuationMessages } from './openai-continuation';
 import {
@@ -150,7 +151,7 @@ import { retainedRuleMessages } from './injection/retained-rule-visibility';
 import { mcpToolsFor, estimateToolSchemaTokens } from './mcp/mcp-tools';
 import type { ReadyServer } from './mcp/mcp-manager';
 import {
-  costForUsage, costForSteps, preferredCostUsd, providerCostFromMetadata, servedByFromMetadata,
+  costForUsage, providerCostFromMetadata, servedByFromMetadata,
   type ModelPricing,
 } from './pricing';
 import { log } from '../logger';
@@ -518,11 +519,8 @@ export class HarnessSession extends EventEmitter {
   private turnCapOverride: number | undefined;
   /** Spend of the attempt that just threw; null if it produced no chunk (not billed). Estimated. */
   private attemptSpend: (() => { inputTokens: number; outputTokens: number } | null) | null = null;
-  /** Estimated spend of retried attempts, added to the turn's total. */
-  private failedAttemptUsage = { inputTokens: 0, outputTokens: 0 };
-  private takeFailedAttemptUsage(): { inputTokens: number; outputTokens: number } {
-    const u = this.failedAttemptUsage; this.failedAttemptUsage = { inputTokens: 0, outputTokens: 0 }; return u;
-  }
+  /** This turn's spend; withRetry adds failed attempts to it. */
+  private meter: TurnUsageMeter | null = null;
   /** Options for the step being requested (set by recovery). */
   private stepOptions: StepOptions = {};
   /** Thinking used the whole allowance: Keep going starts with thinking off and a bigger cap. */
@@ -1520,61 +1518,13 @@ export class HarnessSession extends EventEmitter {
     this.lastStepPromptTokens = 0;   // a new turn always begins with a full prefill
 
     const startedAt = Date.now();
-    const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, expectedRebuild: false };
     // These belong to one turn only.
-    this.turnCapOverride = undefined; this.failedAttemptUsage = { inputTokens: 0, outputTokens: 0 };
-    let turnReasoningTokens = 0;          // subset of turnUsage.outputTokens (usage record field `reasoningTokens`)
-    const turnStepUsages: StepUsage[] = [];   // per request, so a tiered rate card is applied per request (pricing.ts costForSteps)
-    let turnFailedEstimate = { inputTokens: 0, outputTokens: 0 };   // estimated usage of failed attempts, already inside turnUsage
-    const foldFailedAttempts = () => {
-      const f = this.takeFailedAttemptUsage();
-      if (f.inputTokens === 0 && f.outputTokens === 0) return;
-      turnUsage.inputTokens += f.inputTokens; turnUsage.outputTokens += f.outputTokens;
-      turnFailedEstimate = { inputTokens: turnFailedEstimate.inputTokens + f.inputTokens, outputTokens: turnFailedEstimate.outputTokens + f.outputTokens };
-      turnStepUsages.push({ ...f, cacheReadTokens: 0, cacheCreationTokens: 0 });
-    };
-    // Measured only: live progress never shows estimates.
-    const measuredTurnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, expectedRebuild: false };
-    let allStepsMeasured = true;
-    // Set once usage ships: turn-complete's emit can throw into the catch, which must not report it again.
-    let usageReported = false;
-    /** Usage of whole finished steps for a turn that will not reach turn-complete (Stop or error). No key when nothing
-     *  was measured: zero would read as free. */
-    const abandonedTurnUsage = (): { usage?: TranscriptUsage } => {
-      if (usageReported) return {};
-      usageReported = true;
-      foldFailedAttempts();
-      const anyTokens = turnUsage.inputTokens > 0 || turnUsage.outputTokens > 0
-        || turnUsage.cacheReadTokens > 0 || turnUsage.cacheCreationTokens > 0;
-      if (!anyTokens) return {};
-      return {
-        usage: {
-          ...turnUsage,
-          ...(turnReasoningTokens > 0 ? { reasoningTokens: turnReasoningTokens } : {}),
-          costUsd: shownCostUsd(),
-          free: turnFree ?? false,
-        },
-      };
-    };
+    this.turnCapOverride = undefined;
     // Price and model fixed at turn start, so a mid-stream swap cannot re-price tokens already produced.
-    const turnPricing = this.opts.pricing;
     const turnFree = this.opts.free;
     const turnModelId = this.binding.modelId;
     const turnContextLength = this.opts.contextLength;   // same reason: the gauge is for the window this turn ran in
-    // The provider's own bill is used only if every counted step reported one; a partial sum would look like
-    // disagreement.
-    let turnProviderCostUsd: number | undefined;
-    let stepsCounted = 0;
-    let stepsWithProviderCost = 0;
-    /** The dollar figure shown: the provider's bill (plus failed attempts) when complete, else the estimate. */
-    const shownCostUsd = (estimated: number | null = costForSteps(turnStepUsages, turnUsage, turnPricing)): number | null => {
-      const covered = stepsCounted > 0 && stepsWithProviderCost === stepsCounted && turnProviderCostUsd !== undefined;
-      const failedCost = costForUsage({ ...turnFailedEstimate, cacheReadTokens: 0, cacheCreationTokens: 0 }, turnPricing) ?? 0;
-      return preferredCostUsd({ free: turnFree, providerCostUsd: covered ? turnProviderCostUsd! + failedCost : undefined, estimatedCostUsd: estimated });
-    };
-    const turnServedBy: string[] = []; // card #69: distinct serving companies this turn
-    // Generating time only, for a true speed.
-    let generationMs = 0;
+    const meter = this.meter = new TurnUsageMeter(this.opts.pricing, turnFree);
     const recentCalls: string[] = [];           // doom-loop window (turn-level)
     const imageBudget = { count: 0, bytes: 0 };  // per-turn image delivery budget (spec "Budgets")
 // Helpers have no step limit; root keeps its own.
@@ -1639,7 +1589,7 @@ export class HarnessSession extends EventEmitter {
         }
         await this.maybeCompact(model, aiTools);
         // This request pays for any prefix move.
-        if (this.prefixMoved) { turnUsage.expectedRebuild = true; this.prefixMoved = false; }
+        if (this.prefixMoved) { meter.total.expectedRebuild = true; this.prefixMoved = false; }
         // withRetry wraps consuming the stream: errors arrive as parts and as rejections.
         let step: StepResult;
         if (resumeRetryPending) { resumeRetryPending = false; this.pendingStepOptions = (await this.thinkingRetryOptions(model)) ?? undefined; }
@@ -1675,7 +1625,7 @@ export class HarnessSession extends EventEmitter {
               || (edge && await this.fitImagesToLimits())) {
               imageRetried = true;
               this.prefixMoved = true;
-              turnUsage.expectedRebuild = true;
+              meter.total.expectedRebuild = true;
               continue;
             }
             // Reply cap too large for account or window: retry once with the named cap, judged against the cap
@@ -1696,7 +1646,7 @@ export class HarnessSession extends EventEmitter {
                 rememberThinkingRefusal(thinkingRouteKey(this.thinkingRoute()));
                 thinkingRetried = true;
                 this.prefixMoved = true;
-                turnUsage.expectedRebuild = true;
+                meter.total.expectedRebuild = true;
                 continue;
               }
             }
@@ -1704,7 +1654,7 @@ export class HarnessSession extends EventEmitter {
             if (overflowRetried || !replayable || !overflow || !await this.maybeCompact(model, aiTools, true)) { this.windowRefused = overflow; throw err; }
             overflowRetried = true;
             this.prefixMoved = true;
-            turnUsage.expectedRebuild = true;
+            meter.total.expectedRebuild = true;
           }
         }
 
@@ -1718,43 +1668,11 @@ export class HarnessSession extends EventEmitter {
           if (!step.requestAnchor) this._contextUsedTokens = null; // fitted request: no valid prefix to project
         }
 
-        foldFailedAttempts();   // attempts that failed before this one were billed too (plan §4)
-        turnStepUsages.push(step.usage);
-        turnReasoningTokens += step.usage.reasoningTokens ?? 0;
-        turnUsage.inputTokens += step.usage.inputTokens;
-        turnUsage.outputTokens += step.usage.outputTokens;
-        turnUsage.cacheReadTokens += step.usage.cacheReadTokens;
-        turnUsage.cacheCreationTokens += step.usage.cacheCreationTokens;
-        if (step.measuredUsage) {
-          measuredTurnUsage.inputTokens += step.measuredUsage.inputTokens;
-          measuredTurnUsage.outputTokens += step.measuredUsage.outputTokens;
-          measuredTurnUsage.cacheReadTokens += step.measuredUsage.cacheReadTokens;
-          measuredTurnUsage.cacheCreationTokens += step.measuredUsage.cacheCreationTokens;
-        }
-        measuredTurnUsage.expectedRebuild = turnUsage.expectedRebuild;
-        if (!step.completeMeasuredUsage) allStepsMeasured = false;
-        stepsCounted++;
-        if (step.providerCostUsd !== undefined) {
-          stepsWithProviderCost++;
-          turnProviderCostUsd = (turnProviderCostUsd ?? 0) + step.providerCostUsd;
-        }
-        if (step.servedBy && !turnServedBy.includes(step.servedBy)) turnServedBy.push(step.servedBy);
-        generationMs += step.generationMs;
+        meter.addStep(step);
 
         // After a silent step keep measured counts, drop the incomplete cost.
         if (!this.opts.isSpecialistChild && !step.interrupted && (step.measuredUsage || this._currentUsageProgress)) {
-          this.emitEvent('assistant-thinking', { usageProgress: {
-            ...measuredTurnUsage,
-            contextLength: turnContextLength ?? null,
-            liveProgress: true,
-            ...(step.measuredUsage && step.completeMeasuredUsage && step.measuredUsage.inputTokens > 0
-              ? { contextUsedTokens: contextUsedAfterStep({ ...step.measuredUsage, reasoningTokens: step.usage.reasoningTokens, reasoningReplayed: step.reasoningReplayed === true }) } : {}),
-            // Incomplete is not unpriced: omit cost; keep null for unpriced and free.
-            ...(!allStepsMeasured && !turnFree && turnPricing
-              ? {} : { costUsd: turnFree || !allStepsMeasured ? null : shownCostUsd(costForUsage(measuredTurnUsage, turnPricing)) }),
-            free: turnFree ?? false,
-            ...(stepsWithProviderCost === stepsCounted ? { providerCostUsd: turnProviderCostUsd } : {}),
-          } });
+          this.emitEvent('assistant-thinking', { usageProgress: meter.progress(step, turnContextLength ?? null) });
         }
 
         // An interrupted turn never completes as turn-complete.
@@ -1768,7 +1686,7 @@ export class HarnessSession extends EventEmitter {
           } else {
             this.capture.abandonAttempt(step.attempt);   // nothing was pushed
           }
-          this.emitEvent('user-interrupt', abandonedTurnUsage());
+          this.emitEvent('user-interrupt', meter.abandoned());
           return;
         }
 
@@ -1809,7 +1727,7 @@ export class HarnessSession extends EventEmitter {
           || ORDERLY_EMPTY_FINISHES.has(step.finishReason);
         if (isEmptyStep && orderlyFinish) {
           const background = await this.absorbBackgroundResults();
-          if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', abandonedTurnUsage()); return; }
+          if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', meter.abandoned()); return; }
           // Silence while waiting on background work is a normal ending.
           if (!background && this.backgroundWorkRunning()) { stopReason = 'end_turn'; break; }
           consecutiveEmptySteps++;
@@ -1845,7 +1763,7 @@ export class HarnessSession extends EventEmitter {
 
         if (step.toolCalls.length === 0) {
           const background = await this.absorbBackgroundResults();
-          if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', abandonedTurnUsage()); return; }
+          if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', meter.abandoned()); return; }
           // Truncation is handled first: a delivered report must not skip the continue request.
           if (absorbReadyMessage()) continue turnLoop;   // a ready human message still wins, as before
           if (step.finishReason === 'length') {
@@ -1918,11 +1836,11 @@ export class HarnessSession extends EventEmitter {
                     this.appendPathTriggers(newlyRelevant.filter(t => !this.injectedTriggerIds.has(t.id)), true);
                 });
               if (this.interrupted || this.abort.signal.aborted) {
-                this.emitEvent('user-interrupt', abandonedTurnUsage());
+                this.emitEvent('user-interrupt', meter.abandoned());
                 return;
               }
               await this.absorbBackgroundResults();
-              if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', abandonedTurnUsage()); return; }
+              if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', meter.abandoned()); return; }
               absorbReadyMessage(); // ready human correction precedes replan
               continue turnLoop;
             }
@@ -1966,7 +1884,7 @@ export class HarnessSession extends EventEmitter {
             resultParts.push(...canceled.parts);
             forgetDiscardedReads(i);
             this.modelHistory.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
-            this.emitEvent('user-interrupt', abandonedTurnUsage());
+            this.emitEvent('user-interrupt', meter.abandoned());
             return;
           }
           // A dismissed question ends the turn, with results for all calls.
@@ -2008,46 +1926,26 @@ export class HarnessSession extends EventEmitter {
         // After the results, before the next step.
         this.injectPathTriggers(step.toolCalls);
         await this.absorbBackgroundResults();
-        if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', abandonedTurnUsage()); return; }
+        if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', meter.abandoned()); return; }
 
         // A message sent mid-task is read after the whole batch runs.
         if (this.interrupted || this.abort.signal.aborted || !absorbReadyMessage()) stepsSinceApproval++;
         // A budget stop is a permission ask; anything but allow ends the turn.
         if (maxSteps !== undefined && stepsSinceApproval >= maxSteps) {
           const d = await this.opts.askUser?.({ sessionId: this.opts.sessionId, toolName: 'max_steps', toolInput: { steps: stepsSinceApproval }, denyListed: false });
-          if (d?.behavior === 'canceled') { this.emitEvent('user-interrupt', abandonedTurnUsage()); return; }
+          if (d?.behavior === 'canceled') { this.emitEvent('user-interrupt', meter.abandoned()); return; }
           if (d?.behavior !== 'allow') { stopReason = 'max_steps'; break turnLoop; }
           stepsSinceApproval = 0;
         }
       }
 
-      const seconds = Math.max((generationMs || (Date.now() - startedAt)) / 1000, 0.001);
-      // Our estimate; the shown figure prefers the provider's.
-      const costUsd = turnFree ? null : costForSteps(turnStepUsages, turnUsage, turnPricing);
-      const providerCostUsd = stepsCounted > 0 && stepsWithProviderCost === stepsCounted
-        ? turnProviderCostUsd
-        : undefined;
-      usageReported = true;   // whatever happens after this, these tokens are reported
       this.emitEvent('turn-complete', {
         // The model that ran the turn, not one swapped in mid-stream.
         model: turnModelId,
         stopReason,
-        usage: {
-          ...turnUsage,
-          ...(turnReasoningTokens > 0 ? { reasoningTokens: turnReasoningTokens } : {}),
-          tokensPerSecond: Math.round(turnUsage.outputTokens / seconds),
-          contextLength: turnContextLength ?? null,
-          // The window's fill, not the turn's sum; estimated if the provider reports nothing.
-          contextUsedTokens: lastInputTokens > 0
-            ? lastInputTokens + lastOutputTokens
-            : this.estimateContextTokens(),
-          costUsd: shownCostUsd(costUsd),
-          // Free and unpriced are different facts; never claim free unproven.
-          free: turnFree ?? false,
-          // No key rather than $0.
-          ...(providerCostUsd === undefined ? {} : { providerCostUsd }),
-          ...(turnServedBy.length ? { servedBy: turnServedBy } : {}),
-        },
+        // The window's fill, not the turn's sum; estimated if the provider reports nothing.
+        usage: meter.completed(startedAt, turnContextLength ?? null,
+          lastInputTokens > 0 ? lastInputTokens + lastOutputTokens : this.estimateContextTokens()),
       });
     } catch (err: any) {
       // The one acceptance made outside the loop; same emptiness rule.
@@ -2060,12 +1958,12 @@ export class HarnessSession extends EventEmitter {
       // A callback's AbortError is not a user Stop.
       const failure = err instanceof PermissionCallbackFailure ? err.cause : err;
       if (this.interrupted || this.abort?.signal.aborted || (!(err instanceof PermissionCallbackFailure) && err?.name === 'AbortError')) {
-        this.emitEvent('user-interrupt', abandonedTurnUsage());
+        this.emitEvent('user-interrupt', meter.abandoned());
       } else {
         const sorted = logTurnFailure(this.opts.sessionId, failure); // WHY model-load first (card #333 round 3): classifyProviderError named the router's bare 500 by its HTTP-level
         // A load failure keeps its own code for the card.
         const errorCode = sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
-        this.emitEvent('session-error', { text: describeProviderError(failure), ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...abandonedTurnUsage() });
+        this.emitEvent('session-error', { text: describeProviderError(failure), ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...meter.abandoned() });
       }
     } finally {
       this._currentUsageProgress = null;
@@ -2817,7 +2715,7 @@ export class HarnessSession extends EventEmitter {
         // A failed attempt that streamed was billed: estimate it.
         const spend = this.attemptSpend as (() => { inputTokens: number; outputTokens: number } | null) | null;   // (cast: TS narrows the field to null from the reset above)
         const spent = spend?.() ?? null; this.attemptSpend = null;
-        if (spent) { this.failedAttemptUsage.inputTokens += spent.inputTokens; this.failedAttemptUsage.outputTokens += spent.outputTokens; }
+        if (spent) this.meter?.addFailedAttempt(spent);
         // A refused thinking level: learn the accepted ones and re-run once.
         if (!this.abort?.signal.aborted && this.reasoningPolicy.noteRejection(err)) { retractAttempt?.(); continue; }
         const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays);
