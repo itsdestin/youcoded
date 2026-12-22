@@ -221,6 +221,8 @@ describe('useVoiceInput — who opens the microphone', () => {
     const weird = new Error('Could not start audio source');
     weird.name = 'NotReadableError';
     cap.open.mockRejectedValueOnce(weird);
+    // Each press that could not open the mic is counted, so the button shows the card again.
+    expect(result.current.refused).toBe(1);
     await act(async () => { await result.current.start(); });
     const r = result.current.readiness as { state: string; reason: string };
     expect(r.state).toBe('unavailable');

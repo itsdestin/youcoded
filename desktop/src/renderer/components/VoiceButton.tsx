@@ -56,6 +56,8 @@ interface Props {
   seconds: number;
   error: string | null;
   notice?: VoiceNotice | null;
+  /** Counts presses the microphone refused; each one opens the card. */
+  refused?: number;
   disabled?: boolean;
   onStart: () => void;
   onStop: () => void;
@@ -134,7 +136,7 @@ function ErrorDetails({ text, className = '' }: { text: string; className?: stri
   );
 }
 
-export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, disabled, onStart, onStop, onDownload, onRecheck, onClearError, onReady, onAttachRecording }: Props) {
+export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, refused = 0, disabled, onStart, onStop, onDownload, onRecheck, onClearError, onReady, onAttachRecording }: Props) {
   const [open, setOpen] = useState(false);
   // Shares the cards' position, click-away and Escape handling.
   const [menu, setMenu] = useState(false);
@@ -217,6 +219,8 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
   // Open the card so the error is read.
   useEffect(() => { if (error) setOpen(true); }, [error]);
   useEffect(() => { if (notice) setOpen(true); }, [notice]);
+  const seenRefused = useRef(refused);
+  useEffect(() => { if (refused !== seenRefused.current) { seenRefused.current = refused; setOpen(true); } }, [refused]);
 
   const handleClick = (fromMenu = false) => {
     if (longPressed.current) { longPressed.current = false; return; }   // the press that opened the menu must not also start listening

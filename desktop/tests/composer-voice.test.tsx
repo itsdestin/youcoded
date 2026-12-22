@@ -10,7 +10,7 @@ import { SkillProvider } from '../src/renderer/state/skill-context';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import InputBar from '../src/renderer/components/InputBar';
 import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
-import type { VoiceEvent } from '../src/shared/voice-types';
+import { MIC_REFUSED_SENTENCE, type VoiceEvent } from '../src/shared/voice-types';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
 let emit: (e: VoiceEvent) => void;
@@ -70,5 +70,14 @@ describe('dictation and switching chats', () => {
 
     h.rerender(wrap('voice-a'));
     expect(box().value).toBe('hello there friend');
+  });
+});
+
+describe('a tap the microphone refuses', () => {
+  it('shows why at once, not only on a second tap', async () => {
+    voice.start.mockRejectedValueOnce(new Error(MIC_REFUSED_SENTENCE));
+    render(wrap('voice-refused'));
+    await talk();
+    expect(screen.getByRole('dialog', { name: 'Voice' })).toHaveTextContent('Microphone access was refused');
   });
 });

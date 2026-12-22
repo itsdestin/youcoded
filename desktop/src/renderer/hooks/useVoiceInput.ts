@@ -84,6 +84,9 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
   const [readiness, setReadiness] = useState<VoiceReadiness | null>(null);
   // What this computer's hardware says (no mic, access refused). Wins over the host's "ready".
   const [micBlock, setMicBlock] = useState<VoiceReadiness | null>(null);
+  // How many presses could not open the mic, so the button can show why on that press (the mount probe is not one).
+  const [refused, setRefused] = useState(0);
+  const refuse = useCallback((why: VoiceReadiness) => { setMicBlock(why); setRefused((n) => n + 1); }, []);
   const [phase, setPhase] = useState<VoicePhase>('idle');
   const [level, setLevel] = useState(0);
   const [seconds, setSeconds] = useState(0);
@@ -270,7 +273,7 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
         const reason = describe(err);
         // A refusal goes on the "check again" card, not "voice stopped" (whose only action is OK).
         if (reason === MIC_REFUSED_SENTENCE) {
-          setMicBlock({ state: 'unavailable', reason });
+          refuse({ state: 'unavailable', reason });
           return;
         }
         setError(reason);
@@ -326,7 +329,7 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
           opening.then((late) => { if (captureRef.current !== late) late.close(); }, () => {});
           // Mic would not open: cancel on the host and show "check again", not "voice stopped".
           await undoHostStart();
-          setMicBlock(captureFailureReadiness(err));
+          refuse(captureFailureReadiness(err));
           return;
         } finally {
           window.clearTimeout(deadline);
@@ -347,7 +350,7 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     } finally {
       startingRef.current = false;
     }
-  }, [armWatchdog, bridge, canCapture, handleEvent, setPhaseBoth]);
+  }, [armWatchdog, bridge, canCapture, handleEvent, refuse, setPhaseBoth]);
 
   const stop = useCallback(async () => {
     // A release mid-start leaves its mark; the mic was never open, so it unwinds as a cancel.
@@ -402,6 +405,6 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     supported: !!bridge,
     // The hardware's verdict beats the model folder's.
     readiness: micBlock ?? readiness,
-    phase, level, seconds, error, notice, micSilent, start, stop, cancel, download, recheck, clearError,
+    phase, level, seconds, error, notice, micSilent, refused, start, stop, cancel, download, recheck, clearError,
   };
 }
