@@ -1,13 +1,8 @@
 #!/usr/bin/env node
-// Bring archived file history back into a project's .youcoded/artifacts.json.
-//
-//   node scripts/restore-artifact-archive.mjs <projectRoot> [--ids ID,ID] [--since 2026-10-01] [--dry-run]
-//
-// The sidecar cleanup (src/main/artifacts/sidecar-cleanup.ts) moves records of long-gone files into
-// <projectRoot>/.youcoded/artifacts-archive/<YYYY-MM>.jsonl.gz instead of deleting them. This puts them back.
-// Records whose id (or kind+path) is already in the file are skipped, so running it twice adds nothing.
-// Close YouCoded on that project first: this edits the file directly, outside the app's write lock.
-// A copy of the file as it was is saved next to it as artifacts.json.pre-restore-<time>.bak before any change.
+// Restores archived file history into a project's .youcoded/artifacts.json (archived by
+// src/main/artifacts/sidecar-cleanup.ts). Safe to run twice; keeps a .bak first.
+//   node scripts/restore-artifact-archive.mjs <projectRoot> [--ids ID,ID] [--since DATE] [--dry-run]
+// Close YouCoded on that project first: this writes outside the app's lock.
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';

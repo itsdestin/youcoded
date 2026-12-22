@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Bundles preload.ts and what it imports into the one file Electron loads, dist/main/preload.js, over tsc's copy.
-// WHY: a sandboxed preload can require nothing but `electron`, so tsc's output (which requires ../shared/*) cannot
-// load and the window would have no window.claude. Run after every `tsc` that produces an app (package.json).
+// Bundles preload.ts into dist/main/preload.js: a sandboxed preload can require only `electron`,
+// so tsc's copy cannot load. Run after every tsc that builds the app.
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 

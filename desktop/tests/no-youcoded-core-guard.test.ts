@@ -34,9 +34,8 @@ const ALLOWED: Record<string, [number, string]> = {
   'src/main/main.ts': [3, 'calls legacy-cleanup and logs its result'],
   'src/main/launch-settings-chores.ts': [1, 'comment on the cleanup-before-hook-reconcile order'],
   'src/main/hook-reconciler.ts': [5, 'ownedLegacyRoots prunes stale hook entries left by the deleted clone'],
-  'scripts/install-hooks.js': [2, 'statusline detect: user settings.json may still point into the old clone'],
+  'scripts/install-hooks.js': [1, 'statusline detect: user settings.json may still point into the old clone'],
   // History comments explaining keeper code
-  'hook-scripts/statusline.sh': [1, 'comment: only the archived plugin wrote the file read here'],
   'src/main/claude-code-registry.ts': [1, 'comment: the old clone used to live in the scanned directory'],
   'scripts/hygiene-check.mjs': [2, 'workspace sibling-repo names (the repo still exists, archived)'],
   // THEME VOCABULARY: source "youcoded-core" = built-in theme (registry-stamped, never rename)

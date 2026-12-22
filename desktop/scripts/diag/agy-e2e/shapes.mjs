@@ -1,11 +1,8 @@
 #!/usr/bin/env node
-// What kinds of message, tool and argument a set of Antigravity recordings holds, one line each, sorted: for comparing two versions.
-//
-//   node scripts/diag/agy-e2e/shapes.mjs tests/fixtures/agy/*.jsonl > old.txt     (every recording the app is tested against)
-//   node scripts/diag/agy-e2e/shapes.mjs <new recordings>.jsonl > new.txt && diff old.txt new.txt
-//
-// WHY names and keys only, never values: a new line is what an update added (a tool, an argument, a _meta field); the replay tests
-// (tests/agy-replay.test.ts) then say whether the app still handles it. Reads only what agy sent (`dir: "in"`). Procedure: docs/agy-dependencies.md.
+// Lists the message kinds, tools and argument keys in recordings, for diffing two agy versions
+// (docs/agy-dependencies.md):
+//   node scripts/diag/agy-e2e/shapes.mjs <recordings>.jsonl
+// Keys only, never values.
 import fs from 'node:fs';
 const out = new Set();
 const keys = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o).sort().join(',') : typeof o);

@@ -1,31 +1,8 @@
 #!/usr/bin/env bash
-# Verify that every packaged macOS app under desktop/release/ is signed and sealed.
-#
-# WHY this exists: electron-builder SILENTLY skips macOS signing when it cannot sign,
-# and a Dependabot bump did exactly that on 2026-07-23 (26.8.1 -> 26.15.3 dropped the
-# ad-hoc fallback). Every Mac build from then to 2026-09-03 shipped without a seal,
-# which macOS treats as a BROKEN app — no "Open Anyway" button, no way in — and not
-# one check anywhere went red. Postmortem:
-#   youcoded-dev/docs/archive/investigations/2026-09-03-macos-beta72-unopenable-postmortem.md
-#
-# Both mac-producing workflows (desktop-release.yml, desktop-test-build.yml) call this
-# ONE script so betas and releases are held to the same standard. Run from desktop/.
-#
-# What it asserts, per bundle (3: final review 2026-09-30):
-#   1. `codesign --verify --deep --strict` passes. This is the verdict Gatekeeper
-#      depends on and the exact check @electron/osx-sign runs after signing. It fails
-#      both the beta.72 case ("code object is not signed at all") AND the subtler one
-#      where a seal exists but no longer matches the bundle's contents — which a
-#      "does _CodeSignature exist" test would wave through.
-#   2. The signing identifier equals the bundle's own CFBundleIdentifier. An unsigned
-#      build keeps the stock prebuilt Electron binary's identifier ("Electron"), so this
-#      catches "the wrong thing got signed". Both values are read off the bundle, not
-#      hard-coded, so a productName or appId change cannot desync them.
-#   3. When the bundle carries Office, its converter (x2t and every dylib beside it) passes
-#      `codesign --verify --strict` on its own — see the step below for why --deep misses it.
-#
-# CODESIGN / PLISTBUDDY overrides exist ONLY so the script can be exercised on Linux
-# with stand-ins (tests/verify-mac-signature.test.ts). CI never sets them.
+# Checks every packaged Mac app under release/: (1) codesign --verify --deep --strict, (2) the
+# signing identifier equals the bundle id, (3) the Office converter is signed. electron-builder
+# can silently skip signing, which ships an app macOS calls broken. Run from desktop/.
+# CODESIGN / PLISTBUDDY overrides are for tests only.
 set -euo pipefail
 
 CODESIGN="${CODESIGN:-codesign}"
@@ -103,11 +80,7 @@ while IFS= read -r app; do
     echo '  ok: Developer ID and notarization verified'
   fi
 
-  # 3. The Office converter (x2t and its dylibs) is signed on its own. WHY (final review,
-  #    2026-09-30): it lives in Contents/Resources/, where --deep does not look for code — the
-  #    app's seal covers those files only as plain resources. Apple silicon refuses to run
-  #    unsigned code, so an x2t the signer skipped would fail every Office open on a Mac while
-  #    check 1 stayed green. electron-builder.yml's signIgnore leaves exactly these to the signer.
+  # The converter is in Resources/, where --deep does not look, and Apple silicon refuses unsigned code.
   conv="$app/Contents/Resources/office/converter"
   if [ -d "$app/Contents/Resources/office" ]; then
     if [ ! -f "$conv/x2t" ]; then
