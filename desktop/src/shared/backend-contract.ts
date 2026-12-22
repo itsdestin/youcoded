@@ -1073,6 +1073,8 @@ interface ClaudeApi {
     openFile: () => Promise<string[]>;
     /** Desktop only: a dropped file's on-disk path (Electron removed File.path). Absent on remote/Android. */
     pathForFile?: (file: File) => string;
+    /** Remote pages only (no pathForFile there): send a dropped File to the computer. Null = refused, already announced. */
+    uploadFile?: (file: File) => Promise<string | null>;
     openFolder: () => Promise<string | null>;
     openSound: () => Promise<string | null>;
     saveClipboardImage: (pasted?: File) => Promise<string | null | undefined>;   // path | null = tried, got nothing (reported) | undefined = nothing to attach (SILENT). `pasted` = the picture from the paste event: only remote/phone uses it (desktop reads its own clipboard)

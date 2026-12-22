@@ -1018,14 +1018,25 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     fileDragDepth.current = 0;
     setFileDragOver(false);
     // WHY: Electron removed File.path, so on desktop a dropped file's path comes from the preload's
-    // webUtils bridge (dialog.pathForFile). Remote/Android have no such bridge and fall back to the
-    // old File.path read, which behaves exactly as before there.
+    // webUtils bridge (dialog.pathForFile). A remote page has no such bridge and no paths: it uploads, below.
     const pathForFile = window.claude?.dialog?.pathForFile;
-    const paths = Array.from(e.dataTransfer.files)
+    const files = Array.from(e.dataTransfer.files);
+    const paths = files
       .map((f) => (pathForFile ? pathForFile(f) : (f as any).path) as string)
       .filter(Boolean);
-    if (paths.length > 0) addFiles(paths);
-  }, [addFiles]);
+    if (paths.length > 0) { addFiles(paths); return; }
+    // A browser gives no path: upload instead. Each file goes to the chat it was dropped on, even if another is shown by then.
+    const upload = window.claude?.dialog?.uploadFile;
+    if (!upload) return;
+    void (async () => {
+      for (const file of files) {
+        const uploaded = await upload(file);
+        if (!uploaded) continue;
+        if (activeSessionRef.current === sessionId) addFiles([uploaded]);
+        else returnToDraftRef.current(sessionId, '', [uploaded]);
+      }
+    })();
+  }, [addFiles, sessionId]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();

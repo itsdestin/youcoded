@@ -194,6 +194,31 @@ describe('remote-shim — downloads', () => {
       ws.receive({ type: 'file:upload:response', id: req.id, payload: { path: '/tmp/u/big.png' } });
       await pending;
     });
+  
+    it('a big file on a slow connection is given longer than an ordinary request, and a failure says which file', async () => {
+      const ws = await loadShim('ws://100.64.0.9:9900/ws');
+      const toast = vi.fn();
+      window.addEventListener('youcoded:notice', toast as any);
+      try {
+        const pending = (window as any).claude.dialog.saveClipboardImage(new File([new Uint8Array(3 * 1024 * 1024)], 'big.png', { type: 'image/png' }));
+        await vi.waitFor(() => expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(true));
+        await vi.advanceTimersByTimeAsync(45_000);
+        expect(toast).not.toHaveBeenCalled(); // still waiting: an ordinary request would have given up at 30 s
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        await expect(pending).resolves.toBeUndefined();
+        expect(toast.mock.calls[0][0].detail.message).toBe("Couldn't attach big.png.");
+      } finally { window.removeEventListener('youcoded:notice', toast as any); }
+    });
+
+    it('offers the upload itself, for a file dropped on the box in a browser', async () => {
+      const ws = await loadShim(null);
+      const pending = (window as any).claude.dialog.uploadFile(new File(['x'], 'Makefile'));
+      await vi.waitFor(() => expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(true));
+      const req = ws.frames().find((f) => f.type === 'file:upload');
+      expect(req.payload.name).toBe('Makefile');
+      ws.receive({ type: 'file:upload:response', id: req.id, payload: { path: '/u/Makefile' } });
+      await expect(pending).resolves.toBe('/u/Makefile');
+    });
   });
 
   // WHY (2026-12-22): a browser opened straight on the computer's address has no saved target. Attach used to ask the computer
