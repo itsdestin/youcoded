@@ -2771,6 +2771,8 @@ export async function bootBuddyOnLaunch(): Promise<void> {
   // show() may refuse (a Wayland desktop without its helper): the stored preference is cleared so Settings does not read "On".
   // The launch path stays silent.
   try {
+    // Every new or reloaded window runs this, and show() undoes "Hide buddy" (until restart).
+    if ((await window.claude.buddy?.getStatus?.())?.dismissed) return;
     // Floating mascot or taskbar icon — whichever Settings last saved.
     const res = await window.claude.buddy?.show?.(readBuddyStyle());
     if (res && res.ok === false) localStorage.setItem('youcoded-buddy-enabled', '0');
