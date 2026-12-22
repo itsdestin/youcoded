@@ -5,7 +5,7 @@
 //   Its line N, once acknowledged, is the same bytes forever. A version never shortens, never has a line replaced and never changes history. A takeover (a new host continuing a chat from line N)
 //   creates a NEW version folder holding lines [0, N) of the old one (store.ts forkVersion); the old folder is not touched and IS the kept "other ending" of design section 2. A version that is
 //   damaged is RETIRED, never refilled under the same id (asides.ts); the replicator recopies into a new id.
-// WHAT FOLLOWS: any OLDER copy of any file of a version folder (index, checkpoint, a body chunk, a park, the high-water record) is a PREFIX-STATE of the truth. It is already handled by what every file
+// WHAT FOLLOWS: any OLDER copy of any file of a version folder (index, checkpoint, a body chunk, the high-water record) is a PREFIX-STATE of the truth. It is already handled by what every file
 //   carries anyway (checksums, chain values, the envelope, the high-water record outside the folder): an older file says LESS, never something DIFFERENT. So no file has to prove which history it
 //   belongs to: a folder has exactly one. A file that disagrees with the verified bodies in a way no prefix-state can explain is not a copy of this version's past: the version is quarantined (retired).
 // RECOVERY RULE (one rule): the BODIES, checked against their chain values, are the truth; the index, the checkpoint, the summary and the scrub mark are derivable from them. A file that agrees with a
@@ -19,12 +19,12 @@
 //
 //   rotted      some bytes are wrong (a flipped bit, a zeroed range, garbage)
 //   older       an OLDER valid copy of the same file has been put back (a restored backup, a rollback): a prefix-state, see above
-//   foreign     a valid copy that belongs to ANOTHER chat / version has been put in its place (a SIXTH wrong file: a valid file of the SAME KIND that is not this one, another park position, another chunk)
+//   foreign     a valid copy that belongs to ANOTHER chat / version has been put in its place (a SIXTH wrong file: a valid file of the SAME KIND that is not this one, another chunk)
 //   missing     the file is gone
 //   truncated   the file was cut short at a clean boundary (a record, a slot, a line) so nothing in it fails a checksum
 //
 // THE ENVELOPE RULE (review 5): every small file the store writes goes through ONE helper (envelope.ts) and carries, inside its checksum, its ROLE, the VERSION KEY (or chat hash) it belongs to, the
-// POSITION or ID it stands for (a park's line number and line hash) and where it applies a FRESHNESS counter (a slot's sequence number). The reader compares every field with what the caller expects; a
+// POSITION or ID it stands for (an index record's position) and where it applies a FRESHNESS counter (a slot's sequence number). The reader compares every field with what the caller expects; a
 // mismatch is `foreign` (a typed result): the file is kept, never adopted, never deleted. The binary files are the same rule in fixed width: the index header and the checkpoint slots (magic = role,
 // version tag, record position / count, sequence number), the body chunks (the chain values), the extras (the name IS the content hash) and the control log (entry id = hash of body, the entry names its chat).
 // `matrix.test.ts` walks this table: for EVERY kind it swaps in a valid same-kind file from the same folder and from a differently-seeded folder, so a new kind cannot skip it.
@@ -39,25 +39,20 @@
 //
 // FILE KINDS (restructure: 36 kinds, down from 38; gone: tails/*.tail, *.begun, *.done, aside.intent, aside.intent.bad-N and the quarantine half of marks.bin; new: retired.json and forks/<childhex>/):
 //   per version folder  meta.json meta.copy | index.bin | body-<offset>.bin | checkpoint.bin | summary.json scrub.json | marks.bin (the partial marker only) | retired.json (only once retired) |
-//                       parked/ rejected/ (parks, kept) | torn/ healed/ replaced-index/ (kept raw bytes) | *.bad-N *.tmp-* (kept / scratch)
+//                       torn/ healed/ replaced-index/ (kept raw bytes) | *.bad-N *.tmp-* (kept / scratch)
 //   per store           FORMAT LOCK | highwater/<vhex>.hw | retired/<vhex>.ret (a retired id) | aside/<vhex>-<n>/ (+COMPLETE) | forks/<childhex>/ (an INVISIBLE half-built fork, cleared at open) | extras/ extras-bad/ | control/<chathash>/
 //
 // HONEST LIMITS (the only places where a single fault costs something, and what is guaranteed anyway):
-//   (1) a fault that destroys the ONLY copy of some bytes (a body chunk, a rejected park, a control log, an extra) destroys them; it is always REPORTED and never served wrong;
+//   (1) a fault that destroys the ONLY copy of some bytes (a body chunk, a control log, an extra) destroys them; it is always REPORTED and never served wrong;
 //   (2) no line's body is ever dropped on purpose (every device keeps every chat), so a body that is missing is damage and is reported as such;
-//   (3) parked appends are provisional by definition (the caller keeps ownership until the head passes them); a lost parked file is not reported;
+//   (3) an append past the head is refused (`gap`): the store never holds a line that does not follow the one before it;
 //   (4) WHAT REMAINS UNDETECTABLE: a rollback of the WHOLE STORE ROOT (the high-water record, the retired/ records and the aside folders go back with it), a rollback past the head the record last stated (the record is raised
 //       at the end of EVERY acknowledged append call, once its lines are durable, and at close: so the only lines a rollback can take without any report are those of the call that was IN
 //       FLIGHT when the folder was put back, which was never acknowledged; measured cost of this on btrfs/NVMe: +0.6 ms per call, about +30%), and ALL of a version's files put back older TOGETHER with its high-water
-//       record lost or older: that is a whole-folder rollback and reads as a shorter, healthy chat. THIS LAST SHAPE IS TWO FAULTS and it is NOT "fewer lines, never different lines" when the old folder also holds a stale
-//       parked batch whose lines differ from lines acknowledged later (review 10 F-B): once the replicator resends the true earlier lines the batch drains onto positions that were acknowledged with other bytes, and the
-//       resend of the true lines is then answered `not-a-prefix`. The store cannot see this alone (every file in the folder and the record agree with each other, only the caller knows what it acknowledged); the caller
-//       rule (v) below closes it.
-//       While a rollback IS reported (head below the record, or lines a rebuild set aside) the store enforces the rule below: nothing but a real append or resend of the same lines may refill the range, no park drains into it,
-//       every line from where the report starts is refused by read(), and the refill is checked against the recorded chain value when it reaches the recorded head (else the version is retired).
+//       record lost or older: that is a whole-folder rollback and reads as a shorter, healthy chat.
+//       While a rollback IS reported (head below the record, or lines a rebuild set aside) the store enforces the rule below: nothing but a real append or resend of the same lines may refill the range,  every line from where the report starts is refused by read(), and the refill is checked against the recorded chain value when it reaches the recorded head (else the version is retired).
 //
-// THE POSITION RULE (review 9 F1): a position that was ever acknowledged is supplied only by a real append or resend of the SAME lines; a park can only extend a version past its head, and while the head is below a head the
-//   version once had (rolledBack, or the partial marker) no park is applied at all. Positions below the head are overlap-checked against the chain.
+// THE POSITION RULE (review 9 F1): a position that was ever acknowledged is supplied only by a real append or resend of the SAME lines; positions below the head are overlap-checked against the chain.
 //
 //   (5) a retired id is kept retired by THREE witnesses (the store-root record retired/<vhex>.ret, the aside folder, retired.json); the store writes the record from every path that finds an id retired (retire, retry,
 //       load). Only deleting ALL THREE (a whole-store-root rollback or a deliberate wipe) brings the id back.
@@ -70,12 +65,10 @@
 //   (ii)  Retention may delete an aside folder, or reap a retired version folder, as it likes: the store keeps a third witness (retired/<vhex>.ret) at the store root, so a retired id stays retired even when both are gone
 //         (review 9 F3). It must never delete retired/ or touch the high-water records (highwater/): they are the store's own evidence.
 //   (iii) After ANY restore of files or any rollback report (head().rolledBack, head().damagedFromLine, a `damaged` version) compare heads with peers and refill from them; the store only reports, it never fetches.
-//   (v)   After ANY restore of files or any rollback report for a version (head().rolledBack, head().damagedFromLine, head().partial, a `damaged` version): call releaseParked for every parked file of that version, then
-//         resend from rolledBack.from / damagedFromLine through the SOURCE's head (head().partial.end tells how far a set-aside range reaches), including lines the caller never saw acknowledged (a call can finish durably
-//         and crash before it answers; the store and its record count those lines). Reads reopen only when the recorded head is reached again with the recorded chain value. Treat `not-a-prefix` on lines the caller itself
-//         holds as acknowledged as a DIVERGED HISTORY on this device and retire the version (setAsideDamaged), then recopy under a new id.
-//   (iv)  Parks are provisional and the caller's: rejectedList() names the lines the store refused (conflict, damaged, released); the caller resends them to the version they belong to. A park never fills a position that was
-//         ever acknowledged, so a conflicting park can only be rejected, never win over an acknowledged line.
+//   (iv)  After ANY restore of files or any rollback report for a version (head().rolledBack, head().damagedFromLine, head().partial, a `damaged` version): resend from rolledBack.from / damagedFromLine through the
+//         SOURCE's head (head().partial.end tells how far a set-aside range reaches), including lines the caller never saw acknowledged (a call can finish durably and crash before it answers). Reads reopen only when
+//         the recorded head is reached again with the recorded chain value. Treat `not-a-prefix` on lines the caller itself holds as acknowledged as a DIVERGED HISTORY on this device and retire the version
+//         (setAsideDamaged), then recopy under a new id.
 // The two ways a version can be wrong are therefore: SHORTER (a prefix-state: reported through the high-water record, a hole, a partial marker, or not at all within limit 4) or DAMAGED (quarantined). The
 // store never serves a different line at an index it once acknowledged EXCEPT in the two-fault shape of limit 4, and `read()` refuses any line from where a rollback or set-aside report starts (and the flagged line itself).
 //
@@ -127,9 +120,6 @@ export const VERSION_ROWS: InventoryRow[] = [
   VF('marks.bad', 'marks\\.bin\\.bad-\\d+', 'none (kept raw copy)', KEPT),
   VF('retired', 'retired\\.json', 'checksummed envelope carrying the version key; written once, right after the aside/ folder is made (asides.ts); only its EXISTENCE counts, its content (the aside name, the reason) is for humans',
     A('still retired (a damaged note of this name is still the signal; the aside folder is found by name)', 'the same statement: retirement never changes', 'a note sealed for another version still retires this one (loud and typed, nothing is lost: the id just needs a recopy)', 'the aside/ folder (outside this folder, never deleted) still says retired: a lost note is one fault', 'counts as rotted')),
-  VF('parked', 'parked/\\d{16}-[0-9a-f]{16}\\.park', 'the envelope: role, version key and an id of POSITION and LINE HASH sealed inside the checksum; the drain compares the id with the name and the hash with the lines. A park belongs to ONE version id; its history cannot change',
-    A('moved to rejected/ (kept); a resend parks again', 'parked files never change: the same bytes', 'another version, another position or another lines-hash than the name says: a swapped or overwritten park: moved to rejected/ (kept), never applied; the head stays where it is, so the true lines are still wanted', 'provisional by definition (limit 3): the caller keeps ownership until the head passes it', 'fails the CRC: as rotted')),
-  VF('rejected', 'rejected/((conflict|damaged|released)--)?(older-\\d+-)?\\d{16}-[0-9a-f]{16}\\.park', 'length-framed lines with a CRC', KEPT),
   VF('torn', 'torn/\\d{6}-(index-tail|body|checkpoint)', 'none (raw bytes the store moved out of the way; only ever copies of unacknowledged or damaged bytes)', KEPT),
   VF('healed', 'healed/line-\\d+-\\d+\\.bin', 'none (raw bytes of a line a resend replaced)', KEPT),
   VF('replaced-index', 'replaced-index/index-\\d{4}\\.bin', 'a CRC per record and the same header as an index (it is a former index)', A('only one more source of chain values for a rebuild, read through its own checksums', 'as rotted', 'a foreign one is skipped by its header tag', 'only a kept extra copy is gone', 'as rotted')),

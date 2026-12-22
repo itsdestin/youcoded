@@ -338,7 +338,6 @@ describe('N10: no file handle leaks on error paths', () => {
     const s = await ChatStore.open(t.dir, { fs: ffs });
     await s.registerVersion(V(1), { chatId: CHAT, runtime: 'claude-code' });
     await s.append(V(1), 0, 0, rows(40));
-    await s.append(V(1), 0, 99, rows(1));                        // parks
     await expect(s.read(V(1), 0, 0, 500)).rejects.toBeTruthy();
     await expect(s.append(V(1), 0, 0, [Buffer.from('no newline')])).rejects.toBeTruthy();
     await s.close();
@@ -390,33 +389,6 @@ describe('N11/N12/N17: kept folders are budgeted and visible, nothing kept is pr
     expect(fs.readFileSync(lp).equals(cut)).toBe(true);
     expect(fs.readdirSync(dir).filter((n) => n.startsWith('torn-')).length).toBe(1024);
     await s2.close();
-  });
-  it('N12: parkedList / rejectedList / releaseParked make a provisional `parked` answer visible and revocable', async () => {
-    const L = rows(10);
-    const s = await openWith(t.dir);
-    expect(await s.append(V(1), 0, 5, L.slice(5))).toBe('parked');
-    const pl = await s.parkedList(V(1));
-    expect(pl).toHaveLength(1); expect(pl[0].fromLine).toBe(5);
-    expect(await s.releaseParked(V(1), pl[0].name)).toBe(true);
-    expect(await s.parkedList(V(1))).toEqual([]);
-    const rl = await s.rejectedList(V(1));
-    expect(rl.map((r) => r.name)).toEqual([`released--${pl[0].name}`]);   // round 7: the reason is the first part of the kept file's name
-    expect(rl.map((r) => r.reason)).toEqual(['released']);
-    expect(await s.releaseParked(V(1), pl[0].name)).toBe(false);
-    // a park that later turns out not to be a prefix shows up in rejectedList instead of vanishing
-    expect(await s.append(V(1), 0, 5, rows(2, 'other'))).toBe('parked');
-    expect(await s.append(V(1), 0, 0, L.slice(0, 8))).toBe('ok');     // lines 5 and 6 now conflict with the park
-    expect((await s.rejectedList(V(1))).length).toBe(2);
-    await s.close();
-  });
-  it('N11: keptBytes reports what the store keeps and a byte cap on rejected/ leaves an oversized one in parked/', async () => {
-    const s = await openWith(t.dir, V(1), { maxRejectedBytes: 10 });
-    const base = rows(5, 'b');
-    expect(await s.append(V(1), 0, 2, rows(3, 'a'))).toBe('parked');
-    expect(await s.append(V(1), 0, 0, base)).toBe('ok');            // lines 2..4 differ from the park: not a prefix
-    const pv = (await s.keptBytes()).perVersion[0];
-    expect(pv.parked).toBeGreaterThan(0); expect(pv.rejected).toBe(0);   // over the 10 byte cap: stays parked, counted, visible
-    await s.close();
   });
 });
 

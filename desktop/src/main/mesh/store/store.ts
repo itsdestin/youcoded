@@ -13,11 +13,11 @@
 // Read the header of inventory.ts first: it holds the invariants, the file kinds and the limits.
 //
 // Honest limits (inventory.ts): (1) a fault that destroys the ONLY copy of some bytes (a body chunk, a control log, an extra) destroys them; the store never serves them wrong and always
-// reports it so a peer's copy can heal it. (2) No line's body is ever dropped on purpose (every device keeps every chat), so a missing body is damage. (3) Parked appends are provisional. (4) A whole chat folder put back is REPORTED against the high-water record kept outside it (highwater.ts);
+// reports it so a peer's copy can heal it. (2) No line's body is ever dropped on purpose (every device keeps every chat), so a missing body is damage. (3) An append past the head is refused; nothing of it is kept. (4) A whole chat folder put back is REPORTED against the high-water record kept outside it (highwater.ts);
 // a rollback of the whole store root is undetectable. (5) Two faults are not promised, except that the store repairs every second copy it finds damaged AS IT LOADS.
 //
 // Layout (names computed from validated ids, never from peer strings): <root>/FORMAT, LOCK, highwater/<vhex>.hw, versions/<vhex>/ (meta.json+copy, index.bin, checkpoint.bin, marks.bin, summary.json,
-// scrub.json, retired.json, body-<startByte>.bin, parked/, rejected/, torn/, healed/, replaced-index/), forks/<vhex>/ (a fork being built), aside/<vhex>-<n>/ and -q<n>/ (retired copies), extras/, extras-bad/, control/<sha256(chat)>/.
+// scrub.json, retired.json, body-<startByte>.bin, torn/, healed/, replaced-index/), forks/<vhex>/ (a fork being built), aside/<vhex>-<n>/ and -q<n>/ (retired copies), extras/, extras-bad/, control/<sha256(chat)>/.
 //
 // Crash rules: 1. A line exists exactly when its index record is whole and CRC-correct AND its body is on disk. An append writes BODY, fsync, INDEX, fsync, CHECKPOINT slot, fsync, and only then
 // returns; the checkpoint is the independent record of what was acknowledged. 2. Whole-file replacements are temp file + fsync + rename + directory fsync; every NEW directory has its parent fsynced.
@@ -43,7 +43,6 @@ import { asLine, isDiskFull } from './storeutil';
 import { chainStep, defaultChainSeeds, hex, unhex, versionTag, type ChainSeedFn, type RuntimeKind } from './chain';
 import { CLASSIFIER_VERSION, analyseLine, initialReplyState, type ReplyEndOptions } from './classify';
 import { HDR, REC, NONE, decodeRecord, indexHeader, recPos, unframeLines, type Rec } from './records';
-import { Parked, parseRejectedName, type RejectReason } from './parked';
 import { openEnv } from './envelope';
 import { Asides } from './asides';
 import { ControlStore, type ControlDamage, type ControlEntry } from './control';
@@ -62,7 +61,6 @@ const MIB = 1024 * 1024;
 const SUMMARY_SAVE_EVERY = 2048;
 /** Longest version id the store accepts (see keyOf). */
 const MAX_VERSION_ID_BYTES = 64;
-const MAX_REJECTED_BYTES = 256 * MIB;
 const DEFAULT_MAX_EXTRAS = 4 * 1024 * MIB;
 const LOAD_SCRUB_RECORDS = 8192;
 const STEP_SCRUB_RECORDS = 65536;
@@ -74,15 +72,11 @@ export class ChatStore {
   private readonly seedFn: ChainSeedFn;
   private readonly now: () => number;
   private readonly chunkBytes: number;
-  private readonly maxParked: number;
-  private readonly maxParkedFiles: number;
-  private readonly maxParkGap: number;
   private readonly maxAppendBytes: number;
   private readonly maxExtraBytes: number;
   private readonly scrubOnOpen: number;
   private readonly replyOpts: ReplyEndOptions;
   private readonly maxExtrasBytes: number;
-  private readonly maxRejectedBytes: number;
   private readonly extras: Extras;
   /** Stamp written into every index header (M5): classifier version and the one reply-end option that changes records. */
   private readonly stamp: number;
@@ -92,7 +86,6 @@ export class ChatStore {
   private lock: StoreLock | null = null;
   private readonly control: ControlStore;
   private readonly tools: BodyTools;
-  private readonly parkedStore: Parked;
   private readonly asides: Asides;
 
   private constructor(readonly root: string, o: StoreOptions) {
@@ -101,18 +94,13 @@ export class ChatStore {
     this.now = o.now ?? Date.now;
     this.onLineTime = o.onLineTime;
     this.chunkBytes = o.chunkBytes ?? DEFAULT_CHUNK;
-    this.maxParked = o.maxParkedBytes ?? 256 * MIB;
-    this.maxParkedFiles = o.maxParkedFiles ?? 2048;
-    this.maxParkGap = o.maxParkGap ?? 1_000_000;
     this.maxAppendBytes = o.maxAppendBytes ?? 512 * MIB;
     this.maxExtraBytes = o.maxExtraBytes ?? 256 * MIB;
     this.scrubOnOpen = o.scrubOnOpenBytes ?? 4 * MIB;
     this.replyOpts = o.replyEnd ?? {};
     this.maxExtrasBytes = o.maxExtrasBytes ?? DEFAULT_MAX_EXTRAS;
-    this.maxRejectedBytes = o.maxRejectedBytes ?? MAX_REJECTED_BYTES;
     this.stamp = ((CLASSIFIER_VERSION << 1) | ((this.replyOpts.apiErrorsEndReplies ?? true) ? 1 : 0)) >>> 0;
     this.tools = new BodyTools(this.fs, this.replyOpts);
-    this.parkedStore = new Parked(this.fs, this.tools, { maxFiles: this.maxParkedFiles, maxBytes: this.maxParked, maxRejectedBytes: this.maxRejectedBytes, bytesUnder: (p) => this.bytesUnder(p) }, (st, from, lines) => this.applyLines(st, from, lines), (st) => this.ackedEnd(st)?.end ?? 0);
     this.asides = new Asides(this.fs, root, { forget: (k) => { this.versions.delete(k); } });
     this.extras = new Extras(this.fs, this.tools, root, this.maxExtraBytes, this.maxExtrasBytes);
     this.control = new ControlStore(this.fs, nodePath.join(root, 'control'), { maxParked: o.maxParkedControl });
@@ -367,17 +355,13 @@ export class ChatStore {
       summary: { title: null, model: null, cwd: null, lastAppendMs: null, lines: 0 },
       badLine, scrubMark: 0, passEnd: 0, ck: ckState, deferred, summaryDirty: false, indexNeedsInit: !!ix.needsInit,
       partial, staleConv, marks, hw, rolledBack: null,
-      parked: new Map(), parkedBytes: 0, rejected: 0,
     };
     await this.restoreRedundancy(st);
     await this.checkRollback(st);
     const mark = await readScrubMark(this.fs, dir);
     st.passEnd = Math.min(mark.passEnd, count); st.scrubMark = Math.min(mark.lines, st.passEnd);
     await this.loadSummary(st);
-    await this.parkedStore.loadIndex(st);
     if (this.scrubOnOpen > 0) await this.scrubSome(st, this.scrubOnOpen, LOAD_SCRUB_RECORDS);
-    // WHY tolerant (review 3, F7): applying a parked append writes; a read must not fail because the disk is full. It is retried by the next append.
-    try { await this.parkedStore.drain(st); } catch (e) { if (!isDiskFull(e)) throw e; }
     return st;
   }
 
@@ -691,7 +675,7 @@ export class ChatStore {
    * Idempotent: lines already stored are checked against the chain AND against the stored bytes; a body
    * found damaged is healed from the correct resend (bad bytes kept aside), never answered `ok` and left.
    *  - 'ok'           stored (or already stored, byte for byte)
-   *  - 'parked'       a gap before `fromLine`: kept on disk, applied when the gap fills
+   *  - 'gap'          `fromLine` is past the head: refused, nothing kept. The sender asks for the head and sends from there
    *  - 'not-a-prefix' some overlapping line differs from what the store holds; nothing was changed
    * Returns only after the write is fsynced (INV-18); throws on ENOSPC and the like.
    *
@@ -709,14 +693,11 @@ export class ChatStore {
         const st = await this.state(version);
         if (fromLine > st.count) {
           if (ls.length === 0) return 'ok';
-          if (fromLine - st.count > this.maxParkGap) throw new StoreError('bad-argument', `fromLine is ${fromLine - st.count} lines past the head (cap ${this.maxParkGap})`);
-          await this.parkedStore.park(st, fromLine, ls);
-          return 'parked';
+          // WHY refused, never kept (2026-12-22): a line is stored only where it follows what is already stored; the replicator re-asks, so keeping lines past a gap protected nothing
+          return 'gap';
         }
         await this.checkRefill(st, key, fromLine, ls);
-        const res = await this.applyLines(st, fromLine, ls);
-        if (res === 'ok') await this.parkedStore.drain(st);
-        return res;
+        return this.applyLines(st, fromLine, ls);
       }));
     });
   }
@@ -932,55 +913,6 @@ export class ChatStore {
     const xf = await this.fs.open(this.ixPath(st.dir), { create: false });
     // DESTRUCTIVE-OK(rollback-own-bytes): the index records this failed call appended
     try { if ((await xf.size()) > recPos(st.count)) { await xf.truncate(recPos(st.count)); await xf.sync(); } } finally { await xf.close(); }
-  }
-
-  // ---- parked appends ------------------------------------------------------------------------
-  /**
-   * Parked appends waiting for a gap to fill (N12a). A `parked` answer is provisional: the lines are safe on disk but are not part of
-   * the version until the head reaches `fromLine`. One far past the head occupies the cap until the gap fills; the caller owns the
-   * timeout and can give up on it with `releaseParked`.
-   */
-  parkedList(version: VersionId): Promise<{ name: string; fromLine: number; bytes: number }[]> {
-    return this.guard(() => this.exclusive(async () => {
-      const st = await this.state(version);
-      return [...st.parked].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([name, bytes]) => ({ name, fromLine: parseInt(name.slice(0, 16), 10), bytes }));
-    }));
-  }
-  /**
-   * Parks that were found NOT to be a prefix and set aside (N12b). A caller that was told `parked` must read this to learn that the lines
-   * it believed safe were moved here instead. Nothing here is deleted; the files are framed line lists (see `unframeLines`).
-   */
-  rejectedList(version: VersionId): Promise<{ name: string; fromLine: number; lines: number | null; bytes: number; reason: RejectReason | 'unknown' }[]> {
-    return this.guard(() => {
-      const key = this.keyOf(version);
-      return this.exclusive(async () => {
-        const dir = nodePath.join(this.vdir(key), 'rejected');
-        const out = [];
-        for (const name of (await this.fs.readdir(dir)).sort()) {
-          const p = parseRejectedName(name);
-          if (!p) continue;
-          // WHY `lines` can be null: a rejected park that rotted is kept as it is and cannot be counted; the caller resends from `fromLine` either way
-          const raw = await this.fs.readFile(nodePath.join(dir, name));
-          const env = raw ? openEnv(raw, { role: 'park', version: key }) : null;
-          const fr = env && env.kind === 'ok' ? unframeLines(env.payload) : null;
-          out.push({ name, fromLine: parseInt(p.name.slice(0, 16), 10), lines: fr ? fr.length : null, bytes: raw ? raw.length : 0, reason: p.reason });
-        }
-        return out;
-      });
-    });
-  }
-  /** Give up on a parked append (a timeout the caller owns): moved to rejected/, kept, never deleted. Returns false when there is no such park. */
-  releaseParked(version: VersionId, name: string): Promise<boolean> {
-    return this.guard(() => {
-      if (!/^\d{16}-[0-9a-f]{16}\.park$/.test(name)) throw new StoreError('bad-argument', 'parked name');
-      const key = this.keyOf(version);
-      return this.exclusive(() => this.mutate(key, async () => {
-        const st = await this.state(version);
-        if (!st.parked.has(name)) return false;
-        if (!(await this.parkedStore.moveAway(st, nodePath.join(st.dir, 'parked', name), name, 'released'))) throw new StoreError('limit', 'rejected/ is full');
-        return true;
-      }));
-    });
   }
 
   // ---- reply ends and summary --------------------------------------------------------------------
@@ -1235,7 +1167,7 @@ export class ChatStore {
   /**
    * The copy is damaged (its bytes no longer match its chain): move everything into aside/ (kept, never deleted, retention rule 5.3) and RETIRE the version id: it is never refilled (asides.ts).
    * The replicator recopies from a peer into a NEW version id. Idempotent: for an id that is already retired (set aside by the caller or quarantined by the store) it returns the aside folder's name and
-   * changes nothing. Parked appends stay where they are and are never applied (no load of a retired id succeeds).
+   * changes nothing.
    */
   setAsideDamaged(version: VersionId): Promise<{ asideName: string }> {
     return this.guard(() => {
@@ -1302,35 +1234,15 @@ export class ChatStore {
   versionBytes(version: VersionId): Promise<number> {
     return this.exclusive(async () => this.bytesUnder(this.vdir(this.keyOf(version))));
   }
-  /**
-   * Disk used by everything the store KEEPS and never deletes (N11), so the replicator can own a disk budget:
-   * set-aside copies, rejected parks, replaced indexes, healed bytes, torn bytes, rotted extras, and extras.
-   */
-  keptBytes(): Promise<{ aside: number; extrasBad: number; extras: number; perVersion: { version: string; rejected: number; replacedIndex: number; healed: number; torn: number; parked: number }[] }> {
-    return this.exclusive(async () => {
-      const perVersion = [];
-      for (const key of (await this.fs.readdir(nodePath.join(this.root, 'versions'))).sort()) {
-        const d = this.vdir(key);
-        const sz = (n: string) => this.bytesUnder(nodePath.join(d, n));
-        perVersion.push({ version: key, rejected: await sz('rejected'), replacedIndex: await sz('replaced-index'), healed: await sz('healed'), torn: await sz('torn'), parked: await sz('parked') });
-      }
-      return { aside: await this.bytesUnder(nodePath.join(this.root, 'aside')), extrasBad: await this.bytesUnder(nodePath.join(this.root, 'extras-bad')), extras: await this.extras.bytes(), perVersion };
-    });
-  }
-
   // ---- control log storage (no interpretation) --------------------------------------------------------
   controlLog(chat: string): Promise<ControlEntry[]> { return this.exclusive(() => this.control.log(chat)); }
   /** Byte ranges of a chat's control log that could not be read and were skipped; the rest of the log is served (N2). Empty when clean. */
   controlDamage(chat: string): Promise<ControlDamage[]> { return this.exclusive(() => this.control.damage(chat)); }
   /** Every chat that has a stored control entry (the control service tells peers which chats it holds). */
   controlChats(): Promise<string[]> { return this.exclusive(() => this.control.chats()); }
-  parkedControl(chat: string): Promise<ControlEntry[]> { return this.exclusive(() => this.control.parked(chat)); }
   appendControl(entry: ControlEntry): Promise<'ok' | 'parked' | 'duplicate'> {
     return this.exclusive(() => this.control.append(entry));
   }
-  /** A control log reported `damaged`: move its file aside (kept) so the log starts empty and can be refetched. Returns the kept file's name. */
-  quarantineControl(chat: string): Promise<string> { return this.exclusive(() => this.control.quarantine(chat)); }
-
   /** First line whose bytes are not trustworthy: a body that failed its chain value, lines a rebuild set aside and a resend has not yet replaced, or (review 5, F3) the lines a rolled-back folder lost. */
   private damagedFrom(st: VState): number | null {
     const p = st.partial && st.count < st.partial.fromLine + st.partial.lost ? st.partial.fromLine : null;
@@ -1342,7 +1254,7 @@ export class ChatStore {
   private rolledBackOf(st: VState): { from: number; had: number } | null { return st.rolledBack && st.count < st.rolledBack.had ? st.rolledBack : null; }
 
   private headOf(st: VState): Head {
-    return { lines: st.count, hash: hex(st.h), conversationLines: st.convCount, conversationHash: hex(st.c), bodyBytes: st.bodyEnd, classifierStamp: this.stamp, damagedFromLine: this.damagedFrom(st), conversationChainStale: st.staleConv, rolledBack: this.rolledBackOf(st), rejectedParks: st.rejected, partial: st.partial && st.count < st.partial.fromLine + st.partial.lost ? { from: st.partial.fromLine, end: st.partial.fromLine + st.partial.lost } : null };
+    return { lines: st.count, hash: hex(st.h), conversationLines: st.convCount, conversationHash: hex(st.c), bodyBytes: st.bodyEnd, classifierStamp: this.stamp, damagedFromLine: this.damagedFrom(st), conversationChainStale: st.staleConv, rolledBack: this.rolledBackOf(st), partial: st.partial && st.count < st.partial.fromLine + st.partial.lost ? { from: st.partial.fromLine, end: st.partial.fromLine + st.partial.lost } : null };
   }
 }
 

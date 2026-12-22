@@ -3,8 +3,7 @@
 // THE ORDER IS THE SAFETY (replicator.ts invariants 1 to 3). A batch reaches `append` only after, in this order:
 //   1. the version is known and wanted (else the link keeps the frame and asks for the announcement: FrameWait);
 //   2. the writer's signature over the batch's END point verifies (else FrameReject);
-//   3. the batch starts at or below my head (a batch further ahead is DROPPED and re-asked for: nothing is ever parked, because a park drains without any
-//      signature check and would let a forged line join the chain later);
+//   3. the batch starts at or below my head (a batch further ahead is DROPPED and re-asked for; the store refuses a gap too and keeps nothing);
 //   4. the hash chain computed over the lines, from a trusted starting value, equals the signed value (else FrameReject);
 //   5. the signed point is saved (so this device can later serve and prove it).
 // Only then `append`. An ACK is sent only after `append` returned `ok` (fsynced), and names the lines held and the chain value there.
@@ -196,10 +195,9 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
     if (!run.pull) ctx.advertise();
     return;
   }
-  if (res === 'parked') {
-    // must not happen (from <= head was checked); if it does the park is released and counted loudly
-    ctx.bump('unexpected-park');
-    for (const p of await ctx.store.parkedList(v.local)) await ctx.store.releaseParked(v.local, p.name);
+  if (res === 'gap') {
+    // must not happen (from <= head was checked): counted loudly, and asked again
+    ctx.bump('unexpected-gap');
     await ctx.want(wire, peer);
     return;
   }

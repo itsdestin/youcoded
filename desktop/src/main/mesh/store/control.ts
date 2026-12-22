@@ -19,7 +19,7 @@
 // entries and an order-independent hash of their ids (the sum of SHA-256(id), mod 2^256). On load the entries read from log.bin must be at least that set; fewer, or a
 // different set, is REPORTED by damage() ("the log lost N acknowledged entries"), never silent. One entry more than the anchor is a crash between the log and the anchor
 // (the log is written first) and is accepted. A damaged, missing or foreign anchor is simply no evidence and is rewritten from the log. While a loss stands the anchor is
-// left alone (it is the evidence) until quarantine() resets it, which is also the documented remedy for a reported-damaged log.
+// left alone (it is the evidence).
 import * as nodePath from 'node:path';
 import { createHash } from 'node:crypto';
 import { mkdirDurable, sweepTemps, writeFileAtomic, type Fs } from './fsio';
@@ -139,7 +139,7 @@ export class ControlStore {
   /**
    * The anchor's statement for THIS chat, or null (no usable copy: absent, damaged, or another chat's). WHY two copies (like meta.json/meta.copy): the anchor is the only
    * evidence of what was lost, so one damaged file must not wipe a report that a lost log already made. The copy that counts MORE acknowledged entries is the newer (the
-   * count only grows; quarantine() writes both); a damaged or lagging copy is rewritten from the other when the log loads.
+   * count only grows); a damaged or lagging copy is rewritten from the other when the log loads.
    */
   private async readAnchor(dir: string, chat: string): Promise<{ count: number; acc: bigint } | null> {
     const chatHash = createHash('sha256').update(chat, 'utf8').digest('hex');
@@ -262,21 +262,6 @@ export class ControlStore {
     return true;
   }
 
-  /** A log reported `damaged`: move log.bin aside (kept) and start empty. Returns the kept file's name. */
-  async quarantine(chat: string): Promise<string> {
-    this.cache.delete(chat); this.dropIndex();
-    const dir = this.dirOf(chat);
-    let n = 1; while (await this.fs.exists(nodePath.join(dir, `quarantine-${n}.bin`))) n++;
-    const name = `quarantine-${n}.bin`;
-    // the independent record starts over BEFORE the log moves: a kill between the two leaves a log longer than its record, which is accepted and rewritten (the other order would report a loss that was asked for)
-    await this.writeAnchor(dir, chat, { count: 0, acc: 0n });
-    // a log that was DELETED has nothing to move; the anchor reset above is what clears the reported loss
-    if (!(await this.fs.exists(nodePath.join(dir, 'log.bin')))) return 'none';
-    // DESTRUCTIVE-OK(explicit-request): the caller asked for the log to be set aside; it moves to a name that does not exist, bytes kept
-    await this.fs.rename(nodePath.join(dir, 'log.bin'), nodePath.join(dir, name));
-    await this.fs.fsyncDir(dir);
-    return name;
-  }
 
   /**
    * Every chat that has at least one stored (or parked) entry. WHY it is here: folder names are a hash of the chat id, so the ids cannot be read
@@ -291,7 +276,7 @@ export class ControlStore {
     return [...(await this.#scanning)].sort();
   }
   private async scanChats(): Promise<Set<string>> {
-    // WHY the epoch (review S2): a quarantine or a failed append while the folder is read makes what was read doubtful (a chat the scan saw may just have been set aside, one it passed may just have been written); the read starts again, at most three times, and the last answer is then returned without being kept
+    // WHY the epoch (review S2): a failed append while the folder is read makes what was read doubtful (a chat it passed may just have been written); the read starts again, at most three times, and the last answer is then returned without being kept
     for (let round = 0; ; round++) {
       const epoch = this.#epoch;
       const out = new Set<string>(); const adds = (this.#scanAdds = new Set<string>());   // an append that lands while the folder is being read is kept too

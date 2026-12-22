@@ -208,18 +208,6 @@ describe('guards for the identity, freshness and hole mechanisms', () => {
     await s2.close(); await t.cleanup();
   });
 
-  it('a parked file stamped with ANOTHER version\'s tag is never applied: it is set aside in rejected/', async () => {
-    const { t, s, ls, root } = await freshStore(6);
-    await s.registerVersion(V(2), { chatId: 'other-chat', runtime: 'claude-code' }); await s.close();
-    const more = rows(3, 'p');
-    fs.mkdirSync(path.join(vdir(root), 'parked'), { recursive: true });
-    fs.writeFileSync(path.join(vdir(root), 'parked', `${'6'.padStart(16, '0')}-${'b'.repeat(16)}.park`), Buffer.concat([versionTag(keyOf(2)), frameLines(more)]));
-    const s2 = await ChatStore.open(root, opts1); await s2.registerVersion(V(1), { chatId: CHAT, runtime: 'claude-code' });
-    expect((await s2.head(V(1))).lines).toBe(6);
-    expect(fs.readdirSync(path.join(vdir(root), 'rejected')).length).toBe(1);
-    void ls; await s2.close(); await t.cleanup();
-  });
-
   it('a summary.json copied in from another version never shows its title', async () => {
     const t = await tmpRoot('dg-sum-');
     const s = await ChatStore.open(t.dir, opts1);

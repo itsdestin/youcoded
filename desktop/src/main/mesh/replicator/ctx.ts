@@ -54,7 +54,6 @@ export interface VRun {
   pull: { peer: string; haveLines: number; at: number } | null;
   /** When this version began waiting for lines it asked for (cleared when lines arrive or the pull ends): `pull.at` restarts with every ask and the stall timer drops the pull, this does not (review 10, finding 1: a wait is said so) */
   waitingSince: number | null;
-  seenRejected: number;
   lastHead: { lines: number; incarnation: number };
   /** When this process last saw this copy's line count change (set by `checkRepair`; 0: never). The start-over leftover waits for the fresh copy to stop growing (replicator.ts `candidateSettled`). */
   grewAt: number;

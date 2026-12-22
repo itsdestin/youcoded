@@ -21,12 +21,6 @@ export interface StoreOptions {
   now?: () => number;
   /** A new body chunk file starts once the active one reaches this size. */
   chunkBytes?: number;
-  /** Cap on bytes of parked (gapped) appends held per version. */
-  maxParkedBytes?: number;
-  /** Cap on the NUMBER of parked append files per version (M4). */
-  maxParkedFiles?: number;
-  /** An append may start at most this many lines past the head (M4); further is refused as bad-argument. */
-  maxParkGap?: number;
   /** One append call may carry at most this many bytes (L8). */
   maxAppendBytes?: number;
   /** One extra may be at most this many bytes (L9). */
@@ -37,8 +31,6 @@ export interface StoreOptions {
   scrubOnOpenBytes?: number;
   /** Total bytes of extras kept; a put past it is refused with `limit` (N11). Default 4 GiB. */
   maxExtrasBytes?: number;
-  /** Bytes kept under a version's rejected/ folder; past it a rejected park stays in parked/ and counts toward its cap (N11). Default 256 MiB. */
-  maxRejectedBytes?: number;
   /** From a `store-locked-stale?` error's `evidence.breakLockToken`: take over exactly that lock (N9). */
   breakLockToken?: string | null;
   replyEnd?: ReplyEndOptions;
@@ -79,11 +71,6 @@ export interface Head {
    */
   rolledBack: { from: number; had: number } | null;
   /**
-   * Round 7 (F5): how many parked appends are kept in rejected/ (moved there by a conflict, a damaged file, a full cap or releaseParked). A caller reads this instead of polling a folder;
-   * when it is above what the caller last saw, `rejectedList` says which, why and where they start, and the caller resends those lines (the store never applies them).
-   */
-  rejectedParks: number;
-  /**
    * Review 10 F-D: lines a rebuild set aside because they could not be verified (the partial marker): they start at `from` and the version must be re-supplied up to `end` (exclusive) before reads reopen; `end` includes
    * lines the store counted as acknowledged although the caller never saw the answer (a call that finished durably and crashed). Resend from `from` through the source's head, not only what the caller itself saw acknowledged.
    * Null when no marker is in force.
@@ -91,7 +78,7 @@ export interface Head {
   partial: { from: number; end: number } | null;
 }
 
-export type AppendResult = 'ok' | 'parked' | 'not-a-prefix';
+export type AppendResult = 'ok' | 'gap' | 'not-a-prefix';
 
 export interface Summary {
   lines: number;

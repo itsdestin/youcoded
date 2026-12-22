@@ -96,7 +96,7 @@ export interface ReplicatorOptions {
   serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number };
 }
 
-const newRun = (): VRun => ({ waitingSince: null, selfForking: false, ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, grewAt: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
+const newRun = (): VRun => ({ waitingSince: null, selfForking: false, ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, grewAt: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
 
 export class Replicator {
   readonly #o: ReplicatorOptions;

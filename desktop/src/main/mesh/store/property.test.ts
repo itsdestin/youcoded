@@ -63,12 +63,12 @@ describe('convergence', () => {
       const t = await tmpRoot();
       try {
         const s = await openWith(t.dir, V(1), { chunkBytes: 400 + Math.floor(rand() * 4000) });
-        // some calls are issued concurrently: the store must serialise them
-        for (let i = 0; i < all.length;) {
-          const burst = rand() < 0.3 ? 1 + Math.floor(rand() * 4) : 1;
-          const results = await Promise.all(all.slice(i, i + burst).map((p) => s.append(V(1), 0, p.from, p.lines)));
-          for (const r of results) expect(['ok', 'parked'], `seed ${seed}`).toContain(r);
-          i += burst;
+        // some calls are issued concurrently: the store must serialise them. A piece that starts past the head is refused (`gap`) and sent again later, as a peer re-asks.
+        const queue = [...all];
+        while (queue.length) {
+          const burst = queue.splice(0, rand() < 0.3 ? 1 + Math.floor(rand() * 4) : 1);
+          const results = await Promise.all(burst.map((p) => s.append(V(1), 0, p.from, p.lines)));
+          results.forEach((r, i) => { expect(['ok', 'gap'], `seed ${seed}`).toContain(r); if (r === 'gap') queue.push(burst[i]); });
         }
         const head = await s.head(V(1));
         expect(head.lines, `seed ${seed}`).toBe(lines.length);
@@ -77,7 +77,6 @@ describe('convergence', () => {
         expect(head.conversationLines).toBe(ref.convLines);
         expect(Buffer.concat(await s.read(V(1), 0, 0, lines.length) as Buffer[]).equals(Buffer.concat(lines))).toBe(true);
         expect((await s.verify(V(1))).ok).toBe(true);
-        expect(fs.existsSync(path.join(t.dir, 'versions', V(1).toString('hex'), 'rejected'))).toBe(false);
         // two independent stores fed the same lines in different shapes have identical chains and reply-end indexes
         const t2 = await tmpRoot();
         try {
@@ -100,7 +99,8 @@ describe('convergence', () => {
       try {
         const s = await openWith(t.dir, V(5), { chunkBytes: 500 }, 'native', CHAT);
         const idx = lines.map((_, i) => i).sort(() => rand() - 0.5);
-        for (const i of idx) await s.append(V(5), 0, i, [lines[i]]); // every line alone, in random order
+        // every line alone, in random order; one that starts past the head is refused (`gap`) and sent again later
+        for (const queue = [...idx]; queue.length;) { const i = queue.shift()!; if ((await s.append(V(5), 0, i, [lines[i]])) === 'gap') queue.push(i); }
         const ref = refChains(lines, 'native');
         const head = await s.head(V(5));
         expect(head.hash).toBe(ref.raw[lines.length]); expect(head.conversationHash).toBe(ref.conv);

@@ -176,23 +176,4 @@ describe('truncate at every byte offset of the last record', () => {
     }
   });
 
-  it('a truncated parked file or tail file never blocks the version and is kept, not deleted', async () => {
-    const t = await tmpRoot();
-    try {
-      const s = await ChatStore.open(t.dir);
-      await s.registerVersion(V(1), { chatId: CHAT, runtime: 'claude-code' });
-      await s.append(V(1), 0, 5, conv.slice(5, 9)); // parked
-      await s.close();
-      const parkedDir = path.join(vdir(t.dir), 'parked');
-      const f = path.join(parkedDir, fs.readdirSync(parkedDir)[0]);
-      fs.truncateSync(f, fs.statSync(f).size - 3);
-      const s2 = await ChatStore.open(t.dir);
-      expect(await s2.append(V(1), 0, 0, conv.slice(0, 5))).toBe('ok');
-      expect((await s2.head(V(1))).lines).toBe(5); // the torn parked piece did not apply
-      expect(fs.readdirSync(path.join(vdir(t.dir), 'rejected')).length).toBe(1);
-      expect(await s2.append(V(1), 0, 5, conv.slice(5))).toBe('ok');
-      expect((await s2.head(V(1))).hash).toBe(REF.raw[conv.length]);
-      await s2.close();
-    } finally { await t.cleanup(); }
-  });
 });

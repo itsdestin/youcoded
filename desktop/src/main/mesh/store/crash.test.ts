@@ -148,27 +148,6 @@ describe('kill at every disk operation', () => {
     });
   }, HANG_ONLY_TIMEOUT_MS);
 
-  it('parked appends and the gap filling', async () => {
-    const r = await sweep({
-      name: 'parked',
-      setup: (root) => plainSetup(root),
-      run: async (s, p) => {
-        await s.append(V(1), 0, 10, conv.slice(10, 14)); p.acked = 0;
-        await s.append(V(1), 0, 14, conv.slice(14));
-        await s.append(V(1), 0, 0, conv.slice(0, 10)); p.acked = conv.length;
-      },
-      check: async (root, p) => {
-        const s = await ChatStore.open(root);
-        await expectPrefixState(s, p.acked);
-        // the caller re-sends the same three pieces (any order): converges, nothing parked is lost or duplicated
-        await s.append(V(1), 0, 14, conv.slice(14)); await s.append(V(1), 0, 10, conv.slice(10, 14)); await s.append(V(1), 0, 0, conv.slice(0, 10));
-        expect((await s.head(V(1))).hash).toBe(REF.raw[conv.length]);
-        expect((await listFiles(root)).filter((f) => f.endsWith('.park'))).toEqual([]);
-        await s.close();
-      },
-    });
-  }, HANG_ONLY_TIMEOUT_MS);
-
   it('forkVersion: the child is absent or complete, the parent is never touched, whichever step is cut', async () => {
     const FROM = 9;
     const r = await sweep({
@@ -239,7 +218,7 @@ describe('kill at every disk operation', () => {
         const full = await s.controlLog(CHAT);
         expect(full.map((e) => e.id)).toEqual([1, 2, 3, 4].map(id));
         expect(Buffer.from(full[1].body).toString()).toBe('opaque2');
-        expect(await s.parkedControl(CHAT)).toEqual([]);
+        expect(await (s as any).control.parked(CHAT)).toEqual([]);
         await s.close();
       },
     });

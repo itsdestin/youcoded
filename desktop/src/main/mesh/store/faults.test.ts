@@ -368,21 +368,6 @@ describe('reads on a full disk never fail', () => {
     expect(fs.existsSync(path.join(t.dir, 'aside', name, 'COMPLETE'))).toBe(true);
     await s3.close();
   });
-  it('a parked append that can now be applied is not applied while the disk is full, and the read still works', async () => {
-    const L = rows(13);
-    const s = await openWith(t.dir, V(1)); await s.append(V(1), 0, 0, L.slice(0, 10)); await s.close();
-    const { frameLines } = await import('./records'); const { createHash: ch } = await import('node:crypto');
-    const hh = ch('sha256'); for (const l of L.slice(10, 13)) hh.update(l);
-    const stem = `${'10'.padStart(16, '0')}-${hh.digest('hex').slice(0, 16)}`;
-    fs.mkdirSync(path.join(vdir(), 'parked'), { recursive: true });
-    fs.writeFileSync(path.join(vdir(), 'parked', `${stem}.park`), sealEnv({ role: 'park', version: vhex, id: stem }, frameLines(L.slice(10, 13))));
-    const s2 = await ChatStore.open(t.dir, { fs: new FaultFs(0, { enospcFrom: 1 }) });
-    expect((await s2.head(V(1))).lines).toBe(10);
-    await s2.close();
-    const s3 = await ChatStore.open(t.dir);
-    expect((await s3.head(V(1))).lines).toBe(13);
-    await s3.close();
-  });
   it('a parked control entry that can now be applied is not applied while the disk is full, and the log is still served', async () => {
     const { createHash } = await import('node:crypto');
     const mk = (n: number, seen: string[] = []) => { const body = Buffer.from('c' + n); return { id: createHash('sha256').update(body).digest('hex'), chat: CHAT, seen, body }; };
@@ -480,19 +465,6 @@ describe('kept copies are never overwritten or merged', () => {
       if (round === 1) fs.unlinkSync(path.join(hd, 'line-5-1.bin'));
     }
     const kept = fs.readdirSync(hd).sort(); expect(kept.length).toBe(2);
-    await s.close();
-  });
-  it('a parked append whose file rotted is replaced from the resend and the damaged copy is kept', async () => {
-    const L = rows(20);
-    const s = await openWith(t.dir, V(1)); await s.append(V(1), 0, 0, L.slice(0, 10));
-    expect(await s.append(V(1), 0, 14, L.slice(14, 17))).toBe('parked');
-    const pf = path.join(vdir(), 'parked', fs.readdirSync(path.join(vdir(), 'parked'))[0]);
-    flipAt(pf, 9);
-    expect(await s.append(V(1), 0, 14, L.slice(14, 17))).toBe('parked');
-    expect((await s.parkedList(V(1))).length).toBe(1);
-    await s.append(V(1), 0, 10, L.slice(10, 14));
-    expect((await s.head(V(1))).lines).toBe(17);
-    expect((await s.rejectedList(V(1))).length + fs.readdirSync(path.join(vdir(), 'rejected')).length).toBeGreaterThan(0);
     await s.close();
   });
 });

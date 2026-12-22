@@ -13,7 +13,6 @@
 //   every exception is a typed StoreError.
 // The only excuses kept (each is a documented limit, named in the inventory.ts header, and counted in the events):
 //   limit-1  `destroyed-single-copy`: a fault destroyed the only copy of some bytes and the store reported it (that IS the promise: reported, never served wrong)
-//   limit-3  `conflict-park-won`: a park is provisional and the caller's: with other lines than the true ones it can win ONLY where the true lines were never acknowledged (a crash lost them first); it never wins over an acknowledged line, whatever fault was dealt (review 9 F1)
 //   limit-4  `rollback-with-record-lost`: a family of older files put back AND the high-water record (outside the folder) lost or changed too: two faults, a shorter chat cannot be told from a short chat
 //
 //   fast slice (normal suite): fixed seeds
@@ -66,7 +65,6 @@ interface Ver {
   recordFaulted: boolean;          // the high-water record of this version was faulted
   destroyed: boolean;              // a fault destroyed the only copy of some bytes (limit 1)
   parent: Ver | null; pendingFrom?: number;   // a fork whose answer the caller never got: it exists complete or not at all
-  conflicts: { from: number; lines: Buffer[]; ackedAt: number }[];   // parks with OTHER lines than the intended ones: legitimately applied only when the true lines were never acknowledged (a crash lost them first)
   recopyOf?: Ver;                  // a replacement for a retired version: it must be refilled from the retired one's acknowledged lines
 }
 
@@ -85,7 +83,7 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
   const bad = (kind: string, detail: unknown) => { viol.push({ kind, detail: { seed, ...(detail as object), O }, log: log.slice(-(Number(process.env.MESH_STORE_FUZZ_LOG) || 16)) }); };
   const canonLen = big ? 10_600 : 260;
   let idc = 10; let tagc = 0;
-  const mkVer = (id: Buffer, chat: string, lines: Buffer[], parent: Ver | null): Ver => ({ id, hex: id.toString('hex'), chat, lines, acked: 0, storeRetired: false, retentionDone: false, retireMaybe: false, retired: false, faulted: false, rollback: false, indexFaulted: false, recordFaulted: false, destroyed: false, parent, conflicts: [] });
+  const mkVer = (id: Buffer, chat: string, lines: Buffer[], parent: Ver | null): Ver => ({ id, hex: id.toString('hex'), chat, lines, acked: 0, storeRetired: false, retentionDone: false, retireMaybe: false, retired: false, faulted: false, rollback: false, indexFaulted: false, recordFaulted: false, destroyed: false, parent });
   const root1 = mkVer(V(1), CHAT, makeCanon(r, `s${seed}`, canonLen, big), null);
   const other = mkVer(V(2), CHAT2, makeCanon(rng(seed * 31 + 5), `o${seed}`, 80, true), null);
   const vers: Ver[] = [root1, other];
@@ -131,7 +129,7 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
   /** Everything the caller does to a version that was found damaged (or that it set aside): a replacement id, refilled from the acknowledged lines. */
   function planRecopy(v: Ver): void {
     if (vers.some((x) => x.recopyOf === v)) return;
-    // (a COPY of the lines: a conflict park that wins in one version must not rewrite the truth of another)
+    // (a COPY of the lines: one version must not rewrite the truth of another)
     const nv = mkVer(V(idc++), v.chat, [...v.lines], null); nv.recopyOf = v; vers.push(nv); ev('recopy-planned');
   }
   async function runRecopies(s: ChatStore): Promise<void> {
@@ -157,7 +155,7 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
     }
   }
 
-  const allowedOpCodes = ['damaged', 'corrupt', 'limit', 'parked-full', 'bad-argument', 'disk-full', 'unknown-version', 'version-conflict'];
+  const allowedOpCodes = ['damaged', 'corrupt', 'limit', 'bad-argument', 'disk-full', 'unknown-version', 'version-conflict'];
 
   async function check(tag: string): Promise<void> {
     const s = await reopen(); if (!s) return;
@@ -207,8 +205,6 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
         const g = await lineAt(i);
         if (g === 'evicted') { bad('answered-evicted', { tag, line: i }); break; }
         if (g === null) continue;     // typed corrupt: a report
-        const won = v.conflicts.find((c) => i >= c.from && i < c.from + c.lines.length && i >= c.ackedAt && g.equals(c.lines[i - c.from]));
-        if (won) { ev('conflict-park-won'); v.lines[i] = g; continue; }   // the winner IS the version's line from now on: a fork of it copies it
         if (i >= v.lines.length || !g.equals(v.lines[i])) { bad('WRONG-BYTES-SERVED', { tag, v: v.hex.slice(0, 4), line: i, headLines: head.lines, rollback: v.rollback }); break; }
       }
       for (let i = 0; i < ackedNow; i++) {
@@ -259,20 +255,11 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
         if (head - back + cnt > v.lines.length || head === 0) return;
         ev('resend'); log.push(`ep${n} resend ${v.hex.slice(0, 4)} ${head - back}+${cnt}`);
         if (await s.append(v.id, 0, head - back, v.lines.slice(head - back, head - back + cnt)) === 'ok') v.acked = Math.max(v.acked, head - back + cnt);
-      } else if (op < 0.58) {
-        // a park, aimed to land exactly where the head will be; sometimes with OTHER lines (a conflicting park: it must be rejected, never applied)
-        const from = head + 2 + Math.floor(r() * 8); const cnt = 1 + Math.floor(r() * 5);
-        if (from + cnt > v.lines.length) return;
-        const conflict = r() < 0.2;
-        const lines = conflict ? makeCanon(rng(seed * 13 + tagc++), `x${seed}`, cnt, true) : v.lines.slice(from, from + cnt);
-        ev(conflict ? 'park-conflict' : 'park'); log.push(`ep${n} park ${v.hex.slice(0, 4)} ${from}+${cnt}${conflict ? ' conflict' : ''}`);
-        if (conflict) v.conflicts.push({ from, lines, ackedAt: v.acked });
-        await s.append(v.id, 0, from, lines);
       } else if (op < 0.70) {
         if (v === other || v.acked < 2) return;
         const from = 1 + Math.floor(r() * v.acked);
         const diff = r() < 0.6;
-        // the child's prefix is what the parent really holds (a park that won a position IS that position's line); a parent that cannot serve it is not forked
+        // the child's prefix is what the parent really holds; a parent that cannot serve it is not forked
         const real = await s.read(v.id, 0, 0, from).catch(() => null);
         if (!Array.isArray(real)) return;
         const pre = [...real, ...v.lines.slice(from)];
@@ -448,8 +435,8 @@ const crashOnly = !!process.env.MESH_STORE_FUZZ_CRASHONLY;
  * a faulted version) at least 0.05%. (Measured rates are several times these; a run below them has lost a branch.)
  */
 function assertCoverage(ev: Record<string, number>, what: string, seeds: number): void {
-  const common = ['append', 'resend', 'park', 'fork-same', 'fork-diff', 'scrub', 'retire-recopy', 'extra', 'reopen'];
-  const moderate = ['park-conflict', 'recopied', 'fork-found-complete', 'fault-family-index+ck+body', 'fault-family-whole-folder', ...FAULT_KINDS.map((k) => 'fault-' + k)];
+  const common = ['append', 'resend', 'fork-same', 'fork-diff', 'scrub', 'retire-recopy', 'extra', 'reopen'];
+  const moderate = ['recopied', 'fork-found-complete', 'fault-family-index+ck+body', 'fault-family-whole-folder', ...FAULT_KINDS.map((k) => 'fault-' + k)];
   const rare = ['quarantined-by-store'];
   const need: [string, number][] = crashOnly
     ? [...[...common, 'control', 'crash'].map((k) => [k, 0.1] as [string, number]), ['recopied', 0.01], ['fork-found-complete', 0.01]]

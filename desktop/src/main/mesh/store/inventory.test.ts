@@ -15,7 +15,7 @@ const walk = (d: string, out: string[] = []): string[] => { for (const e of fs.r
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 describe('every file the store writes is in the inventory', () => {
-  it('a folder that has seen every operation (park, fork, heal, rebuild, quarantine, retire, control, extras) holds only inventoried names', async () => {
+  it('a folder that has seen every operation (fork, heal, rebuild, quarantine, retire, control, extras) holds only inventoried names', async () => {
     const t = await tmpRoot('inventory-');
     try {
       const vhex = V(1).toString('hex');
@@ -24,14 +24,10 @@ describe('every file the store writes is in the inventory', () => {
       const s = await openWith(t.dir, V(1), { chunkBytes: 900 });
       await s.registerVersion(V(2), { chatId: CHAT, runtime: 'native', parent: V(1) });
       for (let i = 0; i < 40; i += 8) await s.append(V(1), 0, i, L.slice(i, i + 8));
-      await s.append(V(1), 0, 50, L.slice(50, 53));                                   // parked
       const h = (await s.hashAt(V(1), 0, 10))!;
       await s.forkVersion(V(1), 35, V(4)); await s.append(V(4), 0, 35, L.slice(35, 40));    // a takeover: a fork
-      await s.append(V(1), 0, 52, L.slice(52, 55));                                   // parked again
-      for (const p of await s.parkedList(V(1))) if (p.fromLine === 50) await s.releaseParked(V(1), p.name);   // the caller gives up on one park: it is kept in rejected/
       await s.scrubStep(V(1));
       const e1 = Buffer.from('e1'); const e2 = Buffer.from('e2');
-      await s.appendControl({ id: sha(e2), chat: CHAT, seen: [sha(e1)], body: e2 });  // parked control entry
       await s.appendControl({ id: sha(e1), chat: CHAT, seen: [], body: e1 });
       await s.putExtra(sha(Buffer.from('x')), Buffer.from('x'));
       // heal a rotted body line from a resend
@@ -60,8 +56,6 @@ describe('every file the store writes is in the inventory', () => {
       expect(names.some((n) => n.includes('healed/'))).toBe(true);
       expect(names.some((n) => n.endsWith('retired.json'))).toBe(true);
       expect(names.some((n) => n.includes('forks/'))).toBe(false);                    // the work folder of a finished fork is gone (renamed into versions/)
-      expect(names.some((n) => n.includes('parked/'))).toBe(true);
-      expect(names.some((n) => n.includes('rejected/'))).toBe(true);
     } finally { await t.cleanup(); }
   });
 });

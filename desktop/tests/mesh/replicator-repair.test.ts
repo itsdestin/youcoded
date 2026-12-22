@@ -246,7 +246,6 @@ describe('frames that are lost, doubled, late or out of order', () => {
     await vi.waitFor(async () => { for (const n of ['B', 'C']) expect((await world.heads(n, V)).lines).toBe(36); }, { timeout: 30_000 });
     await world.settle();
     await allSame(world, V, ['A', 'B', 'C']);
-    for (const n of ['A', 'B', 'C']) expect(await world.devs[n].store.parkedList((await world.localOf(n, V)) as Buffer)).toEqual([]);
   });
 });
 export { line };

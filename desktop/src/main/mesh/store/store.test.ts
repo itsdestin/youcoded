@@ -65,30 +65,18 @@ describe('append / head / hashAt / read', () => {
     expect(await s.append(V(1), 0, 10, [])).toBe('ok');
   });
 
-  it('parks lines that arrive with a gap and applies them when the gap fills; a duplicate park is harmless', async () => {
+  it('refuses lines that arrive past the head and keeps nothing of them; sent in order they are stored', async () => {
     const lines = Array.from({ length: 9 }, (_, i) => cc.user('p' + i));
     const s = await openWith(t.dir);
-    expect(await s.append(V(1), 0, 6, lines.slice(6, 9))).toBe('parked');
-    expect(await s.append(V(1), 0, 6, lines.slice(6, 9))).toBe('parked');
-    expect(await s.append(V(1), 0, 3, lines.slice(3, 6))).toBe('parked');
-    expect((await s.head(V(1))).lines).toBe(0);
-    expect(await s.append(V(1), 0, 0, lines.slice(0, 3))).toBe('ok');
-    const head = await s.head(V(1));
-    expect(head.lines).toBe(9);
-    expect(head.hash).toBe(refChains(lines).raw[9]);
-    const parkedLeft = (await listFiles(t.dir)).filter((f) => f.endsWith('.park'));
-    expect(parkedLeft).toEqual([]);
-  });
-
-  it('a parked append that is NOT a prefix is kept under rejected/, never deleted, and does not block others', async () => {
-    const good = Array.from({ length: 4 }, (_, i) => cc.user('g' + i));
-    const bad = [cc.user('x1'), cc.user('x2')];
-    const s = await openWith(t.dir);
-    await s.append(V(1), 0, 2, bad); // parked at line 2
-    await s.append(V(1), 0, 0, good.slice(0, 3)); // fills the gap with different line 2
+    await s.append(V(1), 0, 0, lines.slice(0, 3));
+    const before = (await listFiles(t.dir)).sort();
+    expect(await s.append(V(1), 0, 6, lines.slice(6, 9))).toBe('gap');
     expect((await s.head(V(1))).lines).toBe(3);
-    expect((await listFiles(t.dir)).some((f) => f.includes('rejected') && f.endsWith('.park'))).toBe(true);
-    expect(await s.append(V(1), 0, 3, good.slice(3))).toBe('ok');
+    expect((await listFiles(t.dir)).sort()).toEqual(before);
+    expect(await s.append(V(1), 0, 3, lines.slice(3, 6))).toBe('ok');
+    expect((await s.head(V(1))).lines).toBe(6);                        // the refused lines did not come back by themselves
+    expect(await s.append(V(1), 0, 6, lines.slice(6, 9))).toBe('ok');
+    expect((await s.head(V(1))).hash).toBe(refChains(lines).raw[9]);
   });
 
   it('handles awkward lines (invalid JSON, U+2028/2029, blank, 3 MB) byte for byte', async () => {
@@ -394,16 +382,14 @@ describe('set-asides and forks', () => {
     expect((await s.summary(V(2))).lines).toBe(9);
   });
 
-  it('setAsideDamaged moves the files to aside/ (kept) and RETIRES the id: nothing is served or appended under it any more, parks stay where they were', async () => {
+  it('setAsideDamaged moves the files to aside/ (kept) and RETIRES the id: nothing is served or appended under it any more', async () => {
     const lines = Array.from({ length: 5 }, (_, i) => cc.user('d' + i));
     const s = await openWith(t.dir);
     await s.append(V(1), 0, 0, lines.slice(0, 3));
-    await s.append(V(1), 0, 4, lines.slice(4));
     const { asideName } = await s.setAsideDamaged(V(1));
     await rejects(s.head(V(1)), 'damaged');
     await rejects(s.append(V(1), 0, 0, lines.slice(0, 4)), 'damaged');
     expect(fs.readdirSync(path.join(t.dir, 'aside', asideName)).sort()).toContain('index.bin');
-    expect(fs.readdirSync(path.join(t.dir, 'versions', V(1).toString('hex'), 'parked')).length).toBe(1);   // kept, never read again
     expect((await s.setAsideDamaged(V(1))).asideName).toBe(asideName);                                      // idempotent
     expect(fs.readdirSync(path.join(t.dir, 'aside')).length).toBe(1);
   });
@@ -437,16 +423,16 @@ describe('control log storage', () => {
     expect(await s.appendControl(entry(1))).toBe('duplicate');
     expect(await s.appendControl(entry(3, [2]))).toBe('parked');
     expect(await s.appendControl(entry(3, [2]))).toBe('parked');
-    expect((await s.parkedControl('synthetic:chat-1')).map((e) => e.id)).toEqual([id(3)]);
+    expect((await (s as any).control.parked('synthetic:chat-1')).map((e: any) => e.id)).toEqual([id(3)]);
     expect(await s.appendControl(entry(4, [3]))).toBe('parked');
     expect(await s.appendControl(entry(2, [1]))).toBe('ok'); // unlocks 3 then 4
     const log = await s.controlLog('synthetic:chat-1');
     expect(log.map((e) => e.id)).toEqual([id(1), id(2), id(3), id(4)]);
     expect(Buffer.from(log[2].body).toString()).toBe('opaque-3');
-    expect(await s.parkedControl('synthetic:chat-1')).toEqual([]);
+    expect(await (s as any).control.parked('synthetic:chat-1')).toEqual([]);
     await s.close();
     s = await ChatStore.open(t.dir);
-    expect((await s.controlLog('synthetic:chat-1')).map((e) => e.id)).toEqual([id(1), id(2), id(3), id(4)]);
+    expect((await s.controlLog('synthetic:chat-1')).map((e: any) => e.id)).toEqual([id(1), id(2), id(3), id(4)]);
     expect(await s.controlLog('synthetic:other')).toEqual([]);
   });
 

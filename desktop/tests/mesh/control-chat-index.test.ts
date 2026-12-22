@@ -50,16 +50,4 @@ describe('the control store\'s list of chats', () => {
     expect(w.st.reading, 'one read of the folder, not two').toBeLessThanOrEqual(2);
     expect(await w.cs.chats()).toEqual(['synthetic:one', 'synthetic:two']);
   });
-
-  it('a log set aside while the folder is being read is not listed afterwards', async () => {
-    const w = await world();
-    await w.log.rename('synthetic:one', 'x'); await w.log.rename('synthetic:two', 'y');
-    const open = rel(); w.st.gate = open.p; w.st.holdAt = 2;   // both logs are read, then the scan waits
-    const a = w.cs.chats();
-    await new Promise((r) => setTimeout(r, 30));
-    await w.cs.quarantine('synthetic:one');
-    open.go(); w.st.gate = null;
-    await a;
-    expect(await w.cs.chats()).toEqual(['synthetic:two']);
-  });
 });

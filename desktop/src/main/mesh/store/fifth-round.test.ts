@@ -11,7 +11,6 @@ import { nl } from './fixtures';
 import { sealEnv, openEnv } from './envelope';
 import { frameLines } from './records';
 import { HW_EVERY, hwPath } from './highwater';
-import { parkId } from './parked';
 
 const mk = (tag: string, n: number) => Array.from({ length: n }, (_, i) => nl({ type: 'user', uuid: `${tag}${i}`, message: { role: 'user', content: `${tag} ${'x'.repeat(40)} ${i}` } }));
 const opts = { chunkBytes: 700 };
@@ -27,7 +26,6 @@ async function readAll(s: ChatStore, ls: Buffer[], v: Buffer = V(1)): Promise<st
   }
   return out.join('');
 }
-const parkFiles = (root: string) => fs.readdirSync(path.join(vdir(root), 'parked')).sort();
 
 describe('the envelope', () => {
   const id = { role: 'park', version: 'aa', id: '0000000000000008-0123456789abcdef', fresh: 3 };
@@ -45,67 +43,6 @@ describe('the envelope', () => {
     expect(openEnv(env.subarray(0, env.length - 1), { role: 'park', version: 'aa' }).kind).toBe('bad');
     expect(openEnv(Buffer.concat([env, Buffer.from([0])]), { role: 'park', version: 'aa' }).kind).toBe('bad');
     expect(openEnv(null, { role: 'park', version: 'aa' }).kind).toBe('absent');
-  });
-});
-
-describe('F1 a parked file is bound to its own position and lines', () => {
-  async function setup() {
-    const t = await tmpRoot('r5-f1-');
-    let s = await open(t.dir);
-    const base = mk('base', 5), A = mk('AAAA', 3), B = mk('BBBB', 2), fill = mk('fill', 3);
-    await s.append(V(1), 0, 0, base);
-    expect(await s.append(V(1), 0, 8, A)).toBe('parked'); expect(await s.append(V(1), 0, 12, B)).toBe('parked');
-    await s.close();
-    const pd = path.join(vdir(t.dir), 'parked'); const names = parkFiles(t.dir);
-    return { t, s, base, A, B, fill, pd, names, pa: path.join(pd, names[0]), pb: path.join(pd, names[1]) };
-  }
-  it('two parks swapped (each keeps a valid checksum): neither is applied, the head stays, the true lines are still wanted', async () => {
-    const x = await setup();
-    const ba = fs.readFileSync(x.pa), bb = fs.readFileSync(x.pb); fs.writeFileSync(x.pa, bb); fs.writeFileSync(x.pb, ba);
-    const s = await open(x.t.dir);
-    expect(await s.append(V(1), 0, 5, x.fill)).toBe('ok');
-    const h = await s.head(V(1));
-    expect(h.lines).toBe(8);                                   // the old store answered 10 and put B's first line at line 8
-    expect(h.damagedFromLine).toBeNull();
-    expect((await s.rejectedList(V(1))).length).toBe(1);       // the misplaced park is KEPT, not deleted
-    // the caller resends what is still wanted: the true lines land at their true places
-    await s.append(V(1), 0, 8, x.A); await s.append(V(1), 0, 11, mk('gap', 1)); await s.append(V(1), 0, 12, x.B);
-    const all = await readAll(s, [...x.base, ...x.fill, ...x.A, ...mk('gap', 1), ...x.B]);
-    expect(all).toBe('.'.repeat(5) + '.'.repeat(3) + '.'.repeat(3) + '.' + '..');
-    await s.close(); await x.t.cleanup();
-  });
-  it('one park overwritten with a copy of the other: the copy is rejected when its place is reached, never applied at the wrong place', async () => {
-    const x = await setup();
-    fs.writeFileSync(x.pb, fs.readFileSync(x.pa));             // the line-12 park now holds the line-8 park's lines
-    const s = await open(x.t.dir);
-    await s.append(V(1), 0, 5, x.fill);                         // lines 5-7: the line-8 park applies (it is genuine), head 11
-    await s.append(V(1), 0, 11, mk('gap', 1));                  // head 12: the file named 12 is reached
-    const h = await s.head(V(1));
-    expect(h.lines).toBe(12);                                   // the old store answered 15 with A's lines at 12-14
-    expect((await s.rejectedList(V(1))).length).toBe(1);
-    await s.close(); await x.t.cleanup();
-  });
-  it('a park whose id matches its name but whose lines are others (a forged hash) is rejected: the line hash is checked against the lines', async () => {
-    const x = await setup();
-    const forged = sealEnv({ role: 'park', version: keyOf(V(1)), id: parkId(x.names[0]) }, frameLines(x.B));   // sealed with A's name, holding B's lines
-    fs.writeFileSync(x.pa, forged);
-    const s = await open(x.t.dir);
-    await s.append(V(1), 0, 5, x.fill);
-    expect((await s.head(V(1))).lines).toBe(8);
-    expect((await s.rejectedList(V(1))).length).toBe(1);
-    await s.close(); await x.t.cleanup();
-  });
-  it('a park sealed for ANOTHER version or as ANOTHER kind is rejected, never applied', async () => {
-    const x = await setup();
-    fs.writeFileSync(x.pa, sealEnv({ role: 'park', version: keyOf(V(2)), id: parkId(x.names[0]) }, frameLines(x.A)));
-    fs.writeFileSync(x.pb, sealEnv({ role: 'tail', version: keyOf(V(1)), id: parkId(x.names[1]) }, frameLines(x.B)));
-    const s = await open(x.t.dir);
-    await s.append(V(1), 0, 5, x.fill); await s.append(V(1), 0, 8, mk('Q', 4));
-    const h = await s.head(V(1));
-    expect(h.lines).toBe(12);
-    await s.append(V(1), 0, 12, mk('R', 1));                    // reaching the second one
-    expect((await s.rejectedList(V(1))).length).toBe(2);
-    await s.close(); await x.t.cleanup();
   });
 });
 
@@ -217,19 +154,6 @@ describe('the high-water record names its own points', () => {
 });
 
 describe('each identity check can be killed on its own (the second layer that also catches the fault does not hide the first)', () => {
-  it('a park with the SAME lines at ANOTHER position is rejected by its sealed id alone (the line hash in the name still matches)', async () => {
-    const t = await tmpRoot('r5-iso1-');
-    const same = mk('SAME', 2);
-    let s = await open(t.dir); await s.append(V(1), 0, 0, mk('b', 5)); await s.append(V(1), 0, 8, same); await s.append(V(1), 0, 20, same);   // identical lines, two positions
-    await s.close();
-    const pd = path.join(vdir(t.dir), 'parked'); const [n8, n20] = parkFiles(t.dir);
-    fs.copyFileSync(path.join(pd, n8), path.join(pd, n20));        // the position-20 park now says "position 8" inside, with a valid checksum and a matching line hash
-    s = await open(t.dir);
-    await s.append(V(1), 0, 5, mk('fill', 3)); await s.append(V(1), 0, 10, mk('g', 10));       // head 20: the file named 20 is reached
-    expect((await s.head(V(1))).lines).toBe(20);
-    expect((await s.rejectedList(V(1))).length).toBe(1);
-    await s.close(); await t.cleanup();
-  });
   it('an index of ANOTHER version in an EMPTY version is refused by its header tag alone (the checkpoint says 0 lines and cannot contradict it)', async () => {
     const t = await tmpRoot('r5-iso2-');
     let s = await open(t.dir, opts, V(2)); await s.append(V(2), 0, 0, mk('o', 6)); await s.close();

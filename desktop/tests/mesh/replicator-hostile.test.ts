@@ -33,7 +33,6 @@ async function unchanged(world: World, n: string, V: Buffer, lines: number): Pro
   const h = await world.devs[n].store.head(local);
   expect(h.lines).toBe(lines);
   expect((await world.devs[n].store.verify(local)).ok).toBe(true);
-  expect(await world.devs[n].store.parkedList(local)).toEqual([]); // no peer line was ever parked
 }
 
 describe('a paired device that is not the writer cannot put lines into my chat', () => {
@@ -59,7 +58,7 @@ describe('a paired device that is not the writer cannot put lines into my chat',
     await world.settle();
     await unchanged(world, 'B', V, 10);
   });
-  it('a batch that starts past my head is dropped and asked for again, and nothing is ever parked (guard: no parking of peer lines)', async () => {
+  it('a batch that starts past my head is dropped and asked for again', async () => {
     w = await repWorld(['A', 'B']);
     const world = w; const V = wireId('p');
     await world.create('A', V);

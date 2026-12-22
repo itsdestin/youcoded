@@ -50,9 +50,4 @@ export interface VState {
   hw: HighWater;
   /** The head was found behind the high-water record (a whole folder put back): reported through damagedFromLine and head.rolledBack until the head passes `had`. Never persisted: it is re-derived at each open. */
   rolledBack: { from: number; had: number } | null;
-  /** Parked append files: name -> size, kept in memory so a park never rescans the folder (M4). */
-  /** How many files rejected/ holds (round 7, F5): a cheap signal for head(), kept in memory so a caller need not poll a folder. */
-  rejected: number;
-  parked: Map<string, number>;
-  parkedBytes: number;
 }

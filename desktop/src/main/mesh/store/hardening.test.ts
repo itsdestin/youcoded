@@ -385,14 +385,14 @@ describe('M3: control log', () => {
     flip(path.join(dir, 'log.bin'), firstLen + 20);               // inside record 2's payload
     const after = fs.readFileSync(path.join(dir, 'log.bin'));
     const s2 = await ChatStore.open(t.dir);
-    expect((await s2.controlLog(CHAT)).map((e) => e.id)).toEqual([e1.id, e3.id]);
+    expect((await s2.controlLog(CHAT)).map((e: any) => e.id)).toEqual([e1.id, e3.id]);
     const dmg = await s2.controlDamage(CHAT);
     expect(dmg).toHaveLength(1); expect(dmg[0].offset).toBe(firstLen); expect(dmg[0].why).toContain('checksum');
     expect(fs.readFileSync(path.join(dir, 'log.bin')).equals(after)).toBe(true);
     // appends still work, and e2's loss is recoverable: re-appending it (from a peer) is stored again
     expect(await s2.appendControl(mk(4, [e3.id]))).toBe('ok');
     expect(await s2.appendControl(e2)).toBe('ok');
-    expect((await s2.controlLog(CHAT)).map((e) => e.id).sort()).toEqual([e1.id, e2.id, e3.id, mk(4).id].sort());
+    expect((await s2.controlLog(CHAT)).map((e: any) => e.id).sort()).toEqual([e1.id, e2.id, e3.id, mk(4).id].sort());
     await s2.close();
     const s3 = await ChatStore.open(t.dir);                      // and it all survives a reopen
     expect((await s3.controlLog(CHAT)).length).toBe(4);
@@ -411,7 +411,7 @@ describe('M3: control log', () => {
     b[pos + 4 + 1] ^= 0x40;                                      // a bit in its length field
     fs.writeFileSync(lp, b);
     const s2 = await ChatStore.open(t.dir);
-    expect((await s2.controlLog(CHAT)).map((e) => e.id)).toEqual(es.filter((_, i) => i !== 2).map((e) => e.id));
+    expect((await s2.controlLog(CHAT)).map((e: any) => e.id)).toEqual(es.filter((_, i) => i !== 2).map((e) => e.id));
     expect((await s2.controlDamage(CHAT)).length).toBe(1);
     expect(fs.readdirSync(logDir()).filter((n) => n.startsWith('torn-'))).toEqual([]);   // nothing was cut away
     expect(fs.readFileSync(lp).equals(b)).toBe(true);
@@ -424,7 +424,7 @@ describe('M3: control log', () => {
     const dir = path.join(t.dir, 'control', createHash('sha256').update(CHAT).digest('hex'));
     const lp = path.join(dir, 'log.bin'); fs.truncateSync(lp, fs.statSync(lp).size - 3);
     const s2 = await ChatStore.open(t.dir);
-    expect((await s2.controlLog(CHAT)).map((e) => e.id)).toEqual([e1.id]);
+    expect((await s2.controlLog(CHAT)).map((e: any) => e.id)).toEqual([e1.id]);
     expect(fs.readdirSync(dir).some((n) => n.startsWith('torn-'))).toBe(true);
     await s2.close();
   });
@@ -445,36 +445,6 @@ describe('M3: control log', () => {
     for (let i = 0; i < 5; i++) expect(await s.appendControl(mk(10 + i, [missing]))).toBe('parked');
     await rejects(s.appendControl(mk(99, [missing])), 'parked-full');
     expect(await s.appendControl(mk(10, [missing]))).toBe('parked'); // an already-parked entry again is fine
-    await s.close();
-  });
-});
-
-// ---------------------------------------------------------------------------------------------- M4
-describe('M4: parked appends are bounded', () => {
-  it('thousands of parks stay fast (no per-park rescan of every parked file) and past the cap are refused loudly', async () => {
-    const s = await openWith(t.dir, V(1), { maxParkedFiles: 1500 });
-    const cpu0 = process.cpuUsage();
-    for (let i = 0; i < 1500; i++) expect(await s.append(V(1), 0, 10 + i, [nl({ type: 'user', i })])).toBe('parked');
-    const cpuSecs = (process.cpuUsage(cpu0).user + process.cpuUsage(cpu0).system) / 1e6; // CPU time, not wall clock (test-suite rules); the old per-park rescan took ~28 s for the second thousand
-    await rejects(s.append(V(1), 0, 99999, [nl({ type: 'user', i: 'x' })]), 'parked-full');
-    expect(cpuSecs).toBeLessThan(25);
-    expect(await s.append(V(1), 0, 10, [nl({ type: 'user', i: 0 })])).toBe('parked'); // the same park again
-    await s.close();
-  }, 60_000);
-
-  it('a line number absurdly far past the head is refused, not parked', async () => {
-    const s = await openWith(t.dir);
-    await rejects(s.append(V(1), 0, 2 ** 40, [cc.user('x')]), 'bad-argument');
-    await s.close();
-  });
-
-  it('parked lines still apply in order when the gap fills (file naming holds past 12 digits)', async () => {
-    const L = rows(6);
-    const s = await openWith(t.dir, V(1), { maxParkGap: 2 ** 41 });
-    expect(await s.append(V(1), 0, 3, L.slice(3))).toBe('parked');
-    expect(await s.append(V(1), 0, 2 ** 40, [cc.user('far')])).toBe('parked');
-    expect(await s.append(V(1), 0, 0, L.slice(0, 3))).toBe('ok');
-    expect((await s.head(V(1))).lines).toBe(6);
     await s.close();
   });
 });
@@ -648,7 +618,6 @@ describe('durability of acknowledged results under power loss (new directories, 
     const c1b = Buffer.from('c1'); const c2b = Buffer.from('c2');
     const run = async (s: ChatStore, p: Record<string, boolean>) => {
       await s.registerVersion(V(1), { chatId: CHAT, runtime: 'claude-code' }); p.reg = true;
-      expect(await s.append(V(1), 0, 8, L.slice(8))).toBe('parked'); p.parked = true;
       expect(await s.append(V(1), 0, 0, L.slice(0, 5))).toBe('ok'); p.five = true;
       expect((await s.forkVersion(V(1), 3, V(2))).lines).toBe(3); p.tail = true;
       await s.putExtra(eh, body); p.extra = true;
@@ -669,12 +638,11 @@ describe('durability of acknowledged results under power loss (new directories, 
         if (p.reg) {
           const h = await s2.head(V(1));
           if (p.five) expect(h.lines, where).toBeGreaterThanOrEqual(3);
-          if (p.parked && !p.five) expect((await listFiles(r.dir)).some((x) => x.endsWith('.park')), where).toBe(true);
           if (p.tail) expect((await s2.head(V(2))).lines, where).toBe(3);
         }
         if (p.extra) expect(await s2.hasExtra(eh), where).toBe(true);
-        if (p.c1) expect((await s2.controlLog(CHAT)).map((e) => e.id), where).toEqual([idOf(c1b)]);
-        if (p.c2) expect((await s2.parkedControl(CHAT)).map((e) => e.id), where).toEqual([idOf(c2b)]);
+        if (p.c1) expect((await s2.controlLog(CHAT)).map((e: any) => e.id), where).toEqual([idOf(c1b)]);
+        if (p.c2) expect((await (s2 as any).control.parked(CHAT)).map((e: any) => e.id), where).toEqual([idOf(c2b)]);
         await s2.close();
       } finally { await r.cleanup(); }
     }

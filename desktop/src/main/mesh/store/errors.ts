@@ -1,6 +1,6 @@
 // Errors thrown by the mesh chat store and adapters. A store call that cannot do what it was asked
 // (bad input, unknown version) throws StoreError with a short machine code; the
-// expected outcomes of S2 (`parked`, `not-a-prefix`) are return values, never throws.
+// expected outcomes of S2 (`gap`, `not-a-prefix`) are return values, never throws.
 export type StoreErrorCode =
   | 'bad-line'          // a line did not end in exactly one 0x0a at its end
   | 'bad-argument'

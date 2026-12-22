@@ -43,7 +43,6 @@ async function build(root: string, vr: Variant = MAIN): Promise<{ older: Map<str
   const s2 = await ChatStore.open(root, opts);
   await s2.registerVersion(V(1), { chatId: CHAT_A, runtime: 'claude-code' }); await s2.registerVersion(V(2), { chatId: CHAT_B, runtime: 'claude-code' });
   for (let i = 24; i < 48; i += 8) await s2.append(V(1), 0, i, A.slice(i, i + 8));
-  await s2.append(V(1), 0, 52, A.slice(40, 44)).catch(() => undefined);           // a park (gap)
   await s2.append(V(2), 0, 6, B.slice(6, 14));
   await s2.appendControl(ctl(CHAT_A, 1)); await s2.appendControl(ctl(CHAT_A, 2)); await s2.appendControl(ctl(CHAT_B, 1)); await s2.putExtra(sha(extraBytes[1]), extraBytes[1]);
   await s2.forkVersion(V(2), 12, V(5)); await s2.append(V(5), 0, 12, B.slice(12, 14));   // a takeover: a fork of chat B at line 12, then the new host's lines (the same as the old ones here)
@@ -123,7 +122,7 @@ async function readAll(s: ChatStore, lines: Buffer[], v: Buffer): Promise<string
 }
 
 /** Files whose loss destroys the only copy of some bytes (inventory.ts limit 1): lines in them may be reported damaged. */
-const ONLY_COPY = /(^|\/)(body-[0-9a-f]{16}\.bin|parked\/|rejected\/|extras-bad\/|healed\/|torn\/)/;
+const ONLY_COPY = /(^|\/)(body-[0-9a-f]{16}\.bin|extras-bad\/|healed\/|torn\/)/;
 
 describe('every file x every wrong-file fault', () => {
   it('is served or reported, never silently fewer, never wrong', async () => {
@@ -135,7 +134,7 @@ describe('every file x every wrong-file fault', () => {
     const files = walk(golden).map((p) => path.relative(golden, p)).filter((r) => !/^LOCK/.test(r));
     // every file the scenario wrote is in the inventory (and the scenario reached the interesting ones)
     for (const f of files) expect(inventoryRow(f), f).not.toBeNull();
-    for (const must of ['checkpoint.bin', 'index.bin', 'meta.json', 'meta.copy', 'summary.json', 'control/', 'anchor.json', 'anchor.copy', 'extras/manifest.bin', 'retired.json', 'retired/', 'healed/', 'replaced-index/', 'aside/', 'COMPLETE', 'parked/']) expect(files.some((f) => f.includes(must)), `scenario lacks ${must}`).toBe(true);
+    for (const must of ['checkpoint.bin', 'index.bin', 'meta.json', 'meta.copy', 'summary.json', 'control/', 'anchor.json', 'anchor.copy', 'extras/manifest.bin', 'retired.json', 'retired/', 'healed/', 'replaced-index/', 'aside/', 'COMPLETE']) expect(files.some((f) => f.includes(must)), `scenario lacks ${must}`).toBe(true);
     let runs = 0; const problems: string[] = [];
     let n = 0;
     for (const rel of files) {
@@ -205,7 +204,7 @@ describe('every file x every wrong-file fault', () => {
       'meta.bad': 'created only after a damaged meta copy was healed', 'index.rebuild': 'scratch, exists only mid-rebuild', 'marks.bad': 'created only after an unreadable marks file was replaced',
       tmp: 'swept at open', 'FORMAT.bad': 'created only after a damaged FORMAT', LOCK: 'excluded: the lock is the process\'s own',
       'extras-tmp': 'swept at open', 'control-tmp': 'swept at open', 'control-kept': 'created only after a torn control write', 'aside-complete': 'covered through aside/ files',
-      rejected: 'created only when a park was rejected', 'extras-bad': 'created only after a rotted extra was read',
+      'extras-bad': 'created only after a rotted extra was read',
       torn: 'created only after a torn write', 'control-parked': 'a parked control entry only exists while its cause is missing',
     };
     const missing: string[] = [];

@@ -5,7 +5,7 @@
 //   P1  every device's readable lines of a version are a prefix of the oracle: no line exists that no writer appended, and no line differs;
 //   P2  every device that calls a version `in-sync` holds exactly the oracle (all of it);
 //   P3  a line a device once ACKNOWLEDGED (as another device saw it) is still readable there, or that device names a status that is not `in-sync` (no silent loss);
-//   P4  no version is `in-sync` while the store reports a refill, and no peer line is ever parked.
+//   P4  no version is `in-sync` while the store reports a refill.
 // Anything else is a failure naming the seed. EXCUSES: a device that ends in a named non-`in-sync` state is reported (never silently passed) and counted; each
 // excuse must map to a documented store limit (see `EXCUSE_LIMITS`); an unmapped one fails the seed.
 import * as fs from 'node:fs';
@@ -589,8 +589,6 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
           })()) excuses.push(`${n}:limit:only-intact-copy-of-own-lines-destroyed`);
           else if (st.state === 'stuck') fail((await explain(v)) + ` ${n} ends stuck (${st.reason})`);
         }
-        const parked = await dev.store.parkedList(local);
-        if (parked.length) fail(`${n} holds ${parked.length} parked peer lines (P4)`);
       }
     }
     for (const a of acked) {
