@@ -15,7 +15,8 @@ vi.mock('../src/renderer/hooks/useActiveSessionModel', () => ({ useActiveSession
 
 const sendInput = vi.fn();
 const send = vi.fn(() => true);
-const registry: any = { find: () => ({ provider: 'claude' }), dispatch: vi.fn(), get: () => ({ moved: new Set() }) };
+const registry: any = { find: () => ({ provider: 'claude' }), dispatch: vi.fn(),
+  get: () => ({ sessions: [], moved: new Set(), permissionModes: new Map(), nativeModes: new Map(), models: new Map() }) };
 
 function Chat() {
   usePermissionCycling({ sessionId: 's', registry, currentModel: 'sonnet', canBypass: false, currentPermissionMode: 'normal',

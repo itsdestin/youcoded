@@ -267,6 +267,33 @@ describe('startup line', () => {
   });
 });
 
+describe('stall profiler start', () => {
+  const fakeProfiler = () => ({ start: vi.fn(() => true), onStall: vi.fn(async () => {}), stop: async () => {} });
+
+  it('starts once, 5 s after the window loaded, never during launch', () => {
+    const p = fakeProfiler();
+    const { rec, advance, lines, hist } = setup({ stallProfiler: p });
+    rec.noteMainWindowLoaded();
+    for (let i = 0; i < 4; i++) { advance(1000); rec.onSecond(); }
+    expect(p.start).not.toHaveBeenCalled();
+    advance(1000); rec.onSecond();
+    expect(p.start).toHaveBeenCalledTimes(1);
+    // The next second holds the profiler's own blocking start: not logged as the app stalling.
+    hist.set(150); advance(1000); rec.onSecond();
+    expect(lines.filter((l) => l.kind === 'main-stall')).toHaveLength(0);
+    hist.set(150); advance(1000); rec.onSecond();
+    expect(lines.filter((l) => l.kind === 'main-stall')).toHaveLength(1);
+    expect(p.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('still starts when no window ever loads', () => {
+    const p = fakeProfiler();
+    const { rec, advance } = setup({ stallProfiler: p });
+    for (let i = 0; i < 70; i++) { advance(1000); rec.onSecond(); }
+    expect(p.start).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('off switch and timers', () => {
   it('YOUCODED_HITCH_LOG=0 starts nothing', () => {
     expect(hitchLogDisabled({ YOUCODED_HITCH_LOG: '0' })).toBe(true);

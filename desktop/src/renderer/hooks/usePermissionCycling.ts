@@ -1,5 +1,5 @@
-import { NATIVE_MODES } from '../state/session-registry';
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, type MutableRefObject, type SetStateAction } from 'react';
+import { cycleTarget, useNativePermissionCycle, usePageChatPermission, type PermissionLatest } from './usePermissionCycles';
 import { type ModelAlias } from '../components/StatusBar';
 import { isTypingTarget } from '../utils/is-typing-target';
 import { usePopupOpen } from './use-esc-close';
@@ -14,14 +14,9 @@ import { usePhoneSessionActions } from './usePhoneSessionActions';
 import { useFirstTimeGate } from '../components/FirstTimeWarning';
 import type { SessionRegistry } from './useSessionRegistry';
 
-export function usePermissionCycling({ sessionId, registry, currentModel, canBypass, currentPermissionMode, currentNativeMode,
-  showBlockedSend, cycleNativeNow, cycleClaudeNow }: {
+export function usePermissionCycling({ sessionId, registry, showBlockedSend, cycleNativeNow, cycleClaudeNow }: {
   sessionId: string | null;
   registry: SessionRegistry;
-  currentModel: ModelAlias | 'unknown';
-  canBypass: boolean;
-  currentPermissionMode: PermissionMode | 'unknown';
-  currentNativeMode: NativePermissionMode | 'unknown';
   showBlockedSend: ReturnType<typeof useBlockedSend>['showBlockedSend'];
   cycleNativeNow: ReturnType<typeof usePhoneSessionActions>['cycleNativeNow'];
   cycleClaudeNow: ReturnType<typeof usePhoneSessionActions>['cycleClaudeNow'];
@@ -32,38 +27,26 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
   const { gate: gateFullAuto, dialog: fullAutoWarning } = useFirstTimeGate('full-auto');
   const { cycle: cycleAgyMode, gate: gateAgyAuto, dialog: agyAutoWarning } = useAgyModeCycle(sessionId);
 
-  const cycleNativePermission = useCallback(async () => {
-    if (!sessionId) return;
-    const cycle: NativePermissionMode[] = ['ask', 'auto-edit', 'full-auto'];
-    // 'unknown' gives -1, wrapping to 0.
-    const idx = cycle.indexOf(currentNativeMode as NativePermissionMode);
-    const next = cycle[(idx + 1) % cycle.length];
-    const apply = async () => {
-    if (cycleNativeNow(sessionId, currentNativeMode, next)) return;   // R6-2: a phone draws the new mode at once (hooks/usePhoneSessionActions.ts)
-    try {
-      const applied = await window.claude.native.setPermissionMode(sessionId, next);
-      // A remote refusal is an object: keep the old mode.
-      if (NATIVE_MODES.includes(applied as NativePermissionMode)) {
-        registry.dispatch({ type: 'nativeMode', id: sessionId, mode: applied as NativePermissionMode });
-      } else {
-        console.error('Native permission mode not applied:', applied);
-      }
-    } catch (err) {
-      // A rejection is a host wiring bug: leave the chip as is.
-      console.error('Failed to set native permission mode:', err);
-    }
-    };
-    // Cycling INTO Full auto switches it on: first time, warn.
-    if (next === 'full-auto') { gateFullAuto(() => { void apply(); }); return; }
-    await apply();
-  }, [sessionId, currentNativeMode, gateFullAuto, cycleNativeNow]);
+  // WHY both cycles take a chat id: a page's chat shows the same chip for ITS chat while another one is in front
+  // (hooks/usePermissionCycles.ts). Values are read at press time so any id can be served.
+  const latest: MutableRefObject<PermissionLatest<ModelAlias | 'unknown'>> = useRef(null as unknown as PermissionLatest<ModelAlias | 'unknown'>);
+  const held = registry.get();
+  latest.current = { activeId: sessionId, modes: held.permissionModes as Map<string, PermissionMode | 'unknown'>, nativeModes: held.nativeModes as Map<string, NativePermissionMode | 'unknown'>, models: held.models as Map<string, ModelAlias | 'unknown'> };
+  // The native cycle stores through a map updater; hand each changed mode to the chat registry.
+  const setNativePermissionModes = useCallback((update: SetStateAction<Map<string, NativePermissionMode | 'unknown'>>) => {
+    const before = registry.get().nativeModes;
+    const next = typeof update === 'function' ? update(new Map(before)) : update;
+    next.forEach((mode, id) => { if (before.get(id) !== mode) registry.dispatch({ type: 'nativeMode', id, mode }); });
+  }, [registry]);
+  const cycleNativePermission = useNativePermissionCycle({ latest, setNativePermissionModes, gateFullAuto, cycleNativeNow });
 
   // With a popup open the key is the popup's (Shift+Tab moves focus back), not the hidden chat's.
   const popupOpen = usePopupOpen();
 
   // Shift+Tab in chat view (terminal view sends it to the PTY itself).
   const cyclePermissionRef = useRef<(() => void) | null>(null);
-  const cyclePermission = useCallback(() => {
+  const cyclePermission = useCallback((forId?: unknown) => {
+    const sessionId = cycleTarget(forId, latest);
     if (!sessionId) return;
     // Shell is refused: this raw write skips the send guard and would type into the person's prompt.
     if (registry.find(sessionId)?.provider === 'shell') return;
@@ -74,6 +57,10 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
     // An unreported pop-up would take the key and the chip would show a mode never applied.
     const block = sendBlock(chatStore.getState().get(sessionId), sessionId);
     if (block?.kind === 'screen') { showBlockedSend(sessionId, block); return; }
+    // For the chat being cycled, which may not be the one in front.
+    const canBypass = registry.find(sessionId)?.skipPermissions ?? false;
+    const currentModel = registry.get().models.get(sessionId) ?? 'unknown';
+    const currentPermissionMode: PermissionMode | 'unknown' = registry.get().permissionModes.get(sessionId) ?? 'unknown';
     const canAuto = currentModel === 'opus[1m]';
     const cycle: PermissionMode[] = [
       'normal',
@@ -93,13 +80,14 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
     // 'bypass' is Skip permissions: same first-time warning as the toggle.
     if (next === 'bypass') { gateSkip(apply); return; }
     apply();
-  }, [sessionId, canBypass, currentPermissionMode, currentModel, gateSkip, cycleClaudeNow, cycleAgyMode, showBlockedSend]);
+  }, [gateSkip, cycleClaudeNow, cycleAgyMode, showBlockedSend]);
   cyclePermissionRef.current = cyclePermission;
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      // Shift+Tab in a text editor is outdent.
-      if (isTypingTarget(e.target as Element) || popupOpen()) return;
+      // Shift+Tab in a text editor is outdent; in a popup it moves back a control, and must not change the mode behind it.
+      // The read-aloud card floats beside the chat for as long as its download runs, so only focus inside it counts.
+      if (isTypingTarget(e.target as Element) || popupOpen({ coveringOnly: true }) || (e.target as Element).closest?.('[role="dialog"]')) return;
       if (e.shiftKey && e.key === 'Tab') {
         e.preventDefault();
         cyclePermissionRef.current?.();
@@ -109,5 +97,10 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
     return () => window.removeEventListener('keydown', handler, true);
   }, [popupOpen]);
 
-  return { gateSkip, skipWarning, gateFullAuto, fullAutoWarning, gateAgyAuto, agyAutoWarning, cycleNativePermission, cyclePermission };
+  const sessionsRef = useRef<any[]>([]);
+  sessionsRef.current = registry.get().sessions;
+  const pageChatPermission = usePageChatPermission({ sessionsRef, cycleNative: cycleNativePermission, cycleClaude: cyclePermission,
+    modes: registry.get().permissionModes as Map<string, PermissionMode | 'unknown'>, nativeModes: registry.get().nativeModes as Map<string, NativePermissionMode | 'unknown'> });
+
+  return { gateSkip, skipWarning, gateFullAuto, fullAutoWarning, gateAgyAuto, agyAutoWarning, cycleNativePermission, cyclePermission, pageChatPermission };
 }

@@ -17,6 +17,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // The Reduce visual effects window, and a Reduced-effects chat beside the plain one.
   { ...chat('chat/lighter-offer', 'dialog'), session: 'wb-1', params: { lighterOffer: '1' } },
   { ...chat('chat#reduced-effects', 'view'), session: 'wb-1', params: { reduced: '1' } },
+  // Pages-finish step 4 (design stage): the check an automation asked for in chat shows before it turns on.
+  { ...chat('chat/automation-check', 'automations'), session: 'wb-1' },
   ...['idle-before', 'idle-after', 'uncertain-before', 'uncertain-after', 'waiting-after'].map(q => ({
     ...chat(`chat#queue-${q}`, 'view'), session: 'wb-1', params: { queuePreview: q },
     ...(q === 'idle-after' ? { sameAs: { name: 'chat', why: 'Immediate delivery intentionally has no extra chrome.' } } : {}),
@@ -41,6 +43,9 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#messages-workflow-cc-open', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' }, open: ['Looked up your other sessions and messaged another session (+1 more)', 'Ran a workflow · release-checks'] },
   { ...chat('chat#wf-run', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'] },
   { ...chat('chat/workflow', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' } },
+  // Typeset formulas (fixtures/bubbles/maths.jsonl): inline, display, in a table, a wide one and a broken one.
+  { ...chat('chat#maths', 'view'), session: 'wb-2', params: { seed: 'bubbles-maths' }, waitMs: 1500 },
+  { ...chat('chat#maths-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-maths' }, viewport: { width: 390, height: 844 }, waitMs: 1500 },
   { ...chat('chat#wf-approve', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-approve-cc' } }, // opens by itself: a click would fold it
   { ...chat('chat#wf-run-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-workflow-running-cc', platform: 'android' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'] },
   { ...chat('chat#session-messages-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-session-messages-cc' }, open: ['Sent 3 messages to other sessions'] },
@@ -263,8 +268,9 @@ export const CHAT: readonly ScreenEntry[] = [
   ...['key-rejected', 'key-expired', 'credit-short', 'request-refused'].map((e) => ({ ...chat(`chat#openrouter-${e}`, 'view', 'error-state'), session: 'wb-2', params: { openrouter: 'verified', providerError: e } })),
   ...['overloaded', 'spend-limit', 'key-rejected', 'too-long', 'unknown'].map((e) => ({ ...chat(`chat#anthropic-${e}`, 'view', 'error-state'), session: 'wb-2', params: { anthropicError: '1', providerError: `anthropic-${e}` } })),
   { ...chat('chat#step-limit', 'view'), session: 'wb-2', params: { anthropicError: '1', providerError: 'step-limit' } },
+  { ...chat('chat#spending-pause', 'view'), session: 'wb-2', params: { providerError: 'spend-keep-going' } },
   ...['cutoff', 'thinking', 'empty'].map((e) => ({ ...chat(`chat#${e}-keep-going`, 'view'), session: 'wb-2', params: { anthropicError: '1', providerError: `${e}-keep-going` } })),
-  ...['handoff', 'reasoning-stop', 'skill-first', 'approval', 'skills-spread', 'skills-chain', 'deliverables', 'mix', 'silent-steps'].map((b) => ({ ...chat(`chat#bubbles-${b}`, 'view', 'conversation'), session: 'wb-2', params: { seed: `bubbles-${b}` } })),
+  ...['handoff', 'reasoning-stop', 'skill-first', 'approval', 'skills-spread', 'skills-chain', 'deliverables', 'documents', 'mix', 'silent-steps'].map((b) => ({ ...chat(`chat#bubbles-${b}`, 'view', 'conversation'), session: 'wb-2', params: { seed: `bubbles-${b}` } })),
   // LAUNCH_WIZARD is left out: it hands over to the app after 1.5 s.
   ...['DETECT_PREREQUISITES', 'INSTALL_PREREQUISITES', 'AUTHENTICATE'].map((st) => ({ name: `first-run#${st.toLowerCase().replace(/_/g, '-')}`, tags: ['first-run', 'view'], params: { firstRun: st } })),
   // sameAs for not-installed: its row reads exactly as signed-out on purpose.

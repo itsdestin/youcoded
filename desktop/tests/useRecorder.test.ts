@@ -74,6 +74,24 @@ describe('useRecorder', () => {
     expect(onProblem).toHaveBeenCalledWith('mic', 'No microphone was found on this computer.');
     expect(result.current.phase).toBe('idle');
   });
+  it('a save that fails once is tried again with the same sound', async () => {
+    saveRecording.mockRejectedValueOnce(new Error('connection lost'));
+    const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps() }));
+    await act(async () => { await result.current.start(); }); speak(20);
+    await act(async () => { await result.current.stop(); });
+    expect(saveRecording).toHaveBeenCalledTimes(2);
+    expect(onAttach).toHaveBeenCalledTimes(1);
+    expect(onProblem).not.toHaveBeenCalled();
+  });
+  it('a save that keeps failing is reported, not silently lost', async () => {
+    saveRecording.mockRejectedValueOnce(new Error('gone')).mockRejectedValueOnce(new Error('gone'));
+    const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps() }));
+    await act(async () => { await result.current.start(); }); speak(20);
+    await act(async () => { await result.current.stop(); });
+    expect(onProblem).toHaveBeenCalledWith('save');
+    expect(onAttach).not.toHaveBeenCalled();
+    expect(result.current.phase).toBe('idle');
+  });
   it('is not available on a paired phone or a remote browser', () => {
     (window as any).claude = { media: { recordingAvailable: false } };
     expect(renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps() })).result.current.available).toBe(false);

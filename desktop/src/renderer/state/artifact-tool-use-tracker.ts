@@ -35,9 +35,9 @@ export interface ArtifactToolUseTracker {
 }
 
 const DEFAULT_REFRESH_DELAY_MS = 250;
-const TRACKED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'Read', 'SendUserFile'];
-// SendUserFile is recorded on its RESULT: it fails on a missing path, which the renderer
-// cannot check. Capped so sessions dying mid-call cannot grow it.
+const TRACKED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'Read', 'SendUserFile', 'MakeDocument'];
+// SendUserFile and MakeDocument are recorded on their RESULT: they fail on a missing path or bad content,
+// which the renderer cannot check. Capped so sessions dying mid-call cannot grow it.
 const PENDING_DELIVERIES_CAP = 200;
 
 export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): ArtifactToolUseTracker {
@@ -46,14 +46,15 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
   const pendingRefresh = new Map<string, { timer: ReturnType<typeof setTimeout>; projectRoot: string }>();
   let disposed = false;
 
-  const pendingDeliveries = new Map<string, { sessionId: string; files: string[] }>();
+  const pendingDeliveries = new Map<string, { sessionId: string; files: string[]; type: 'delivered' | 'create' }>();
 
-  const holdDelivery = (sessionId: string, toolUseId: string | undefined, input: Record<string, unknown>) => {
+  const holdDelivery = (sessionId: string, toolUseId: string | undefined, input: Record<string, unknown>, type: 'delivered' | 'create') => {
     if (!toolUseId) return;
-    const files = Array.isArray(input.files) ? input.files.filter((f): f is string => typeof f === 'string' && f.length > 0) : [];
+    const raw: unknown[] = type === 'create' ? [input.file_path] : Array.isArray(input.files) ? input.files : [];
+    const files = raw.filter((f): f is string => typeof f === 'string' && f.length > 0);
     if (!files.length) return;
     if (pendingDeliveries.size >= PENDING_DELIVERIES_CAP) pendingDeliveries.delete(pendingDeliveries.keys().next().value as string);
-    pendingDeliveries.set(toolUseId, { sessionId, files });
+    pendingDeliveries.set(toolUseId, { sessionId, files, type });
   };
 
   const settleDelivery = (toolUseId: string | undefined, isError: boolean) => {
@@ -70,10 +71,10 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
       const resolved = resolveTrackedPath(file, projectRoot);
       const args: TrackerAppendArgs = {
         path: resolved.path, kind: resolved.kind, absolutePath: resolved.absolutePath,
-        type: 'delivered', author: 'agent', toolUseId,
+        type: pending.type, author: 'agent', toolUseId,
       };
       return Promise.resolve(deps.appendVersion(projectRoot, pending.sessionId, args))
-        .catch((e) => log('[artifact-tracker] appendVersion (delivered) failed', e));
+        .catch((e) => log('[artifact-tracker] appendVersion (on result) failed', e));
     });
     void Promise.all(appends).finally(() => scheduleRefresh(pending.sessionId, projectRoot));
   };
@@ -107,7 +108,8 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
     const isRead = toolName === 'Read';
     if (!TRACKED_TOOLS.includes(toolName)) return;
     const input = event.data?.toolInput ?? {};
-    if (toolName === 'SendUserFile') { holdDelivery(event.sessionId, event.data?.toolUseId, input); return; }
+    if (toolName === 'SendUserFile') { holdDelivery(event.sessionId, event.data?.toolUseId, input, 'delivered'); return; }
+    if (toolName === 'MakeDocument') { holdDelivery(event.sessionId, event.data?.toolUseId, input, 'create'); return; }
     const targetPath = (typeof input.file_path === 'string' && input.file_path) || (typeof input.path === 'string' && input.path) || '';
     if (!targetPath) return;
 
