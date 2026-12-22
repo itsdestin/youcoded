@@ -1089,6 +1089,21 @@ describe('FirstRunManager.handleNativeApiKey — OpenRouter', () => {
     expect(m.getState().currentStep).toBe('COMPLETE');
   });
 
+  it('Back while the key is being checked saves nothing and finishes nothing', async () => {
+    const m = managerAtAuth();
+    const { d, setKey, testConnection } = deps('verified');
+    let answer!: (v: { ok: boolean; verdict: 'verified'; message: string }) => void;
+    testConnection.mockImplementation(() => new Promise((r) => { answer = r; }));
+    const checking = m.handleNativeApiKey('sk-or-v1-good', 'openrouter', d);
+    await vi.waitFor(() => expect(testConnection).toHaveBeenCalled());
+    await m.cancelAuth();
+    answer({ ok: true, verdict: 'verified', message: 'x' });
+    await checking;
+    expect(setKey).not.toHaveBeenCalled();
+    expect(m.getState().currentStep).not.toBe('COMPLETE');
+    expect(m.getState().authMode).toBe('none');
+  });
+
   it('offline (unchecked) still saves the key and finishes — an offline first run is not stranded', async () => {
     const m = managerAtAuth();
     const { d, setKey } = deps('unchecked');

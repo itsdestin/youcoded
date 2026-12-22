@@ -536,6 +536,7 @@ export class FirstRunManager extends EventEmitter {
   /** Key for YouCoded's own assistant, tested before setup finishes. WHY no failed 'auth' row on
    * a bad key: its "Try again" re-runs the whole install pass; the key page stays open instead. */
   async handleNativeApiKey(key: string, service: NativeKeyService, deps: FirstRunNativeDeps): Promise<void> {
+    const round = ++this.authRound; // Back cancels: a late answer then writes nothing
     this.updateState({ authMode: 'apikey', lastError: undefined });
     this.noteSetupChoice('key');
     if (service !== 'openrouter' && !isDirectProvider(service)) {
@@ -553,6 +554,7 @@ export class FirstRunManager extends EventEmitter {
         // Check BEFORE saving: a refused key never lands, but one that cannot be checked is saved
         // and setup continues, so an offline first run is not stranded.
         const check = await deps.providers.testConnection(id, key.trim());
+        if (round !== this.authRound) return;
         if (check.verdict === 'rejected' || (!check.ok && check.verdict !== 'unchecked')) {
           this.updateState({ lastError: check.message });
           this.noteSetupFailure(check.verdict === 'rejected' ? 'keyrejected' : 'keycheckfailed');
@@ -562,6 +564,7 @@ export class FirstRunManager extends EventEmitter {
       } else {
         await deps.providers.setKey(id, key.trim());
         const check = await deps.providers.testConnection(id);
+        if (round !== this.authRound) return;
         if (!check.ok) {
           this.updateState({ lastError: `Couldn't verify the key: ${check.message}` });
           this.noteSetupFailure('keyunverified');
@@ -571,6 +574,7 @@ export class FirstRunManager extends EventEmitter {
       log('INFO', 'first-run', 'API key setup succeeded', { service });
       this.finishNativeSetup({ setupProvider: id });
     } catch (err) {
+      if (round !== this.authRound) return;
       const detail = err instanceof Error ? err.message : String(err);
       log('ERROR', 'first-run', 'API key setup failed', { service, detail });
       this.updateState({ lastError: `Couldn't save the key: ${detail}` });
@@ -712,7 +716,7 @@ export class FirstRunManager extends EventEmitter {
   /** The wait screen's Cancel: back to the sign-in choices, with no error line. */
   async cancelAuth(): Promise<void> {
     const mode = this.state.authMode;
-    if (mode !== 'oauth' && mode !== 'chatgpt' && mode !== 'openrouter' && mode !== 'antigravity') return;
+    if (mode !== 'oauth' && mode !== 'chatgpt' && mode !== 'openrouter' && mode !== 'antigravity' && mode !== 'apikey') return;
     this.authRound++;
     const signIn = this.activeSignIn;
     this.activeSignIn = null;
