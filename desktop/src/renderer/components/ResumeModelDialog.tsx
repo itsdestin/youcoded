@@ -1,6 +1,5 @@
-// The model to continue a YouCoded-assistant chat with, asked when Resume was pressed somewhere with no picker of its own.
-// Never resumes without a pick (the owner's rule), offers only that runtime's models (a chat cannot change runtime), and
-// Cancel drops the resume entirely.
+// Asks for the model when Resume is pressed where there is no picker. Never
+// resumes without a pick, offers only that runtime's models; Cancel drops it.
 import { useState } from 'react';
 import { Button, Dialog } from './ui';
 import ModelPicker from './model/ModelPicker';
@@ -43,8 +42,7 @@ export function ResumeModelDialog({ binding, onBinding, onCancel, onResume, onMa
           disabled={!binding || resuming}
           onClick={async () => {
             if (!binding) return;
-            // Kept open until the create answers: on failure the reason is already on screen, and the person can try again
-            // or pick another model instead of facing a blank chat.
+            // Stays open until the create answers, so a failure shows and can be retried.
             setResuming(true);
             await onResume(binding);
             setResuming(false);

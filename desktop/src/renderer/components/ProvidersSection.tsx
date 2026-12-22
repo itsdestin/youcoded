@@ -7,26 +7,22 @@ import { DIRECT_PROVIDERS, isDirectProvider, isLocalEndpoint, type DirectProvide
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
 
 
-// Shared: the catalog (main) matches endpoints by the same rule, so form and picker agree.
+// The same rule main's catalog uses, so form and picker agree.
 import { sameEndpoint } from '../../shared/endpoint-address';
 import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
 
-/** Pass-through that forgets the provider-type cache once a write succeeded. */
 function afterWrite<T>(value: T): T {
   invalidateProviderTypeCache();
   return value;
 }
 
-// Error lines here receive phone refusals and Electron's IPC wrapper text verbatim.
 import { plainMessage } from '../utils/ipc-error';
 
-// Settings → Providers. ipcMain.handle rejects on a registry throw, but the remote WS resolves
-// { ok:false, error }: the safe* helpers turn both into a throw. testConnection is the exception,
-// since its { ok:false, message } is a result to show.
+// Settings → Providers. IPC rejects on a throw, but the remote WS resolves { ok:false, error }:
+// the safe* helpers turn both into a throw. testConnection's { ok:false } is a result to show.
 
 function errorMessageOf(v: unknown): string | null {
   if (v && typeof v === 'object' && (v as any).ok === false) {
-    // A structured error object would stringify to "[object Object]".
     const err = (v as any).error;
     const msg = (v as any).message;
     if (typeof err === 'string') return err;
@@ -46,15 +42,13 @@ async function normalize<T>(p: Promise<T>): Promise<T> {
 const safeProviders = {
   list: (): Promise<ProviderStatus[]> =>
     normalize(window.claude.providers.list() as Promise<ProviderStatus[]>),
-  // Each write changes which providers exist, so drop the provider-type cache
-  // (hooks/use-provider-type.ts) on success, else a new provider's sessions need a reload.
+  // Writes drop the provider-type cache, else a new provider's sessions need a reload.
   upsert: (config: Partial<ProviderConfig>): Promise<string> =>
     normalize(window.claude.providers.upsert(config)).then(afterWrite),
   remove: (id: string): Promise<unknown> =>
     normalize(window.claude.providers.remove(id)).then(afterWrite),
   setKey: (id: string, key: string): Promise<unknown> =>
     normalize(window.claude.providers.setKey(id, key)).then(afterWrite),
-  // Never throws: a failed test is a real result.
   async test(id: string): Promise<{ ok: boolean; message: string }> {
     try {
       const res: any = await window.claude.providers.test(id);
@@ -69,30 +63,24 @@ const safeProviders = {
   },
 };
 
-// Plain state word: no status glyphs (app UX rule).
 function stateWord(p: ProviderStatus): string {
   if (p.type === 'local-engine') return p.ready ? 'Installed' : 'Not installed';
-  // `ready` means signed in.
   if (p.type === 'chatgpt') return p.ready ? 'Signed in' : 'Not signed in';
   if (!p.enabled) return 'Disabled';
   if (p.ready) return 'Connected';
-  // Not ready and enabled: the key is missing (keyless types are already ready).
   return 'Needs API key';
 }
 
-// `embedded`: 'cloud' = API-key providers and remote custom endpoints; 'local' = endpoints on this
-// computer. Only the cloud list offers "Add provider".
+// 'cloud' = API-key providers and remote custom endpoints; 'local' = endpoints on this computer.
 export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'local' }) {
   const supported = window.claude?.native?.supported === true;
 
   const [rows, setRows] = useState<ProviderStatus[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  // The new row's check result and, for a local address, a note that it moved to Local
-  // models, since this list will not show it.
+  // The new row's check result, and a note when it moved to Local models.
   const [justAdded, setJustAdded] = useState<{ id: string; label: string; result: { tone: 'ok' | 'bad'; text: string } | null; local: boolean } | null>(null);
   // A literal name: tests/shoot-screens.test.ts reads registrations from the source.
-  // Only the cloud list registers.
   useScreenOpen('settings/assistant/cloud/add-provider', () => setAdding(true), undefined, embedded !== 'local');
 
   const refresh = useCallback(async () => {
@@ -113,7 +101,6 @@ export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'lo
 
   if (!supported) return null;
 
-  // Providers with their own cards are hidden.
   const visibleRows = rows === null
     ? null
     : rows.filter((p) => {
@@ -129,7 +116,6 @@ export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'lo
         <p className="text-2xs text-fg-muted px-1">Loading…</p>
       ) : (
         <div className="space-y-2">
-          {/* A hard load failure still leaves Add provider usable and Retry re-runs list(). */}
           {listError && (
             <ErrorState
               variant="inline"
@@ -142,11 +128,10 @@ export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'lo
 
           {visibleRows.map((p) => (
             <ProviderRow key={p.id} provider={p} onChanged={refresh}
-              // Only a failed check carries over: a passing one would repeat the "Connected" status.
+              // Only a failed check carries over; a passing one repeats "Connected".
               initialNote={justAdded?.id === p.id && justAdded.result?.tone === 'bad' ? justAdded.result : null} />
           ))}
 
-          {/* A local-address provider moves to Local models: say so. */}
           {justAdded?.local && !adding && (
             <Callout tone="info" compact>{justAdded.label} is saved under Local models, because it runs on this computer.</Callout>
           )}
@@ -171,19 +156,17 @@ export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'lo
   );
 }
 
-/** Model-list part of the status line; nothing when unknown, never a guessed count. */
+/** Nothing when unknown, never a guessed count. */
 function modelsWord(p: ProviderStatus): string | null {
   if (!p.models || p.models.count <= 0) return null;
   const n = `${p.models.count} model${p.models.count === 1 ? '' : 's'}`;
   return p.models.source === 'endpoint' ? `${n}, listed by this service` : n;
 }
 
-/** Host of an address ("api.inceptionlabs.ai"), shown in brackets after a name. */
 function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return url; }
 }
 
-/** The one card shape for providers and the form, matching the OpenRouter / ChatGPT cards. */
 function ProviderCard({ title, status, actions, children, screen }: {
   title: React.ReactNode;
   status?: React.ReactNode;
@@ -201,7 +184,6 @@ function ProviderCard({ title, status, actions, children, screen }: {
         </div>
         {actions && <div className="shrink-0 flex items-center gap-1.5">{actions}</div>}
       </div>
-      {/* toArray: all-false conditional children would otherwise draw an empty box. */}
       {React.Children.toArray(children).length > 0 && <div className="mt-2.5 space-y-2">{children}</div>}
     </div>
   );
@@ -210,7 +192,6 @@ function ProviderCard({ title, status, actions, children, screen }: {
 function ProviderRow({ provider, onChanged, initialNote }: {
   provider: ProviderStatus;
   onChanged: () => Promise<void>;
-  /** The check run when this provider was just added. */
   initialNote?: { tone: 'ok' | 'bad'; text: string } | null;
 }) {
   const [editing, setEditing] = useState(false);
@@ -234,7 +215,7 @@ function ProviderRow({ provider, onChanged, initialNote }: {
     setBusy(true);
     setNote(null);
     try {
-      // Config fields ONLY: derived status fields would get persisted.
+      // Config fields only: derived status fields would get persisted.
       const { builtIn, hasKey, ready, health, models, ...config } = provider;
       await safeProviders.upsert({ ...config, enabled: !provider.enabled });
       await onChanged();
@@ -255,7 +236,6 @@ function ProviderRow({ provider, onChanged, initialNote }: {
     } catch (e) {
       setNote({ tone: 'bad', text: plainMessage(e, 'Could not remove the provider.') });
     } finally {
-      // In finally, so a row that stays mounted is not stuck disabled.
       setBusy(false);
     }
   };
@@ -270,13 +250,12 @@ function ProviderRow({ provider, onChanged, initialNote }: {
     );
   }
 
-  // Also read the SAVED check, so a refused key still reads refused after Settings reopens.
+  // The SAVED check too, so a refused key still reads refused after reopening.
   const savedRefusal = !note && provider.health?.verdict === 'rejected'
     ? { tone: 'bad' as const, text: 'The API key was rejected — check it and try again.' } : null;
   const shown = note ?? savedRefusal;
-  // One notice box holds the problem and its fixes (design guide).
   const failed = shown?.tone === 'bad';
-  // A failed check outranks the saved state: "Connected" above "rejected" contradicts.
+  // A failed check outranks the saved state.
   const models = provider.ready && !failed ? modelsWord(provider) : null;
   const status = failed && provider.enabled ? 'Not connected' : stateWord(provider);
   const title = provider.baseUrl && provider.type === 'openai-compatible'
@@ -288,7 +267,6 @@ function ProviderRow({ provider, onChanged, initialNote }: {
       title={title}
       status={<>{status}{models ? ` · ${models}` : ''}</>}
       actions={isLocal ? null : (
-        // Edit opens the same form, key included. The switch sits last, like a setting's.
         <>
           {!confirmingRemove && !failed && (
             <>
@@ -298,7 +276,6 @@ function ProviderRow({ provider, onChanged, initialNote }: {
               <Button variant="secondary" size="sm" onClick={() => void runTest()} disabled={busy}>
                 {busy ? 'Testing…' : 'Test'}
               </Button>
-              {/* danger-outline: removing deletes a key the user pasted in. */}
               {!provider.builtIn && (
                 <Button variant="danger-outline" size="sm" onClick={() => { setConfirmingRemove(true); setNote(null); }}>
                   Remove
@@ -339,7 +316,6 @@ function ProviderRow({ provider, onChanged, initialNote }: {
         </div>
       )}
 
-      {/* Plain words: no coloured body text. */}
       {note && !failed && <p className="text-2xs text-fg-muted">{note.text}</p>}
 
       {isLocal && <p className="text-2xs text-fg-muted">Managed in Local models below.</p>}
@@ -347,8 +323,7 @@ function ProviderRow({ provider, onChanged, initialNote }: {
   );
 }
 
-// The service a form row stands for. Direct-key providers keep their own type;
-// every listed service and "Other address…" is an OpenAI-compatible endpoint.
+// Direct-key providers keep their type; listed services and "Other address…" are OpenAI-compatible.
 type Choice =
   | { kind: 'direct'; type: DirectProviderType; label: string }
   | { kind: 'service'; service: ServiceEntry }
@@ -357,7 +332,6 @@ type Choice =
 const OTHER_VALUE = 'other';
 const OTHER_LABEL = 'Other address…';
 
-/** Empty when the backend has no list: the form keeps the direct providers and "Other address…". */
 function useServices(): ServiceEntry[] {
   const [list, setList] = useState<ServiceEntry[]>([]);
   useEffect(() => {
@@ -371,15 +345,12 @@ function useServices(): ServiceEntry[] {
   return list;
 }
 
-/** "1M", "260K", "32K" — a context size the way people say it. */
 function contextWord(tokens: number): string {
   if (tokens >= 1_000_000) return `${+(tokens / 1_000_000).toFixed(1)}M`;
   return `${Math.round(tokens / 1000)}K`;
 }
-/** "$0.10" — per-million prices with the cents people expect. */
 const usd = (n: number) => `$${n < 1 ? n.toFixed(2) : +n.toFixed(2)}`;
 
-/** Closed by default to keep the form short; unpublished facts are not shown. */
 function ServiceModels({ service }: { service: ServiceEntry }) {
   const models = service.models ?? [];
   if (models.length === 0) return null;
@@ -402,17 +373,14 @@ function ServiceModels({ service }: { service: ServiceEntry }) {
   );
 }
 
-/** One form for Add and Edit, so wording and validation cannot drift. */
 function ProviderForm({ initial, onDone, onCancel }: {
   initial?: ProviderStatus;
-  /** After a save; `result` is the connection check, shown on the row. */
   onDone: (result: { tone: 'ok' | 'bad'; text: string } | null, saved?: { id: string; label: string; baseUrl?: string }) => Promise<void>;
   onCancel: () => void;
 }) {
   const services = useServices();
   const editing = initial !== undefined;
 
-  // Big three direct providers, listed services A–Z, then a typed address.
   const options = useMemo<SelectOption[]>(() => [
     ...DIRECT_PROVIDERS.map((d) => ({ value: `direct:${d.type}`, label: `${d.label} (${d.host})` })),
     ...services.map((s) => ({ value: `service:${s.id}`, label: `${s.label} (${hostOf(s.baseUrl)})` })),
@@ -450,16 +418,13 @@ function ProviderForm({ initial, onDone, onCancel }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // A typed address needs no key (Ollama, a company proxy often have none); an empty
-  // box keeps a saved key.
+  // A typed address needs no key; an empty box keeps a saved one.
   const keyRequired = choice !== null && choice.kind !== 'other' && !(editing && initial?.hasKey);
 
-  // Picking grows the form below the fold, so scroll to the button. Only after a pick:
-  // opening a saved provider moves nothing.
+  // Scroll to the button only after a pick; opening a saved provider moves nothing.
   const lastRowRef = useRef<HTMLDivElement>(null);
   const [picks, setPicks] = useState(0);
   useEffect(() => {
-    // jsdom has no scrollIntoView.
     if (picks > 0) lastRowRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   }, [picks]);
 
@@ -469,7 +434,6 @@ function ProviderForm({ initial, onDone, onCancel }: {
     setValue(next);
     setPicks((n) => n + 1);
     setError(null);
-    // The name fills from the pick until the user types one.
     if (!labelTouched) setLabel(c.kind === 'direct' ? `${c.label} API Key` : c.kind === 'service' ? `${c.service.label} API Key` : '');
     return true;
   };
@@ -485,7 +449,6 @@ function ProviderForm({ initial, onDone, onCancel }: {
     setBusy(true);
     setError(null);
     try {
-      // Config fields only; adding lets the registry mint the id.
       const id = await safeProviders.upsert({
         ...(initial ? { id: initial.id } : {}),
         type: choice.kind === 'direct' ? choice.type : 'openai-compatible',
@@ -494,7 +457,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
         enabled: initial?.enabled ?? true,
       });
       if (key) await safeProviders.setKey(id, key);
-      // Check after saving and show it on the row; a failure never unsaves what was typed.
+      // A failed check never unsaves what was typed.
       const res = await safeProviders.test(id);
       await onDone({ tone: res.ok ? 'ok' : 'bad', text: res.message }, { id, label: name, baseUrl: address });
     } catch (e) {
@@ -507,11 +470,8 @@ function ProviderForm({ initial, onDone, onCancel }: {
     <ProviderCard
       screen={editing ? undefined : 'settings/assistant/cloud/add-provider'}
       title={editing ? `Edit ${initial!.label}` : 'Add provider'}
-      // Closing is the card's ✕, like a popup; Cancel / Add appear once there is something to add.
       actions={<CloseButton size="icon-sm" label={editing ? 'Stop editing' : 'Close Add provider'} onClick={onCancel} />}
     >
-      {/* A search, not a type list: picking a service fills in its address. */}
-      {/* Label grouped like Name and API key: a negative margin crowded the title. */}
       <div className="space-y-1">
         <p className="text-2xs text-fg-muted">Provider</p>
         <TypeableSelect
@@ -570,7 +530,6 @@ function ProviderForm({ initial, onDone, onCancel }: {
 
           {error && <FieldError as="p">{error}</FieldError>}
 
-          {/* One filled button, outlined way back beside it, both right. */}
           <div ref={lastRowRef} className="flex justify-end gap-2 pt-1 scroll-mb-6">
             <Button variant="secondary" size="sm" onClick={onCancel}>Cancel</Button>
             <Button size="sm" onClick={() => void submit()} disabled={busy}>

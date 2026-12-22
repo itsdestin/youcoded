@@ -1,15 +1,13 @@
-// Backup & sync → Edit settings: rename one backup; the rest of its settings are shown read-only.
 import { useState } from 'react';
 import { Button, TextInput } from './ui';
 import { BACKEND_CONFIG_DISPLAY, type BackendInstanceStatus } from './sync-backup-types';
 
-/** Header, back and scroll body come from the Dialog around this. SyncPanel takes its title from the same
- * editingId. */
+/** SyncPanel's Dialog supplies header, back and scroll body. */
 export function SyncEditBackendForm({
   backend, onSave,
 }: {
   backend: BackendInstanceStatus | null;
-  // Promise<void> so handleSave can await it and keep the saving spinner up until the write lands.
+  // Promise<void> so handleSave keeps the spinner until the write lands.
   onSave: (updates: { label?: string }) => void | Promise<void>;
 }) {
   const [label, setLabel] = useState(backend?.label ?? '');
@@ -21,7 +19,7 @@ export function SyncEditBackendForm({
 
   const handleSave = async () => {
     setSaving(true);
-    // Only the label is editable — config changes require remove + re-add
+    // Only the label is editable; config changes need remove and re-add.
     await onSave({ label: label.trim() });
     setSaving(false);
   };
@@ -30,8 +28,7 @@ export function SyncEditBackendForm({
     <div className="space-y-4">
         <div>
           <label className="block text-3xs text-fg-muted mb-1">Name</label>
-          {/* A plain field, not an InputGroup: Save is a form footer. aria-label because the label is not wired
-              with htmlFor. */}
+          {/* aria-label: the visible label is not wired with htmlFor. */}
           <TextInput
             value={label}
             onChange={(e) => setLabel(e.target.value)}
@@ -40,7 +37,7 @@ export function SyncEditBackendForm({
           />
         </div>
 
-        {/* Config fields are read-only — prevents users from breaking rclone remotes or repo URLs */}
+        {/* Read-only so rclone remotes and repo URLs cannot be broken. */}
         {displayFields.map(field => (
           <div key={field.key}>
             <div className="text-3xs text-fg-muted mb-1">{field.label}</div>

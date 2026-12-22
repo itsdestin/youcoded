@@ -11,8 +11,7 @@ import { Toggle } from './settings-toggle';
 import { renderPrerequisite, renderSetupProgress, plainReason } from './remote-access-setup';
 import { useRemoteAccess, MIN_REMOTE_PASSWORD_LENGTH } from './use-remote-access';
 
-// Plain-language explainer for the Remote access popup. Shown when the user
-// taps the (i) icon in the popup header.
+// Explainer behind the popup's (i) button.
 const REMOTE_ACCESS_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
   intro:
     "Remote access lets you use YouCoded from any phone, tablet, or other computer — even when you're across the world. Your main computer keeps doing all the actual work; the other device just shows you what's happening and lets you type.",
@@ -68,7 +67,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
     void import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
       if (!live) return;
       setHostOnly(isRemoteMode());
-      // WHY: keep the unsubscribe and call it on unmount, or the listener stays in the module-level list forever.
+      // Keep the unsubscribe, or the listener stays in the module list forever.
       unsub = onConnectionModeChange(mode => { if (live) setHostOnly(mode === 'remote'); });
     });
     return () => { live = false; unsub?.(); };
@@ -84,30 +83,21 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   const [open, setOpen] = useState(false);
   useScreenOpen('settings/remote', () => setOpen(true)); // photo-only build: `shoot` opens it by name
   const [revoking, setRevoking] = useState<string | null>(null);
-  // showInfo flips the popup body to the plain-language explainer view.
-  // Reset to false whenever the popup re-opens so users always start on the
-  // main settings, not whichever screen they last viewed.
+  // Swaps the popup body to the explainer; reset on each open.
   const [showInfo, setShowInfo] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
-  // WHY: Dialog owns one scroll region and keeps its position across a view swap, so a
-  // sub-screen opened from the bottom of a long panel started scrolled past its own first
-  // sentence. Navigating within a dialog should start at the top, like opening a page.
+  // Dialog keeps its scroll position across a view swap, so start at the top.
   useEffect(() => {
     const region = popupRef.current?.querySelector('.dialog-scroll');
     if (region) region.scrollTop = 0;
   }, [showInfo]);
-  // No scroll ref here any more — Dialog owns the scroll region and its edge
-  // fades for both views.
 
-  // WHY Add device scrolls itself into view: it is appended at the BOTTOM of a panel
-  // taller than the dialog, so on a normal window pressing it changed nothing you could
-  // see. A tester pressed it, saw no result, and only found the QR code by scrolling.
+  // Add device appears at the bottom of a tall panel: scroll it into view.
   const addDeviceRef = useRef<HTMLElement>(null);
   const [justOpenedAddDevice, setJustOpenedAddDevice] = useState(false);
   useEffect(() => {
     if (!justOpenedAddDevice) return;
-    // Feature-checked, not assumed: jsdom has no scrollIntoView, and neither did some of
-    // the Android WebView builds this same bundle runs in.
+    // Feature-checked: jsdom and some Android WebViews lack scrollIntoView.
     addDeviceRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
     setJustOpenedAddDevice(false);
   }, [justOpenedAddDevice]);
@@ -140,7 +130,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   return (
     <>
       <SettingRow
-        // The same 16px outline icon as other rows; the status dot sits next to the status line.
+        // Same icon size as other rows.
         icon={
           <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
             <rect x="4" y="5" width="10" height="16" rx="2" />
@@ -150,7 +140,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
           </svg>
         }
         title="Remote access"
-        // Status dot — green when remote + Tailscale VPN fully active, gray otherwise
+        // Green only when remote and Tailscale are both fully up.
         description={
           <RowStatus dotClassName={isFullyConnected ? 'bg-green-400' : 'bg-fg-muted/40'}>
             {subtitle}
@@ -181,8 +171,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                   <LoadingState what="remote access" />
                 ) : (
                   <>
-                    {/* Setup banner, shown while no device is connected: one headed card holding the intro and the
-                        status strip. */}
+                    {/* Setup banner while no device is connected. */}
                     {!hasClients && (
                       <section>
                         <SectionLabel className="mb-2">Status</SectionLabel>
@@ -191,9 +180,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                           Remote access lets you use YouCoded from any device — phone, tablet, or another computer.
                         </p>
 
-                        {/* WHY setup-in-motion is tested BEFORE the ready branch: the end-of-setup
-                            check is the last thing the user sees, and the moment Tailscale comes up
-                            the branch below it would take over and hide the answer. */}
+                        {/* Setup-in-motion is tested BEFORE ready, or the ready branch hides the end-of-setup result. */}
                         {setupStatus !== 'idle' ? renderSetupProgress(setupStatus, setupError, setupCheck, onRunSetup, onReportIssue, onCancelSetup, onConfirmSetup)
                           : tailscale?.installed && tailscale.url && config?.hasPassword ? (
                           showSetupQR ? (
@@ -202,13 +189,10 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                             </div>
                           ) : (
                             <div className="space-y-2">
-                              {/* Persistent reminder — visible whenever Tailscale is ready but no device has connected yet */}
+                              {/* Ready but no device connected yet. */}
                               <Callout tone="warning" title="Other device setup required:">
                                 Download Tailscale on your other device, sign in to the same account, and make sure it&apos;s running before scanning. The page won&apos;t load without it.
                               </Callout>
-                              {/* Was bg-blue-600 with NO text-color class, so the
-                                  label inherited the theme fg — near-black on blue
-                                  on Creme. Button primary carries text-on-accent. */}
                               <Button onClick={() => onSetShowSetupQR(true)} className="w-full">
                                 Set up remote access
                               </Button>
@@ -224,8 +208,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                       <SectionLabel className="mb-2">Server</SectionLabel>
 
                       <div className="space-y-2">
-                        {/* onClick keeps the whole row clickable; SettingRow stops the toggle's click from reaching
-                            it twice. */}
+                        {/* The whole row is clickable; SettingRow stops the toggle's click firing twice. */}
                         <SettingRow
                           variant="item"
                           title="Enabled"
@@ -235,9 +218,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                         {hostOnly && (
                           <p className="text-2xs text-fg-muted">Change these on the computer itself.</p>
                         )}
-                        {/* The server is started from the toggle now, so it can fail
-                            (port already bound, permission denied). Show the real
-                            reason here — the toggle has already snapped back off. */}
+                        {/* Starting can fail (port bound, permission): the toggle snaps back, so show why. */}
                         {enableError && (
                           <FieldError as="p" size="2xs">{plainReason(enableError)}</FieldError>
                         )}
@@ -249,8 +230,6 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                           </FieldError>
                         )}
 
-                        {/* A wide control goes under its title and hint (FieldRow); the Set button stays inside the
-                            field. */}
                         <FieldRow title="Password" hint={`At least ${MIN_REMOTE_PASSWORD_LENGTH} characters.`}>
                           <InputGroup size="sm">
                             <InputGroup.Field
@@ -258,7 +237,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                               placeholder={config?.hasPassword ? 'Change password...' : 'Set password...'}
                               value={newPassword}
                               onChange={(e) => onSetNewPassword(e.target.value)}
-                              onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && onSetPassword() /* not while an IME word is being confirmed (F39) */}
+                              onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && onSetPassword() /* not while an IME word is being confirmed */}
                               aria-label="Remote access password"
                               disabled={hostOnly}
                             />
@@ -271,13 +250,11 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                               {passwordStatus === 'saved' ? '✓' : passwordStatus === 'saving' ? '...' : 'Set'}
                             </Button>
                           </InputGroup>
-                          {/* "Saved", not "Set": the button already says Set. Grey, as status colours stay out of
-                              text. */}
+                          {/* "Saved", not "Set": the button already says Set. */}
                           {config?.hasPassword && (
                             <p className="text-3xs text-fg-muted">Saved</p>
                           )}
-                          {/* Too-short is a real validation error, not the passive
-                              hint above — FieldError, matching every other field. */}
+                          {/* A real validation error, so FieldError. */}
                           {passwordStatus === 'too-short' && (
                             <FieldError as="p">Use at least {MIN_REMOTE_PASSWORD_LENGTH} characters.</FieldError>
                           )}
@@ -313,7 +290,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                       </div>
                     </section>
 
-                    {/* Add device needs Tailscale running (otherwise there is no url). */}
+                    {/* Add device needs Tailscale running, else there is no url. */}
                     {tailscale?.installed && tailscale?.connected && tailscale?.url && config?.hasPassword && (
                       <Button
                         onClick={() => { onSetShowAddDevice(!showAddDevice); setJustOpenedAddDevice(!showAddDevice); }}
@@ -340,15 +317,14 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                               variant="item"
                               icon={<span className={`w-2 h-2 rounded-full shrink-0 ${row.online ? 'bg-green-400' : 'bg-fg-faint'}`} />}
                               title={row.name}
-                              // An expired device is already signed out: it says so, muted, and offers only Remove,
-                              // with no confirm.
+                              // An expired device is already signed out: Remove only, no confirm.
                               className={row.expired ? 'opacity-60' : ''}
                               description={row.expired ? `Signed out after ${DEVICE_EXPIRY_DAYS} days unused`
                                 : revoking === row.id
                                 ? 'Unpair this device? It must pair again to reconnect.'
                                 : hostOnly ? `${row.online ? 'Online' : 'Offline'} · unpair on the computer itself`
                                   : `${row.online ? 'Online' : 'Offline'}${lastUsedText(row.online, row.lastSeenAt)}`}
-                              // The host refuses Unpair from a remote screen, so the button is disabled there.
+                              // The host refuses Unpair from a remote screen.
                               control={row.expired
                                 ? <Button variant="ghost" size="sm" disabled={hostOnly} aria-label={`Remove ${row.name}`} onClick={() => onUnpairDevice(row.id)}>Remove</Button>
                                 : revoking === row.id
@@ -367,9 +343,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                       <section ref={addDeviceRef} className={`${CARD_LEVEL_1} p-3`}>
                         <div className="flex items-center justify-between mb-2">
                           <h3 className="text-xs font-medium text-fg-2">Add device</h3>
-                          {/* NOT a K6 action — this dismisses the whole
-                              sub-panel, so it is a CloseButton, which already
-                              carries a label and a focus ring. */}
+                          {/* Closes the whole sub-panel, hence CloseButton. */}
                           <CloseButton onClick={() => onSetShowAddDevice(false)} label="Close add device" />
                         </div>
                         <ConnectQr url={tailscale.url} prompt="Then scan QR or copy link to connect:" copied={copied} onCopyLink={onCopyLink} />
@@ -382,9 +356,8 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
 
                       {tailscale?.installed ? (
                         <div className="space-y-2">
-                          {/* Distinguish "installed and connected" from "installed but VPN off" —
-                              previously detection conflated the two and forced the not-installed branch. */}
-                          {/* K2 value rows. WHY RowStatus, not a coloured word (guide: status colour lives in the dot, never the word — matches Remote access above). */}
+                          {/* "Installed but VPN off" is its own state. */}
+                          {/* Status colour lives in the dot, never the word. */}
                           <SettingRow
                             variant="item"
                             title="Status"
@@ -398,8 +371,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                               </RowStatus>
                             }
                           />
-                          {/* The address stays visible after setup, with the port: it is what a user types into a
-                              phone. */}
+                          {/* The address with the port is what a user types into a phone. */}
                           <SettingRow
                             variant="item"
                             title="Address"

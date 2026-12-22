@@ -9,17 +9,10 @@ import { plainMessage } from '../utils/ipc-error';
 import { ConnectedAccountsBody } from './ConnectedAccounts';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 
-// Settings → Account section. One self-contained row-button + popup, mounted in
-// both the Desktop and Android settings stacks. Auth-token state and mutations
-// (sign in/out, profile, handle, delete) all flow through useAccount() — the
-// context owns that boundary. The blocked-users and data-export controls call
-// window.claude.social.* / window.claude.account.exportData() directly; those
-// aren't part of the token lifecycle. Follows the chip+popup pattern used by
-// PerformanceButton / SoundButton / AboutPopup — a small settings row that opens
-// a centered L2 overlay where the real controls live.
+// Settings → Account: a row plus popup, in both the desktop and Android settings stacks.
+// Token state (sign in/out, profile, handle, delete) goes through useAccount(); blocked users
+// and data export call window.claude.* directly.
 
-// GitHub octocat mark — same path used in SignInPromptModal / MarketplaceAuthChip
-// so the sign-in affordance reads consistently across the app.
 function GitHubIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
     <svg className={className} width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -28,8 +21,7 @@ function GitHubIcon({ className = 'w-4 h-4' }: { className?: string }) {
   );
 }
 
-// Generic person glyph — the stand-in whenever there is no usable photo to show
-// (signed out, no avatar_url, or the photo failed to load).
+// Stand-in when there is no usable photo (signed out, no URL, or it failed to load).
 function PersonIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
     <svg className={`${className} text-fg-muted`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
@@ -39,35 +31,14 @@ function PersonIcon({ className = 'w-4 h-4' }: { className?: string }) {
   );
 }
 
-// Profile photo with a guaranteed fallback, used by both the Account row and the
-// popup's identity summary.
-//
-// Fix: an <img> whose src fails to load paints the browser's broken-image glyph,
-// and that was leaking into the Account row whenever the GitHub avatar CDN was
-// unreachable (offline, blocked, or a stale URL). The row must only ever show a
-// real photo or our own person glyph. Same onError guard MarketplaceAuthChip and
-// ReviewList already carry.
-//
-// We remember the URL that failed rather than a bare boolean so the fallback
-// un-sticks on its own: signing out and back in with a working photo changes the
-// URL, which no longer matches the failed one, so the photo is tried again.
+// Only ever a real photo or our own glyph, never the broken-image icon. Remembers the URL
+// that failed, not a boolean, so a new URL is tried again.
 function AccountAvatar({ url, size }: { url?: string | null; size: 'row' | 'large' }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const box = size === 'large' ? 'w-10 h-10' : 'w-5 h-5';
 
-  // Retry a failed photo. This is what makes the row behave like the popup.
-  //
-  // SettingsPanel is always mounted (it hides by sliding off-screen, it does not
-  // unmount), so the ROW's <img> is created seconds after app start and gets
-  // exactly one shot at the network — a browser <img> never re-requests a src it
-  // already failed on. The POPUP's <img> is created fresh on every open, so it
-  // always gets a new attempt and, once fetched, is served from the HTTP cache.
-  // That asymmetry is why the row could sit broken while the popup looked fine.
-  //
-  // Two short automatic retries cover a network stack that wasn't up yet at
-  // launch; after that we only retry on a real signal (back online, or the user
-  // returning to the window) so an offline machine isn't requesting on a loop.
-  // Same "next focus retries" philosophy the account refresh already uses.
+  // Retry a failed photo: the row's <img> lives as long as the always-mounted SettingsPanel and
+  // never re-requests on its own. Two timed retries, then only on reconnect or window focus.
   const retriesRef = useRef(0);
   useEffect(() => {
     retriesRef.current = 0; // a different account's photo starts with a full budget
@@ -90,8 +61,6 @@ function AccountAvatar({ url, size }: { url?: string | null; size: 'row' | 'larg
   }, [failedSrc]);
 
   if (!url || url === failedSrc) {
-    // Signed-out row shows the bare glyph (unchanged); the popup's larger slot
-    // keeps its filled circle so the identity block doesn't look empty.
     return size === 'large' ? (
       <div className={`${box} rounded-full bg-inset flex items-center justify-center shrink-0`}>
         <PersonIcon />
@@ -102,7 +71,7 @@ function AccountAvatar({ url, size }: { url?: string | null; size: 'row' | 'larg
   }
 
   return (
-    // alt="" so the avatar doesn't leak into the row's accessible name.
+    // alt="" keeps the avatar out of the row's accessible name.
     <img src={url} alt="" onError={() => setFailedSrc(url)} className={`${box} rounded-full object-cover shrink-0`} />
   );
 }
@@ -126,32 +95,23 @@ export default function AccountSection() {
         onClick={() => setOpen(true)}
       />
 
-      {/* AccountPopup portals itself to document.body (same as AboutPopup) so the
-          popup centers over the full viewport, not inside SettingsPanel's
-          transformed wrapper. Render directly here — do NOT wrap in a second portal. */}
+      {/* AccountPopup portals itself to document.body; do not wrap it in a second portal. */}
       {open && <AccountPopup onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-// Mounted only while open, so useState initializers seed cleanly from the current
-// user profile (no reset-on-change effect needed).
+// Mounted only while open, so useState initializers seed from the current profile.
 function AccountPopup({ onClose }: { onClose: () => void }) {
   const { signedIn, user, signInPending, startSignIn, signOut, updateProfile, setHandle, deleteAccount } =
     useAccount();
 
-  // In-popup navigation (Destin feedback 2026-07-22): ONE Account card in
-  // Settings; external connections (GitHub now, Google etc. later) live on a
-  // "Connected accounts" PAGE inside it. A sibling settings row read as a
-  // second, contradictory GitHub sign-in ("Sign in with GitHub" right above
-  // "Connected as @…") because the YouCoded account also authenticates via
-  // GitHub — two different jobs wearing the same octocat.
+  // One Account card in Settings; external connections are a page inside it. A sibling row read
+  // as a second, contradictory GitHub sign-in.
   const [page, setPage] = useState<'main' | 'connections'>('main');
   useScreenOpen('settings/account/connections', () => setPage('connections')); // photo-only build
 
-  // Combined github:status for the row summary + the connections page.
-  // 'unavailable' (handler missing / rejected — the Android stub) hides the
-  // whole Connected-accounts affordance rather than offering a dead flow.
+  // 'unavailable' (handler missing, e.g. the Android stub) hides Connected accounts entirely.
   const [ghStatus, setGhStatus] = useState<import('./ConnectedAccounts').GithubStatus | null | 'unavailable'>(null);
   const refreshGh = React.useCallback(async () => {
     const fn = window.claude?.github?.status;
@@ -162,11 +122,8 @@ function AccountPopup({ onClose }: { onClose: () => void }) {
 
   useEscClose(true, onClose);
 
-  // Collapsed-row summary. While signed OUT of the YouCoded account the row
-  // stays NEUTRAL ("Manage…") — a "GitHub · @login" line directly under the
-  // "Sign in with GitHub" button read as the app contradicting itself
-  // (Destin, 2026-07-22, second screenshot). Signed in, the concrete status
-  // is useful and the sign-in button isn't on screen to clash with.
+  // Signed out, the row stays neutral: a "GitHub · @login" line under "Sign in with GitHub"
+  // reads as a contradiction.
   const ghSummary = !signedIn
     ? 'Manage GitHub and other connections'
     : ghStatus === 'unavailable' || ghStatus === null ? 'GitHub'
@@ -190,16 +147,9 @@ function AccountPopup({ onClose }: { onClose: () => void }) {
                 refresh={refreshGh}
               />
             ) : (
-              // WHY one wrapper at 16px (Destin, 2026-09-28: "big gap between the two
-              // cards"): the two cards were bare children of the Dialog body, which
-              // spaces its children wider than the guide's 16px between groups.
               <div className="space-y-4">
-                {/* WHY a label first (nothing-bare#NB-3): never a card straight under the
-                    popup's title line; the label never repeats the title. */}
                 {signedIn && user ? (
-                  // key on the canonical handle so SignedInBody remounts (re-seeding
-                  // its useState draft initializers) if HandlePrompt saves a handle
-                  // while this popup is open — otherwise handleDraft goes stale.
+                  // Keyed on the handle so drafts re-seed if HandlePrompt saves one while this is open.
                   <SignedInBody
                     key={user.handle ?? ''}
                     user={user}
@@ -216,21 +166,14 @@ function AccountPopup({ onClose }: { onClose: () => void }) {
                   </section>
                 )}
 
-                {/* Connected accounts entry — shown regardless of YouCoded
-                    sign-in state (the GitHub connection is independent of it),
-                    hidden only where the github:* channels don't exist. */}
-                {/* WHY its own label (nothing-bare: once one card on a popup has a
-                    label, every card does). */}
+                {/* GitHub connection is independent of YouCoded sign-in; hidden where github:* is absent. */}
                 {ghStatus !== 'unavailable' && (
                   <section>
                   <SectionLabel className="mb-2">Connections</SectionLabel>
                   <SettingRow
                     onClick={() => setPage('connections')}
                     icon={
-                      /* Neutral link glyph, NOT the octocat — the YouCoded
-                         sign-in button above already wears GitHub's mark, and
-                         doubling it is what made the two read as one broken
-                         flow. Provider marks belong on the sub-page rows. */
+                      /* A link glyph, not the octocat: two GitHub marks read as one broken flow. */
                       <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
                         <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
@@ -258,31 +201,14 @@ function SignedOutBody({
   signInPending: boolean;
   startSignIn: () => Promise<void>;
 }) {
-  // Surface sign-in failures (poll timeout, network) inline — previously the
-  // void startSignIn() swallowed them and the user saw nothing happen.
+  // Sign-in failures (poll timeout, network) show inline.
   const [signInError, setSignInError] = useState<string | null>(null);
   return (
-    // WHY normal Button size + standard text sizing, left-aligned, one line
-    // (round 4, 2026-09-28 — Destin: "the button is oddly sized, its text
-    // doesn't follow the settings text/spacing rules... tighten the copy"):
-    // was a centered hero CTA (size="lg", text-center) with two paragraphs
-    // of small print — the one Settings row that broke the popup's normal
-    // body-text conventions. Meaning kept, just said once.
-    // WHY a level-1 card with a full-width button (Destin, fixes review F-5,
-    // 2026-09-28: "think about everything i've told you about my preferences"):
-    // the round-4 version left the text loose on the popup and the filled button
-    // alone at the bottom-left — both break the guide ("text that describes a card
-    // lives inside it"; "a lone main action is full width"; "left-aligned buttons
-    // are broken buttons"). Now it matches the Connected services card below it.
     <div className={`${CARD_LEVEL_1} p-3 space-y-2.5`}>
       <p className="text-xs text-fg-2">
         One account, using your GitHub profile — for the marketplace, games, and syncing with friends.
       </p>
-      {/* "Sign in to YouCoded", NOT "Sign in with GitHub" (Destin, 2026-07-22):
-          the account is a YOUCODED account — GitHub is only the login
-          mechanism, which is why the copy above names it instead of the
-          button. Same rename applied to every sign-in surface
-          (SignInPromptModal, GameLobby, RatingSubmitModal, chip). */}
+      {/* "Sign in to YouCoded": the account is YouCoded's; GitHub is only the login method. */}
       <Button
         onClick={() => {
           setSignInError(null);
@@ -302,8 +228,6 @@ function SignedOutBody({
 
 // ── Signed-in ───────────────────────────────────────────────────────────────
 
-// Pencil glyph for the Edit account affordance — same stroke style as the
-// app's other inline icons. Always paired with a text label (never icon-only).
 function PencilIcon() {
   return (
     <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -312,10 +236,7 @@ function PencilIcon() {
   );
 }
 
-// UX rework (Destin, 2026-07-08): the signed-in popup is read-only by default.
-// A single "Edit account" button toggles into edit mode, where the display-name /
-// handle editors and the delete danger zone live. Keeps the common case (glance
-// at who I am, sign out) free of inputs and destructive controls.
+// Read-only by default; "Edit account" reveals the editors and danger zone.
 function SignedInBody({
   user,
   signOut,
@@ -324,7 +245,6 @@ function SignedInBody({
   deleteAccount,
   onClose,
 }: {
-  // Reuse the canonical profile type instead of a duplicate local interface.
   user: MarketplaceUser;
   signOut: () => Promise<void>;
   updateProfile: (name: string) => Promise<void>;
@@ -332,33 +252,20 @@ function SignedInBody({
   deleteAccount: () => Promise<void>;
   onClose: () => void;
 }) {
-  // 'view' is the default on every mount. A successful handle change refreshes
-  // the profile, which changes this component's key (AccountPopup keys on
-  // user.handle) → remount → back to view mode showing the new handle. That
-  // remount is the intended "exit edit mode after a handle change" path.
+  // A handle change refreshes the profile, changing this component's key: the remount is how
+  // edit mode exits.
   const [mode, setMode] = useState<'view' | 'edit'>('view');
 
-  // Sign-out awaits a network revocation (bounded at 5s on both platforms — see
-  // MarketplaceApiClient.logout). Show that something is happening and prevent a
-  // double-click while the request is in flight.
+  // Sign-out waits on a network revocation: show progress and block double clicks.
   const [signingOut, setSigningOut] = useState(false);
 
-  // Blocked users — fetched once when the popup opens (SignedInBody mounts on
-  // open). null while loading / on error; we render nothing in either case so
-  // settings stays free of empty-state noise. window.claude.social is the same
-  // surface the friends UI uses directly — the context only owns the auth token
-  // boundary (profile/handle/delete), not the social graph.
+  // Blocked users, fetched when the popup opens; an empty list renders nothing.
   const [blocks, setBlocks] = useState<BlockRow[] | null>(null);
-  // WHY (error inventory 2026-09-10, Settings row 86): a failed read left `blocks` null and the whole
-  // section simply did not appear, so someone who HAD blocked people saw nothing and could not tell
-  // it from "I have blocked no one". The failure is now shown, with Try again.
+  // A failed read is shown: hiding it would look like "I have blocked no one".
   const [blocksError, setBlocksError] = useState<string | null>(null);
-  // In-flight id (single-fire guard) + per-row unblock error text.
   const [unblockingId, setUnblockingId] = useState<string | null>(null);
   const [unblockErrors, setUnblockErrors] = useState<Record<string, string>>({});
 
-  // Data export — single-fire guard + a persisted saved-path / error line. Both
-  // persist until the popup closes (SignedInBody unmounts).
   const [exporting, setExporting] = useState(false);
   const [exportSavedPath, setExportSavedPath] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -366,7 +273,7 @@ function SignedInBody({
   const refetchBlocks = async () => {
     try {
       const res = await window.claude.social.listBlocks();
-      // On failure keep any list already on screen; say so instead of showing nothing.
+      // On failure keep any list already shown.
       if (res.ok) { setBlocks(res.value); setBlocksError(null); }
       else setBlocksError(res.message || 'the server did not say why');
     } catch (e) {
@@ -376,8 +283,7 @@ function SignedInBody({
 
   useEffect(() => {
     void refetchBlocks();
-    // Fetch once on mount (popup open). No deps — user identity is fixed for
-    // this mount (SignedInBody remounts on handle change via the parent key).
+    // Once per mount; this component remounts if the handle changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -411,9 +317,9 @@ function SignedInBody({
       if ('path' in res) {
         setExportSavedPath(res.path);
       } else if ('canceled' in res) {
-        // User dismissed the save dialog — nothing to report.
+        // Dialog dismissed: nothing to report.
       } else {
-        // Server errors pass through verbatim (e.g. "export requires Android 10+").
+        // Server errors pass through verbatim.
         setExportError(res.error || 'Could not export data');
       }
     } finally {
@@ -421,23 +327,15 @@ function SignedInBody({
     }
   };
 
-  // WHY labelled cards (2026-09-29, Destin found this view bare in the live
-  // app): the signed-in view never got the card sweep because the screenshot
-  // tool could only show the signed-out one. Same recipe as every Settings
-  // popup — a small label over each card, 16px between groups (the parent's
-  // space-y-4). Text and its buttons share a line where they fit.
   return mode === 'view' ? (
     <>
       <section>
         <SectionLabel className="mb-2">Your profile</SectionLabel>
         <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
-          {/* Identity — avatar + display name + @handle — with the one edit
-              affordance beside it. */}
           <div className="flex items-center gap-3">
             <AccountAvatar url={user.avatar_url} size="large" />
             <div className="min-w-0 flex-1">
               <p className="text-sm text-fg font-medium truncate">{user.display_name ?? user.login}</p>
-              {/* Plain words when there's no handle yet — no placeholder glyphs. */}
               <p className="text-2xs text-fg-muted truncate">
                 {user.handle ? `@${user.handle}` : 'No handle yet'}
               </p>
@@ -447,11 +345,7 @@ function SignedInBody({
               Edit account
             </Button>
           </div>
-          {/* Login method — which GitHub profile backs this YouCoded account.
-              Says "Signs in with", NOT "Connected:" — "connected" belongs to the
-              Connected services page (repo access); reusing the word recreated
-              the two-GitHubs confusion. Sign out sits beside it: it undoes this
-              line. Reversible, so secondary, not the danger family. */}
+          {/* "Signs in with", not "Connected": that word belongs to Connected services. */}
           <div className="flex items-center gap-3">
             <span className="flex-1 min-w-0 flex items-center gap-1.5 text-xs text-fg-2">
               <GitHubIcon className="w-3.5 h-3.5 shrink-0" />
@@ -477,9 +371,7 @@ function SignedInBody({
         </div>
       </section>
 
-      {/* Blocked users — only rendered when the list is non-empty (loading and
-          empty both leave `blocks` falsy so nothing shows in settings). One
-          card, each person a nested row. */}
+      {/* Nothing shows while loading or when the list is empty. */}
       {blocksError && (
         <section>
           <SectionLabel className="mb-2">Blocked users</SectionLabel>
@@ -497,8 +389,7 @@ function SignedInBody({
                     <span className="text-xs text-fg truncate">{b.display_name}</span>
                     {b.handle && <span className="text-2xs text-fg-muted truncate">@{b.handle}</span>}
                   </div>
-                  {/* No confirm — unblocking is the recovery action, not the
-                      destructive one (blocking is what's consequence-gated). */}
+                  {/* No confirm: unblocking is the recovery action. */}
                   <Button
                     variant="secondary"
                     size="sm"
@@ -516,9 +407,7 @@ function SignedInBody({
         </section>
       )}
 
-      {/* Download my data — GDPR-style export of everything the server stores.
-          Desktop shows a save dialog (resolves to {path}); Android writes to
-          Downloads. Single-fire guarded while the request is in flight. */}
+      {/* Desktop opens a save dialog (resolves {path}); Android writes to Downloads. */}
       <section>
         <SectionLabel className="mb-2">Your data</SectionLabel>
         <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
@@ -542,8 +431,7 @@ function SignedInBody({
       </section>
     </>
   ) : (
-    // Mounted fresh on each entry into edit mode, so the draft useState
-    // initializers re-seed from the CURRENT profile every time.
+    // Mounted fresh on each edit, so drafts seed from the current profile.
     <EditAccountBody
       user={user}
       signOut={signOut}
@@ -573,7 +461,6 @@ function EditAccountBody({
   onClose: () => void;
   onDone: () => void;
 }) {
-  // Sign out everywhere: armed in the Danger zone below, confirmed there (see the WHY by its button).
   const [signOutAllArmed, setSignOutAllArmed] = useState(false);
   const [signingOutAll, setSigningOutAll] = useState(false);
   const [signOutAllError, setSignOutAllError] = useState<string | null>(null);
@@ -587,9 +474,7 @@ function EditAccountBody({
   const [handleSaving, setHandleSaving] = useState(false);
   const [handleError, setHandleError] = useState<string | null>(null);
   const [handleSaved, setHandleSaved] = useState(false);
-  // Inline handle-change confirm step (no browser confirm() dialogs). Only armed
-  // when the user already HAS a handle — first-time setting has no consequences
-  // worth a warning, so it commits directly.
+  // Confirm step only when a handle already exists; a first-time handle costs nothing.
   const [handleConfirming, setHandleConfirming] = useState(false);
 
   const [deleteExpanded, setDeleteExpanded] = useState(false);
@@ -599,8 +484,7 @@ function EditAccountBody({
 
   const currentHandle = user.handle ?? '';
   const trimmedHandle = handleDraft.trim();
-  // Saving the same handle back is a no-op — keep Save disabled so the scary
-  // change warning can never appear for a non-change.
+  // An unchanged handle keeps Save disabled, so the change warning never shows for it.
   const handleUnchanged = currentHandle.length > 0 && trimmedHandle === currentHandle;
 
   const saveName = async () => {
@@ -611,15 +495,13 @@ function EditAccountBody({
       await updateProfile(nameDraft.trim());
       setNameSaved(true);
     } catch (err) {
-      // Surface the server's message verbatim (e.g. validation copy).
+      // The server's message, verbatim.
       setNameError(err instanceof Error ? err.message : 'Could not save name');
     } finally {
       setNameSaving(false);
     }
   };
 
-  // Save click: existing handle → arm the inline confirm step; no existing
-  // handle → commit directly (nothing is being given up).
   const onSaveHandleClick = () => {
     if (currentHandle.length > 0 && !handleConfirming) {
       setHandleConfirming(true);
@@ -634,14 +516,11 @@ function EditAccountBody({
     setHandleSaved(false);
     try {
       await setHandle(trimmedHandle);
-      // On success the context refresh() updates user.handle → AccountPopup's
-      // key changes → SignedInBody remounts in view mode. These setters are
-      // effectively unreachable then, but kept for the no-refresh edge (tests,
-      // server returning the same handle).
+      // Normally unreachable (refresh() remounts this); covers no refresh, e.g. tests.
       setHandleConfirming(false);
       setHandleSaved(true);
     } catch (err) {
-      // 400/409 (taken / reserved / cooldown) all arrive as the server's message.
+      // Taken, reserved and cooldown all arrive as the server's message.
       setHandleError(err instanceof Error ? err.message : 'Could not set handle');
       setHandleConfirming(false);
     } finally {
@@ -663,24 +542,13 @@ function EditAccountBody({
 
   return (
     <>
-      {/* WHY one card for the editors, Done at its foot (2026-09-29, same sweep
-          as the view above): the fields sat loose on the popup under a label
-          with Done floating at its right. Done is full width because it stands
-          alone under stacked fields (guide: stacked buttons go full width). */}
       <section>
       <SectionLabel className="mb-2">Your profile</SectionLabel>
       <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
-      {/* Display name */}
       <section className="space-y-1.5">
-        {/* WHY: field caption drops the spaced-caps eyebrow, same job as
-            SectionLabel but a real <label htmlFor> (labels batch). */}
         <label htmlFor="account-display-name" className="text-xs font-medium text-fg-muted">
           Display name
         </label>
-        {/* Change 77: Save moved INSIDE the field. Besides matching the spec, this
-            removes the height mismatch the button migration introduced — a button
-            sitting alongside a field no longer has to match its height, because
-            it's now a child of the field's own bordered wrapper. */}
         <InputGroup size="md">
           <InputGroup.Field
             id="account-display-name"
@@ -706,11 +574,6 @@ function EditAccountBody({
         <label htmlFor="account-handle" className="text-xs font-medium text-fg-muted">
           Handle
         </label>
-        {/* Change 77: this was already a hand-rolled InputGroup (bordered wrapper +
-            borderless input) with Save alongside; now it's the real primitive with
-            Save inside, so the button no longer has to height-match the field.
-            The leading "@" carries the wrapper's left padding and the field drops
-            its own, keeping the tight "@handle" spacing the hand-rolled version had. */}
         <InputGroup size="md">
           <span className="pl-3 text-xs text-fg-muted select-none">@</span>
           <InputGroup.Field
@@ -721,8 +584,7 @@ function EditAccountBody({
             onChange={(e) => {
               setHandleDraft(e.target.value);
               setHandleSaved(false);
-              // Editing the draft invalidates an armed confirm — the warning
-              // refers to committing a specific value.
+              // Editing the draft disarms the confirm: its warning names a specific value.
               setHandleConfirming(false);
             }}
           />
@@ -747,8 +609,6 @@ function EditAccountBody({
               need your new handle.
             </p>
             <div className="flex gap-2">
-              {/* This Cancel unarms the confirm step rather than closing the
-                  popup, so it survives the "no redundant text cancel" rule. */}
               <Button
                 variant="secondary"
                 onClick={() => setHandleConfirming(false)}
@@ -757,8 +617,7 @@ function EditAccountBody({
               >
                 Cancel
               </Button>
-              {/* Stays primary, not danger: a handle change is consequential but
-                  not destructive — nothing attached to the account is deleted. */}
+              {/* Primary, not danger: nothing attached to the account is deleted. */}
               <Button
                 onClick={() => void commitHandle()}
                 disabled={handleSaving}
@@ -770,7 +629,6 @@ function EditAccountBody({
           </div>
         )}
 
-        {/* Plain words for status, never glyphs. */}
         {handleError && <FieldError as="p">{handleError}</FieldError>}
         {handleSaved && !handleError && <p className="text-3xs text-fg-muted">Saved</p>}
       </section>
@@ -780,32 +638,19 @@ function EditAccountBody({
       </div>
       </section>
 
-      {/* Danger zone — 2-step: expand, then typed confirm + explicit button. */}
       <section>
-        {/* K9: was an <h4> at `text-3xs font-medium text-red-500 uppercase
-            tracking-wider` — a retired class ORDER that the K1 guard could not
-            catch precisely because it was red, so it sat outside the recipe the
-            guard matches on. It is the K1 label now; the danger signal lives in
-            the callout and the button variant below, where it belongs.
-            WHY SectionLabel (labels batch): guide "no spaced capitals". */}
         <SectionLabel className="mb-2">Danger zone</SectionLabel>
         <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
-        {/* WHY here, in the same two-step as Delete account (Destin, 2026-11-02, on the Sign out everywhere
-            row that sat on the main Account page: "look at how we handle destructive actions elsewhere, with
-            second level menus. we should do the same"): an action that ends sign-ins on every device lives one
-            level down, on Edit account, in the Danger zone, as a red outlined button that opens a red notice and
-            then Cancel / the action. The facts (every device, this one too, paired phones stay paired) show only
-            after pressing. No typed word: unlike deleting the account, signing in again undoes it. */}
-        {/* WHY each confirm hides the other button (round-3 deck A-1b, "too busy and cluttered"): an open confirm
-            with a second red button under it read as three red things at once; now only the one you pressed shows. */}
+        {/* Sign out everywhere: same two-step as Delete account. No typed word, since signing in
+            again undoes it. */}
+        {/* An open confirm hides the other red button. */}
         {deleteExpanded ? null : !signOutAllArmed ? (
           <Button variant="danger-outline" onClick={() => { setSignOutAllError(null); setSignOutAllArmed(true); }} className="w-full">
             Sign out everywhere
           </Button>
         ) : (
           <div className="space-y-2">
-            {/* WHY one short line (A-1b): the paired-phones sentence was a second fact on a step that only has to
-                say what pressing does. Phones paired for remote access still stay paired. */}
+            {/* Phones paired for remote access stay paired. */}
             <Callout tone="danger">Signs out every device, this one too.</Callout>
             <div className="flex gap-2">
               <Button variant="secondary" onClick={() => setSignOutAllArmed(false)} disabled={signingOutAll} className="flex-1">
@@ -823,7 +668,7 @@ function EditAccountBody({
                     if (res.ok) {
                       await signOut(); // flips this window to signed-out; the server work is already done
                     } else {
-                      // Nothing changed, so say so; never leave the person thinking they are signed out.
+                      // Nothing changed: say so, never let them think they are signed out.
                       setSignOutAllArmed(false);
                       setSignOutAllError(res.status === 404
                         ? 'The server cannot do this yet. You are still signed in everywhere.'
@@ -841,21 +686,14 @@ function EditAccountBody({
         )}
         {signOutAllError && <FieldError as="p">{signOutAllError}</FieldError>}
         {signOutAllArmed ? null : !deleteExpanded ? (
-          // Arming step -> danger-outline. red-500 becomes the --destructive
-          // token so packs can restyle it (#C62828 today — no longer identical
-          // to the fixed status red #DD4444, which stayed put).
           <Button variant="danger-outline" onClick={() => setDeleteExpanded(true)} className="w-full">
             Delete account
           </Button>
         ) : (
           <div className="space-y-2">
-            {/* K9: the consequence goes in a danger callout, kept with the
-                control it describes. Copy unchanged — it was already specific,
-                plain, and explicit about the irreversibility. */}
             <Callout tone="danger">
               Deleting your account removes everything attached to it immediately — your likes,
               reviews, and install history are all gone. This cannot be undone.
-              {/* The freed-handle lock only applies when there IS a handle to free. */}
               {currentHandle.length > 0 && (
                 <span className="block mt-2">
                   Your handle @{currentHandle} is freed, but locked for 30 days before anyone else can
@@ -866,12 +704,8 @@ function EditAccountBody({
             <label htmlFor="account-delete-confirm" className="block text-3xs text-fg-muted">
               Type <span className="font-semibold text-fg">delete</span> to confirm
             </label>
-            {/* Deliberately NOT migrated to <TextInput>: this field already IS the
-                FIELD recipe except for its red focus border, which is a danger-zone
-                signal. FIELD focuses to accent, and a `focus:border-red-500`
-                className can't reliably win over `focus:border-accent` (Tailwind
-                resolves same-plugin utilities by its own source order, not ours —
-                see the CONFLICT_GROUPS note in ui/Button.tsx). Left hand-rolled. */}
+            {/* Not <TextInput>: FIELD focuses to accent, and a focus:border-red-500 class cannot
+                reliably override it (see CONFLICT_GROUPS in ui/Button.tsx). */}
             <input
               id="account-delete-confirm"
               aria-label="Type delete to confirm"
@@ -880,9 +714,6 @@ function EditAccountBody({
               className="w-full text-xs bg-inset border border-edge-dim rounded-lg px-3 py-2 text-fg focus:outline-none focus:border-red-500"
             />
             <div className="flex gap-2">
-              {/* This Cancel earns its place next to the ✕ rule: it collapses the
-                  danger-zone confirm rather than closing the popup, so it does
-                  something the ✕ doesn't. */}
               <Button
                 variant="secondary"
                 onClick={() => { setDeleteExpanded(false); setDeleteConfirm(''); setDeleteError(null); }}
@@ -890,9 +721,6 @@ function EditAccountBody({
               >
                 Cancel
               </Button>
-              {/* text-white becomes the derived --on-destructive: --destructive is
-                  pack-overridable with no contrast guard, so white can vanish on a
-                  pale red. */}
               <Button
                 variant="danger"
                 onClick={() => void confirmDelete()}

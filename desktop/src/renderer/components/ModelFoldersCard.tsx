@@ -1,19 +1,14 @@
-// Settings → Local models → "Model folders" (card #333). The folders the app reads models from: its own
-// ("This computer") and any the user added, such as an external drive. One row per folder, then Add model
-// folder, then where new downloads go. The card only SHOWS and CHANGES THE LIST; it never copies or moves
-// a model, and Remove stops listing a folder without touching one file (the rules live in main:
-// engine/model-folders.ts and EngineManager).
-//
-// A phone (the Android app, or a browser reaching the computer) sees the rows but not the buttons: picking
-// a folder needs the computer's own chooser, and the host refuses those writes anyway (ipc/models.ts).
+// Settings → Local models → "Model folders": the app's own folder, user-added
+// ones, and where downloads go. It only changes the LIST; no model is copied,
+// moved or deleted (engine/model-folders.ts). A phone sees rows but no buttons:
+// the host refuses those writes.
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, ErrorState, Pill, SectionLabel, Select } from './ui';
 import type { ModelFolderInfo } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
 import { getPlatform, isAndroid, isRemoteMode } from '../platform';
 
-// Several parts of the Local models screen read the folder list (this card, the Models card's notice, the
-// Installed list). A change made in one tells the others, so none shows a stale list.
+// Several parts of the screen read the folder list; a change tells the others.
 const listeners = new Set<() => void>();
 export function onModelFoldersChanged(cb: () => void): () => void {
   listeners.add(cb);
@@ -21,16 +16,13 @@ export function onModelFoldersChanged(cb: () => void): () => void {
 }
 function notifyModelFoldersChanged(): void { for (const l of [...listeners]) l(); }
 
-/** Can this screen change the folder list? Only the computer's own window can: a phone or a browser
- *  cannot open the computer's folder chooser or reach a drive plugged into it. */
+/** Only the computer's own window can change the list. */
 function canEditModelFolders(): boolean {
   return !isAndroid() && !isRemoteMode() && getPlatform() !== 'browser';
 }
 
-// ONE shared fetch of the folder list for everything on the screen (code review F4). The card and the
-// download notice used to each ask main for the list - and every ask scanned the drives. Now there is one
-// request in flight at a time, and the answer goes to everyone who is mounted. The list is forgotten when the
-// last one unmounts, so reopening Settings always asks again.
+// One shared request for everything on screen (every ask scans the drives).
+// Forgotten when the last user unmounts, so reopening asks again.
 let sharedFolders: ModelFolderInfo[] | null = null;
 let folderRequest: Promise<void> | null = null;
 const folderSubscribers = new Set<(f: ModelFolderInfo[]) => void>();
@@ -40,10 +32,10 @@ function publishFolders(next: ModelFolderInfo[]): void {
   const changed = sharedFolders !== null && folderSignature(sharedFolders) !== folderSignature(next);
   sharedFolders = next;
   for (const sub of [...folderSubscribers]) sub(next);
-  // A drive plugged in or pulled changes what is installed too: tell the Installed list (it then re-reads).
+  // A drive plugged in or pulled changes what is installed too.
   if (changed) notifyModelFoldersChanged();
 }
-/** Ask main for the list. `probe` is the cheap re-check (main only stats the roots and scans if one changed). */
+/** `probe` is the cheap re-check (scans only if a root changed). */
 function requestFolders(probe: boolean): Promise<void> {
   if (!folderRequest) {
     folderRequest = window.claude.models.folders(probe).then(publishFolders).finally(() => { folderRequest = null; });
@@ -67,7 +59,7 @@ function useModelFolders() {
       if (folderSubscribers.size === 0) sharedFolders = null;
     };
   }, [load]);
-  // Callers that already hold a fresh answer (an add/remove returns the new list) publish it for everyone.
+  // For callers that already hold a fresh list (add/remove return it).
   const publish = useCallback((next: ModelFolderInfo[]) => publishFolders(next), []);
   return { folders, error, reload: load, setFolders: publish };
 }
@@ -89,8 +81,7 @@ function FolderRow({ f, canEdit, busy, onRemove }: { f: ModelFolderInfo; canEdit
         {/* One plain line when the last look at this folder was cut short or skipped models (never silent). */}
         {f.note && <p className="text-3xs text-fg-muted" data-testid="model-folder-note">{f.note}</p>}
       </div>
-      {/* Remove stops LISTING the folder - no file is touched, so no confirmation (approved). Never on
-          the app's own folder. */}
+      {/* Remove only stops LISTING the folder, so no confirmation. Never the app's own. */}
       {canEdit && !f.builtIn && (
         <Button variant="secondary" size="sm" className="shrink-0" onClick={onRemove} disabled={busy}
           aria-label={`Remove ${f.name} from the list`}>Remove</Button>
@@ -106,16 +97,13 @@ export function ModelFoldersCard() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [retry, setRetry] = useState<(() => void) | null>(null);
 
-  // While this screen is on, a drive plugged in or pulled shows up within a few seconds: every 4 s ask main
-  // for the cheap re-check (it only stats each folder's root, and scans only if one changed). Stops when the
-  // card unmounts (the screen closed) and pauses while the window is hidden - hidden means idle.
+  // Probe every few seconds so a plugged or pulled drive shows up; paused while hidden.
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.hidden) return;
       requestFolders(true).catch(() => {}); // benign: a failed check just means the list stays as it was until the next one
     }, FOLDER_PROBE_MS);
-    // The list is first drawn from what main already knew and refreshed behind it: one early check picks
-    // that refreshed answer up quickly instead of waiting a full interval (round 2, c).
+    // The list is first drawn from cache and refreshed behind: one early check picks that up.
     const early = setTimeout(() => { if (!document.hidden) requestFolders(true).catch(() => {}); }, 1200); // benign: a failed check leaves the list as drawn
     return () => { clearInterval(timer); clearTimeout(early); };
   }, []);
@@ -129,7 +117,7 @@ export function ModelFoldersCard() {
       setRetry(null);
       notifyModelFoldersChanged();
     } catch (e) {
-      // The words come from main (it names the folder and the reason); never a guessed cause.
+      // Main's words name the folder and reason.
       setActionError(plainMessage(e, fallback));
       setRetry(() => () => { void run(fn, fallback); });
     } finally { setBusy(false); }
@@ -180,9 +168,7 @@ export function ModelFoldersCard() {
   );
 }
 
-/** Above the Models card: when the folder downloads go to is a drive that is not plugged in, say so BY
- *  NAME and offer another folder (approved: "Download shows a notice naming the drive, with a way to choose
- *  another folder"). Nothing is shown while the target is connected. A phone sees the notice, not the choice. */
+/** Above the Models card: names the download-target drive when it isn't plugged in. */
 export function DownloadFolderNotice() {
   const { folders, setFolders } = useModelFolders();
   const [error, setError] = useState<string | null>(null);

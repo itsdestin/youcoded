@@ -66,35 +66,9 @@ const DENSITY: Record<SettingRowVariant, { title: string; desc: string }> = {
   item: { title: 'text-xs', desc: 'text-3xs' },
 };
 
-/**
- * Geometry, shared by both densities so a nav row and an item row stack without
- * a seam. py-2 (not the spec's py-2.5) is change 51's: the taller type pays for
- * the lost padding and the row stays ~50px.
- */
-// `stepped-hover` frame-budgets the hover fade — SettingsPanel renders 33 of
-// these rows inside the app's largest backdrop-filter region, so a pointer
-// sweep down the list keeps many fades alive at once. See globals.css.
-//
-// EXPORTED for the same reason Button exports `buttonClasses` and `FOCUS_RING`:
-// a caller occasionally needs this surface on an element `SettingRow` itself
-// cannot render. The only such caller today is Settings → Permissions, whose
-// folder headers are DISCLOSURE buttons — `SettingRow` has no `aria-expanded`
-// pass-through, and its `<button>` branch appends a static right-chevron that
-// cannot express open/closed. Taking the string by reference keeps one
-// definition; copying it is what the setting-row guards (the
-// no-hand-rolled-setting-row ast-grep rules) exist to stop.
-// Card-levels sweep: this background+radius pair equals `CARD_LEVEL_1`
-// (cardLevels.ts) — kept as a plain string literal, not a template import,
-// because the ast-grep invariant that guards `stepped-hover` on this exact
-// constant only matches a plain string node (setting-row-base-is-stepped-hover.yml).
-// No longer exported (knip, 2026-09-27): PermissionsSection's FOLDER_HEADER
-// was the one external reader, and the card-levels sweep gave it its own
-// definition instead (a level-2 nested card no longer wants level-1's tint).
-// WHY border-edge-dim (round 4, 2026-09-28): kept equal to CARD_LEVEL_1 by
-// hand (a plain string literal, not an import — see the ast-grep guard below)
-// after Destin restored the level-1 border app-wide.
-// WHY surface-1 + border-edge-card (2026-09-28): same level marker and outline as
-// CARD_LEVEL_1, so a row nested inside a card re-levels itself (globals.css).
+// `stepped-hover` frame-budgets the hover fade: many rows fade at once over a blurred backdrop (globals.css).
+// Surface and border match CARD_LEVEL_1 (cardLevels.ts). Keep a plain string literal:
+// ast-grep setting-row-base-is-stepped-hover only matches one.
 const SETTING_ROW_BASE = 'surface-1 w-full flex items-center gap-3 px-3 py-2 bg-inset/50 border border-edge-card rounded-lg text-left transition-colors stepped-hover';
 
 /**

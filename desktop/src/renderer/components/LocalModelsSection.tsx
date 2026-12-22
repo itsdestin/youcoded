@@ -1,5 +1,4 @@
-// Settings → Local Models: engine controls, model folders, the Models card (LocalModelBrowser.tsx) and other local
-// apps. Desktop-only, gated on native.supported. Top cards are CARD_LEVEL_1, nested ones CARD_LEVEL_2.
+// Settings → Local Models: engine, model folders, Models card and other local apps. Desktop only.
 import { useState } from 'react';
 import EngineCard from './EngineCard';
 import { ModelFoldersCard } from './ModelFoldersCard';
@@ -10,32 +9,23 @@ import { plainMessage } from '../utils/ipc-error';
 import { LocalModelBrowser } from './LocalModelBrowser';
 
 export default function LocalModelsSection() {
-  // Gate the ENTIRE section on native support (same pattern as ProvidersSection).
   const supported = window.claude?.native?.supported === true;
   if (!supported) return null;
 
   return (
     <section>
       <div className="space-y-4">
-        {/* Engine controls (install / backend / context length). */}
         <EngineCard showDetails />
 
-        {/* The folders models are read from; above the Models card, which lists what is in them. */}
         <ModelFoldersCard />
 
-        {/* One search-driven browser: installed + recommended by default, then
-            filters those AND searches Hugging Face as the user types. Replaces
-            the old separate Recommended / Installed / Add-from-HF sections. */}
         <LocalModelBrowser />
 
-        {/* Other local apps (Ollama / LM Studio). */}
         <OtherLocalApps />
       </div>
     </section>
   );
 }
-
-// ── Other local apps ──────────────────────────────────────────────────────────
 
 const APP_NAME: Record<DetectedEndpoint['kind'], string> = {
   ollama: 'Ollama',
@@ -46,7 +36,6 @@ function OtherLocalApps() {
   const [hits, setHits] = useState<DetectedEndpoint[] | null>(null);
   const [detecting, setDetecting] = useState(false);
   const [added, setAdded] = useState<Record<string, boolean>>({});
-  // Surface an upsert failure per hit.
   const [addError, setAddError] = useState<Record<string, string>>({});
 
   const detect = async () => {
@@ -57,8 +46,6 @@ function OtherLocalApps() {
   };
 
   const addEndpoint = async (hit: DetectedEndpoint) => {
-    // Register the detected server as an openai-compatible provider — the user
-    // then manages it in the Providers section above.
     setAddError((prev) => { const n = { ...prev }; delete n[hit.baseUrl]; return n; });
     try {
       await window.claude.providers.upsert({
@@ -74,7 +61,6 @@ function OtherLocalApps() {
   };
 
   return (
-    // A level-1 card, like "Models".
     <div className={`${CARD_LEVEL_1} px-3 py-2.5`}>
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-fg font-medium">Other local apps</p>
@@ -97,7 +83,6 @@ function OtherLocalApps() {
             {hits.map((hit) => {
               const isAdded = hit.alreadyAdded || added[hit.baseUrl];
               return (
-                // Nested in "Other local apps", so level 2.
                 <div key={hit.baseUrl} className={`${CARD_LEVEL_2} px-3 py-2.5`}>
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">

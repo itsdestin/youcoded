@@ -1,7 +1,4 @@
-// desktop/src/renderer/components/HelpPopup.tsx
-// Settings → Help & feedback (first-run guide design 2026-09-10, §1.6; absorbed
-// the Development popup 2026-09-28). The shared <Dialog> shell with <SettingRow> rows,
-// so it picks up every theme's tokens and needs no colours of its own.
+// Settings → Help & feedback.
 import { useEffect, useState } from 'react';
 import { Dialog, SectionLabel, SettingRow, Toggle } from './ui';
 import { AutoInstallRow, BetaChannelRow } from './BetaChannelToggle';
@@ -24,19 +21,14 @@ interface Props {
 
 const COMMUNITY_URL = 'https://www.reddit.com/r/youcoded/';
 const KNOWN_ISSUES_URL = 'https://github.com/itsdestin/youcoded/issues';
-// WHY: the old target (youcoded-dev's ROADMAP.md) was deleted 2026-10-15 and 404'd.
-// youcoded.ai/roadmap is generated from the app repo's ROADMAP.md ("coming soon"
-// until the public roadmap, card #174, is built — Destin, 2026-12-09).
+// Generated from the app repo's ROADMAP.md.
 const ROADMAP_URL = 'https://youcoded.ai/roadmap';
 
-// The switch that arms the new-user tips (design §4). '1' is on; anything else,
-// or no key, is off. The wizard hand-off writes it; this row sets and clears it.
+// Arms the new-user tips; '1' is on. The wizard hand-off also writes it.
 const TIPS_KEY = 'youcoded-tips-armed';
 
 function readTipsArmed(): boolean {
-  // WHY try/catch: localStorage throws in a sandboxed WebView, a private
-  // window and some remote-browser contexts — the switch must just read "off"
-  // there instead of taking the whole Settings drawer down with it.
+  // localStorage can throw (sandboxed WebView, private window): read "off".
   try {
     return localStorage.getItem(TIPS_KEY) === '1';
   } catch {
@@ -58,33 +50,21 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
   // The first-run tour moving on closes this popup (guide-events.ts).
   useGuideReset(onClose);
   const [tipsArmed, setTipsArmed] = useState(readTipsArmed);
-  // WHY re-read on open: the tour's hand-off and a tip's "Stop showing tips"
-  // both write this key while the popup is closed. Initial state alone would
-  // show a stale switch the second time the popup opens.
+  // Re-read on open: the tour and "Stop showing tips" write this while closed.
   useEffect(() => {
     if (open) setTipsArmed(readTipsArmed());
   }, [open]);
 
   if (!open) return null;
-  // WHY the default scrolling body (unlike Development's scrollBody={false}):
-  // this popup has many rows in three groups, which sits near the
-  // `prompt` height cap on a short window. G-11: a dialog must never switch
-  // the body off and then overflow — the shared body scrolls and fades instead.
   return (
-    // WHY one popup in three labelled groups (trial, 2026-09-28 — Destin,
-    // popup-spacing#SP-4: "consolidate/sort the overlap between this and the help
-    // and feedback tab"). Development repeated three of these rows (report a bug,
-    // known issues, the roadmap); it is folded in here and leaves the Settings list.
-    // The version line went: About carries it, and a bare line broke "nothing bare".
     <Dialog screen="settings/help" open onClose={onClose} size="panel" title="Help & feedback">
       {/* data-guide-anchor: the tour's last stop rings this page. */}
       <div className="space-y-4" data-guide-anchor="help-popup">
-        {/* The phone has neither the tour nor tips (guide-state.ts guideOffHere): the section would be empty. */}
+        {/* The phone has neither tour nor tips: the section would be empty. */}
         {!guideOffHere() && <section>
           <SectionLabel className="mb-2">Getting started</SectionLabel>
           <div className="space-y-2">
-            {/* Only where a tour exists (desktop): a row that visibly does nothing
-                on the phone is worse than no row. */}
+            {/* Only where a tour exists: a row that does nothing is worse than none. */}
             {onShowMeAround && (
               <SettingRow
                 icon={<CompassIcon />}
@@ -114,7 +94,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               icon={<PeopleIcon />}
               title="Community on Reddit"
               description="Questions, ideas, other users"
-              // Stays open behind the browser, like Known issues (Destin, review deck Q-1: all three the same).
+              // Stays open behind the browser.
               onClick={() => { openUrl(COMMUNITY_URL); }}
             />
             <SettingRow
@@ -127,21 +107,19 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               icon={<ClipboardListIcon />}
               title="Known issues"
               description="Browse open issues on GitHub"
-              // WHY no onClose (card #142, Destin overnight deck C-9, 2026-11-13: "keep Help open behind"): the page opens in the browser,
-              // and a Help window that vanished made the click look like it did nothing when the browser opened out of sight.
+              // No onClose: a vanished popup makes the click look like it did nothing.
               onClick={() => { openUrl(KNOWN_ISSUES_URL); }}
             />
             <SettingRow
               icon={<ClipboardListIcon />}
               title="Roadmap"
               description="See what's planned on GitHub"
-              // Stays open behind the browser, like Known issues (Destin, review deck Q-1).
+              // Stays open behind the browser.
               onClick={() => { openUrl(ROADMAP_URL); }}
             />
           </div>
         </section>
-        {/* WHY hidden without programs: Contribute downloads YouCoded's code with git, which an iPhone cannot run, so
-            it ended in "The download didn't finish" (2026-12 iPhone sweep). */}
+        {/* Contribute needs git, which an iPhone cannot run. */}
         {getCapabilities().programs && <section>
           <SectionLabel className="mb-2">Help build YouCoded</SectionLabel>
           <div className="space-y-2">
@@ -153,12 +131,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
             />
           </div>
         </section>}
-        {/* #183: the two update switches get their own group (auto-updates-review#Q-group,
-            "own-group"): automatic updates are not about helping build YouCoded, and
-            "Updates" is the name the update popup already gives the same two rows. */}
-        {/* WHY the group hides itself when empty (2026-12-12 iPhone sweep): each row draws nothing where the host has
-            no such setting (the iPhone has neither: Apple updates the app), which left an "Updates" heading over
-            nothing. The rows ask the host themselves, so the group follows what they drew. */}
+        {/* The group hides when empty: each row draws nothing where the host has no such setting. */}
         <section className="has-[>div:empty]:hidden">
           <SectionLabel className="mb-2">Updates</SectionLabel>
           <div className="space-y-2">
@@ -171,11 +144,8 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
   );
 }
 
-// Inline SVG icons in the settings-row style (stroke 1.8, currentColor →
-// text-fg-muted). Each viewBox is 24×24, rendered at 16×16, round caps and joins.
 
 function RefreshIcon() {
-  // Two curved arrows — an update that comes round by itself.
   return (
     <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
       <path d="M20 11a8 8 0 0 0-14.5-4.5L4 8" />
@@ -187,7 +157,6 @@ function RefreshIcon() {
 }
 
 function CompassIcon() {
-  // A compass — "show me around" is wayfinding.
   return (
     <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="9" />
@@ -208,7 +177,6 @@ function LightbulbIcon() {
 }
 
 function PeopleIcon() {
-  // Two heads — a community, not a single account.
   return (
     <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
       <circle cx="9" cy="8" r="3.5" />
@@ -220,8 +188,7 @@ function PeopleIcon() {
 }
 
 function BugIcon() {
-  // Same glyph as Development's Report row, so the two entrances to one
-  // surface look the same.
+  // Same glyph as the bug-report entrance elsewhere.
   return (
     <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
       <path d="M8 8 a4 4 0 0 1 8 0 v8 a4 4 0 0 1 -8 0 z" />
@@ -250,7 +217,6 @@ function ClipboardListIcon() {
 }
 
 function CodeBracketsIcon() {
-  // </> — the iconic developer "code" symbol. Ties to "contribute to a codebase".
   return (
     <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
       <path d="M9 7 L4 12 L9 17" />
@@ -261,8 +227,6 @@ function CodeBracketsIcon() {
 }
 
 function FlaskIcon() {
-  // Lab flask — "a build that is still being tested". Same stroke weight and
-  // 24×24 box as the three above so the icon column stays even.
   return (
     <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
       {/* Neck */}

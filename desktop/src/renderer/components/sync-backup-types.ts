@@ -10,7 +10,7 @@ export interface BackendInstanceStatus {
   connected: boolean;
   lastPushEpoch: number | null;
   lastError: string | null;
-  /** A backup copy to this destination is running right now (the backend's own state; absent from an older backend). */
+  /** A copy to this destination is running now; absent from an older backend. */
   syncing?: boolean;
 }
 
@@ -23,8 +23,7 @@ export interface SyncStatus {
   syncingBackendId: string | null;
   copyingBackendIds?: string[];
   syncedCategories: string[];
-  // Per device: key is its machineId, value the epoch-ms of its last successful sync. Optional; without it rows fall
-  // back to the launch-time value.
+  // Keyed by machineId, value epoch-ms of last sync; absent → the launch-time value.
   lastSyncByDevice?: Record<string, number>;
 }
 
@@ -34,7 +33,6 @@ export const BACKEND_LABELS: Record<string, string> = {
   icloud: 'iCloud',
 };
 
-// Config fields shown per backup type (read-only in the edit form).
 export const BACKEND_CONFIG_DISPLAY: Record<string, { key: string; label: string }[]> = {
   drive: [
     { key: 'DRIVE_ROOT', label: 'Drive folder' },

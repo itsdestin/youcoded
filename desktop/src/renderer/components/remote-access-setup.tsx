@@ -1,36 +1,30 @@
-// What Remote access says about getting set up: the missing prerequisite, the install in motion and the check that ends it.
 import { Button, StatusStrip, ErrorState } from './ui';
 
 export interface TailscaleInfo {
   installed: boolean;
   connected: boolean;
-  /** Which prerequisite is missing, from Tailscale's own state. Absent means unknown (Android can only see whether
-   * the app is installed), so never guess a reason. */
+  /** Absent means unknown (Android only sees whether the app is installed): never guess. */
   state?: 'not-installed' | 'signed-out' | 'stopped' | 'running' | 'unknown';
   ip: string | null;
   hostname: string | null;
   url: string | null;
 }
 
-/** What the server itself reports, never what the settings say. It cannot say another device works: none has been
- * contacted. */
+/** What the server reports, not what settings say. No other device has been contacted. */
 export interface SetupCheck {
   listening: boolean;
-  /** The address a device would open, when there is one. */
   address: string | null;
-  /** Why it is not listening, in the words the server or the OS used. Never invented. */
+  /** The server's or OS's words, never invented. */
   reason: string | null;
 }
 
-/** What the listener is actually doing, straight from the server. */
 export interface RemoteStatus {
   state: 'listening' | 'stopped' | 'failed';
   reason?: string;
   port: number;
 }
 
-/** The server's reason in words. Only recognised codes are translated, keeping the original after; anything else
- * passes through untouched. */
+/** Only recognised codes are translated, keeping the original; the rest passes through. */
 export function plainReason(reason: string): string {
   if (/EADDRINUSE/.test(reason)) {
     return `Another program on this computer is already using that address, so remote access could not start. Close it and try again. (${reason})`;
@@ -46,8 +40,7 @@ export function plainReason(reason: string): string {
 
 export type SetupStatus = 'idle' | 'confirm' | 'installing' | 'authenticating' | 'checking' | 'checked' | 'error';
 
-/** One status line and one button per prerequisite, driven by `tailscale.state`: signed out and switched off need
- * different next steps. Exported for SettingsPanel.test.tsx. */
+/** One status line and button per prerequisite. Exported for SettingsPanel.test.tsx. */
 export function renderPrerequisite(
   tailscale: TailscaleInfo | null,
   hasPassword: boolean,
@@ -75,7 +68,6 @@ export function renderPrerequisite(
     );
   }
   if (!tailscale.connected) {
-    // Installed and not connected, with no reason given.
     return (
       <StatusStrip tone="warn" action={<Button size="sm" onClick={onConnect}>Connect</Button>}>
         Tailscale is installed, but it isn&apos;t connected.
@@ -83,11 +75,9 @@ export function renderPrerequisite(
     );
   }
   if (!hasPassword) {
-    // Connected, but nothing can pair without a password — the field is directly below.
     return <StatusStrip tone="warn">Set a password below to finish enabling remote access.</StatusStrip>;
   }
   if (!tailscale.url) {
-    // Connected with a password but no address: say the address is what is missing, rather than restarting setup.
     return (
       <StatusStrip tone="warn" action={<Button size="sm" onClick={onConnect}>Try again</Button>}>
         Tailscale is connected, but it hasn&apos;t given this computer an address yet.
@@ -97,8 +87,6 @@ export function renderPrerequisite(
   return notSetUp;
 }
 
-/** Setup in progress, ending in a check: it repeats what the server is doing and says no other device has been
- * tried. */
 export function renderSetupProgress(
   setupStatus: SetupStatus,
   setupError: string,
@@ -120,7 +108,6 @@ export function renderSetupProgress(
     );
   }
   if (setupStatus === 'installing') {
-    // Each state is one status strip.
     return <StatusStrip tone="busy" detail="This may take a few minutes">Installing Tailscale…</StatusStrip>;
   }
   if (setupStatus === 'authenticating') {
@@ -150,8 +137,6 @@ export function renderSetupProgress(
     );
   }
   if (setupStatus === 'error') {
-    // With a reason, show it with Retry; without one, say so and offer Report bug and Diagnose (docs/error-message-
-    // standards.md).
     return setupError ? (
       <ErrorState mode="recoverable" message={plainReason(setupError)} onRetry={onRunSetup} variant="inline" />
     ) : (

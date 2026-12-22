@@ -13,37 +13,32 @@ import {
   type SoundCategory,
 } from '../utils/sounds';
 
-/** Stock sounds plus a custom file. Selecting a sound plays it: assigning is how you listen, so there is no
- * separate play button. */
+/** Stock sounds plus a custom file. Selecting a sound plays it, so there is no play button. */
 function PresetSelector({ selectedId, onSelect, customName }: {
   selectedId: string;
   onSelect: (id: string) => void;
   customName: string | null; // display name of the custom sound file, if set
 }) {
-  // Option ids in visual order, so RadioGroup's arrow keys walk the same list
-  // the user sees. The custom entry only exists once a file has been picked.
+  // Ids in visual order, so arrow keys walk what the user sees.
   const optionIds = customName
     ? [...STOCK_PRESETS.map((p) => p.id), CUSTOM_SOUND_ID]
     : STOCK_PRESETS.map((p) => p.id);
 
-  // K2: these are `item` rows — one of N being chosen between — with the Radio
-  // in the icon slot (K3's "any option needs a description" form). SettingRow
-  // renders the Radio and keeps the whole tile as the hit target.
+  // One-of-N `item` rows with the Radio in the icon slot.
   return (
     <RadioGroup
       options={optionIds}
       value={selectedId}
       onChange={onSelect}
       aria-label="Notification sound"
-      className="space-y-2" /* WHY 8px: one gap between neighbouring boxes app-wide (popup-spacing SP-5) */
+      className="space-y-2"
     >
       {STOCK_PRESETS.map((p) => (
         <SettingRow
           key={p.id}
           variant="item"
           title={p.label}
-          // The tone signature is data, not prose — font-mono keeps the note
-          // names aligned down the list.
+          // Note names: mono keeps them aligned.
           description={p.desc}
           descriptionClassName="text-fg-muted font-mono"
           selected={selectedId === p.id}
@@ -51,12 +46,11 @@ function PresetSelector({ selectedId, onSelect, customName }: {
           radioTabIndex={selectedId === p.id ? 0 : -1}
         />
       ))}
-      {/* Custom sound — only present once the user has picked a file. */}
       {customName ? (
         <SettingRow
           variant="item"
           title={customName}
-          // The only unbounded title in the app — a filename the user chose.
+          // The only unbounded title: a user's filename.
           truncateTitle
           description="Custom sound"
           selected={selectedId === CUSTOM_SOUND_ID}
@@ -124,8 +118,7 @@ export function SoundCategorySection({ category, label, description, dotColor }:
 
   return (
     <section>
-      {/* The category's name lives in the tab above; this row carries only its
-          on/off switch and what it does. */}
+      {/* The category name is in the tab above. */}
       <div className="flex items-center justify-between mb-1">
         <div className="flex items-center gap-2 min-w-0">
           {dotColor && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />}
@@ -140,8 +133,7 @@ export function SoundCategorySection({ category, label, description, dotColor }:
             onSelect={handleSelect}
             customName={customName}
           />
-          {/* Custom sound controls. WHY gated on openInOs: the picker is the computer's own dialog; the phone has none
-              (the button answered nothing). Same cell as the device table's file-pickers row. */}
+          {/* Gated on openInOs: the phone has no file dialog. */}
           {getCapabilities().openInOs && <div className="flex items-center gap-2 mt-2">
             <Button variant="secondary" size="sm" onClick={handlePickCustom}>
               <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -151,7 +143,7 @@ export function SoundCategorySection({ category, label, description, dotColor }:
               </svg>
               {customName ? 'Change file' : 'Custom sound'}
             </Button>
-            {/* ghost, not danger-outline: this only clears a sound preference. */}
+            {/* ghost, not danger-outline: only clears a preference. */}
             {customName && (
               <Button
                 variant="ghost"
@@ -169,8 +161,7 @@ export function SoundCategorySection({ category, label, description, dotColor }:
   );
 }
 
-/** Per-category copy for the sound popup's toggle. Keyed so the tab, the
- *  description and the status dot can never drift apart. */
+/** Per-category copy, keyed so tab, description and dot can't drift. */
 const SOUND_CATEGORY_META: Record<SoundCategory, { label: string; description: string; dotColor: string }> = {
   attention: {
     label: 'Needs attention',
@@ -208,7 +199,7 @@ export default function SoundButton() {
     });
   }, []);
 
-  // Takes the number itself: the shared Slider hands its value over, not an input event.
+  // The shared Slider hands over the number, not an event.
   const setVolumeValue = useCallback((v: number) => {
     setVolume(v);
     try { localStorage.setItem(SOUND_VOLUME_KEY, String(v)); } catch {}
@@ -253,7 +244,7 @@ export default function SoundButton() {
                 {/* Master volume */}
                 <section>
                   <SectionLabel className="mb-2">Volume</SectionLabel>
-                  <div className={`${CARD_LEVEL_1} px-3 py-2.5 flex items-center gap-3`}>{/* WHY a card: nothing bare on the popup (popup-spacing SP-1; Remote access) */}
+                  <div className={`${CARD_LEVEL_1} px-3 py-2.5 flex items-center gap-3`}>
                     {/* Mute toggle */}
                     <button onClick={handleToggleMute} className="text-fg-muted hover:text-fg shrink-0">
                       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
@@ -277,10 +268,9 @@ export default function SoundButton() {
                   </div>
                 </section>
 
-                {/* One list behind a category toggle; `key` remounts it so its initial state re-reads that
-                    category's saved values. */}
+                {/* `key` remounts the list so it re-reads that category's saved values. */}
                 <section>
-                  <SectionLabel className="mb-2">Notification</SectionLabel><div className={`${CARD_LEVEL_1} p-3`}>{/* WHY: tabs, switch and sound list are one idea, so one card (SP-1) */}
+                  <SectionLabel className="mb-2">Notification</SectionLabel><div className={`${CARD_LEVEL_1} p-3`}>
                   <SegmentedTabs
                     variant="contained"
                     aria-label="Notification type"

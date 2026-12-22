@@ -7,7 +7,7 @@ import { CARD_LEVEL_1, Dialog, SectionLabel } from './ui';
 // Grouped, with a label above every card.
 const SHORTCUT_GROUPS: { label: string; rows: { keys: string; description: string }[] }[] = [
   { label: 'Views', rows: [
-    { keys: 'Ctrl + `', description: 'Toggle between chat and terminal' },   // P-7: 'view' trimmed so the label holds one line at 420px
+    { keys: 'Ctrl + `', description: 'Toggle between chat and terminal' },   // short so it holds one line at 420px
     { keys: 'Ctrl + O', description: 'Expand / collapse all tool cards' },
     { keys: 'Arrow Up/Down', description: 'Scroll chat view' },
   ] },
@@ -34,8 +34,7 @@ export default function ShortcutsPopup({ open, onClose }: { open: boolean; onClo
   if (!open) return null;
   return createPortal(
     <>
-      {/* "panel" width and the dialog's scrolling body: narrower, labels wrap and the last rows cannot be reached.
-          The grid keeps key chips in their own column. */}
+      {/* "panel" width with a scrolling body: narrower and labels wrap. */}
       <Dialog screen="settings/shortcuts" open onClose={onClose} size="panel" title="Keyboard shortcuts">
         {SHORTCUT_GROUPS.map((g) => (
           <section key={g.label}>

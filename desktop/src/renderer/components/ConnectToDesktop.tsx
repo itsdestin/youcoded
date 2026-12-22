@@ -17,31 +17,22 @@ export default function ConnectToDesktopButton() {
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [connectedDeviceName, setConnectedDeviceName] = useState('');
   const [connecting, setConnecting] = useState(false);
-  // A connect or disconnect that failed, with what Try again runs.
   const [connectError, setConnectError] = useState<{ message: string; retry: () => void } | null>(null);
-  // A save or remove of a paired computer that failed, with the action to try again: both ask the phone's runtime,
-  // which can fail or time out.
   const [deviceError, setDeviceError] = useState<{ message: string; retry: () => void } | null>(null);
   const [showConnectForm, setShowConnectForm] = useState(false);
   const [formName, setFormName] = useState('Desktop');
   const [formHost, setFormHost] = useState('');
   const [formPort, setFormPort] = useState('9900');
   const [formPassword, setFormPassword] = useState('');
-  // true, false, or null when the phone app cannot tell (then no warning and nothing blocked). Only the phone itself
-  // can see its Tailscale.
+  // null = the phone cannot tell: no warning, nothing blocked.
   const [tailscaleOn, setTailscaleOn] = useState<boolean | null>(null);
-  // "Try anyway": the check could be wrong on an unusual phone, and a wrong "off" must never lock anyone out.
+  // The check can be wrong, and a wrong "off" must never lock anyone out.
   const [tailscaleOverride, setTailscaleOverride] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
   const claude = (window as any).claude;
-  // photo-only build: drawn only in the phone app (`?platform=android`);
-  // its default (not-connected, no form) view — a static Scan QR / Enter
-  // Manually choice, no live pairing handshake needed to show it correctly.
   useScreenOpen('settings/android/connect-desktop', () => { setOpen(true); setShowConnectForm(false); });
 
-  // Track connection mode
   useEffect(() => {
-    // Keep the unsubscribe and call it on unmount (a value returned from .then is ignored by React).
     let live = true;
     let unsub: (() => void) | undefined;
     import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
@@ -54,18 +45,16 @@ export default function ConnectToDesktopButton() {
     return () => { live = false; unsub?.(); };
   }, []);
 
-  // Load paired devices on mount
   useEffect(() => {
     claude.android?.getPairedDevices?.()
       .then((devices: any) => setPairedDevices(devices?.devices || devices || []))
       .catch(() => {});
   }, []);
 
-  // Check Tailscale status when popup opens
   useEffect(() => {
     if (!open) return;
     setConnectError(null);
-    setTailscaleOverride(false); setTailscaleOn(null); // WHY null first (final review): a reopen must not flash the last opening's answer
+    setTailscaleOverride(false); setTailscaleOn(null); // a reopen must not flash the last answer
     let live = true;
     const check = () => {
       Promise.resolve(claude.android?.tailscaleStatus?.())
@@ -73,13 +62,12 @@ export default function ConnectToDesktopButton() {
         .catch(() => { if (live) setTailscaleOn(null); });
     };
     check();
-    // Coming back from the Tailscale app (the warning's own button sends the person there) re-checks, so the warning
-    // clears without closing and reopening this screen.
+    // Re-check when the person returns from the Tailscale app.
     const onVisible = () => { if (document.visibilityState === 'visible') check(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => { live = false; document.removeEventListener('visibilitychange', onVisible); };
   }, [open]);
-  // Off, and not overridden. Never while a computer is connected: that connection is the proof Tailscale works.
+  // Never block while connected: the connection proves Tailscale works.
   const tailscaleBlocks = tailscaleOn === false && !tailscaleOverride && !remoteConnected;
 
   const doConnect = useCallback(async (device: PairedDevice) => {
@@ -109,7 +97,7 @@ export default function ConnectToDesktopButton() {
     try {
       await claude.android?.savePairedDevice?.(device);
     } catch (err: any) {
-      // The runtime's own words (it did not answer / could not be reached) — no guessed cause.
+      // No guessed cause.
       setDeviceError({ message: `Couldn't save ${device.name}: ${err?.message || 'the phone gave no reason.'}`, retry: () => { void handleSaveDevice(); } });
       return;
     }
@@ -127,7 +115,7 @@ export default function ConnectToDesktopButton() {
     try {
       await claude.android?.removePairedDevice?.(device.host, device.port);
     } catch (err: any) {
-      // The row stays: the computer is still saved on the phone, so saying otherwise would be false.
+      // The row stays: the computer is still saved.
       setDeviceError({ message: `Couldn't remove ${device.name}: ${err?.message || 'the phone gave no reason.'}`, retry: () => { void handleRemoveDevice(device); } });
       return;
     }
@@ -182,7 +170,6 @@ export default function ConnectToDesktopButton() {
           </div>
         }
         title="Connect to Desktop"
-        // WHY no coloured description: the icon already carries a green dot when connected.
         description={subtitle}
         onClick={() => { setOpen(true); setShowConnectForm(false); }}
       />
@@ -196,13 +183,10 @@ export default function ConnectToDesktopButton() {
         screen="settings/android/connect-desktop"
       >
 
-              {/* Tailscale warning */}
               {tailscaleBlocks && (
                 <Callout
                   tone="warning"
-                  // No warning icon: the box's amber tint already says warning.
                   title="Turn on Tailscale to connect"
-                  // With Tailscale off the sections below are hidden: connecting cannot work.
                   actionsPlacement="below"
                   actions={
                     <>
@@ -215,12 +199,10 @@ export default function ConnectToDesktopButton() {
                 </Callout>
               )}
 
-              {/* Connected banner */}
               {remoteConnected && (
                 <div className="bg-green-400/10 border border-green-400/25 rounded-lg p-3">
                   <div className="flex items-center gap-2 mb-2">
                     <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
-                    {/* Plain text; only the dot is green. */}
                     <span className="text-xs text-fg-2 font-medium">
                       Connected to {connectedDeviceName || 'Desktop'}
                     </span>
@@ -244,15 +226,11 @@ export default function ConnectToDesktopButton() {
                 <ErrorState mode="recoverable" message={deviceError.message} onRetry={deviceError.retry} variant="inline" />
               )}
 
-              {/* Saved devices and Add device hide while Tailscale is off; Try anyway brings them back. */}
               {!tailscaleBlocks && pairedDevices.length > 0 && (
                 <section>
-                  {/* WHY SectionLabel, sentence case (labels batch, guide: no
-                      spaced capitals — decisions H-3/L-1…L-4). */}
                   <SectionLabel className="mb-2">Saved devices</SectionLabel>
                   <div className="space-y-2">
                     {pairedDevices.map(device => (
-                      // SettingRow's onClick makes the whole row connect, and keeps the ✕ from also firing it.
                       <SettingRow
                         key={`${device.host}:${device.port}`}
                         variant="item"
@@ -278,22 +256,16 @@ export default function ConnectToDesktopButton() {
                 </div>
               )}
 
-              {/* Add new device */}
               {!tailscaleBlocks && !remoteConnected && !connecting && (
                 <section>
-                  {/* Sentence case, and the same words in aria-label, titles and hints. */}
                   {pairedDevices.length > 0 && (
                     <SectionLabel className="mb-2">Add device</SectionLabel>
                   )}
-                  {/* The add-device buttons and their how-to line share one card; the line shows only while there
-                      is something to add. */}
                   {!showConnectForm ? (
                     <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
                       <p className="text-2xs text-fg-muted">
                         Connect to the YouCoded desktop app on your computer. Set up remote access in the desktop app's settings first.
                       </p>
-                      {/* Both only had an active: state, so on desktop nothing
-                          happened on hover at all. */}
                       <Button onClick={handleScanQr} className="w-full">
                         Scan QR code
                       </Button>
@@ -303,19 +275,13 @@ export default function ConnectToDesktopButton() {
                     </div>
                   ) : (
                     <div className={`${CARD_LEVEL_1} space-y-3 p-3`}>
-                      {/* The Cancel + Save row is a form footer under all the fields, not an InputGroup. */}
                       <div>
-                        {/* WHY: field captions drop the spaced-caps eyebrow +
-                            sentence case (labels batch). */}
                         <label className="text-xs font-medium text-fg-muted block mb-1">Device name</label>
                         <TextInput
                           size="sm"
                           value={formName}
                           onChange={e => setFormName(e.target.value)}
                           placeholder="My desktop"
-                          // WHY: matches the visible label's new sentence
-                          // case (labels batch) — this field has no other
-                          // established Title-Case reference elsewhere.
                           aria-label="Device name"
                           className="w-full"
                         />
@@ -355,8 +321,6 @@ export default function ConnectToDesktopButton() {
                         />
                       </div>
                       <div className="flex gap-2">
-                        {/* Collapses the add-device form rather than closing the
-                            panel, so it isn't a redundant text cancel. */}
                         <Button variant="secondary" onClick={() => setShowConnectForm(false)}>
                           Cancel
                         </Button>

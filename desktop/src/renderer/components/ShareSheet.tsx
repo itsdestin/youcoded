@@ -33,7 +33,6 @@ export default function ShareSheet({ skillId, onClose }: ShareSheetProps) {
   };
 
   return (
-    // Overlay layer L2 — theme-driven via Scrim/OverlayPanel.
     <>
       <Dialog
         open
@@ -53,16 +52,10 @@ export default function ShareSheet({ skillId, onClose }: ShareSheetProps) {
           </button>
         </div>
 
-        {/* Publish section */}
         <div>
           {prUrl ? (
             <div className="text-center">
-              {/* Neutral, not green. The state family's rule is that errors are
-                  neutral cards rather than red boxes (design rule 6) — success
-                  gets the same treatment for the same reason. The word
-                  "successfully" carries the meaning, and the accent PR link
-                  below already draws the eye. Also retires a raw #4CAF50 that
-                  no contrast audit could see, and that was weak on Crème. */}
+              {/* Success is neutral, not green. */}
               <p className="text-xs text-fg font-medium mb-1">Published successfully!</p>
               <a
                 href={prUrl}
@@ -82,7 +75,6 @@ export default function ShareSheet({ skillId, onClose }: ShareSheetProps) {
               >
                 {publishing ? 'Publishing...' : 'Publish to Marketplace'}
               </Button>
-              {/* FieldError: the design guide's error line */}
               {publishError && (
                 <FieldError as="p" className="text-center mt-2">{publishError}</FieldError>
               )}

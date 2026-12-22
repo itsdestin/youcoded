@@ -11,8 +11,7 @@ import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
 import { Button, SectionLabel, Toggle, SettingRow } from './ui';
 
-// Plain-language explainer for the Appearance popup. Shown when the user taps
-// the (i) icon in the popup header — see ThemeScreen's `showInfo` state.
+// Explainer behind the popup header's (i).
 const APPEARANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
   intro:
     "Appearance lets you customize how YouCoded looks — colors, fonts, animations, and visual effects. You can use a built-in theme, download one from the marketplace, or build your own just by describing it to Claude.",
@@ -55,52 +54,31 @@ const APPEARANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
 interface Props {
   onClose: () => void;
   onSendInput?: (text: string) => void;
-  /** Run a slash command through the dispatcher rather than piping raw text at a
-   *  PTY. Native sessions have no PTY, so onSendInput silently did nothing there
-   *  — this button was fully dead in a YouCoded-runtime session (handoff §2.3,
-   *  "the single most visible instance of the gap M3 closes"). */
+  /** Runs through the slash dispatcher: native sessions have no PTY, so onSendInput does nothing there. */
   onRunCommand?: (command: string) => void;
   onOpenMarketplace?: () => void;
   onPublishTheme?: (slug: string) => void;
-  /**
-   * K12: `showInfo` is LIFTED to the Dialog owner rather than held here.
-   *
-   * This component fills a Dialog it does not own, so it cannot reach the
-   * shell's header to set the explainer's title and back chevron. The host
-   * holds the boolean, sets `title`/`onBack`/`scrollBody` from it, and passes
-   * it back down — which is what lets the explainer drop its hand-rolled
-   * header instead of reimplementing the one D1 already owns.
-   */
+  /** `showInfo` is lifted: the Dialog owner sets the header title and back arrow from it. */
   showInfo: boolean;
 }
 
-// Only the user's own themes can be published from here. WHY a share icon and no editor
-// (appearance-questions AQ-1/AQ-3, 2026-10-01): the per-theme editor repeated the
-// every-theme settings below and greyed itself out when they were set, so it is gone;
-// Publish, the one thing still only reachable there, is the share icon on the card.
-// The card itself lives in appearance/ThemeCard.tsx.
+// Only the user's own themes can be published.
 function canPublish(theme: LoadedTheme): boolean {
   return theme.source === 'user';
 }
 
-// `showInfo` is owned by the Dialog that wraps this screen (AppearanceSettings): it renders the (i) button.
 export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpenMarketplace, onPublishTheme, showInfo }: Props) {
-  // Always mounted when open (parent conditionally renders) — so open=true is correct here.
   useEscClose(true, onClose);
   const { allThemes, theme: activeSlug, setTheme, reducedEffects, setReducedEffects, showTimestamps, setShowTimestamps } = useTheme();
-  // MarketplaceContext supplies favorites and the toggle action.
   const mp = useMarketplace();
   const themeFavSet = useMemo(() => new Set(mp.themeFavorites), [mp.themeFavorites]);
-  // slug → the theme library's preview URL, for cards whose theme has no local
-  // preview.png (installs never download one — see ThemeCard's Preview).
+  // Library preview URLs, for themes with no local preview.png.
   const libraryPreviews = useMemo(
     () => new Map(mp.themeEntries.filter(e => e.preview).map(e => [e.slug, e.preview as string])),
     [mp.themeEntries],
   );
 
-  // Appearance panel shows favorites only, plus the active theme as a fallback
-  // so there's always at least one card even when the user has unstarred their
-  // current theme. The full installed list lives in Your library › Themes.
+  // Favorites only, plus the active theme so there is always one card.
   const gridThemes = useMemo(() => {
     const favs = allThemes.filter(t => themeFavSet.has(t.slug));
     if (favs.some(t => t.slug === activeSlug)) return favs;
@@ -108,84 +86,56 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
     return active ? [...favs, active] : favs;
   }, [allThemes, themeFavSet, activeSlug]);
 
-  // The favorites box scrolls inside itself, and the active theme is appended LAST
-  // when it is not a favorite — so it can sit hidden below the box's edge. Bring it
-  // into view. Keyed on the list (NOT mount-only): favorites arrive a moment after
-  // the panel opens, and that is what pushes the active card down. It stops for good
-  // once the user touches the box, so it never yanks a list they are browsing.
+  // The active theme may be appended below the box's edge: scroll it into view. Re-run on list change (favorites
+  // arrive late); stop once the user touches the box.
   const favBoxRef = useRef<HTMLDivElement>(null);
-  // The app's standard edge fade (FolderSwitcher, ResumeBrowser): the box's top/bottom
-  // edge fades whenever there is more to scroll, so it reads as scrollable (AR-1).
   useScrollFade(favBoxRef);
   const userScrolledFavs = useRef(false);
 
-  // The strip at the box's bottom that Browse / Build sit in, MEASURED. WHY (2026-12-09):
-  // on a phone the button text wraps to two lines, the buttons grow, and the fixed 40px
-  // reserve left the cards' fade running on behind the see-through Browse button ("the
-  // issue is primarily on mobile when the text wraps to two lines"). The desktop look is
-  // kept exactly as approved (Destin: "the before was better"): with one-line buttons the
-  // strip is 50px and the reserve 40px / the bottom padding 48px, as before; when the
-  // buttons grow, both grow by the same amount. 50 = the one-line strip, for the first frame.
+  // The button strip is measured: on a phone the labels wrap and the buttons grow, so the fade and padding grow too.
   const ONE_LINE_STRIP = 50;
   const buttonRowRef = useRef<HTMLDivElement>(null);
   const [buttonZone, setButtonZone] = useState(ONE_LINE_STRIP);
-  // How much taller the buttons are than one line of text (0 on desktop).
   const grow = Math.max(0, buttonZone - ONE_LINE_STRIP);
   useLayoutEffect(() => {
     const row = buttonRowRef.current;
     if (!row) return;
-    // Only a real size is taken (a test page has no layout and reads 0); an unchanged
-    // one is skipped, so a resize that does not move the strip costs no render.
+    // Only a real, changed size is taken (tests read 0).
     const update = () => { const h = row.offsetHeight; if (h > 0) setButtonZone((prev) => (prev === h ? prev : h)); };
     update();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(update);
     ro.observe(row);
     return () => ro.disconnect();
-    // WHY showInfo: the info page replaces the whole tree, so coming back makes a NEW button
-    // row; re-attaching on that switch keeps the observer on the row actually showing.
+    // The info page replaces the tree, so re-attach to the new button row.
   }, [showInfo]);
 
   useLayoutEffect(() => {
     const box = favBoxRef.current;
     const card = box?.querySelector<HTMLElement>('[data-active-theme]');
     if (!box || !card || userScrolledFavs.current) return;
-    const top = card.offsetTop; // the box is `relative`, so this is measured from its top
-    // 48 (+ any growth) = the button zone at the box's bottom: a card under the buttons is not "in view".
+    const top = card.offsetTop; // the box is `relative`
+    // 48 + grow is the button zone: a card under it is not in view.
     if (top + card.offsetHeight > box.scrollTop + box.clientHeight - (48 + grow)) box.scrollTop = top - 8;
   }, [gridThemes, grow]);
   const markFavsTouched = () => { userScrolledFavs.current = true; };
 
   if (showInfo) {
-    // Header + scroll body come from the Dialog above this component now.
     return <SettingsExplainer intro={APPEARANCE_EXPLAINER.intro} sections={APPEARANCE_EXPLAINER.sections} />;
   }
 
   return (
-    // D1: header, close and scroll body come from the Dialog.
-    // Headed sections: Themes · Layout (with the Additional customizations fold) ·
-    // Effects & chat. WHY space-y-4: 16px between groups (decisions "Popup spacing", SP-4).
     <div className="space-y-4">
       <section className="space-y-2">
-        {/* WHY SectionLabel, not the SECTION_LABEL class string (labels batch,
-            guide: no spaced capitals — decisions H-3/L-1…L-4); the constant
-            LookSettings.tsx used to export is retired. */}
         <SectionLabel>Themes</SectionLabel>
-        {/* The themes box (Destin, appearance-panel-review-3 AR3-2): "doesn't feel like a
-            container, just an outline" → a filled, rounded box. It shows about 1.5 theme cards,
-            and Browse / Build sit INSIDE it at the bottom with the cards scrolling under them,
-            faded by the masked edge (.scroll-mask) rather than the painted band.
-            max-h-64 = 256px: 8px top padding + one ~124px card (16:9 picture + slim strip) + the gap
-            + ~half the next row above the button zone (pb-12 keeps the last card 8px clear of the buttons).
-            data-guide-anchor: the first-run tour's "make it yours" stop rings the grid. */}
+        {/* The themes box shows about 1.5 cards with Browse / Build inside, cards fading under them. data-guide-anchor is
+            for the first-run tour. */}
         <div className="relative rounded-xl border border-edge bg-inset/50 overflow-hidden">
           <div
             ref={favBoxRef}
             onWheel={markFavsTouched} onPointerDown={markFavsTouched} onTouchStart={markFavsTouched}
             className="scroll-mask overflow-y-auto scrollbar-none max-h-64 overscroll-contain p-2"
-            // 40 = the buttons' top edge (8px padding + a 32px button); 48 leaves the last card
-            // 8px above them — the same gap as between cards (review-4 AR4-1). Both grow with
-            // the buttons when their text wraps (see buttonZone).
+            // 40 = the buttons' top edge; 48 leaves the last card 8px above them.
             style={{ ['--scroll-mask-under' as string]: `${40 + grow}px`, paddingBottom: 48 + grow }}
             aria-label="Favorited themes"
           >
@@ -198,7 +148,6 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
                 favorite={themeFavSet.has(t.slug)}
                 onSelect={() => setTheme(t.slug)}
                 onToggleFavorite={() => { mp.favoriteTheme(t.slug, !themeFavSet.has(t.slug)).catch((e) => { announceFailed('change your favorites', e); }); }}
-                // The share icon exists only on the user's own themes (canPublish).
                 onShare={canPublish(t) && onPublishTheme ? () => onPublishTheme(t.slug) : undefined}
                 fallbackPreview={libraryPreviews.get(t.slug)}
                 previewPending={!mp.themesListed}
@@ -208,10 +157,6 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
         </div>
 
           <div ref={buttonRowRef} className="absolute inset-x-0 bottom-0 grid grid-cols-2 gap-2 p-2">
-        {/* Browse marketplace — above Build (Destin, Phase C P-3 #3, 2026-08-27):
-            the old "Browse all themes →" button is gone; it opened Your library ›
-            Themes and read as a duplicate of this one. Installed themes are one
-            click away in the Library; this button is how you get MORE. */}
         {onOpenMarketplace && (
           <Button
             variant="secondary"
@@ -225,23 +170,9 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
           </Button>
         )}
 
-        {/* Build with Claude — surfaced directly below the grid so users see
-            the "make a new one" affordance before the ancillary toggles.
-            Follow-up will relocate to the popup header and launch in a new
-            session instead of piping into the current one.
-
-            Now a filled `primary` (spec change 63). It used to be an accent-tinted
-            OUTLINE (border-accent/30 + bg-accent/10 + text-accent) — a 5th button
-            style that the shared Button doesn't have and that we don't want to add.
-            Filling it keeps Build visually stronger than Browse (secondary) below,
-            which is the hierarchy the tinted outline was there to create. */}
         <Button
           onClick={() => {
-            // Per Q5 (Destin, 2026-07-28): run in the CURRENT session, not a new
-            // one. onRunCommand routes through the slash dispatcher, which knows
-            // how to reach a native session's harness; onSendInput is the legacy
-            // raw-PTY path and is kept only as a fallback for callers that have
-            // not been rewired.
+            // Runs in the CURRENT session. onSendInput (raw PTY) is only a fallback.
             if (onRunCommand) onRunCommand('/theme-builder');
             else onSendInput?.('/theme-builder ');
             onClose();
@@ -255,11 +186,6 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
       </section>
 
       <section>
-        {/* WHY below Themes (Destin, appearance-panel-review-6 AR6-1: "put layout section
-            below themes section"): picking a theme is the panel's main job, so it leads. */}
-        {/* WHY the rest stays folded (appearance-review AR-2, 2026-10-01): a trial with every
-            group open in its own card was rejected — "collapse everything aside from the
-            layout/frame into additional customizations." Particles joined the fold then. */}
         <SectionLabel>Layout</SectionLabel>
         <LayoutSettings />
         <div className="mt-2">
@@ -268,9 +194,7 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
       </section>
 
       <section className="space-y-1.5">
-        {/* WHY outside the fold (Destin, 2026-10-01: "they should stay outside"): Reduce
-            visual effects is the accessibility/performance switch people look for in a
-            hurry, and timestamps is a quick on/off; neither hides behind a row. */}
+        {/* Outside the fold: these are looked for in a hurry. */}
         <SectionLabel>Effects &amp; chat</SectionLabel>
         <ReduceEffectsRow checked={reducedEffects} onChange={setReducedEffects} />
         <SettingRow

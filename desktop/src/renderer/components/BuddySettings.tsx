@@ -2,18 +2,16 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useCurrentPlatform } from '../platform';
 import { useScreenOpen } from '../shoot-mode';
-// The Linux/KDE helper's three-state answer, typed centrally so this popup and App.tsx's launch path agree on `needed`.
+// The Linux/KDE helper's state, typed centrally so this popup and App.tsx agree on `needed`.
 import type { BuddyHelperStatus, BuddyStyle } from '../../shared/types';
 import { BuddyStyleRow, readBuddyStyle, saveBuddyStyle, trayPlaceName } from './BuddyStyleRow';
 import { Toggle } from './settings-toggle';
 import { Button, Dialog, SettingRow, Callout } from './ui';
 
-// Row and popup for the buddy. Off by default, kept in localStorage['youcoded-buddy-enabled']; App.tsx reads it on
-// launch to show the buddy.
+// Row and popup for the buddy. Off by default; App.tsx reads
+// localStorage['youcoded-buddy-enabled'] on launch.
 function BuddyIcon() {
-  // Simplified outline mascot silhouette (rounded head + dot eyes + arm/leg
-  // stubs) — deliberately NOT the full WelcomeAppIcon/AppIcon/ThemeMascot
-  // illustration, which is too detailed for a 16px monochrome row icon.
+  // Simplified mascot outline: the full mascot is too detailed at 16px.
   return (
     <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
       <rect x="5" y="4" width="14" height="12" rx="4" />
@@ -25,8 +23,8 @@ function BuddyIcon() {
   );
 }
 
-// Remote screens' buddy methods throw (`?.` only guards existence), so the row is drawn only with
-// window.claude.window, which only Electron has. getPlatform() cannot tell.
+// Remote screens' buddy methods throw (`?.` only checks existence); window.claude.window exists
+// only in Electron, and getPlatform() can't tell.
 const isDesktopShell = () => !!(window as any).claude?.window;
 
 // tests/buddy-helper-states.test.tsx drives the helper's three states through this component.
@@ -34,39 +32,33 @@ export default function BuddyButton() {
   const [enabled, setEnabled] = useState<boolean>(() =>
     localStorage.getItem('youcoded-buddy-enabled') === '1',
   );
-  // The preference is the single source of truth, and this row is not its only
-  // writer — see the status-broadcast effect below for the full list.
+  // The preference is the source of truth; others write it too.
   const syncEnabledToPreference = useCallback(() => {
     setEnabled(localStorage.getItem('youcoded-buddy-enabled') === '1');
   }, []);
-  // How the buddy appears: floating mascot, or a taskbar / menu bar icon. The ref lets the stable applyEnabled send
-  // the latest choice.
+  // Floating mascot or tray icon. The ref lets applyEnabled send the latest.
   const [style, setStyle] = useState<BuddyStyle>(readBuddyStyle);
   const styleRef = useRef(style);
-  // The bar's hide button dismisses the buddy for this run only; main broadcasts the change so this row updates live.
+  // The bar's hide button dismisses for this run; main broadcasts it.
   const [dismissed, setDismissed] = useState(false);
   const [open, setOpen] = useState(false);
-  useScreenOpen('settings/buddy', () => setOpen(true)); // photo-only build: `shoot` opens it by name
-  // Gates the KDE helper lookup below. The real OS platform, not the app-shell
-  // 'electron'/'android'/'browser' axis in ../platform, because it must not fire
-  // on Windows or macOS desktop builds.
+  useScreenOpen('settings/buddy', () => setOpen(true)); // photo-only build
+  // The real OS, not the app shell: must not fire on Windows/macOS.
   const platform = useCurrentPlatform();
 
-  // Linux/KDE helper. needed: this app cannot move its own windows. supported: a helper could work here. installed:
-  // it is loaded. Gate on `needed`, never `supported` alone (false on X11, where the buddy works).
+  // needed: the app can't move its windows. Gate on `needed`, never `supported` alone (false on
+  // X11, where the buddy works).
   const [helper, setHelper] = useState<BuddyHelperStatus | null>(null);
   const [consent, setConsent] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
-  // Removing the helper has its own flags: it must not share a spinner or error line with installing.
+  // Own flags: removal must not share install's spinner or error.
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
-  // Why the buddy would not appear, in the main process's own words (it is what refuses). Cleared on the next
-  // attempt.
+  // Main's refusal reason; cleared on next attempt.
   const [showError, setShowError] = useState<string | null>(null);
 
-  // Re-asked each time the popup opens: `supported` can be wrong once (a DBus timeout at boot), and this row stays
-  // mounted for the whole session.
+  // Re-asked on each open: `supported` can be wrong once (DBus timeout at boot).
   useEffect(() => {
     if (!isDesktopShell() || platform !== 'linux' || !open) return;
     let alive = true;
@@ -89,16 +81,13 @@ export default function BuddyButton() {
     const off = window.claude.buddy?.onStatusChanged?.(
       (s: { dismissed: boolean; visible?: boolean; style?: BuddyStyle }) => {
         setDismissed(!!s?.dismissed);
-        // WHY: the taskbar icon's own menu can switch back to floating from
-        // main. Save it here so Settings and the next launch agree with what's
-        // on screen. Only while visible — a hidden buddy's style isn't a choice.
+        // The tray menu can switch back to floating; save it. Only while visible.
         if (s?.visible && (s.style === 'floating' || s.style === 'tray')) {
           styleRef.current = s.style;
           setStyle(s.style);
           saveBuddyStyle(s.style);
         }
-        // Re-read the preference on every broadcast: App.tsx (a refused launch) and main (the KDE script stopping)
-        // both turn the buddy off, and the switch must not stay on with nothing on screen.
+        // App.tsx or main can switch the buddy off; re-read so the switch follows.
         syncEnabledToPreference();
       },
     );
@@ -106,8 +95,7 @@ export default function BuddyButton() {
   }, []);
 
 
-  // Switching on awaits a DBus round trip. A generation counter ignores a stale answer, so on-then-off cannot end
-  // with the buddy on screen.
+  // Ignore stale answers so on-then-off can't end with the buddy shown.
   const applyGeneration = useRef(0);
 
   const applyEnabled = useCallback(async (next: boolean) => {
@@ -119,30 +107,26 @@ export default function BuddyButton() {
       window.claude.buddy?.hide?.();
       return;
     }
-    // Switching on awaits main, which can refuse (Wayland with no helper: the buddy could not be dragged); the switch
-    // must not stay on.
+    // Main can refuse (Wayland without helper); then the switch must not stay on.
     let refusal: { ok: boolean; reason?: string } | void;
     try {
       refusal = await window.claude.buddy?.show?.(styleRef.current);
       if (generation !== applyGeneration.current) return; // the user changed their mind
     } catch {
-      // A throwing bridge (remote/Android stubs) is not a refusal, and this
-      // control does not render there anyway — leave the switch as the user set
-      // it rather than snapping it back for a reason we cannot name.
+      // A throwing bridge (stubs) isn't a refusal.
       return;
     }
     if (refusal && refusal.ok === false) {
       setEnabled(false);
       localStorage.setItem('youcoded-buddy-enabled', '0');
-      // Main's own sentence, shown as written (docs/error-message-standards.md).
+      // Main's sentence as written.
       if (refusal.reason) setShowError(refusal.reason);
     }
   }, []);
 
   const toggle = useCallback(() => {
     const next = !enabled;
-    // Where the app cannot move its windows, switching on first asks to add the helper, which changes the user's KDE
-    // settings. Gated on `needed`: X11 and XWayland users must not be stopped.
+    // Where windows can't move, ask before adding the helper (it changes KDE settings).
     if (next && helper?.needed && helper.supported && !helper.installed) {
       setInstallError(null);
       setConsent(true);
@@ -157,45 +141,40 @@ export default function BuddyButton() {
     try {
       const r = await window.claude.buddy?.installHelper?.();
       if (r?.ok) {
-        // Keep the `needed`/`supported` already known rather than rebuilding them.
+        // Keep the known needed/supported.
         setHelper((h) => ({ ...(h ?? { needed: true, supported: true }), installed: true }));
         setConsent(false);
         await applyEnabled(true);
         return;
       }
-    } catch { /* falls through to the same honest message */ }
-    // Clear `installing` before showing the error, so "Add helper" can be pressed again.
+    } catch { /* falls through to the same message */ }
+    // Clear first so "Add helper" can be pressed again.
     setInstalling(false);
-    // Non-committal on purpose (docs/error-message-standards.md): we know the
-    // install did not succeed, we do not know why, so we do not guess a cause.
+    // Cause unknown, so don't guess.
     setInstallError("Couldn't add the helper to your KDE settings.");
   }, [applyEnabled]);
 
-  // The user can remove the helper here (an AppImage has no uninstall step). The buddy is switched off too, but only
-  // where the helper is what makes it movable.
+  // Removal (an AppImage has no uninstall step). Also switches the buddy off where the helper
+  // is what makes it movable.
   const removeHelper = useCallback(async () => {
     setRemoving(true);
     setRemoveError(null);
     try {
       const r = await window.claude.buddy?.removeHelper?.();
       if (r?.ok) {
-        // Keep `needed`/`supported` as they are: this also runs where no helper is needed (added on Wayland, now on
-        // X11).
+        // Keep needed/supported: this also runs on X11.
         setHelper((h) => ({ ...(h ?? { needed: false, supported: false }), installed: false }));
         if (helper?.needed) await applyEnabled(false);
         setRemoving(false);
         return;
       }
-    } catch { /* falls through to the same honest message */ }
+    } catch { /* falls through to the same message */ }
     setRemoving(false);
-    // Same shape as the install failure above, and for the same reason: we know
-    // it did not succeed and we do not know why, so we say exactly that and
-    // nothing more (docs/error-message-standards.md).
+    // Cause unknown, so don't guess.
     setRemoveError("Couldn't remove the helper from your KDE settings.");
   }, [applyEnabled, helper]);
 
-  // Switching style while the buddy is on swaps it live (main tears the old
-  // presentation down first); while off it's just remembered for next time.
+  // Switching style while on swaps it live.
   const changeStyle = useCallback((next: BuddyStyle) => {
     styleRef.current = next;
     setStyle(next);
@@ -204,16 +183,15 @@ export default function BuddyButton() {
   }, [enabled, applyEnabled]);
 
   const showNow = useCallback(() => {
-    // Through applyEnabled, so a refusal is handled as it is at the switch.
+    // Via applyEnabled so a refusal is handled.
     void applyEnabled(true);
   }, [applyEnabled]);
 
-  // The helper's three states, read once. All false where no helper is needed, so the popup looks as if no helper
-  // existed; Remove helper follows `installed` alone.
+  // All false where no helper is needed; Remove helper follows `installed` alone.
   const helperUnsupported = !!helper?.needed && !helper.supported;
   const canRemoveHelper = !!helper?.installed;
 
-  // Where the helper cannot run the buddy is unavailable, not "Off": Off would invite a switch that cannot work.
+  // Unsupported: not "Off", which invites a switch that can't work.
   const status = helperUnsupported
     ? 'Not yet supported on this desktop'
     : !enabled
@@ -224,8 +202,7 @@ export default function BuddyButton() {
     ? `On — in your ${trayPlaceName(platform)}`
     : 'On — floating on your desktop';
 
-  // Desktop-only control: hidden on remote/Android, where every buddy method
-  // throws. Placed after all hooks so hook order stays unconditional.
+  // Hidden on remote/Android. After all hooks.
   if (!isDesktopShell()) return null;
 
   return (
@@ -234,11 +211,11 @@ export default function BuddyButton() {
         icon={<BuddyIcon />}
         title="Buddy floater"
         description={status}
-        // Cleared on the way in: this row stays mounted, so an old warning would otherwise greet a fresh popup.
+        // The row stays mounted: clear old warnings.
         onClick={() => { setRemoveError(null); setShowError(null); setOpen(true); }}
       />
 
-      {/* maxHeight="none": with no scroll container, the default 80vh would clip the taller states. */}
+      {/* maxHeight="none": default 80vh would clip the taller states. */}
       <Dialog screen="settings/buddy"
         open={open}
         onClose={() => setOpen(false)}
@@ -246,9 +223,7 @@ export default function BuddyButton() {
         size="prompt"
         scrollBody={false}
       >
-            {/* Descriptions sit in the left column; the carded rows need no divider. */}
-            {/* The one-time ask happens when the buddy is switched on: saying yes writes into the user's KDE
-                settings. */}
+            {/* Asked when switched on: yes writes into KDE settings. */}
             {consent ? (
               <div className="px-4 py-4 space-y-3">
                 <div className="text-sm font-medium text-fg">Let the buddy be moved?</div>
@@ -257,7 +232,7 @@ export default function BuddyButton() {
                   small helper to your KDE settings that moves it on the buddy&rsquo;s behalf.
                   Without this helper, the buddy floater cannot be enabled.
                   <br /><br />
-                  {/* This wording is owner-approved; do not reword it without a new review. */}
+                  {/* Owner-approved wording: don't reword without review. */}
                   It only ever touches the buddy&rsquo;s own window. You can remove it again any
                   time from this menu.
                 </div>
@@ -271,8 +246,7 @@ export default function BuddyButton() {
               </div>
             ) : (
             <div className="px-4 py-4 space-y-2">
-              {/* A small popup with a single card needs no label. */}
-              {/* Where the helper cannot run the buddy cannot be positioned, so the row is read-only and says so. */}
+              {/* Unsupported helper: read-only row. */}
               {helperUnsupported ? (
                 <SettingRow
                   variant="item"
@@ -292,7 +266,7 @@ export default function BuddyButton() {
                           <br />
                           <span className="inline-flex items-center gap-1.5 mt-1">
                             Hidden until restart
-                            {/* WHY outlined, not bare text (guide: secondary actions are outlined) */}
+                            {/* Secondary actions are outlined. */}
                             <Button variant="secondary" size="sm" onClick={showNow}>Show now</Button>
                           </span>
                         </>
@@ -305,15 +279,14 @@ export default function BuddyButton() {
 
               {!helperUnsupported && <BuddyStyleRow style={style} platform={platform} onChange={changeStyle} />}
 
-              {/* The app refused to show the buddy; the sentence is main's own. */}
+              {/* Main's own refusal sentence. */}
               {showError && <Callout tone="warning">{showError}</Callout>}
 
-              {/* Undo for "Add helper", shown only while the helper is installed. Gated on `installed` alone: after
-                  a move to X11 it is otherwise only removable by hand. */}
+              {/* Gated on `installed` alone: after moving to X11 it is otherwise unremovable. */}
               {canRemoveHelper && (
                 <>
                   {removeError && <Callout tone="warning">{removeError}</Callout>}
-                  {/* A lone follow-up action is a full-width outlined button, naming which helper. */}
+                  {/* Lone follow-up action: full width, outlined. */}
                   <Button variant="secondary" onClick={removeHelper} disabled={removing} className="w-full">
                     {removing ? 'Removing\u2026' : 'Remove KDE helper'}
                   </Button>

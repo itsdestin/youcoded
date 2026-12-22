@@ -1,6 +1,5 @@
-// Asks before taking a conversation another device is using. Three situations, worded apart (takeover-dialog-copy.ts):
-// 'confirm' asks; 'force' asks after a delivered request went unanswered; 'undeliverable' never reached the holder, so
-// it must not blame that device for not responding.
+// Asks before taking a conversation another device is using. Three situations,
+// worded apart in takeover-dialog-copy.ts.
 import { AnchorTip, Button, Dialog, OneJobCard, OneJobText } from './ui';
 import { takeoverDialogCopy, HANDOFF_EXPLANATION } from './takeover-dialog-copy';
 import { useTakeoverPrompts } from '../hooks/use-takeover-prompts';
@@ -29,7 +28,7 @@ export function TakeoverDialog({ prompt, onAnswer }: {
     );
     return (
       <>
-        {/* Titled, with the ✕, like the other one-job popups. */}
+        {/* Titled, with the ✕. */}
         <Dialog
           screen={`chat/takeover/${prompt.phase}`}
           open

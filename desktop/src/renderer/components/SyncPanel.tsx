@@ -24,11 +24,9 @@ import { SyncWarningsSection } from './SyncWarningsSection';
 import { SyncLogSection, useSyncLog } from './SyncLogSection';
 import { SyncEditBackendForm as EditBackendForm } from './SyncEditBackendForm';
 
-// --- Explainer content (updated for V2 multi-instance model) ---
 
-// WHY these words (small-fixes-1): "your conversations, projects, and files" read as everything on
-// the computer. Sync copies only ~/YouCoded's Personal + Projects (sync-spaces/managed-roots.ts);
-// memory, instructions, skills and settings ride only the Drive/iCloud daily copy (sync-service.ts).
+// Sync copies only ~/YouCoded's Personal + Projects (sync-spaces/managed-roots.ts); memory,
+// instructions, skills and settings ride only the Drive/iCloud daily copy. Word it that way.
 const SYNC_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
   intro:
     "YouCoded can keep two kinds of copy. Sync across devices is the main one: it copies the YouCoded folder in your home folder — your Personal folder, which holds your conversations, and each project in its Projects folder — to your own private GitHub, and keeps them the same on every device you use. Extra backups (Google Drive, iCloud) keep a daily copy on top of that. Folders anywhere else on your computer are not copied.",
@@ -72,7 +70,6 @@ const SYNC_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
       ],
     },
     {
-      // The takeover dialog is the only other place the handoff rules appear, and by then the user is mid-task.
       heading: 'Using the same conversation on two devices',
       paragraphs: [HANDOFF_EXPLANATION],
     },
@@ -81,7 +78,7 @@ const SYNC_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
       bullets: [
         { term: "Sync won't turn on", text: 'It needs GitHub. If you see a "GitHub CLI / not signed in" message, connect GitHub and try again.' },
         { term: '"No Internet Connection"', text: 'Check your WiFi or cellular and try again.' },
-        // WHY: give a filename cue without promising a deleted file remains.
+        // A filename cue, without promising a deleted file remains.
         { term: 'A conflict note appeared', text: 'Conflicting changes were saved in separate files. Look for “(from …)” in their names. They appear in the same folder as the affected file.' },
         { term: 'Something seems stuck', text: 'Open Sync log and look for ERROR or WARN lines.' },
       ],
@@ -89,11 +86,9 @@ const SYNC_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
   ],
 };
 
-// --- Helpers ---
 
 
-// Dot class for the display state. Dot, label and badge all come from one state so the row cannot say "Synced" while
-// the popup shows warnings.
+// Dot, label and badge derive from one state so they cannot disagree.
 function dotColorForState(state: SyncDisplayState): string {
   switch (state.kind) {
     case 'unconfigured': return 'bg-fg-muted/40';
@@ -102,9 +97,6 @@ function dotColorForState(state: SyncDisplayState): string {
     case 'attention':    return 'bg-green-500';
     case 'synced':       return 'bg-green-500';
     case 'stale':        return 'bg-yellow-500';
-    // Exhaustiveness: if a new SyncDisplayState kind is added, this assignment
-    // fails at compile time — forces us to handle it here instead of silently
-    // returning undefined at runtime.
     default: {
       const _exhaustive: never = state;
       return _exhaustive;
@@ -121,8 +113,6 @@ function primaryLabelForState(state: SyncDisplayState, loading: boolean): string
     case 'attention':    return state.lastSyncEpoch ? `Last synced ${timeAgo(state.lastSyncEpoch)}` : 'Never synced';
     case 'synced':       return `Last synced ${timeAgo(state.lastSyncEpoch)}`;
     case 'stale':        return state.lastSyncEpoch ? `Last synced ${timeAgo(state.lastSyncEpoch)}` : 'Never synced';
-    // Exhaustiveness: same guarantee as dotColorForState — adding a new
-    // SyncDisplayState kind without updating this switch is a TS error.
     default: {
       const _exhaustive: never = state;
       return _exhaustive;
@@ -133,7 +123,6 @@ function primaryLabelForState(state: SyncDisplayState, loading: boolean): string
 function badgeForState(state: SyncDisplayState): React.ReactNode {
   if (state.kind === 'failing') {
     return (
-      // The count is in the text colour; the state is in the tint and outline.
       <span className="px-1.5 py-0.5 rounded-full border border-red-400/40 bg-red-400/15 text-fg-2 text-4xs font-medium shrink-0">
         {state.warningCount}
       </span>
@@ -155,13 +144,10 @@ function badgeForState(state: SyncDisplayState): React.ReactNode {
   ) {
     return null;
   }
-  // Exhaustiveness: if we reach here, SyncDisplayState grew a kind we forgot.
-  // The `never` assignment fails at compile time — forces an update above.
   const _exhaustive: never = state;
   return _exhaustive;
 }
 
-// --- Main exported component ---
 
 interface SyncSectionProps {
   autoOpen?: boolean;
@@ -183,14 +169,13 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
     setLoading(false);
   }, []);
 
-  // Defer initial fetch until after SettingsPanel slide-in animation
+  // Fetch after the SettingsPanel slide-in animation.
   useEffect(() => {
     const timer = setTimeout(() => { loadStatus(); }, 350);
     return () => clearTimeout(timer);
   }, [loadStatus]);
 
-  // Keep the row's "Last synced X ago" fresh from the 10s status:data push, which carries only the live-updating
-  // fields.
+  // The 10s status:data push keeps the live fields fresh.
   useEffect(() => {
     const handler = window.claude?.on?.statusData?.((data: any) => {
       if (!data) return;
@@ -201,11 +186,9 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
           lastSyncEpoch: data.lastSyncEpoch ?? prev.lastSyncEpoch,
           syncInProgress: data.syncInProgress ?? prev.syncInProgress,
           backupMeta: data.backupMeta ?? prev.backupMeta,
-          // Keep per-device recency live between full refetches (same pattern as
-          // lastSyncEpoch). Absent on the push → keep the last-known map.
+          // Absent on the push: keep the last-known map.
           lastSyncByDevice: data.lastSyncByDevice ?? prev.lastSyncByDevice,
-          // The push re-reads the warnings file every cycle; the mount-time read lands before the health check
-          // rewrites it. Absent means no news (older host); an empty array means all clear.
+          // Warnings too: the mount read can precede the health check. Absent = no news; [] = all clear.
           warnings: Array.isArray(data.syncWarnings) ? data.syncWarnings : prev.warnings,
         };
       });
@@ -222,8 +205,7 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
     }
   }, [autoOpen, open, onAutoOpenHandled]);
 
-  // The legacy status counts only Drive/iCloud backups, so GitHub sync is read separately for the row and kept fresh
-  // by the engine's events.
+  // Legacy status counts only Drive/iCloud, so GitHub sync is read separately for the row.
   const [rowSpaces, setRowSpaces] = useState<any>(null);
   const loadRowSpaces = useCallback(async () => {
     const fn = window.claude?.syncSpaces?.status;
@@ -239,14 +221,10 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
     return () => { off?.(); };
   }, [loadRowSpaces]);
 
-  // Backend counts kept for the secondary "X synced / Y paused" caption.
-  // Defensive ?. on inner fields: a malformed status payload without
-  // `backends`/`warnings` must degrade to zero counts, not crash the panel.
+  // ?. on inner fields: a malformed status payload must show zeros, not crash.
   const syncCount = status?.backends?.filter(b => b.syncEnabled).length ?? 0;
   const storageCount = status?.backends?.filter(b => !b.syncEnabled).length ?? 0;
 
-  // One state drives dot, label and badge, across both sync systems (deriveSettingsRowState), on the same ladder as
-  // the popup's sync box.
   const rowBox = rowSpaces?.enabled
     ? deriveSyncBoxState({
         pendingEnable: false,
@@ -269,7 +247,7 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
     rowBox ? { enabled: true, box: rowBox, lastSyncAt: rowLastSyncAt } : null,
   );
 
-  // Gate the dot on `loading`, so it cannot turn a real colour while the label still says "Loading...".
+  // Gate on `loading`, so the dot cannot colour while the label says "Loading...".
   const dotColor = loading ? 'bg-fg-muted/40' : dotColorForState(display);
   const primaryLabel = primaryLabelForState(display, loading);
   const badge = badgeForState(display);
@@ -281,7 +259,6 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
   return (
     <>
       <SettingRow
-        // The same 16px outline icon as other rows; the status dot sits next to "Last synced…".
         icon={
           <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
             <path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.24" />
@@ -312,7 +289,6 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
   );
 }
 
-// --- Popup modal ---
 
 interface SyncPopupProps {
   popupRef: React.RefObject<HTMLDivElement | null>;
@@ -322,7 +298,6 @@ interface SyncPopupProps {
 }
 
 function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupProps) {
-  // Always mounted when open (parent uses {open && <SyncPopup>}) — so open=true is correct here.
   useEscClose(true, onClose);
   const [status, setStatus] = useState<SyncStatus | null>(initialStatus);
   const [loading, setLoading] = useState(!initialStatus);
@@ -331,20 +306,15 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
   const main = useMainBackup(failAction, clearFailure);
   const log = useSyncLog();
   const openWarningDetails = useState<Record<string, boolean>>({});
-  // View stack: 'main' | 'add-type' | 'add-config' | 'edit'
   const [view, setView] = useState<'main' | 'add-type' | 'add-config' | 'edit'>('main');
   const [addType, setAddType] = useState<'drive' | 'github' | 'icloud' | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  // Derived once, so the Dialog header and the body below cannot disagree about
-  // which view is showing.
   const isWizard = view === 'add-type' || view === 'add-config';
-  // The wizard step's title and back, shown in THIS popup's shared header (small-fixes-3).
   const [wizardHeader, setWizardHeader] = useState<WizardHeaderInfo | null>(null);
   const closeWizard = () => { setView('main'); setAddType(null); setWizardPreselect(undefined); };
   const isEdit = view === 'edit' && !!editingId;
-  // Looked up ONCE and shared by the header and the form, so the title cannot
-  // name a different backend from the one being edited.
+  // Looked up once, so header and form cannot name different backends.
   const editingBackend = editingId ? (status?.backends?.find((b) => b.id === editingId) ?? null) : null;
   const claude = (window as any).claude;
 
@@ -370,8 +340,8 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
     } catch {}
   }, [claude, onRefresh]);
 
-  // While open, patch live fields from the status push, and refetch when the global marker advances. The epoch is in
-  // a ref so no refetch is scheduled from a setState updater.
+  // While open, patch live fields from the push and refetch when the epoch advances. The epoch
+  // is in a ref so no refetch is scheduled from a setState updater.
   const lastSeenEpochRef = useRef<number | null>(initialStatus?.lastSyncEpoch ?? null);
   useEffect(() => {
     const handler = (window as any).claude?.on?.statusData?.((data: any) => {
@@ -380,22 +350,18 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
       const advanced = epoch !== null && epoch !== lastSeenEpochRef.current;
       if (advanced) {
         lastSeenEpochRef.current = epoch;
-        // Fire-and-forget — refetches full status including per-backend markers
         refreshStatus();
       } else {
-        // Same cycle: just patch the cheap fields so timeAgo() re-renders tick forward
         setStatus(prev =>
           prev
             ? {
                 ...prev,
                 lastSyncEpoch: epoch ?? prev.lastSyncEpoch,
                 syncInProgress: data.syncInProgress ?? prev.syncInProgress,
-                // The same push says which backups are copying, so a row's "Uploading..." follows the backend between refreshes.
                 backends: Array.isArray(data.copyingBackendIds)
                   ? (prev.backends ?? []).map(b => (!!b.syncing === data.copyingBackendIds.includes(b.id) ? b : { ...b, syncing: data.copyingBackendIds.includes(b.id) }))
                   : prev.backends,
                 backupMeta: data.backupMeta ?? prev.backupMeta,
-                // Per-device recency rides the same push (feeds the device list).
                 lastSyncByDevice: data.lastSyncByDevice ?? prev.lastSyncByDevice,
               }
             : prev,
@@ -407,11 +373,11 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
     };
   }, [refreshStatus]);
 
-  // The status push is too slow to show a long upload finishing or failing, so poll while some backup is copying.
+  // The push is too slow to show a long upload finishing, so poll while something is copying.
   const anyCopying = !!status?.backends?.some(b => b.syncing);
   useEffect(() => {
     if (!anyCopying) return;
-    // A hidden window does no work; the next visible tick (or the 10 s push) catches up.
+    // Hidden window: no work.
     const timer = setInterval(() => { if (!document.hidden) void refreshStatus(); }, 3000);
     return () => clearInterval(timer);
   }, [anyCopying, refreshStatus]);
@@ -426,16 +392,13 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
     try {
       await claude.sync.dismissWarning(code);
       clearFailure();
-      // Fix: filter by w.code now that warnings are SyncWarning objects, not strings.
       setStatus(prev => prev ? { ...prev, warnings: prev.warnings.filter(w => w.code !== code) } : prev);
     } catch (e) { failAction("Couldn't dismiss that warning", e, () => { void handleDismiss(code); }); }
   }, [claude, failAction, clearFailure]);
 
-  // Wizard preselect: when a warning fix-action opens the wizard for a specific backend,
-  // we stash the backend id+type here so SyncSetupWizard jumps straight to the right flow.
+  // A warning's fix action preselects the backend the wizard should jump to.
   const [wizardPreselect, setWizardPreselect] = useState<{ id: string; type: 'drive' | 'github' | 'icloud' } | undefined>();
 
-  // The backup a warning's "Sign in again" is repairing, while the wizard is open for it.
   const reconnectBackend = wizardPreselect ? status?.backends.find(b => b.id === wizardPreselect.id) : undefined;
 
   const handleFixAction = useCallback(async (w: SyncWarning) => {
@@ -457,20 +420,19 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
         await (window as any).claude.shell.openExternal(action.payload.url);
         break;
       case 'retry':
-        // One upload path for this Retry and the menu's "Upload now": pushBackend returns { success: false } rather
-        // than throwing, and handlePushBackend reads it.
+        // pushBackend returns { success: false } rather than throwing.
         await handlePushBackend(action.payload.backendId);
         break;
       case 'dismiss':
         await handleDismiss(w.code);
         break;
       case 'recheck-settings':
-        // Asking for the status reads the settings file again, which retries a repair that could not be saved.
+        // Asking for status re-reads the settings file, retrying a repair that could not be saved.
         try { await refreshStatus(); clearFailure(); }
         catch (e) { failAction("Couldn't check the backup settings", e, () => { void handleFixAction(w); }); }
         break;
       case 'start-fresh':
-        // Sets the unreadable settings file aside (kept, dated) so backups can be set up again; the notice goes with it.
+        // Sets the unreadable settings file aside (kept, dated).
         try {
           await claude.sync.startFresh();
           clearFailure();
@@ -481,7 +443,6 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
   }, [status, claude, handleDismiss, handlePushBackend, refreshStatus, failAction, clearFailure]);
 
   if (loading) {
-    // Overlay layer L2 — theme-driven via Scrim/OverlayPanel (matches SettingsPanel popups).
     return (
       <>
         <Dialog
@@ -500,14 +461,8 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
   }
 
   return (
-    // Overlay layer L2 — theme-driven via Scrim/OverlayPanel (matches SettingsPanel popups).
     <>
-      {/* fill, not a fixed 640px: this panel swaps between its main view, the
-          setup wizard and the explainer, and would otherwise resize under the
-          cursor on every step. */}
-      {/* One header for every view: title, back and scroll body derive from the same state that picks the body. */}
-      {/* The loading view above carries no screen mark on purpose: `shoot`
-          waits for this one, so a picture never shows the spinner. */}
+      {/* No screen mark on the loading view: `shoot` waits for this one. */}
       <Dialog
         screen="settings/sync"
         open
@@ -522,7 +477,6 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
         onBack={
           showInfo ? () => setShowInfo(false)
             : isEdit ? () => { setView('main'); setEditingId(null); }
-              // A wizard step's own back; the first step goes back to Backup & sync.
               : isWizard ? (wizardHeader?.onBack ?? closeWizard)
               : undefined
         }
@@ -530,8 +484,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
         aria-label="Backup & sync"
         size="panel"
         fill
-        // The wizard still owns its body — each step has its own scroll area — but since
-        // small-fixes-3 its title and back are this popup's shared header.
+        // Each wizard step has its own scroll area.
         scrollBody={!isWizard}
       >
         {showInfo ? (
@@ -540,7 +493,6 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
             sections={SYNC_EXPLAINER.sections}
           />
         ) : (view === 'add-type' || view === 'add-config') ? (
-          // Guided setup wizard handles type selection, prereq check, OAuth, and config
           <WizardHeaderContext.Provider value={setWizardHeader}>
           <SyncSetupWizard
             initialType={addType ?? undefined}
@@ -549,8 +501,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
               // No catch: the wizard shows its error box only when this rejects.
               const added = await claude.sync.addBackend(instance);
               await refreshStatus();
-              // The first upload runs in the background (it can take minutes); the row shows "Uploading…" and any
-              // failure. With auto-backup off, nothing is attempted.
+              // The first upload runs in the background (it can take minutes); the row shows progress.
               if (instance.syncEnabled && typeof added?.id === 'string') void handlePushBackend(added.id);
             }}
             onClose={closeWizard}
@@ -559,8 +510,6 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
             reconnectRemote={reconnectBackend?.type === 'drive' ? (reconnectBackend.config?.rcloneRemote || 'gdrive') : undefined}
             onReconnect={reconnectBackend?.type === 'drive' ? async (remoteName) => {
               await reconnectDriveBackend(claude, reconnectBackend, remoteName);
-              // A good upload proves it works and clears the failure; the row shows "Uploading…" and any failure
-              // lands in its usual error box, so the wizard does not sit open for a long first upload.
               void refreshStatus().then(() => handlePushBackend(reconnectBackend.id));
             } : undefined}
           />
@@ -582,7 +531,6 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
             }}
           />
         ) : (
-        // 16px between groups (design guide, Settings spacing).
         <div className="space-y-4">
             {actionFailure && (
               <div ref={failureRef} className="scroll-mt-2">
@@ -610,12 +558,10 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
               />
             )}
 
-            {/* Removed projects and their GitHub backups. */}
             <RemovedProjectsCard removed={main.spacesStatus?.removed} />
 
             <SyncLogSection log={log} />
 
-            {/* Empty state before the first status arrives. */}
             {!status && !loading && (
               <div className="text-center py-6">
                 <div className="text-fg-muted text-sm mb-1">No sync data</div>
@@ -626,9 +572,6 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
         )}
       </Dialog>
 
-      {/* Connect-GitHub device-flow modal. Own L2 overlay so it sits above the
-          sync popup. onConnected refreshes github status + re-kicks a failed
-          enable; every close path aborts main's poll inside the modal. */}
       {main.showConnectGithub && (
         <ConnectGithubModal
           onClose={() => main.setShowConnectGithub(false)}

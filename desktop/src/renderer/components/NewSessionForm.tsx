@@ -1,5 +1,5 @@
-// The one owner of a new-chat form: its choices, the step from a picked model to a create, and its fields.
-// Hosts (session menu, Welcome screen, buddy and Pages) keep their own buttons and what happens after Create.
+// Owns a new-chat form: choices, model → create, fields. Hosts keep their buttons and what
+// follows Create.
 import { useCallback, useState } from 'react';
 import FolderSwitcher from './FolderSwitcher';
 import { Toggle } from './ui';
@@ -26,7 +26,7 @@ export interface NewSessionPick {
   binding: Binding | undefined;
   preset: PresetId | undefined;
   skipPermissions: boolean;
-  /** Claude alias, or Antigravity's own model id (undefined = its default). */
+  /** Claude alias, or Antigravity's model id (undefined = its default). */
   model: string | undefined;
 }
 
@@ -34,7 +34,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   const [cwd, setCwd] = useState('');
   const [dangerous, setDangerous] = useState(false);
   const [model, setModel] = useState<string>('sonnet');
-  // Antigravity's own model id, apart from the Claude alias so neither can ride into the other's create.
+  // Separate from the Claude alias so neither leaks into the other's create.
   const [agyModel, setAgyModel] = useState<string | undefined>(undefined);
   const [runtime, setRuntime] = useState<Runtime>(() => defaultRuntime());
   const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
@@ -43,7 +43,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   const { gate: gateSkip, dialog: skipDialog } = useFirstTimeGate('skip-permissions', warning);
   const { gate: gateSmallModel, dialog: smallModelDialog } = useFirstTimeGate('small-model', warning);
 
-  // The picker speaks ModelChoice; create speaks runtime plus alias or binding. Derived, so there is one answer.
+  // The picker speaks ModelChoice; create needs runtime plus alias or binding. Derived.
   const modelChoice: ModelChoice | null = runtime === 'antigravity'
     ? { runtime: 'antigravity', ...(agyModel ? { modelId: agyModel } : {}) }
     : runtime === 'native'
@@ -52,7 +52,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
           : null)
       : { runtime: 'claude', alias: model };
 
-  // Stable: only state setters.
+  // Stable: only setters.
   const applyModelChoice = useCallback((c: ModelChoice) => {
     if (c.runtime === 'claude') {
       setRuntime('claude');
@@ -66,7 +66,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     }
   }, []);
 
-  /** Open on the saved defaults. `startModel` names the provider; `model` is only ever a Claude alias. */
+  /** Open on saved defaults. `model` is only ever a Claude alias. */
   const load = useCallback((start: NewSessionStart) => {
     setCwd(start.cwd);
     setDangerous(start.skipPermissions || false);
@@ -74,25 +74,23 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     if (start.startModel) applyModelChoice(start.startModel);
   }, [applyModelChoice]);
 
-  /**
-   * Run `proceed` with the form's choices, after the small-model explainer when it applies.
-   * `agyGate` is the host's own Antigravity notice, asked before the form closes.
-   */
+  /** Run `proceed` with the choices, after the small-model explainer if needed. `agyGate` is the
+   *  host's Antigravity notice, asked before the form closes. */
   const create = (proceed: (pick: NewSessionPick) => void, agyGate?: (go: () => void) => void) => {
     const picked = runtime === 'native' ? nb.effectiveBinding : null;
     if (runtime === 'native' && !picked) return; // Create is disabled for this too
     const go = () => {
-      // Remembered only once the create goes ahead: a cancelled one leaves no trace.
+      // Remembered only once the create goes ahead.
       if (picked) persistLastBinding(picked);
       proceed({
         binding: picked ?? undefined,
         preset: runtime === 'native' ? preset : undefined,
-        // Claude Code only: a value left from an earlier Claude pick must not ride along.
+        // Claude Code only: don't carry an earlier pick.
         skipPermissions: runtime === 'claude' ? dangerous : false,
         model: runtime === 'antigravity' ? agyModel : model,
       });
     };
-    // The catalog row gives the label and, for a local model, the size that decides when the name has no parameter count.
+    // The catalog row gives the label and, for local models, the size.
     const row = picked ? nb.modelCatalog.find((m) => m.providerId === picked.providerId && m.id === picked.modelId) : undefined;
     const small = runtime !== 'antigravity' && isSmallModel({
       modelId: picked ? picked.modelId : model,
@@ -119,7 +117,7 @@ export type NewSessionFormState = ReturnType<typeof useNewSessionForm>;
 /** Project folder, model, provider extras and Skip permissions, as rows of the host's own column. */
 export function NewSessionFields({ form, onManageProjects, onManageModels }: {
   form: NewSessionFormState;
-  /** Left off where there is no Projects screen to open; the picker then offers "Add a folder…". */
+  /** Omit where there is no Projects screen. */
   onManageProjects?: () => void;
   onManageModels?: () => void;
 }) {
@@ -130,7 +128,7 @@ export function NewSessionFields({ form, onManageProjects, onManageModels }: {
         <label className="text-xs font-medium text-fg-muted mb-1 block">Project folder</label>
         <FolderSwitcher value={form.cwd} onChange={form.setCwd} onManageProjects={onManageProjects} />
       </div>
-      {/* One model list: the runtime is derived from the pick, so nobody is asked "which runtime?". */}
+      {/* One model list: runtime derives from the pick. */}
       <div>
         <label className="text-xs font-medium text-fg-muted mb-1 block">Model</label>
         <ModelPicker value={form.modelChoice} onSelect={form.applyModelChoice} includeAntigravity onManageModels={onManageModels} />
@@ -138,7 +136,7 @@ export function NewSessionFields({ form, onManageProjects, onManageModels }: {
       {runtime === 'native' && nb.nativeSupported && (
         <NativeExtras nb={nb} preset={form.preset} onPreset={form.setPreset} />
       )}
-      {/* Claude Code only: the other engines have no permission flow for it to bypass. */}
+      {/* Claude Code only: others have no permission flow. */}
       {runtime === 'claude' && (
         <>
           <div className="flex items-center justify-between">
@@ -148,7 +146,7 @@ export function NewSessionFields({ form, onManageProjects, onManageModels }: {
             </label>
             <Toggle
               checked={form.dangerous}
-              // Turning on goes through the first-time warning; turning off never asks.
+              // Only turning on warns.
               onChange={(next) => (next ? form.gateSkip(() => form.setDangerous(true)) : form.setDangerous(false))}
               tone="danger"
               aria-label="Skip permissions"
