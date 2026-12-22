@@ -7,7 +7,7 @@ import { isContextOverflow, ContextCannotFitError } from '../providers/context-o
 import { capResultAndSave } from './tool-result-room';
 import { imageTooLarge, manyImageEdgeLimit } from '../providers/image-too-large';
 import { attemptWasCostly } from './retry-cost';
-import { classifyFailure, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, longWaitLine, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
+import { classifyFailure, isToolsRefusal, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, longWaitLine, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
 import { checkInternet as realCheckInternet } from '../network-check';
 import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress, retryWithoutThinkingOptions, THOUGHT_BUT_NO_ANSWER_TEXT, type StepOptions } from './truncation-recovery';
 import { judgeToolCall } from './tool-loop-guard';
@@ -130,7 +130,7 @@ import { parseToolArgs } from './tool-args';
 import { PermissionCallbackFailure, permissionCallback, finalizeRemainingCalls, unexpectedToolThrowResult } from './tool-group-finalization';
 import { appendUserHistory, claimBusyMessage, supersedeToolGroup, userMessageData, type UserPart, type ModelAttachment } from './busy-message-boundary';
 import type { AskRequest, AskDecision } from './permission-broker';
-import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits } from './capability-profile';
+import { rememberNoTools, CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits } from './capability-profile';
 import { adaptForWire, encodeImagesForWire } from './wire-adapter';
 import { LocalPrewarm } from './local-prewarm';
 import { StepStreams, STALL_RETRY, validParallelToolCall } from './step-stream';
@@ -282,6 +282,8 @@ interface StepResult {
   reasoningText?: string;
   reasoningSigned?: boolean;
 }
+
+const NO_TOOLS_NOTE = 'This model has no tools here: you cannot read or change files, run commands or search. Answer in text, and say so if asked to do one of those.';
 
 function mapStopReason(finishReason: string | undefined): string {
   switch (finishReason) {
@@ -753,7 +755,11 @@ export class HarnessSession extends EventEmitter {
     this.emitEvent('subagent-usage', data);
   }
 
-  private get systemText(): string { return this.opts.systemPrompt ?? this.opts.harness.systemPrompt; }
+  private get systemText(): string {
+    const text = this.opts.systemPrompt ?? this.opts.harness.systemPrompt;
+    // The prompt is never reassembled, so one written for tools needs telling; else the model pretends to use them.
+    return this.profile.supportsTools ? text : `${text}\n\n${NO_TOOLS_NOTE}`;
+  }
 
   private requestSizingIdentity(): string {
     // Never mix a measured count with another model's or tool set's.
@@ -879,7 +885,7 @@ export class HarnessSession extends EventEmitter {
       systemPrompt: this.systemText,
       presetName: this.opts.harness.name,
       injectionBudgetTokens: this.profile.injectionBudgetTokens,
-      toolNames: [...this.toolByName.keys()],
+      toolNames: this.profile.supportsTools ? [...this.toolByName.keys()] : [],
       droppedMcpServers: [...this.tools.dropped],
       skills: ((c) => c.list().map((sk) => ({ ...sk, scope: c.scopeOf?.(sk.id) })))(this.tools.scopedSkills()), // scope: the panel's Global/Project tabs sort on it
       // Small models get no Skill tool, though /name still works.
@@ -1439,7 +1445,7 @@ export class HarnessSession extends EventEmitter {
         this.continuationBinding = modelContinuationBinding;
       }
       this.dropForeignThinking(modelContinuationBinding, openAIContinuationBinding(model) !== undefined);
-      const aiTools = this.buildAiTools();       // {} when no tools → v0 chat path
+      let aiTools = this.buildAiTools();         // {} when no tools → v0 chat path
 
       // Real input tokens drive the next compaction check.
       let lastInputTokens = 0;
@@ -1511,6 +1517,16 @@ export class HarnessSession extends EventEmitter {
               capRetried = true;
               this.turnCapOverride = capFix.cap;
               log('INFO', 'HarnessSession', 'reply cap lowered after a provider refusal, retrying once', { sessionId: this.opts.sessionId, reason: capFix.reason, cap: capFix.cap });
+              continue;
+            }
+            // A model that cannot take tools (an Ollama or LM Studio model) refuses every request that offers them:
+            // ask again without, and stay that way. Self-limiting: the retry offers none.
+            if (replayable && Object.keys(aiTools).length > 0 && isToolsRefusal(err)) {
+              rememberNoTools(this.binding);
+              this.profile = { ...this.profile, supportsTools: false };
+              aiTools = this.buildAiTools();
+              this.prefixMoved = true;
+              this.emit('tools-refused');
               continue;
             }
             // Refused replayed thinking: drop it, remember the route, retry once.

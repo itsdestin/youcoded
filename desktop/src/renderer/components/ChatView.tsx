@@ -3,6 +3,7 @@ import { KeepGoingRow } from './KeepGoingRow';
 import { ReadAloudHost } from './read-aloud/ReadAloudHost';
 import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
+import { useNoToolsNotice } from '../hooks/useNoToolsNotice';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
 import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
@@ -130,6 +131,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const native = provider === 'native';
   const activeProviderType = useModelProviderType(native ? model : null, native ? providerType : null, !visible);
   const state = useChatState(sessionId, { paused: !visible }); // WHY paused: hidden, it redrew per streamed word; live again on show (see useChatState)
+  useNoToolsNotice(sessionId, state.sessionContext);
   const dispatch = useChatDispatch();
   // The control card's Try again reads this chat's live state (a refused retry leaves when the reply ends).
   // A ref, not a new subscription, so no row re-renders.

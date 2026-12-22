@@ -1476,10 +1476,10 @@ describe('NativeSessionHost', () => {
     });
 
     // OpenRouter has no vision default, so only the closure's `true` can make this pass.
-    it('a discovered supportsVision:true from visionSupportFor reaches the resolved profile', async () => {
+    it('a discovered supportsVision:true from catalogSupportFor reaches the resolved profile', async () => {
       const h = new NativeSessionHost(
         new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
-        async () => true,
+        async () => ({ vision: true }),
       );
       await h.create({ sessionId: 'v', cwd: root, binding: { providerId: 'openrouter', modelId: 'vision-model' } });
       expect(profileOf(h, 'v').supportsVision).toBe(true);
@@ -1490,7 +1490,7 @@ describe('NativeSessionHost', () => {
     it('a discovered supportsVision:true reaches the profile of a LOCAL-ENGINE binding too', async () => {
       const h = new NativeSessionHost(
         new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
-        async () => true,
+        async () => ({ vision: true }),
       );
       await h.create({ sessionId: 'lv', cwd: root, binding: { providerId: 'local', modelId: 'mystery-3b' } });
       expect(profileOf(h, 'lv').supportsVision).toBe(true);
@@ -1503,15 +1503,32 @@ describe('NativeSessionHost', () => {
     it('a discovered supportsVision:false keeps a LOCAL-ENGINE profile text-only', async () => {
       const h = new NativeSessionHost(
         new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
-        async () => false,
+        async () => ({ vision: false }),
       );
       await h.create({ sessionId: 'lt', cwd: root, binding: { providerId: 'local', modelId: 'mystery-3b' } });
       expect(profileOf(h, 'lt').supportsVision).toBe(false);
       await h.destroyAll();
     });
 
+    // The tools fact travels the same way, and the chat's record says so for the one-line notice.
+    it('a catalog that says no tools gives a chat-only profile and marks the session record', async () => {
+      const h = new NativeSessionHost(
+        new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
+        async (b) => (b.modelId === 'chat-only' ? { tools: false } : null),
+      );
+      const contexts: any[] = [];
+      h.on('session-context', (e: any) => contexts.push(e.context));
+      await h.create({ sessionId: 'nt', cwd: root, binding: { providerId: 'openrouter', modelId: 'chat-only' } });
+      expect(profileOf(h, 'nt').supportsTools).toBe(false);
+      expect(contexts.at(-1).noTools).toBe(true);
+      expect(contexts.at(-1).tools).toEqual([]);
+      await h.setBinding('nt', { providerId: 'openrouter', modelId: 'gpt-4o' });
+      expect(contexts.at(-1).noTools).toBeUndefined();
+      await h.destroyAll();
+    });
+
     // null ("no source could answer") leaves the profile as resolved: supportsVision false.
-    it('visionSupportFor returning null leaves the profile exactly as it was before this task', async () => {
+    it('catalogSupportFor returning null leaves the profile exactly as it was before this task', async () => {
       const h = new NativeSessionHost(
         new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
         async () => null,

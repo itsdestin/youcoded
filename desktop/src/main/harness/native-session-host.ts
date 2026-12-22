@@ -32,7 +32,7 @@ import { getShell } from './tools/bash';
 import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUCTIVE_DENY_LIST, type NativePermissionMode, type PermissionDecision, type PermissionRule } from '../../shared/permission-types';
 import { assembleSystemPrompt, assembleSystemPromptParts, gitSnapshotAsync } from './prompt-assembly';
 import { prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
-import { resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
+import { refusedTools, resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
 import { deviceTools } from './tools';
 import type { ToolServices, SpecialistReservation, SpecialistSpawnOpts, SpecialistManageOutcome, SpecialistResumeOutcome } from './tools/types';
 import { timeSessionSetup } from '../session-setup-timing';
@@ -387,9 +387,9 @@ export class NativeSessionHost extends EventEmitter {
     private contextAndSlotsFor: (binding: ModelBinding, mode?: ContextMode) => Promise<{ contextLength: number | null; totalSlots: number | null; onThisComputer?: boolean; maxOutputTokens?: number | null; contextMode?: ContextMode }>,
     // Null = unknown provider, which gets the cloud-safe profile.
     private providerTypeFor: (binding: ModelBinding) => Promise<ProfileProviderType | null>,
-    // Vision support from the catalog's input modalities (OpenRouter, local engine). Null = no answer: the profile
-    // default applies. Never throws.
-    private visionSupportFor: (binding: ModelBinding) => Promise<boolean | null>,
+    // What the catalog says the model takes: pictures (OpenRouter, local engine) and tools. Null = no answer: the
+    // profile defaults apply. Never throws.
+    private catalogSupportFor: (binding: ModelBinding) => Promise<{ vision?: boolean; tools?: boolean } | null>,
     // Null = no published price. Never zero, which would show a metered turn as free.
     private pricingFor: (binding: ModelBinding) => Promise<ModelPricing | null> = async () => null,
     // Saved "Always allow" rules per project; the default keeps tests off disk.
@@ -688,9 +688,10 @@ export class NativeSessionHost extends EventEmitter {
     const type = (await this.providerTypeFor(binding)) ?? 'openrouter';     // unknown → cloud-safe default
     // The registry ceiling is for local models only: a hosted id can match a local family and be wrongly capped.
     const contextLength = type === 'local-engine' ? effectiveContextForModel(raw, binding.modelId) : raw;
-    const discoveredVision = (await this.visionSupportFor(binding)) ?? undefined;
+    const support = await this.catalogSupportFor(binding);
     const profile = resolveProfile({
-      providerType: type, modelId: binding.modelId, contextLength, supportsVision: discoveredVision, maxOutputTokens,
+      providerType: type, modelId: binding.modelId, contextLength, supportsVision: support?.vision, maxOutputTokens,
+      supportsTools: refusedTools(binding) ? false : support?.tools,
       // Undefined for every non-local binding.
       totalSlots: discoveredSlots,
       onThisComputer,
@@ -880,6 +881,7 @@ export class NativeSessionHost extends EventEmitter {
     this.retainModel(sessionId, session.binding.modelId); // ref-count this model
     // 'remember-rule' is a plain emitter event, not a transcript event.
     session.on('remember-rule', (rule: PermissionRule) => this.rememberRule(sessionId, cwd, rule));
+    session.on('tools-refused', () => this.republishWindow(sessionId, entry));
     session.on('transcript-event', (event: TranscriptEvent) => {
       // Counted at the injection itself, as proof it happened.
       if (event.type === 'user-message' && event.data.injected) entry.noticeReceipts = (entry.noticeReceipts ?? 0) + 1;
@@ -929,6 +931,7 @@ export class NativeSessionHost extends EventEmitter {
       skillsOffered: inv.skillsOffered,
       tools: inv.toolNames,
       droppedMcpServers: inv.droppedMcpServers,
+      ...(session.profileSnapshot.supportsTools ? {} : { noTools: true as const }),
     };
   }
 
@@ -937,8 +940,9 @@ export class NativeSessionHost extends EventEmitter {
   private republishWindow(sessionId: string, entry: LiveEntry): void {
     const prev = entry.sessionContext;
     if (!prev) return;
-    const next: SessionContext = { ...prev, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
-    if (next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens
+    const noTools = entry.session.profileSnapshot.supportsTools ? undefined : true as const;
+    const next: SessionContext = { ...prev, noTools, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
+    if (next.noTools === prev.noTools && next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens
       && JSON.stringify(next.contextSize) === JSON.stringify(prev.contextSize)
       && JSON.stringify(next.effort) === JSON.stringify(prev.effort)) return;
     entry.sessionContext = next;
