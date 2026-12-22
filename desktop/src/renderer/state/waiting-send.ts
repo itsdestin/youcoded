@@ -1,7 +1,7 @@
 // waiting-send.ts — sends a past chat's waiting message (past-chat-reader.ts) once the chat has opened while a DIFFERENT chat is on screen.
 //
-// WHY: the one message box belongs to the chat on screen, and it is what sends a waiting message. A chat that opens without taking the screen
-// (the person moved on) has no box, so the message would sit unsent until somebody looked at it. The same checks and the same senders apply.
+// A chat that opens without taking the screen has no message box, so its waiting message would
+// sit unsent. Same checks and senders as the box.
 import type { SessionProvider } from '../../shared/types';
 import type { ChatAction, SessionChatState } from './chat-types';
 import { buildOutgoingMessage } from '../components/outgoing-message';
@@ -28,8 +28,8 @@ export function sendWaitingOffScreen({ tabId, provider, session, dispatch, toast
   const held = peekFirstMessage(tabId);
   if (!held) return;
   if (nativeStartupBlocked(getNativeStartup(tabId))) return; // a built-in chat that is not ready yet (no other kind has a startup state): it goes out when it is, or when looked at
-  // WHY left waiting: a slash command acts on the screen it is typed in (menus, pickers), so it runs when the chat is opened. In an Antigravity
-  // chat that is only the few YouCoded answers itself (Compact, Clear, the usage card), which agy must never get as a message; the rest are agy's.
+  // A slash command acts on its screen's menus, so it waits until opened. In an Antigravity chat
+  // that is only the app's own commands, which agy must never get as a message.
   if (provider === 'antigravity' ? isAppCommandInAgyChat(held.words) : held.words.trimStart().startsWith('/')) return;
   takeFirstMessage(tabId);
   const outgoing = buildOutgoingMessage(held.words, held.paths);

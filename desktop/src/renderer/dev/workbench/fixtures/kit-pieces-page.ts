@@ -1,17 +1,8 @@
-// Workbench only: one page that shows every piece of the Pages style kit Destin picked on
-// pages-kit-questions (2026-10-16) — the status pill, the notice box with its Details fold, the
-// loading line, the full-screen error, the switch, the search box beside filter chips, the fold
-// row, the inner box, the one-line chip row, the outlined button, the tapered divider, the raised
-// card, the scroll fade, and the dropdown with its "Add another…" foot action (moved here from the
-// removed Week planner sample, 2026-10-16) — so the kit can be photographed in every theme and at phone width.
-//
-// WHY its own page, listed only with `?pagesKit=` (mock-shim.ts): the sample Pages stay exactly as
-// they are (K-5 "leave"), and the Pages list on every other screen keeps its cards.
-//
-// Written the way the page-builder skill tells an author to write a page: kit classes only, its
-// sections as `.yc-section`s so the phone width folds them (the first open). `data.open` (set by
-// `?pagesKit=<section>`) opens another section first, so each one can be photographed at phone
-// width.
+// One page showing every piece of the Pages style kit, for photographing in every theme and at phone
+// width. Listed only with `?pagesKit=` (mock/pages.ts) so other screens keep their cards.
+// 
+// Written as the page-builder skill says: kit classes only, `.yc-section`s that fold at phone width.
+// `?pagesKit=<section>` sets `data.open` to open that section.
 import type { PageDocument } from '../../../../shared/pages-types';
 
 const KIT_PIECES_HTML = `<!doctype html>
@@ -208,7 +199,6 @@ const KIT_PIECES_HTML = `<!doctype html>
 </script>
 </body></html>`;
 
-/** The kit showcase, opening `open` first at phone width when given. */
 export function kitPiecesPage(open: string | null): PageDocument {
   return {
     id: 'page-kit-pieces',

@@ -1,7 +1,6 @@
-// Here-documents cut out of a command the way bash does it. WHY a reader of its own beside shell-words.ts's careful one: where a
-// here-document, a quote or a `$( )` ends decides which lines are commands, and each wrong guess left lines bash runs unjudged
-// (a commit message that says "case", then a note with an apostrophe). splitHeredocs judges both readings; the strictest answer wins.
-// tests/permission-checks-bash-oracle.test.ts holds this reader to what bash really runs.
+// Here-documents cut out of a command the way bash does it. Where a here-document, quote or `$( )` ends decides which
+// lines are commands, so splitHeredocs judges both readings and the strictest answer wins.
+// tests/permission-checks-bash-oracle.test.ts holds this to what bash really runs.
 import { spend } from './work-limit';
 import type { HeredocBody } from './shell-words';
 
@@ -130,7 +129,7 @@ export function asBashCuts(text: string, asks: Asks): { text: string; script: st
       const lineEnd = text.indexOf('\n', i);
       waiting.push({
         delimiter: m[2].replace(/\\(.)|['"]/g, '$1'), quoted: /['"\\]/.test(m[2]), strip: m[1] === '-',
-        // WHY at most 300 characters each side: a line of many `<<A` would otherwise be read again for each one.
+        // At most 300 chars each side: a line of many `<<A` would otherwise be re-read for each one.
         feeder: asks.feeder(text.slice(Math.max(lineStart, i - 300), i), text.slice(i + m[0].length, Math.min(lineEnd === -1 ? text.length : lineEnd, i + 300))),
       });
       out.push(text.slice(from, i), '</dev/null');

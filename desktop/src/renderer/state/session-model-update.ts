@@ -1,7 +1,7 @@
 // Writing a switched model onto the chat it was switched in.
 //
-// WHY its own module: a model switch can answer after the person moved to another chat. The answer names its chat, and the
-// handler here has no way to read the chat on screen at all. Kept out of App so a test can drive it behind the real popup.
+// A switch can answer after the person moved chats: the answer names its chat, and this cannot
+// read the chat on screen. Separate so a test can drive it.
 import type { SessionRegistryAction } from './session-registry';
 
 /** The model popup's onNativeModelChanged: writes the switched model onto the chat the answer names. */

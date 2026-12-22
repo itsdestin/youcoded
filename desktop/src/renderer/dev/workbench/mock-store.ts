@@ -4,8 +4,7 @@ export interface MockStore {
   getState(): MockState;
   setState(fn: (s: MockState) => MockState): void;
   subscribe(fn: () => void): () => void;
-  /** When true every write channel resolves {ok:false} WITHOUT mutating, so the
-   *  real components' optimistic-revert paths actually run (spec §3.3). */
+  /** When true every write resolves {ok:false} without mutating, so optimistic-revert paths run. */
   refuseWrites: boolean;
 }
 
@@ -20,8 +19,7 @@ export function createStore(scenario: ScenarioId): MockStore {
     },
     subscribe(fn) {
       subs.add(fn);
-      // Braces matter: `subs.delete(fn)` returns a boolean, and an arrow
-      // returning it would not match a `() => void` unsubscribe.
+      // Braces: `subs.delete` returns a boolean, which would not match `() => void`.
       return () => { subs.delete(fn); };
     },
     refuseWrites: scenario === 'refused',

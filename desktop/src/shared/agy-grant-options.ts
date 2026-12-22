@@ -5,10 +5,10 @@ import { downloadHostVerdict } from './download-host';
 import { withinLimit } from './work-limit';
 
 /**
- * Native's choices minus two that would not hold here. WHY no "each part on its own" for a joined-up command: the card does not offer it
- * for Antigravity. WHY no "this website only" for a download that follows links: in a native chat the app runs the download and stops it at
- * another website; Antigravity runs its own, so nothing would. `sites` false = no "this website only" at all: where the shell is not
- * measured (Mac, Windows: main/agy/grants.ts strictShell) that answer never applies, and the card asked again after it (Destin, 2026-12-21).
+ * Native's choices minus two that would not hold here. No "each part on its own" for a joined-up command: the card does not offer it
+ * for Antigravity. No "this website only" for a download that follows links: Antigravity runs its own download, so nothing would stop
+ * it at another website. `sites` false = no "this website only" at all: where the shell is not measured (main/agy/grants.ts strictShell)
+ * that answer never applies, and the card would ask again after it.
  */
 export const agyGrantOptions = (command: string, sites = true): GrantOption[] => withinLimit(() => grantOptions(command, sites), () => []);
 

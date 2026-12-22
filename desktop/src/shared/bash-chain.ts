@@ -1,26 +1,16 @@
-// Joined-up shell commands (`cd app && npm test`) split into their parts, so "Always allow"
-// can remember each part on its own and the engine can check each part on its own.
+// Joined-up shell commands (`cd app && npm test`) split into parts, so "Always allow" can remember and the engine can
+// check each part on its own. In shared/ so the engine, the grant derivation (bash-grant-shapes) and the card agree.
 //
-// WHY this is its own module in shared/: three readers must agree on what "a part" is — the
-// engine (permission-engine / native-session-host decide each part), the grant derivation
-// (bash-grant-shapes decides what to REMEMBER per part) and the card (lists the parts). One
-// splitter, so what the card promised and what the engine honours cannot drift apart.
-//
-// WHAT it is: an ALLOWLIST splitter. It splits only text it fully understands — plain words,
-// quoted runs, and the operators && || ; | — and returns null for ANYTHING else (variables,
-// substitutions, redirects other than the three harmless ones, backslashes, comments,
-// background `&`, new lines, subshell/brace groups). null means "treat the line as one opaque
-// command", which is today's behaviour: only a word-for-word grant can cover it.
-// Modelled on how Claude Code (each part must be allowed) and Codex (a line with
-// substitutions or redirects is judged whole, never split) treat the same problem.
+// An ALLOWLIST splitter: plain words, quoted runs and && || ; | only; null for anything else (variables,
+// substitutions, other redirects, backslashes, comments, `&`, new lines, groups). null = one opaque command,
+// which only a word-for-word grant can cover.
 
 import { spend, withinLimit, type Allowance } from './work-limit';
 
-/** Most parts a chain may have before it is judged whole (a long chain is not an everyday command). */
+/** Most parts a chain may have before it is judged whole. */
 const MAX_CHAIN_PARTS = 8;
 
-// Harmless redirects removed from a part before it is judged: throw output away, or merge errors
-// into the output. The same two shapes the built-in read-only list accepts.
+// Harmless redirects removed from a part before it is judged; the same shapes the built-in read-only list accepts.
 const HARMLESS_REDIRECT = /^(?:2>&1|1>\/dev\/null|2>\/dev\/null|>\/dev\/null)(?=[\s;|&]|$)/;
 
 /** Split a command line into its parts, or null when it is not a plain chain of at least two parts. */
@@ -30,13 +20,12 @@ function cutChain(command: string): string[] | null {
   spend(2 * command.length);
   const parts: string[] = [];
   let current = '';
-  // WHY kept apart: asking the text itself copies all of it each time, which for a long command took longer than every other check.
+  // WHY kept apart: asking the text itself copies all of it each time, too slow for a long command.
   let spaced = false;
   let i = 0;
   const n = command.length;
   const push = (): boolean => {
-    // WHY no whitespace collapsing here: spaces inside quotes are part of a name (`'a  b'` is not `'a b'`).
-    // Unquoted runs are already collapsed as they are appended below.
+    // No collapsing here: spaces inside quotes are part of a name. Unquoted runs are collapsed as appended.
     const text = current.trim();
     if (text === '') return false; // empty command around an operator: `; ls`, `ls &&`
     parts.push(text);
@@ -86,7 +75,7 @@ function cutChain(command: string): string[] | null {
     const code = c.charCodeAt(0);
     if (code < 0x20 || code === 0x7f || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e)
       || (code >= 0x2066 && code <= 0x2069) || code === 0xfeff) return null;
-    // WHY: collapse unquoted whitespace here (not after the fact) so quoted text is left untouched.
+    // Collapse unquoted whitespace here (not after the fact) so quoted text is left untouched.
     if (/\s/.test(c)) { if (!spaced) current += ' '; spaced = true; i++; continue; }
     current += c; spaced = false; i++;
   }
@@ -95,11 +84,9 @@ function cutChain(command: string): string[] | null {
   return parts;
 }
 
-/** A `cd` that only steps down into a named folder below the current one: `cd app`, `cd src/ui`. Returns the folder
- *  ('' for a bare `cd`'s absence is not accepted), or null if this part is not such a step.
- *
- *  WHY so narrow: `cd /etc`, `cd ~`, `cd ..` and `cd -` leave the project, and the grants on the other parts were made
- *  for the project. Those parts are NOT waved through — they need their own word-for-word grant like any command. */
+/** The folder of a `cd` that only steps down below the current one (`cd app`, `cd src/ui`), else null.
+ *  WHY so narrow: `cd /etc`, `~`, `..`, `-` leave the project the other parts' grants were made for, so
+ *  they need their own word-for-word grant. */
 export function plainCdTarget(part: string): string | null {
   const m = /^cd ([A-Za-z0-9_][A-Za-z0-9_.@%+=,:-]*(?:\/[A-Za-z0-9_.@%+=,:-]+)*)\/?$/.exec(part);
   if (!m) return null;

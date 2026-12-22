@@ -1,4 +1,4 @@
-// Freeze hunt 2026-10-22, item 3: which entries a long conversation draws on first mount.
+// Which entries a long conversation draws on first mount.
 import { describe, it, expect } from 'vitest';
 import type { AssistantTurn, TimelineEntry } from './chat-types';
 import { FIRST_DRAW_MIN_ENTRIES, FIRST_DRAW_MIN_KEEP, FIRST_DRAW_PX, estimateEntryHeight, planFirstDraw, timelineEntryKey } from './first-draw-plan';

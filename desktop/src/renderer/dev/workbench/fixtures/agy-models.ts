@@ -1,5 +1,5 @@
-// Fake Antigravity model rows for the workbench's `providers.catalog` (same shape main/agy/catalog-rows.ts sends: one row per model FAMILY,
-// agy's own ids and display names in agy's own order, `agy.levels` = that family's thinking levels in agy's words, `agy.current` on its default).
+// Fake Antigravity rows for `providers.catalog`, in main/agy/catalog-rows.ts's shape: one row per model
+// family, `agy.levels` = its thinking levels, `agy.current` on the default.
 const lv = (...v: string[]) => v.map((value) => ({ value, name: value === 'xhigh' ? 'Extra' : value[0].toUpperCase() + value.slice(1) }));
 const row = (id: string, label: string, levels: Array<{ value: string; name: string }>, current = false) =>
   ({ id, providerId: 'antigravity', label, agy: { status: 'ready', levels, ...(current ? { current: true, defaultLevel: 'high' } : {}) } });

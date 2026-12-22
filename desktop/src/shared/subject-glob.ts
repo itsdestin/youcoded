@@ -1,10 +1,6 @@
-// Lives in shared/ because the renderer's deny-list copy module
-// (components/permissions/deny-list-copy.ts) must classify with the SAME
-// matcher the engine decided with — two matchers would eventually disagree.
-// Tiny glob for permission SUBJECTS (bash command strings, relative paths).
-// Homegrown on purpose: no new dep, and `*` must cross path separators here
-// ("git push*" must match "git push origin x") — unlike file globbing.
-// `*` also matches the empty string, so a bare "git push" matches "git push*".
+// In shared/ so the renderer's deny-list copy classifies with the SAME matcher the engine decides with.
+// Tiny glob for permission SUBJECTS: `*` crosses path separators and matches empty ("git push*" matches "git push"),
+// unlike file globbing.
 import type { PermissionRule } from './permission-types';
 import { CODE_RUNNING_CORPUS, HOSTILE_CORPUS } from './bash-hostile-corpus';
 import { riskyVariant } from './bash-risky-variants';
@@ -91,17 +87,9 @@ function commandsOf(command: string): string[] {
   return single.lines;
 }
 
-/** Each one starts a SECOND command, or redirects the first one's output.
- *  subjectMatches compiles '*' to [\s\S]* on purpose — that is what lets the
- *  deny-list's '* rm *' catch 'cd repo && rm -rf x' — which means a trailing '*'
- *  in a GRANT would cross them too.
- *
- *  WHY '&' is listed on its own and not only inside '&&' (2026-09-10 security
- *  review): a single '&' backgrounds the command in front of it and starts the
- *  NEXT one at once, so 'a & b' runs b too — and a grant for 'a*' used to cover
- *  it. '&&' stays in the list for readability; '&' alone would catch it. A lone
- *  TRAILING '&' is not a second command and is exempted below. '\r' is a new
- *  line to PowerShell. */
+/** Each starts a SECOND command or redirects output. `*` compiles to [\s\S]* so deny rules catch 'cd repo && rm -rf x', so a
+ *  grant's trailing `*` would cross these too. '&' is listed alone because a single one starts the next command; a lone
+ *  TRAILING '&' is exempted below. '\r' is a new line to PowerShell. */
 export const SHELL_OPERATORS: readonly string[] = ['&&', '&', '||', ';', '|', '`', '$(', '>', '<', '\n', '\r'];
 
 /** PowerShell — the Windows fallback when Git Bash is absent (tools/bash.ts
@@ -115,14 +103,8 @@ export const POWERSHELL_OPERATORS: readonly string[] = ['(', '@', '{'];
  *  background", with nothing after it. */
 const TRAILING_BACKGROUND = /(?<![&>|])&\s*$/;
 
-/** Flags that change WHAT a bounded grant does rather than how it does it.
- *  `git push --delete origin feat/x` matches a rule built for
- *  `git push origin feat/x` — the wildcard sits between them — and deletes the
- *  branch the grant is named after. `--prune` deletes every OTHER branch on the
- *  remote; `--all` and `--mirror` push refs the grant never mentioned; `--force`
- *  and `--hard` destroy history rather than adding to it; `--no-verify` skips the
- *  checks the repo runs before a push, which is a behaviour change hiding inside
- *  what otherwise looks like the same command with one more option. */
+/** Flags that change WHAT a bounded grant does: `git push --delete origin x` matches a rule for `git push origin x` and
+ *  deletes the branch; --prune, --all, --mirror, --force, --hard and --no-verify likewise widen it. */
 export const BOUNDED_RUNG_VETO: readonly string[] = [
   '--delete', '-d', '--prune', '--mirror', '--all',
   '--force', '-f', '--force-with-lease', '--hard', '--no-verify',
@@ -173,22 +155,19 @@ function covers(rule: PermissionRule, subject: string, context: MatchContext): b
     const v = readOnlyVerdict(subject, { powershell: context.powershell });
     return v.safe && (!v.usesGit || checks.gitOk);
   }
-  // Q-6: "downloads from <website> only". The website is PARSED from the command at decision time (shared/download-host.ts);
-  // a glob over the command text could not stop a second address riding along. Same operator rule as wildcard grants:
-  // a chained command is never covered here (the engine judges each part of a chain on its own).
+  // "Downloads from <website> only": the website is PARSED at decision time (shared/download-host.ts). A chained command is
+  // never covered here; the engine judges each part.
   if (rule.match === 'download-host') {
     if (rule.tool !== 'Bash' || rule.action !== 'allow' || context.powershell) return false;
     return downloadHostRuleCovers(rule.pattern, subject, { allowFollowing: !context.chainPart });
   }
-  // Q-3: "files in this folder". Secret files, files outside the project and linked-out files never reach a rule
-  // (tool-layer path guard runs first), so this only answers "is the file directly in the saved folder".
+  // "Files in this folder". The path guard already excluded secret, outside and linked-out files.
   if (rule.match === 'folder') {
     if (rule.action !== 'allow' || (rule.tool !== 'Edit' && rule.tool !== 'Write')) return false;
     return folderRuleCovers(rule.pattern, subject, context.cwd);
   }
-  // WHY: the always-ask list is plain text, so 'git -C /repo push --force' or '/bin/rm -rf x' slipped past it and ran
-  // unasked in Full-auto. Ask rules (never allow rules, which must not widen) also try the command with the program's
-  // path and git's leading options removed.
+  // The always-ask list is plain text, so ask rules (never allow rules) also try the command with the program's path and
+  // git's leading options removed.
   const isAskBash = rule.tool === 'Bash' && rule.action === 'ask' && rule.pattern !== undefined;
   if (!subjectMatches(subject, rule.pattern)
     && !(isAskBash && (subjectMatches(normalizeCommandForDenyList(subject), rule.pattern)
@@ -209,20 +188,11 @@ function covers(rule: PermissionRule, subject: string, context: MatchContext): b
   if (!pattern.includes('*') && !pattern.includes('?')) return true;
 
   if (!wildcardGrantCovers(pattern, subject, context)) return false;
-  // SAFETY RULE 4 — a stored grant that covers a command able to run ANY code
-  // covers nothing (2026-09-10). Checked here, at decision time, so a grant saved
-  // before an entry joined CODE_RUNNING_CORPUS (an old "Any node command") stops
-  // working instead of keeping its reach; the user is simply asked again. Grants
-  // covering the destructive families are NOT voided — see bash-hostile-corpus.ts.
+  // SAFETY RULE 4: a grant covering a command that can run ANY code covers nothing. Checked at decision time, so a grant
+  // saved before the corpus grew stops working too. Destructive families are NOT voided (bash-hostile-corpus.ts).
   if (grantRunsAnyCode(pattern)) return false;
-  // SAFETY RULE 5 (2026-10-31, audit finding 10) — a wildcard grant never covers
-  // the RISKY form of a command. "Any curl command" was meant as downloading, but
-  // the same words also matched a curl that uploads; "Any npm install command"
-  // also matched packages running their own setup scripts. Checked here, at
-  // decision time, so grants saved earlier are narrowed too (they keep covering
-  // the safe forms and simply ask for the risky ones). Also refuses commands that
-  // start with a variable assignment or contain text the shell fills in later.
-  // An EXACT grant returned above and is unaffected: it names one string.
+  // SAFETY RULE 5: a wildcard grant never covers the RISKY form of a command ("Any curl command" must not upload), checked
+  // at decision time so older grants are narrowed. An EXACT grant returned above is unaffected.
   return riskyVariant(subject, pattern) === null;
 }
 
@@ -232,36 +202,25 @@ function covers(rule: PermissionRule, subject: string, context: MatchContext): b
 export function wildcardGrantCovers(pattern: string, subject: string, context: MatchContext = {}): boolean {
   if (!subjectMatches(subject, pattern)) return false;
 
-  // SAFETY RULE 1 — a wildcard grant never covers a second command.
-  // Checked against the WHOLE subject, whatever the pattern holds (2026-09-10):
-  // it used to skip an operator the pattern itself contained, so `cd src;ls`
-  // stored the grant `cd src;ls*`, which then covered `cd src;ls; rm -rf ~`.
-  // A single '&' at the very END only backgrounds the command in front of it, so
-  // a grant like 'npm run*' still covers 'npm run dev &'.
+  // SAFETY RULE 1: a wildcard grant never covers a second command. Checked against the WHOLE subject even when the pattern
+  // holds an operator, or `cd src;ls*` would cover `cd src;ls; rm -rf ~`. A trailing '&' only backgrounds.
   const checked = subject.replace(TRAILING_BACKGROUND, '');
   const operators = context.powershell ? [...SHELL_OPERATORS, ...POWERSHELL_OPERATORS] : SHELL_OPERATORS;
   if (operators.some((op) => checked.includes(op))) return false;
 
-  // SAFETY RULE 2 — a wildcard in the MIDDLE never swallows a destructive flag.
-  // Text after the wildcard means the rule is naming a bounded target ("pushing
-  // to feat/x"); the flags that would unbind it are vetoed. A pattern that ENDS
-  // in its wildcard ('npm run*') is honestly open-ended and is exempt.
+  // SAFETY RULE 2: a wildcard in the MIDDLE never swallows a destructive flag. A pattern ENDING in its wildcard is exempt.
   const bounded = !/[*?]$/.test(pattern);
   if (bounded) {
     const patternWords = pattern.split(/\s+/);
     for (const raw of subject.split(/\s+/)) {
       const token = raw.split('=')[0]; // --force-with-lease=origin/x
-      // WHY: compare whole words. A plain substring test let a branch name like
-      // "add-feature" (contains "-f") switch off the force-push veto.
+      // Compare whole words: a substring test let a branch like "add-feature" (contains "-f") switch off the force veto.
       if (BOUNDED_RUNG_VETO.includes(token) && !patternWords.includes(token)) return false;
     }
   }
 
-  // SAFETY RULE 3 — a wildcard starts and ends on a word boundary (2026-09-10).
-  // Without it "Always allow running x.mjs" (`node x.mjs*`) also covered
-  // `node x.mjs_evil`, a different file, and `npx prettier*` covered the package
-  // `prettier-evil`. What a '*' matched must be empty, or be separated by
-  // whitespace from the literal text on each side of it.
+  // SAFETY RULE 3: a wildcard starts and ends on a word boundary, or `node x.mjs*` covers `node x.mjs_evil` and
+  // `npx prettier*` covers `prettier-evil`.
   return wildcardsOnWordBoundaries(pattern, subject);
 }
 

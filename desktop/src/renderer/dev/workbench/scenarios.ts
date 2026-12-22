@@ -11,20 +11,13 @@ import { defaults as seedDefaults, type MockDefaults } from './fixtures/defaults
 
 export type ScenarioId =
   | 'default' | 'empty' | 'no-providers' | 'refused' | 'stress'
-  // Status-bar relevance design review (Task 9): each isolates ONE session so the
-  // bar is the only thing on screen worth looking at. 'statusbar-cc' reuses wb-1
-  // (Claude Code); the other four reuse wb-2 (native) with different totals —
-  // see STATUSBAR_TOTALS_OVERRIDE in seed-chat.ts for the exact numbers.
+  // Status-bar scenarios, one session each; totals are STATUSBAR_TOTALS_OVERRIDE in seed-chat.ts.
   | 'statusbar-cc' | 'statusbar-local' | 'statusbar-metered' | 'statusbar-unpriced' | 'statusbar-delegated'
-  // The /usage card of a chat with one edit too large to count (wb-2 alone; totals in seed-chat.ts).
   | 'usage-large-change'
-  // Landing-page embed + its recorded loops (site/1.3-rebuild).
   | 'site'
-  // Welcome back (design 2026-09-24): a cold start after a crash — nothing in
-  // the strip, four conversations that were open when the app went down.
+  // A cold start after a crash: nothing open, four conversations to reopen.
   | 'welcome-back'
-  // A returning user's welcome screen: past conversations, nothing open and nothing to reopen, so the welcome page
-  // shows New session + Resume session (card #213: the Resume button's contrast on Meadow Mist).
+  // Past conversations, nothing open or to reopen: the welcome page's New + Resume buttons.
   | 'returning';
 
 export const SCENARIO_IDS: readonly ScenarioId[] = [
@@ -33,11 +26,7 @@ export const SCENARIO_IDS: readonly ScenarioId[] = [
   'site', 'welcome-back', 'returning',
 ];
 
-/** A row in the Resume Browser's list. Mirrors ResumeBrowser.tsx's local
- *  `PastSession` — that interface is not exported, so this is a hand-kept copy.
- *  Fields omitted here (device) are optional and unused by the surfaces under
- *  design; add them when a design needs them rather than speculatively —
- *  `lastUsedModel` was added on 2026-07-31 when the card started showing it. */
+/** Hand-kept copy of ResumeBrowser.tsx's unexported `PastSession`. */
 export interface PastSession {
   sessionId: string;
   name: string;
@@ -54,17 +43,11 @@ export interface PastSession {
   missingProject?: boolean;
   /** Folder is here but the transcript hasn't synced yet — also disabled. */
   notSyncedYet?: boolean;
-  /** Model this conversation last ran a turn on. Native sessions only in the
-   *  real app — see the long note on ResumeBrowser's copy of this field. */
   lastUsedModel?: { modelId: string; providerType: string; providerLabel: string };
 }
 
-/** Per-session tags/note/flags for LIVE sessions — what session.getMeta reads.
- *  Kept separate from `past` because the two are keyed by different id spaces:
- *  a live session's id is never a row in the resume list. The writers mirror
- *  into `past` as well when a row with the same id happens to exist, so the
- *  Resume Browser and the in-session chip can't disagree about the same
- *  conversation. */
+/** Meta for LIVE sessions (session.getMeta), a different id space from `past`; writers mirror into a
+ * matching past row. */
 export interface MockSessionMeta {
   tags: string[];
   note: string;
@@ -80,7 +63,7 @@ export interface MockState {
   tags: TagRecord[];
   defaults: MockDefaults;
   permissions: StoredProject[];
-  /** Welcome back: ids open at the "last shutdown" (session.reopenList). */
+  /** Ids open at the last shutdown (session.reopenList). */
   reopen: string[];
 }
 
@@ -90,8 +73,7 @@ const PROJECTS = [
   ['/home/destin/youcoded-dev/wecoded-marketplace', 'wecoded-marketplace'],
 ] as const;
 
-// Fixed base timestamp, not Date.now(): a seed that moves with the clock makes
-// "2 minutes ago" vs "3 days ago" groupings non-reproducible between reviews.
+// Fixed, not Date.now(), so "2 minutes ago" groupings are reproducible.
 const T0 = FIXTURE_BASE;
 
 function past(i: number, name: string, extra: Partial<PastSession> = {}): PastSession {
@@ -107,19 +89,8 @@ function past(i: number, name: string, extra: Partial<PastSession> = {}): PastSe
   };
 }
 
-// `lastUsedModel` is deliberately present on SOME rows and absent on others.
-// That asymmetry is real, not fixture laziness: a conversation whose transcript
-// records no real model carries none (see PastSession.lastUsedModel in
-// ResumeBrowser.tsx for the trace), so a design that assumes every card can
-// show a model chip would look fine here and wrong in the app. Row 3 stays bare
-// on purpose.
-//
-// Row 0 is the CLAUDE CODE case — providerType 'claude-code', which is what
-// session-browser.ts writes for a CC row. It was missing until 2026-09-04, and
-// its absence is why the card line and the Model picker could disagree about
-// which mark a CC session wears without the workbench ever showing it. (The
-// note here used to say "only native sessions record a model ref today"; that
-// stopped being true when the CC side landed.)
+// `lastUsedModel` is absent on some rows on purpose: a transcript may record no model. Row 3 stays bare.
+// Row 0 is the Claude Code case (providerType 'claude-code').
 function defaultPast(): PastSession[] {
   return [
     past(0, 'fix chat scroll stick', {
@@ -146,19 +117,9 @@ function defaultPast(): PastSession[] {
   ];
 }
 
-// 220 rows with 80+ char names, holes in the optional fields, and the two
-// resume-disabled states. This is the scenario that catches designs which only
-// work on tidy data (spec §4) — including the ones that assume every row can
-// be resumed.
-//
-// The count is overridable via `?stressRows=N` so a perf harness can drive the
-// list to Destin's real scale (~1,642 rows) WITHOUT editing this file. It used
-// to require a temporary source edit that had to be remembered and reverted;
-// the default stays 220 on purpose, because that is the size at which the
-// stress scenario is still usable for design work.
+// Many rows, long names, missing fields and both disabled states. `?stressRows=N` overrides the count (220).
 export function stressRowCount(): number {
-  // The fixture factories are unit-tested under vitest's `node` environment,
-  // where there is no `location` — reading it unguarded fails workbench-store.test.ts.
+  // `location` is absent under node tests.
   if (typeof location === 'undefined') return 220;
   const raw = Number(new URLSearchParams(location.search).get('stressRows'));
   return Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), 20000) : 220;
@@ -172,8 +133,7 @@ function stressPast(): PastSession[] {
     if (i % 13 === 0) extra.notSyncedYet = true;
     if (i % 7 === 0) extra.note = 'a note long enough to wrap past the row it belongs to, which is the point';
     if (i % 4 === 0) extra.provider = 'native';
-    // Long model ids are the stress case for the card's bottom line, which now
-    // carries project + model + timestamp on one row.
+    // Long model ids stress the card's bottom line.
     if (i % 4 === 0) extra.lastUsedModel = i % 8 === 0
       ? { modelId: 'qwen3-coder-30b-a3b-instruct-1m', providerType: 'local-engine', providerLabel: 'Local' }
       : { modelId: 'gpt-5.6-sol', providerType: 'openrouter', providerLabel: 'OpenRouter' };
@@ -187,12 +147,7 @@ function stressPast(): PastSession[] {
   });
 }
 
-// Render-cost plan (docs/archive/investigations/2026-09-18-list-render-cost-sweep.md,
-// Task 0 step 2b): generated model rows so the model picker's search results
-// reach the same size as the other stress lists. Every label contains "a" on
-// purpose — the DOM-size sweep types "a", and a sample the search filters down
-// to a handful would prove nothing. Same CatalogRow shape as fixtures/providers.ts;
-// they sit on the ready OpenRouter provider so the picker lists them.
+// Generated model rows for long picker lists. Every label contains "a", which the sweep types.
 function stressCatalog(): CatalogRow[] {
   const families = ['Atlas', 'Aurora', 'Nova Alpha', 'Galaxy', 'Panda', 'Llama Variant'];
   return Array.from({ length: stressRowCount() }, (_, i) => ({
@@ -202,10 +157,7 @@ function stressCatalog(): CatalogRow[] {
   }));
 }
 
-// Landing-page embed (scenario=site): two short past rows so the Resume list
-// isn't empty behind the one live session, without dragging in the full
-// eleven-row developer fixture (spec: a visitor sees a friendly conversation,
-// not a dev harness).
+// Two short past rows for the landing page.
 function sitePast(): PastSession[] {
   return [
     past(0, 'draft the club newsletter', {
@@ -216,13 +168,8 @@ function sitePast(): PastSession[] {
   ];
 }
 
-// Promo (scenario=site&student=1): the Resume list a student would have. Every
-// name, folder, tag and note is in the `site` persona (courses, a club, a job
-// hunt) because the Resume browser, the Organize sheet and the strip all put
-// this text on screen. Dates are relative to NOW, unlike `past()`'s fixed T0:
-// the clip is shown to strangers, and a list of "7/29/2025" rows reads as an
-// abandoned app, while "2h ago / 1d ago" reads as one in use. The search word
-// the scene types is "econ" — exactly one row matches it, on purpose.
+// The student's Resume list. Dates are relative to NOW (fixed dates read as an abandoned app). Exactly one
+// row matches "econ", which the promo types.
 function studentPast(): PastSession[] {
   const now = Date.now();
   const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -250,10 +197,9 @@ function studentPast(): PastSession[] {
   ];
 }
 
-/** Builds a fresh state for a scenario. Every call re-runs the fixture
- *  factories, so two stores never share a mutable array. */
+/** Fresh factories each call, so stores never share arrays. */
 function siteParam(name: 'title' | 'model' | 'student'): string | null {
-  if (typeof location === 'undefined') return null;   // Node unit tests import this module
+  if (typeof location === 'undefined') return null;   // node tests import this
   return new URLSearchParams(location.search).get(name);
 }
 
@@ -261,11 +207,7 @@ export function seed(scenario: ScenarioId): MockState {
   const base: MockState = {
     sessions: sessions(),
     past: defaultPast(),
-    // The live CC session starts with a tag and Priority set, so the StatusBar
-    // chip and the close prompt both have something to render without the
-    // reviewer having to click first.
-    // Enough variety for the All Sessions menu's tag marks to be reviewable:
-    // a priority + tag row, a two-tag row, and a row whose only mark is a note.
+    // One session starts with a tag and Priority so the chip and close prompt have content.
     meta: {
       'wb-1': { tags: ['tag_work'], note: '', flags: { priority: true } },
       'wb-3': { tags: ['tag_bug', 'tag_idea'], note: '', flags: {} },
@@ -282,24 +224,13 @@ export function seed(scenario: ScenarioId): MockState {
     case 'empty':
       return { ...base, sessions: [], past: [], tags: [], permissions: [] };
     case 'no-providers':
-      // Native runtime is still "supported" — it is the providers that are
-      // absent, which is the state the empty-provider guidance renders for.
       return { ...base, providers: base.providers.map((p) => ({ ...p, ready: false })), catalog: [] };
     case 'stress':
-      // WHY catalog too (render-cost plan, Task 0 step 2b, 2026-09-18): the model
-      // picker's search list is one of the unbounded surfaces that plan fixes, and
-      // with the default ~11 models it could never show the cost — so `stress`
-      // grows the catalog to `?stressRows=` rows like the Resume list.
+      // Stress grows the catalog so the model picker's list cost shows.
       return { ...base, past: stressPast(), permissions: stressPermissions(), catalog: [...base.catalog, ...stressCatalog()] };
     case 'site':
-      // Landing-page embed: providers/catalog/tags/defaults as default, one
-      // native session, two past rows, no pre-set meta.
-      // `?title=` renames the one session — a loop that starts empty (`?seed=none`)
-      // should not sit under a "plan my week" tab either.
-      // `&student=1` (promo-conversations): five student sessions on the strip,
-      // a student's Resume list and tag set, and tag/note marks on two live
-      // sessions so the All Sessions menu has something to show. Off, the
-      // scenario is exactly what every other landing loop films.
+      // Landing page: one native session and two past rows. `?title=` renames the session; `&student=1` gives
+      // five student sessions, their Resume list, tags and marks.
       if (siteParam('student') === '1') {
         return {
           ...base,
@@ -314,13 +245,8 @@ export function seed(scenario: ScenarioId): MockState {
         };
       }
       return { ...base, sessions: siteSessions().map((r) => ({ ...r, name: siteParam('title') ?? r.name, model: siteParam('model') ?? r.model })), past: sitePast(), meta: {} };
-    // Status-bar relevance review: ONE session on screen, nothing else to
-    // scroll past. `sessions()` always puts wb-1 (Claude Code) first and wb-2
-    // (native) second, so `list[0]` — the workbench's own default-session pick
-    // (App.tsx: `setSessionId((prev) => prev ?? list[0].id)`) — lands correctly
-    // with no extra wiring. Totals for the four native scenarios are applied to
-    // wb-2's chat state in seed-chat.ts (STATUSBAR_TOTALS_OVERRIDE), keyed off
-    // the same `?scenario=` the caller is already reading here.
+    // ONE session. `sessions()` lists wb-1 (Claude Code) then wb-2 (native), and App picks `list[0]`.
+    // Native totals are applied to wb-2 in seed-chat.ts.
     case 'statusbar-cc':
       return { ...base, sessions: base.sessions.filter((s) => s.id === 'wb-1') };
     case 'statusbar-local':
@@ -330,13 +256,8 @@ export function seed(scenario: ScenarioId): MockState {
     case 'usage-large-change':
       return { ...base, sessions: base.sessions.filter((s) => s.id === 'wb-2') };
     case 'welcome-back':
-      // Rows 0–2 and 4: a Claude Code row, a native row whose model IS set up
-      // here, a local-model row, and a native row on Anthropic — so the batch
-      // resume meets both "reuse the model" and "that model isn't here".
-      // Row 3 (already complete) is left out: it was closed, not crashed.
-      // Rows 1 and 4 are pointed at models the fixture catalog carries, so they
-      // reopen on their own; row 2's local model is NOT installed here, which is
-      // the "pick a model first" case.
+      // Rows 0–2 and 4: reuse-the-model and model-not-here cases. Row 3 was closed, not crashed. Row 2's local
+      // model is NOT installed: the "pick a model first" case.
       return {
         ...base,
         sessions: [],

@@ -37,7 +37,7 @@ const ALLOWLIST: Record<string, string> = {
   'recording/mic.ts': "the workbench's FAKE microphone only (a design review never opens a real one): a 100 ms tick while a made-up recording is being photographed",
   'voice-capture.ts': '1s "has the microphone stopped sending sound?" check, only while the microphone is open and no render work; it must keep running when the window is hidden, since dictation can continue there',
   'state/account-context.tsx': 'account refresh every 15 minutes — negligible',
-  'dev/workbench/mock-shim.ts': 'workbench-only fake backend, never in the shipped app',
+  'dev/workbench/mock/models.ts': 'workbench-only fake backend, never in the shipped app',
   'dev/workbench/fixtures/kit-pieces-page.ts': 'workbench-only, never in the shipped app: says its demo menu is open, only while it is',
 };
 

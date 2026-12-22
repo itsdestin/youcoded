@@ -1,15 +1,8 @@
-// The status-tag sheet — every Pill tone on the three surfaces it sits on (a popup, a card,
-// a card in a card), at fixed positions, so one picture per theme can be MEASURED (`shoot
-// dev/pills --themes all`, sampled by submit-ticket-5's tint check) and judged by eye.
-//
-// WHY (Destin's "Submitted" tag read grey on YouCoded, submit-ticket-3; proposal 9): the
-// green tint is 15% of green-400 over a pale card, and nothing measured how faint each tone
-// is on each theme. Photo-only build, like the icon sheet; never ships.
-//
-// FIXED GEOMETRY (CSS px, at SHOOT_SCALE=1): panel at (40,40), 560×470. Card A (level 1) at
-// panel +(20,20), 520×200; card B (level 2, inside A? no — inside card C) — see SAMPLE below.
-// Every blank pill's centre and a background point beside it are listed in SAMPLE so the
-// numbers are read from pixels, not guessed from tokens.
+// The status-tag sheet: every Pill tone on the surfaces it sits on, at fixed positions, so one picture
+// per theme can be measured (`shoot dev/pills --themes all`). Photo-only build.
+// 
+// Geometry is in CSS px at SHOOT_SCALE=1; each blank pill's centre and a background point beside it are
+// listed in SAMPLE, so tints are read from pixels.
 import { useEffect, useState } from 'react';
 import { CARD_LEVEL_1, Pill } from '../../components/ui';
 import type { PillTone } from '../../components/ui/Pill';

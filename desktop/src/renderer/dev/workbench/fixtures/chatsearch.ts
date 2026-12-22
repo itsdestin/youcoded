@@ -1,15 +1,9 @@
-// Fake chatsearch index for designing the session-reference cards. One entry
-// per STATE the UI must show, keyed by uuid so the real parser accepts the
-// short ids in the tool fixtures (fixtures/tools/chatsearch-*.jsonl) and the
-// scenario conversation (fixtures/conversations/claude-code.jsonl). Special id
-// CS_ERR_READ makes chatsearch.read fail with a real-looking error.
-//
-// WHY a separate table instead of reusing the seeded past sessions
-// (scenarios.ts:76): those carry ids like `wb-past-0`, which the real
-// hex-only parser (FIND_ROW_RE in shared/chatsearch-refs.ts) rejects outright,
-// and none of them carry missingProject / notSyncedYet / tombstone. Every
-// card state on the Task 7 checklist needs to be reachable, so this table
-// exists purely to make that true.
+// Fake chatsearch index for the session-reference cards: one entry per card state, keyed by uuid so the
+// real parser accepts the short ids in the tool fixtures and conversations. CS_ERR_READ makes
+// chatsearch.read fail.
+// 
+// Separate from the seeded past sessions, whose `wb-past-N` ids the hex-only FIND_ROW_RE
+// (shared/chatsearch-refs.ts) rejects.
 import type { ResolvedConversation } from '../../../../shared/chatsearch-refs';
 
 type Ok = Extract<ResolvedConversation, { status: 'ok' }>;

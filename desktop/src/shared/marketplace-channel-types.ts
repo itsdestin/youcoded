@@ -1,9 +1,5 @@
-// marketplace-channel-types.ts — the request/response rows of the skills:*, marketplace:*,
-// theme-marketplace:* and first-run:* channels (one-core R3-3).
-//
-// WHY a file of its own (2026-09-30 one-core R3-3): backend-contract.ts's ChannelTypes grows by a
-// family per run and passed the 1500-line default; this family's rows live here and ChannelTypes
-// extends them, so a channel's row is still found by name through ChannelTypes.
+// Request/response rows of the skills:*, marketplace:*, theme-marketplace:* and first-run:* channels; ChannelTypes extends
+// these.
 import type { ApiResult } from './account-types';
 import type { SkillEntry, SkillFilters, ChipConfig } from './types';
 import type {
@@ -19,8 +15,7 @@ import type { CuratedModel } from './model-manager-types';
 export interface MarketplaceThumbs { vote: 'up' | 'down' | null; thumbs_up: number; thumbs_down: number }
 
 export interface MarketplaceChannelTypes {
-  // skills:* — browsing, installing and organising skills (one-core R3-3). A phone may use all of these
-  // except get-featured and update (refused, as before).
+  // skills:* — a phone may use all except get-featured and update.
   'skills:list': { request: void; response: SkillEntry[] };
   'skills:list-marketplace': { request: SkillFilters | undefined; response: SkillEntry[] };
   'skills:search': { request: { query: string }; response: SkillEntry[] };
@@ -34,7 +29,7 @@ export interface MarketplaceChannelTypes {
   'skills:get-curated-defaults': { request: void; response: string[] };
   'skills:get-featured': { request: void; response: SkillFeatured };
   'skills:update': { request: { id: string }; response: SkillUpdateResult };
-  // marketplace:* — packages, the file viewer and the signed-in write endpoints.
+  // marketplace:* — packages, the file viewer and the signed-in writes.
   'marketplace:get-packages': { request: void; response: MarketplacePackages };
   'marketplace:read-component': { request: { pluginId: string; kind: MarketplaceComponentKind; name: string }; response: MarketplaceComponentResult };
   'marketplace:install': { request: { pluginId: string }; response: ApiResult<void> };
@@ -43,7 +38,7 @@ export interface MarketplaceChannelTypes {
   'marketplace:comment': { request: { plugin_id: string; text: string }; response: ApiResult<{ id: string; hidden: boolean }> };
   'marketplace:theme:like': { request: { themeId: string }; response: ApiResult<{ liked: boolean }> };
   'marketplace:report-item': { request: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }; response: ApiResult<void> };
-  // theme-marketplace:* — the theme registry (one-core R3-3). A phone is refused all of these.
+  // theme-marketplace:* — the theme registry. A phone is refused all of these.
   'theme-marketplace:list': { request: ThemeMarketplaceFilters | undefined; response: ThemeRegistryEntryWithStatus[] };
   'theme-marketplace:detail': { request: { slug: string }; response: ThemeRegistryEntryWithStatus | null };
   'theme-marketplace:install': { request: { slug: string }; response: ThemeInstallResult };
@@ -53,8 +48,7 @@ export interface MarketplaceChannelTypes {
   'theme-marketplace:generate-preview': { request: { slug: string }; response: string | null };
   'theme-marketplace:resolve-publish-state': { request: { slug: string }; response: PublishState };
   'theme-marketplace:refresh-registry': { request: void; response: ThemeRegistryEntryWithStatus[] };
-  // first-run:* — the setup wizard and the band above the message box (one-core R3-3). Computer only.
-  // first-run:state is ALSO the name of the push that carries state changes; the push stays in main.ts.
+  // first-run:* — computer only. first-run:state is also the name of the push of state changes (sent from main.ts).
   'first-run:state': { request: void; response: FirstRunState | { currentStep: 'COMPLETE' } };
   'first-run:retry': { request: void; response: void };
   'first-run:start-auth': { request: { mode: FirstRunState['authMode'] }; response: void };

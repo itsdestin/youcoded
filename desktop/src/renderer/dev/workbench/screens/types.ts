@@ -12,34 +12,21 @@ export type ScreenEntry = {
   viewport?: { width: number; height: number };
   /** Extra workbench URL switches, e.g. `{ fail: 'tags.list' }`. */
   params?: Readonly<Record<string, string>>;
-  /** A practice session to select before opening (fixtures/sessions.ts ids: wb-2 is the
-   *  native-runtime session that seeded conversations, error cards and `stalled` replay into). */
+  /** A practice session to select first (fixtures/sessions.ts; wb-2 is native). */
   session?: string;
-  /** Milliseconds to wait after the screen shows before its picture — for a state that
-   *  CHANGES on its own (a notice that used to clear itself after 6s). Keep it rare: it is
-   *  slow by design. */
+  /** Milliseconds to wait before the picture, for a state that changes on its own. Keep rare. */
   waitMs?: number;
-  /** A CSS selector that must exist INSIDE the screen's Page iframe before the picture. WHY: the
-   *  screen's mark is on the app's side of the frame, so it can show while the Page inside is
-   *  still drawing — under load a Home chip-style screen was photographed before its style was
-   *  drawn and came out identical to its sibling (LOOK-ALIKE). */
+  /** A selector that must exist inside the Page iframe first: the screen mark can show while the page inside is
+   * still drawing. */
   frameReady?: string;
-  /** "Open this first": steps `shoot` replays once the screen shows, before its picture — a
-   *  button label to click (`'Your status: Online'`), or a journey step (`{ do: 'key', key:
-   *  'ArrowDown' }`). WHY (games-social friction, proposal 9): an opened menu or folded card
-   *  otherwise needs a workbench-only switch in production code just to be photographed. */
+  /** Steps replayed once the screen shows: a button label to click, or `{ do: 'key', key }`. Saves a
+   * workbench-only switch in production code. */
   open?: readonly (string | { readonly do: string; readonly [k: string]: unknown })[];
-  /** The screen mark this state ends on, when it is not its own plain name — a dialog that
-   *  hands over to another (the ticket → Contribute) shows the OTHER one's mark. `shoot`
-   *  checks this mark instead (submit-ticket friction, proposal 18). */
+  /** The mark this state ends on when a dialog hands over to another. */
   mark?: string;
-  /** `'after'`: a state that opens something only the new code has (a switch just added), so a
-   *  before/after skips it on the before side instead of reporting it NOT TAKEN (close-session
-   *  friction, proposal 20). Remove it once the before side has the state too. */
+  /** `'after'`: only the new code has it, so a before/after skips the before side. Remove once both do. */
   newIn?: 'after';
-  /** Why Escape here steps back INSIDE the popup instead of closing it (a wizard that owns its
-   *  own ✕ and Escape, inside Backup & sync). `shoot --check` then expects every layer to stay
-   *  open after Escape, rather than the top one to close. */
+  /** Why Escape steps back inside the popup; `shoot --check` then expects every layer to stay open. */
   escapeStepsBack?: string;
   /** Another screen this one is EXPECTED to look identical to, and why. */
   sameAs?: { name: string; why: string };

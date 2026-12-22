@@ -1,11 +1,7 @@
-// The keyboard glide's arithmetic: where a value is, on its way from one height to another (card #213).
-// One of three parts the keyboard code was split into on 2026-11-09 (it had been one 180-line block doing five jobs):
-//   state/keyboard-glide.ts      this file: the timing curve, no page access, unit-tested
-//   hooks/keyboard-live-lift.ts  what moves on the page during a glide and at its end
-//   hooks/useVisualViewport.ts   where the height comes from, and the frame clock that drives the other two
-// Behaviour is pinned by tests/keyboard-offset-hook.test.tsx, written against the code before the split.
+// The keyboard glide's arithmetic (pure). Page effects: hooks/keyboard-live-lift.ts; the height
+// source and frame clock: hooks/useVisualViewport.ts.
 
-/** The Android keyboard's slide: ~340 ms measured on a Galaxy Z Flip7; Android's keyboard curve (fast start, gentle stop). */
+/** Glide length and curve follow Android's keyboard slide. */
 const IME_GLIDE_MS = 300;
 
 /** cubic-bezier(0.2, 0, 0, 1) at progress t (0-1): x(u) is solved for u by bisection, then y(u). */

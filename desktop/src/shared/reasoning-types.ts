@@ -1,9 +1,5 @@
-// The vocabulary for "how hard should the model think", shared by the harness (what to send)
-// and the renderer (what the picker offers). No logic here beyond the ladder itself.
-//
-// WHY one ladder: pi, opencode and Hermes (the three harnesses this layer is ported from) all use
-// the same ordered levels. Ours: off, minimal, low, medium, high, xhigh, max. "auto" is NOT a level:
-// it means "send nothing and let the provider's own default apply" (Destin, 2026-12-18).
+// The vocabulary for "how hard should the model think", shared by the harness and the renderer.
+// "auto" is NOT a level: it means send nothing and let the provider's default apply.
 
 /** The levels a model can think at, weakest first. "off" is separate: not every model can do it. */
 export const REASONING_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -21,11 +17,7 @@ export function isReasoningLevel(x: unknown): x is ReasoningLevel {
 function isEffortLevel(x: unknown): x is EffortLevel { return x === 'off' || isReasoningLevel(x); }
 export function isChatEffort(x: unknown): x is ChatEffort { return x === 'auto' || isEffortLevel(x); }
 
-/**
- * What the model catalogs say about one model's thinking. Kept from data we already download
- * (OpenRouter `reasoning.*`, models.dev `reasoning_options`, ChatGPT `supported_reasoning_levels`).
- * Absent on a CatalogModel = the source did not say; the harness then sends nothing about thinking.
- */
+/** What the model catalogs say about one model's thinking. Absent = the source did not say; nothing is then sent. */
 export interface ReasoningFacts {
   /** Levels the model accepts while thinking, weakest first. [] = no level choice (on/off only). */
   levels: ReasoningLevel[];

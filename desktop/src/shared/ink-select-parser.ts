@@ -2,100 +2,53 @@ import { readInputFocus } from './cc-input-focus';
 
 const ANSI_ESCAPE = /\u001b\[[0-9;]*[a-zA-Z]/g;
 
-// Canonical title the parser assigns to CC's folder-trust prompt. It is an
-// ordinary prompt card (no special screen) since 2026-11-01.
+// Title of CC's folder-trust prompt (an ordinary prompt card).
 export const TRUST_PROMPT_TITLE = 'Trust This Folder?';
 /** Claude Code's "Held message from another session" dialog (see OPTION_TITLE_OVERRIDES). */
 export const HELD_MESSAGE_TITLE = 'Message from another session';
 
-// Every key here is matched as a bare substring against the ~10 lines of
-// terminal text ABOVE the menu — which includes arbitrary conversation output,
-// not just the prompt's own body. Keys must therefore be phrases distinctive
-// enough that normal conversation can't plausibly contain them right above a
-// menu. A single common word is never acceptable: the old 'trust' key
-// relabeled the Fable 5 model-safeguard prompt (and would relabel ANY menu)
-// whenever "trust" appeared in nearby text.
+// Each key is a bare substring match against the ~10 lines ABOVE the menu, which include conversation text. So keys must be
+// phrases ordinary conversation cannot plausibly contain: never a single common word.
 const TITLE_OVERRIDES: Record<string, string> = {
-  // Folder-trust prompt — anchored on the "Quick safety check:" opener of the
-  // CC ~2.1.2xx rewrite. The previous anchor ('files you trust', from the old
-  // "Important: Only use Claude Code with files you trust…" note) no longer
-  // appears in this dialog at all; the only remaining occurrence of that
-  // sentence in the 2.1.220 bundle belongs to the external-CLAUDE.md-imports
-  // dialog below, so keeping it here both missed the real prompt and hijacked
-  // the wrong one (2026-07-26).
+  // Folder trust, anchored on the "Quick safety check:" opener. Not 'files you trust': that sentence now belongs to the
+  // external-imports dialog below.
   'quick safety check': TRUST_PROMPT_TITLE,
-  // Same dialog, second anchor — the body varies (optional "This folder
-  // pre-approves N tool permissions" / "This folder adds …" lines), and this
-  // sentence sits closer to the options, inside extractTitle's lookback window.
+  // Same dialog, second anchor, closer to the options and inside extractTitle's lookback.
   'execute files here': TRUST_PROMPT_TITLE,
-  // External CLAUDE.md imports — the dialog that inherited the old
-  // "…files you trust…" security note. Anchored on its own body sentence
-  // because the generic heuristic would otherwise title it "security risks"
-  // (the last body line before the options).
+  // External CLAUDE.md imports; anchored on its body, else the generic heuristic titles it "security risks".
   'imports files outside the current working directory': 'Allow External Imports?',
-  // Model-safeguard fallback prompt (CC + Fable 5) — "This model's safeguards
-  // flagged this message…" with "Switch to <model> and continue" /
-  // "Edit prompt and retry with <model>" options. The phrase appears in every
-  // wording variant of the prompt body.
+  // Model-safeguard fallback prompt; the phrase is in every wording variant.
   'safeguards flagged this message': 'Message Flagged',
-  // Theme select — anchored on its heading ("Choose the text style that looks
-  // best with your terminal"). The old 'dark mode' key was conversation-prone:
-  // any chat about dark mode above a menu relabeled it 'Choose a Theme'.
+  // Theme select, anchored on its heading: 'dark mode' would match ordinary chat.
   'text style that looks best': 'Choose a Theme',
-  // Login select — anchored on its "Select login method:" heading (the old
-  // bare 'login method' key matched conversation text too).
+  // Login select, anchored on its heading.
   'select login method': 'Select Login Method',
   'dangerously-skip-permissions': 'Skip Permissions Warning',
   'skip all permission': 'Skip Permissions Warning',
-  // The bypass warning's own heading on CC 2.1.281 ("WARNING: Claude Code
-  // running in Bypass Permissions mode"). Neither key above appears in that
-  // dialog any more, which is part of why it never got a card (2026-09-24).
+  // The bypass warning's own heading.
   'running in bypass permissions mode': 'Skip Permissions Warning',
-  // Project MCP-server approval (a folder with .mcp.json, CC 2.1.281): "New MCP
-  // server found in this project: <name>" / "MCP servers may execute code or
-  // access system resources…". Without this the title fell to the generic
-  // heuristic — the body's last line, "more in the MCP documentation."
+  // Project MCP-server approval (.mcp.json); otherwise titled "more in the MCP documentation."
   'mcp servers may execute code': 'New MCP Server Found',
-  // Resume session prompt — shown when resuming a stale/large session
+  // Resume of a stale or large session
   'resuming from a summary': 'Resume Session',
-  // Usage-limit prompt — shown when the user hits their plan's usage cap.
-  // Key on "limit to reset" (unique to option 1) rather than the generic
-  // "What do you want to do?" title to avoid false matches on future menus.
+  // Usage-limit prompt; "limit to reset" is unique to option 1.
   'limit to reset': 'Usage Limit Reached',
-  // Auto-mode opt-in prompt (CC v2.1.83+) — 4-option confirmation menu:
-  // "Yes, and make it my default mode" / "Yes, enable auto mode" /
-  // "No, go back" / "No, don't ask again". Anchor on a body-text phrase
-  // ("Auto mode lets Claude…") rather than the "Enable auto mode?" title
-  // because the body description is word-wrapped, and individual wrapped
-  // lines can fall under extractTitle's < 80-char fallback and be returned
-  // as the title verbatim.
+  // Auto-mode opt-in, anchored on body text: its wrapped lines can be short enough for extractTitle to return one as the title.
   'auto mode lets claude': 'Enable auto mode?',
 };
 
-// Overrides keyed on an OPTION LABEL rather than on body text above the menu.
-// Body text is fragile: extractTitle only looks 10 lines up, and CC's dialogs
-// grow and shrink optional body lines (the folder-trust dialog adds
-// "This folder pre-approves N tool permissions" / "This folder adds …" when the
-// project ships settings), which can push the distinctive phrase out of range.
-// Option labels are the prompt's own vocabulary and survive every body rewrite,
-// so they must be exact whole-label matches — a substring would be as
-// collision-prone as the old bare 'trust' key.
+// Overrides keyed on an OPTION LABEL: body text can fall out of extractTitle's 10-line lookback when a dialog grows lines.
+// Exact whole-label matches only; a substring would collide as easily as a single common word.
 const OPTION_TITLE_OVERRIDES: Record<string, string> = {
-  // Present in BOTH the old ("Do you trust the files in this folder?") and the
-  // CC ~2.1.2xx ("Accessing workspace: … Quick safety check:") trust dialogs.
+  // In both the old and newer trust dialogs.
   'yes, i trust this folder': TRUST_PROMPT_TITLE,
-  // WHY (Destin, 2026-12-04, screenshot of a session silently waiting): Claude Code 2.1.336 HOLDS a message another
-  // session sent when the two run in different permission modes, and asks with an unnumbered, footerless dialog
-  // ("Held message from another session" … "❯ Deny — drop it …" / "Deliver this message to Claude"). Its title line
-  // read as "Deliver by default: /config → …", so it is named by its own option. Captured: tests/fixtures/popup-corpus/held-peer-message.json.
+  // Claude Code holds a message from a session in another permission mode behind an unnumbered, footerless dialog, named by
+  // its own option (fixture popup-corpus/held-peer-message.json).
   'deliver this message to claude': HELD_MESSAGE_TITLE,
 };
 
-// Overrides keyed on the WHOLE option set, for dialogs whose single labels are
-// too generic to key on alone ("Yes, I accept" could belong to anything). The
-// bypass warning's heading wraps and its body runs longer than the title
-// lookback on a narrow terminal, so its option pair is the dependable anchor.
-// Keyed on the sorted, lower-cased labels joined with '|'.
+// Keyed on the WHOLE option set (sorted, lower-cased, '|'-joined), for dialogs whose single labels are too generic. The
+// bypass warning's heading can fall outside the title lookback on a narrow terminal.
 const OPTION_SET_TITLE_OVERRIDES: Record<string, string> = {
   'no, exit|yes, i accept': 'Skip Permissions Warning',
 };
@@ -106,29 +59,19 @@ export interface ParsedMenu {
   options: string[];
   selectedIndex: number;
   description?: string; // Contextual text above the menu (e.g., resume trade-off explanation)
-  /** The number CC prints in front of each option ("1. Yes" → 1), index-aligned
-   *  with `options`. This is what menuToButtons sends: typing the digit is the
-   *  only cursor-independent way to pick an option (see menuToButtons). */
+  /** The number CC prints before each option, index-aligned with `options`. Typing the digit is the only cursor-independent
+   *  way to pick (menuToButtons). */
   optionNumbers?: (number | null)[];
-  /** Every line of the prompt's OWN box above the options — from the nearest
-   *  box rule, up to PROMPT_SCAN_LINES above (not the 15-line window the title
-   *  and description use). What a kept card binds against: a long Bash command
-   *  can wrap to many lines (kept-card-binding.ts). */
+  /** Every line of the prompt's own box above the options (a long Bash command wraps to many); kept-card-binding.ts binds on it. */
   promptLines?: string[];
-  /** The first line of the prompt's own box ("Accessing workspace:", "New MCP
-   *  server found in this project: demo"), wrapped rows joined — the dialog's
-   *  real heading, which the generic startup card shows as its title. */
+  /** The prompt box's first line, wrapped rows joined: the dialog's real heading. */
   heading?: string;
-  /** True when Claude Code's dialog footer ("Enter to confirm · Esc to
-   *  cancel") sits under the options: a live dialog, not text that merely
-   *  looks like a list. */
+  /** Claude Code's dialog footer is under the options: a live dialog, not a look-alike list. */
   dialog?: boolean;
-  /** True for an unnumbered menu read WITHOUT Claude Code's footer under it (see parseUnnumbered): everything else
-   *  about it was certain, the footer was just not there. Only a session that is still starting may show it as a
-   *  card, and only when Claude Code's message box is off the screen (prompt-card-rules.ts cardTitleFor). */
+  /** Unnumbered menu read WITHOUT the footer. Only a starting session may show it as a card, and only when Claude Code's
+   *  message box is off screen (prompt-card-rules.ts cardTitleFor). */
   loose?: boolean;
-  /** Identity of the option set (labels in order, not the cursor). What a
-   *  verified-navigation answer re-checks before every keystroke. */
+  /** Identity of the option set (not the cursor); re-checked before every keystroke of a navigated answer. */
   signature?: string;
 }
 
@@ -138,37 +81,22 @@ const PROMPT_SCAN_LINES = 120;
 export interface PromptButton {
   label: string;
   input: string;
-  /** A SECOND pty write, sent after `input` with a gap (see
-   *  state/prompt-input.ts). Only ever set by an older build or by Android's
-   *  native detector; this parser no longer produces it (see menuToButtons). */
+  /** A second pty write after `input` with a gap (state/prompt-input.ts). This parser never sets it; Android's detector does. */
   submitInput?: string;
-  /** Answer by VERIFIED navigation instead of a fixed keystroke: the option at
-   *  `index` of the menu whose `signature` this is. Set for menus whose options
-   *  carry no printed number (CC 2.1.281's trust and bypass dialogs), where no
-   *  single keystroke picks an option. state/ink-menu-driver.ts moves the cursor
-   *  one arrow per write, confirms each move on screen, and sends Enter alone
-   *  only once the cursor sits on exactly this label. */
+  /** Answer by VERIFIED navigation, for menus with no printed numbers: ink-menu-driver.ts moves one arrow per write, confirms
+   *  each on screen, and sends Enter only when the cursor sits on exactly this label. */
   pick?: { signature: string; index: number };
 }
 
-/** Claude Code's dialog footer: "Enter to confirm · Esc to cancel" (trust,
- *  bypass, MCP approval), "Space to select · Esc to reject all" (multi-select).
- *  Measured on 2.1.281 (tests/fixtures/startup-dialogs/). */
+/** Claude Code's dialog footer (measured; tests/fixtures/startup-dialogs/). */
 const DIALOG_FOOTER = /(enter to confirm|esc to (cancel|exit|reject)|space to select)/i;
 
-/** A checkbox row of a multi-select dialog ("[✔] demo"). Picking one means
- *  toggling with Space and then confirming a separate row — not modelled, so
- *  such a dialog is never turned into buttons (see parseUnnumbered). */
+/** A multi-select checkbox row; needs Space plus a confirm row, so such a dialog never becomes buttons. */
 const CHECKBOX_ROW = /^\[[ ✔✓x×]\]\s/;
 
-/** A horizontal rule / box border — the top edge of CC's prompt box, and the
- *  boundary between the prompt's own body and whatever the session printed
- *  before it. `│` is deliberately absent: it's a SIDE border that appears on
- *  body lines, not a boundary. */
-// The fullscreen renderer (settings `tui: "fullscreen"`) tops a pop-up with a
-// ▔ edge instead, which can carry a label inside it ("▔▔▔ ◐ medium · /effort ▔").
-// Without it the title reader climbed into the conversation above and named a
-// fullscreen /export menu "Enable auto mode?" from an old notice (2026-09-30).
+/** A rule or box edge: the top of CC's prompt box. `│` is absent on purpose (a side border). */
+// The fullscreen renderer tops a pop-up with a ▔ edge that can carry a label; missing it lets the title reader climb into
+// the conversation above.
 const PROMPT_BOUNDARY = /^(?:[─═━┌┐└┘╭╮╯╰├┤┬┴┼╔╗╚╝]{8,}|▔{8,}.*)$/;
 
 function stripAnsi(line: string): string {
@@ -240,14 +168,10 @@ export function parseInkSelect(screenText: string): ParsedMenu | null {
   const clean = stripAnsi(screenText);
   const lines = clean.split('\n');
 
-  // WHY these two run first (2026-11-01, Android UX test): Claude Code's FIRST-RUN screens (theme picker, security notes) match none of the
-  // shapes below — the theme list is unnumbered with a "✔" in front of the cursor label and no "Enter to confirm" footer, and the security
-  // notes have no cursor at all — so a fresh install sat on "Initializing session…" while Claude Code waited on them. Each reader is strict
-  // and returns null when unsure, so a screen it does not recognise still falls through to the old readers and the old fallback.
+  // First-run screens (theme picker, security notes) match none of the shapes below. Each reader returns null when unsure.
   const firstRun = parseThemePicker(lines) ?? parseSecurityNotes(lines);
   if (firstRun) return firstRun;
 
-  // Find the line with the ❯ selector (search bottom-up for the most recent)
   let selectorIdx = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
     if (/^\s*[❯>]/.test(lines[i])) { selectorIdx = i; break; }
@@ -255,32 +179,19 @@ export function parseInkSelect(screenText: string): ParsedMenu | null {
   if (selectorIdx < 0) return null;
 
   const selectorLine = lines[selectorIdx];
-  // The selected option text is everything after ❯ and whitespace
   const selectedText = stripNumbering(selectorLine.replace(/^\s*[❯>]\s*/, '').trim());
   if (!selectedText) return null;
 
-  // CC 2.1.281 draws its trust, bypass and MCP-approval dialogs with NO
-  // numbers ("❯ No, exit" / "  Yes, I trust this folder"). The numbered walk
-  // below can never see those options, so they get their own, stricter reader
-  // (2026-09-24 — the reason new sessions sat on "Initializing session…").
+  // Some dialogs have no numbers, which the numbered walk cannot see: they get their own, stricter reader.
   if (numberOf(selectorLine.replace(/^\s*[❯>]\s*/, '').trim()) === null) {
     return parseUnnumbered(lines, selectorIdx);
   }
 
-  // Determine the reference indentation for non-selected options.
-  // Non-selected lines use spaces where ❯ appears on the selected line.
-  // Example:  "  ❯ Yes"  ->  selected indent = 4 (after ❯ + space)
-  //           "    No"   ->  sibling indent = 4 (matching spaces)
-  // We use the indentation of the text AFTER the ❯ to find siblings.
+  // Siblings are found by the indentation of the text AFTER the ❯ (other rows have spaces where it sits).
   const afterSelector = selectorLine.replace(/^\s*[❯>]/, ' ');
   const referenceIndent = indentOf(afterSelector);
-  // The TRUE column of the option text: the leading whitespace before ❯ kept.
-  // `referenceIndent` drops it, which was within isOptionLine's ±2 tolerance
-  // for classic-renderer menus (indented 2) but not for the fullscreen
-  // renderer's (indented 3: "   ❯ 1. Copy" over "     2. Save"), so no
-  // fullscreen menu ever parsed and none got a card (2026-09-30,
-  // tests/fixtures/popup-corpus/fs-*). Siblings may match either column, so
-  // every menu that parsed before still parses the same way.
+  // The TRUE column (whitespace before ❯ kept): the fullscreen renderer indents 3, outside isOptionLine's ±2 of
+  // `referenceIndent`. Siblings may match either.
   const trueIndent = indentOf(selectorLine.replace(/[❯>]/, ' '));
   const isSibling = (line: string) => isOptionLine(line, referenceIndent) || isOptionLine(line, trueIndent);
 
@@ -289,14 +200,8 @@ export function parseInkSelect(screenText: string): ParsedMenu | null {
   const optionNumbers: (number | null)[] = [];
   let selectedIndex = 0;
 
-  // A long option label that Claude Code wrapped continues on the next line(s),
-  // indented DEEPER than the option numbers and carrying no number of its own:
-  //    2. Yes, and switch to accept edits (auto-approve file edits and common file
-  //       commands) for this session (shift+tab)
-  //    3. No
-  // Treating that line as the end of the menu cut the label short AND lost every
-  // option after it — found 2026-09-23 when a kept permission card offered
-  // "Yes" and half of option 2, with no "No" (CC 2.1.281, 80 columns).
+  // A wrapped long label continues on deeper-indented, unnumbered lines. Treating one as the end of the menu would cut the
+  // label and lose every option after it.
   const isContinuation = (line: string) =>
     !!line.trim() && !/^\s*\d+[.:]\s+/.test(line) && !/^\s*[❯>]/.test(line)
     && indentOf(line) > referenceIndent + 2;
@@ -319,8 +224,7 @@ export function parseInkSelect(screenText: string): ParsedMenu | null {
   // Insert the selected option
   selectedIndex = options.length;
   options.push(selectedText);
-  // The number came off the selector line, before ❯ was stripped — re-read it
-  // from the raw line rather than from the already-stripped label.
+  // Re-read the number from the raw line; the label is already stripped.
   optionNumbers.push(numberOf(selectorLine.replace(/^\s*[❯>]\s*/, '').trim()));
 
   // Walk forward to find options below the selector (continuations join the
@@ -339,12 +243,8 @@ export function parseInkSelect(screenText: string): ParsedMenu | null {
 
   const firstOptionLine = Math.max(0, selectorIdx - selectedIndex);
 
-  // Where the prompt's OWN body starts. CC draws its prompt inside a box whose
-  // top edge is a horizontal rule; above that rule is unrelated session output
-  // (on a resumed session, the entire replayed transcript tail). Bounding both
-  // extractors at the rule is what stops "❄ Churned for 3m 44s ● API Error…"
-  // from being rendered as the prompt's description, and stops TITLE_OVERRIDES
-  // from matching a phrase that belongs to the conversation (2026-07-26).
+  // The prompt's body starts under its box's top rule; above it is unrelated session output, which must not become the
+  // description or match TITLE_OVERRIDES.
   const bodyStart = findBodyStart(lines, firstOptionLine);
 
   // Extract title from the prompt's own body lines
@@ -353,8 +253,7 @@ export function parseInkSelect(screenText: string): ParsedMenu | null {
   const id = 'menu_' + options.map((o) => o.slice(0, 10)).join('_')
     .toLowerCase().replace(/[^a-z0-9_]/g, '');
 
-  // Extract contextual description from the prompt's own body (e.g., resume
-  // session trade-off text: session age, token count, usage warning)
+  // e.g. the resume prompt's session age and usage warning
   const description = extractDescription(lines, firstOptionLine, title, bodyStart);
 
   let promptTop = Math.max(0, firstOptionLine - 15);
@@ -376,12 +275,9 @@ export const THEME_PICKER_TITLE = 'Choose a Theme';
 const SECURITY_NOTES_TITLE = 'Security notes';
 
 /**
- * Claude Code's theme picker ("Choose the text style that looks best with your terminal", CC 2.1.286+). Options are unnumbered; the row with the
- * cursor reads "❯ ✔ Dark mode" (✔ = the current theme, which may sit on another row), every other row is indented to the same LABEL column.
- * A code-diff preview and "Syntax theme: …" sit under the list. Both first run and /theme draw it.
- * Refuses (null) when: the heading is not directly above the list, fewer than 3 rows, no dark+light mode rows (a truncated or wrapped list), a
- * row below the list is a wrapped continuation, the cursor is on "New custom theme…" (a sub-flow we do not model), or Claude Code's message box
- * (a "─" rule followed by a "❯" row) sits under the list — then it is only a quoted menu in the conversation.
+ * Claude Code's theme picker (first run and /theme): unnumbered, "❯ ✔ Dark mode" where ✔ marks the current theme.
+ * Returns null unless certain: heading directly above, 3+ rows with dark and light modes, no wrapped last row, cursor not
+ * on "New custom theme…", and no message box under the list (that would be a quoted menu).
  */
 function parseThemePicker(lines: string[]): ParsedMenu | null {
   const plain = lines.map((l) => stripAnsi(l).replace(/\s+$/, ''));
@@ -425,7 +321,7 @@ function parseThemePicker(lines: string[]): ParsedMenu | null {
     if (PROMPT_BOUNDARY.test(t) && !/^[╌]+$/.test(t)) sawRule = true;
     else if (sawRule && /^[❯>]/.test(t)) return null;
   }
-  // "New custom theme…" opens a naming flow; it is not offered as a button, and a cursor parked on it is not readable.
+  // "New custom theme…" opens a naming flow, so it is not a button.
   const options = labels.filter((o) => !/^new custom theme/i.test(o));
   const selectedIndex = cursor - first;
   if (/^new custom theme/i.test(labels[selectedIndex])) return null;
@@ -444,10 +340,8 @@ function parseThemePicker(lines: string[]): ParsedMenu | null {
 }
 
 /**
- * Claude Code's first-run "Security notes:" screen ("1. Claude can make mistakes … 2. Due to prompt injection risks, only use it with code you
- * trust … Press Enter to continue…"). No cursor and no options: Enter is the only answer, so it reads as a one-option menu "Continue" (the
- * verified-answer driver then sends Enter alone). Needs BOTH the "Security notes" heading and the "Press Enter to continue" line as the last
- * thing on screen; anything else is null.
+ * The first-run "Security notes:" screen. No options: Enter is the only answer, so it reads as a one-option "Continue".
+ * Needs the heading and "Press Enter to continue" as the last thing on screen.
  */
 function parseSecurityNotes(lines: string[]): ParsedMenu | null {
   const plain = lines.map((l) => stripAnsi(l).replace(/\s+$/, ''));
@@ -461,10 +355,8 @@ function parseSecurityNotes(lines: string[]): ParsedMenu | null {
     if (/^\s*security notes:?\s*$/i.test(plain[i])) { head = i; break; }
   }
   if (head < 0) return null;
-  // Body = everything between the heading and the Enter line. WHY rows, not blank-separated blocks (2026-11-01 phone test): newer Claude Code
-  // draws the notes with NO blank row between them, so block splitting fused note 2 into note 1 and glued "Learn more:" onto "trust". Now a
-  // numbered row always starts a note; the rows after it (until the next number) are its grey sub-line; a "Learn more / For more details" row
-  // plus its URL is its own line. Claude Code's wording is kept, only re-flowed.
+  // Rows, not blank-separated blocks: newer CC draws no blank row between notes. A numbered row starts a note; rows after it
+  // are its sub-line; "Learn more" plus its URL is its own line.
   const body: string[] = [];
   let note: { head: string; sub: string[] } | null = null;
   let link: string[] = [];
@@ -622,12 +514,8 @@ function parseUnnumbered(lines: string[], selectorIdx: number): ParsedMenu | nul
     const prev = rows[rows.length - 1];
     if (prev && !isCursor) {
       let wrap = wrapsInto(prev.lastRow, raw, width);
-      // WHY (Claude Code 2.1.325 MCP dialog at 40 columns, 2026-11-17): the dialog's real right edge sits 1-2
-      // columns inside its rule, so "Use this and all future MCP" + "servers" (39 of 40) is a wrap the width
-      // maths alone cannot call, and refusing it left phones with no card for "New MCP Server Found". Inside
-      // that band only, a row that starts in lower case under a row that does not end a sentence is the rest
-      // of the same label: Claude Code's options all start with a capital. An upper-case row in the band is
-      // still refused, and a wrongly joined label can never be typed (the driver checks labels before Enter).
+      // The real right edge sits 1-2 columns inside the rule, so width maths cannot call some wraps. In that band only, a
+      // lower-case row under one not ending a sentence is the same label (CC's options start with a capital).
       if (wrap === 'ambiguous' && /^[a-z]/.test(raw.trim()) && !/[.!?:)]$/.test(prev.lastRow.trim())) wrap = 'yes';
       if (wrap === 'ambiguous') return null;
       if (wrap === 'yes') { prev.text += ' ' + text; prev.lastRow = raw; last = i; continue; }
@@ -636,31 +524,23 @@ function parseUnnumbered(lines: string[], selectorIdx: number): ParsedMenu | nul
     last = i;
   }
 
-  // The selected row's own label may have wrapped too — but a row that follows
-  // the cursor row and would have fit is the next option, handled above; one
-  // that wraps is merged above. Nothing more to do here.
   const options = rows.map((r) => r.text);
   const selectedIndex = rows.findIndex((r) => r.cursor);
   if (options.length < 2 || selectedIndex < 0) return null;
   if (options.some((o) => o.length > 200)) return null;
   if (options.some((o) => CHECKBOX_ROW.test(o))) return null;
-  // WHY a footerless menu is still read (Destin, 2026-11-09 final review F-2: the terminal is "an absolute last
-  // resort", and first-run screens must be sturdy against Claude Code changing them): the theme picker already had no
-  // footer and needed its own reader; the next new screen would have hung on "Initializing session…" the same way.
-  // Every other proof above still holds (box rule, exact column, certain wrapping, no checkboxes). Without the
-  // footer two more are asked: the menu sits at the bottom of the screen (at most 6 non-empty rows under it), and no
-  // option reads like a sentence of the conversation (ends in a full stop and is long).
+  // A footerless menu is still read, so a new first-run screen does not hang on "Initializing session…". Two extra proofs:
+  // it sits at the bottom (at most 6 non-empty rows under it), and no option reads like a long sentence.
   const dialog = hasFooterBelow(lines, last);
   if (!dialog) {
     let below = 0;
     for (let i = last + 1; i < lines.length; i++) if (stripAnsi(lines[i]).trim()) below++;
     if (below > 6) return null;
     if (options.some((o) => o.length > 90 && /\.$/.test(o))) return null;
-    // Three more, found by an independent review (2026-11-10) that fed it ordinary terminal text:
-    //  - Claude Code's message box is on screen: this is a multi-line DRAFT in that box, not a menu;
-    //  - the options start straight under the box rule, with no heading: that is a quoted message from the
-    //    conversation ("> please do these:" over indented lines), where a real dialog always says what it asks;
-    //  - a reply marker (● or ⎿) under the options: the conversation is on screen.
+    // Ordinary terminal text can pass the above, so also refuse:
+    //  - Claude Code's message box on screen (a multi-line draft, not a menu);
+    //  - options straight under the rule with no heading (a quoted message);
+    //  - a reply marker (● or ⎿) under the options (the conversation is on screen).
     if (readInputFocus(lines.join('\n')).kind !== 'popup') return null;
     if (!readHeading(lines, top, first, width)) return null;
     for (let i = last + 1; i < lines.length; i++) if (/^\s*[●⎿]/.test(stripAnsi(lines[i]))) return null;
@@ -688,21 +568,14 @@ function parseUnnumbered(lines: string[], selectorIdx: number): ParsedMenu | nul
 }
 
 /**
- * Is Claude Code showing a dialog right now — its footer at the bottom of the
- * screen — whatever its options look like? For the startup safety net: when a
- * new session is waiting on a dialog this parser cannot turn into buttons (a
- * multi-select, a layout nobody has seen yet), the app must say so at once
- * rather than sit on "Initializing session…". Returns the dialog's heading, or
- * null when nothing on screen looks like a question.
- *
- * `unsure` (F-2, the last safety net): there is NO footer, but Claude Code's message box is not on screen and its
- * last rows hold a cursor row, a checkbox row or "press Enter". That is also true for a moment while Claude Code is
- * still drawing, so the caller shows it only once the screen has stopped changing (usePromptDetector).
+ * Is a dialog showing now, whatever its options look like? The startup safety net for dialogs this parser cannot turn into
+ * buttons. Returns its heading or null.
+ * `unsure`: no footer and no message box, but the last rows look like a question. Also briefly true while CC is drawing, so
+ * the caller shows it only once the screen stops changing (usePromptDetector).
  */
 export function readStartupDialog(screenText: string): { heading: string; unsure?: boolean } | null {
   const lines = stripAnsi(screenText).split('\n');
-  // A full-screen read (Android's, or a buffer with blank rows below the
-  // dialog) ends in empty rows; the footer is near the last NON-empty one.
+  // Drop trailing blank rows: the footer is near the last NON-empty one.
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   let footer = -1;
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - 12); i--) {
@@ -754,12 +627,8 @@ function findBodyStart(lines: string[], firstOptionLine: number): number {
 }
 
 /**
- * Extract a title for the menu by examining lines above the first option.
- * TITLE_OVERRIDES are checked against the prompt's own body only (never the
- * full screen text) to prevent stale content from earlier prompts, or ordinary
- * conversation text, from matching — e.g., after answering a trust prompt the
- * word "trust" remains in the terminal buffer and would incorrectly title all
- * subsequent menus.
+ * A title from the lines above the first option. TITLE_OVERRIDES are matched against the prompt's own body only, never the
+ * whole screen: stale or conversation text would title every later menu.
  */
 function extractTitle(
   lines: string[],
@@ -768,8 +637,7 @@ function extractTitle(
   bodyStart = Math.max(0, firstOptionLine - 10),
   boxed = false,
 ): string {
-  // Option-label overrides win: they don't depend on how far the prompt's body
-  // text happens to sit above the menu (see OPTION_TITLE_OVERRIDES).
+  // Option-label overrides win: they do not depend on how far up the body text sits.
   for (const option of options) {
     const title = OPTION_TITLE_OVERRIDES[option.trim().toLowerCase()];
     if (title) return title;
@@ -777,11 +645,8 @@ function extractTitle(
   const setTitle = OPTION_SET_TITLE_OVERRIDES[options.map((o) => o.trim().toLowerCase()).sort().join('|')];
   if (setTitle) return setTitle;
 
-  // Never look above the prompt's own box, and never further than 10 lines —
-  // unless the box's top rule was actually found (`boxed`): then everything
-  // from it down IS the prompt's own text, and a long dialog on a narrow
-  // terminal (the bypass warning at 50 columns) pushes its heading well past
-  // 10 lines up.
+  // Never look above the prompt's box, nor more than 10 lines up unless the box's top rule was found: a long dialog on a
+  // narrow terminal pushes its heading further.
   const searchStart = boxed ? bodyStart : Math.max(bodyStart, firstOptionLine - 10);
   const nearbyText = lines.slice(searchStart, firstOptionLine).join(' ').toLowerCase();
 
@@ -801,14 +666,8 @@ function extractTitle(
 }
 
 /**
- * Extract descriptive text from the prompt's own body — the lines between the
- * box's top edge (`bodyStart`) and the first option. Used to surface contextual
- * info like the resume prompt's session-age and usage-limit trade-off text.
- *
- * The `bodyStart` bound is load-bearing: this used to SKIP box borders and keep
- * walking, so on a resumed session it swallowed the replayed transcript tail and
- * rendered it as the prompt's description (2026-07-26 report — a card whose body
- * read "…❄ Churned for 3m 44s ● API Error: ENOTIMP…" before the real text).
+ * Descriptive text between the box's top edge (`bodyStart`) and the first option. The bound is load-bearing: walking past
+ * box borders puts the replayed transcript into the description.
  */
 function extractDescription(
   lines: string[],
@@ -816,13 +675,8 @@ function extractDescription(
   title: string,
   bodyStart = Math.max(0, firstOptionLine - 15),
 ): string | undefined {
-  // WHY line breaks (2026-11-01 phone test): every row used to be joined with a space, so the trust
-  // card read as one run-on block ("…/Trust two Quick safety check: Is this…"). Claude Code's own
-  // paragraphs are kept: a blank row starts a new paragraph — but on a narrow (phone) terminal Claude
-  // Code draws NO blank rows (recorded: tests/fixtures/startup-dialogs/*-50x30), so a row also starts
-  // a new line when the one before ended a sentence or a label (. ? ! ) :) and it starts with a
-  // capital, and a folder path keeps its own line (its wrapped lowercase tail stays with it).
-  // Anything else is a wrapped continuation, joined with a space as before. The card draws "\n".
+  // Keep CC's paragraphs. A blank row starts one; narrow terminals draw no blank rows, so a capitalised row after a sentence
+  // or label end also does, and a folder path keeps its own line. Anything else is a wrap, joined with a space.
   const descLines: string[] = [];
   let breakNext = false;
   let prev = '';
@@ -856,37 +710,14 @@ function extractDescription(
 }
 
 /**
- * Turn a parsed menu into clickable buttons: each one types the option's NUMBER.
+ * A parsed menu as buttons; each types the option's NUMBER.
  *
- * Why not arrow keys — two facts measured against the real CC CLI (2.1.220) on
- * 2026-07-26, both of which break every arrow-based scheme:
+ * Not arrow keys (measured on the real CLI): arrows in a write ending with `\r` are discarded, so the highlighted option
+ * is confirmed; and menus WRAP rather than clamp, so "UP×5 to reach the top" lands elsewhere.
+ * A bare digit selects AND submits in one byte, wherever the cursor is, with no `\r`.
  *
- *  1. **Arrows in a write that ends with `\r` are discarded.** CC acts on the
- *     Enter alone, confirming whatever option is currently highlighted. Measured
- *     on the /model menu: cursor at index 1, sending `UP×5 + DOWN×N + \r`
- *     committed index 1 for N = 0,1,2,3. This is the bug Destin reported — every
- *     button on the Resume Session card confirmed option 1 ("Resume from
- *     summary"), which runs /compact, so every option compacted the session. It
- *     is also why the earlier "as-is sends from-summary" report never got fixed.
- *  2. **These menus WRAP, they do not clamp.** `UP×5` on the 3-option resume
- *     prompt moves index 0 → 1, not → 0. So the "anchor to the top by
- *     overshooting UP" trick this function used was wrong on its own terms; the
- *     comment claiming "Ink clamps arrow-up at index 0" was simply false.
- *
- * A bare digit selects AND submits in one byte, with no dependency on where the
- * cursor happens to be — verified on the /model menu, the real Resume Session
- * prompt, and (up to CC 2.1.2xx) the folder-trust prompt. It never sends `\r`,
- * so there is nothing for CC to collapse. `pty-worker.js` routes it down the
- * passthrough path.
- *
- * A menu with NO printed numbers (CC 2.1.281's trust, bypass and MCP dialogs —
- * where a typed digit does nothing at all, fixture `untrusted-digit-ignored`)
- * gets `pick` buttons instead: no fixed keystroke, but the option's index in
- * this exact option set, answered by state/ink-menu-driver.ts one verified
- * arrow at a time. The old fallback here — "DOWN × steps from the cursor seen
- * when the card appeared, then Enter" — was blind: if the cursor had moved
- * since (a click in terminal view, a redraw) it confirmed the WRONG option,
- * and on these dialogs the wrong option can mean trusting a folder.
+ * A menu with NO printed numbers ignores digits and gets `pick` buttons, answered by state/ink-menu-driver.ts one verified
+ * arrow at a time. A blind "DOWN × n, Enter" could confirm the wrong option, which can mean trusting a folder.
  */
 export function menuToButtons(menu: ParsedMenu): PromptButton[] {
   const signature = menu.signature ?? signatureOf(menu.options);
@@ -900,17 +731,9 @@ export function menuToButtons(menu: ParsedMenu): PromptButton[] {
 }
 
 /**
- * Buttons for a KEPT card (its hook socket died while Claude Code's menu may
- * still be live — ToolCard's ExpiredApprovalActions), or null when that is not
- * safe. Ported from PR #278 (2026-07-30 permission-ask-timeout spec §3).
- *
- * Only when EVERY row carries a printed number: a digit picks its row with no
- * dependence on the cursor, while the arrow fallback depends on a cursor
- * position nobody is keeping current for a dead card. Labels always come from
- * THIS parse of the live screen — never matched to the old card by position.
- * AskUserQuestion never rebinds: Claude Code's own UI for it is sequential and
- * multi-select with a free-text row this card does not model. ExitPlanMode
- * never reaches here — PlanApprovalCard keeps answering it by typing.
+ * Buttons for a KEPT card (hook socket died, CC's menu may still be live), or null when unsafe: only when EVERY row has a
+ * number, since a dead card's cursor position is unknown. Labels come from THIS parse of the screen. AskUserQuestion never
+ * rebinds (sequential, multi-select, free text); ExitPlanMode answers by typing (PlanApprovalCard).
  */
 export function rebindButtons(menu: ParsedMenu | null, toolName: string): PromptButton[] | null {
   if (!menu) return null;

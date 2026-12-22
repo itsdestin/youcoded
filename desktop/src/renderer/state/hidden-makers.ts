@@ -1,10 +1,6 @@
-// hidden-makers.ts — the marketplace makers this person chose to hide, on this device.
-//
-// WHY (deck iphone-app-store Q-5 "with-report", Destin 2026-12-12): Apple asks every app that shows other people's
-// content for a way to report it AND to block the person behind it. A maker hidden here drops out of the
-// marketplace's lists (marketplace-context.tsx); what is already installed stays in the Library, because hiding a
-// maker must never take away something the person chose to keep. Per device and without an account, so it works
-// signed out. Makers are matched by their listed name, compared without case or outer spaces.
+// Marketplace makers hidden on this device (Apple requires a way to block who posted
+// content). Hidden makers leave the lists; what is installed stays in the Library. Matched by
+// listed name, ignoring case and outer spaces; no account needed.
 import { useSyncExternalStore } from 'react';
 
 const KEY = 'youcoded-hidden-makers';
@@ -38,7 +34,7 @@ export function showMaker(name: string): void {
   write(current().filter((m) => norm(m) !== norm(name)));
 }
 
-/** Is this listed author one of the hidden makers? `list` is what useHiddenMakers() returned. */
+/** `list` is what useHiddenMakers() returned. */
 export function isHiddenMaker(author: string | undefined, list: readonly string[]): boolean {
   if (!author || list.length === 0) return false;
   const a = norm(author);
@@ -53,5 +49,4 @@ export function useHiddenMakers(): string[] {
   );
 }
 
-/** Tests only: forget the cached list so the next read sees a fresh localStorage. */
 export function resetHiddenMakersForTests(): void { cache = null; }

@@ -1,14 +1,8 @@
-// A small, honest reader of shell command text, shared by the two permission
-// floors that sit below every rule: the removal-target floor (rm-target.ts) and
-// the secret-path floor (bash-secret-paths.ts). Both need the SAME answer to
-// "which words does this command have, and what will the shell do to them?",
-// so they read it through one tokenizer rather than two that drift.
+// A small reader of shell command text shared by the two permission floors below every rule (rm-target.ts,
+// bash-secret-paths.ts), so they agree on a command's words.
 //
-// It is not a shell. It knows quotes, backslash escapes, the operators that end
-// one simple command, `$VAR` / `${VAR}` / `${VAR:?}`, and `$(…)` / backticks —
-// enough to resolve the targets these checks care about. When it cannot know
-// something (a variable's value, a command's output) it RECORDS that, so each
-// floor can decide to fail toward asking with a reason that is true.
+// Not a shell. It knows quotes, escapes, the operators ending a simple command, `$VAR`/`${VAR}`/`${VAR:?}` and
+// `$(…)`/backticks. What it cannot know (a value, an output) it RECORDS, so a floor can ask with a true reason.
 
 import { namePiecesMatch, readPieces } from './wildcard-match';
 import { forgetAfterwards, once, spend, withinLimit } from './work-limit';
@@ -51,8 +45,7 @@ type Token = Word | Op;
 
 export interface Tokenized {
   tokens: Token[];
-  /** The text of every `$(…)` and backtick substitution, to be read as a
-   *  command of its own (so `x=$(rm -rf ~)` and `$(<.env)` are still seen). */
+  /** The text of every `$(…)` and backtick substitution, read as a command of its own. */
   nested: string[];
   /** A shell in it runs text that nobody can read beforehand (`curl … | bash`). */
   unread: boolean;
@@ -229,9 +222,8 @@ const textPlace = (program: string): number => (/^(?:select-string|sls)$/i.test(
 const startsAnew = (word: Word): boolean => word.value === '.' || word.value.endsWith('=');
 
 /**
- * WHY (2026-12-21): `cat 'C:\Users\me\.cl*\*.json'` read a sign-in file with no question. Quotes keep `*` and `~` as plain text in bash, but
- * PowerShell hands the text to its command, and that command looks the wildcard and the home folder up itself. WHY only its own commands:
- * an ordinary program (`git`, `rg`, `node`) gets the text as typed, and quoted patterns are everyday there.
+ * Quotes keep `*` and `~` literal in bash, but PowerShell's own commands look them up themselves, so a quoted secret path
+ * would be read unasked. Only its own commands: other programs get the text as typed, and quoted patterns are everyday.
  */
 function openQuotedPaths(tokens: Token[]): void {
   let program: string | null = null;
@@ -382,8 +374,7 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
         // `"rd /s \"C:\x\""`: quotes inside quotes, as Git Bash takes them. WHY only before more text: in `"C:\x\" y` the quote ends the path.
         if (reading === 'powershell-inner' && command[i] === '\\' && command[i + 1] === '"' && (inner || !/^(?:$|[\s;,)&|}])/.test(command.slice(i + 2, i + 3)))) { push('"'); inner = !inner; i += 2; continue; }
         if (asBash && command[i] === '\\' && command[i + 1] === '\n') { i += 2; continue; }
-        // WHY not in PowerShell (2026-12-21): a backslash there is only a folder sign. Dropping it made `"C:\Users\me\.ssh\id_rsa"` one
-        // meaningless name, so a quoted path to a secret file was read with no question.
+        // Not in PowerShell: a backslash there is only a folder sign, and dropping it mangles a quoted path to a secret file.
         if (!forPowerShell(reading) && command[i] === '\\' && i + 1 < command.length) {
           if (!'$`"\\\n'.includes(command[i + 1])) (start().slashes ??= []).push(start().value.length);
           push(command[i + 1]);
@@ -405,10 +396,7 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
       const next = expansion(i);
       if (next !== -1) { i = next; continue; }
     }
-    // An unquoted `#` starting a word begins a comment: the rest of the line is
-    // not part of the command. WHY (review N8): `rm -rf build # clean ~` was
-    // read as removing the home folder, and `npm test # needs .env` as naming
-    // a secret file.
+    // An unquoted `#` starting a word begins a comment (`rm -rf build # clean ~` does not remove the home folder).
     if (c === '#' && !cur) {
       const nl = command.indexOf('\n', i);
       i = nl === -1 ? command.length : nl;
@@ -440,19 +428,14 @@ export const SHELL_FEEDERS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ssh']
 /** Interpreters whose inline script can open files (`python3 - <<EOF`, `-c`). */
 export const INTERPRETERS = new Set(['python', 'python3', 'python2', 'node', 'ruby', 'perl', 'deno', 'bun', 'php']);
 
-/** Split heredoc BODIES (the lines after `<<EOF` up to the `EOF` line) out of
- *  the text, each with the command it feeds. WHY (review N9): a body is text
- *  fed to a command, not a command — `cat > notes.md <<EOF … rm -rf ~ … EOF`
- *  was read as removing the home folder — UNLESS the feeder runs it as a
- *  script, which the caller decides from `feeder`. Works on raw lines, so a
- *  heredoc inside `$(…)` is removed before the tokenizer ever sees it. */
+/** Splits heredoc BODIES out with the command each feeds. A body is text, not a command, UNLESS the feeder runs it as a
+ *  script, which the caller decides from `feeder`. Works on raw lines, so one inside `$(…)` is removed first. */
 export function splitHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
   // WHY first: most commands hold no `<<` at all, and then neither reader can cut anything (`<<<` holds text, no document).
   if (!/<(?:\\\r?\n)*<(?!<)/.test(text)) return { text, bodies: [] };
   return once(`heredocs ${text}`, () => {
-    // WHY two readings: where a here-document, a quote or a `$( )` ends decides which lines are commands, and a wrong guess left lines
-    // bash runs unjudged. `cutHeredocs` errs toward "these are commands"; `asBashCuts` reads it the way bash does. When they differ,
-    // both are judged: the whole command as bash cuts it is one more script, so whatever either reading asks about is asked.
+    // Two readings, since a wrong guess about where a heredoc, quote or `$( )` ends leaves lines bash runs unjudged:
+    // `cutHeredocs` errs toward commands, `asBashCuts` reads as bash does. When they differ, both are judged.
     const careful = cutHeredocs(text);
     const exact = asBashCuts(text, {
       feeder: feederOf,
@@ -1175,9 +1158,7 @@ export function singleCommands(command: string): string[] {
   return [...found];
 }
 
-/** The script a command runs as SHELL commands: `sh -c 'cmd'`, `bash -lc …`,
- *  `sh -c -- 'cmd'`, `eval "cmd"`. null when it runs none. Shared by both
- *  floors (review N1): `bash -c 'rm -rf ~'` must be read like `rm -rf ~`. */
+/** The script a command runs as SHELL commands (`sh -c`, `bash -lc`, `eval`), or null. Shared by both floors. */
 export function inlineShellScript(name: string, args: Word[]): string | null {
   if (name === 'eval') return args.length ? args.map((a) => a.value).join(' ') : null;
   if (!SHELL_FEEDERS.has(name) || name === 'ssh') return null;
@@ -1254,24 +1235,14 @@ export const knownFolder = (folder: string | null): string | null => (folder !==
 /** `$PWD/…`, `${PWD}/…` and `~+/…` are the folder the command is in. */
 export const fromHere = (value: string, tilde: boolean): string => value.replace(tilde ? /^~\+(?=$|[\\/])/ : /^(?:\$PWD|\$\{PWD\})(?=$|[\\/])/, '.');
 
-/** Leading shell keywords and grouping words that are not the command itself:
- *  `if x; then rm …`, `for …; do rm …`, `{ rm …; }`, `! rm …`.
- *  WHY not exported: only commandIndex below reads it; the export tipped the
- *  combined branches over the knip ratchet (combined-branch fix). */
+/** Leading shell keywords and grouping words that are not the command itself (`if x; then rm …`, `{ rm …; }`). */
 const SHELL_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '{', '!', 'time', 'coproc']);
 
-/** Commands that run another command given as their arguments, with the flags
- *  of each that take a separate value, and how many plain arguments come
- *  before the wrapped command (`timeout 5 rm …` → 1). Exported (admin-command.ts
- *  review): the admin floor needs sudo's OWN value flags to strip them back out
- *  of `visibleSudoLines` — long forms added (review, admin-password design §4)
- *  because only the short letters were here before, so `sudo --user root cmd`
- *  read `root` as the command sudo runs, not `cmd`. */
+/** Commands that run another command given as arguments: the flags of each that take a value, and how many plain arguments
+ *  come first (`timeout 5 rm …` → 1). Exported so the admin floor can strip sudo's own flags, long forms included. */
 export const WRAPPERS: Record<string, { valueFlags: string[]; positionals?: number }> = {
   sudo: {
-    // `-R`/`--chroot` and `-T`/`--command-timeout` (review T1-3): confirmed
-    // against `sudo --help`/`man sudo` (1.9.x) as two more real options that
-    // take a separate value, missed in the first pass at this fix.
+    // Includes `-R`/`--chroot` and `-T`/`--command-timeout`, which take a value (sudo 1.9.x).
     valueFlags: [
       '-u', '-g', '-C', '-h', '-p', '-U', '-D', '-r', '-t', '-R', '-T',
       '--user', '--group', '--close-from', '--host', '--prompt', '--role', '--type', '--other-user',
@@ -1301,12 +1272,8 @@ const PLAIN_NAMES = new Set(['rm', 'rmdir', 'git', 'sudo']);
 const GIT_VALUE_OPTIONS = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env', '--attr-source']);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
-/** Index of the word that is the actual command, skipping `FOO=bar`
- *  assignments, shell keywords and wrappers (with their own arguments).
- *  `stopBefore` (admin-command.ts): a set of command words to STOP at rather
- *  than walk past, even though WRAPPERS lists them (WRAPPERS treats `sudo` as
- *  transparent so rm-target/bash-secret-paths can see what it runs — the admin
- *  floor needs the opposite: to see `sudo` itself as the command). */
+/** Index of the actual command word, skipping `FOO=bar`, keywords and wrappers. `stopBefore`: words to STOP at even if in
+ *  WRAPPERS (the admin floor needs to see `sudo` itself). */
 export function commandIndex(words: Word[], stopBefore?: Set<string>): number {
   let w = 0;
   for (;;) {
