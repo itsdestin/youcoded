@@ -291,6 +291,8 @@ dialog.openFolder | dialog:open-folder "<undefined>" wait 30000 | = | = | null
 dialog.openSound | dialog:open-sound "<undefined>" wait 30000 | = | = | null
 dialog.saveClipboardImage#0 |  | "<undefined>" | "<undefined>" | "<undefined>"
 dialog.saveClipboardImage#12 |  | reject Cannot read properties of undefined (reading 'split') | reject Cannot read properties of undefined (reading 'split') | reject Cannot read properties of undefined (reading 'split')
+dialog.uploadFile#0 |  | reject Cannot read properties of undefined (reading 'name') | reject Cannot read properties of undefined (reading 'name') | reject Cannot read properties of undefined (reading 'name')
+dialog.uploadFile#12 |  | null | null | null
 docComments.add#0 | docComments:add {} wait 30000 | = | = | reject unsupported
 docComments.add#1 | docComments:add {"path":"s0","selector":"s1","text":"s2","author":"s3"} wait 30000 | = | = | reject unsupported
 docComments.add#2 | docComments:add {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"selector":{"raw":true},"text":3,"author":true} wait 30000 | = | = | reject unsupported
