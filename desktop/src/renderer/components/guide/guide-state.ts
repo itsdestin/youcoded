@@ -20,33 +20,29 @@ function write(key: string, value: string | null): void {
 
 /** The wizard just finished on this install. */
 export function armGuideForFreshInstall(): void {
-  // WHY not on a phone (Destin, 2026-12-13: "entirely hide the buddy welcome tour thing and buddy tips on
-  // android/iphone"): the phone app opens on its own first-session screen, and the tour's stops are the computer's.
+  // The phone app has its own first-session screen and the stops are the computer's.
   if (guideOffHere()) return;
   write(GUIDE_PENDING, '1');
   write(TIPS_ARMED, '1');
 }
 
-/** The phone apps (Android and iPhone, which both report 'android' to the page) have no buddy tour and no tips. */
+/** Android and iPhone both report 'android'. */
 export function guideOffHere(): boolean { return inPhoneApp(); }
 
 export function isGuidePending(): boolean { return !guideOffHere() && read(GUIDE_PENDING) === '1'; }
 
-/** Skip and Done both settle the debt; a replay from Settings never re-arms it. */
+/** A replay from Settings never re-arms it. */
 export function markGuideDone(): void {
   write(GUIDE_PENDING, null);
   write(GUIDE_DONE, new Date().toISOString());
 }
 
-/** When the tour ended (Skip or Done), or null. The themes tip waits a day. */
 export function guideDoneAt(): number | null {
   const v = read(GUIDE_DONE);
   const t = v ? Date.parse(v) : NaN;
   return Number.isFinite(t) ? t : null;
 }
 
-/** Small counters behind two tips: launches (the floater tip on the third)
- *  and sessions started (the projects tip on the fifth). */
 export function bumpCounter(name: 'launches' | 'sessions-started'): number {
   const key = `youcoded-guide-count-${name}`;
   const n = (parseInt(read(key) ?? '0', 10) || 0) + 1;
@@ -54,9 +50,8 @@ export function bumpCounter(name: 'launches' | 'sessions-started'): number {
   return n;
 }
 
-// WHY checked here too: a phone armed before tips were turned off there still has the key.
+// A phone armed earlier still has the key.
 export function tipsArmed(): boolean { return !guideOffHere() && read(TIPS_ARMED) === '1'; }
-/** The Settings switch, and every tip's "Stop showing tips". */
 export function setTipsArmed(on: boolean): void { write(TIPS_ARMED, on ? '1' : null); }
 
 function seenList(): string[] {
@@ -68,15 +63,11 @@ export function markTipSeen(id: string): void {
   if (!list.includes(id)) write(TIPS_SEEN, JSON.stringify([...list, id]));
 }
 
-// Photo-only build: shoot's `tour/<stop>` screens open the tour on one stop. The
-// opener (shoot-app-screens.ts) leaves the stop here and the tour takes it once
-// as it mounts — kept out of App.tsx, which has a line budget. A person's tour
-// never sets it, so it always starts at stop 1.
+// Photo-only build: the stop `shoot` wants the tour to open on; taken once.
 let startAt: string | undefined;
 export function setTourStart(stopId: string | undefined): void { startAt = stopId; }
 export function takeTourStart(): string | undefined { const s = startAt; startAt = undefined; return s; }
 
-/** Test and workbench reset. */
 export function resetGuideState(): void {
   for (const k of [GUIDE_PENDING, GUIDE_DONE, TIPS_ARMED, TIPS_SEEN, 'youcoded-guide-count-launches', 'youcoded-guide-count-sessions-started']) write(k, null);
 }

@@ -1,7 +1,5 @@
-// The "Look" parts of Settings → Appearance: the user's choices laid over every theme
-// (themes/look-overrides.ts). Every control's first choice is "Theme" (field absent), so
-// nobody's look changes until they change something. Everything but Layout sits behind
-// "Additional customizations".
+// Appearance's "Look" controls: choices laid over every theme (themes/look-overrides.ts). Each
+// starts at "Theme" (field absent).
 
 import { useState, type ReactNode } from 'react';
 import { useTheme } from '../../state/theme-context';
@@ -13,7 +11,7 @@ import {
 import { TERMINAL_WALLPAPER_OPACITY_FLOOR } from '../../themes/theme-engine';
 import { Button, FoldRow, RadioGroup, SegmentedTabs, SettingRow, Slider, Toggle, FOCUS_RING } from '../ui';
 
-// "Theme" = the absent field. One word for every picker's first choice and the reset button.
+// "Theme" = the absent field.
 const THEME = 'theme';
 const AUTO = 'Theme';
 
@@ -26,13 +24,12 @@ const BUBBLE_CHOICES = ['default', 'pill', 'flat', 'bordered'] as const;
 const BUBBLE_LABEL: Record<BubbleStyle, string> = {
   default: 'Standard', pill: 'Pill', flat: 'Flat', bordered: 'Outlined',
 };
-// Each picture is a tiny chat window in the ACTIVE theme's own colours, shaped like its setting.
+// Pictures use the ACTIVE theme's colours.
 
 function Mini({ children }: { children: ReactNode }) {
   return <div className="relative w-full h-11 rounded-md overflow-hidden bg-canvas border border-edge-dim" aria-hidden="true">{children}</div>;
 }
 
-/** Mirrors the bubble-style rules in globals.css. */
 function MiniBubbles({ style }: { style: BubbleStyle }) {
   const shape = (side: 'user' | 'reply') => {
     if (style === 'pill') return 'rounded-full';
@@ -54,14 +51,12 @@ function MiniLayout({ style }: { style: ChromeStyle }) {
   const chip = 'bg-panel border border-edge-dim';
   return (
     <Mini>
-      {/* Framed is one continuous frame with the chat set into it, not four strips. */}
       {style === 'default' && (
         <div className="absolute inset-0 bg-panel">
           <div className="absolute left-1 right-1 top-2 bottom-3 rounded-sm bg-canvas border border-edge" />
           <div className="absolute left-2 right-2 bottom-1 h-1.5 rounded-full bg-inset" />
         </div>
       )}
-      {/* Drawn after the frame so it sits on top. */}
       <div className={`absolute inset-x-3 ${style === 'default' ? 'top-3' : 'top-3.5'} flex flex-col gap-0.5`}>
         <div className="self-end w-1/2 h-1.5 rounded-sm bg-accent" />
         <div className="self-start w-3/5 h-1.5 rounded-sm bg-inset" />
@@ -87,7 +82,6 @@ function MiniLayout({ style }: { style: ChromeStyle }) {
   );
 }
 
-/** 0 square … 1 round. */
 function MiniCorners({ r }: { r: number }) {
   return (
     <Mini>
@@ -98,10 +92,9 @@ function MiniCorners({ r }: { r: number }) {
   );
 }
 
-// Static class names so Tailwind generates them.
 const GRID_COLS: Record<number, string> = { 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5' };
 
-/** The first tile is always Theme. `value` null = a saved value no tile matches. */
+/** `value` null = a saved value no tile matches. */
 function TilePicker<T extends string>({ label, choices, value, onChange, picture, name, autoIs }: {
   label: string;
   choices: readonly T[];
@@ -157,7 +150,6 @@ function LookSlider({
 }) {
   return (
     <div className={`flex items-center justify-between gap-3 ${disabled ? 'opacity-60' : ''}`}>
-      {/* Fixed label column so sliders align. */}
       <span className="text-xs text-fg-2 shrink-0 w-28">{label}</span>
       <div className="flex items-center gap-2 flex-1">
         <Slider min={min} max={max} step={step} value={value} disabled={disabled}
@@ -176,7 +168,7 @@ const GLASS_SLIDERS: { field: GlassField; label: string; min: number; max: numbe
   { field: 'panels-opacity', label: 'Panel opacity', min: 0.3, max: 1, step: 0.02, format: pct },
   { field: 'bubble-blur', label: 'Bubble blur', min: 0, max: 24, step: 1, format: whole, blur: true },
   { field: 'bubble-opacity', label: 'Bubble opacity', min: 0.3, max: 1, step: 0.02, format: pct },
-  // The engine raises anything lower to this, so start there.
+  // The engine raises anything lower.
   { field: 'terminal-opacity', label: 'Terminal opacity', min: TERMINAL_WALLPAPER_OPACITY_FLOOR, max: 1, step: 0.02, format: pct, terminal: true },
   { field: 'terminal-blur', label: 'Terminal blur', min: 0, max: 30, step: 1, format: whole, blur: true, terminal: true, filter: true },
   { field: 'terminal-brightness', label: 'Terminal brightness', min: 0.5, max: 1.2, step: 0.02, format: pct, terminal: true, filter: true },
@@ -200,7 +192,7 @@ export function GlassSettings({ active, raw, look, set, reducedEffects }: {
   const { pagesSeeThrough, setPagesSeeThrough } = useTheme();
   const [fineTune, setFineTune] = useState(look.glass === 'custom');
   const seeThrough = hasSeeThroughBackground(raw);
-  // The layout actually painted: Framed has an opaque pane, so nothing shows through.
+  // Framed's pane is opaque.
   const framed = (active.layout?.['chrome-style'] ?? 'default') === 'default';
   const bakedTerminal = raw.background?.type === 'image' && !!raw.background?.['terminal-value'];
   const tabs = [
@@ -208,7 +200,6 @@ export function GlassSettings({ active, raw, look, set, reducedEffects }: {
     { id: 'clear', label: 'Clear' },
     { id: 'frosted', label: 'Frosted' },
     { id: 'solid', label: 'Solid' },
-    // Custom appears only once the user has fine-tuned.
     ...(look.glass === 'custom' ? [{ id: 'custom', label: 'Custom' }] : []),
   ];
 
@@ -219,7 +210,7 @@ export function GlassSettings({ active, raw, look, set, reducedEffects }: {
     set(next);
   };
 
-  // Seed Custom from what is painted, so the other knobs do not jump.
+  // Seed Custom from what is painted.
   const setField = (field: GlassField, v: number) => {
     const painted: GlassValues = {};
     for (const s of GLASS_SLIDERS) painted[s.field] = active.background?.[s.field] ?? GLASS_DEFAULTS[s.field];
@@ -235,16 +226,13 @@ export function GlassSettings({ active, raw, look, set, reducedEffects }: {
       <StackedRow title="Glass" hint={hint}>
         <SegmentedTabs tabs={tabs} value={look.glass ?? THEME} onChange={pick} variant="contained" aria-label="Glass" />
       </StackedRow>
-      {/* One global switch for pages and Office showing the wallpaper. Greyed with a reason where it
-          cannot apply. */}
       <SettingRow
         variant="item"
         title="Show theme background behind pages"
         description={!seeThrough ? 'This theme has no wallpaper'
           : framed ? 'Works with the Floating bars or Minimalist layout'
           : 'Pages and Office frost over your wallpaper'}
-        // Only the switch is disabled (a disabled row dims the reason too). It shows off while it
-        // cannot apply; the saved choice is untouched.
+        // Disable only the switch (a disabled row dims the reason); the saved choice is kept.
         control={<Toggle checked={pagesSeeThrough && seeThrough && !framed} onChange={setPagesSeeThrough} disabled={!seeThrough || framed} aria-label="Show theme background behind pages" />}
       />
       <FoldRow
@@ -282,13 +270,11 @@ export function GlassSettings({ active, raw, look, set, reducedEffects }: {
   );
 }
 
-// Three steps of the same 0..1 scale, so a tile stores a plain roundness value.
 type RoundPreset = 'square' | 'soft' | 'round';
 const ROUND_PRESETS: Record<RoundPreset, number> = { square: 0, soft: 0.5, round: 1 };
 const ROUND_LABEL: Record<RoundPreset, string> = { square: 'Square', soft: 'Soft', round: 'Round' };
 const nearestRound = (r: number): RoundPreset => (r < 0.25 ? 'square' : r < 0.75 ? 'soft' : 'round');
 
-/** Separate so Layout can head the whole panel. */
 export function LayoutSettings() {
   const { activeTheme, allThemes, theme: activeSlug, lookOverrides: look, setLookOverrides: set } = useTheme();
   const raw = allThemes.find(t => t.slug === activeSlug) ?? activeTheme;
@@ -309,7 +295,6 @@ export function LayoutSettings() {
   );
 }
 
-/** Words, not pictures: particles do not read in a still. */
 function ParticleSettings() {
   const { allThemes, activeTheme, theme: activeSlug, lookOverrides: look, setLookOverrides: set, reducedEffects } = useTheme();
   const raw = allThemes.find(t => t.slug === activeSlug) ?? activeTheme;
@@ -321,7 +306,6 @@ function ParticleSettings() {
     else next.particles = id as LookParticles;
     set(next);
   };
-  // Particles are drawn BEHIND the app, so on a flat theme a pick would do nothing: say so.
   const hint = !hasSeeThroughBackground(raw) ? 'No effect on this theme — it has no wallpaper'
     : reducedEffects ? 'Off while Reduce visual effects is on'
       : `${AUTO} keeps its own: ${PARTICLE_LABEL[own as LookParticles] ?? 'its own picture'}`;
@@ -394,7 +378,6 @@ function ResetLook() {
 
 const LOOK_KEYS: (keyof LookOverrides)[] = ['glass', 'bubbleStyle', 'roundness', 'particles'];
 
-/** The most-used settings stay up front; these open in place inside the row's box. */
 export function LookSettings() {
   const { lookOverrides: look } = useTheme();
   const changed = LOOK_KEYS.filter(k => look[k] !== undefined).length;
