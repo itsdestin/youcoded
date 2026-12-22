@@ -230,3 +230,12 @@ describe.skipIf(!posix)('hand-off at the time limit', () => {
     expect(r.text).toContain('· exit 124]');
   });
 });
+
+describe.skipIf(!posix)('a foreground command never waits on input', () => {
+  // With the default piped input, `rg word` (no folder) sat for the whole time limit and then found "nothing".
+  it('a command that reads its input gets end-of-file at once', async () => {
+    const r = await BashTool.execute({ command: 'cat; echo done', timeout: 3_000 }, ctx());
+    expect(r.text).toMatch(/done[\s\S]*· exit 0\]/);
+    expect(reg.list()).toHaveLength(0);
+  }, 10_000);
+});

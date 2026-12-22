@@ -446,6 +446,8 @@ export const BashTool = defineTool({
           cwd: startCwd,
           // spawnEnv asks tools for plain output, keeping byte counts honest.
           env: spawnEnv,
+          // No input: with a pipe, `rg word` or `cat` waits on it until the time limit and then "finds nothing".
+          stdio: ['ignore', 'pipe', 'pipe'],
         });
       } catch (e: any) {
         wipeAdminUpfront(); // nothing was spawned
@@ -519,10 +521,10 @@ export const BashTool = defineTool({
       const onStderr = (d: string) => cap(d);
       // setEncoding, not String(chunk): a multi-byte character split across chunks would
       // become replacement marks.
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      child.stdout.on('data', onStdout);
-      child.stderr.on('data', onStderr);
+      child.stdout!.setEncoding('utf8');
+      child.stderr!.setEncoding('utf8');
+      child.stdout!.on('data', onStdout);
+      child.stderr!.on('data', onStderr);
       let done = false;
       /** Set once the registry adopts this process on timeout. */
       let handedOffTo: string | null = null;
@@ -737,8 +739,8 @@ export const BashTool = defineTool({
           finish(`Failed to hand off background command: ${e?.message ?? e}. Cleanup was attempted; process exit was not confirmed.\n`, true);
           return;
         }
-        child.stdout.off('data', onStdout);
-        child.stderr.off('data', onStderr);
+        child.stdout!.off('data', onStdout);
+        child.stderr!.off('data', onStderr);
         child.off('close', onClose);
         child.off('error', onError);
         if (done) {
@@ -746,8 +748,6 @@ export const BashTool = defineTool({
           void ctx.shells.kill(run.shellId, 'user').catch(() => {});
           return;
         }
-        // Close stdin so a prompt fails fast instead of hanging forever.
-        try { child.stdin?.end(); } catch { /* already closed */ }
         handedOffTo = run.shellId;
         spillPath = run.logPath;
         finish(
