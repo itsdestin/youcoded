@@ -101,6 +101,8 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
   };
   let contextPreferences: import('../../../../shared/context-preferences').ContextPreferences = { openrouter: 'standard', chatgpt: 'standard' };
   let stepGuard: number | null = null;
+  // `?spendPause=5` photographs the row with an amount set.
+  let spendPause: number | null = typeof location === 'undefined' ? null : Number(new URLSearchParams(location.search).get('spendPause')) || null;
   const nativeModes = new Map<string, NativePermissionMode>();
   const nativePermission = {
     getPermissionMode: async (sessionId: string) => nativeModes.get(sessionId) ?? 'ask',
@@ -141,6 +143,12 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
       if (store.refuseWrites) throw new Error('The workbench is refusing writes.');
       stepGuard = value;
       return stepGuard;
+    },
+    getSpendPause: async () => spendPause,
+    setSpendPause: async (value: number | null) => {
+      if (store.refuseWrites) throw new Error('The workbench is refusing writes.');
+      spendPause = value;
+      return spendPause;
     },
     // Native sessions send through this channel, not `session.sendInput` (pty-input-gate.ts refuses them).
     send: async (sessionId: string, text: string, _attachments?: string[]) => {

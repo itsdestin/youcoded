@@ -8,7 +8,7 @@ import { buildToolGroupHeadline } from '../utils/tool-group-summary';
 import MarkdownContent from './MarkdownContent';
 import { SessionRefsEnabled } from './session-refs-context';
 import ToolCard, { StackedSkillsCard } from './ToolCard';
-import { DeliverablesCard, FilesGlyph, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
+import { DeliverablesCard, FilesGlyph, isMadeDocument, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
 import { isSendUserLinkToolName } from '../../shared/send-user-link';
 import { isNotifyUserToolName } from '../../shared/notify-user';
 import { MediaResults, drawsAsMediaResult } from './media/MediaResults';
@@ -24,6 +24,7 @@ import { ProviderIcon } from './ProviderIcon';
 import { toolOutcome } from '../utils/tool-outcome';
 import { Tooltip } from './ui';
 import { ClaudeSignInNotice, ClaudeConnectionNotice } from './SignInNotices';
+import { formatUsd } from './media/media-copy';
 
 interface Props {
   turn: AssistantTurn;
@@ -41,7 +42,7 @@ interface Props {
 
 // Non-end_turn stop reasons shown under the turn. `tool_use` is filtered upstream (transcript-watcher.ts);
 // `end_turn` is filtered at the render gate.
-function stopReasonCopy(reason: string, provider: SessionProvider | undefined): string {
+function stopReasonCopy(reason: string, provider: SessionProvider | undefined, spentUsd?: number): string {
   const name = assistantName(provider, { capitalized: true });
   const map: Record<string, string> = {
     max_tokens: `Response truncated — ${name} hit the output token limit.`,
@@ -56,6 +57,8 @@ function stopReasonCopy(reason: string, provider: SessionProvider | undefined): 
     // Plain words, never the raw code. The Keep going button is under the newest turn (ChatView KeepGoingRow).
     thinking_exhausted: 'The model used up its whole reply allowance thinking, before it wrote an answer. A lower thinking level may help.',
     max_steps: 'Stopped after reaching the step limit for one reply.',
+    // "about": the figure is worked out from published prices and token counts, so it is an estimate.
+    spend_limit: spentUsd === undefined ? 'Paused at your spending pause.' : `Paused after spending about ${formatUsd(spentUsd)} on this reply.`,
   };
   return map[reason] ?? `Response ended: ${reason}.`;
 }
@@ -85,8 +88,8 @@ function ReasoningSection({ content }: { content: string }) {
   );
 }
 
-function StopReasonFooter({ reason, provider }: { reason: string; provider: SessionProvider | undefined }) {
-  const copy = stopReasonCopy(reason, provider);
+function StopReasonFooter({ reason, provider, spentUsd }: { reason: string; provider: SessionProvider | undefined; spentUsd?: number }) {
+  const copy = stopReasonCopy(reason, provider, spentUsd);
   return (
     <div className="text-xs text-fg-muted italic mt-1 pl-1 border-l-2 border-edge-dim" role="status">
       {copy}
@@ -300,7 +303,7 @@ function bubblePaintsSomething(
     for (const id of group.toolIds) {
       const t = toolCalls.get(id);
       // Name comparison: isSentFilesTool()'s type predicate would narrow `t` to never. A link counts like a file.
-      if (!t || t.toolName === 'Skill' || t.toolName === SENT_FILES_TOOL || isSendUserLinkToolName(t.toolName)
+      if (!t || t.toolName === 'Skill' || t.toolName === SENT_FILES_TOOL || isMadeDocument(t) || isSendUserLinkToolName(t.toolName)
         // "Notify user" shows only on the conversation's light, never in the chat.
         || isNotifyUserToolName(t.toolName)) continue;
       if (drawsAsMediaResult(t)) continue;
@@ -398,7 +401,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
       <div className="flex justify-start px-4 py-0.5">
         <div className="max-w-[85%]">
           {showTurnMetadata && <TurnMetadataStrip turn={turn} />}
-          <StopReasonFooter reason={turn.stopReason!} provider={provider} />
+          <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />
           {showTimestamps && turn.timestamp && (
             <div data-no-read /* Read aloud skips the time. */ className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
               {formatBubbleTime(turn.timestamp)}
@@ -477,7 +480,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
                 ? <ReplySteps steps={bubbleSteps(bubble.toolGroupIds, toolGroups, toolCalls)} fileCount={sentFiles.length} skillCount={isLastBubble ? turnSkills.length : 0}>{extras}</ReplySteps>
                 : toolMode !== 'hidden' && extras}
               {isLastBubble && showTurnMetadata && <TurnMetadataStrip turn={turn} />}
-              {isLastBubble && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} />}
+              {isLastBubble && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />}
               {showTimestamps && isLastBubble && turn.timestamp && (
                 <div data-no-read /* Read aloud skips the time. */ className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
                   {formatBubbleTime(turn.timestamp)}

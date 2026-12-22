@@ -534,6 +534,7 @@ native.getContextPreferences | native:get-context-preferences "<undefined>" wait
 native.getPermissionMode#0 | native:get-permission-mode {} wait 30000 | = | = | reject unsupported
 native.getPermissionMode#1 | native:get-permission-mode {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
 native.getPermissionMode#2 | native:get-permission-mode {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+native.getSpendPause | native:get-spend-pause "<undefined>" wait 30000 | = | reject boom | reject unsupported
 native.getStepGuard | native:get-step-guard "<undefined>" wait 30000 | = | reject boom | reject unsupported
 native.interrupt#0 | native:interrupt {} | true | true | true
 native.interrupt#1 | native:interrupt {"sessionId":"s0"} | true | true | true
@@ -578,6 +579,9 @@ native.setEffort#2 | native:set-effort {"sessionId":{"sessionId":"s","id":"i","t
 native.setPermissionMode#0 | native:set-permission-mode {} wait 30000 | = | = | reject unsupported
 native.setPermissionMode#1 | native:set-permission-mode {"sessionId":"s0","mode":"s1"} wait 30000 | = | = | reject unsupported
 native.setPermissionMode#2 | native:set-permission-mode {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true}} wait 30000 | = | = | reject unsupported
+native.setSpendPause#0 | native:set-spend-pause {} wait 30000 | = | reject boom | reject unsupported
+native.setSpendPause#1 | native:set-spend-pause {"value":"s0"} wait 30000 | = | reject boom | reject unsupported
+native.setSpendPause#2 | native:set-spend-pause {"value":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
 native.setStepGuard#0 | native:set-step-guard {} wait 30000 | = | reject boom | reject unsupported
 native.setStepGuard#1 | native:set-step-guard {"value":"s0"} wait 30000 | = | reject boom | reject unsupported
 native.setStepGuard#2 | native:set-step-guard {"value":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported

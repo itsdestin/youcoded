@@ -8,7 +8,7 @@ export type ToolGroupId = 'read' | 'change' | 'commands' | 'web' | 'browser' | '
  *  `connected` has no fixed names: it is every tool from a connected (MCP) service. */
 export const TOOL_GROUPS: ReadonlyArray<{ id: ToolGroupId; label: string; hint: string; tools: readonly string[] }> = [
   { id: 'read', label: 'Read files', hint: 'Open and search files', tools: ['Read', 'Glob', 'Grep', 'ReadFileComments'] },
-  { id: 'change', label: 'Change files', hint: 'Create and edit files and comments', tools: ['Write', 'Edit', 'AddComment', 'ReplyToComment', 'ResolveComment', 'ReopenComment', 'MoveComment'] },
+  { id: 'change', label: 'Change files', hint: 'Create and edit files and comments', tools: ['Write', 'Edit', 'AddComment', 'ReplyToComment', 'ResolveComment', 'ReopenComment', 'MoveComment', 'MakeDocument'] },
   { id: 'commands', label: 'Run commands', hint: 'Commands can also read and change files, and go online', tools: ['Bash', 'BashOutput', 'KillShell'] },
   { id: 'web', label: 'Web', hint: 'Search and read web pages', tools: ['WebSearch', 'WebFetch'] },
   { id: 'browser', label: 'Browser', hint: 'Click and type on websites', tools: ['BrowserNavigate', 'BrowserHistory', 'BrowserZoom', 'BrowserSnapshot', 'BrowserAct', 'BrowserScreenshot', 'BrowserTabs', 'BrowserWait', 'BrowserAskUser'] },

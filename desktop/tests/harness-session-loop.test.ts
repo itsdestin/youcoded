@@ -703,6 +703,49 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect((read as any).calls).toHaveLength(2);
   });
 
+  const fetchStep = () => scriptedModel([
+    stream(
+      toolCallChunk('c1', 'WebFetch', { file_path: 'https://a.example/1' }),
+      toolCallChunk('c2', 'WebFetch', { file_path: 'https://a.example/2' }),
+      finishChunk('tool-calls'),
+    ),
+    stream(...textChunks('b', 'done'), finishChunk('stop')),
+  ]);
+  const heldFetch = (held: Array<() => void>) => fakeTool('WebFetch', {
+    permissionSubject: () => 'a.example',
+    onExecute: () => new Promise((resolve) => { held.push(() => resolve({ text: 'page' })); }),
+  });
+
+  it('fetches already-allowed web pages at the same time', async () => {
+    const held: Array<() => void> = [];
+    const session = new HarnessSession(makeOpts({ tools: [heldFetch(held)], decide: async () => ALLOW }), async () => fetchStep() as any);
+    const turn = session.send('go');
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    held.forEach((release) => release());
+    await turn;
+  });
+
+  it('asks about a new website once, one fetch at a time', async () => {
+    const held: Array<() => void> = [];
+    const asked: string[] = [];
+    let answer!: (d: AskDecision) => void;
+    const session = new HarnessSession(makeOpts({ tools: [heldFetch(held)],
+      decide: async () => ({ action: 'ask', denyListed: false }),
+      askUser: (req: AskRequest) => { asked.push(req.toolName); return new Promise<AskDecision>((r) => { answer = r; }); },
+    }), async () => fetchStep() as any);
+    const turn = session.send('go');
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(held).toHaveLength(0);
+    answer({ behavior: 'allow' });
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    held[0]();
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    held[1]();
+    await turn;
+    expect(asked).toEqual(['WebFetch']);
+  });
+
   it('starts at most eight lookups at once', async () => {
     const held: Array<() => void> = [];
     let holdNew = true;
