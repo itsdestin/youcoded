@@ -143,6 +143,9 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/appearance/about', 'dialog'),
   settings('settings/buddy', 'dialog'),
   settings('settings/sound', 'dialog'),
+  { ...settings('settings/sound#test-sent', 'dialog'), open: ['Send a test'] },
+  { ...settings('settings/sound#test-failed', 'dialog', 'error-state'), params: { alerts: 'failed' }, open: ['Send a test'] },
+  { ...settings('settings/sound#alerts-unsupported', 'dialog', 'error-state'), params: { alerts: 'unsupported' } },
   // `gpus=2`: the row only shows with two graphics chips.
   { ...settings('settings/performance', 'dialog'), params: { gpus: '2' } },
   { ...settings('settings/performance#fold-open', 'dialog', 'fold'), params: { gpus: '2' }, open: ['Why YouCoded uses the discrete GPU'] },

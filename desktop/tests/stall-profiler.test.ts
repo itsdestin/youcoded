@@ -4,7 +4,7 @@ import inspector from 'node:inspector';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { StallProfiler, startStallProfiler, stallProfilerDisabled, sliceProfile } from '../src/main/stall-profiler';
+import { StallProfiler, createStallProfiler, stallProfilerDisabled, sliceProfile } from '../src/main/stall-profiler';
 
 const spin = (ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { /* busy */ } };
 let dirs: string[] = [];
@@ -59,7 +59,7 @@ describe('StallProfiler', () => {
 
   it('YOUCODED_STALL_PROFILER=0 turns it off entirely', () => {
     expect(stallProfilerDisabled({ YOUCODED_STALL_PROFILER: '0' })).toBe(true);
-    expect(startStallProfiler({ dir: tmp() }, { YOUCODED_STALL_PROFILER: '0' })).toBeNull();
+    expect(createStallProfiler({ dir: tmp() }, { YOUCODED_STALL_PROFILER: '0' })).toBeNull();
   });
 
   it('a burst of stalls shares one saved profile and never writes the same window twice', async () => {
