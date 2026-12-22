@@ -454,8 +454,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     let result: any;
     try {
       result = type === 'theme'
-        ? await claude().theme.marketplace.update(id, confirmed)
-        : await window.claude.skills.update(id, confirmed);
+        ? await (confirmed ? claude().theme.marketplace.update(id, true) : claude().theme.marketplace.update(id))
+        : await (confirmed ? window.claude.skills.update(id, true) : window.claude.skills.update(id));
       // A question, not a failure: nothing was touched.
       if (result?.needsOk) { clearInstalling(key); return result; }
       // Rejecting hands UpdateButton the reason to show.
