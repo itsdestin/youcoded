@@ -59,7 +59,7 @@ function computeSheetRanges(root: HTMLElement, query: string): Range[] {
   return out;
 }
 
-export function ContentFindBar({ containerRef, onClose, resetKey, highlightName = 'artifact-find', placeholder = 'Find in document', positionClassName = 'top-2 right-2', scrollRef, layout = 'floating', chatFind }: {
+export function ContentFindBar({ containerRef, onClose, resetKey, highlightName = 'artifact-find', placeholder = 'Find in document', positionClassName = 'top-2 right-2', scrollRef, layout = 'floating', chatFind, countNote, focusRequest }: {
   containerRef: React.RefObject<HTMLElement | null>;
   onClose: () => void;
   resetKey: string; // changes when the active artifact changes → reset the search
@@ -76,6 +76,10 @@ export function ContentFindBar({ containerRef, onClose, resetKey, highlightName 
   // that pushes content down so it never covers a message (chat; `.find-row` sets the offset).
   layout?: 'floating' | 'row';
   chatFind?: ChatFindAdapter;
+  // Shown beside the count when only part of the content was searched.
+  countNote?: string;
+  // Bumped when Find is asked for while already open: take the keyboard back.
+  focusRequest?: number;
 }) {
   const HL = highlightName;
   const HL_CURRENT = `${highlightName}-current`;
@@ -108,6 +112,7 @@ export function ContentFindBar({ containerRef, onClose, resetKey, highlightName 
   useEffect(() => () => { if (recoveryTimerRef.current != null) clearTimeout(recoveryTimerRef.current); }, []);
 
   useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => { if (focusRequest) { inputRef.current?.focus(); inputRef.current?.select(); } }, [focusRequest]);
   // Spreadsheets draw only visible cells, so their viewer registers a find adapter
   // (artifact-find-bridge.ts). adapterVersion re-reads it when a viewer registers or leaves.
   const [adapterVersion, setAdapterVersion] = useState(0);
@@ -409,6 +414,7 @@ export function ContentFindBar({ containerRef, onClose, resetKey, highlightName 
         placeholder={placeholder}
       />
       <span className="text-2xs text-fg-muted tabular-nums text-center px-1 min-w-[40px]">{shown}</span>
+      {countNote && query && !pending && <span className="text-2xs text-fg-muted whitespace-nowrap">{countNote}</span>}
       <Tooltip text="Previous (Shift+Enter)"><button type="button" onClick={() => go(-1)}
         className="w-6 h-6 rounded-md inline-flex items-center justify-center text-fg-dim hover:text-fg hover:bg-well">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"

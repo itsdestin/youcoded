@@ -242,6 +242,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // Ctrl+F find-over-chat-history. Searches the message timeline (contentRef)
   // via the same CSS-Highlight ContentFindBar the artifact viewer uses.
   const [findOpen, setFindOpen] = useState(false);
+  const [findFocusRequest, setFindFocusRequest] = useState(0);
   // Photo-only build: only the chat on screen answers to `shoot` (one ChatView per session).
   useScreenOpen('chat/find', () => setFindOpen(true), undefined, visible);
 
@@ -818,6 +819,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               `.find-row`'s top margin clears the overlaid header. */}
           {findOpen && (
             <ChatFindBar
+              focusRequest={findFocusRequest}
+              partial={history.hasMore}
               state={state}
               sessionId={sessionId}
               contentRef={contentRef}
