@@ -728,7 +728,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           </div>
         ) : undefined}
         icon={summary ? <PageGlyph icon={summary.icon} customIcon={summary.customIcon} className="w-4 h-4" /> : <PagesIcon className="w-4 h-4" />}
-        title={<>
+        // One row of its own: the phone's top bar puts this inside a heading, where each part would start a new line.
+        title={<span className="flex items-center gap-2 min-w-0">
           <span className="truncate">{title || 'Pages'}</span>
           {/* Freshness is the app's, not the page's: the app made the request. */}
           {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
@@ -745,7 +746,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               </Button>
             </Tooltip>
           )}
-        </>}
+        </span>}
       />}
 
       {/* paddingTop: overflow-hidden would clip the panes' top outline on a phone. Inline because
