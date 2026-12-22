@@ -20,7 +20,7 @@ import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
-import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
+import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX, QUEUE_REFUSED } from '../utils/notice-words';
 import { announce } from '../utils/announce';
 import { isClaudeCode, sendsThroughNativeChannel } from '../../shared/session-capabilities';
 
@@ -153,7 +153,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // other answer may have, so the person checks before sending again rather than risking a double.
     console.warn('[queue] send not accepted:', result);
     throw result.status === 'rejected'
-      ? new QueueSendNotice(CHAT_COULDNT_TAKE_MESSAGE, false)
+      ? new QueueSendNotice((result.reason && QUEUE_REFUSED[result.reason]) || CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);
   } catch (error) {
     // A settled failure is already a recovery candidate, even while the notice module loads.

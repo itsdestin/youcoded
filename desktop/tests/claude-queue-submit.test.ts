@@ -218,3 +218,21 @@ describe('host queued Claude submission',()=>{
   expect(pendingQueueSend('s','maybe',[])).toBeUndefined();
  });
 });
+
+describe('a refusal with a known reason says it', () => {
+ it('names the file problem instead of the general sentence', async () => {
+  for (const [reason, words] of [
+   ['too-many-files', "Too many files at once (32 at most). Your message wasn't sent."],
+   ['file-too-large', "A file is too large to send (32 MB at most). Your message wasn't sent."],
+   ['file-unreadable', "A file couldn't be read. Your message wasn't sent."],
+  ]) {
+   vi.mocked(announce).mockClear(); vi.spyOn(console, 'warn').mockImplementation(() => {});
+   const action = vi.fn(async (_s: string, a: any) => a.kind === 'identity'
+    ? { status: 'identity', identity: { queueId: 'root', sendEpoch: 'epoch' } }
+    : { status: 'rejected', message: 'technical text', reason });
+   (window as any).claude = { session: { queue: { action }, sendInput: vi.fn() } };
+   sendToClaudeCode({ sessionId: 's', provider: 'claude', ptyText: reason, content: reason, paths: [], dispatch: vi.fn() });
+   await vi.waitFor(() => expect(announce).toHaveBeenCalledWith(words));
+  }
+ });
+});
