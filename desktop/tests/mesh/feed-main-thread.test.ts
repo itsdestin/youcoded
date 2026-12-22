@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { JoinWorld } from './join-world';
 
 let J: JoinWorld | null = null;

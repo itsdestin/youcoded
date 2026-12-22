@@ -9,9 +9,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
-import { V, tmpRoot } from './testkit';
-import { nl } from './fixtures';
-import { inventoryRow, inventoryKind, ALL_KIND_IDS } from './inventory';
+import { V, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
+import { nl } from '../../../../tests/mesh/support/store/fixtures';
+import { inventoryRow, inventoryKind, ALL_KIND_IDS } from '../../../../tests/mesh/support/store/inventory';
 
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const CHAT_A = 'matrix:chat-a'; const CHAT_B = 'matrix:chat-b';

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cc, nl } from '../../src/main/mesh/store/fixtures';
+import { cc, nl } from './support/store/fixtures';
 import { repeatedPromptsOf } from '../../src/main/mesh/store/file-messages';
 import { serviceWorld } from './service-world';
 

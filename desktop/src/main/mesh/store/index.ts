@@ -7,4 +7,4 @@ export * from './adapter';
 export * from './store';
 export * from './control';
 export * from './fsio';
-// WHY fault-fs.ts / fixtures.ts / records.ts are not re-exported: test support and on-disk internals.
+// WHY records.ts is not re-exported: on-disk internals.

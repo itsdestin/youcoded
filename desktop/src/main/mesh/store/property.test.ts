@@ -5,8 +5,8 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
 import { initAdapterState, ingest, isRewritten, poll } from './adapter';
-import { ccConversation, nativeConversation, cc, native, awkward } from './fixtures';
-import { CHAT, V, openWith, refChains, rng, seedsFor, tmpRoot } from './testkit';
+import { ccConversation, nativeConversation, cc, native, awkward } from '../../../../tests/mesh/support/store/fixtures';
+import { CHAT, V, openWith, refChains, rng, seedsFor, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import type { RuntimeKind } from './chain';
 
 /** A random but valid sequence of raw lines: every line ends in exactly one 0x0a, content is arbitrary bytes or JSON-ish. */

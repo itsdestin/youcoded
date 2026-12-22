@@ -6,9 +6,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore, deriveForkId } from './store';
-import { V, CHAT, tmpRoot } from './testkit';
-import { nl } from './fixtures';
-import { FaultFs, InjectedCrash } from './fault-fs';
+import { V, CHAT, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
+import { nl } from '../../../../tests/mesh/support/store/fixtures';
+import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
 import { HW_EVERY, readHw } from './highwater';
 import { realFs } from './fsio';
 

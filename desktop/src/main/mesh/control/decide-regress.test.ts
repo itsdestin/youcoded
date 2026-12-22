@@ -2,7 +2,7 @@
 // shrinking the seed's list; each was a fault in the simulated devices or in the oracle's property (never in decide.ts: see the notes on the fixes in decide-sim.ts).
 // A history is replayed exactly as runFuzz would, so a red one here means the same thing as a red seed there.
 import { describe, expect, it } from 'vitest';
-import { check, readdAll, runCase, settle } from './decide-sim';
+import { check, readdAll, runCase, settle } from '../../../../tests/mesh/support/control/decide-sim';
 
 const HISTORIES: Array<{ name: string; readd: boolean; cfg: any; events: any[] }> = [
   { name: "P3-reply-lost: the owner of a removed device's tail was spoken for with the lines it wrote AFTER taking the chat back (seed 2022741)", readd: true,

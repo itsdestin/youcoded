@@ -9,7 +9,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from '../mesh/support/store/fixtures';
 import { buildBackend, planDevice, rigAvailable, sleep, startDevice, startRelay, stopDevice, type Device, type DeviceOptions, type Relay } from './rig';
 
 const avail = rigAvailable();

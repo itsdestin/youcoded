@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as path from 'node:path';
 import { ControlStore } from '../../src/main/mesh/store/control';
 import { realFs, type Fs, type FileLike } from '../../src/main/mesh/store/fsio';
-import { tmpRoot } from '../../src/main/mesh/store/testkit';
+import { tmpRoot } from './support/store/testkit';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
 import { ControlLog, type ControlStoreLike } from '../../src/main/mesh/control';
 

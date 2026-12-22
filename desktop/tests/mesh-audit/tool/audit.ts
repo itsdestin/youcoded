@@ -14,16 +14,16 @@ import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
-import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES } from '../../sync-spaces/guards';
-import { asBytes, asMap } from '../crypto/cbor';
-import { setIdFor } from '../crypto/identity';
-import { parseEntry } from '../crypto/roster';
-import { sha256 } from '../crypto/bytes';
-import { CarrierGit } from '../files/git-run';
-import { neverSyncRule } from '../files/inbound';
-import { ProjectIds } from '../files/project-ids';
-import { ChatStore } from '../store/store';
-import { messageLinesOf, queuedPromptsInStore, repeatedPromptsOf } from '../store/file-messages';
+import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES } from '../../../src/main/sync-spaces/guards';
+import { asBytes, asMap } from '../../../src/main/mesh/crypto/cbor';
+import { setIdFor } from '../../../src/main/mesh/crypto/identity';
+import { parseEntry } from '../../../src/main/mesh/crypto/roster';
+import { sha256 } from '../../../src/main/mesh/crypto/bytes';
+import { CarrierGit } from '../../../src/main/mesh/files/git-run';
+import { neverSyncRule } from '../../../src/main/mesh/files/inbound';
+import { ProjectIds } from '../../../src/main/mesh/files/project-ids';
+import { ChatStore } from '../../../src/main/mesh/store/store';
+import { messageLinesOf, queuedPromptsInStore, repeatedPromptsOf } from '../../../src/main/mesh/store/file-messages';
 
 export interface AuditVersion { version: string; lines: number; convLines: number; head: string; convHead: string; parent: string | null; damaged: string | null; unstable?: true }
 /** What the app's own transcript FILES for one chat hold on this device, against the chat's main version in the store. Only present when the audit was given the app's chat folders. */

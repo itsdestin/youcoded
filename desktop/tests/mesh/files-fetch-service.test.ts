@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.setConfig({ testTimeout: 240_000 });
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { ccProjectSlug } from '../../src/main/slug-encoding';
 import type { FetchEvent } from '../../src/main/mesh/files/fetcher';
 import { serviceWorld } from './service-world';

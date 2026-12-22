@@ -11,9 +11,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore, type StoreOptions } from './store';
-import { FaultFs, InjectedCrash } from './fault-fs';
-import { ccConversation, cc } from './fixtures';
-import { CHAT, V, refChains, tmpRoot, listFiles } from './testkit';
+import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
+import { ccConversation, cc } from '../../../../tests/mesh/support/store/fixtures';
+import { CHAT, V, refChains, tmpRoot, listFiles } from '../../../../tests/mesh/support/store/testkit';
 import { analyseLine, initialReplyState, replyEndStep } from './classify';
 
 // WHY the two shadow variants (review "crash sweep honesty"): the shim now also models an unlink and a rename-over-existing

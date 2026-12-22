@@ -3,8 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cc } from '../../src/main/mesh/store/fixtures';
-import { FaultFs, InjectedCrash } from '../../src/main/mesh/store/fault-fs';
+import { cc } from './support/store/fixtures';
+import { FaultFs, InjectedCrash } from './support/store/fault-fs';
 import { realFs } from '../../src/main/mesh/store/fsio';
 import type { BesideInfo } from '../../src/main/mesh/become-host';
 import { serviceWorld } from './service-world';

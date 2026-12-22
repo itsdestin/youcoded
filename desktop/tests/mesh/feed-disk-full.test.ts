@@ -7,7 +7,7 @@ const reported: string[] = [];
 vi.mock('../../src/main/report-failure', () => ({ reportFailure: (r: { what: string }) => { reported.push(r.what); } }));
 const free = { bytes: 10 ** 12 };
 vi.mock('node:fs/promises', async (orig) => ({ ...(await orig<typeof import('node:fs/promises')>()), statfs: async () => ({ bavail: free.bytes, bsize: 1 }) }));
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { Replicator } from '../../src/main/mesh/replicator/replicator';
 import { serviceWorld } from './service-world';
 

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { JoinRefused, SWITCH_STEPS, type SwitchStep } from '../../src/main/mesh/join-sets';
 import { RelayClient } from '../../src/main/mesh/relay-client';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';

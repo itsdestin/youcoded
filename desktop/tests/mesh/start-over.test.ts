@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
 import { headsBodyOf, KIND_HEADS } from '../../src/main/mesh/replicator/wire';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
-import { FaultFs } from '../../src/main/mesh/store/fault-fs';
+import { FaultFs } from './support/store/fault-fs';
 import { listChats } from '../../src/main/mesh/chat-read';
 
 let w: World | null = null;

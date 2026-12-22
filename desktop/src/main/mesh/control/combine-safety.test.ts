@@ -11,8 +11,8 @@ import { planRelation, relatedPairs } from './combine';
 import { COMBINE_RULE, combineHeadFor, combineSeed, combineStep, countsForCombine, scanCombine, type LineSource } from './combine-chain';
 import { rosterView } from './roster-view';
 import type { ParsedEntry } from './fold';
-import { L } from './combine-lines.testkit';
-import { openWith, tmpRoot, V } from '../store/testkit';
+import { L } from '../../../../tests/mesh/support/control/combine-lines.testkit';
+import { openWith, tmpRoot, V } from '../../../../tests/mesh/support/store/testkit';
 import type { ChatStore } from '../store/store';
 
 const CHAT = 'synthetic:combine-safety';

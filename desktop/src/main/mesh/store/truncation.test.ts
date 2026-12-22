@@ -7,8 +7,8 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
 import { REC, recPos } from './records';
-import { ccConversation } from './fixtures';
-import { CHAT, V, refChains, tmpRoot } from './testkit';
+import { ccConversation } from '../../../../tests/mesh/support/store/fixtures';
+import { CHAT, V, refChains, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 
 // WHY: these loops build a store per byte offset; on a real disk (MESH_STORE_TMPDIR, review M7) the fsyncs make them take ~50 s
 vi.setConfig({ testTimeout: 300_000 });

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { vi } from 'vitest';
-import { cc, nl } from '../../src/main/mesh/store/fixtures';
+import { cc, nl } from './support/store/fixtures';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { bindMeshHost, notifyTranscriptStart } from '../../src/main/mesh/watch/app-bridge';
 import { MemoryCarrier } from '../../src/main/mesh/carrier-memory';

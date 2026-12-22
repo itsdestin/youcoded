@@ -11,10 +11,10 @@ import { SignedHeads, RECORD_BYTES, THIN_AT, UNKNOWN_SPAN, type Point } from './
 import { LegacyDirectory } from '../../../../tests/mesh/legacy-directory';
 import { InterimDirectory, type ReplicatorCrypto } from './directory';
 import { introMessage, type IntroBody } from './wire';
-import { FaultFs, InjectedCrash } from '../store/fault-fs';
+import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
 import { realFs } from '../store/fsio';
 import { deriveForkId } from '../store/fork';
-import { tmpRoot } from '../store/testkit';
+import { tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { generateIdentity, signWith, verifySig, deviceIdFor } from '../crypto/identity';
 
 const H = (n: number): string => n.toString(16).padStart(64, '0');

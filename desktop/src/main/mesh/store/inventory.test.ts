@@ -6,9 +6,9 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ChatStore } from './store';
-import { cc } from './fixtures';
-import { CHAT, V, openWith, tmpRoot } from './testkit';
-import { inventoryRow, ROOT_ROWS, VERSION_ROWS } from './inventory';
+import { cc } from '../../../../tests/mesh/support/store/fixtures';
+import { CHAT, V, openWith, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
+import { inventoryRow, ROOT_ROWS, VERSION_ROWS } from '../../../../tests/mesh/support/store/inventory';
 import { recPos } from './records';
 
 const walk = (d: string, out: string[] = []): string[] => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p, out); else out.push(p); } return out; };

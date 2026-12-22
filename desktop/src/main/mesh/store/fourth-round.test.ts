@@ -8,10 +8,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
-import { V, CHAT, tmpRoot } from './testkit';
+import { V, CHAT, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { readCheckpoint } from './checkpoint';
 import { realFs, type Fs, type FileLike } from './fsio';
-import { nl } from './fixtures';
+import { nl } from '../../../../tests/mesh/support/store/fixtures';
 
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const line = (i: number, tag = 'a') => nl({ type: 'user', uuid: `${tag}-${i}`, message: { role: 'user', content: `${tag} line ${i} ${'y'.repeat(150)}` } });

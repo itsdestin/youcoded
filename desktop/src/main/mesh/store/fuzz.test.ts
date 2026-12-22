@@ -23,10 +23,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
-import { FaultFs, InjectedCrash } from './fault-fs';
-import { V, CHAT, rng, tmpRoot } from './testkit';
-import { nl } from './fixtures';
-import { inventoryRow, inventoryKind } from './inventory';
+import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
+import { V, CHAT, rng, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
+import { nl } from '../../../../tests/mesh/support/store/fixtures';
+import { inventoryRow, inventoryKind } from '../../../../tests/mesh/support/store/inventory';
 import { readHw } from './highwater';
 import { realFs } from './fsio';
 

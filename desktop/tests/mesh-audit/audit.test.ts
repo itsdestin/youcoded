@@ -8,12 +8,12 @@ import { describe, expect, it } from 'vitest';
 import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { makeGenesisEntry } from '../../src/main/mesh/crypto/roster';
 import { RosterStore } from '../../src/main/mesh/roster-store';
-import { takeAudit } from '../../src/main/mesh/audit/audit';
-import { runAuditCli } from '../../src/main/mesh/audit/cli';
-import { diffAudits } from '../../src/main/mesh/audit/diff';
+import { takeAudit } from './tool/audit';
+import { runAuditCli } from './tool/cli';
+import { diffAudits } from './tool/diff';
 import { CarrierGit } from '../../src/main/mesh/files/git-run';
 import { ChatStore } from '../../src/main/mesh/store/store';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from '../mesh/support/store/fixtures';
 import { tmp } from '../mesh/helpers';
 
 /** Hash of every file name, size and byte under a folder: any write, create, delete or rename changes it. */

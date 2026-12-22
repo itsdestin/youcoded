@@ -8,7 +8,7 @@ import { MeshService } from '../../src/main/mesh/service';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
 import { makeAddEntry, makeGenesisEntry, verifyRosterLog } from '../../src/main/mesh/crypto/roster';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc } from './support/store/fixtures';
 import { FakeRelay } from './fake-relay';
 import { serviceWorld } from './service-world';
 import { tmp } from './helpers';

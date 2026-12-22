@@ -8,9 +8,9 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
 import { REC, recPos } from './records';
-import { cc } from './fixtures';
-import { CHAT, V, openWith, refChains, tmpRoot } from './testkit';
-import { FaultFs } from './fault-fs';
+import { cc } from '../../../../tests/mesh/support/store/fixtures';
+import { CHAT, V, openWith, refChains, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
+import { FaultFs } from '../../../../tests/mesh/support/store/fault-fs';
 import { encodeSide } from './sidefile';
 import { readCheckpoint, writeCheckpoint, CHECKPOINT_SLOT } from './checkpoint';
 

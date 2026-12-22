@@ -2,7 +2,7 @@
 //
 // WHY an interface instead of `node:fs` calls: the store promises to reopen correctly after a kill at
 // ANY point. The only way to test that for every write, rename and fsync is to be able to make the Nth
-// operation fail. The tests wrap this interface in a fault-injecting shim (fault-fs.ts); production
+// operation fail. The tests wrap this interface in a fault-injecting shim (tests/mesh/support/store/fault-fs.ts); production
 // uses `realFs`. Every operation that changes the disk is one call here, so "fail after N operations,
 // for all N" covers every boundary.
 import * as fsp from 'node:fs/promises';

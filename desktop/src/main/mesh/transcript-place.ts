@@ -3,7 +3,7 @@
 // WHAT THIS IS, in plain words. The mesh store holds a chat's lines; the app's runtime (Claude Code, or YouCoded's own native chats) resumes a chat from a FILE in its own
 // folder (`<projects folder>/<project>/<id>.jsonl` for Claude Code, `<sessions folder>/<project>/<id>.jsonl` for YouCoded's own chats). A device that is about to carry a chat on needs that file. This file writes it.
 // It is the same kind of write the rollback export does (a whole new file next to the destination, fsynced, moved into place), but it goes through the store's `Fs` door so a
-// test can kill it at every single disk operation (store/fault-fs.ts).
+// test can kill it at every single disk operation (tests/mesh/support/store/fault-fs.ts).
 //
 // WHY A KILL IS SAFE AT EVERY STEP. The new file is built under a temporary name the chat feed and the app both ignore (`<id>.jsonl.tmp-<pid>-<n>`: it does not end in
 // `.jsonl`), fsynced, and then moved over the final name in ONE rename. So the app finds either no file, the old whole file, or the new whole file; never half a transcript.
