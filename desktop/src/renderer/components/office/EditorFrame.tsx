@@ -143,8 +143,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   openedRef.current = opened;
   // Bumped by Retry, to open the document again from the start.
   const [attempt, setAttempt] = useState(0);
-    // While Save a copy runs, an overlay takes pointer and keyboard (and the frame is inert), so
-    // nothing typed mid-copy is left out of it.
+  // While Save a copy runs, an overlay takes pointer and keyboard (and the frame is inert), so
+  // nothing typed mid-copy is left out of it.
   const [copying, setCopying] = useState(false);
   const mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
@@ -164,51 +164,51 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   switchToCb.current = onSwitchTo;
   const originRef = useRef<string | null>(null);
   originRef.current = origin;
-    // A restore replaced this file: until the editor reopens, nothing it sends reaches main — it
-    // holds the OLD document, and saving it would undo the restore.
+  // A restore replaced this file: until the editor reopens, nothing it sends reaches main — it
+  // holds the OLD document, and saving it would undo the restore.
   const replacedRef = useRef(false);
-    // A restore landed while THIS editor held unsaved typing: it keeps the typing instead of
-    // reloading. Nothing it holds may reach the file or the shared Editor.bin: save_file is answered
-    // here and write_editor_bin bytes are kept here for "Save a copy…". Only the person clears it.
+  // A restore landed while THIS editor held unsaved typing: it keeps the typing instead of
+  // reloading. Nothing it holds may reach the file or the shared Editor.bin: save_file is answered
+  // here and write_editor_bin bytes are kept here for "Save a copy…". Only the person clears it.
   const keptRef = useRef(false);
   const keptBinRef = useRef<BinData | null>(null);
   // `transfer`: buffers handed to the frame without a copy (a 100 MB document must not be cloned).
   const post = (msg: unknown, transfer?: Transferable[]) => { const o = originRef.current; if (o) { const w = ref.current?.contentWindow; if (transfer) w?.postMessage(msg, o, transfer); else w?.postMessage(msg, o); } };
 
-    // Autosave, per document. Refs, not state: they change on every keystroke and must not re-render.
-    //   dirty      changes the editor has not been asked to save yet
-    //   requested  asked (yc:office-save), its save_file not here yet (save_changes and
-    //              write_editor_bin arrive first)
-    //   saving     a save_file is with main
-    //   failed     the last save failed; only Retry, a new change or a flush tries again
-    // A change while a save is out triggers exactly ONE follow-up save after its result.
+  // Autosave, per document. Refs, not state: they change on every keystroke and must not re-render.
+  //   dirty      changes the editor has not been asked to save yet
+  //   requested  asked (yc:office-save), its save_file not here yet (save_changes and
+  //              write_editor_bin arrive first)
+  //   saving     a save_file is with main
+  //   failed     the last save failed; only Retry, a new change or a flush tries again
+  // A change while a save is out triggers exactly ONE follow-up save after its result.
   const save = useRef({
     dirty: false, requested: false, saving: false, failed: false, failMessage: '',
-        // Each asked-for save gets a number; write_editor_bin records which one it answered, so
-        // Save a copy can tell its own hand-over happened (else it would copy an older Editor.bin).
+    // Each asked-for save gets a number; write_editor_bin records which one it answered, so
+    // Save a copy can tell its own hand-over happened (else it would copy an older Editor.bin).
     requestSeq: 0, handedOverSeq: 0,
-        // A wait gave up on a save still with main; if it then fails this frame is gone, so toast it.
+    // A wait gave up on a save still with main; if it then fails this frame is gone, so toast it.
     drainPending: false,
     timer: 0 as ReturnType<typeof setTimeout> | 0,
     requestTimer: 0 as ReturnType<typeof setTimeout> | 0,
     waiters: [] as Array<() => void>,
-        // Save As: the editor sends "not modified" when ANY save starts, and again when a copy is
-        // done, yet a Save As never writes the document's own file. droppedAt: when one last dropped
-        // unsaved changes; saveAsDirty: unsaved when Save As began; saveAsUntil: ignore it until then.
+    // Save As: the editor sends "not modified" when ANY save starts, and again when a copy is
+    // done, yet a Save As never writes the document's own file. droppedAt: when one last dropped
+    // unsaved changes; saveAsDirty: unsaved when Save As began; saveAsUntil: ignore it until then.
     droppedAt: 0, saveAsDirty: false, saveAsUntil: 0,
-        // The editor's last freeze (ask → bytes handed over); askedAt 0 means no ask outstanding.
+    // The editor's last freeze (ask → bytes handed over); askedAt 0 means no ask outstanding.
     askedAt: 0, handOverMs: 0,
-        // An automatic retry is under way: the strip keeps the failure (no "Saving…" flicker).
+    // An automatic retry is under way: the strip keeps the failure (no "Saving…" flicker).
     quiet: false,
   });
-    // The automatic retries of a failed save: pending timer and tries so far.
+  // The automatic retries of a failed save: pending timer and tries so far.
   const retry = useRef({ timer: 0 as ReturnType<typeof setTimeout> | 0, n: 0 });
   const scheduleRetry = () => {
     const r = retry.current;
     if (r.timer || keptRef.current || !mountedRef.current) return;
     if (r.n >= SAVE_RETRY_DELAYS_MS.length) {
-            // Every failure path calls this right after markFailed. Only the strip's text changes:
-            // failMessage stays the real reason, which Save a copy and close read.
+      // Every failure path calls this right after markFailed. Only the strip's text changes:
+      // failMessage stays the real reason, which Save a copy and close read.
       markFailed(file.path, savedGiveUpMessage(save.current.failMessage));
       return;
     }
@@ -228,8 +228,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     r.n = 0;
     save.current.quiet = false;
   };
-    // A save that failed without save_file failing (write_editor_bin refused, the editor gave up,
-    // or no save_file came). Same outcome as a failed save_file.
+  // A save that failed without save_file failing (write_editor_bin refused, the editor gave up,
+  // or no save_file came). Same outcome as a failed save_file.
   const failRequested = (message: string) => {
     const s = save.current;
     if (s.requestTimer) { clearTimeout(s.requestTimer); s.requestTimer = 0; }
@@ -249,7 +249,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     if (s.timer) { clearTimeout(s.timer); s.timer = 0; }
     s.dirty = false;
     s.failed = false;
-        // Any save that is not a quiet automatic retry starts a fresh cycle of tries.
+    // Any save that is not a quiet automatic retry starts a fresh cycle of tries.
     if (!s.quiet) retry.current.n = 0;
     s.requested = true;
     s.requestSeq += 1;
@@ -270,7 +270,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     const s = save.current;
     s.saving = false;
     if (s.dirty && !s.failed) {
-          // At once when someone waits: a close or Done must not settle with a change still unsaved.
+      // At once when someone waits: a close or Done must not settle with a change still unsaved.
       if (s.waiters.length > 0) requestSave(); else armAutosave();
     }
     wake();
@@ -291,7 +291,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   });
   const flush = (capMs: number = CLOSE_SAVE_WAIT_MS): Promise<FlushResult> => {
     const s = save.current;
-        // Kept after a restore: these changes can never be saved, so every flush reports failure.
+    // Kept after a restore: these changes can never be saved, so every flush reports failure.
     if (keptRef.current) return untilNotRequested(capMs).then(() => ({ ok: false, message: REPLACED_WHILE_EDITING }));
     const settled = () => !s.dirty && !s.requested && !s.saving && !s.timer;
     if (!originRef.current || (settled() && !s.failed)) return Promise.resolve({ ok: true });
@@ -325,7 +325,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   const handOver = async (): Promise<boolean> => {
     const s = save.current;
     if (keptRef.current) {
-          // Kept after a restore: take the bytes and answer its save_file here; nothing reaches disk.
+      // Kept after a restore: take the bytes and answer its save_file here; nothing reaches disk.
       s.requestSeq += 1;
       s.requested = true;
       post({ type: 'yc:office-save' });
@@ -338,13 +338,13 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     await flush();
     return s.requestSeq > before && s.handedOverSeq === s.requestSeq;
   };
-    // The person let go of kept typing. replacedRef too: the editor still holds the OLD document
-    // until it goes away, so clearing keptRef alone would let an autosave hit the restored file.
+  // The person let go of kept typing. replacedRef too: the editor still holds the OLD document
+  // until it goes away, so clearing keptRef alone would let an autosave hit the restored file.
   const letGoOfKept = (token: string | undefined) => {
     keptRef.current = false;
     keptBinRef.current = null;
     replacedRef.current = true;
-        // Logged, never shown: main tidies the set-aside pictures later.
+    // Logged, never shown: main tidies the set-aside pictures later.
     if (token) void officeBridge()?.saveCopy(token, 'release').catch((cause: unknown) => reportFailure({ what: 'release the kept pictures', cause, where: 'EditorFrame.letGoOfKept', show: 'log-only' }));
   };
   const discardPending = () => {
@@ -354,20 +354,20 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     s.dirty = false; s.failed = false; s.requested = false; s.drainPending = false;
     wake();
   };
-    // The person chose to lose the changes, so the recovery journal goes too — else the next open
-    // would offer them back.
+  // The person chose to lose the changes, so the recovery journal goes too — else the next open
+  // would offer them back.
   const discard = async (): Promise<void> => {
     const token = openedRef.current?.token;
     if (keptRef.current) letGoOfKept(token);
     discardPending();
     markUnchanged(file.path);
-        // Logged, never shown: the worst case is the next open offering the discarded typing again.
+    // Logged, never shown: the worst case is the next open offering the discarded typing again.
     if (token) await officeBridge()?.invoke(token, 'recovery_discard', {}).catch((cause: unknown) => reportFailure({ what: 'clear the recovery copy', cause, where: 'EditorFrame.discard', show: 'log-only' }));
   };
-    // The window is closing: send the newest edits to the recovery journal, and start the normal
-    // save too — autosave may not have fired, leaving the FILE behind. "Done" waits (capped) until
-    // save_file has gone to main, ahead of journal-done on the same pipe; main's close drain
-    // finishes it. A failed save is not retried: the journal keeps its edits.
+  // The window is closing: send the newest edits to the recovery journal, and start the normal
+  // save too — autosave may not have fired, leaving the FILE behind. "Done" waits (capped) until
+  // save_file has gone to main, ahead of journal-done on the same pipe; main's close drain
+  // finishes it. A failed save is not retried: the journal keeps its edits.
   const journalWaiters = useRef<Array<() => void>>([]);
   const journal = (): Promise<void> => {
     if (!originRef.current || phaseRef.current !== 'open' || replacedRef.current || keptRef.current) return Promise.resolve();
@@ -379,7 +379,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       journalWaiters.current.push(done);
       post({ type: 'yc:office-journal' });
     });
-        // Inside main's journal cap, so "done" still arrives before main gives up.
+    // Inside main's journal cap, so "done" still arrives before main gives up.
     return Promise.all([journaled, untilNotRequested(JOURNAL_SAVE_HANDOFF_MS)]).then(() => {});
   };
   const journalRef = useRef(journal);
@@ -387,8 +387,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   const discardRef = useRef(discard);
   discardRef.current = discard;
 
-    // Open the document in main, and close it when this frame goes away so temp files do not
-    // outlive the tab. A late answer is closed too: main counts opens, so it ends only our share.
+  // Open the document in main, and close it when this frame goes away so temp files do not
+  // outlive the tab. A late answer is closed too: main counts opens, so it ends only our share.
   useEffect(() => {
     const b = officeBridge();
     let gone = false;
@@ -398,18 +398,18 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     b.open(file.path).then((r) => {
       if (!r.ok) { failWith(r.message); return; }
       if (gone) { void b.close(r.token).catch(() => {}); return; }
-            // Another tab already shows this file under another spelling (link, capitals): two editors
-            // would overwrite each other, so give back this share and bring that tab forward.
+      // Another tab already shows this file under another spelling (link, capitals): two editors
+      // would overwrite each other, so give back this share and bring that tab forward.
       const keep = claimOfficeToken(r.token, file.path);
       if (keep) { void b.close(r.token).catch(() => {}); mergeDuplicateTab(file.path, keep); return; }
       token = r.token;
       replacedRef.current = false;
-            // Edits kept from last time for a file that changed since: offered on the strip.
+      // Edits kept from last time for a file that changed since: offered on the strip.
       noteRecoverOffer(file.path, r.recoverOffer === true);
       setOpened({ token: r.token, origin: r.origin });
     }, (e: unknown) => {
-            // Remote and phone refuse Office outright: a known fact, so a plain notice with no Retry
-            // rather than "couldn't open", which would blame the file.
+      // Remote and phone refuse Office outright: a known fact, so a plain notice with no Retry
+      // rather than "couldn't open", which would blame the file.
       if (!/^remote-unsupported:/.test(String((e as Error)?.message ?? ''))) { failWith("Office couldn't open this file."); return; }
       if (!gone) { setFailure(plainMessage(e)); setPhase('unavailable'); }
     });
@@ -423,8 +423,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     };
   }, [file.path, attempt]);
 
-    // Registered so Done and the header Office icon can wait for the last save, and so the quit
-    // prompt's Discard reaches it.
+  // Registered so Done and the header Office icon can wait for the last save, and so the quit
+  // prompt's Discard reaches it.
   useEffect(() => registerFlush(file.path, (capMs) => flushRef.current(capMs), {
     discard: () => discardRef.current(), journal: () => journalRef.current(),
   }), [file.path]);
@@ -436,15 +436,15 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     const token = opened?.token;
     if (!token) return;
     return onDocumentReplaced(token, () => {
-            // If something is unsaved anyway, this editor holds the only copy: keep it, never reload
-            // over it, and show the save-failed actions. Main refuses its saves until it reloads.
+      // If something is unsaved anyway, this editor holds the only copy: keep it, never reload
+      // over it, and show the save-failed actions. Main refuses its saves until it reloads.
       const s = save.current;
       if (keptRef.current) return;
       if (s.dirty || s.requested || s.saving || s.timer) {
         if (s.timer) { clearTimeout(s.timer); s.timer = 0; }
         if (s.requestTimer) { clearTimeout(s.requestTimer); s.requestTimer = 0; }
         keptRef.current = true;
-                // A save still with main is refused and ignored here, so it must not leave "Saving…" up.
+        // A save still with main is refused and ignored here, so it must not leave "Saving…" up.
         s.dirty = true; s.failed = true; s.requested = false; s.saving = false; s.failMessage = REPLACED_WHILE_EDITING;
         markFailed(file.path, REPLACED_WHILE_EDITING, { keptAfterRestore: true });
         wake();
@@ -460,8 +460,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     // eslint-disable-next-line react-hooks/exhaustive-deps -- discardPending reads refs only
   }, [opened?.token, file.path]);
 
-    // Comments go through this editor while it is open: a write to the file would be erased by its
-    // next autosave. "Not ready" while opening or after a restore — main retries or writes the file.
+  // Comments go through this editor while it is open: a write to the file would be erased by its
+  // next autosave. "Not ready" while opening or after a restore — main retries or writes the file.
   useEffect(() => {
     const token = opened?.token;
     if (!token) return;
@@ -479,7 +479,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   useEffect(() => {
     if (!closing) return;
     let cancelled = false;
-        // A save that failed keeps the tab: closing must never silently throw changes away.
+    // A save that failed keeps the tab: closing must never silently throw changes away.
     void flushRef.current().then((r) => {
       if (cancelled) return;
       if (r.ok) closedCb.current?.(); else closeFailedCb.current?.(r.message);
@@ -487,7 +487,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     return () => { cancelled = true; };
   }, [closing]);
 
-    // Photo-only (`shoot`'s *-comments screens): open the comments panel and delay the mark.
+  // Photo-only (`shoot`'s *-comments screens): open the comments panel and delay the mark.
   const wantsPanel = !!screen && screen.endsWith('-comments');
   const [panelShown, setPanelShown] = useState(false);
   useEffect(() => {
@@ -498,12 +498,12 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     // eslint-disable-next-line react-hooks/exhaustive-deps -- post reads refs only
   }, [wantsPanel, phase]);
 
-    // The shown document takes focus on a tab switch so keyboard and screen reader follow.
+  // The shown document takes focus on a tab switch so keyboard and screen reader follow.
   useEffect(() => { if (!hidden && phase === 'open') ref.current?.focus(); }, [hidden, phase]);
 
   useImperativeHandle(handleRef, () => ({
     command: (cmd) => post({ type: 'yc:office-cmd', cmd }),
-        // No Retry while kept after a restore: a save would undo the restore.
+    // No Retry while kept after a restore: a save would undo the restore.
     save: () => { const s = save.current; if (!keptRef.current && !s.saving && !s.requested) requestSave(); },
     canSaveCopy: async () => {
       const b = officeBridge();
@@ -518,13 +518,13 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       const b = officeBridge();
       const t = openedRef.current?.token;
       if (!b?.saveCopy || !t) return { ok: false, message: "Office couldn't save a copy of this file." };
-          // Save first: it sends the newest bytes to main even if the save itself fails again.
+      // Save first: it sends the newest bytes to main even if the save itself fails again.
       setCopying(true);
       noteCopying(file.path, true);
       try {
-              // Always a fresh hand-over: the copy is made from these bytes, so refuse rather than copy
-              // stale ones. Said on the strip itself, which re-renders between "Saving…" and failure.
-              // (Kept after a restore: the strip keeps its own message.)
+        // Always a fresh hand-over: the copy is made from these bytes, so refuse rather than copy
+        // stale ones. Said on the strip itself, which re-renders between "Saving…" and failure.
+        // (Kept after a restore: the strip keeps its own message.)
         const refuse = (message: string) => { if (keptRef.current) return { ok: false as const, message }; save.current.failMessage = message; markFailed(file.path, message); return { ok: false as const, message }; };
         // The editor's own bytes when kept after a restore, handed to main for the copy only.
         const copy = (mode: 'save' | 'again') => {
@@ -537,18 +537,18 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         let r: OfficeSaveCopyResult = await copy('save').catch(failCopy);
         // Main refused the copy (e.g. the target is open in Office): say so on the strip.
         if (!r.ok && 'message' in r) return refuse(r.message);
-              // One final check: the overlay blocks typing, so bytes differ only if something slipped in
-              // before it took the keyboard. If 'again' still differs, nothing is switched or discarded.
+        // One final check: the overlay blocks typing, so bytes differ only if something slipped in
+        // before it took the keyboard. If 'again' still differs, nothing is switched or discarded.
         if (r.ok && 'folder' in r) {
           const again: OfficeSaveCopyResult = (await handOver())
             ? await copy('again').catch(failCopy)
             : { ok: false, message: COPY_FAILED };
-                  // The first copy is complete (written then renamed), so keep it rather than delete a file
-                  // the person may have chosen to replace; say it is older and keep the edits here.
+          // The first copy is complete (written then renamed), so keep it rather than delete a file
+          // the person may have chosen to replace; say it is older and keep the edits here.
           if (!again.ok) return refuse(`An older copy was saved to ${r.folder}. Your newest changes are still only here.`);
         }
         if (r.ok && 'folder' in r) {
-                // Save As: this tab carries on editing the COPY; the original has nothing left to save.
+          // Save As: this tab carries on editing the COPY; the original has nothing left to save.
           discardPending();
           // The typing is safe in the copy: this slot now edits the copy, an ordinary document.
           if (keptRef.current) letGoOfKept(t);
@@ -566,9 +566,9 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       const t = openedRef.current?.token;
       noteRecoverOffer(file.path, false);
       if (!b || !t) return;
-          // Logged, never shown: the offer simply comes back next open.
+      // Logged, never shown: the offer simply comes back next open.
       if (!recover) { await b.invoke(t, 'recovery_discard_held', {}).catch((cause: unknown) => reportFailure({ what: 'clear the kept changes', cause, where: 'EditorFrame.answerRecoverOffer', show: 'log-only' })); return; }
-          // The kept edits become this document's journal; reopening the editor replays them.
+      // The kept edits become this document's journal; reopening the editor replays them.
       const ok = await b.invoke(t, 'recovery_accept_held', {}).catch(() => false);
       if (ok !== true) { markNote(file.path, "Office couldn't recover the unsaved changes."); return; }
       discardPending();
@@ -600,7 +600,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         wake();
         return true;
       }
-          // A Save As writes the shared Editor.bin, which a kept editor never feeds.
+      // A Save As writes the shared Editor.bin, which a kept editor never feeds.
       if (isSaveAsCmd(m.cmd)) {
         post({ yc: 'rpc-result', id: m.id, error: REPLACED_WHILE_EDITING });
         return true;
@@ -613,8 +613,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       }
       return false;
     };
-      // The copy holds the edits, the document's own file does not: they become unsaved again, or
-      // closing now would lose them from it. The editor's own trailing "not modified" is ignored.
+    // The copy holds the edits, the document's own file does not: they become unsaved again, or
+    // closing now would lose them from it. The editor's own trailing "not modified" is ignored.
     const saveAsEnded = () => {
       const s = save.current;
       s.saveAsUntil = Date.now() + SAVE_AS_END_MS;
@@ -630,18 +630,18 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     };
     const relay = (m: RpcMessage) => {
       if (!b) return;
-              // Replaced under this editor (a restore) and reopening: answer, send nothing.
+      // Replaced under this editor (a restore) and reopening: answer, send nothing.
       if (replacedRef.current) { post({ yc: 'rpc-result', id: m.id, error: 'This file was restored from a kept version, so Office is reloading it.' }); return; }
       if (keptRef.current && keptRelay(m)) return;
       const args = m.args && typeof m.args === 'object' ? m.args as Record<string, unknown> : {};
-              // The editor says when the document changes; the host decides when to save.
+      // The editor says when the document changes; the host decides when to save.
       if (m.cmd === 'set_document_modified' && args.modified === true) {
         const s = save.current;
         s.dirty = true;
         // Typing again: any Save As is over, and "not modified" is the editor's own again.
         s.saveAsUntil = 0;
-                  // The editor re-marks "modified" after its own failed save; counting that as typing
-                  // would retry a read-only file every 3 s. While failed, only Retry or a flush tries.
+        // The editor re-marks "modified" after its own failed save; counting that as typing
+        // would retry a read-only file every 3 s. While failed, only Retry or a flush tries.
         if (!s.failed) {
                     // An older add-on sends this twice per keystroke; do not redraw every reader twice.
           // this twice per typed character, and each mark redrew every reader of the save state.
@@ -649,17 +649,17 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
           if (!s.saving && !s.requested) armAutosave();
         }
       }
-                // The add-on sends "modified" only on change, so its edit batches (about one a second
-                // while typing) restart the autosave wait. Not while nothing is unsaved or a save is out.
+      // The add-on sends "modified" only on change, so its edit batches (about one a second
+      // while typing) restart the autosave wait. Not while nothing is unsaved or a save is out.
       if (m.cmd === 'save_changes') {
         const s = save.current;
         if (s.dirty && !s.failed && !s.saving && !s.requested) armAutosave();
       }
-                // The editor says "modified" then "not modified" while laying a document out, and after
-                // an undo to the saved state: drop the pending save rather than rewrite an unchanged file.
+      // The editor says "modified" then "not modified" while laying a document out, and after
+      // an undo to the saved state: drop the pending save rather than rewrite an unchanged file.
       if (m.cmd === 'set_document_modified' && args.modified === false) {
         const s = save.current;
-                  // Not while a requested save is out: the editor says this BEFORE its save_file.
+        // Not while a requested save is out: the editor says this BEFORE its save_file.
         if (s.dirty && !s.saving && !s.failed && !s.requested && Date.now() >= s.saveAsUntil) {
           s.droppedAt = Date.now();
           s.dirty = false;
@@ -667,7 +667,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
           markUnchanged(file.path);
         }
       }
-                // Unsaved when Save As began: still pending, or just dropped by its "not modified".
+      // Unsaved when Save As began: still pending, or just dropped by its "not modified".
       if (m.cmd === 'save_dialog') {
         const s = save.current;
         s.saveAsDirty = s.dirty || Date.now() - s.droppedAt < SAVE_AS_START_MS;
@@ -679,28 +679,28 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         save.current.askedAt = 0;
       }
       const saving = isSaveCmd(m.cmd);
-            // The request this hand-over answers: the one current when it arrived.
+      // The request this hand-over answers: the one current when it arrived.
       const seq = save.current.requestSeq;
       if (saving) {
         const s = save.current;
         s.saving = true;
         s.saveAsUntil = 0;  // a real save: no Save As is holding "not modified" now
-                  // A pending timer would only start a second save behind this one.
+        // A pending timer would only start a second save behind this one.
         s.requested = false;
         s.askedAt = 0; // a later Save As's bytes are no measure of an autosave's freeze
         if (s.requestTimer) { clearTimeout(s.requestTimer); s.requestTimer = 0; }
         if (s.timer) { clearTimeout(s.timer); s.timer = 0; }
-                  // An automatic retry stays quiet: the failure shows until a save lands.
+        // An automatic retry stays quiet: the failure shows until a save lands.
         if (!s.quiet) markSaving(file.path);
       }
-            // Raw bytes for open_file/recovery_load only when the frame can take them (older add-ons get
-            // base64). Older add-ons also send the whole document to recovery_begin, which needs only its type.
+      // Raw bytes for open_file/recovery_load only when the frame can take them (older add-ons get
+      // base64). Older add-ons also send the whole document to recovery_begin, which needs only its type.
       let sendArgs: unknown = m.args ?? {};
       const wantsBytes = m.bytes === true && (m.cmd === 'open_file' || m.cmd === 'recovery_load');
       if (wantsBytes) sendArgs = { ...args, bytes: true };
       else if (m.cmd === 'recovery_begin' && 'data' in args) { const { data: _drop, ...rest } = args; sendArgs = rest; }
       b.invoke(opened.token, m.cmd, sendArgs).then((result) => {
-                // save_file_as and print answers name a folder, and the sealed frame is never told folders.
+        // save_file_as and print answers name a folder, and the sealed frame is never told folders.
         const answer = m.cmd === 'save_file_as' || m.cmd === 'print_document' ? 'ok' : result;
         // Bytes from main (only ever asked for above) go to the frame by transfer, not by copy.
         const inner = isBytes(answer) ? answer : isBytes((answer as { data?: unknown } | null)?.data) ? (answer as { data: Uint8Array | ArrayBuffer }).data : null;
@@ -711,32 +711,32 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         } else post({ yc: 'rpc-result', id: m.id, result: answer });
         // The Save As is over when its copy is written, or when its dialog was cancelled.
         if (m.cmd === 'save_file_as' || (m.cmd === 'save_dialog' && result === null)) saveAsEnded();
-                  // The editor marks the document modified too, so autosave writes the recovered changes.
+        // The editor marks the document modified too, so autosave writes the recovered changes.
         if (m.cmd === 'recovery_load' && mountedRef.current) {
           markNote(file.path, (result as { outsideChange?: unknown } | null)?.outsideChange === true ? RECOVERED_OVER_CHANGE : RECOVERED);
         }
         if (m.cmd === 'save_file_as' && mountedRef.current) {
           const r = result as { name?: unknown; folder?: unknown; file?: OfficeFile } | null;
-                  // A copy Office can edit opens in a new tab beside this one. A file panel's editor (slim)
-                  // has no tab strip, so it keeps the note.
+          // A copy Office can edit opens in a new tab beside this one. A file panel's editor (slim)
+          // has no tab strip, so it keeps the note.
           if (r?.file && typeof r.file.path === 'string' && !slim) openCopyBeside(r.file, file.path);
           else if (r && typeof r.name === 'string' && typeof r.folder === 'string') markNote(file.path, `Saved a copy as ${r.name} in ${r.folder}.`);
         }
-                // Printing couldn't be shown and the person saved a PDF instead.
+        // Printing couldn't be shown and the person saved a PDF instead.
         if (m.cmd === 'print_document' && mountedRef.current) {
           const saved = (result as { saved?: { name?: unknown; folder?: unknown } } | null)?.saved;
           if (saved && typeof saved.name === 'string' && typeof saved.folder === 'string') markNote(file.path, `Saved a copy as ${saved.name} in ${saved.folder}.`);
         }
-                // A late answer after unmount must not write save state for a file no editor holds.
+        // A late answer after unmount must not write save state for a file no editor holds.
         if (!mountedRef.current) return;
-                // Nor one for a document this editor let go of (restored, or reopened on a new token).
+        // Nor one for a document this editor let go of (restored, or reopened on a new token).
         if (replacedRef.current || keptRef.current || openedRef.current?.token !== opened.token) return;
         if (m.cmd === 'write_editor_bin') save.current.handedOverSeq = seq;
         if (saving) {
           save.current.drainPending = false;
-                    // The time caps may already have called this save failed; it landed, so clear that.
+          // The time caps may already have called this save failed; it landed, so clear that.
           save.current.failed = false;
-                    // A change during the save keeps "Saving…" for the follow-up save.
+          // A change during the save keeps "Saving…" for the follow-up save.
           if (save.current.dirty) markChanged(file.path); else markSaved(file.path);
           retrySucceeded();
           saveSettled();
@@ -744,31 +744,31 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       }, (e: unknown) => {
         const message = plainMessage(e, saving || m.cmd === 'save_file_as' ? "Office couldn't save this file." : m.cmd === 'print_document' ? "Office couldn't print this document." : "Office couldn't finish that.");
         post({ yc: 'rpc-result', id: m.id, error: message });
-                // bridge.js does not show a Save As failure, so main's reason goes on our strip.
-                // A bare 'refused' is no sentence for a person.
+        // bridge.js does not show a Save As failure, so main's reason goes on our strip.
+        // A bare 'refused' is no sentence for a person.
         if (isSaveAsCmd(m.cmd)) saveAsEnded();
         if (isSaveAsCmd(m.cmd) && mountedRef.current) markNote(file.path, message === 'refused' ? "Office couldn't save this file." : message);
-                // bridge.js only logs a Print failure, so the reason goes on the strip.
+        // bridge.js only logs a Print failure, so the reason goes on the strip.
         if (m.cmd === 'print_document' && mountedRef.current) markNote(file.path, message === 'refused' ? "Office couldn't print this document." : message);
         if (!mountedRef.current) {
-                    // A save the close let go of that then failed: the tab is gone, so toast it.
+          // A save the close let go of that then failed: the tab is gone, so toast it.
           if (saving && save.current.drainPending) noteCloseFailedWhileHidden(file.path);
           return;
         }
-                // No stale "couldn't save" for a document let go of, or over the kept-after-restore message.
+        // No stale "couldn't save" for a document let go of, or over the kept-after-restore message.
         if (replacedRef.current || keptRef.current || openedRef.current?.token !== opened.token) return;
-                // A refused step of an asked-for save ends it without a save_file.
+        // A refused step of an asked-for save ends it without a save_file.
         if (!saving && (m.cmd === 'write_editor_bin' || m.cmd === 'get_current_path')) {
           failRequested(m.cmd === 'write_editor_bin' ? message : "Office couldn't save this file.");
         }
         if (saving) {
-                    // Main's message is already written for a person, so the strip shows it as is.
+          // Main's message is already written for a person, so the strip shows it as is.
           markFailed(file.path, message);
           save.current.dirty = true;
           save.current.failed = true;
           save.current.failMessage = message;
           save.current.quiet = false;
-                    // A temporary cause (busy file, drive back) then clears by itself.
+          // A temporary cause (busy file, drive back) then clears by itself.
           scheduleRetry();
           saveSettled();
         }
@@ -780,24 +780,24 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (d?.yc === 'ready') {
         post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin) });
         post({ type: OFFICE_MODE_MESSAGE, slim });
-              // An add-on that can take raw bytes waits for this; older ones ignore it.
+        // An add-on that can take raw bytes waits for this; older ones ignore it.
         post({ yc: 'event', name: 'host-features', payload: { binBytes: true } });
-              // The name, never the path: bridge.js needs only name and extension, and the sealed frame
-              // must not learn where the file lives.
+        // The name, never the path: bridge.js needs only name and extension, and the sealed frame
+        // must not learn where the file lives.
         post({ yc: 'event', name: 'open-file', payload: file.name });
       }
       if (d?.yc === 'rpc' && typeof (d as RpcMessage).cmd === 'string') relay(d as RpcMessage);
       // The bridge says when the document is really drawn — "opened" only means accepted.
       if (d?.type === 'yc:office-loaded') setPhase('open');
-            // The converter failed: the editor's error box sits in the still-hidden frame, so show ours.
+      // The converter failed: the editor's error box sits in the still-hidden frame, so show ours.
       if (d?.type === 'yc:office-failed' && phaseRef.current === 'starting') {
         setFailure("Office couldn't open this file.");
         setPhase('failed');
       }
       if (d?.type === 'yc:office-state' && d.state) stateCb.current?.(d.state);
       if (d?.type === 'yc:office-esc') dismissRef.current();
-              // Save pressed with nothing the editor thinks is waiting: save what this side still holds,
-              // else say so — a press is never met with silence.
+      // Save pressed with nothing the editor thinks is waiting: save what this side still holds,
+      // else say so — a press is never met with silence.
       if (d?.type === 'yc:office-save-pressed' && !keptRef.current) {
         const s = save.current;
         if (s.saving || s.requested) { /* under way */ }
@@ -805,7 +805,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         else markNote(file.path, 'All changes saved.');
       }
       if (d?.type === 'yc:office-journaled') journalWaiters.current.slice().forEach((w) => w());
-            // Answers to main's comment requests, and news that a comment changed.
+      // Answers to main's comment requests, and news that a comment changed.
       const c = d as { id?: unknown; result?: unknown } | null;
       if (d?.type === 'yc:office-comments-result' && typeof c?.id === 'string') b?.commentsAnswer?.(c.id, c.result, opened.token);
       if (d?.type === 'yc:office-comments-changed') b?.commentsChanged?.(opened.token);
@@ -821,12 +821,12 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       ref={ref}
       src={origin === null ? undefined : `${origin}/index.html`}
       title={file.name}
-            // Scripts, workers and storage on ITS origin, never the app's.
+      // Scripts, workers and storage on ITS origin, never the app's.
       sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals"
-            // select-none: a select-all on the app page would tint the whole editor box blue.
+      // select-none: a select-all on the app page would tint the whole editor box blue.
       className={`absolute border-0 select-none ${slim ? '' : 'inset-0 w-full h-full'} ${phase === 'open' ? '' : 'invisible'}`}
       style={slim ? SLIM_OVERSCAN : undefined}
-            // Inert while a copy is written: the overlay alone left the frame reachable by Tab.
+      // Inert while a copy is written: the overlay alone left the frame reachable by Tab.
       inert={copying}
     />
   );
@@ -835,8 +835,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     <div className="absolute inset-0 overflow-hidden" hidden={hidden}>
       {phase === 'open' && !hidden && screen && (!wantsPanel || panelShown) && <ScreenMark name={screen} />}
       {slim ? editorIframe : (
-              // The Office page draws the editor as one rounded card. The border only once the document
-              // shows: an empty outline around "Opening…" or an error reads as a broken editor.
+        // The Office page draws the editor as one rounded card. The border only once the document
+        // shows: an empty outline around "Opening…" or an error reads as a broken editor.
         <div className={`absolute inset-x-2 top-0 bottom-2 rounded-lg overflow-hidden ${phase === 'open' ? 'border border-edge' : ''}`}>{editorIframe}</div>
       )}
       {copying && (

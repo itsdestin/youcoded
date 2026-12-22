@@ -24,7 +24,7 @@ export function RemoveProjectDialog({ name, kind, githubUrl, error, onConfirm, o
   onCancel: () => void;
 }) {
   const [alsoDeleteHistory, setAlsoDeleteHistory] = useState(false);
-    // One screen name per kind so each wording can be photographed.
+  // One screen name per kind so each wording can be photographed.
   const screen = kind === 'folder' ? 'projects/remove' : `projects/remove/${kind}`;
   const confirmButtons = (
     <>
@@ -37,7 +37,7 @@ export function RemoveProjectDialog({ name, kind, githubUrl, error, onConfirm, o
     </>
   );
   return (
-      // One size for every kind.
+    // One size for every kind.
     <Dialog open onClose={onCancel} layer={3} destructive size="panel" title="Remove project" screen={screen}>
             {/* The shared one-job card with stacked buttons (red on top). */}
             {/* A missing folder's two sentences are boxed too. */}
@@ -64,7 +64,7 @@ export function RemoveProjectDialog({ name, kind, githubUrl, error, onConfirm, o
               </>
             )}
             {kind === 'synced' && (
-                        // Say plainly that no device loses its files.
+              // Say plainly that no device loses its files.
               <>
                 <p>
                   “<span className="font-medium text-fg">{name}</span>” stops syncing and leaves your

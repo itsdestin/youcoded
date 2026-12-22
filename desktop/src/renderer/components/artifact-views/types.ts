@@ -22,7 +22,7 @@ export interface ArtifactViewProps {
   /** The host's Ctrl+F bar occupies the top-right corner: move floating controls out of it. */
   findBarOpen?: boolean;
   // Reading mode (highlights, full width) vs Comments mode (margin rail). ActiveArtifactView
-  // owns it; only MarkdownView reads it.
+  // owns it; MarkdownView, DocxView and XlsxView read it.
   commentsMode?: 'reading' | 'comments';
   /** The hover card's "Open in comments": switch mode and focus the thread. */
   onOpenComments?: (commentId?: string) => void;

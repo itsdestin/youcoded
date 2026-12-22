@@ -15,7 +15,7 @@ import { TabHeading } from '../TabHeading';
 import { useScrollFade } from '../../../hooks/useScrollFade';
 
 interface ContextTabProps {
-    // Cached by ProjectView. null = still loading.
+  // Cached by ProjectView. null = still loading.
   groups: ContextGroup[] | null;
   onEditFile: (file: ContextFile) => void;
   onOpenInfo: (scope: ContextScope) => void;
@@ -70,7 +70,7 @@ import { Tooltip } from '../../ui';
 
 // Outer clips, inner scrolls with FilesTab's `p-2 -m-2`, so all three tabs' scrollbars line up.
 function ContextTabShell({ children }: { children: React.ReactNode }) {
-    // Drives the .scroll-mask edge fade.
+  // Drives the .scroll-mask edge fade.
   const scrollRef = useScrollFade<HTMLDivElement>();
   return (
     <div className="flex flex-col h-full overflow-hidden px-2 sm:px-4 pt-4 pb-4 min-w-0 max-sm:h-auto max-sm:overflow-visible">
@@ -82,7 +82,7 @@ function ContextTabShell({ children }: { children: React.ReactNode }) {
 }
 
 export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry }: ContextTabProps) {
-    // Photo-only: `shoot` opens the first file's editor, or the explainer.
+  // Photo-only: `shoot` opens the first file's editor, or the explainer.
   useScreenOpen('projects/context/editor', () => { const f = groups?.flatMap((g) => g.files)[0]; if (f) onEditFile(f); });
   useScreenOpen('projects/context/how', () => onOpenInfo('project'));
   if (groups === null) {
@@ -95,7 +95,7 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry 
   }
 
   if (groups.length === 0 && loadError && onRetry) {
-      // A failed read is not "no context files".
+    // A failed read is not "no context files".
     return (
       <ContextTabShell>
         <ContextIntroBanner />
@@ -149,7 +149,7 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry 
                   <Tooltip key={f.id} text={f.absolutePath}>
                     <button
                       type="button"
-                                    // The app's one first-level card.
+                      // The app's one first-level card.
                       className={`w-full text-left flex items-center gap-3 ${CARD_LEVEL_1} p-3 shrink-0 hover:bg-inset transition-colors`}
                       onClick={() => onEditFile(f)}
                     >

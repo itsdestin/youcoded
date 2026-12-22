@@ -43,8 +43,8 @@ export function ImportFileDialog({
   // never individually reviewed.
   const [onCollision, setOnCollision] = useState<CollisionMode>('keep-both');
 
-    // Android's picker has already copied the file to ~/attachments/, so "Move" would only delete
-    // that temp copy: offer Copy alone.
+  // Android's picker has already copied the file to ~/attachments/, so "Move" would only delete
+  // that temp copy: offer Copy alone.
   const isAndroid = getPlatform() === 'android';
   const multiple = sources.length > 1;
   const hasCollisions = collisions.length > 0;

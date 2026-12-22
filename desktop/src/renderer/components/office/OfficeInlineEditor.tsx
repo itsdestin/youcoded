@@ -24,13 +24,13 @@ const GROUPS: { cmd: OfficeCommand; label: string }[][] = [
 export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: ArtifactViewProps) {
   const frame = useRef<EditorFrameHandle>(null);
   const [state, setState] = useState<OfficeCommandState>({});
-    // After "Save a copy…" this slot edits the copy; until then it is the panel's own file.
+  // After "Save a copy…" this slot edits the copy; until then it is the panel's own file.
   const [copyPath, setCopyPath] = useState<string | null>(null);
   useEffect(() => setCopyPath(null), [absolutePath]);
   const editPath = copyPath ?? absolutePath;
   const file = officeFileFor(editPath);
   const dispatch = useArtifactDispatch();
-    // One editor per file: Edit on a file with an Office tab brings that tab forward instead.
+  // One editor per file: Edit on a file with an Office tab brings that tab forward instead.
   const [inOffice] = useState(() => officeDocFor(file.path) !== null);
   const cancelRef = useRef(onCancelEdit);
   cancelRef.current = onCancelEdit;
@@ -45,7 +45,7 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
     return holdInline(file.path, () => cancelRef.current?.());
     // eslint-disable-next-line react-hooks/exhaustive-deps -- file is derived from editPath
   }, [editPath, inOffice]);
-    // The panel flushes ITS file; once this slot edits a copy, the flush must reach that editor.
+  // The panel flushes ITS file; once this slot edits a copy, the flush must reach that editor.
   useEffect(() => {
     if (!copyPath) return undefined;
     noteInlineCopy(absolutePath, copyPath);
@@ -63,7 +63,7 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
   const saveState = useSaveState(file.path);
   if (inOffice) return null;
 
-    // Lists exist only in documents and slides, and slides align through a menu.
+  // Lists exist only in documents and slides, and slides align through a menu.
   const groups = GROUPS.filter((g) => {
     if (g[0].cmd === 'markers') return file.kind !== 'spreadsheet';
     if (g[0].cmd === 'align-left') return file.kind !== 'presentation';

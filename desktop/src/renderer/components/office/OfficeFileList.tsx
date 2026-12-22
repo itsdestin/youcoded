@@ -201,7 +201,7 @@ function RenameFileDialog({ f, actions, onClose }: { f: OfficeFile; actions: Off
     const why = await actions.rename(f, `${next}${ending}`);
     if (!alive.current) return;
     setSaving(false);
-        // Stays open on a refusal, so a rename never silently does nothing.
+    // Stays open on a refusal, so a rename never silently does nothing.
     if (why) { setError(why); return; }
     onClose();
   };

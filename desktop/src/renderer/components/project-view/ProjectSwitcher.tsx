@@ -17,9 +17,9 @@ interface ProjectSwitcherProps {
   onSelect: (project: CentralIndexProject) => void;
   onClose: () => void;
   onAddProject: () => void;
-    // Opens the parent's confirm. Removing never deletes files; a synced project leaves every device.
+  // Opens the parent's confirm. Removing never deletes files; a synced project leaves every device.
   onDeleteProject?: (project: CentralIndexProject) => void;
-    // null → syncSpaces unavailable (Android, older remote host): no sync pills.
+  // null → syncSpaces unavailable (Android, older remote host): no sync pills.
   syncStatus?: SyncStatusData | null;
 }
 
@@ -41,20 +41,20 @@ export function ProjectSwitcher({
 }: ProjectSwitcherProps) {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-    // The see-through .scroll-mask fade.
+  // The see-through .scroll-mask fade.
   const listRef = useRef<HTMLDivElement>(null);
   useScrollFade<HTMLDivElement>(listRef);
 
-    // The input's onKeyDown only fires while focused, and clicking a row blurs it.
+  // The input's onKeyDown only fires while focused, and clicking a row blurs it.
   useEscClose(true, onClose);
 
-    // Focus by ref (autoFocus can race the overlay mount). Not on touch: the keyboard covers the list.
+  // Focus by ref (autoFocus can race the overlay mount). Not on touch: the keyboard covers the list.
   useEffect(() => {
     if (prefersTouchInput()) return;  // already true in the phone app
     inputRef.current?.focus();
   }, []);
 
-    // Matches name or path, case-insensitive.
+  // Matches name or path, case-insensitive.
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return projects;
@@ -71,14 +71,14 @@ export function ProjectSwitcher({
     return i >= 0 ? i : 0;
   }, [filtered, activeId, query]);
   const [highlightIndex, setHighlightIndex] = useState(restIndex);
-    // The bin follows only a MOVED highlight, so "remove" never sits on the project you are in.
+  // The bin follows only a MOVED highlight, so "remove" never sits on the project you are in.
   const [moved, setMoved] = useState(false);
   useEffect(() => {
     setHighlightIndex(restIndex);
     setMoved(false);
   }, [restIndex, query]);
 
-    // List keys only; useEscClose owns Escape.
+  // List keys only; useEscClose owns Escape.
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') setMoved(true);
     if (e.key === 'ArrowDown') {
@@ -149,11 +149,11 @@ export function ProjectSwitcher({
           {filtered.map((p, i) => {
             const isActive = p.id === activeId;
             const isHighlighted = i === highlightIndex;
-                        // Synced display name wins.
+            // Synced display name wins.
             const space = findSpaceFor(p.path, syncStatus ?? null) as (ReturnType<typeof findSpaceFor> & { displayName?: string }) | null;
             const shown = space?.displayName || p.name;
             const desc = space?.description || p.description || null;
-                        // A missing folder outranks sync state.
+            // A missing folder outranks sync state.
             const sync = p.missing ? null : syncPillFor(p.path, syncStatus ?? null);
             const files = p.fileCount ?? p.stats.artifactCount;
             const filesLabel = p.fileCountTruncated ? `${files.toLocaleString()}+` : files.toLocaleString();
@@ -163,8 +163,8 @@ export function ProjectSwitcher({
               // its marking.
               <div
                 key={p.id}
-                                // No CSS :hover look: a second source would light two rows after arrow keys.
-                                // mouseMove re-takes the highlight.
+                // No CSS :hover look: a second source would light two rows after arrow keys.
+                // mouseMove re-takes the highlight.
                 className={`relative flex items-center rounded-md transition-colors border ${
                   isHighlighted ? 'border-accent bg-inset' : 'border-transparent'
                 }`}
@@ -174,7 +174,7 @@ export function ProjectSwitcher({
                 <button
                   type="button"
                   aria-current={isActive ? 'true' : undefined}
-                                    // Short name for screen readers and saved click paths.
+                  // Short name for screen readers and saved click paths.
                   aria-label={[shown, p.missing ? 'Folder missing' : sync?.short].filter(Boolean).join(', ')}
                   data-project-row=""
                   className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-2 text-left"
@@ -229,8 +229,8 @@ export function ProjectSwitcher({
                   </span>
                 </button>
                 {onDeleteProject && (
-                                  // display:none until the highlight is moved here, so the pills sit flush; always
-                                      // shown on touch.
+                  // display:none until the highlight is moved here, so the pills sit flush; always
+                  // shown on touch.
                   <Button
                     variant="ghost"
                     size="icon"
@@ -250,7 +250,7 @@ export function ProjectSwitcher({
                 {/* Add a project, under the same tapered divider. */}
         <button
           type="button"
-                    // Centred.
+          // Centred.
           className="relative flex items-center justify-center gap-2 px-4 py-3 text-sm-tight text-fg-2 hover:bg-inset hover:text-fg transition-colors rounded-b-[inherit]"
           onClick={onAddProject}
         >

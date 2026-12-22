@@ -26,8 +26,8 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-    // With global Sync off, every sync promise softens to "once you turn on Sync". null = unknown
-    // (no syncspaces handlers) — show no note.
+  // With global Sync off, every sync promise softens to "once you turn on Sync". null = unknown
+  // (no syncspaces handlers) — show no note.
   const [syncEnabled, setSyncEnabled] = useState<boolean | null>(null);
   const cancelledRef = useRef(false);
   const inFlightRef = useRef(false);
@@ -48,7 +48,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
     inFlightRef.current = true;
     setBusy(true);
     setError(null);
-        // On the phone the shim refuses at once: show the plain sentence, never the channel id.
+    // On the phone the shim refuses at once: show the plain sentence, never the channel id.
     try {
       const r = await (window as any).claude.syncSpaces.createProject(trimmed);
       if (cancelledRef.current) return;
@@ -70,7 +70,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
       setError(null);
       setStep({ kind: 'existing', path: folder, baseName });
     } catch (err: any) {
-            // Cancel resolves null, so anything caught here is a real failure.
+      // Cancel resolves null, so anything caught here is a real failure.
       if (!cancelledRef.current) setError(plainMessage(err));
     }
   }, []);
@@ -91,14 +91,14 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
     }
   }, [step, onAdded]);
 
-    // The shared notice box.
+  // The shared notice box.
   const syncOffNote = syncEnabled === false && (
     <Callout tone="info">
       Sync is currently turned off. This project will start syncing once you turn on Sync in Settings.
     </Callout>
   );
 
-    // One recipe for every choice: the first-level card.
+  // One recipe for every choice: the first-level card.
   const CHOICE = `w-full ${CARD_LEVEL_1} p-3 text-left transition-colors hover:bg-inset disabled:opacity-50`;
 
   if (step.kind === 'move') {
@@ -112,8 +112,8 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
     );
   }
 
-    // The second step is a page inside the popup ("Back" is its arrow). ✕ and Esc replace Cancel
-    // and stay disabled while busy.
+  // The second step is a page inside the popup ("Back" is its arrow). ✕ and Esc replace Cancel
+  // and stay disabled while busy.
   const existing = step.kind === 'existing' ? step : null;
   return (
     <Dialog
@@ -173,7 +173,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
             </button>
 
             <button
-                              // Drop a stale error so it does not reappear after cancelling ImportProjectModal.
+              // Drop a stale error so it does not reappear after cancelling ImportProjectModal.
               onClick={() => { setError(null); setStep({ kind: 'move', path: existing.path, baseName: existing.baseName }); }}
               disabled={busy}
               className={CHOICE}

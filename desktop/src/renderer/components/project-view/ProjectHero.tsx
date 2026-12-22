@@ -9,11 +9,11 @@ import { type SyncDot } from '../sync-dot-state';
 
 // Computed live in ProjectView, not the stored stats.artifactCount.
 interface HeroStats {
-    // null = gated root (home/drive root: no scan).
+  // null = gated root (home/drive root: no scan).
   files: number | null;
-    // Discovery hit a cap — render "N+".
+  // Discovery hit a cap — render "N+".
   filesTruncated?: boolean;
-    // null = the read failed: show "—", never "0".
+  // null = the read failed: show "—", never "0".
   conversations: number | null;
   contextFiles: number | null;
   activeLabel: string;
@@ -41,7 +41,7 @@ interface HeroSync {
   spaceId: string | null;
   lastSynced: string | null;
   errorMessage: string | null;
-    // A `stopped` tombstone: a permanent detach, unlike the global "Sync is off".
+  // A `stopped` tombstone: a permanent detach, unlike the global "Sync is off".
   stopped: boolean;
 }
 
@@ -66,9 +66,9 @@ async function reportOutcome(what: string, call: Promise<unknown> | undefined, r
 
 interface ProjectHeroProps {
   project: CentralIndexProject;
-    // Synced name from the cross-device registry; preferred over the folder name.
+  // Synced name from the cross-device registry; preferred over the folder name.
   displayName?: string | null;
-    // Registry description when synced, else the saved-folders one. Empty → "Add a description".
+  // Registry description when synced, else the saved-folders one. Empty → "Add a description".
   description?: string | null;
   stats: HeroStats;
   repo: HeroRepo | null;
@@ -130,17 +130,17 @@ export function ProjectHero({
   onRemove,
 }: ProjectHeroProps) {
   const showRepoSlug = !!(repo?.webUrl && repo.owner && repo.name);
-    // Capability, not a platform-name guess.
+  // Capability, not a platform-name guess.
   const canOpenInOs = getCapabilities().openInOs;
 
-    // Synced display name wins over the folder name.
+  // Synced display name wins over the folder name.
   const shownName = displayName || project.name;
-    // The folder name is the immutable sync identity; non-null only when synced.
+  // The folder name is the immutable sync identity; non-null only when synced.
   const syncedFolderName = sync?.spaceId?.startsWith('project:')
     ? sync.spaceId.slice('project:'.length)
     : null;
 
-    // Inline rename, reset when the project changes so a draft cannot bleed into the next.
+  // Inline rename, reset when the project changes so a draft cannot bleed into the next.
   const [renaming, setRenaming] = useState(false);
   const [nickname, setNickname] = useState(shownName);
   useEffect(() => { setNickname(shownName); setRenaming(false); }, [project.path, shownName]);
@@ -149,20 +149,20 @@ export function ProjectHero({
     setRenaming(false);
     if (!n || n === shownName) return;
     if (syncedFolderName) {
-            // Changes the synced DISPLAY name on every device; never the folder on disk.
+      // Changes the synced DISPLAY name on every device; never the folder on disk.
       await reportOutcome('rename this project', (window.claude as any).syncSpaces.renameProject?.(syncedFolderName, n), false);
     } else {
-            // Plain folder: a picker nickname only.
+      // Plain folder: a picker nickname only.
       await reportOutcome('rename this project', (window.claude as any).folders.rename(project.path, n), true);
     }
     onRenamed();
   };
 
-    // Description: same inline-edit rules as rename.
+  // Description: same inline-edit rules as rename.
   const [editingDesc, setEditingDesc] = useState(false);
   const [descDraft, setDescDraft] = useState(description ?? '');
   useEffect(() => { setDescDraft(description ?? ''); setEditingDesc(false); }, [project.path, description]);
-    // Size the editor to its text. 'auto' first, or it can only ever grow.
+  // Size the editor to its text. 'auto' first, or it can only ever grow.
   const fitDescHeight = (el: HTMLTextAreaElement | null) => {
     if (!el) return;
     el.style.height = 'auto';
@@ -174,16 +174,16 @@ export function ProjectHero({
     setEditingDesc(false);
     if (d === (description ?? '').trim()) return;
     if (syncedFolderName) {
-            // Synced: rides the project registry. No `?.`: a missing channel should fail loudly.
+      // Synced: rides the project registry. No `?.`: a missing channel should fail loudly.
       await reportOutcome('save the description', (window.claude as any).syncSpaces.setProjectDescription(syncedFolderName, d), false);
     } else {
-            // Plain folder. `d` must stay a string: the handler's trim() has no null guard.
+      // Plain folder. `d` must stay a string: the handler's trim() has no null guard.
       await reportOutcome('save the description', window.claude.folders.setDescription(project.path, d), true);
     }
     onRenamed();
   };
 
-    // Stop syncing needs a second click: it detaches every device, keeps local copies, no resume.
+  // Stop syncing needs a second click: it detaches every device, keeps local copies, no resume.
   const [confirmingStop, setConfirmingStop] = useState(false);
   useEffect(() => { setConfirmingStop(false); }, [project.path]);
   const commitStop = async () => {
@@ -193,26 +193,26 @@ export function ProjectHero({
     onRenamed(); // optimistic refresh; a Personal `synced` event also refreshes
   };
 
-    // Below 640px the management actions collapse behind a cog, or the name is crushed.
+  // Below 640px the management actions collapse behind a cog, or the name is crushed.
   const narrow = useNarrowViewport();
   const menu = useAnchoredMenu<HTMLButtonElement>(MENU_WIDTH, 'right');
-    // The sync pill's popover: left-aligned and wider, since it holds a sentence.
+  // The sync pill's popover: left-aligned and wider, since it holds a sentence.
   const syncMenu = useAnchoredMenu<HTMLButtonElement>(SYNC_POPOVER_WIDTH, 'left');
 
-    // Sync actions live in the pill's popover at every width; the cog is management only.
+  // Sync actions live in the pill's popover at every width; the cog is management only.
   const destructiveAction: MenuItem | null =
     canRemove
       ? { key: 'remove', label: 'Remove from YouCoded', onClick: onRemove, danger: true }
       : null;
 
-    // Path and repo are click targets on the card itself, so not repeated here.
+  // Path and repo are click targets on the card itself, so not repeated here.
   const menuItems: MenuItem[] = [
     { key: 'rename', label: 'Rename', onClick: () => setRenaming(true) },
     ...(destructiveAction ? [destructiveAction] : []),
   ];
 
-    // The pill's five states: `short` on the pill, `detail` and `action` in the popover, so no
-    // state's action is unreachable. The dot is the one sanctioned status colour (sync-spaces.md).
+  // The pill's five states: `short` on the pill, `detail` and `action` in the popover, so no
+  // state's action is unreachable. The dot is the one sanctioned status colour (sync-spaces.md).
   const syncPill: {
     short: string; tone: string;
     detail: string; action: { label: string; onClick: () => void } | null;
@@ -220,7 +220,7 @@ export function ProjectHero({
     : sync.dot.color === 'green'
       ? {
           short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced',
-                // The dot carries the colour; the words stay text colour.
+          // The dot carries the colour; the words stay text colour.
           tone: 'text-fg-2',
           detail: 'Syncs across your devices.',
           action: sync.spaceId ? { label: 'Sync now', onClick: () => onSyncNow(sync.spaceId!) } : null,
@@ -228,7 +228,7 @@ export function ProjectHero({
     : sync.dot.color === 'red'
       ? {
           short: 'Sync problem', tone: 'text-fg-2',
-                // The engine's real error, never a guess.
+          // The engine's real error, never a guess.
           detail: sync.errorMessage
             ? `Sync isn't working. ${sync.errorMessage}`
             : "Sync isn't working.",
@@ -247,7 +247,7 @@ export function ProjectHero({
           action: null,  // the global switch lives in Settings
         }
       : {
-                // Same wording as the project switcher's pill.
+          // Same wording as the project switcher's pill.
           short: 'Not synced', tone: 'text-fg-2',
           detail: 'This project stays on this computer until you turn on sync for it.',
           action: { label: 'Turn on sync for this project', onClick: onTurnOnSync },
@@ -335,8 +335,8 @@ export function ProjectHero({
 
                   {/* Description, in curly quotes and italics: the user's own words. */}
         {editingDesc ? (
-                      // A Textarea so the editor wraps like the text it replaces and the card does not
-                      // jump. Enter still commits.
+          // A Textarea so the editor wraps like the text it replaces and the card does not
+          // jump. Enter still commits.
           <Textarea
             ref={fitDescHeight}
             value={descDraft}
@@ -344,13 +344,13 @@ export function ProjectHero({
             autoFocus
             aria-label="Project description"
             placeholder="What is this project?"
-                          // A plain text box inside the card's margins (no hang, no italics).
+            // A plain text box inside the card's margins (no hang, no italics).
             className="mt-1.5 w-full max-w-[46rem] overflow-hidden"
-                          // Capped as typed, to the main process's own limit.
+            // Capped as typed, to the main process's own limit.
             maxLength={PROJECT_DESCRIPTION_MAX}
             onChange={(e) => { setDescDraft(e.target.value); fitDescHeight(e.currentTarget); }}
             onKeyDown={(e) => {
-                              // Commit instead of inserting a newline.
+              // Commit instead of inserting a newline.
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void commitDescription(); }
               if (e.key === 'Escape') { setDescDraft(description ?? ''); setEditingDesc(false); }
             }}
@@ -361,14 +361,14 @@ export function ProjectHero({
             <button
               type="button"
               onClick={() => setEditingDesc(true)}
-                          // Hangs into the margin so the words line up with the name.
+              // Hangs into the margin so the words line up with the name.
               className="mt-1.5 block text-left rounded-lg border border-transparent -ml-2.5 px-2.5 py-1.5 hover:bg-inset transition-colors max-w-[46rem]"
             >
               <span className="text-sm italic text-fg-dim">“{description}”</span>
             </button>
           </Tooltip>
         ) : (
-                      // Dashed outline so it reads as a control, not a label.
+          // Dashed outline so it reads as a control, not a label.
           <button
             type="button"
             onClick={() => setEditingDesc(true)}
@@ -439,7 +439,7 @@ export function ProjectHero({
                 aria-expanded={syncMenu.open}
                 aria-label={`Sync status: ${syncPill.short}`}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors ${
-                                  // Unfilled at rest; transparent → bg-inset is the hover that shows in every theme.
+                  // Unfilled at rest; transparent → bg-inset is the hover that shows in every theme.
                   syncMenu.open
                     ? 'border-edge bg-well'
                     : 'border-edge-dim hover:bg-inset hover:border-edge'
@@ -467,10 +467,10 @@ export function ProjectHero({
                 Remove from YouCoded
               </Button>
             ) : syncedFolderName ? (
-                            // Synced: Stop syncing is in the pill's popover, which also states "stopped".
+              // Synced: Stop syncing is in the pill's popover, which also states "stopped".
               null
             ) : (
-                              // Explains why there is no Remove button.
+              // Explains why there is no Remove button.
               <span className="text-2xs text-fg-muted">Managed by sync</span>
             ))}
           </div>
@@ -490,7 +490,7 @@ export function ProjectHero({
         <OverlayPanel
           ref={menu.menuRef}
           role="menu"
-                    // The portaled-menu layer, not a hardcoded z-index.
+          // The portaled-menu layer, not a hardcoded z-index.
           layer={4}
           className="overlay-no-drag fixed py-1"
           style={{ top: menu.pos.top, left: menu.pos.left, width: MENU_WIDTH, borderRadius: 'var(--radius-lg)' }}

@@ -27,7 +27,7 @@ import { InfoIcon } from './icons';
 import { CloseButton, SectionLabel } from '../ui';
 
 export function ContextIntroBanner() {
-    // Read at init so a dismissed banner never flashes.
+  // Read at init so a dismissed banner never flashes.
   const [dismissed, setDismissed] = useState<boolean>(() => readDismissed());
 
   if (dismissed) return null;

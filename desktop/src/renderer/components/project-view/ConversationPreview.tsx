@@ -28,7 +28,7 @@ interface ConversationPreviewProps {
 
 export function ConversationPreview({ session, onClose, onResume, defaultModel, defaultSkipPermissions }: ConversationPreviewProps) {
   const registry = useTagRegistry();
-    // Read per conversation: the Projects list carries no tags or notes.
+  // Read per conversation: the Projects list carries no tags or notes.
   const meta = usePreviewMeta(session.sessionId);
   const options = useResumeOptions(defaultModel, defaultSkipPermissions);
   const [renaming, setRenaming] = useState(false);
@@ -38,7 +38,7 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
   const renamed = useRenamedSessions(sources);
   const name = renamed[session.sessionId] ?? session.name ?? '';
 
-    // The list's flags stand in until the meta read lands.
+  // The list's flags stand in until the meta read lands.
   const row: PastSession = {
     ...session,
     name,
@@ -54,7 +54,7 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
   }, [session.sessionId]);
 
 
-    // Renames on click, like the Resume card; plain text without the naming service.
+  // Renames on click, like the Resume card; plain text without the naming service.
   const title = namingApi() ? (
     <Button
       variant="ghost"
@@ -74,7 +74,7 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
     </Button>
   ) : (name || 'Untitled');
 
-    // Tag then Complete (outermost), in the Resume card's order.
+  // Tag then Complete (outermost), in the Resume card's order.
   const tools = (
     <div className="relative flex items-center">
       <button
@@ -130,7 +130,7 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
           <div className="min-h-0 flex-1">
             {lane ? (
             <SessionPreviewPane
-                        // See previewLaneFor in shared/chatsearch-refs.ts.
+              // See previewLaneFor in shared/chatsearch-refs.ts.
               provider={lane}
               id={session.sessionId}
               title={name}

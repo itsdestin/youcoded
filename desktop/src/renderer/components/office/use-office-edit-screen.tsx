@@ -20,8 +20,8 @@ export function useOfficeEditScreen(
     else if (n > 0) setTimeout(() => editWhenReady(n - 1), 100);
   };
   useScreenOpen('chat/files/edit', (id) => { if (id) { open(id); editWhenReady(40); } }, ids);
-    // SessionDrawer calls officeHeaderAction inside JSX, where no hook can go; this re-renders it
-    // once availability is known.
+  // SessionDrawer calls officeHeaderAction inside JSX, where no hook can go; this re-renders it
+  // once availability is known.
   useOfficeAvailable();
 }
 
@@ -39,18 +39,18 @@ export function officeHeaderAction(
   beforeOpen?: () => void,
 ): { title: string; glyph: React.ReactNode; onClick: () => void } | null {
   if (!absolutePath || !isOfficeEditable(absolutePath)) return null;
-    // Availability, not the namespace: window.claude.office exists on remote and phone too.
+  // Availability, not the namespace: window.claude.office exists on remote and phone too.
   if (!officeAvailableNow()) return null;
   return {
     title: 'Open in Office',
     // The Office page's own icon, so the button reads as "go to Office".
     glyph: <PageGlyph icon="office" className="w-4 h-4" />,
     onClick: () => {
-            // One editor per file: the in-place edit saves and closes first. After "Save a copy…" the
-            // edit lives in the copy, so that is what opens.
+      // One editor per file: the in-place edit saves and closes first. After "Save a copy…" the
+      // edit lives in the copy, so that is what opens.
       const target = inlineCopyFor(absolutePath) ?? absolutePath;
       void flushOffice(target).then((r) => {
-              // A failed save stops here: the in-place editor stays with its reason and actions.
+        // A failed save stops here: the in-place editor stays with its reason and actions.
         if (!r.ok) return;
         beforeOpen?.();
         openDoc(officeFileFor(target));

@@ -11,17 +11,17 @@ import { CloseButton } from '../ui';
 interface ProjectDetailOverlayProps {
   title: React.ReactNode;
   onClose: () => void;
-    // Header buttons left of the close button.
+  // Header buttons left of the close button.
   tools?: React.ReactNode;
-    // Meta strip below the header, only when provided.
+  // Meta strip below the header, only when provided.
   meta?: React.ReactNode;
   children: React.ReactNode;
 }
 
 export function ProjectDetailOverlay({ title, onClose, tools, meta, children }: ProjectDetailOverlayProps) {
-    // Mounted only while dismissible, so always on.
+  // Mounted only while dismissible, so always on.
   useEscClose(true, onClose);
-    // The body's content mask disappears at either end of the scroll.
+  // The body's content mask disappears at either end of the scroll.
   const scrollRef = useScrollFade<HTMLDivElement>();
 
   return (

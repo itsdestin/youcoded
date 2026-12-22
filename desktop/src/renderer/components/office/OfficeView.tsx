@@ -36,17 +36,17 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
   // The project list, with the folder it belongs to — shown only while that is still the
   // focused conversation's folder, so another project's files never appear under this one.
   const [project, setProject] = useState<{ root: string; value: OfficeStatus['project'] } | null>(null);
-    // Answers can arrive out of order (a slow drive); only the newest request's are applied.
+  // Answers can arrive out of order (a slow drive); only the newest request's are applied.
   const request = useRef(0);
   const reloadStatus = () => {
     const b = officeBridge();
     if (!b) { setLoad({ state: 'unavailable' }); return; }
     const n = ++request.current;
-        // Two requests: status(null) is Recent alone and fast; the project list may sit on a slow
-        // drive and must not hold back the rest of Home.
+    // Two requests: status(null) is Recent alone and fast; the project list may sit on a slow
+    // drive and must not hold back the rest of Home.
     b.status(null).then(
       (status) => { if (n === request.current) setLoad(status.available ? { state: 'ready', status } : { state: 'unavailable' }); },
-            // Remote and phone refuse office:* quietly, so say so here, with nothing to retry.
+      // Remote and phone refuse office:* quietly, so say so here, with nothing to retry.
       (e: unknown) => {
         if (n !== request.current) return;
         setLoad(/^remote-unsupported:/.test(String((e as Error)?.message ?? '')) ? { state: 'unavailable' } : { state: 'failed' });
@@ -56,13 +56,13 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
       const root = projectRoot;
       b.status(root).then(
         (status) => { if (n === request.current) setProject({ root, value: status.available ? status.project : null }); },
-                // The Recent request above reports a failure; an unreadable project list is just not shown.
+        // The Recent request above reports a failure; an unreadable project list is just not shown.
         () => {},
       );
     }
   };
-    // Asked on each showing and each return to Home (the page stays mounted, so Recent would go
-    // stale); never while hidden.
+  // Asked on each showing and each return to Home (the page stays mounted, so Recent would go
+  // stale); never while hidden.
   const onHome = active === HOME_TAB;
   useEffect(() => { if (visible && onHome) reloadStatus(); }, [projectRoot, visible, onHome]);
   // Each mounted editor's handle, so the strip's save-failed actions reach it.
@@ -70,12 +70,12 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
 
   const front = docs.find((d) => d.file.path === active && !d.closing) ?? null;
   const saveState = useSaveState(front?.file.path ?? null);
-    // While Save a copy runs, the strip's buttons wait for it.
+  // While Save a copy runs, the strip's buttons wait for it.
   const copying = useCopying(front?.file.path ?? null);
   const frontPath = front?.file.path ?? null;
-    // Stable per front file: a fresh object would re-ask main "can this be copied" on every render.
+  // Stable per front file: a fresh object would re-ask main "can this be copied" on every render.
   const frontFrame = useMemo(() => ({ get current() { return frontPath ? frames.current.get(frontPath) : undefined; } }), [frontPath]);
-    // Hidden, the editor must not keep the keyboard: chat typing would land in the document.
+  // Hidden, the editor must not keep the keyboard: chat typing would land in the document.
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (visible) return;
@@ -86,11 +86,11 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
     { id: HOME_TAB, label: 'Home', icon: <HomeGlyph />, closable: false },
     // A closing tab is gone from the strip at once; its editor finishes saving out of sight.
     ...docs.filter((d) => !d.closing).map((d) => ({ id: d.file.path, label: stripExt(d.file.name), icon: <OfficeKindGlyph kind={d.file.kind} />, asleep: d.asleep,
-            // Its copy is being written: the ✕ says why it does nothing yet.
+      // Its copy is being written: the ✕ says why it does nothing yet.
       closeNote: copying && d.file.path === front?.file.path ? 'Saving a copy…' : undefined })),
   ];
 
-    // What New or Open last failed with. `general`: cause unknown, so guess nothing, offer a report.
+  // What New or Open last failed with. `general`: cause unknown, so guess nothing, offer a report.
   const [actionError, setActionError] = useState<{ message: string; general: boolean; retry: () => void } | null>(null);
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
   const create = async (kind: OfficeKind) => {
@@ -186,12 +186,12 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
             ref={(h) => { if (h) frames.current.set(d.file.path, h); else frames.current.delete(d.file.path); }}
             file={d.file}
             hidden={d.closing || d.file.path !== active}
-                          // No photo mark while hidden. `-comments`: shoot opened the comments panel.
+            // No photo mark while hidden. `-comments`: shoot opened the comments panel.
             screen={visible ? `office/${d.file.kind}${officeCommentsPreview() ? '-comments' : ''}` : undefined}
             closing={d.closing}
             onClosed={() => finishClose(d.file.path)}
             onCloseFailed={() => {
-                            // The tab comes back marked failed; if the page is hidden, say so outside it.
+              // The tab comes back marked failed; if the page is hidden, say so outside it.
               cancelClose(d.file.path);
               if (!visible) noteCloseFailedWhileHidden(d.file.path);
             }}
@@ -229,7 +229,7 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
 }) {
   // Photo-only states (shoot's office/home#search, #all, #rename): the workbench opens them by URL.
   const preview = isWorkbenchDocument() ? new URLSearchParams(location.search).get('officeHome') : null;
-    // Here, not in OfficeView: a keystroke then redraws only this list, not the editors.
+  // Here, not in OfficeView: a keystroke then redraws only this list, not the editors.
   const [query, setQuery] = useState(preview === 'search' ? 'garden' : '');
   const [showAll, setShowAll] = useState(false);
   // What the last row action failed with (rename's own refusals show under the name instead).
@@ -240,15 +240,15 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
   if (load.state === 'failed') return <div className="p-6 max-w-xl mx-auto"><ErrorState message="Office could not be started." onRetry={onRetry} /></div>;
   // Specific and certain, and no Retry: nothing the person can do here changes it.
   if (load.state === 'unavailable') return <div className="p-6 max-w-xl mx-auto"><EmptyState message="Office isn't included in this build." /></div>;
-    // Home is drawn while Recent loads: New and "Browse files" need no list.
+  // Home is drawn while Recent loads: New and "Browse files" need no list.
   const recent = load.state === 'ready' ? load.status.recent : null;
   const projectFiles = (project?.files ?? []).filter((f) => !recent?.some((r) => r.path === f.path));
-    // Filters what is already here by name; nothing is fetched.
+  // Filters what is already here by name; nothing is fetched.
   const q = query.trim().toLowerCase();
   const matches = (f: OfficeFile) => !q || f.name.toLowerCase().includes(q);
   const recentShown = (recent ?? []).filter(matches);
   const projectMatches = projectFiles.filter(matches);
-    // A cut list says so ("Show all"); a search shows every match.
+  // A cut list says so ("Show all"); a search shows every match.
   const projectShown = showAll || q ? projectMatches : projectMatches.slice(0, PROJECT_FIRST);
   const hidden = projectMatches.length - projectShown.length;
   const nothingMatches = !!q && recent !== null && recentShown.length === 0 && projectMatches.length === 0;
@@ -316,8 +316,8 @@ type SetRowError = (e: { message: string; retry: () => void } | null) => void;
 function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, setError: SetRowError): OfficeRowActions {
   const rename = useCallback(async (f: OfficeFile, newName: string): Promise<string | null> => {
     try {
-            // Main refuses to rename a file Office has open: save, close, wait until gone, rename, then
-            // put the tab back in its ORIGINAL spot, under the old name if the rename failed.
+      // Main refuses to rename a file Office has open: save, close, wait until gone, rename, then
+      // put the tab back in its ORIGINAL spot, under the old name if the rename failed.
       const place = tabPlace(f.path);
       if (place) {
         const saved = await flushOffice(f.path);
@@ -378,7 +378,7 @@ function NewCard({ kind, onClick }: { kind: OfficeKind; onClick: () => void }) {
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
-            // card-raised: it sits in the Pages grid.
+      // card-raised: it sits in the Pages grid.
       className="bg-panel border border-edge rounded-lg p-4 flex items-center gap-3 cursor-pointer card-interactive card-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent select-none"
     >
       <span className="shrink-0 w-9 h-9 rounded-md bg-inset border border-edge-dim flex items-center justify-center text-fg-2">
@@ -414,7 +414,7 @@ const RESTORE_FAILED = "Office couldn't restore this version.";
 
 function VersionsDialog({ file, shown, onClose }: { file: OfficeFile | null; shown: boolean; onClose: () => void }) {
   const [versions, setVersions] = useState<OfficeVersion[] | null>(null);
-    // Unreadable list: offer Retry, never "no versions", which reads as the copies being gone.
+  // Unreadable list: offer Retry, never "no versions", which reads as the copies being gone.
   const [listFailed, setListFailed] = useState(false);
   // The version being restored (its button waits), and a restore's failure with what to retry.
   const [restoring, setRestoring] = useState<string | null>(null);
@@ -432,8 +432,8 @@ function VersionsDialog({ file, shown, onClose }: { file: OfficeFile | null; sho
     );
     return () => { current = false; };
   }, [file, asked]);
-    // Save first, so unwritten typing lands in the "Kept before a restore" copy. If it cannot be
-    // saved, nothing is restored.
+  // Save first, so unwritten typing lands in the "Kept before a restore" copy. If it cannot be
+  // saved, nothing is restored.
   const restore = async (v: OfficeVersion) => {
     if (!file || restoring) return;
     setRestoring(v.id);
@@ -450,7 +450,7 @@ function VersionsDialog({ file, shown, onClose }: { file: OfficeFile | null; sho
     }
   };
   return (
-      // busy while restoring, so nothing is typed between the save and the restore.
+    // busy while restoring, so nothing is typed between the save and the restore.
     <Dialog open={file !== null && shown} onClose={onClose} busy={restoring !== null} title="Versions" subtitle={file?.name} size="panel" screen="office/versions">
             {/* One unlabelled card holds the explanation and the copies (a label would repeat the title). */}
       {failed && <ErrorState message={failed.message} onRetry={() => void restore(failed.version)} />}

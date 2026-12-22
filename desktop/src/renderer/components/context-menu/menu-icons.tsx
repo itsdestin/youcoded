@@ -16,8 +16,6 @@ export type MenuIconName =
   | 'folder'
   | 'path'
   | 'save'
-  // The Browser panel's "Stop for this chat".
-  | 'stop'
   | 'speak'
   // Takes a row off a list and never deletes, so not a bin (a bin means the thing goes).
   | 'remove';
@@ -29,7 +27,6 @@ const PATHS: Record<MenuIconName, React.ReactNode> = {
       <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
     </>
   ),
-  stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
   remove: (
     <>
       <circle cx="12" cy="12" r="9" />

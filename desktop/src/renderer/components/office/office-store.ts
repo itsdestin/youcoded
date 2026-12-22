@@ -133,10 +133,10 @@ export function watchUnsavedPrompt(): void {
   promptWatched = true;
   office.onUnsavedPrompt((p) => {
     setAlerts({ ...alerts, quitRefused: { mode: p.mode === 'close' ? 'close' : 'quit', afterTeardown: p.afterTeardown === true, restartDropped: p.restartDropped === true, confirming: false } });
-        // Each listed document is only waiting for autosave: save now, and the list empties itself.
+    // Each listed document is only waiting for autosave: save now, and the list empties itself.
     flushers.forEach((f) => void f().catch(() => null));
   });
-      // The window is closing: every editor journals and starts its save, then tells main.
+  // The window is closing: every editor journals and starts its save, then tells main.
   office.onJournalRequest?.((id) => {
     void Promise.all([...journalers.values()].map((j) => j().catch(() => {}))).then(() => office.journalDone?.(id));
   });
@@ -230,7 +230,7 @@ export function selectTab(id: string): void {
 /** The person closed the tab. It leaves the strip at once; its editor stays mounted, hidden,
  *  until it has saved (EditorFrame calls finishClose). */
 export function closeDoc(path: string): void {
-    // Not while its copy is being written: the copy switches this very tab.
+  // Not while its copy is being written: the copy switches this very tab.
   if (copyingPaths.has(path)) return;
   const shown = state.docs.filter((d) => !d.closing);
   const i = shown.findIndex((d) => d.file.path === path);
@@ -255,7 +255,7 @@ export function cancelClose(path: string): void {
 
 /** "Save a copy…" landed: the tab now edits the copy, in the same place. */
 export function replaceDoc(oldPath: string, file: OfficeFile): void {
-    // (The copy is never already open: main refuses that target.)
+  // (The copy is never already open: main refuses that target.)
   set({
     ...state,
     docs: state.docs.map((d) => (d.file.path === oldPath ? { file, asleep: false } : d)),
@@ -388,9 +388,9 @@ const SAVED: OfficeSaveState = { phase: 'saved' };
 let saves: Record<string, OfficeSaveState> = {};
 const saveListeners = new Set<() => void>();
 function setSave(path: string, next: OfficeSaveState) {
-    // A Save As note outlives the save states around it; only its timer or a new note replaces it.
+  // A Save As note outlives the save states around it; only its timer or a new note replaces it.
   if (!('note' in next) && saves[path]?.note) next = { ...next, note: saves[path].note };
-    // An identical state tells nobody, or every keystroke's "modified" would redraw the readers.
+  // An identical state tells nobody, or every keystroke's "modified" would redraw the readers.
   if (sameSave(saves[path], next)) return;
   saves = { ...saves, [path]: next };
   saveListeners.forEach((l) => l());
@@ -426,17 +426,17 @@ export function markChanged(path: string): void {
 let copiedSeqNext = 0;
 const copiedSeq: Record<string, number> = {};
 export function markCopied(path: string, folder: string): void {
-    // Numbered so an earlier note's timer cannot clear a later one with the same text. Never reset.
+  // Numbered so an earlier note's timer cannot clear a later one with the same text. Never reset.
   const seq = (copiedSeq[path] = ++copiedSeqNext);
   setSave(path, { phase: 'saved', savedAt: saves[path]?.savedAt, copiedTo: folder });
-    // The note goes after a few seconds, or with the next save state.
+  // The note goes after a few seconds, or with the next save state.
   setTimeout(() => { if (copiedSeq[path] === seq && saves[path]?.copiedTo === folder && saves[path]?.phase === 'saved') setSave(path, { phase: 'saved', savedAt: saves[path]?.savedAt }); }, COPIED_NOTE_MS);
 }
 const COPIED_NOTE_MS = 8_000;
 /** Save As wrote (or failed) a separate file: say so briefly; the document itself is not saved. */
 const noteSeq: Record<string, number> = {};
 export function markNote(path: string, note: string): void {
-    // Numbered so an earlier note's timer cannot clear a later one.
+  // Numbered so an earlier note's timer cannot clear a later one.
   const seq = (noteSeq[path] = (noteSeq[path] ?? 0) + 1);
   setSave(path, { ...saveStateFor(path), note });
   setTimeout(() => { if (noteSeq[path] === seq && saves[path]?.note) setSave(path, { ...saves[path], note: undefined }); }, COPIED_NOTE_MS);

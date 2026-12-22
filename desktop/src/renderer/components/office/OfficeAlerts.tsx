@@ -9,10 +9,10 @@ import { UnsavedBeforeQuit } from '../UnsavedBeforeQuit';
 
 export function OfficeAlerts({ onReview }: { onReview: (path: string) => void }) {
   const { closeFailed } = useOfficeAlerts();
-    // Main's refused-quit prompt reaches every window, whether or not it ever opened Office.
+  // Main's refused-quit prompt reaches every window, whether or not it ever opened Office.
   useEffect(() => { watchUnsavedPrompt(); }, []);
-    // The notice stays until closed and queues behind others; cleared at once so the store never
-    // holds a notice the floating list already owns.
+  // The notice stays until closed and queues behind others; cleared at once so the store never
+  // holds a notice the floating list already owns.
   useEffect(() => {
     if (!closeFailed) return;
     const path = closeFailed;

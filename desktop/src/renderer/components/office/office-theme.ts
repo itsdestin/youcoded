@@ -8,7 +8,7 @@ const TOKENS = [
   'canvas', 'panel', 'inset', 'well', 'accent', 'on-accent',
   'fg', 'fg-2', 'fg-dim', 'fg-muted', 'fg-faint', 'edge', 'edge-dim', 'link',
   'radius-sm', 'radius-md', 'radius-lg', 'radius-xl', 'font-sans',
-    // The editor's scrollbars wear the app's own thumb colours.
+  // The editor's scrollbars wear the app's own thumb colours.
   'scrollbar-thumb', 'scrollbar-hover',
 ] as const;
 
@@ -45,14 +45,14 @@ export function readOfficeTheme(root: HTMLElement = document.documentElement): O
     const v = cs.getPropertyValue(`--${t}`).trim();
     if (v) tokens[t] = v;
   }
-    // Dark by the PANEL's colour: some community themes leave color-scheme unset.
+  // Dark by the PANEL's colour: some community themes leave color-scheme unset.
   const lum = luminance(tokens.panel ?? '');
   const scheme = cs.colorScheme || cs.getPropertyValue('color-scheme').trim();
   return {
     tokens,
     dark: lum !== null ? lum < 0.3 : /dark/.test(scheme),
     fontLinks: [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][href^="https://fonts.googleapis.com/"]')].map((l) => l.href),
-        // Also the "background behind pages" switch: with it off, the editor paints its own bands.
+    // Also the "background behind pages" switch: with it off, the editor paints its own bands.
     wallpaper: root.hasAttribute('data-wallpaper') && !root.hasAttribute(PAGES_SOLID_ATTR),
     panelsOpacity: Number.parseFloat(cs.getPropertyValue('--panels-opacity')) || 1,
     // Reduced effects zeroes this at the source (theme-engine), so the editor follows.

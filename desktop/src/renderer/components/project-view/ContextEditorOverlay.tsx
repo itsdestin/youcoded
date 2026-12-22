@@ -35,29 +35,29 @@ const SCOPE_LABEL: Record<ContextScope, string> = {
 };
 
 export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOverlayProps) {
-    // content = the on-disk text; draft = the editable copy. Save is disabled while equal.
+  // content = the on-disk text; draft = the editable copy. Save is disabled while equal.
   const [content, setContent] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-    // Read-only view first; the header Edit flips this.
+  // Read-only view first; the header Edit flips this.
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-    // Global files: Save first swaps the header tools to Confirm/Cancel.
+  // Global files: Save first swaps the header tools to Confirm/Cancel.
   const [confirming, setConfirming] = useState(false);
-    // The text on disk when a Save found the file had changed since it was opened.
+  // The text on disk when a Save found the file had changed since it was opened.
   const [conflict, setConflict] = useState<{ disk: string } | null>(null);
   const [copied, setCopied] = useState(false);
-    // A held timer, cleared on unmount: a popup closed early would set state on a dead tree.
+  // A held timer, cleared on unmount: a popup closed early would set state on a dead tree.
   const copiedTimer = useRef<number | null>(null);
   useEffect(() => () => { if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current); }, []);
 
   const isGlobal = file.blastRadius === 'global';
   const isMarkdown = /\.(md|markdown)$/i.test(file.absolutePath);
 
-    // Load on open and when the path changes; `cancelled` drops a late answer for another file.
+  // Load on open and when the path changes; `cancelled` drops a late answer for another file.
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -93,13 +93,13 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
 
   const dirty = content !== null && draft !== content;
 
-    // Writes; answers whether it landed.
+  // Writes; answers whether it landed.
   const doSave = async (opts?: { force?: boolean }): Promise<boolean> => {
     setSaving(true);
     setSaveError(null);
     try {
       const api = (window.claude as any).project;
-            // Read first: the assistant edits these files too, and a blind write would drop its changes.
+      // Read first: the assistant edits these files too, and a blind write would drop its changes.
       if (!opts?.force) {
         const now = await api.readContextFile(project.path, file.absolutePath);
         if (!now?.ok) { setSaveError(now?.error || 'Could not save this file.'); return false; }
@@ -108,11 +108,11 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
       }
       const res = await api.writeContextFile(project.path, file.absolutePath, draft);
       if (res && res.ok) {
-                // Close rather than stay on a stale editor.
+        // Close rather than stay on a stale editor.
         onClose();
         return true;
       }
-              // Keep the overlay open with the draft intact.
+      // Keep the overlay open with the draft intact.
       setSaveError(res?.error || 'Could not save this file.');
     } catch (e: any) {
       setSaveError(e?.message || 'Could not save this file.');
@@ -144,7 +144,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     setConflict(null);
   };
 
-    // Take what is on disk and drop the draft, as the file viewer does.
+  // Take what is on disk and drop the draft, as the file viewer does.
   const resolveUseDisk = () => {
     if (!conflict) return;
     setContent(conflict.disk);
@@ -153,7 +153,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     setConflict(null);
   };
 
-    // The file viewer's own prompt: closing must not drop typed text unasked.
+  // The file viewer's own prompt: closing must not drop typed text unasked.
   const guardRef = useRef({ autosaves: false, editing, dirty, saveEdit: async () => false, cancelEdit: handleCancelEdit });
   guardRef.current = {
     autosaves: false,
@@ -182,7 +182,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     });
   };
 
-    // Header tools, hidden when the file failed to load.
+  // Header tools, hidden when the file failed to load.
   const tools = loadError ? null : (
     <>
       {!editing ? (
@@ -283,7 +283,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
             Loading…
           </div>
         ) : loadError ? (
-                // The design guide's error line.
+          // The design guide's error line.
           <div className="flex-1 min-h-0 flex items-center justify-center">
             <FieldError as="p" size="2xs" className="max-w-md text-center">{loadError}</FieldError>
           </div>

@@ -84,12 +84,12 @@ function folderErrorMessage(error: string, detail: string | undefined, atRoot: b
     case 'outside-project':
       return 'This folder leads outside the project, so YouCoded doesn’t show it here.';
     case 'not-allowed':
-            // The remote host's root gate (refuseUnknownProject).
+      // The remote host's root gate (refuseUnknownProject).
       return 'This computer doesn’t share this folder over remote access.';
     case 'request-failed':
       return detail ? `Couldn’t load your files: ${detail}` : 'Couldn’t load your files.';
     default:
-            // Anything else: the system's own code, labelled, not guessed at.
+      // Anything else: the system's own code, labelled, not guessed at.
       return detail ? `Couldn’t open this folder. The system reported: ${detail}.` : 'Couldn’t open this folder.';
   }
 }
@@ -113,11 +113,11 @@ import { Tooltip } from '../../ui';
 function ListBox({ children, scrolls, scrollRef }: {
   children: React.ReactNode;
   scrolls?: boolean;
-    // The list view's scroller, watched by the reveal.
+  // The list view's scroller, watched by the reveal.
   scrollRef?: React.Ref<HTMLDivElement>;
 }) {
   if (!scrolls) return <div className="shrink-0 rounded-lg border border-edge-dim overflow-hidden">{children}</div>;
-    // Two elements: a scrollbar ignores its own element's border radius, so an outer box clips it.
+  // Two elements: a scrollbar ignores its own element's border radius, so an outer box clips it.
   return (
     <div className="min-h-0 flex flex-col rounded-lg border border-edge-dim overflow-hidden">
       <div ref={scrollRef} className="scroll-mask min-h-0 overflow-y-auto max-sm:overflow-visible">{children}</div>
@@ -154,27 +154,27 @@ function FilesTabImpl({
   showHidden?: boolean;
   project: CentralIndexProject;
   search: string;  // lives on ProjectView's seg-row
-    // Multi-select; empty = all types.
+  // Multi-select; empty = all types.
   types: ReadonlySet<FileTypeGroup>;
   sortBy: FileSortKey;               // filter popover: sort
-    // Grid or list, owned by ProjectView.
+  // Grid or list, owned by ProjectView.
   view: FileViewMode;
-    // The view switch is drawn here, so the setter comes too.
+  // The view switch is drawn here, so the setter comes too.
   onViewChange: (v: FileViewMode) => void;
   refreshKey: number;  // bumped after "+ Add file" to reload
-    // Reports the browsed folder to ProjectView, the "+ Add file" destination.
+  // Reports the browsed folder to ProjectView, the "+ Add file" destination.
   onCurrentDirChange?: (relDir: string) => void;
-    // Clears the shared search box from the no-results state.
+  // Clears the shared search box from the no-results state.
   onClearSearch?: () => void;
-    // Another tab is showing. The tab stays mounted: unmounting drops the project watcher and list,
-    // and rebuilding the watcher froze the app ~300 ms per switch.
+  // Another tab is showing. The tab stays mounted: unmounting drops the project watcher and list,
+  // and rebuilding the watcher froze the app ~300 ms per switch.
   hidden?: boolean;
     // The file open in Project View and the dispatch, passed down (see the memo below).
   // redraw the whole grid — hidden or not — each time (see the memo below).
   pvActiveId: string | null;
   artifactDispatch: React.Dispatch<ArtifactAction>;
 }) {
-    // Root breadcrumb and empty-state wording.
+  // Root breadcrumb and empty-state wording.
   const rootLabel = 'Project files';
   const noun = 'files';
     // A search or type filter flattens the tree to matching FILES, each showing its folder.
@@ -187,19 +187,19 @@ function FilesTabImpl({
     // first batch even at a home folder or drive root.
   // says so, until the background index (roadmap, Stage 2) replaces it.
   const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([]);
-    // Holds the flat empty states until the list arrives.
+  // Holds the flat empty states until the list arrives.
   const [allLoading, setAllLoading] = useState(false);
     // The search list's request failed outright: shown with Retry, never a spinner that stays.
   // outlives its request.
   const [allError, setAllError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
-    // The walk hit a cap: noted under results.
+  // The walk hit a cap: noted under results.
   const [truncated, setTruncated] = useState(false);
-    // '' = project root.
+  // '' = project root.
   const [currentDir, setCurrentDir] = useState('');
-    // Photo-only: `shoot` opens a fixture folder (Locked needs ?filesLocked=1).
+  // Photo-only: `shoot` opens a fixture folder (Locked needs ?filesLocked=1).
   useScreenOpen('projects/files/folder', (dir) => { if (dir) setCurrentDir(dir); }, ['docs', 'Locked']);
-    // Report the folder to ProjectView. Keyed on currentDir only; the callback is a stable setter.
+  // Report the folder to ProjectView. Keyed on currentDir only; the callback is a stable setter.
   useEffect(() => {
     onCurrentDirChange?.(currentDir);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -231,11 +231,11 @@ function FilesTabImpl({
         setAllLoading(false);
         setArtifacts([]);
         setTruncated(false);
-              // The real message if any, never a guess.
+        // The real message if any, never a guess.
         setAllError(err?.message ? String(err.message) : '');
       });
   };
-    // Which project/refresh the list is for, so toggling search does not refetch.
+  // Which project/refresh the list is for, so toggling search does not refetch.
   const allFor = useRef<string | null>(null);
   useEffect(() => {
     if (!flat) return;
@@ -245,23 +245,23 @@ function FilesTabImpl({
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flat, project.id, refreshKey, retryToken]);
-    // Drop the old list at once, so a new search never matches the previous project.
+  // Drop the old list at once, so a new search never matches the previous project.
   useEffect(() => { setArtifacts([]); setTruncated(false); setAllError(null); allFor.current = null; }, [project.id]);
 
-    // ── Folder view: ONE folder from disk, a page at a time ──────────────────
-    // main/artifacts/folder-listing.ts. More pages arrive as the reader scrolls.
+  // ── Folder view: ONE folder from disk, a page at a time ──────────────────
+  // main/artifacts/folder-listing.ts. More pages arrive as the reader scrolls.
   const [folderFiles, setFolderFiles] = useState<ArtifactRecord[]>([]);
   const [folderDirs, setFolderDirs] = useState<FolderSummary[]>([]);
   const [folderHasMore, setFolderHasMore] = useState(false);
   const [folderLoading, setFolderLoading] = useState(true);
-    // Why the folder could not be listed: the listing's answer, or 'request-failed'. Separate from
-    // allError so search and folder failures never clear each other.
+  // Why the folder could not be listed: the listing's answer, or 'request-failed'. Separate from
+  // allError so search and folder failures never clear each other.
   const [folderError, setFolderError] = useState<{ error: string; detail?: string } | null>(null);
-    // A LATER page failed: shown pages stay and the end says why, so a half list never looks whole.
+  // A LATER page failed: shown pages stay and the end says why, so a half list never looks whole.
   const [moreError, setMoreError] = useState<{ error: string; detail?: string } | null>(null);
   const folderGen = useRef(0);
   const folderPaging = useRef(false);
-    // Page 0's snapshot id, so later pages read the SAME listing.
+  // Page 0's snapshot id, so later pages read the SAME listing.
   const folderSnapshot = useRef<string | undefined>(undefined);
   const loadedCount = folderFiles.length + folderDirs.length;
   const loadedCountRef = useRef(0);
@@ -273,8 +273,8 @@ function FilesTabImpl({
   const reasonOf = (res: any) => ({ error: String(res?.error ?? ''), detail: res?.detail });
   const rejectionOf = (err: any) => ({ error: 'request-failed', detail: err?.message ? String(err.message) : undefined });
 
-    // Load from the top. `keep` re-reads at least that many entries so a refresh does not cut the
-    // list under the reader, asking up to 1,000 at a time.
+  // Load from the top. `keep` re-reads at least that many entries so a refresh does not cut the
+  // list under the reader, asking up to 1,000 at a time.
   const loadFolder = (keep = 0) => {
     const gen = ++folderGen.current;
     folderPaging.current = false;
@@ -321,7 +321,7 @@ function FilesTabImpl({
       setFolderError(rejectionOf(err));
     });
   };
-    // Next page; a reload in between wins.
+  // Next page; a reload in between wins.
   const loadMoreFolder = () => {
     if (folderPaging.current || !folderHasMore) return;
     folderPaging.current = true;
@@ -331,7 +331,7 @@ function FilesTabImpl({
       if (gen !== folderGen.current) return;
       folderPaging.current = false;
       if (!res?.ok) { setMoreError(reasonOf(res)); return; }
-            // The snapshot expired: re-read from the top rather than splice two listings.
+      // The snapshot expired: re-read from the top rather than splice two listings.
       if (res.restarted) { loadFolder(loadedCountRef.current + FOLDER_PAGE_SIZE); return; }
       folderSnapshot.current = res.snapshot ?? folderSnapshot.current;
       setFolderFiles((prev) => [...prev, ...res.files]);
@@ -343,7 +343,7 @@ function FilesTabImpl({
       setMoreError(rejectionOf(err));
     });
   };
-    // A new folder starts fresh; re-reading the same one replaces in place at the same depth.
+  // A new folder starts fresh; re-reading the same one replaces in place at the same depth.
   const shownFolder = useRef<string | null>(null);
   useEffect(() => {
     const key = `${project.id}\0${currentDir}`;
@@ -353,7 +353,7 @@ function FilesTabImpl({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id, currentDir, sortBy, refreshKey, retryToken]);
 
-    // Search matches the FILE name only, not folder names. Empty `types` = all.
+  // Search matches the FILE name only, not folder names. Empty `types` = all.
   const matchesFilters = (a: ArtifactRecord) => {
     if (!showHidden && isHiddenPath(a.path)) return false;
     const filename = a.path.split('/').pop() ?? a.path;
@@ -366,7 +366,7 @@ function FilesTabImpl({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [artifacts, search, types, showHidden],
   );
-    // Re-read what is on screen.
+  // Re-read what is on screen.
   const refreshArtifacts = () => {
     loadFolder(Math.max(loadedCountRef.current, 1));
     if (allFor.current !== null) loadAll();
@@ -374,10 +374,10 @@ function FilesTabImpl({
   const refreshRef = useRef(refreshArtifacts);
   refreshRef.current = refreshArtifacts;
 
-    // Live changes on disk, debounced (a checkout emits hundreds). Over remote, the list reloads
-    // once the watch is back. The watcher stops 6 levels down (2 for a home folder).
+  // Live changes on disk, debounced (a checkout emits hundreds). Over remote, the list reloads
+  // once the watch is back. The watcher stops 6 levels down (2 for a home folder).
   useProjectWatch(project.path, () => refreshRef.current());
-    // While hidden, only remember that something changed and refresh once on return.
+  // While hidden, only remember that something changed and refresh once on return.
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
   const missedChangeRef = useRef(false);
@@ -401,13 +401,13 @@ function FilesTabImpl({
     refreshRef.current();
   }, [hidden]);
 
-    // ── Project-wide CONTENT search: name matches rank above these. Desktop only; elsewhere it
-    // settles to no hits.
+  // ── Project-wide CONTENT search: name matches rank above these. Desktop only; elsewhere it
+  // settles to no hits.
   const [contentHits, setContentHits] = useState<RankableHit[]>([]);
   const [contentTruncated, setContentTruncated] = useState(false);
-    // Queued or in flight: holds the no-results state.
+  // Queued or in flight: holds the no-results state.
   const [contentSearching, setContentSearching] = useState(false);
-    // Groups start collapsed, and a new query collapses them again.
+  // Groups start collapsed, and a new query collapses them again.
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   useEffect(() => { setExpandedGroups(new Set()); }, [search]);
   const toggleGroup = (path: string) => setExpandedGroups((prev) => {
@@ -416,13 +416,13 @@ function FilesTabImpl({
     else next.add(path);
     return next;
   });
-    // Line to reveal once the overlay opens.
+  // Line to reveal once the overlay opens.
   const [pendingReveal, setPendingReveal] = useState<{ id: string; line: number } | null>(null);
-    // A hit on a file outside the capped list still opens via this stand-in record.
+  // A hit on a file outside the capped list still opens via this stand-in record.
   const [syntheticHit, setSyntheticHit] = useState<ArtifactRecord | null>(null);
   useEffect(() => {
     const q = search.trim();
-        // A capability, not a platform-name guess.
+    // A capability, not a platform-name guess.
     if (!q || q.length < 2 || !getCapabilities().contentSearch) {
       setContentHits([]);
       setContentTruncated(false);
@@ -430,7 +430,7 @@ function FilesTabImpl({
       return;
     }
     let cancelled = false;
-        // In-flight BEFORE the debounce, so no-results never flashes.
+    // In-flight BEFORE the debounce, so no-results never flashes.
     setContentSearching(true);
     const t = setTimeout(() => {
       Promise.resolve(window.claude.artifacts.searchContent?.(project.path, q))
@@ -469,15 +469,15 @@ function FilesTabImpl({
       ?? (syntheticHit && syntheticHit.id === pvActiveId ? syntheticHit : undefined))
     : undefined;
 
-    // Same sort as the folder view.
+  // Same sort as the folder view.
   const flatResults = useMemo(
     () => (flat ? [...filtered].sort(fileComparator(sortBy)) : filtered),
     [filtered, flat, sortBy],
   );
-    // Flat results draw 50 at a time (all 2,000 at once stalled typing). resetKey is the query's
-    // values; no scroll reset on return. Below 640px the reveal watches the viewport.
+  // Flat results draw 50 at a time (all 2,000 at once stalled typing). resetKey is the query's
+  // values; no scroll reset on return. Below 640px the reveal watches the viewport.
   const flatScrollRef = useRef<HTMLDivElement>(null);
-    // Drives the .scroll-mask edge fade.
+  // Drives the .scroll-mask edge fade.
   useScrollFade(flatScrollRef);
   const listScrollRef = useRef<HTMLDivElement>(null);
   const noRoot = useRef<HTMLElement | null>(null);
@@ -486,26 +486,26 @@ function FilesTabImpl({
   const { visible: flatVisible, hasMore: flatHasMore, sentinelRef: flatSentinelRef } = useChunkedReveal(flatResults, {
     resetKey: JSON.stringify([search.trim(), [...types].sort(), sortBy, view, project.id]),
     rootRef: narrowViewport ? noRoot : flatScrollRef,
-        // Only while flat: idle, it would reset the folder view's scroll box.
+    // Only while flat: idle, it would reset the folder view's scroll box.
     active: !hidden && flat,
     resetScrollOnActivate: false,
   });
 
-    // The folder view reveals 50 of what has arrived (pages of 200); keyed by FOLDER, never sort, or
-    // re-sorting would jump to the top. Hidden files are dropped after paging, since the listing's
-    // offsets count every entry.
+  // The folder view reveals 50 of what has arrived (pages of 200); keyed by FOLDER, never sort, or
+  // re-sorting would jump to the top. Hidden files are dropped after paging, since the listing's
+  // offsets count every entry.
   const folderEntries = useMemo<FolderEntry[]>(() => [
     ...folderFiles.filter((file) => showHidden || !isHiddenPath(file.path)).map((file) => ({ kind: 'file' as const, file })),
     ...folderDirs.filter((dir) => showHidden || !isHiddenPath(dir.name)).map((dir) => ({ kind: 'dir' as const, dir })),
   ], [folderFiles, folderDirs, showHidden]);
   const { visible: folderVisible, hasMore: folderRevealMore, sentinelRef: folderSentinelRef } = useChunkedReveal(folderEntries, {
     resetKey: JSON.stringify(['folder', project.id, currentDir]),
-        // List view scrolls inside its box.
+    // List view scrolls inside its box.
     rootRef: narrowViewport ? noRoot : (isList ? listScrollRef : flatScrollRef),
     active: !hidden && !flat,
     resetScrollOnActivate: false,
   });
-    // Shown once all arrived entries are drawn and more are on disk.
+  // Shown once all arrived entries are drawn and more are on disk.
   const [pageSentinel, setPageSentinel] = useState<HTMLElement | null>(null);
   const pageSentinelRef = useCallback((el: HTMLElement | null) => setPageSentinel(el), []);
   const needNextPage = !flat && !hidden && !folderRevealMore && folderHasMore && moreError === null;
@@ -513,7 +513,7 @@ function FilesTabImpl({
   loadMoreRef.current = loadMoreFolder;
   useEffect(() => {
     if (!needNextPage) return;
-        // No observer: fetch rather than strand the folder.
+    // No observer: fetch rather than strand the folder.
     if (typeof IntersectionObserver === 'undefined') { loadMoreRef.current(); return; }
     if (!pageSentinel) return;
     const root = narrowViewport ? null : (isList ? listScrollRef.current : flatScrollRef.current);
@@ -524,23 +524,23 @@ function FilesTabImpl({
     io.observe(pageSentinel);
     return () => io.disconnect();
   }, [needNextPage, pageSentinel, narrowViewport, isList, loadedCount]);
-    // Content hits not already shown as name matches.
+  // Content hits not already shown as name matches.
   const contentRows = useMemo(
     () => dedupeContentHits(contentHits, new Set(flatResults.map((a) => a.path.replace(/\\/g, '/')))),
     [contentHits, flatResults],
   );
-    // Nothing matched anywhere and nothing is in flight: one empty state with a way out.
+  // Nothing matched anywhere and nothing is in flight: one empty state with a way out.
   const noSearchResults = searching && flatResults.length === 0 && contentRows.length === 0
     && !contentSearching && !allLoading;
   const segments = currentDir ? currentDir.split('/') : [];
 
-    // One file card.
+  // One file card.
   const renderFileCard = (a: ArtifactRecord) => {
     const filename = a.path.split('/').pop() ?? a.path;
     const isActive = pvActiveId === a.id;
     const isDeleted = a.status === 'deleted';
     return (
-            // Fixed h-44: without it the thumbnail shrinks to nothing in a short grid row.
+      // Fixed h-44: without it the thumbnail shrinks to nothing in a short grid row.
       <Tooltip key={a.id} text={isDeleted ? `${a.path}\nDeleted (file is no longer on disk)` : a.path}>
         <button
           type="button"
@@ -578,11 +578,11 @@ function FilesTabImpl({
     );
   };
 
-    // ── List view ──────────────────────────────────────────────────────────────
-    // Same data and click target; on a phone only the name column shows.
-    // Full-width blocks span every grid column.
+  // ── List view ──────────────────────────────────────────────────────────────
+  // Same data and click target; on a phone only the name column shows.
+  // Full-width blocks span every grid column.
   const fullW = isList ? 'w-full shrink-0' : 'col-span-full';
-    // border-b/last:border-b-0 draws hairlines inside the box.
+  // border-b/last:border-b-0 draws hairlines inside the box.
   const ROW_CLS = 'w-full flex items-center gap-2.5 px-3 py-2 text-left min-w-0 '
     + 'border-b border-edge-dim last:border-b-0 transition-colors';
 
@@ -590,7 +590,7 @@ function FilesTabImpl({
     const filename = a.path.split('/').pop() ?? a.path;
     const isActive = pvActiveId === a.id;
     const isDeleted = a.status === 'deleted';
-        // Flat: the folder instead of the kind.
+    // Flat: the folder instead of the kind.
     const secondary = flat && a.path.includes('/')
       ? a.path.slice(0, a.path.lastIndexOf('/'))
       : fileTypeLabel(a.path);
@@ -639,16 +639,16 @@ function FilesTabImpl({
     </Tooltip>
   );
 
-    // A folder card: first few filenames and the count of DIRECT items (one level read).
+  // A folder card: first few filenames and the count of DIRECT items (one level read).
   const renderFolderCard = (f: FolderSummary) => {
-        // The listing sends the samples.
+    // The listing sends the samples.
     const previewFiles = f.samples;
     return (
-                // Folder shape: a tab over a body listing the first files, with name and count inside it.
+          // Folder shape: a tab over a body listing the first files, with name and count inside it.
           <Tooltip key={'dir:' + f.path} text={f.path}>
             <button
               type="button"
-                        // hover-lift: see the file card.
+              // hover-lift: see the file card.
               className="group relative flex flex-col h-44 text-left hover-lift"
               onClick={() => setCurrentDir(f.path)}
             >
@@ -668,7 +668,7 @@ function FilesTabImpl({
                       ))}
                     </div>
                   ) : (
-                                  // No files inside: a folder glyph.
+                    // No files inside: a folder glyph.
                     <div className="h-full w-full flex items-center justify-center bg-well text-accent">
                       <FolderCardIcon size={40} strokeWidth={1.5} />
                     </div>
@@ -690,7 +690,7 @@ function FilesTabImpl({
     );
   };
 
-    // A failed next page: why, and Retry.
+  // A failed next page: why, and Retry.
   const renderMoreError = () => moreError && (
     <ErrorState
       mode="recoverable"
@@ -699,11 +699,11 @@ function FilesTabImpl({
     />
   );
   const emptyHere = !flat && !folderLoading && folderError === null && folderEntries.length === 0 && !folderHasMore;
-    // Loading state for the request in view.
+  // Loading state for the request in view.
   const loading = flat ? allLoading : folderLoading;
 
   return (
-        // `hidden` REPLACES the layout classes: with `flex` too, stylesheet order would decide.
+    // `hidden` REPLACES the layout classes: with `flex` too, stylesheet order would decide.
     <div className={hidden ? 'hidden' : 'relative flex flex-col h-full overflow-hidden px-2 sm:px-4 pt-4 pb-4 gap-3 min-w-0 max-sm:h-auto max-sm:overflow-visible'}>
       {!hidden && currentDir && <ScreenMark name={`projects/files/folder/${currentDir}`} />}
             {/* Breadcrumb and view switch; drawn even while flat so the switch stays reachable. */}
@@ -831,7 +831,7 @@ function FilesTabImpl({
                 : <div key="grid" ref={flatSentinelRef} className="col-span-full h-px" aria-hidden />)}
               {searching && !noSearchResults && (() => {
                 const rows = contentRows;
-                          // Group and sort BEFORE capping, so the biggest groups survive.
+                // Group and sort BEFORE capping, so the biggest groups survive.
                 const all = groupContentHits(rows);
                 const { groups, shownRows, capped: displayCapped } = capGroups(all, MAX_CONTENT_ROWS);
                 const capped = contentTruncated || displayCapped;
@@ -888,7 +888,7 @@ function FilesTabImpl({
           )
           : isList
           ? (
-                      // Files first, as in the cards.
+            // Files first, as in the cards.
             <ListBox scrolls scrollRef={listScrollRef}>
               {folderVisible.map((e) => (e.kind === 'file' ? renderFileRow(e.file) : renderFolderRow(e.dir)))}
                           {/* Sentinels go inside the box, which is what scrolls. */}
@@ -943,7 +943,7 @@ export const FilesTab = React.memo(FilesTabImpl);
 interface DetailProps {
   artifact: ArtifactRecord;
   project: CentralIndexProject;
-    // Passed down: nothing in this file reads ArtifactContext (ast-grep filestab-no-artifact-context).
+  // Passed down: nothing in this file reads ArtifactContext (ast-grep filestab-no-artifact-context).
   artifactDispatch: React.Dispatch<ArtifactAction>;
     /** Reveal this 1-indexed line once content loads; consumed once so a reopen does not re-jump. */
   initialLine?: number;
@@ -951,16 +951,16 @@ interface DetailProps {
 }
 
 function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initialLine, onInitialLineConsumed }: DetailProps) {
-    // Shared read lifecycle: a slow read shows a placeholder, not "no longer on disk".
+  // Shared read lifecycle: a slow read shows a placeholder, not "no longer on disk".
   const { content, setContent, contentInfo, contentState, retryRead, applyDiskRead } =
     useArtifactContent(project.path, artifact.id, artifact.path);
-    // The header drives the viewer's edit lifecycle, which ActiveArtifactView owns.
+  // The header drives the viewer's edit lifecycle, which ActiveArtifactView owns.
   const viewRef = useRef<ActiveArtifactHandle>(null);
   const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean }>({ isEditable: false, editing: false });
-    // Comments button state, for the header tool row.
+  // Comments button state, for the header tool row.
   const [commentsState, setCommentsState] = useState<CommentsHeaderState | null>(null);
-    // Stable context value. Ask Your Assistant here opens the new-session dialog in THIS project with
-    // the request in the composer, not a send into the current chat.
+  // Stable context value. Ask Your Assistant here opens the new-session dialog in THIS project with
+  // the request in the composer, not a send into the current chat.
   const askInPane = useMemo(() => ({
     sendVia: (lead: string, refs: ComposeRef[]) => {
       window.dispatchEvent(new CustomEvent('youcoded:ask-in-new-session', {
@@ -973,12 +973,12 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
   const filename = artifact.path.split('/').pop() ?? artifact.path;
   const absPath = artifactAbsPath(project.path, artifact);
 
-    // Closing with unsaved edits prompts Save/Discard/Cancel.
+  // Closing with unsaved edits prompts Save/Discard/Cancel.
   const { guard: guardUnsaved, dialog: unsavedDialog } = useUnsavedGuard(viewRef, filename, true);
   const handleClose = () => guardUnsaved(() =>
     dispatch({ type: 'ACTIVE_ARTIFACT_CLEARED', sessionId: PV_SESSION }));
 
-    // Jump once, after content resolved (revealLine retries while the editor chunk loads).
+  // Jump once, after content resolved (revealLine retries while the editor chunk loads).
   const revealedRef = useRef(false);
   useEffect(() => { revealedRef.current = false; }, [artifact.id]);
   useEffect(() => {
@@ -989,13 +989,13 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content, initialLine, artifact.id]);
 
-    // Can this screen open files in the computer's apps.
+  // Can this screen open files in the computer's apps.
   const canOpenInOs = getCapabilities().openInOs;
   const handleReveal = () => window.claude.shell?.showItemInFolder?.(absPath);
-    // OS default app, for formats the viewer renders poorly or not at all.
+  // OS default app, for formats the viewer renders poorly or not at all.
   const handleOpenExternal = () => window.claude.shell?.openPath?.(absPath);
   const office = useOfficeHeaderAction(absPath, dispatch, () => viewRef.current?.cancelEdit());
-    // Project and record go along with the path.
+  // Project and record go along with the path.
   const handleDownload = () => { void downloadFile(absPath, { projectRoot: project.path, artifactId: artifact.id }); };
   const narrowViewport = useNarrowViewport();
   const handleCopyPath = () => {
@@ -1006,13 +1006,13 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     });
   };
 
-    // Header tools.
+  // Header tools.
   const tools = (
     <>
       {commentsState?.available && !editState.editing && (
         <button
           type="button"
-                    // Pressed = Comments mode, held in the hover look.
+          // Pressed = Comments mode, held in the hover look.
           className={`${TOOL_BTN_NEUTRAL} aria-pressed:border-edge aria-pressed:text-fg`}
           aria-pressed={commentsState.active}
           onClick={() => viewRef.current?.toggleComments()}
@@ -1024,7 +1024,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
         </button>
       )}
       {editState.isEditable && (editState.editing && editState.autosaves ? (
-                  // Office files save as you edit: one Done.
+        // Office files save as you edit: one Done.
         <button type="button" className={TOOL_BTN_ACCENT} onClick={() => viewRef.current?.saveEdit()}>
           <CheckIcon size={13} />
           Done
@@ -1088,7 +1088,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
   );
 
   const modifiedAt = relTime(artifact.lastModified);
-    // A discovered file has no edit history: the time is the file's modified time.
+  // A discovered file has no edit history: the time is the file's modified time.
   const meta = artifact.discovered ? (
     <>
       <span>on disk</span>
@@ -1121,7 +1121,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           onDiskRead={applyDiskRead}
           onEditStateChange={setEditState}
           onCommentsStateChange={setCommentsState}
-                        // Ask Your Assistant leaves Projects for the chat.
+          // Ask Your Assistant leaves Projects for the chat.
           commentsActionsInPane={askInPane}
         />
       </div>

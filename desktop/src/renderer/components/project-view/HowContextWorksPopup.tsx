@@ -221,7 +221,7 @@ const RULES_PAGE: TopicPageData = {
     ['What it is', 'Focused instruction files that apply conditionally. Each can target a path — for example, “only when editing files under app/**”.'],
     ['Why they help', 'They keep your always-on instructions short while deep guidance stays on tap exactly when it’s needed.'],
   ],
-    // The globs: frontmatter is what makes a rule conditional — keep it in the example.
+  // The globs: frontmatter is what makes a rule conditional — keep it in the example.
   example: [
     '---',
     'description: Android runtime constraints',
@@ -243,8 +243,8 @@ const MEMORY_PAGE: TopicPageData = {
     ['When it loads', 'Recalled when relevant'],
     ['Index', 'MEMORY.md'],
   ],
-    // Memory is project-scoped, stored at the assistant's discretion and recalled through the
-    // MEMORY.md index loaded each conversation — not a user search.
+  // Memory is project-scoped, stored at the assistant's discretion and recalled through the
+  // MEMORY.md index loaded each conversation — not a user search.
   secs: [
     ['What it is', 'Short notes Claude saves so it doesn’t re-learn things each time — your preferences, decisions you’ve made, and recurring gotchas. One fact per file.'],
     ['How Claude saves them', 'Claude decides what’s worth keeping — usually something durable it couldn’t just re-read from your code or history. You don’t have to ask; it writes the note and lists it in an index (MEMORY.md).'],
@@ -343,7 +343,7 @@ function renderPage(tab: InfoTabId): React.ReactNode {
     case 'memory':
       return <TopicPage data={MEMORY_PAGE} />;
     default:
-            // An unknown id renders the Overview rather than crashing.
+      // An unknown id renders the Overview rather than crashing.
       return <OverviewPage />;
   }
 }
@@ -351,7 +351,7 @@ function renderPage(tab: InfoTabId): React.ReactNode {
 export function HowContextWorksPopup({ initialTab, onClose }: HowContextWorksPopupProps) {
   const [activeTab, setActiveTab] = useState<InfoTabId>(initialTab);
 
-    // The shared Dialog owns the title, ✕ and Esc; the two-pane body scrolls itself.
+  // The shared Dialog owns the title, ✕ and Esc; the two-pane body scrolls itself.
   return (
     <Dialog
       open
@@ -376,7 +376,7 @@ export function HowContextWorksPopup({ initialTab, onClose }: HowContextWorksPop
                 <button
                   key={t.id}
                   type="button"
-                                // Keeps the tabs a scrolling strip on narrow.
+                  // Keeps the tabs a scrolling strip on narrow.
                   className={`w-auto sm:w-full shrink-0 whitespace-nowrap text-left flex items-center gap-2.5 px-3 py-2 rounded-md text-sm-tight transition-colors ${
                     active
                       ? 'bg-inset text-fg font-medium'

@@ -36,7 +36,7 @@ function Chip({ active, onClick, multi, children }: {
       aria-checked={multi ? undefined : active}
       aria-pressed={multi ? active : undefined}
       onClick={onClick}
-            // The theme's control corner, not a fixed pill.
+      // The theme's control corner, not a fixed pill.
       className={`px-2.5 py-1 rounded-control text-xs transition-colors ${
         active
           ? 'bg-accent text-on-accent'
@@ -67,28 +67,28 @@ export function FileFilterPopover({
   anchorRef,
   onClose,
 }: {
-    // Project View draws the menu on <body> under this element: on a phone the page's fade mask
-    // stops a menu inside it from blurring what is behind, so it showed straight through. Omitted
-    // in the session drawer.
+  // Project View draws the menu on <body> under this element: on a phone the page's fade mask
+  // stops a menu inside it from blurring what is behind, so it showed straight through. Omitted
+  // in the session drawer.
   anchorRef?: React.RefObject<HTMLElement | null>;
-    // Project View only; omitted, the chip is not drawn.
+  // Project View only; omitted, the chip is not drawn.
   showHidden?: boolean;
   onShowHidden?(v: boolean): void;
-    // Multi-select; EMPTY means all types.
+  // Multi-select; EMPTY means all types.
   types: ReadonlySet<FileTypeGroup>;
   onTypesChange(next: Set<FileTypeGroup>): void;
   sortBy: FileSortKey;
   onSortBy(v: FileSortKey): void;
-    // The three "Show deleted" props are the session drawer's only.
+  // The three "Show deleted" props are the session drawer's only.
   showDeleted?: boolean;
   onShowDeleted?(v: boolean): void;
   showDeletedAvailable: boolean;
   onClose(): void;
 }) {
-    // Registered later, so Esc closes this before Project View.
+  // Registered later, so Esc closes this before Project View.
   useEscClose(true, onClose);
 
-    // "Clear" resets filters only; sort is a preference.
+  // "Clear" resets filters only; sort is a preference.
   const filtersActive = types.size > 0 || (showDeletedAvailable && !!showDeleted) || !!showHidden;
   const clear = () => {
     onTypesChange(new Set());
@@ -100,12 +100,12 @@ export function FileFilterPopover({
   useLayoutEffect(() => {
     const r = anchorRef?.current?.getBoundingClientRect();
     if (!r) return;
-          // Right edge under the anchor's, kept 8px inside the window.
+    // Right edge under the anchor's, kept 8px inside the window.
     setPos({ top: r.bottom + 8, left: Math.max(8, Math.min(r.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8)) });
   }, [anchorRef]);
   if (anchorRef && !pos) return null;
 
-    // Portaled at the shared panel layer, never a hardcoded z-index.
+  // Portaled at the shared panel layer, never a hardcoded z-index.
   const body = (
     <>
       <div className="scroll-mask min-h-0 overflow-y-auto scrollbar-none p-3 flex flex-col gap-3">
@@ -175,7 +175,7 @@ export function FileFilterPopover({
         role="dialog"
         aria-label="File filters"
         className="overlay-no-drag fixed w-[264px] flex flex-col"
-            // On <body> it no longer scrolls with the page, so cap its height and scroll inside.
+        // On <body> it no longer scrolls with the page, so cap its height and scroll inside.
         style={{ ...pos, maxHeight: `calc(100dvh - ${pos.top + 8}px)` }}
       >
         {body}

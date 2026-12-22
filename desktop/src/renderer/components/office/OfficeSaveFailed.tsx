@@ -19,12 +19,12 @@ export function OfficeSaveFailed({ path, message, frame, onCloseWithoutSaving, c
   onCloseWithoutSaving: () => void;
   className?: string;
 }) {
-    // Asked, not assumed: a copy uses the same translation as the save, so after a translation
-    // failure, or with no edited copy handed over, it cannot succeed.
+  // Asked, not assumed: a copy uses the same translation as the save, so after a translation
+  // failure, or with no edited copy handed over, it cannot succeed.
   const [canCopy, setCanCopy] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-    // All actions disabled while a copy is written, or they would race the copy's save and switch.
+  // All actions disabled while a copy is written, or they would race the copy's save and switch.
   const copying = useCopying(path);
   useEffect(() => {
     let live = true;

@@ -12,11 +12,11 @@ interface ProjectsEmptyCardProps {
 
 export function ProjectsEmptyCard({ onAdd }: ProjectsEmptyCardProps) {
   return (
-        // Centred on desktop; near the top on a phone, where keyboard and chrome shrink the viewport.
+    // Centred on desktop; near the top on a phone, where keyboard and chrome shrink the viewport.
     <div className="flex-1 flex items-center justify-center max-sm:items-start px-4 py-8 min-h-0">
       <div
         className="w-full max-w-[34rem] bg-panel border border-edge rounded-lg p-5 sm:p-6 flex flex-col items-center text-center gap-4 sm:flex-row sm:items-start sm:text-left"
-              // The first-run tour rings this card when there is no project yet.
+        // The first-run tour rings this card when there is no project yet.
         data-guide-anchor="projects-empty"
       >
                 {/* The tour's buddy. Decorative; small={false} because this is hero-sized art. */}
