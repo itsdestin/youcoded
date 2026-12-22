@@ -12,15 +12,16 @@ let log: string;
 const realPath = process.env.PATH;
 
 // The stand-in keeps its "remotes" in a text file, one name per line. `config create`/`update` succeed unless
-// STUB_FAIL is set; `config delete` removes a line.
+// STUB_FAIL is set; `config delete` removes a line. A signed-in remote (listed in $STUB_REMOTES.tokens)
+// shows a token; a half-made one does not, as real rclone leaves it.
 const RCLONE = `#!/bin/sh
 echo "$@" >> "$STUB_LOG"
 case "$1" in
   listremotes) while read -r n; do [ -n "$n" ] && echo "$n:"; done < "$STUB_REMOTES"; exit 0 ;;
   config)
     case "$2" in
-      show) echo "type = drive"; exit 0 ;;
-      create) echo "$3" >> "$STUB_REMOTES"; [ -n "$STUB_FAIL" ] && { echo "sign-in failed" >&2; exit 1; }; exit 0 ;;
+      show) echo "type = drive"; grep -qx "$3" "$STUB_REMOTES.tokens" && echo 'token = {"access_token":"x"}'; exit 0 ;;
+      create) echo "$3" >> "$STUB_REMOTES"; [ -n "$STUB_FAIL" ] && { echo "sign-in failed" >&2; exit 1; }; echo "$3" >> "$STUB_REMOTES.tokens"; exit 0 ;;
       update) [ -n "$STUB_FAIL" ] && { echo "sign-in failed" >&2; exit 1; }; exit 0 ;;
       delete) grep -vx "$3" "$STUB_REMOTES" > "$STUB_REMOTES.new"; mv "$STUB_REMOTES.new" "$STUB_REMOTES"; exit 0 ;;
     esac ;;
@@ -39,6 +40,7 @@ beforeEach(() => {
     fs.writeFileSync(path.join(dir, 'bin', name), name === 'rclone' ? RCLONE : '#!/bin/sh\necho "bash $@" >> "$STUB_LOG"\nexit 0\n', { mode: 0o755 });
   }
   fs.writeFileSync(path.join(dir, 'remotes'), 'gdrive\n');
+  fs.writeFileSync(path.join(dir, 'remotes.tokens'), 'gdrive\n');
   process.env.PATH = `${path.join(dir, 'bin')}${path.delimiter}${realPath}`;
   process.env.STUB_LOG = log;
   process.env.STUB_REMOTES = path.join(dir, 'remotes');
@@ -53,9 +55,9 @@ afterEach(() => {
 
 // Not on Windows: the stand-in is a shell script, and Windows starts only a real `rclone.exe`.
 describe.skipIf(process.platform === 'win32')('authGdrive', () => {
-  it('without an existing connection named, a second sign-in still makes a second connection (the "add another account" path)', async () => {
+  it('a second account is saved against the connection just made, not the first one', async () => {
     const r = await authGdrive();
-    expect(r).toMatchObject({ success: true, remoteName: 'gdrive' }); // the first drive remote it finds, as before
+    expect(r).toMatchObject({ success: true, remoteName: 'gdrive2' });
     expect(lines()).toContain('config create gdrive2 drive');
   });
 

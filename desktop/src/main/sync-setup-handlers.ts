@@ -177,6 +177,14 @@ export async function installRclone(): Promise<{ success: boolean; error?: strin
   return found ? { success: true } : { success: false, error: 'Installed but not found in PATH — try restarting the app' };
 }
 
+/** A Drive connection that can upload. A sign-in given up part-way leaves the section with no credentials. */
+async function driveRemoteSignedIn(name: string): Promise<boolean> {
+  const shown = await safeExec('rclone', ['config', 'show', name]);
+  return shown.code === 0
+    && /^type = drive\s*$/m.test(shown.stdout)
+    && /^(?:(?:token|service_account_file|service_account_credentials)[ \t]*=[ \t]*\S|env_auth[ \t]*=[ \t]*true)/m.test(shown.stdout);
+}
+
 /**
  * Whether any rclone "drive" remote exists.
  */
@@ -246,13 +254,12 @@ export async function authGdrive(existingRemote?: string): Promise<{
     return { success: false, remoteName, error: result.stderr || 'Google sign-in failed or timed out' };
   }
 
-  // Verify the remote was actually created
-  const check = await checkGdriveRemote();
-  if (!check.configured) {
+  // Check the connection just made, by name: with a second account, "any Drive connection" is the first one.
+  if (!(await driveRemoteSignedIn(remoteName))) {
     return { success: false, remoteName, error: 'Sign-in seemed to work but the connection was not saved' };
   }
 
-  return { success: true, remoteName: check.remoteName || remoteName };
+  return { success: true, remoteName };
 }
 
 /**
