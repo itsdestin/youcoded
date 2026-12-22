@@ -101,6 +101,9 @@ import { ChevronIcon, ChatIcon } from '../../Icons';
 import { EmptyState, ErrorState, SectionLabel } from '../../ui';
 import { plainMessage } from '../../../utils/ipc-error';
 import { openFile as openInComputer } from '../../../utils/open-file';
+import { ContentFindBar } from '../../ContentFindBar';
+import { getViewer, isCodeEditorViewer } from '../../artifact-views/RendererRegistry';
+import { useEscClose } from '../../../hooks/use-esc-close';
 import { TabHeading } from '../TabHeading';
 import { useScrollFade } from '../../../hooks/useScrollFade';
 import { useOfficeHeaderAction } from '../../office/use-office-edit-screen';
@@ -422,7 +425,7 @@ function FilesTabImpl({
     return next;
   });
   // Line to reveal once the overlay opens.
-  const [pendingReveal, setPendingReveal] = useState<{ id: string; line: number } | null>(null);
+  const [pendingReveal, setPendingReveal] = useState<{ id: string; line: number; query: string } | null>(null);
   // A hit on a file outside the capped list still opens via this stand-in record.
   const [syntheticHit, setSyntheticHit] = useState<ArtifactRecord | null>(null);
   useEffect(() => {
@@ -463,7 +466,7 @@ function FilesTabImpl({
     if (!rec) {
       setSyntheticHit({ id, path: hit.path, kind: 'internal', discovered: true } as any);
     }
-    setPendingReveal({ id, line: hit.line });
+    setPendingReveal({ id, line: hit.line, query: search.trim() });
     dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId: PV_SESSION, artifactId: id });
   };
 
@@ -951,6 +954,7 @@ function FilesTabImpl({
           project={project}
           artifactDispatch={dispatch}
           initialLine={pendingReveal?.id === activeArtifact.id ? pendingReveal.line : undefined}
+          initialQuery={pendingReveal?.id === activeArtifact.id ? pendingReveal.query : undefined}
           onInitialLineConsumed={() => setPendingReveal(null)}
         />
       )}
@@ -973,10 +977,12 @@ interface DetailProps {
   artifactDispatch: React.Dispatch<ArtifactAction>;
     /** Reveal this 1-indexed line once content loads; consumed once so a reopen does not re-jump. */
   initialLine?: number;
+  /** The words that were searched for, to show them in viewers with no line numbers. */
+  initialQuery?: string;
   onInitialLineConsumed?: () => void;
 }
 
-function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initialLine, onInitialLineConsumed }: DetailProps) {
+function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initialLine, initialQuery, onInitialLineConsumed }: DetailProps) {
   // Shared read lifecycle: a slow read shows a placeholder, not "no longer on disk".
   const { content, setContent, contentInfo, contentState, retryRead, applyDiskRead } =
     useArtifactContent(project.path, artifact.id, artifact.path);
@@ -1006,14 +1012,33 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
 
   // Jump once, after content resolved (revealLine retries while the editor chunk loads).
   const revealedRef = useRef(false);
-  useEffect(() => { revealedRef.current = false; }, [artifact.id]);
+  // Find in this file: null = closed. A code editor has its own panel and jumps by line instead.
+  const [find, setFind] = useState<string | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const codeViewer = isCodeEditorViewer(getViewer(artifact.path, { textHint: contentInfo ? contentInfo.binary === false : undefined }));
+  useEffect(() => { revealedRef.current = false; setFind(null); }, [artifact.id]);
   useEffect(() => {
     if (revealedRef.current || initialLine == null || content === null) return;
     revealedRef.current = true;
-    viewRef.current?.revealLine(initialLine);
+    if (codeViewer) viewRef.current?.revealLine(initialLine);
+    else if (initialQuery) setFind(initialQuery);
     onInitialLineConsumed?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content, initialLine, artifact.id]);
+
+  // Ctrl/Cmd+F searches the open file (the chat behind stands down while Projects is open).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || (e.key !== 'f' && e.key !== 'F')) return;
+      e.preventDefault();
+      if (viewRef.current?.openFind?.()) return;
+      setFind((q) => q ?? '');
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  // Registered above the overlay's own entry, so Escape closes the search before the file.
+  useEscClose(find !== null, () => setFind(null));
 
   // Can this screen open files in the computer's apps.
   const canOpenInOs = getCapabilities().openInOs;
@@ -1131,9 +1156,15 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     <ProjectDetailOverlay title={filename} onClose={handleClose} tools={tools} meta={meta}>
       {unsavedDialog}
       {/* The viewer scrolls itself. */}
-      <div className="h-full min-h-0">
+      <div className="relative h-full min-h-0">
+        {find !== null && (
+          <ContentFindBar containerRef={contentRef} resetKey={artifact.id} initialQuery={find} onClose={() => setFind(null)} />
+        )}
+        {/* The searched area, apart from the bar so it cannot match itself. */}
+        <div ref={contentRef} className="h-full min-h-0">
         <ActiveArtifactView
           ref={viewRef}
+          findBarOpen={find !== null}
           artifact={artifact}
           content={content}
           contentInfo={contentInfo}
@@ -1150,6 +1181,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           // Ask Your Assistant leaves Projects for the chat.
           commentsActionsInPane={askInPane}
         />
+        </div>
       </div>
     </ProjectDetailOverlay>
   );

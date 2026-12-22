@@ -556,13 +556,13 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     };
   }, [listOpen]);
 
-  // Ctrl/Cmd+F opens find-in-document — but only when the pointer is over the
+  // Ctrl/Cmd+F opens find-in-document — but only when the pointer or the keyboard is in the
   // drawer, so it doesn't hijack Ctrl+F while the user is working in the chat.
   useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
-        if (active && asideRef.current?.matches(':hover')) {
+        if (active && (asideRef.current?.matches(':hover') || asideRef.current?.contains(document.activeElement))) {
           e.preventDefault();
           // CodeMirror viewers get CM6's own search panel — ContentFindBar
           // walks rendered DOM text and CM6 virtualizes, so it would silently

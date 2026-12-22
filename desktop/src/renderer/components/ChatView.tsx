@@ -550,8 +550,11 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || (e.key !== 'f' && e.key !== 'F')) return;
       if (e.defaultPrevented) return;
+      // Projects and a page cover the chat (App marks its column): a search box opened under them is never seen.
+      if (document.querySelector('[data-screen-open="true"]')) return;
       const drawer = document.querySelector('.framed-shell .drawer-pane');
-      if (drawer && drawer.matches(':hover')) return; // drawer owns find when hovered
+      // The drawer owns find while pointed at or typed in.
+      if (drawer && (drawer.matches(':hover') || drawer.contains(document.activeElement))) return;
       e.preventDefault();
       setFindOpen(true);
     };

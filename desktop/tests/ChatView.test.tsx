@@ -93,6 +93,15 @@ describe('model status placement', () => {
 describe('chat find bar row', () => {
   beforeEach(() => cleanup());
 
+  it('Ctrl+F leaves a chat that Projects covers alone', () => {
+    const cover = document.body.appendChild(document.createElement('div'));
+    cover.setAttribute('data-screen-open', 'true');
+    const { container } = render(<ChatView sessionId="s1" visible sessionActive />);
+    ctrlF();
+    expect(container.querySelector('.find-row')).toBeNull();
+    cover.remove();
+  });
+
   it('Ctrl+F opens the bar as an in-flow row directly above the scroll container', () => {
     const { container } = render(<ChatView sessionId="s1" visible sessionActive />);
     expect(container.querySelector('.find-row')).toBeNull();
