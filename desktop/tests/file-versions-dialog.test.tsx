@@ -53,3 +53,16 @@ describe('Earlier versions dialog', () => {
     expect(screen.getByText(/Too large to keep/)).toBeTruthy();
   });
 });
+
+describe('a restore that fails for an unknown reason', () => {
+  it('offers Report bug as well as Try again; a known reason does not', async () => {
+    mount(vi.fn(async () => ({ ok: false, message: "YouCoded couldn't restore this version." })));
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    expect(await screen.findByRole('button', { name: 'Report bug' })).toBeTruthy();
+    cleanup();
+    mount(vi.fn(async () => ({ ok: false, message: 'The disk is full.' })));
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    expect(await screen.findByText('The disk is full.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Report bug' })).toBeNull();
+  });
+});

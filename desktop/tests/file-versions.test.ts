@@ -7,7 +7,8 @@ import * as path from 'path';
 
 vi.mock('../src/main/artifacts/project-watcher', () => ({ noteOwnWrite: vi.fn() }));
 
-import { createFileVersions, neverKept, type FileVersionLimits, type FileVersionStore } from '../src/main/artifacts/file-versions';
+import { createFileVersions, installFileVersions, neverKept, type FileVersionLimits, type FileVersionStore } from '../src/main/artifacts/file-versions';
+import { artifactsChannels } from '../src/main/ipc/artifacts';
 import { ReadTool } from '../src/main/harness/tools/read';
 import { EditTool } from '../src/main/harness/tools/edit';
 import { WriteTool } from '../src/main/harness/tools/write';
@@ -239,5 +240,32 @@ describe('password and key files are never copied', () => {
       await rewrite('innocent.txt', 'KEY=3\n');
     }
     expect(fs.existsSync(path.join(userData, 'file-versions'))).toBe(false);
+  });
+});
+
+// The whole road the file view takes: a tool write, then the two channels the dialog calls.
+describe('the file view’s channels', () => {
+  const call = async (name: string, payload: object) =>
+    (artifactsChannels.find((c) => c.name === name)!.handler as (p: object, ctx: object) => Promise<any>)(payload, {});
+
+  it('lists what a Write replaced, puts it back, and keeps the list through a rename', async () => {
+    useStore(installFileVersions(userData));
+    put('notes.md', 'mine\n');
+    await rewrite('notes.md', 'the assistant’s\n');
+
+    const listed = await call('artifacts:versions', { projectRoot: project, artifactId: 'notes.md' });
+    expect(listed).toMatchObject({ ok: true, missing: false, excluded: false });
+    expect(listed.versions).toHaveLength(1);
+    expect(listed.versions[0]).not.toHaveProperty('chatId');
+
+    expect(await call('artifacts:restore-version', { projectRoot: project, artifactId: 'notes.md', versionId: listed.versions[0].id })).toEqual({ ok: true });
+    expect(text('notes.md')).toBe('mine\n');
+    expect((await call('artifacts:versions', { projectRoot: project, artifactId: 'notes.md' })).versions.map((v: any) => v.reason))
+      .toEqual(['before-restore', 'assistant']);
+
+    // A path that climbs out of the folder is refused and writes nothing.
+    expect(await call('artifacts:restore-version', { projectRoot: project, artifactId: '../outside.md', versionId: listed.versions[0].id }))
+      .toMatchObject({ ok: false });
+    expect(fs.existsSync(path.join(root, 'outside.md'))).toBe(false);
   });
 });

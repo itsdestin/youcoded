@@ -599,10 +599,12 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   }, [dirty]);
 
   // Tells the host header so it can swap pencil and save/cancel.
-  // Office files have their own version history; during an edit a restore would fight the draft.
+  // Text files only: a picture or PDF never has a copy. Office files have their own history, and during
+  // an edit a restore would fight the draft.
+  const textFile = !office && !rendersFromBytesOnly(artifact.path) && !contentInfo?.binary;
   useEffect(() => {
-    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: !office && !editing && getCapabilities().projectWrites });
-  }, [isEditable, editing, office, onEditStateChange]);
+    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && getCapabilities().projectWrites });
+  }, [isEditable, editing, office, textFile, onEditStateChange]);
 
   // Read mode routes by file type (heavy viewers are lazy). Edit mode always routes to an
   // editor: most read viewers have no edit UI.
@@ -753,8 +755,8 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       projectRoot={projectRoot}
       artifactId={artifact.id}
       fileName={artifact.path.split(/[\\/]/).pop() || artifact.path}
-      // A file that is back needs its read again; one already on screen refreshes from the change event.
-      onRestored={() => { if (readState.phase !== 'ready') onRetryRead?.(); }}
+      // Read again here: the change event reaches this computer's windows only, not the phone app.
+      onRestored={() => onRetryRead?.()}
     />
   );
 

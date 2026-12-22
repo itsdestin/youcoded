@@ -6,6 +6,8 @@ import type { FileRestoreResult, FileVersion, FileVersionList } from '../../../s
 import { formatVersionTime } from '../../utils/format-time';
 import { formatBytes } from '../../../shared/format-bytes';
 import { confirmMessage } from './edit-permission';
+import { deviceNoun } from '../../platform';
+import { BugReportPopup } from '../development/BugReportPopup';
 
 const RESTORE_FAILED = "YouCoded couldn't restore this version.";
 
@@ -23,6 +25,7 @@ export function FileVersionsDialog({ open, onClose, projectRoot, artifactId, fil
   const [restoring, setRestoring] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ message: string; version: FileVersion } | null>(null);
   const [asked, setAsked] = useState(0);
+  const [reporting, setReporting] = useState(false);
   useEffect(() => {
     setList(null);
     setListFailed(false);
@@ -62,11 +65,16 @@ export function FileVersionsDialog({ open, onClose, projectRoot, artifactId, fil
 
   const verb = missing ? 'Recreate' : 'Restore';
   return (
+    <>
+    {/* Beside the dialog, not inside it: its blurred panel would trap a second window. */}
+    {reporting && <BugReportPopup open onClose={() => setReporting(false)} context={{ surface: 'Earlier versions', error: RESTORE_FAILED }} />}
     <Dialog open={open} onClose={onClose} busy={restoring !== null} title="Earlier versions" subtitle={fileName} size="panel" screen="chat/files/versions">
-      {failed && <ErrorState message={failed.message} onRetry={() => void restore(failed.version)} />}
+      {/* The one message with no known cause also offers Report bug. */}
+      {failed && <ErrorState message={failed.message} onRetry={() => void restore(failed.version)}
+        onReportBug={failed.message === RESTORE_FAILED ? () => setReporting(true) : undefined} />}
       <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
         <p className="text-xs text-fg-muted">
-          When YouCoded's assistant changes a file, the old copy is kept on this computer for 30 days. Changes made by
+          When YouCoded's assistant changes a file, the old copy is kept on this {deviceNoun()} for 30 days. Changes made by
           commands, Claude Code or other apps aren't kept. Restoring keeps your current version too.
         </p>
         {missing && list.versions.length > 0 && (
@@ -105,5 +113,6 @@ export function FileVersionsDialog({ open, onClose, projectRoot, artifactId, fil
         )}
       </div>
     </Dialog>
+    </>
   );
 }

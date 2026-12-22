@@ -367,6 +367,10 @@ export function createFileMocks(ctx: MockContext) {
     },
     get: async (_projectRoot: string, artifactId: string, opts?: { full?: boolean }) => {
       if (filesRefused()) return refuseAsToday('artifacts:get');
+      // `?versions=missing`: the file is gone from disk, and its earlier versions are still kept.
+      if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('versions') === 'missing') {
+        return { ok: true, content: null, orphan: true, binary: false, sizeBytes: 0 };
+      }
       // An in-session edit wins over the seeded body, or Save would appear to do nothing.
       const edited = EDITED_ARTIFACTS.get(artifactId);
       if (edited !== undefined) {

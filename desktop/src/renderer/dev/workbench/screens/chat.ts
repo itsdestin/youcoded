@@ -378,6 +378,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // A text file's header carries "Earlier versions"; Office files keep their own history.
   chat('chat/files/open/a-sent-report', 'pane', 'viewer'),
   { ...chat('chat/files/open/a-sent-report#phone', 'pane', 'viewer', 'narrow'), viewport: { width: 390, height: 844 } },
+  // A file that was deleted, with a kept copy to bring back.
+  { ...chat('chat/files/open/a-sent-report#gone', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { versions: 'missing' } },
   // Earlier versions of a file the assistant changed (use-file-versions-screen.ts).
   chat('chat/files/versions', 'dialog', 'viewer'),
   { ...chat('chat/files/versions#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
