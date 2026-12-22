@@ -749,7 +749,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     }
     const row = (s: PastSession) => ({ kind: 'row' as const, session: s, showPath: true });
     if (found?.inside.length) {
-      const header = { kind: 'header' as const, key: 'header:inside', label: 'Found inside chats', first: found.details.length === 0 };
+      const header = { kind: 'header' as const, key: 'header:inside', label: 'Found in your messages', first: found.details.length === 0 };
       return [...found.details.map(row), header, ...found.inside.map(row)];
     }
     return flatSorted.map(row);
@@ -1632,6 +1632,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               ) : filtered.length === 0 && content.pending ? (
                 // Not "no match" yet: the messages have not answered.
                 <p role="status" className="px-4 py-6 text-center text-xs text-fg-muted">Searching inside chats…</p>
+              ) : filtered.length === 0 && content.building ? (
+                // Nor while older chats are still being read: the line above already says so.
+                null
               ) : filtered.length === 0 ? (
                 <EmptyState
                   message={search.trim() || filtersActive ? 'No matching sessions' : 'No previous sessions found'}
