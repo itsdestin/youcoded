@@ -38,8 +38,8 @@ function updateErrorMessage(code: string): string {
   // Not "damaged": a real signed release, just older than one already run here.
   if (code === 'older-than-installed') return "This update is older than a version you've already run on this computer, so it wasn't installed.";
   if (code === 'disk-full') return "There isn't enough free space on this computer for the update.";
-  // Nothing is wrong with the app or the file: the check itself could not be made.
-  if (code === 'unconfirmed') return "Couldn't check the update. Check your internet connection, then try again.";
+  // Usually offline, but the release's signed file can also answer with an error: say the cause only as an "if".
+  if (code === 'unconfirmed') return "Couldn't check the update, so it wasn't installed. If you're offline, reconnect and try again.";
   // Linux packages need an administrator password.
   if (code === 'install-cancelled') return 'The password prompt was closed, so nothing was installed.';
   if (code === 'install-failed') return "Your package manager wouldn't install the update.";
@@ -469,7 +469,8 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
             ) : installState.kind === 'error' && installState.code === 'unconfirmed' ? (
               // No bug report: there is nothing to report about being offline.
               <ErrorState mode="recoverable" message={updateErrorMessage('unconfirmed')}
-                onRetry={installState.stage === 'restart' ? handleRestart : handleUpdate} />
+                onRetry={installState.stage === 'restart' ? handleRestart : handleUpdate}
+                moreActions={[{ label: 'Open in browser instead', onClick: handleFallbackBrowser }]} />
             ) : installState.kind === 'error' && installState.stage === 'restart' ? (
               <ErrorState
                 title="Couldn't restart to update."

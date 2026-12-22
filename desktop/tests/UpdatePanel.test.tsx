@@ -589,8 +589,10 @@ describe('UpdatePanel — what it promises and how a failed Restart is worded', 
     mountApi({ supported: true, enabled: true }, { restartToUpdate });
     render(<UpdatePanel open onClose={() => {}} updateStatus={READY} />);
     fireEvent.click(await screen.findByRole('button', { name: /restart to update/i }));
-    expect(await screen.findByText("Couldn't check the update. Check your internet connection, then try again.")).toBeInTheDocument();
+    // No cause asserted: the release's file can also answer with an error while the internet is fine.
+    expect(await screen.findByText("Couldn't check the update, so it wasn't installed. If you're offline, reconnect and try again.")).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Report bug' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open in browser instead' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(restartToUpdate).toHaveBeenCalledTimes(2));
   });
