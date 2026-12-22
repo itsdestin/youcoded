@@ -8,7 +8,7 @@ import { memo, useCallback, useMemo, useState } from 'react';
 import type { BrowserPrompt, PromptAnswer } from '../../../shared/browser-types';
 import { openBrowserPane, useBrowserExpanded, useBrowserPaneOpen, useBrowserState } from '../../state/browser-store';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
-import { Button, ProgressBar } from '../ui';
+import { Button, ErrorState, ProgressBar } from '../ui';
 import { GlobeIcon } from '../Icons';
 import ToolCard from '../ToolCard';
 import { PendingAskBubble } from '../PendingAskBubble';
@@ -130,6 +130,29 @@ export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId
   );
 });
 
+/** The browser download under way, wherever it was started. */
+export function BrowserDownloadProgress({ percent }: { percent: number }) {
+  return (
+    <div role="status">
+      <div className="flex items-center gap-2 text-sm text-fg">
+        <GlobeIcon className="w-4 h-4 text-fg-muted" />
+        <span>Downloading a browser for the assistant… {percent}%</span>
+      </div>
+      <ProgressBar className="mt-2" percent={percent} />
+      <div className="flex justify-end mt-2">
+        <Button variant="secondary" size="sm" onClick={() => void bridge().cancelDownload()}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
+export function BrowserDownloadFailed({ error, onDismiss }: { error: string; onDismiss?: () => void }) {
+  return (
+    <ErrorState message="The download didn't finish." details={error} onRetry={() => void bridge().download()}
+      moreActions={onDismiss ? [{ label: 'Not now', onClick: onDismiss }] : undefined} />
+  );
+}
+
 const BrowserAskCard = memo(function BrowserAskCard({ sessionId, inPanel }: { sessionId: string; inPanel?: boolean }) {
   const state = useBrowserState(sessionId);
   const paneOpen = useBrowserPaneOpen(sessionId);
@@ -150,24 +173,21 @@ const BrowserAskCard = memo(function BrowserAskCard({ sessionId, inPanel }: { se
   }, [sessionId]);
 
   const downloading = state?.downloadPercent != null;
-  if (!prompt && !downloading) return null;
+  // Only a card that showed this download's progress reports its failure; a chat opened later stays quiet.
+  const [sawDownload, setSawDownload] = useState(false);
+  if (downloading && !sawDownload) setSawDownload(true);
+  const failed = !downloading && sawDownload ? state?.installError ?? null : null;
+  if (!prompt && !downloading && !failed) return null;
   // An expanded panel, or any panel on a narrow screen, hides the chat: the panel's copy is then the only one. Two
   // live copies would also share Enter and the arrows, so the hidden one could answer for the visible one.
   if (!inPanel && (expanded || (narrow && paneOpen))) return null;
 
-  if (!prompt && downloading) {
+  if (!prompt) {
     return (
       <PendingAskBubble>
-      <div role="status">
-        <div className="flex items-center gap-2 text-sm text-fg">
-          <GlobeIcon className="w-4 h-4 text-fg-muted" />
-          <span>Downloading a browser for the assistant… {state!.downloadPercent}%</span>
-        </div>
-        <ProgressBar className="mt-2" percent={state!.downloadPercent ?? 0} />
-        <div className="flex justify-end mt-2">
-          <Button variant="secondary" size="sm" onClick={() => void bridge().cancelDownload()}>Cancel</Button>
-        </div>
-      </div>
+        {failed
+          ? <BrowserDownloadFailed error={failed} onDismiss={() => setSawDownload(false)} />
+          : <BrowserDownloadProgress percent={state!.downloadPercent ?? 0} />}
       </PendingAskBubble>
     );
   }

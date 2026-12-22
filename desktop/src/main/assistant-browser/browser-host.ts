@@ -37,7 +37,8 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
   const browsersDir = path.join(rootDir, 'browsers');
   let found: FoundBrowser[] | null = null;
   const discover = async (refresh = false): Promise<FoundBrowser[]> => {
-    if (!found || refresh) found = await (hostOpts.discover ?? (() => discoverBrowsers(defaultDiscoveryEnv(browsersDir))))();
+    // An empty list is looked for again: a browser installed since would otherwise need an app restart.
+    if (!found?.length || refresh) found = await (hostOpts.discover ?? (() => discoverBrowsers(defaultDiscoveryEnv(browsersDir))))();
     return found;
   };
 
@@ -70,6 +71,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
     cliPath,
     onChange: (s) => {
       service.downloadPercent = s.phase === 'downloading' ? s.percent : null;
+      service.installError = s.phase === 'failed' ? s.error ?? 'The download stopped.' : null;
       if (s.phase === 'done') void discover(true);
       if (s.phase === 'failed') log('WARN', 'Browser download failed', { error: s.error });
       service.emitAll();

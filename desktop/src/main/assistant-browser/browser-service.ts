@@ -179,6 +179,7 @@ export class BrowserService extends EventEmitter {
   private starting: Promise<BrowserContext> | null = null;
   private run: BrowserRunState = 'stopped';
   private lastError: string | null = null;
+  private noBrowser = false;
   private windowShown = false;
   private myChrome = false;
   private browserLabel: string | null = null;
@@ -198,6 +199,7 @@ export class BrowserService extends EventEmitter {
    *  is opening right now (see installRequestGuard). */
   private lastActor: { sessionId: string; at: number } | null = null;
   downloadPercent: number | null = null;
+  installError: string | null = null;
   /** While a hand-off asked for a window, the browser runs shown regardless of settings. */
   private windowOverride: boolean | null = null;
 
@@ -236,6 +238,8 @@ export class BrowserService extends EventEmitter {
       used: e?.used ?? false,
       busy: (e?.busy ?? 0) > 0,
       downloadPercent: this.downloadPercent,
+      installError: this.installError,
+      errorCode: this.run === 'error' && this.noBrowser ? 'no-browser' : null,
       download: e?.download ?? null,
       zoom: this.canZoom() ? { percent: Math.round((e ? this.zoomOf(e) : 1) * 100), auto: (e?.zoom ?? null) === null } : null,
     };
@@ -394,6 +398,7 @@ export class BrowserService extends EventEmitter {
       if (half) await half.close().catch(() => undefined);
       this.run = 'error';
       const known = err instanceof BrowserUnavailableError;
+      this.noBrowser = known && err.code === 'no-browser';
       this.lastError = known ? err.message : startFailureMessage(err);
       this.log('ERROR', 'Browser failed to start', { error: firstLine(err) });
       this.emitAll();

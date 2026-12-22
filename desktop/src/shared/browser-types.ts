@@ -48,6 +48,10 @@ export interface BrowserSessionState {
   busy: boolean;
   /** Browser download progress 0–100 while a download runs, else null. */
   downloadPercent: number | null;
+  /** The browser download failed: the installer's own words. */
+  installError?: string | null;
+  /** With run 'error': there is no browser to start, so the screens offer the download. */
+  errorCode?: 'no-browser' | null;
   download?: BrowserDownload | null;
   /** The page zoom the panel's − / + shows (the person and the assistant share
    *  it); `auto` = the default, which follows the panel's width. null when the

@@ -6,6 +6,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { chromium } from 'playwright-core';
 import { BrowserService, type BrowserServiceOptions } from '../src/main/assistant-browser/browser-service';
+import { createBrowserHost } from '../src/main/assistant-browser/browser-host';
+import type { MainToWorker, WorkerToMain } from '../src/main/assistant-browser/browser-protocol';
 
 const roots: string[] = [];
 const services: BrowserService[] = [];
@@ -117,5 +119,31 @@ describe('tabs the person is using are not closed as idle', () => {
     service.unwatch('s');
     await vi.advanceTimersByTimeAsync(1100);
     expect(page.closed).toBe(true);
+  });
+});
+
+describe('a computer with no browser', () => {
+  it('says so in the panel\'s state, and finds one installed since', async () => {
+    const { service } = setup({ getLaunchConfig: async () => ({ showWindow: false, myChrome: false, browser: null }) });
+    await expect(service.personOpen('none', 'https://shop.example/')).rejects.toThrow('No browser');
+    expect(service.state('none')).toMatchObject({ run: 'error', errorCode: 'no-browser' });
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-browser-host-none-'));
+    roots.push(root);
+    const sent: WorkerToMain[] = [];
+    let receive!: (e: { data: MainToWorker }) => void;
+    const found: any[] = [];
+    createBrowserHost({ postMessage: (m: WorkerToMain) => sent.push(m), on: (_e: string, fn: any) => { receive = fn; } } as any, root, { discover: async () => [...found], cliPath: '' });
+    const info = async (id: number) => {
+      receive({ data: { t: 'cmd', id, command: { cmd: 'info' } } });
+      return vi.waitFor(() => {
+        const reply = sent.find((m) => m.t === 'reply' && m.id === id);
+        expect(reply).toBeDefined();
+        return (reply as any).value;
+      });
+    };
+    expect((await info(1)).browsers).toEqual([]);
+    found.push({ kind: 'chrome', label: 'Google Chrome', executablePath: '/usr/bin/google-chrome' });
+    expect((await info(2)).browsers).toHaveLength(1);
   });
 });

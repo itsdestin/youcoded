@@ -15,7 +15,7 @@ import BrailleSpinner from '../BrailleSpinner';
 import { ScreenMark } from '../../shoot-mode';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { plainMessage } from '../../utils/ipc-error';
-import BrowserAskCard from './BrowserAskCard';
+import BrowserAskCard, { BrowserDownloadFailed, BrowserDownloadProgress } from './BrowserAskCard';
 
 const dismissedDownloads = new Set<number>();
 
@@ -601,6 +601,24 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
   const zoomPercent = state?.zoom?.percent;
   const zoomAuto = state?.zoom?.auto;
   const zoom = useMemo(() => (zoomPercent === undefined ? null : { percent: zoomPercent, auto: !!zoomAuto }), [zoomPercent, zoomAuto]);
+  // With no browser on the computer: when its download finishes, open what was asked for.
+  const noBrowser = state?.run === 'error' && state.errorCode === 'no-browser';
+  const installPhase = info?.install.phase;
+  const phaseBefore = useRef(installPhase);
+  useEffect(() => {
+    const before = phaseBefore.current;
+    phaseBefore.current = installPhase;
+    if (before !== 'downloading' || installPhase !== 'done' || !noBrowser) return;
+    const last = lastAsked.current;
+    void go(last?.sessionId === sessionId ? last.req : { tab: 'new' });
+  }, [installPhase, noBrowser, go, sessionId]);
+  const download = useCallback(async () => {
+    const n = ++infoSeq.current;
+    try {
+      const i = await bridge().download();
+      if (n === infoSeq.current) setInfo(i);
+    } catch (err) { setOpenError(plainMessage(err, "The download couldn't start.")); }
+  }, []);
   // A new tab is empty: the address box takes the typing straight away, as in Chrome.
   const newTab = useCallback(async () => {
     await go({ tab: 'new' });
@@ -643,7 +661,20 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
 
   let body: React.ReactNode;
   let showingPicture = false;
-  if (state?.run === 'error' && state.error) {
+  if (noBrowser) {
+    body = (
+      <div className="m-3">
+        {state!.downloadPercent != null ? <BrowserDownloadProgress percent={state!.downloadPercent} />
+          : state!.installError ? <BrowserDownloadFailed error={state!.installError} />
+          : (
+            <Callout title="Browser needed" actionsPlacement="below"
+              actions={<Button variant="primary" size="sm" onClick={() => void download()}>Download</Button>}>
+              <p>YouCoded can download one for the assistant (about 150 MB, kept inside YouCoded).</p>
+            </Callout>
+          )}
+      </div>
+    );
+  } else if (state?.run === 'error' && state.error) {
     body = <ErrorState className="m-3" message={state.error} onRetry={() => { void retry(); }} />;
   } else if (state?.run === 'starting' || switching) {
     body = <LoadingState what="the browser" verb="Starting" />;
@@ -746,7 +777,7 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
       {state?.sandboxOff && state.run === 'running' && !myChrome && !sandboxNoticeHidden && (
         <SandboxNotice onDismiss={() => { sandboxNoticeDismissedThisLaunch = true; setSandboxNoticeHidden(true); }} />
       )}
-      {(narrow || expanded || chatHidden) && state?.prompt && <BrowserAskCard sessionId={sessionId} inPanel />}
+      {(narrow || expanded || chatHidden) && !noBrowser && <BrowserAskCard sessionId={sessionId} inPanel />}
       {body}
       <Dialog
         open={confirmWindow !== null}

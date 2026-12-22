@@ -161,6 +161,43 @@ describe('Browser panel', () => {
     });
   });
 
+  describe('with no browser on the computer', () => {
+    const none = browserState({ run: 'error', errorCode: 'no-browser', error: 'No browser was found on this computer for the assistant to use.', tabs: [] });
+    const installing = (phase: 'downloading' | 'done') => browserInfo({ install: phase === 'done' ? { phase } : { phase, percent: 40 } });
+
+    it('offers the download, shows it, then opens what was typed', async () => {
+      const b = installBrowserBridge();
+      setBrowserState(browserState({ run: 'stopped', tabs: [] }));
+      render(<BrowserPanel sessionId="s1" />);
+      const box = screen.getByRole('textbox', { name: 'Address or search' });
+      fireEvent.focus(box);
+      fireEvent.change(box, { target: { value: 'library.example.org' } });
+      b.bridge.open.mockResolvedValueOnce({ ok: false, error: none.error! });
+      await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+      act(() => setBrowserState(none));
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      b.bridge.info.mockResolvedValue(installing('downloading'));
+      b.bridge.download.mockResolvedValue(installing('downloading'));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Download' })); });
+      expect(b.bridge.download).toHaveBeenCalled();
+      act(() => setBrowserState({ ...none, downloadPercent: 40 }));
+      expect(screen.getByText('Downloading a browser for the assistant… 40%')).toBeInTheDocument();
+      b.bridge.open.mockClear();
+      b.bridge.info.mockResolvedValue(installing('done'));
+      await act(async () => { for (const [cb] of b.bridge.onInfoChanged.mock.calls) cb(); });
+      expect(b.bridge.open.mock.calls).toEqual([[{ sessionId: 's1', address: 'library.example.org' }]]);
+    });
+
+    it('says when the download failed and tries it again', () => {
+      const b = installBrowserBridge();
+      setBrowserState({ ...none, installError: 'ECONNRESET' });
+      render(<BrowserPanel sessionId="s1" />);
+      expect(screen.getByText('The download didn\'t finish.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(b.bridge.download).toHaveBeenCalled();
+    });
+  });
+
   it('says what the browser is doing, in plain words', () => {
     expect(browserStatusWord(null)).toBe('Idle');
     expect(browserStatusWord(browserState({ busy: true }))).toBe('Working');
