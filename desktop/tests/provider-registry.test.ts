@@ -251,6 +251,15 @@ describe('ProviderRegistry', () => {
       await reg.upsert({ id, type: 'openai-compatible', label: 'Renamed', baseUrl: 'https://API.good.example/v2', enabled: true });
       expect(await reg.endpointKey(id)).toBe('sk-secret-1');
     });
+    it('changing the service drops the saved key, so one company never receives another\'s', async () => {
+      const custom = await mk();
+      await reg.upsert({ id: custom, type: 'anthropic', label: 'Mine', enabled: true });
+      expect(await reg.endpointKey(custom)).toBeUndefined();
+      expect((await reg.list()).find((p) => p.id === custom)!.baseUrl).toBeUndefined();
+      await reg.setKey(custom, 'sk-ant');
+      await reg.upsert({ id: custom, type: 'openai', label: 'Mine', enabled: true });
+      expect(await reg.endpointKey(custom)).toBeUndefined();
+    });
     it('a caller cannot point a row at another row\'s key through secretRef', async () => {
       const victim = await mk();
       const victimRef = (await reg.list()).find((p) => p.id === victim)!.secretRef!;

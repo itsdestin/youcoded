@@ -10,7 +10,7 @@ import { localTimingsExtractor, compatibleCacheExtractor } from '../harness/pric
 import { reasoningFieldFor, renameReasoningContentField } from '../harness/reasoning-history';
 import { withPrefillProgress, type PrefillProgress } from './prefill-progress';
 import type { LanguageModel } from 'ai';
-import { checksKey, type DirectProviderType, type ProviderConfig, type ProviderStatus, type ModelBinding } from '../../shared/provider-types';
+import { checksKey, isDirectProvider, type DirectProviderType, type ProviderConfig, type ProviderStatus, type ModelBinding } from '../../shared/provider-types';
 import type { LocalEngineHook } from '../engine/engine-manager';
 import { slotField } from '../engine/slot-pins';
 import { NativeHome } from '../native-home';
@@ -140,17 +140,20 @@ export class ProviderRegistry {
       }
       // Callable by the renderer and a paired phone, and the saved key is sent to the row's baseUrl. So
       // secretRef never comes from the caller, built-ins keep their address, and moving a row to a
-      // different host drops its key. Omitted fields keep the on-disk value (partial updates).
+      // different host or service drops its key. Omitted fields keep the on-disk value (partial updates).
       const builtIn = BUILT_IN_IDS.has(id);
-      const nextBaseUrl = builtIn ? existing?.baseUrl : (input.baseUrl ?? existing?.baseUrl);
+      const type = input.type ?? existing?.type;
+      // A direct service has its own fixed address, so a custom one must not carry over to it.
+      const nextBaseUrl = builtIn ? existing?.baseUrl : isDirectProvider(type) ? undefined : (input.baseUrl ?? existing?.baseUrl);
       let nextSecretRef = existing?.secretRef;
-      if (existing?.secretRef && nextBaseUrl !== existing.baseUrl && hostOf(nextBaseUrl) !== hostOf(existing.baseUrl)) {
+      if (existing?.secretRef && (type !== existing.type
+        || (nextBaseUrl !== existing.baseUrl && hostOf(nextBaseUrl) !== hostOf(existing.baseUrl)))) {
         droppedKeyRef = existing.secretRef;
         nextSecretRef = undefined;
       }
       const next: ProviderConfig = {
         id,
-        type: input.type ?? existing?.type,
+        type,
         label: input.label ?? existing?.label,
         baseUrl: nextBaseUrl,
         secretRef: nextSecretRef,

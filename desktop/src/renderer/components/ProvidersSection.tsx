@@ -167,6 +167,15 @@ function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return url; }
 }
 
+/** Main's rule (provider-registry `upsert`): a saved key follows only the same service at the same host. */
+function keepsSavedKey(saved: ProviderStatus | undefined, choice: Choice, typedAddress: string): boolean {
+  if (!saved?.hasKey) return false;
+  if (choice.kind === 'direct') return saved.type === choice.type;
+  const origin = (u: string) => { try { return new URL(u).origin.toLowerCase(); } catch { return u.trim().toLowerCase(); } };
+  const address = choice.kind === 'service' ? choice.service.baseUrl : typedAddress;
+  return saved.type === 'openai-compatible' && origin(address) === origin(saved.baseUrl ?? '');
+}
+
 function ProviderCard({ title, status, actions, children, screen }: {
   title: React.ReactNode;
   status?: React.ReactNode;
@@ -420,7 +429,8 @@ function ProviderForm({ initial, onDone, onCancel }: {
   const [error, setError] = useState<string | null>(null);
 
   // A typed address needs no key; an empty box keeps a saved one.
-  const keyRequired = choice !== null && choice.kind !== 'other' && !(editing && initial?.hasKey);
+  const keepsKey = choice !== null && keepsSavedKey(initial, choice, baseUrl);
+  const keyRequired = choice !== null && choice.kind !== 'other' && !keepsKey;
 
   // Scroll to the button only after a pick; opening a saved provider moves nothing.
   const lastRowRef = useRef<HTMLDivElement>(null);
@@ -524,7 +534,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit(); }}
-              placeholder={editing && initial?.hasKey ? 'Leave empty to keep the saved key' : 'Paste API key'}
+              placeholder={keepsKey ? 'Leave empty to keep the saved key' : 'Paste API key'}
               className="w-full"
             />
           </div>

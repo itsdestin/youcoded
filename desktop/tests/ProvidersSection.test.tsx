@@ -40,6 +40,21 @@ describe('adding a provider', () => {
   });
 });
 
+describe('editing a provider onto another service', () => {
+  it('asks for that service\'s key instead of offering to keep the old one', async () => {
+    render(<ProvidersSection embedded="cloud" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Edit/ }));
+    expect(screen.getByPlaceholderText('Leave empty to keep the saved key')).toBeInTheDocument();
+    const box = screen.getByRole('combobox', { name: 'Provider' });
+    fireEvent.change(box, { target: { value: 'anthropic' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByPlaceholderText('Paste API key')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Paste your API key.')).toBeInTheDocument();
+    expect((window as any).claude.providers.upsert).not.toHaveBeenCalled();
+  });
+});
+
 describe('a provider whose check failed', () => {
   it('keeps Remove, so a wrong key or dead server can be taken off the list', async () => {
     const bad = { ...own, health: { verdict: 'rejected' } };
