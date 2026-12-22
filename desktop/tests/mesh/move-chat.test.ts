@@ -245,9 +245,10 @@ describe('the target starts the chat', () => {
     expect(await settle(a.move(B, CHAT))).toMatchObject({ ok: false, reason: why });
     expect(w.host).toBe(A); expect(w.takeOvers).toEqual([]); expect(w.started).toEqual([]);
   });
-  it('a start that fails after the commit is logged and does not undo the move (the log already names the target)', async () => {
-    const w = new World(); const a = w.add(A); w.add(B, { startHere: async () => { throw new Error('boom'); } });
-    expect(await settle(a.move(B, CHAT))).toMatchObject({ ok: true }); expect(w.host).toBe(B);
+  // (this used to answer "yes": the asker then ended its session and the chat ran nowhere)
+  it('a start that fails after the commit answers "cannot start", and the device that had the chat takes it back', async () => {
+    const w = new World(); const a = w.add(A); w.add(B, { startHere: async () => { throw new Error('boom'); } }); w.runs.add(A);
+    expect(await settle(a.move(B, CHAT))).toMatchObject({ ok: false, reason: 'cannot-start' }); expect(w.host).toBe(A);
   });
 });
 
