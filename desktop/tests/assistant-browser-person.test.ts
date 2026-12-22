@@ -237,6 +237,12 @@ describe('an address the person typed that did not load', () => {
     expect((await open(error)).result).toEqual({ ok: true });
   });
 
+  it('a link straight to a file is not an error, and the empty tab stops spinning', async () => {
+    const { result, loading } = await open('Download is starting');
+    expect(result).toEqual({ ok: true });
+    expect(loading).toBe(false);
+  });
+
   it('a slow page is still loading, not an error', async () => {
     const { result, loading } = await open('Timeout 20000ms exceeded.');
     expect(result).toEqual({ ok: true });

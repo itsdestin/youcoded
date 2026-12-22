@@ -119,6 +119,14 @@ describe('browser runner receipts and continuation', () => {
     await f.dispose();
   });
 
+  it('a link straight to a file is a download, not a failed navigation', async () => {
+    const f = fixture(); f.page.goto.mockRejectedValue(new Error('page.goto: Download is starting'));
+    const r = await runBrowserTool(f.env, 'BrowserNavigate', { url: 'https://example.com/report.pdf' }, f.ctx);
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('the address is a file, so it is downloading');
+    await f.dispose();
+  });
+
   it.each([['net::ERR_BLOCKED_BY_CLIENT', 'blocked'], ['Timeout exceeded', 'loading']])('distinguishes navigation %s with the actual navigation budget and address', async (error, outcome) => {
     const f = fixture();
     vi.useFakeTimers({ toFake: ['Date'] });
