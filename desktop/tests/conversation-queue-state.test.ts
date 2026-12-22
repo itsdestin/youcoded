@@ -47,12 +47,6 @@ describe('host queue projection', () => {
   expect(state.get('s')!.timeline.filter(e=>e.kind==='user')).toHaveLength(0);
   expect(state.get('s')!.queuedMessages).toHaveLength(1); expect(state.get('s')!.isThinking).toBe(false);
  });
- it('drops the instant bubble of a send a Stop took back before Claude Code got it', () => {
-  let state=chatReducer(new Map(),{type:'SESSION_INIT',sessionId:'s'});
-  state=chatReducer(state,{type:'USER_PROMPT',sessionId:'s',content:'stop me',timestamp:1,sendId:'quick',sendTransport:'queue'});
-  state=chatReducer(state,{type:'QUEUE_SYNCED',sessionId:'s',queue:[],withdrawn:['quick']});
-  expect(state.get('s')!.timeline.filter(e=>e.kind==='user')).toHaveLength(0); expect(state.get('s')!.isThinking).toBe(false);
- });
  it('draws a queue send recorded with attached files as file chips plus the words', () => {
   let state=chatReducer(new Map(),{type:'SESSION_INIT',sessionId:'s'});
   state=chatReducer(state,{type:'TRANSCRIPT_USER_MESSAGE',sessionId:'s',uuid:'row',text:'what is this',attachedFiles:['/q/shot.png'],timestamp:1});

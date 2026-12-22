@@ -656,8 +656,6 @@ export type ChatAction =
       queue: QueuedItem[];
       /** Recent Claude Code queue sends and the transcript line each became. */
       bound?: { sendId: string; uuid: string }[];
-      /** Sends a Stop took back before Claude Code got them. */
-      withdrawn?: string[];
     }
   | {
       // The host took back a "Model switched to X" divider because Claude Code refused the switch (one-core R5-4a review).

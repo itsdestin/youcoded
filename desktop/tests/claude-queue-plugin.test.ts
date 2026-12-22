@@ -298,6 +298,16 @@ describe('single-module native queue admission', () => {
     expect(h.events.at(-1)).toMatchObject({ kind: 'revoked', beforeAdmission: true, composerSafe: true });
     h.release(); await pending;
   });
+  it('does not call the box clean when our hook dropped the words and they have not come back yet', async () => {
+    const h = harness(); const { pending, lease } = await h.arm('slow words');
+    h.setBox('');
+    const revoking = h.pollCommand({ kind: 'revoke', lease });
+    await new Promise(r => setTimeout(r, 10));
+    expect(await h.emit('prompt.submit', { text: 'slow words', turnId: 'turn' }, vi.fn())).toHaveProperty('drop');
+    await revoking; // the box stayed empty for the whole wait: Claude Code may still put the words back later
+    expect(h.events.at(-1)).toMatchObject({ kind: 'revoked', composerSafe: false });
+    h.release(); await pending;
+  }, 15000);
   it('does not call the box clean when Enter went in and the submit never reaches the hook', async () => {
     const h = harness(); const { pending, lease } = await h.arm('gone');
     h.setBox('');

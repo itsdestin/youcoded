@@ -214,7 +214,8 @@ async function queueRevoke($, lease) {
     if (box.text === '' && mine?.staged === true) {
       const back = await queueSettle($, async () => mine.submitted === true && (await $.prompt.read()).text !== '');
       box = await $.prompt.read();
-      inFlight = !back && !mine.submitted; // never reached our handler: where the words are is unknown
+      // WHY !back alone (review F2): our hook having finished is no proof; words that return after the wait would be left there.
+      inFlight = !back; // not seen back: where they are is unknown, so the row stays "Unconfirmed"
     }
     cleanupDetail = 'cleanupLength=' + box.text.length + '; trimEqual=' + (box.text === lease.wireText.trim()) + '; inFlight=' + inFlight;
     if (box.text === '') safe = !inFlight;

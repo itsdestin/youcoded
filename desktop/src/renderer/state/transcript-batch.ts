@@ -10,6 +10,7 @@ import { eventToAction } from './transcript-event-actions';
 import { getCapabilities } from '../platform';
 import type { TranscriptEvent } from '../../shared/types';
 import type { SessionLive } from '../../shared/session-live-types';
+import { takeBackStopped } from './take-back';
 
 // The whole frame's actions in one call, in arrival order. WHY an array
 // (2026-09-16 A4): the store applies them one by one but notifies its
@@ -82,7 +83,8 @@ export function routeSessionLive(live: SessionLive, deps: { batcher: Pick<Transc
       deps.batcher.push({ type: 'DIRECT_STOP_CONFIRMED', sessionId, uuid: `direct-stop-${live.id}`, userUuid: live.userUuid, timestamp: live.at });
       return;
     case 'queue':
-      deps.batcher.push({ type: 'QUEUE_SYNCED', sessionId, queue: live.queue, ...(live.bound ? { bound: live.bound } : {}), ...(live.withdrawn ? { withdrawn: live.withdrawn } : {}) });
+      takeBackStopped(sessionId, live.queue);
+      deps.batcher.push({ type: 'QUEUE_SYNCED', sessionId, queue: live.queue, ...(live.bound ? { bound: live.bound } : {}) });
       return;
     case 'model':
       deps.batcher.push({ type: 'MODEL_ANNOUNCED', sessionId, model: live.model });

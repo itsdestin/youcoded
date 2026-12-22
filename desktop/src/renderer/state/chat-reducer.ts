@@ -1119,7 +1119,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       const session = next.get(action.sessionId);
       if (!session) return state;
       const cur = session.queuedMessages;
-      const { timeline, movedToStrip } = reconcileQueueBubbles(session.timeline, action.queue, action.bound, action.withdrawn);
+      const { timeline, movedToStrip } = reconcileQueueBubbles(session.timeline, action.queue, action.bound);
       // Bounded host rows include epoch/pause/checkout/status; equal text is not equal ownership.
       if (timeline === session.timeline && JSON.stringify(cur) === JSON.stringify(action.queue)) return state;
       next.set(action.sessionId, { ...session, timeline, queuedMessages: JSON.stringify(cur) === JSON.stringify(action.queue) ? cur : structuredClone(action.queue), ...(movedToStrip ? spinnerWithNoTurn(session) : {}) }); // a bubble moved to the strip started no turn

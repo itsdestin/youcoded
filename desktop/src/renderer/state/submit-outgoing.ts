@@ -25,6 +25,7 @@ import { announce } from '../utils/announce';
 import { onLateDelivered } from './watch-state';
 import { noteNotSent, clearNotSent } from './watch-not-sent';
 import { noteSendRefused } from './send-refusal-log';
+import { rememberMySend } from './take-back';
 
 /** The gap between attached-file paths sent to Claude Code: longer than Ink's 500 ms paste window, so each path is its own paste (verified on a 4-image send). */
 const FILE_GAP_MS = 600;
@@ -143,6 +144,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
      request={kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId,originalText:o.originalText??o.ptyText,attachments:[...o.paths],displayContent:o.content}};
      savePendingQueueSend(o.sessionId,request);
     }
+    rememberMySend(request.payload.sendId,request.payload.originalText,request.payload.attachments); // a Stop may hand these words back
     activeSendId=request.payload.sendId; inFlightQueueSends.add(activeSendId);
     const result = await window.claude.session.queue.action(o.sessionId,request);
     if (result.status === 'queued') {clearNotSent(o.sessionId);clearPendingQueueSend(o.sessionId,request);void settleSavedQueueSends(o.sessionId);return;} // host strip/transcript only

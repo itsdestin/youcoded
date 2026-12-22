@@ -8,7 +8,6 @@ import { setConnectionMode } from '../src/renderer/platform';
 import * as controls from '../src/renderer/state/claude-control';
 import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 import { screenInputBlock } from '../src/renderer/state/pty-input-gate';
-import { registerComposer } from '../src/renderer/state/chat-draft';
 import { clearChatNotice, getChatNotice } from '../src/renderer/state/chat-notice-store';
 
 // This test isolates transport choice from terminal-layout heuristics; the actual retry hook/store run.
@@ -76,16 +75,6 @@ describe('explicit command routing',()=>{
       expect(shown).not.toMatch(/epoch|queue root/i);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('/compact'),'Stale send epoch 41 (queue root mismatch)');
     }finally{warn.mockRestore();clearChatNotice(S);}
-  });
-  it('a Stop that caught the message puts its words back in the box',async()=>{
-    const append=vi.fn();const off=registerComposer({append});
-    (window as any).claude={session:{sendInput:vi.fn(),queue:{action:vi.fn(async()=>({status:'done',restore:{text:'stop me',attachments:[]}}))}}};
-    try{
-      controls.stopClaudeTurn(S);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(append).toHaveBeenCalledWith(expect.anything(),'stop me',[]);
-      expect(getChatNotice(S)?.text).toBe("Your message wasn't sent. It's back in the box.");
-    }finally{off?.();clearChatNotice(S);}
   });
   it('a Stop the computer did not confirm says one sentence in the strip, and a lost reply says the same',async()=>{
     (window as any).claude={session:{sendInput:vi.fn(),queue:{action:vi.fn(async()=>{throw new Error('socket closed');})}}};
