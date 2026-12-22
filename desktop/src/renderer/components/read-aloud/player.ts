@@ -43,6 +43,7 @@ export function createWebPlayer(): ReadAloudPlayer {
       live.add(src);
       src.onended = () => { live.delete(src); onEnd(); };
     },
+    prime() { void context().resume().catch(() => {}); }, // benign: a browser that refuses leaves it for the next tap
     pause() { paused = true; void ctx?.suspend().catch(() => {}); }, // benign: pausing an audio context that is already closed is harmless
     resume() { paused = false; void ctx?.resume().catch(() => {}); }, // benign: resuming an audio context that is already closed is harmless
     stop() {

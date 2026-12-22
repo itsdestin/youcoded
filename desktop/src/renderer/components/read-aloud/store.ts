@@ -13,6 +13,8 @@ export interface ReadAloudPlayer {
   /** Queue one piece of sound to play right after the last; resolves once queued, calls onEnd when it has been heard. */
   schedule(b: ReadAloudBuffer, onEnd: () => void, onNearEnd?: () => void): Promise<void>;
   pause(): void; resume(): void; stop(): void;
+  /** Called inside the tap, before anything is awaited: iPhone and iPad Safari only let sound out of an output woken there. */
+  prime?(): void;
 }
 
 type ReadAloudPhase = 'idle' | 'offer' | 'downloading' | 'reading' | 'failed';
@@ -173,7 +175,10 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       // First and synchronous: iPhone Safari only lets a page speak when a tap asked, and all below awaits.
       // Only while the choice could be the device voice; else that engine is not touched.
       if (lastTier === null || lastTier === 'device') device.prime();
-      await self.stop();
+      // stop() closes the old output before its first await; the new one is woken while still inside the tap.
+      const stopping = self.stop();
+      if (lastTier !== 'device') player.prime?.();
+      await stopping;
       resumed = false;
       let list = sentencesOf(text);
       if (list.length === 0) { set({ ...IDLE, phase: 'failed', key, sessionId, error: 'There is nothing to read.' }); return; }
@@ -189,6 +194,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       route = prefs.mode === 'device' ? 'device' : effectiveTier(prefs.mode, st?.defaultTier ?? 'device');
       lastTier = route;
       if (route === 'device') {
+        player.stop(); // nothing of ours will play: let go of the output woken above
         const ds = await device.status();
         if (!ds.available) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `${ds.reason ?? 'This device has no voice the app can use.'} ${CHOOSE_ANOTHER}` }); return; }
       } else if (route === 'cloud') {
@@ -222,6 +228,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     /** The first-time card's Download: get the voice, then read what was asked for. */
     async download() {
       const p = pending; if (!p) return;
+      player.prime?.(); // the Download press is its own tap
       set({ phase: 'downloading', percent: 0, error: null, downloadFailed: false }); // `offer` stays, so the card keeps saying which voice
       const r = await bridge.download(state.offer?.lang ?? 'en').catch((e: Error) => ({ ok: false, error: e.message }));
       // `pending !== p`: another message may have asked for another language meanwhile.
@@ -240,7 +247,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       set({ ...IDLE, phase: 'reading', key: p.key, sessionId: p.sessionId, playing: true });
       await begin(p.key, sentences);
     },
-    dismissOffer() { pending = null; set({ ...IDLE }); },
+    dismissOffer() { pending = null; player.stop(); set({ ...IDLE }); },
     /** The failure notice's Try again: ask for the same message again. */
     retry() { return lastAsk ? self.start(lastAsk.key, lastAsk.text, lastAsk.sessionId, lastAsk.override) : Promise.resolve(); },
     dismissFailure() { if (state.phase === 'failed') set({ ...IDLE }); },

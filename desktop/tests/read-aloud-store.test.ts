@@ -39,7 +39,7 @@ function setup(st: TtsStatus, speak?: (req: any) => Promise<TtsSpeakResult>, opt
   const played: Array<{ onEnd: () => void; onNearEnd?: () => void }> = [];
   const player: ReadAloudPlayer = {
     schedule: vi.fn(async (_b, onEnd, onNearEnd) => { played.push({ onEnd, onNearEnd }); }),
-    pause: vi.fn(), resume: vi.fn(), stop: vi.fn(),
+    prime: vi.fn(), pause: vi.fn(), resume: vi.fn(), stop: vi.fn(),
   };
   const device: DeviceVoice = {
     status: vi.fn(async () => opts.device ?? { available: true, voices: [{ id: 'v1', name: 'Voice One', lang: 'en-US' }] }),
@@ -167,6 +167,17 @@ describe('the read-aloud store', () => {
     t.emit({ type: 'chunk', readId: 'someone-else', seq: 0, sentence: 0, sampleRate: 22050, samples: new Float32Array(4).buffer });
     await Promise.resolve();
     expect(t.played).toHaveLength(0);
+  });
+
+  it('wakes the sound output inside the tap, after ending the reading before it and before anything is awaited', async () => {
+    const t = setup(status());
+    const first = t.store.start('m1', 'One.');
+    expect(t.player.prime).toHaveBeenCalledTimes(1);
+    await first;
+    const second = t.store.start('m2', 'Two.');
+    expect(t.player.prime).toHaveBeenCalledTimes(2);
+    expect((t.player.prime as any).mock.invocationCallOrder[1]).toBeGreaterThan((t.player.stop as any).mock.invocationCallOrder.at(-1));
+    await second;
   });
 
   it('a free voice that stops once carries on from the sentence being heard, without a notice', async () => {
