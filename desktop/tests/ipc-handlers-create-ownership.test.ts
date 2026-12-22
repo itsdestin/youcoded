@@ -82,6 +82,7 @@ vi.mock('../src/main/harness/native-session-host', () => {
     async create(_opts: any) { /* no-op */ }
 
     getHarnessId(_id: string) { return undefined; }
+    getHarnessName(_id: string) { return undefined; }
 
     getBinding(_id: string) { return undefined; }
 
