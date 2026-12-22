@@ -294,6 +294,7 @@ export function bridgeMethods(wire: BridgeWire) {
       checkMyChrome: () => call('browser:check-my-chrome'),
       open: (req: Req<'browser:open'>) => call('browser:open', req),
       selection: (sessionId: string) => call('browser:selection', { sessionId }),
+      capture: (sessionId: string, picture: boolean) => call('browser:capture', { sessionId, picture }),
     },
     // Computer alerts (Settings → Notifications). Screens offer them only when capabilities.systemAlerts.
     alerts: {
@@ -379,6 +380,8 @@ export function bridgeMethods(wire: BridgeWire) {
     },
     fs: {
       readHead: (filePath: string, maxBytes?: number) => call('fs:read-head', { filePath, maxBytes }),
+      findFiles: (folder: string, query: string) => call('fs:find-files', { folder, query }),
+      savePastedText: (text: string) => call('fs:save-pasted-text', { text }),
     },
     arcade: {
       status: () => call('arcade:status'),

@@ -167,6 +167,9 @@ browser.answer#0 | browser:answer {} wait 30000 | = | = | reject unsupported
 browser.answer#1 | browser:answer {"sessionId":"s0","promptId":"s1","answer":"s2"} wait 30000 | = | = | reject unsupported
 browser.answer#2 | browser:answer {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"promptId":{"raw":true},"answer":3} wait 30000 | = | = | reject unsupported
 browser.cancelDownload | browser:cancel-download "<undefined>" wait 30000 | = | = | reject unsupported
+browser.capture#0 | browser:capture {} wait 30000 | = | = | reject unsupported
+browser.capture#1 | browser:capture {"sessionId":"s0","picture":"s1"} wait 30000 | = | = | reject unsupported
+browser.capture#2 | browser:capture {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"picture":{"raw":true}} wait 30000 | = | = | reject unsupported
 browser.checkMyChrome | browser:check-my-chrome "<undefined>" wait 30000 | = | = | reject unsupported
 browser.clearSignins | browser:clear-signins "<undefined>" wait 30000 | = | = | reject unsupported
 browser.closeSession#0 | browser:close-session {} wait 30000 | = | = | reject unsupported
@@ -350,6 +353,7 @@ engine.setContext#2 | engine:set-context {"contextSize":{"sessionId":"s","id":"i
 engine.status | engine:status "<undefined>" wait 30000 | = | = | reject unsupported
 firstRun.cancelAuth |  | "<undefined>" | "<undefined>" | "<undefined>"
 firstRun.connectLocalApp |  | {"ok":false,"message":"Setup runs on the computer itself."} | {"ok":false,"message":"Setup runs on the computer itself."} | {"ok":false,"message":"Setup runs on the computer itself."}
+firstRun.continueWithoutGit |  | "<undefined>" | "<undefined>" | "<undefined>"
 firstRun.getState |  | {"currentStep":"COMPLETE"} | {"currentStep":"COMPLETE"} | {"currentStep":"COMPLETE"}
 firstRun.localDownload |  | null | null | null
 firstRun.localSetup |  | null | null | null
@@ -372,9 +376,13 @@ folders.rename#2 | folders:rename {"folderPath":{"sessionId":"s","id":"i","toEnd
 folders.setDescription#0 | folders:set-description {} wait 30000 | = | = | reject unsupported
 folders.setDescription#1 | folders:set-description {"folderPath":"s0","description":"s1"} wait 30000 | = | = | reject unsupported
 folders.setDescription#2 | folders:set-description {"folderPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"description":{"raw":true}} wait 30000 | = | = | reject unsupported
+fs.findFiles#0 | fs:find-files {} wait 30000 | = | = | reject unsupported
+fs.findFiles#1 | fs:find-files {"folder":"s0","query":"s1"} wait 30000 | = | = | reject unsupported
+fs.findFiles#2 | fs:find-files {"folder":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"query":{"raw":true}} wait 30000 | = | = | reject unsupported
 fs.readHead#0 | fs:read-head {} wait 30000 | = | = | reject unsupported
 fs.readHead#1 | fs:read-head {"filePath":"s0","maxBytes":"s1"} wait 30000 | = | = | reject unsupported
 fs.readHead#2 | fs:read-head {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"maxBytes":{"raw":true}} wait 30000 | = | = | reject unsupported
+fs.savePastedText |  | null | null | null
 getFavorites | favorites:get "<undefined>" wait 30000 | = | = | reject unsupported
 getIncognito | game:getIncognito "<undefined>" wait 30000 | = | = | reject unsupported
 getPlatform | platform:get "<undefined>" wait 30000 | "linux" | "linux" | reject unsupported

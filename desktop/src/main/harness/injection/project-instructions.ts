@@ -1,4 +1,5 @@
 import { promises as fs } from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { fitProjectInstructions } from './injection-budget';
 
@@ -14,7 +15,24 @@ export interface ProjectInstructionFile {
   /** An unused second instructions file in the same folder (AGENTS.md wins), shown so
   *  a dropped file is never silent. */
   notUsed?: string;
+  /** The person's own every-project file, not one from the chat's folders. */
+  scope?: 'user';
+  /** The every-project file is there but could not be read (error code); nothing of it was sent. */
+  unreadable?: string;
 }
+
+/** The every-project instructions file, shared with Claude Code. */
+export function everyProjectInstructionsPath(): string {
+  return path.join(os.homedir(), '.claude', 'CLAUDE.md');
+}
+
+function openTag(f: { scope?: 'user'; name: string; path: string }, soleProjectFile: boolean): string {
+  // A different tag, with the full path: a bare "CLAUDE.md" would read as this project's own.
+  return f.scope === 'user'
+    ? `<user-instructions source="${f.path}">`
+    : `<project-instructions source="${soleProjectFile ? f.name : f.path}">`;
+}
+const closeTag = (f: { scope?: 'user' }) => (f.scope === 'user' ? '</user-instructions>' : '</project-instructions>');
 
 // `note` is shown to the person; the fitter's bracketed notices address the model,
 // so they are summarized, never copied.
@@ -26,9 +44,10 @@ function shortenedNote(fittedText: string): string {
 }
 
 export function renderProjectInstructionFiles(files: readonly ProjectInstructionFile[]): string | null {
+  const sole = files.filter(f => f.scope !== 'user').length === 1;
   const parts = files.filter(f => f.text).map(f => f.unwrapped
     ? f.text
-    : `<project-instructions source="${files.length === 1 ? f.name : f.path}">\n${f.text}\n</project-instructions>`);
+    : `${openTag(f, sole)}\n${f.text}\n${closeTag(f)}`);
   return parts.length ? parts.join('\n\n') : null;
 }
 
@@ -44,8 +63,24 @@ export async function prepareProjectInstructions(cwd: string, budgetTokens: numb
     if (parent === dir) break;
     dir = parent;
   }
-  const sources: Array<{ path: string; name: string; full: string; notUsed?: string }> = [];
+  const sources: Array<{ path: string; name: string; full: string; notUsed?: string; scope?: 'user' }> = [];
   const seen = new Set<string>();
+  // Shown in the pop-up but sending nothing: an unreadable every-project file. An empty one counts as none.
+  const silent: ProjectInstructionFile[] = [];
+  // First, so it reads as the broadest and yields room to every project file. Not for evaluator fixtures.
+  if (!fixtureBoundary) {
+    const file = everyProjectInstructionsPath();
+    const own = { path: file, name: 'CLAUDE.md', scope: 'user' as const };
+    try {
+      const full = await fs.readFile(file, 'utf8');
+      // A home-folder CLAUDE.md that links here must not load a second time.
+      seen.add(await fs.realpath(file).catch(() => file));
+      if (full.trim()) sources.push({ ...own, full });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? 'unknown';
+      if (code !== 'ENOENT') silent.push({ ...own, full: '', text: '', truncated: false, unreadable: code });
+    }
+  }
   for (const folder of dirs) {
     for (const name of ['AGENTS.md', 'CLAUDE.md']) {
       const file = path.join(folder, name);
@@ -72,14 +107,15 @@ export async function prepareProjectInstructions(cwd: string, budgetTokens: numb
   }
   // Count every byte of the final text; no empty per-file wrappers.
   const budget = Math.max(0, Math.floor(budgetTokens * 4));
-  const wrappers = sources.reduce((n, s) => n + `<project-instructions source="${sources.length === 1 ? s.name : s.path}">\n\n</project-instructions>`.length, 0)
+  const sole = sources.filter(s => s.scope !== 'user').length === 1;
+  const wrappers = sources.reduce((n, s) => n + `${openTag(s, sole)}\n\n${closeTag(s)}`.length, 0)
     + Math.max(0, sources.length - 1) * 2;
   const notices = sources.map(s => `[Read ${s.path}: shortened.]`);
-  const omitted = (text: string | null): ProjectInstructionFile[] => sources.map((source, i) => ({
+  const omitted = (text: string | null): ProjectInstructionFile[] => [...silent, ...sources.map((source, i) => ({
     ...source, text: i === 0 ? (text ?? '') : '', truncated: true,
     note: LEFT_OUT,
     ...(i === 0 && text ? { unwrapped: true } : {}),
-  }));
+  }))];
   if (wrappers + notices.reduce((n, s) => n + s.length, 0) > budget) {
     const detailed = `[Project instructions omitted. Read ${sources.map(s => s.path).join(', ')}.]`;
     const brief = '[Project instructions omitted.]';
@@ -101,5 +137,5 @@ export async function prepareProjectInstructions(cwd: string, budgetTokens: numb
     fittedFiles[index] = { ...source, text, truncated,
       ...(truncated ? { note: text === notices[index] ? LEFT_OUT : shortenedNote(text) } : {}) };
   }
-  return fittedFiles;
+  return [...silent, ...fittedFiles];
 }
