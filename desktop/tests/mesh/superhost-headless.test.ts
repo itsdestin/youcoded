@@ -553,6 +553,14 @@ describe('pairing a box with no screen', () => {
       expect(b.out).toContain('It could not be set to start at login, so the super-host is off.');
     });
 
+    it('Ctrl+C while waiting for the copy to answer says nothing about a failed start', async () => {
+      const b = await setUp({ comesUp: false }); let done: Promise<unknown> = Promise.resolve(); let fire: () => void = () => undefined; const out: string[] = [];
+      const startBackend = async () => ({ kill: () => undefined, done: () => { fire(); return true; } });
+      const cli: CliEnv = { ...b.cli, startBackend, onInterrupt: (fn) => { fire = () => { done = Promise.resolve(fn()); }; return () => undefined; } };
+      expect(await runCli(['setup'], cli, io([], out))).toBe(130); await done;
+      expect(out.join('\n')).not.toContain('did not start');
+    });
+
     // ---- review F4, new: never two copies on one data folder
     it.each(['active', 'activating'])('a service that is %s but not answering yet is stopped before setup starts its own, and started again if setup gives up', async (state) => {
       const b = await setUp({ enabled: true, comesUp: false }); let stopped = false;

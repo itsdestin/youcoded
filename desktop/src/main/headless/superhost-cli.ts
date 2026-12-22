@@ -248,6 +248,8 @@ function setupChanges() {
         for (const u of undos.splice(0).reverse()) await u().catch(() => undefined /* benign: the rest must still be undone */);
       })());
     },
+    /** Leave at once when setup is no longer wanted, so a failure the cancelling itself caused is not reported as one. */
+    check(): void { if (undoing) throw new Unwanted(); },
     /** Setup finished: what it changed is what the person asked for. */
     keep: (): void => { undos.length = 0; },
   };
@@ -305,6 +307,7 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
   if (!target && (await dataFolderInUse(p.userData))) {
     io.print('The super-host is still starting. Waiting for it...');
     target = await waitForUp(c, io, p.socket, () => false);
+    tx.check();
     if (!target) { io.print(`It did not start. Look at ${p.log}.`); return 1; }
   }
   if (!target) {
@@ -330,6 +333,7 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
     } catch (e) { if (e instanceof Unwanted) throw e; io.print(`Could not start it. Look at ${p.log}.`); return 1; }
     started = true;
     target = await waitForUp(c, io, p.socket, () => ours?.done?.() ?? false);
+    tx.check();
     if (!target) { io.print(`It did not start. Look at ${p.log}.`); return 1; }
   }
   const t = target;
