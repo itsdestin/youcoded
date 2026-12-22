@@ -100,6 +100,8 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     // the person on the host screen compares the number, then says yes
     const p = (await host.control!.post<any>('/pair/prompt')).prompt;
     await host.control!.post('/pair/decide', { conn: p.conn, approve: true });
+    await until(async () => (await joiner.control!.post<any>('/pair/join-status')).stage === 'await-agree', 'the new device is asked');
+    await joiner.control!.post('/pair/join-decide', { approve: true }); // its person confirms the number
     await until(async () => (await joiner.control!.post<any>('/pair/join-status')).done === true, 'the joiner to finish');
     return { hostSas, joinerSas, code, meeting };
   }

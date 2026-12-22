@@ -55,7 +55,7 @@ function pipeRun(E: Existing, N: NewDevice, adv: Adv = {}): Item[] {
     const deliver = adv.mangle ? adv.mangle(item, { q }) : [item];
     for (const d of deliver) {
       if (d.dir === 'N2E') for (const r of E.onMessage(d.conn, d.bytes)) q.push({ dir: 'E2N', conn: d.conn, bytes: r });
-      else if (d.conn === 'n1') for (const r of N.onMessage(d.bytes)) q.push({ dir: 'N2E', conn: 'n1', bytes: r });
+      else if (d.conn === 'n1') for (const r of [...N.onMessage(d.bytes), ...N.agree(true)]) q.push({ dir: 'N2E', conn: 'n1', bytes: r });
     }
   }
   return log;
@@ -66,7 +66,7 @@ function attacker(E: Existing, inv: Invite, guess: string, tag: string): NewDevi
   let msgs: Buffer[] = [A.start()];
   for (let i = 0; i < 10 && msgs.length; i++) {
     const next: Buffer[] = [];
-    for (const m of msgs) for (const r of E.onMessage(tag, m)) next.push(...A.onMessage(r));
+    for (const m of msgs) for (const r of E.onMessage(tag, m)) next.push(...A.onMessage(r), ...A.agree(true));
     msgs = next;
   }
   return A;
@@ -90,7 +90,7 @@ describe('typed code, honest devices, a recording pipe', () => {
     expect(N.result.sas).toMatch(new RegExp(`^\\d{${SAS_DIGITS}}$`));
   });
   it('key confirmation happens BEFORE "Add this device?"; the name appears only then', () => {
-    expect(E.events).toEqual(['pake1', 'confirm-ok', 'prompt', 'welcome-sent']);
+    expect(E.events).toEqual(['pake1', 'confirm-ok', 'prompt', 'offer-sent', 'welcome-sent']);
     expect(prompts).toHaveLength(1);
     expect(prompts[0].name).toBe('Phone');
   });
@@ -288,7 +288,10 @@ describe('approval, expiry and what leaves E before "yes"', () => {
     expect(prompts).toHaveLength(1);
     expect(N.result).toBeNull();
     expect(E.events).not.toContain('welcome-sent');
-    const [welcome] = E.decide('n1', true);
+    // the yes here only asks the new device; its person's yes is what releases the welcome
+    expect(N.onMessage(E.decide('n1', true)[0])).toEqual([]);
+    expect(E.events).not.toContain('welcome-sent');
+    const [welcome] = E.onMessage('n1', N.agree(true)[0]);
     expect(N.onMessage(welcome)).toEqual([]);
     expect(N.result?.ok).toBe(true);
     expect(E.decide('n1', true)).toEqual([]); // a second yes does nothing
@@ -376,7 +379,10 @@ describe('what N refuses even from an authenticated E', () => {
     expect((N.result as { why: string }).why).toBe('bad roster');
   });
   it('a roster whose signatures are tampered', () => {
-    const N = pairWith((s) => { s.roster = [{ ...s.roster[0], at: 777 }]; });
+    // tampered after E has made its offer (E itself refuses to offer from a list that does not verify)
+    const { E, state } = makeSet();
+    const N = newDev(E.openInvite());
+    pipeRun(E, N, { mangle: (i) => { if (tOf(i.bytes) === 'offer') state.roster = [{ ...state.roster[0], at: 777 }]; return [i]; } });
     expect((N.result as { why: string }).why).toBe('bad roster');
   });
 });

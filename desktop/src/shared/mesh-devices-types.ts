@@ -123,8 +123,8 @@ export interface MeshHosting {
 
 /** This device while it joins another set (it typed or scanned a code). */
 export interface MeshJoining {
-  /** `connecting` = reaching the other device; `number` = the matching number is up, waiting for the other device's person; `combine` = both sides hold chats and this person is asked; `adding` = finishing; `done`; `failed`. */
-  stage: 'connecting' | 'number' | 'combine' | 'adding' | 'done' | 'failed';
+  /** `connecting` = reaching the other device; `number` = the matching number is up, waiting for the other device's person; `confirm` = this person compares the number and says it matches; `combine` = the same, with both device lists shown; `adding` = finishing; `done`; `failed`. */
+  stage: 'connecting' | 'number' | 'confirm' | 'combine' | 'adding' | 'done' | 'failed';
   number?: string;
   combine?: { together: Array<{ name: string }>; theirs: MeshHoldings | null; mine: MeshHoldings | null };
   failure?: MeshFailure;

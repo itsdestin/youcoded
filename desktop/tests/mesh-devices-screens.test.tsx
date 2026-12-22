@@ -462,20 +462,13 @@ describe('Join your devices', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(calls).toContainEqual(['joinDecide', false]));
   });
-  // WHY (two-computer test: the question said both sides hold chats and projects while both held none)
-  it('two sets joining with nothing on either side: the question is never shown, the joiner answers yes for the person', async () => {
+  // WHY (owner's decision 2026-12-22): the new device confirms the number itself, so no screen ever answers for the person. The button for it is not drawn yet.
+  it('a join waiting for this person to confirm the number is never answered by itself', async () => {
     const combine = { together: [{ name: 'Desktop' }], theirs: { chats: 0, projects: 0 }, mine: { chats: 0, projects: 0 } };
-    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine } });
+    current = state([DESKTOP], { joining: { stage: 'confirm', number: '47 29', combine } });
     await openDevices();
-    await waitFor(() => expect(calls).toContainEqual(['joinDecide', true, '47 29']));
-    expect(screen.queryByText('Combine your devices?')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Combine everything' })).toBeNull();
-  });
-  it('the real engine counts chats only (projects: null): two empty sides still skip the question', async () => {
-    const combine = { together: [{ name: 'Desktop' }], theirs: { chats: 0, projects: null }, mine: { chats: 0, projects: null } };
-    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine } });
-    await openDevices();
-    await waitFor(() => expect(calls).toContainEqual(['joinDecide', true, '47 29']));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(calls.filter((c) => c[0] === 'joinDecide')).toEqual([]);
     expect(screen.queryByText('Combine your devices?')).toBeNull();
   });
   it('the wording follows the real counts: "Both sides" only when both hold something, and an uncounted side is never called empty', async () => {

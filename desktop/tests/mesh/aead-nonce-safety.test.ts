@@ -107,7 +107,7 @@ describe('no (key, nonce) pair is ever used twice: pairing', () => {
     for (let steps = 0; q.length && steps < 100; steps++) {
       const m = q.shift() as typeof q[number];
       if (m.dir === 'E') for (const r of E.onMessage(m.conn, m.bytes)) q.push({ dir: 'N', bytes: r, conn: m.conn });
-      else for (const r of N.onMessage(m.bytes)) q.push({ dir: 'E', bytes: r, conn: m.conn });
+      else for (const r of [...N.onMessage(m.bytes), ...N.agree(true)]) q.push({ dir: 'E', bytes: r, conn: m.conn });
     }
   };
   it('three pairings against the same device use different keys, and inside one pairing each direction counts 0,1,...', () => {

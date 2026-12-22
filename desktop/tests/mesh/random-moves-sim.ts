@@ -214,11 +214,13 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     let toHost: Buffer[] = [as(joiner, () => dev[joiner].svc.joinStart({ room: Buffer.from(room, 'hex'), code }))];
     let decided = false;
     for (let i = 0; i < 20 && toHost.length; i++) {
-      const toJoiner = as(host, () => toHost.flatMap((m) => dev[host].svc.hostPairingMessage('c', m)));
+      const toJoiner: Buffer[] = [];
+      for (const m of toHost) toJoiner.push(...await as(host, () => dev[host].svc.hostPairingMessage('c', m)));
       toHost = [];
       for (const m of toJoiner) toHost.push(...(await as(joiner, () => dev[joiner].svc.joinMessage(m))).out);
       const p = dev[host].svc.pairingPrompt();
       if (p && !decided) { decided = true; for (const m of await as(host, () => dev[host].svc.hostPairingDecide(p.conn, true))) toHost.push(...(await as(joiner, () => dev[joiner].svc.joinMessage(m))).out); }
+      toHost.push(...(await as(joiner, async () => dev[joiner].svc.joinDecide(true))));
     }
   };
   /** Start `fn` as device `d` and move the clock until it answers. */

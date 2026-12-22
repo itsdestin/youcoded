@@ -13,7 +13,7 @@ let W: JoinWorld;
 afterEach(async () => { await W?.close(); });
 
 describe('two sets of one join', () => {
-  it('B (a set of one) pairs to A (a set of one): A\'s person is asked "Add this device?" with both lists, B\'s person is NOT asked a second question (design 2.4), and they end as ONE set with A\'s identity', async () => {
+  it('B (a set of one) pairs to A (a set of one): A\'s person is asked "Add this device?" with both lists, B\'s person confirms the number, and they end as ONE set with A\'s identity', async () => {
     W = await new JoinWorld().init();
     await W.boot('A', { holdings: async () => ({ chats: 630, projects: 9 }) }); await W.boot('B', { holdings: async () => ({ chats: 212, projects: 4 }) });
     await W.get('A').createSet(); await W.get('A').openRelay(); await W.get('B').createSet(); await W.get('B').openRelay();
@@ -24,7 +24,7 @@ describe('two sets of one join', () => {
     let asked = false;
     expect(W.get('B').isSetOfOne()).toBe(true);
     const { hostPrompt } = await W.pair('A', 'B', { onJoinPrompt: () => { asked = true; } });
-    expect(asked, 'a device whose set is only itself is not asked to combine').toBe(false);
+    expect(asked, 'the person at the new device confirms too').toBe(true);
     expect(hostPrompt!.joining!.counts).toEqual({ chats: 212, projects: 4 });
     // the host's screen names every device that will end up together (the joining one first), read from B's signed roster
     expect(hostPrompt!.joining!.devices.map((d) => d.name)).toEqual(['B']);

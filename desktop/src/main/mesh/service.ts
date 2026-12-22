@@ -371,8 +371,6 @@ export class MeshService {
   /** The joiner's own merge declaration was sent: this pairing is a join of two sets. */
   #merging = false;
   /** This join is by a device whose own set is only itself: it joins the other set without being asked (design 2.4); the host's person is still asked "Add this device?". */
-  #soloJoin = false;
-  #soloAgreed = false;
   /** The roster this device sent in its hello when it began a join: exactly what the host's person approved (the companions are these devices and no others). */
   #declared: SignedEntry[] = [];
   #sync: RelaySyncState;
@@ -2929,11 +2927,8 @@ export class MeshService {
     const p = this.#host?.prompt;
     return p ? { conn: p.conn, ...p.info } : null;
   }
-  hostPairingMessage(conn: string, bytes: Buffer): Buffer[] {
-    return this.#host ? this.#host.onMessage(conn, bytes) : [];
-  }
-  /** As hostPairingMessage, for a direct carrier of two sets joining: the joining person's yes builds the welcome, so the durable steps run here. */
-  async hostPairingMessageAsync(conn: string, bytes: Buffer): Promise<Buffer[]> {
+  /** One message from a direct carrier. The joining person's yes is what builds the welcome, so the durable steps (relay, device list) run here. */
+  async hostPairingMessage(conn: string, bytes: Buffer): Promise<Buffer[]> {
     return this.#host ? (await this.#host.onMessageAsync(conn, bytes)).out : [];
   }
   async hostPairingDecide(conn: string, approved: boolean): Promise<Buffer[]> {
@@ -2960,7 +2955,6 @@ export class MeshService {
     // (a relay that refuses this device while its own list still shows it is how a removed device finds out: that is a reason to refuse too, loudly)
     if (merge && (this.#removed || this.#relayRefusesMe || this.roster.isRemoved(this.id.deviceId))) throw new JoinRefused('removed-device');
     this.#merging = !!merge;
-    this.#soloJoin = !!merge && this.isSetOfOne(); this.#soloAgreed = false;
     this.#declared = merge ? merge.roster : [];
     this.#joiner = { j: new PairingJoiner(this.id, invite, { name: this.o.deviceName, platform: this.o.platform }, merge), identity: this.id };
     return this.#joiner.j.start();
@@ -2970,15 +2964,6 @@ export class MeshService {
     const jn = this.#joiner;
     if (!jn) return { out: [], stage: 'none', done: false };
     const out = jn.j.onMessage(bytes);
-    // WHY the joiner answers by itself: a device whose set is only itself is not "already paired with others" (design 2.4); the person who typed the code has already said what they want. The offer is still
-    // taken through the same step as a person's yes (`joinDecide`: it also says no when this device's own set is taking a join in), so nothing about the merge itself is skipped.
-    // WHY asked again here: the set may have grown since the join began (a companion was added meanwhile); then it is a real set and the person is asked as usual
-    if (this.#soloJoin && jn.j.offer && !this.#soloAgreed && !this.isSetOfOne()) this.#soloJoin = false;
-    if (this.#soloJoin && jn.j.offer && !this.#soloAgreed) {
-      this.#soloAgreed = true;
-      const more = this.joinDecide(true);
-      if (!this.#joinMeeting) out.push(...more);          // (through a meeting the answer is already sent; on a direct pipe it is returned with the rest)
-    }
     const res = jn.j.result;
     if (res && res.ok) {
       if (this.#merging) {
@@ -3010,14 +2995,14 @@ export class MeshService {
     this.#joiner = null; this.#merging = false;
     if (!this.#joinState.done) this.#joinState = { stage: 'failed', done: false, failed: 'declined-here' };
   }
-  /** Joiner, two sets joining: the screen's content once the host's person said yes: both device lists and what each side holds. Null before that (and for an ordinary pairing). */
+  /** Joiner: what is asked once the other device's person said yes (compare the number; both device lists and what each side holds). Null before that. */
   joinPrompt(): { mine: { devices: ReturnType<typeof summarize>; counts: HoldingCounts | null }; host: MergeOffer; sas?: string } | null {
     const offer = this.#joiner?.j.offer;
     const v = this.roster.verified;
-    if (!offer || !v) return null;
-    return { mine: { devices: summarize(v as RosterVerifier), counts: this.#holdings }, host: offer, sas: this.#joiner?.j.sas };
+    if (!offer || this.#joiner?.j.stage !== 'await-agree') return null;
+    return { mine: { devices: v ? summarize(v as RosterVerifier) : [], counts: this.#holdings }, host: offer, sas: this.#joiner.j.sas };
   }
-  /** Joiner, two sets joining: this device's person's answer. Returns the message for the pipe (and sends it when the meeting is the relay's). No: both devices stay exactly as they were. */
+  /** Joiner: this device's person's answer. Returns the message for the pipe (and sends it when the meeting is the relay's). No: both devices stay exactly as they were. */
   joinDecide(approve: boolean): Buffer[] {
     const jn = this.#joiner;
     if (!jn) return [];
