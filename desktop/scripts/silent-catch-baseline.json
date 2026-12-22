@@ -484,7 +484,7 @@
   "main/harness/tools/bash.ts": {
     "realPath": 1,
     "finish": 2,
-    "execute": 2
+    "execute": 1
   },
   "main/harness/tools/glob.ts": {
     "walk": 1
