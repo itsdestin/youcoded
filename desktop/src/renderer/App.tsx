@@ -1,6 +1,10 @@
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { nativeModelChangedHandler } from './state/session-model-update';
 import { useSessionRegistry } from './hooks/useSessionRegistry';
+import { useWindowOwnershipFeed } from './hooks/useWindowOwnershipFeed';
+import { TakeoverDialog } from './components/TakeoverDialog';
+import { ResumeModelDialog } from './components/ResumeModelDialog';
+import { CloseChatPrompt } from './components/CloseChatPrompt';
 import { useGuideTour } from './hooks/useGuideTour';
 import { usePhoneFirstScreen } from './hooks/usePhoneFirstScreen';
 import { useQuitPrompt } from './hooks/useQuitPrompt';
@@ -15,12 +19,11 @@ import { useAppBackButton } from './hooks/useAppBackButton';
 import { useHostStatusData } from './hooks/useHostStatusData';
 import { useChatFeeds } from './hooks/useChatFeeds';
 import { useArtifactFeeds } from './hooks/useArtifactFeeds';
-import { arriving, matchModelAlias, matchPermissionMode, NATIVE_MODES, type ViewMode } from './state/session-registry';
+import { arriving, matchModelAlias, matchPermissionMode } from './state/session-registry';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
-import { applyCloseChoices } from './state/close-prompt-writes';
 import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, pastPickFits, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
 import { countTyping, movedOn, placeNow, wasStartedHere, type ScreenPlace } from './state/screen-place';
@@ -30,13 +33,12 @@ import { registerPhoneNav } from './components/header/phone-tabs';
 import { usePhoneLayout } from './hooks/use-phone-layout';
 import { PhonePlaceFoot, usePhonePlaceSwipe } from './components/header/phone-place-nav';
 import WallpaperBackdrop from './components/WallpaperBackdrop';
-import { PhoneFirstSessionFrame, phoneNoChatYet, setPhoneNoChatYet } from './components/header/phone-first-session';
+import { PhoneFirstSessionFrame, phoneNoChatYet } from './components/header/phone-first-session';
 import { announceSwitch, announceNoSession, noteSwitchIntent, switchKindOf } from './state/switch-marks';
-import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
-import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
+import { markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer } from './state/chat-notice-store';
+import { raiseNotice, raiseCommandNotHere } from './state/raise-notice';
 import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
-import { sendClaudeCommand, stopClaudeTurn } from './state/claude-control';
-import { stopTurn, turnWatchOf } from './state/phone-actions';
+import { sendClaudeCommand } from './state/claude-control';
 import { createConversationQueueActions } from './state/conversation-queue-actions';
 import { SessionTerminal } from './components/SessionTerminal';
 import ChatView from './components/ChatView';
@@ -46,103 +48,79 @@ import HeaderBar, { BareHeaderBar } from './components/HeaderBar';
 import InputBar, { type InputBarHandle } from './components/InputBar';
 import { addToStoredDraft, moveStoredDraft } from './components/composer-draft-recovery';
 import StatusBar from './components/StatusBar';
-import { MODELS, type ModelAlias } from './components/StatusBar';
-import { modelChipFor, supportsAliasCycling } from './components/model-chip';
-import { isTypingTarget } from './utils/is-typing-target';
-import { isPlaceholderModelId, claudeAliasForModelId } from '../shared/model-ids';
+import { type ModelAlias } from './components/StatusBar';
+import { modelChipFor } from './components/model-chip';
 import { isClaudeCode, hasModelPickerPopup } from '../shared/session-capabilities';
 import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
 import { useAppScreens } from './shoot-app-screens';
 import { ScreenMark, useScreenOpen } from './shoot-mode';
-import { OPEN_LIBRARY_EVENT } from './utils/plugin-off-notice';
 import StartupNotices from './components/StartupNotices';
 import { DevWindowLabel } from './components/DevWindowLabel';
 
 import ErrorBoundary from './components/ErrorBoundary';
-import { AnchorTip, Button, CARD_LEVEL_1, Dialog, ErrorState, LoadingState, OneJobCard, OneJobText, StatusStrip, Toast } from './components/ui';
+import { Button, ErrorState, LoadingState, StatusStrip } from './components/ui';
 import ViewToggleHint from './components/ViewToggleHint';
-import { takeoverDialogCopy, HANDOFF_EXPLANATION } from './components/takeover-dialog-copy';
 import { runLeaseTakeoverGate } from './state/resume-lease-gate';
 import { createDrawerFilterStore } from './state/drawer-filter-store';
 import { buildSessionCreateArgs } from '../shared/session-create-args';
 import BrowserPanel from './components/browser/BrowserPanel';
-import { useBrowserRightPane } from './hooks/use-browser-right-pane';
 import TerminalRightSlot from './components/TerminalRightSlot';
-import { ChatProvider, useChatDispatch, useChatStore, useSessionIsThinking } from './state/chat-context';
-import { installTranscriptBatcher, flushTranscriptActions } from './state/transcript-batch';
-import { attachTranscriptFeed, attachSessionLiveFeed } from './state/screen-feed';
-import { useDropEndedSessionsOnReconnect, withAnnouncedName } from './state/session-list-sync';
+import { ChatProvider, useChatDispatch, useChatStore } from './state/chat-context';
+import { flushTranscriptActions } from './state/transcript-batch';
+import { useDropEndedSessionsOnReconnect } from './state/session-list-sync';
 import { loadSessionList } from './state/session-list-load';
 import {
   remotePlaceHost, remotePlaceStorages, readRemotePlace, writeRemotePlace, choosePlaceOnHydrate, chooseAfterDestroyed,
 } from './state/remote-place'; // (two lines joined to stay inside this file's line budget)
 import { chooseDesktopPlaceFromList, useSessionListLoaded } from './state/desktop-place';
 import { ArtifactProvider, createArtifactStore } from './state/ArtifactContext';
-import { createArtifactToolUseTracker } from './state/artifact-tool-use-tracker';
-import { createDeliverableAutoOpen } from './state/deliverable-auto-open';
-import { openFilepath } from './hooks/useOpenFilepath';
 import { useOnRemoteReconnect } from './hooks/useOnRemoteReconnect';
 import { useSendReconcile } from './hooks/useSendReconcile';
 import { useStaleSends } from './hooks/useStaleSends';
 import { REMOTE_REFRESH_EVENT } from './remote-events';
 import { useSessionDefaults } from './hooks/useSessionDefaults';
-import { showFirstRunWelcome, phoneShowsNewChatScreen } from './first-run-screen';
 // Central slash-command router — also used by the drawer so drawer-initiated
 // slash commands behave the same as typed ones (otherwise drawer bypasses InputBar's intercept).
 import { isAgyUsageCard } from './state/agy-slash-commands';
 import { dispatchSlashCommand, runsWithoutConnection, type DispatcherCallbacks, type DispatcherResult } from './state/slash-command-dispatcher';
 import { useStatusBarData, useStatusBarDispatch } from './hooks/useStatusBarProps';
 import { runNativeSlashAction, routeSlashResult } from './state/native-slash-actions';
-import { GameProvider, useGameState, useGameDispatch } from './state/game-context';
-import { applyHookEvent } from './state/hook-dispatcher';
-import { buildUsageSnapshot, pruneExpiredUsage, type SubscriptionUsage } from './state/usage-snapshot';
-import { invalidateProviderTypeCache, resolveProviderType, useModelProviderType } from './hooks/use-provider-type';
-import { sendBlock, canPtySend } from './state/pty-input-gate';
+import { GameProvider } from './state/game-context';
+import { buildUsageSnapshot, type SubscriptionUsage } from './state/usage-snapshot';
+import { resolveProviderType, useModelProviderType } from './hooks/use-provider-type';
+import { canPtySend } from './state/pty-input-gate';
 import { useBlockedSend } from './hooks/useBlockedSend';
 import { buildOutgoingMessage } from './components/outgoing-message';
-import type { SyncWarning } from '../main/sync-state';
-import { latestUnresolvedError, type SyncStatusData } from './components/sync-dot-state';
 import { usePromptDetector } from './hooks/usePromptDetector';
 import { markBootReady } from './boot-ready';
 import { decideFirstRun } from './state/first-run-launch';
 import { useVisualViewport } from './hooks/useVisualViewport';
-import { usePresence } from './hooks/usePresence';
-import { usePartyGame } from './hooks/usePartyGame';
-import { useChessGame } from './hooks/useChessGame';
 import { useRemoteAttentionSync } from './hooks/useRemoteAttentionSync';
 import { useSubmitConfirmation } from './hooks/useSubmitConfirmation';
-import { useSessionAttention, mergePeerSessionStatuses, mergeSummaryStatuses, withFailureDots, useStableStatuses } from './hooks/useSessionAttention';
-import { useAttentionSummary } from './hooks/useAttentionSummary';
-import { useDirectoryTimes, useMessageTimes, useOlderComputerReady, useSessionSummaries } from './hooks/useSessionSummaries';
+import { useDirectoryTimes, useMessageTimes } from './hooks/useSessionSummaries';
 import { usePresenceReport } from './hooks/usePresenceReport';
-import { useAttentionSound } from './hooks/useAttentionSound';
 import { useRemoteWatch } from './hooks/useRemoteWatch';
-import { useActiveSessionModel } from './hooks/useActiveSessionModel';
 import { useCompactionWatchdog } from './hooks/useCompactionWatchdog';
 import { useNativeSessionUsage, useNativeContextOverride, useNativeContextWindow, useNativeContextSize, useNativeEffort, useTurnsWithUsage } from './hooks/useNativeSessionUsage';
 import { useNativeSessionTotals } from './hooks/useNativeSessionTotals';
 import { useZoomControls } from './hooks/useZoomControls';
 import { useChromeMeasurements } from './hooks/useChromeMeasurements';
-import { broadcastExpandAll, broadcastCollapseAll, isInExpandAllMode } from './hooks/useExpandAllToggle';
 import { WelcomeAppIcon, ThemeMascot } from './components/Icons';
 import CommandDrawer from './components/CommandDrawer';
 import { TerminalScrollButtons } from './components/TerminalToolbar';
 import { InitializingCover } from './components/InitializingCover';
-import { useExpiredSignIns } from './hooks/useExpiredSignIns';
-import { composerDisabled, usePendingPromptActive, startedIds, announcedAsStarted, startedFromSummaries } from './state/startup-dialog-store';
+import { composerDisabled, usePendingPromptActive, startedIds, announcedAsStarted } from './state/startup-dialog-store';
 import MovedGate from './components/MovedGate';
 import { readBuddyStyle } from './components/BuddyStyleRow';
 import QuitSessionsPrompt from './components/QuitSessionsPrompt';
-import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { isSyncAlarm } from './state/sync-display-state';
-import CloseSessionPrompt, { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
+import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
 import PreferencesPopup from './components/PreferencesPopup';
 import { loadLastBinding, defaultRuntime, type Runtime } from './components/RuntimeBinding';
-import ModelPicker, { type ModelChoice } from './components/model/ModelPicker';
+import { type ModelChoice } from './components/model/ModelPicker';
 import ModelPickerPopup from './components/ModelPickerPopup';
 import type { ModelBinding } from '../shared/provider-types';
 import OpenTasksPopup from './components/OpenTasksPopup';
-import { SPECIALIST_SETTINGS_EVENT } from './components/SpecialistModelUnavailable';
 import { useSessionTasks } from './hooks/useSessionTasks';
 import { MarketplaceProvider } from './state/marketplace-context';
 import ThemeShareSheet from './components/ThemeShareSheet';
@@ -150,7 +128,7 @@ import ShareSheet from './components/ShareSheet';
 import { PageCreateDialog, usePageCreate, THEME_NEW_CHAT } from './components/pages/PageCreateDialog';
 import { setGlobalShortcutsBlocked } from './utils/shortcut-gate';
 
-import type { SkillEntry, PermissionMode, AttentionState, CommandEntry, SessionProvider, PastSession } from '../shared/types';
+import type { SkillEntry, PermissionMode, CommandEntry, SessionProvider, PastSession } from '../shared/types';
 import type { NativePermissionMode } from '../shared/permission-types';
 import { RESUMING_NATIVE, RESUMING_CLAUDE } from '../shared/session-title';
 import { createFirstPageLoader, type FirstPageLoader, type PageHint } from './state/first-page-loader';
@@ -158,7 +136,7 @@ import { createRefillRetry } from './state/refill-retry';
 
 import FirstRunView from './components/FirstRunView';
 import { getCapabilities, getPlatform, isRemoteMode, onConnectionModeChange } from './platform';
-import { inPhoneApp, phoneTerminalLayout } from './device';
+import { phoneTerminalLayout } from './device';
 import { NO_FOLDER_CWD } from '../shared/no-folder';
 import { deferredScreen } from './components/deferred-screen';
 import { markScreensReady, useScreensReady } from './state/screens-ready';
@@ -166,18 +144,15 @@ import { announce } from './utils/announce';
 import FloatingNotices from './components/FloatingNotices';
 import { showRoutineToast } from './state/floating-notices';
 import type { ScreenNoticeData } from './components/ScreenNotice';
-import { modelSwitchFailed, modelSwitchFailedAgain } from './utils/notice-words';
 import { BugReportPopup } from './components/development/BugReportPopup';
 import { AgyStartError } from './components/AgyStartError';
-import { handleAgySideUpdate, AGY_COMMAND_EVENT } from './state/agy-side-feed';
+import { AGY_COMMAND_EVENT } from './state/agy-side-feed';
 import { runSettingsCommand } from './state/run-settings-command';
 import { agyContextLeft, forgetAgySide, getAgySide } from './state/agy-side-store';
-import { agyGroupFor, type AgyUsage } from '../shared/agy-usage';
-import { noteAgyUsage } from './state/agy-usage-held';
+import { agyGroupFor } from '../shared/agy-usage';
 import { agyErrorCopy } from './utils/agy-error-copy';
 import { reportAgyFailure } from './state/agy-sign-in-retry';
-import { useAgyModeCycle } from './hooks/useAgyModeCycle';
-import { AgyNoticeDeclined, createWithAgyNotice, gateAgyNotice, noteAgyNotice, type StartAnswer } from './state/agy-notice';
+import { AgyNoticeDeclined, createWithAgyNotice, gateAgyNotice, type StartAnswer } from './state/agy-notice';
 import { AgyNoticeDialog } from './components/AgyNoticeDialog';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { refusedWhileDisconnected } from './state/not-connected';
@@ -187,7 +162,6 @@ import { forgetNativeStartup } from './state/native-startup-store';
 
 /** Remote access batch 2: where a phone's copy of the conversation stands. */
 type ConversationStatus = 'reconnecting' | 'restoring' | 'incomplete' | 'complete';
-import type { SessionStatusColor } from './components/StatusDot';
 import { ThemeProvider } from './state/theme-context';
 import { SkillProvider } from './state/skill-context';
 import { AccountProvider } from './state/account-context';
@@ -206,11 +180,8 @@ import { BuddyBarApp } from './components/buddy/BuddyBarApp';
 
 // ESC-passthrough: provider owns capture-phase ESC routing for overlays.
 // Mounted at app root so every overlay component is a descendant.
-import { EscCloseProvider, useEscStackEmpty, useEscStackDepth, useDismissTop, useEscClose } from './hooks/use-esc-close';
-import { useBrowserBackDismiss } from './hooks/use-browser-back';
+import { EscCloseProvider, useEscClose } from './hooks/use-esc-close';
 // Pure guard for the chat-focused ESC -> PTY forwarding listener below.
-import { shouldForwardEscToPty } from './state/should-forward-esc-to-pty';
-import { NARROW_VIEWPORT_QUERY } from './hooks/use-narrow-viewport';
 
 // Detect buddy mode from URL query param — computed at module scope, before component render
 const buddyMode = new URLSearchParams(
@@ -218,19 +189,15 @@ const buddyMode = new URLSearchParams(
 ).get('mode');
 
 // --- Sound notifications (shared engine) ---
-import { playSound } from './utils/sounds';
 // --- First-run guide: the buddy's tour and the tips after it ---
 import GuideTour from './components/guide/GuideTour';
 import GuideTipHost from './components/guide/GuideTipHost';
-import { findGuideAnchor } from './components/guide/GuideRing';
-import { requestGuideAdvance, requestGuideReset } from './components/guide/guide-events';
-import { armGuideForFreshInstall, bumpCounter, guideDoneAt, isGuidePending, markGuideDone } from './components/guide/guide-state';
+import { requestGuideAdvance } from './components/guide/guide-events';
+import { armGuideForFreshInstall, bumpCounter, isGuidePending } from './components/guide/guide-state';
 import { triggerTip } from './components/guide/tips';
 // --- First-time warnings: Skip permissions, Full auto, a small model ---
 import { useFocusComposerAfterSwitch } from './hooks/use-focus-composer-after-switch';
-import { useFirstTimeGate } from './components/FirstTimeWarning';
 import { NewSessionFields, useNewSessionForm } from './components/NewSessionForm';
-import type { GuideScreen } from './components/guide/guide-stops';
 
 // For call sites that need a REAL model to send to CC (new/resumed session
 // creation) rather than something to display — 'unknown' is only ever a
@@ -489,10 +456,6 @@ function AppInner() {
     claudeSessionId: string; projectSlug: string; projectPath: string; launchInNewWindow?: boolean; savedName?: string;
   } | null>(null);
   const [pendingNativeBinding, setPendingNativeBinding] = useState<ModelBinding | null>(null);
-  // True while the pre-resume picker's create is in flight — keeps the modal open
-  // (and its Resume button busy) until the create acks, so a failure doesn't close
-  // the modal over a silent nothing (Task 6 review ack-gap).
-  const [pendingNativeResuming, setPendingNativeResuming] = useState(false);
   // Shown when the user closes an active session — offers to mark it complete
   // in one step so it's hidden from the resume menu by default.
   const [closePromptFor, setClosePromptFor] = useState<string | null>(null);
@@ -741,7 +704,7 @@ function AppInner() {
   // Ends a compaction spinner this screen raised itself (hooks/useCompactionWatchdog.ts); the computer ends the ones it raised.
   useCompactionWatchdog(chatStore, dispatch);
 
-  const { gameState, gameDispatch, activeDrawerOpen, browserPaneOpen, lobby, game, gameConnection, chessConnection } =
+  const { gameState, gameDispatch, activeDrawerOpen, browserPaneOpen, lobby, gameConnection, chessConnection } =
     useGames({ sessionId, isLeader, artifactState, dispatchArtifact });
 
   const { sessionSummaries, sessionStatuses } =
@@ -1133,112 +1096,8 @@ function AppInner() {
     });
   }, [addListed, loadFirstPage, reportFillRound]);
 
-  // Multi-window ownership wiring (Phase 2 of detach feature).
-  // Subscribes to directory/leader/ownership pushes from main and mutates
-  // local session list + chat reducer in response. When this window acquires
-  // a session (via detach or re-dock), we request transcript replay so the
-  // reducer hydrates from disk — the reducer is deterministic from TRANSCRIPT_*
-  // events and uuid dedup handles any overlap with live events.
-  useEffect(() => {
-    const det = window.claude?.detach;
-    const getId = window.claude?.window?.getId;
-    if (getId) getId().then((id: number) => {
-      setMyWindowId(id);
-      // Stash globally so non-React code (SessionStrip drop resolution) can
-      // identify this window without threading a prop through every consumer.
-      (window as any).__youcodedWindowId = id;
-    }).catch(() => {});
-    if (!det) return;
-
-    const cleanupDir = det.onDirectoryUpdated?.((dir: any) => {
-      setWindowDirectory(dir);
-      // The directory snapshot carries leaderWindowId too. Pull it from every
-      // directory push so non-leader windows still learn who the leader is —
-      // main only fires WINDOW_LEADER_CHANGED when the id *changes* from the
-      // previously broadcast value, so window 2+ would otherwise never hear
-      // about the existing leader and stay stuck on "Connecting…" forever.
-      if (typeof dir?.leaderWindowId === 'number') setLeaderWindowId(dir.leaderWindowId);
-    });
-    const cleanupLeader = det.onLeaderChanged?.((id: number) => setLeaderWindowId(id));
-    // Pull the current directory immediately — the push from main may have
-    // fired before this effect ran (on a brand-new window, React mounts after
-    // registerWindow already broadcast, so we'd miss it). Same applies to the
-    // leader — hydrate both from this response.
-    det.getDirectory?.().then((dir: any) => {
-      if (!dir) return;
-      setWindowDirectory(dir);
-      if (typeof dir.leaderWindowId === 'number') setLeaderWindowId(dir.leaderWindowId);
-    }).catch(() => {});
-
-    // Named, not inline: BOTH the push (onOwnershipAcquired) and the pull
-    // (claimPending, below) run the identical acquisition. See claimPending's
-    // WHY — a fresh tear-off window is handed its session before this
-    // subscription exists, and that push is dropped, not queued.
-    const applyAcquired = (payload: any) => {
-      const { sessionId: sid, sessionInfo, freshWindow, refocusOnly } = payload;
-      if (refocusOnly) {
-        // Switcher asked us to focus an existing local session — just flip active.
-        setSessionId(sid);
-        return;
-      }
-      // WHY: a boot-time list can race the queued ownership payload. Even if
-      // it listed the session first, retain the transferred unsent draft.
-      if (registry.has(sid) && 'initialAttachments' in sessionInfo) registry.dispatch({ type: 'patch', id: sid,
-        patch: { initialInput: sessionInfo.initialInput, initialAttachments: sessionInfo.initialAttachments } });
-      // A transfer never fires session:created here. One already started on the source gets no "Initializing" cover.
-      registry.dispatch({ type: 'add', arriving: [arriving(sessionInfo, { started: !sessionInfo.awaitingStart })] });
-      dispatch({ type: 'SESSION_INIT', sessionId: sid });
-      if (freshWindow) setSessionId(sid);
-      // Fill from the computer's record (one-core R5-2): the newest page read to the end of the file, the record's recent past (a native
-      // answer still streaming exists only in memory) and what only memory holds (an ask still waiting, a helper's run, the idle
-      // marker). This used to be a page read here plus a separate replayLiveState call chained after it, and a Claude Code session's
-      // open ask was not part of it at all. Main holds this window's pushes for the session until the answer is out, so the answer
-      // and the live stream never overlap or leave a gap.
-      // Always fill (never `load`, which does nothing for an id this window already loaded or gave up on): the host holds this window's
-      // pushes for the conversation from the transfer until the answer is out, so a window that does not ask would sit frozen.
-      void firstPages.refill(sid, { fresh: true });
-    };
-
-    const cleanupAcquired = det.onOwnershipAcquired?.(applyAcquired);
-
-    // The pull half. A window created BY a tear-off is handed its session one
-    // statement after `new BrowserWindow()` — long before this React tree
-    // exists — and Electron DROPS a send with no listener rather than queueing
-    // it (measured on 41.10.7). Every tear-off into a fresh window therefore
-    // skipped the whole handoff: no history hydration (so the conversation
-    // ended at the moment the session was resumed), no "open on the session you
-    // just dragged", no re-send of an open permission ask. Main queues the
-    // payload for a window that has not pulled yet; this drains that queue.
-    det.claimPending?.().then((queued: any[]) => {
-      for (const payload of queued ?? []) applyAcquired(payload);
-    }).catch(() => {});
-
-    const cleanupLost = det.onOwnershipLost?.((payload: any) => {
-      const { sessionId: sid } = payload;
-      const remaining = registry.get().sessions.filter((s) => s.id !== sid);
-      registry.dispatch({ type: 'release', id: sid });
-      setSessionId((curr) => {
-        if (curr !== sid) return curr;
-        return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
-      });
-      // A model switch being checked on this chat would wait forever once another window has it.
-      forgetPendingSwitch(sid);
-      // Use SESSION_REMOVE — NOT SESSION_PROCESS_EXITED — because the session
-      // is still alive, just owned by another window now.
-      dispatch({ type: 'SESSION_REMOVE', sessionId: sid });
-    });
-
-    return () => {
-      cleanupDir?.();
-      cleanupLeader?.();
-      cleanupAcquired?.();
-      cleanupLost?.();
-    };
-  }, [dispatch, loadFirstPage]);
-
-  // (Removed) A mount effect used to fetch skills.list() and store it in a `skills`
-  // state that nothing ever read — a wasted IPC round-trip on every mount. The real
-  // skills provider is state/skill-context.tsx, which every consumer already uses.
+  useWindowOwnershipFeed({ registry, firstPages, setSessionId, setMyWindowId, setWindowDirectory, setLeaderWindowId,
+    onChatLeft: (sid) => forgetPendingSwitch(sid) });
 
   // Flush and reload session state when connection mode changes (local ↔ remote).
   // On Android, switching to remote means the WebSocket now talks to the desktop server —
@@ -3147,38 +3006,11 @@ function AppInner() {
         notice={welcomeBackMode ? null : resumeNotice}
         onNoticeDismiss={() => setResumeNotice(null)}
       />
-      <CloseSessionPrompt
-        open={closePromptFor !== null}
-        sessionName={sessions.find((s) => s.id === closePromptFor)?.name ?? closePromptName /* WHY live first: the prompt renames now (close-session-1); a peer window's session keeps its captured name */}
-        sessionId={closePromptFor}
-        onCancel={() => { setClosePromptFor(null); setClosePromptName(undefined); }}
-        onCloseAnyway={() => {
-          // WHY (W-2): after a failed save, the person may close without the choices that would not land.
-          const id = closePromptFor;
-          if (id) { const n = closePromptName ?? sessions.find((s) => s.id === id)?.name; lastClosedRef.current = { id, name: n }; closeNow(id, n); }
-          setClosePromptFor(null);
-          setClosePromptName(undefined);
-        }}
-        onConfirm={async (result) => {
-          const id = closePromptFor;
-          if (!id) return [];
-          // Every field is a DELTA vs. what the prompt loaded on open — reserved
-          // flags whose value moved, tags toggled on/off, the note if it changed.
-          // `flags` carries a VALUE per entry, not just a list to set true — a
-          // Priority the user un-toggled has to be cleared, the same way an
-          // un-toggled tag is (see CloseSessionPrompt's onConfirm doc comment).
-          // WHY awaited, and the chat stays open when a write fails (R-1, code review 2026-11-18): these were
-          // fire-and-forget with the failure swallowed, so a tag, pin or note the person chose vanished
-          // when the chat closed. The prompt shows which parts failed and offers Try again.
-          const failed = await applyCloseChoices(id, result);
-          if (failed.length > 0) return failed;
-          const n = closePromptName ?? sessions.find((s) => s.id === id)?.name;
-          lastClosedRef.current = { id, name: n };
-          closeNow(id, n);
-          setClosePromptFor(null);
-          setClosePromptName(undefined);
-          return [];
-        }}
+      <CloseChatPrompt
+        chatId={closePromptFor}
+        name={sessions.find((s) => s.id === closePromptFor)?.name ?? closePromptName /* WHY live first: the prompt renames now; a peer window's chat keeps its captured name */}
+        onDismiss={() => { setClosePromptFor(null); setClosePromptName(undefined); }}
+        onClose={(id, name) => { lastClosedRef.current = { id, name }; closeNow(id, name); }}
       />
       <PreferencesPopup
         open={preferencesOpen}
@@ -3315,121 +3147,19 @@ function AppInner() {
       <FloatingNotices />
       {/* "Report bug" on a model switch that failed twice (memoWhileClosed would be overkill: it renders nothing while closed). */}
       {modelReportOpen && <BugReportPopup open onClose={() => setModelReportOpen(false)} context={{ surface: 'Model switch' }} />}
-      {/* Plan 2b Task 9 — conversation-lease takeover dialog (3-state redesign,
-          Destin sign-off 2026-07-23). L2 popup via the shared Scrim/OverlayPanel
-          primitives (theme-driven scrim/blur/shadow; PITFALLS → Overlays). Plain
-          words, no status glyphs. 'confirm' asks to take a live session over;
-          'force' asks after a DELIVERED request went unanswered; 'undeliverable'
-          is the honest state where the hub never reached the holder at all — see
-          takeover-dialog-copy.ts for why these are worded differently (never
-          blame a device for "not responding" to a request it never received). */}
-      {takeoverPrompt && (() => {
-        const copy = takeoverDialogCopy(takeoverPrompt.phase, takeoverPrompt.device);
-        // Bold just the device name within `lead` for the two richer phases —
-        // the copy module returns plain interpolated strings (no JSX
-        // dependency, so its output stays pinnable); splitting here is the only
-        // place that needs to know about the `font-medium` span.
-        const boldDevice = (text: string) => {
-          const idx = text.indexOf(takeoverPrompt.device);
-          if (idx === -1) return text;
-          return (
-            <>
-              {text.slice(0, idx)}
-              <span className="font-medium">{takeoverPrompt.device}</span>
-              {text.slice(idx + takeoverPrompt.device.length)}
-            </>
-          );
-        };
-        const infoTip = (
-          <AnchorTip label="How taking over works" title="Taking over a conversation" className="ml-1 -mb-px align-middle">
-            <p>{HANDOFF_EXPLANATION}</p>
-          </AnchorTip>
-        );
-        return (
-          <>
-            {/* WHY titled, with the ✕ (final-fixes#Q-TO, Destin approved "Take over this conversation?"
-                / "That device can't be reached": it was the one popup with no title and no ✕) and the
-                shared one-job layout (popup-cards-2/-3): one card holding the words and the stacked
-                buttons, main on top, in every phase. Wording unchanged. */}
-            <Dialog
-              screen={`chat/takeover/${takeoverPrompt.phase}`}
-              open
-              onClose={() => resolveTakeover(false)}
-              size="panel"
-              title={takeoverPrompt.phase === 'undeliverable' ? 'That device can’t be reached' : 'Take over this conversation?'}
-            >
-              {(() => {
-                const actions = <>
-                  <Button onClick={() => resolveTakeover(true)}>{takeoverPrompt.phase === 'claim-denied' ? 'Try again' : 'Take over'}</Button>
-                  <Button variant="secondary" onClick={() => resolveTakeover(false)}>{takeoverPrompt.phase === 'claim-denied' ? 'Leave it' : 'Never mind'}</Button>
-                </>;
-                // Every phase boxed alike (popup-cards-6#T-1, Destin: ask/taken back "should have the
-                // box/card styling of no answer/cant reach") — no short-question exception here.
-                return <OneJobCard actions={actions}>
-                  <OneJobText><p>{boldDevice(copy.lead)}{infoTip}</p>{copy.consequence && <p>{copy.consequence}</p>}</OneJobText>
-                </OneJobCard>;
-              })()}
-            </Dialog>
-          </>
-        );
-      })()}
-      {/* Task 6 — pre-resume model picker for a native conversation resumed
-          from a call site with no inline picker of its own (the Resume
-          Browser's expanded row has one and never opens this — see
-          pendingNativeResume's doc comment above). Same unified <ModelPicker>
-          as the Resume Browser, SCOPED to native (a resume cannot move a
-          conversation across runtimes, so offering Claude models here would be
-          a pick that cannot be honoured). Resume stays disabled until a binding
-          exists — Destin's ruling forbids auto-launching one. Cancel discards
-          the pending resume entirely (no partial/implicit resume). */}
+      {takeoverPrompt && <TakeoverDialog prompt={takeoverPrompt} onAnswer={resolveTakeover} />}
       {pendingNativeResume && (
-        <>
-          <Dialog
-            screen="chat/resume/pick-model" open
-            // Dismissal stays suppressed while the resume is in flight.
-            onClose={() => { if (pendingNativeResuming) return; if (pendingNativeResume) giveBackPastMessageRef.current(pendingNativeResume.claudeSessionId); setPendingNativeResume(null); setPendingNativeBinding(null); }}
-            // WHY no card: the dropdown and buttons sit bare (popup-cards-2#A-4, Destin: "fine as bare dropdown w buttons").
-            size="panel" title="Choose a model to resume with" busy={pendingNativeResuming}
-          >
-            <div className="flex flex-col gap-3"><ModelPicker
-              value={pendingNativeBinding ? { runtime: 'native', providerId: pendingNativeBinding.providerId, modelId: pendingNativeBinding.modelId } : null}
-              onSelect={(c) => { if (c.runtime === 'native') setPendingNativeBinding({ providerId: c.providerId, modelId: c.modelId }); }}
-              includeClaude={false}
-              onManageModels={() => { setProvidersAutoOpen(true); setSettingsOpen(true); }}
-            />
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="secondary"
-                size="lg"
-                disabled={pendingNativeResuming}
-                onClick={() => { if (pendingNativeResume) giveBackPastMessageRef.current(pendingNativeResume.claudeSessionId); setPendingNativeResume(null); setPendingNativeBinding(null); }}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                size="lg"
-                disabled={!pendingNativeBinding || pendingNativeResuming}
-                onClick={async () => {
-                  const p = pendingNativeResume;
-                  const binding = pendingNativeBinding;
-                  if (!p || !binding) return;
-                  // Keep the modal open until the create acks (Task 6 review ack-gap).
-                  // On success it closes; on failure it stays open — handleResumeSession
-                  // has already surfaced the honest reason via a toast — so the user
-                  // can retry or pick a different model instead of facing a blank pill.
-                  setPendingNativeResuming(true);
-                  const ok = await handleResumeSession(p.claudeSessionId, p.projectSlug, p.projectPath, undefined, undefined, p.launchInNewWindow, 'native', binding, p.savedName);
-                  setPendingNativeResuming(false);
-                  if (ok) { setPendingNativeResume(null); setPendingNativeBinding(null); }
-                }}
-              >
-                {pendingNativeResuming ? 'Resuming…' : 'Resume'}
-              </Button>
-            </div>
-            </div>
-          </Dialog>
-        </>
+        <ResumeModelDialog
+          binding={pendingNativeBinding}
+          onBinding={setPendingNativeBinding}
+          onCancel={() => { giveBackPastMessageRef.current(pendingNativeResume.claudeSessionId); setPendingNativeResume(null); setPendingNativeBinding(null); }}
+          onResume={async (binding) => {
+            const p = pendingNativeResume;
+            const ok = await handleResumeSession(p.claudeSessionId, p.projectSlug, p.projectPath, undefined, undefined, p.launchInNewWindow, 'native', binding, p.savedName);
+            if (ok) { setPendingNativeResume(null); setPendingNativeBinding(null); }
+          }}
+          onManageModels={() => { setProvidersAutoOpen(true); setSettingsOpen(true); }}
+        />
       )}
       <ZoomOverlay
         zoomPercent={zoomPercent}
