@@ -23,7 +23,7 @@ function roster(devs: DeviceIdentity[]) {
   const push = (e: SignedEntry): void => { v.add(e); list.push(e); };
   push(makeGenesisEntry(devs[0], 'a', 'test', 1));
   for (const d of devs.slice(1)) push(makeAddEntry(devs[0], { name: 'x', platform: 'test', signKey: d.signKey, agreeKey: d.agreeKey }, seenForNextEntry(list, devs[0].deviceId), 2));
-  return rosterView(v, list);
+  return rosterView(v);
 }
 
 /** One device's copy of the chat: its conversation lines, plus how many bookkeeping lines it has (only the RAW chain sees those). */

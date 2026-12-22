@@ -26,7 +26,7 @@ const verifier = new RosterVerifier('first-admitted'); const rlist: SignedEntry[
   push(makeGenesisEntry(A, 'a', 'test', 1));
   for (const d of [B, C]) push(makeAddEntry(A, { name: 'x', platform: 'test', signKey: d.signKey, agreeKey: d.agreeKey }, seenForNextEntry(rlist, A.deviceId), 2));
 }
-const rview = rosterView(verifier, rlist);
+const rview = rosterView(verifier);
 const signKeyFor = (d: Buffer): Buffer | null => verifier.keyFor(hex(d)) ?? null;
 const link = { follow: () => {}, sendLive: () => true, sendDurable: async () => ({ counter: 1 }) };
 const mk = (cs: ControlStore): ControlStoreLike => ({ appendControl: (e) => cs.append(e), controlLog: (c) => cs.log(c), controlChats: () => cs.chats() });

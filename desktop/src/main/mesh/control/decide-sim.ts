@@ -23,7 +23,7 @@ import { encodeEntry } from '../crypto/roster';
 import { makeEntry, readStored, type NewEntry } from './entries';
 import { decide as realDecide, rootVersionId, tailVersionId, type DecideRoster } from './decide';
 import type { ParsedEntry } from './fold';
-import { makeHeld, rosterView } from './roster-view';
+import { rosterView } from './roster-view';
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 const sk = (o: unknown): unknown => Array.isArray(o) ? o.map(sk) : (o && typeof o === 'object') ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, sk((o as any)[k])])) : o;
@@ -36,7 +36,7 @@ const HEX: string[] = IDS.map((i) => i.deviceId.toString('hex'));
 const hexB = (h: string): Buffer => Buffer.from(h, 'hex');
 
 // The device duties of the prototype's FIXED profile, all on.
-const R = { loserRelease: true, anyOnBehalf: true, orphanClaim: true, adoptClaim: true, rosterGate: true, keepLonger: true, noOverwrite: true, selfParent: true, roleField: true, oldEra: true, reconcileAfterAdopt: true, hostNoPull: true, runFix: true, reversibleSetAside: true, lineageSetAside: true, backed: true };
+const R = { loserRelease: true, anyOnBehalf: true, orphanClaim: true, adoptClaim: true, rosterGate: true, keepLonger: true, noOverwrite: true, selfParent: true, roleField: true, oldEra: true, reconcileAfterAdopt: true, hostNoPull: true, runFix: true, reversibleSetAside: true, lineageSetAside: true };
 
 /** The decide under test. A harness self-test swaps in a broken one to prove the oracle can fail. */
 type DecideFn = (chat: string, es: ParsedEntry[], r: DecideRoster) => ReturnType<typeof realDecide>;
@@ -91,7 +91,7 @@ function makeWorld(cfg: any): any {
   return w;
 }
 function newDev(w: any, i: number, skew: number): any {
-  return { i, id: HEX[i], ident: IDS[i], skew, pool: new Map(), chain: [], tails: {}, fenced: false, active: false, witnessed: new Set(), cache: null, lost: undefined };
+  return { i, id: HEX[i], ident: IDS[i], skew, pool: new Map(), chain: [], tails: {}, fenced: false, active: false, cache: null, lost: undefined };
 }
 const devOf = (w: any, hex: string): any => w.devs.find((d: any) => d.id === hex);
 function pair(w: any, from: any, to: any): void { for (const [id, e] of from.pool) to.pool.set(id, e); to.active = true; to.cache = null; }
@@ -127,7 +127,7 @@ function rosterState(w: any, d: any): { verifier: RosterVerifier; list: SignedEn
     }
     pending = next;
   }
-  const out = { verifier, list, held, view: rosterView(verifier, list) };
+  const out = { verifier, list, held, view: rosterView(verifier) };
   w.rcache.set(key, out);
   return out;
 }
@@ -185,7 +185,7 @@ function reconcile(w: any, d: any): void {
   const v = view(w, d); const V = v;
   for (const [tid0, tl] of Object.entries<any>(d.tails)) {
     const tid = tid0.split('#')[0];
-    if (!(V.relVoid[tid] || v.void.includes(tid) || V.unbacked.includes(tid) || !v.isReady(tid) || !lineageOf(d, V).has(tid))) continue;
+    if (!(V.relVoid[tid] || !v.isReady(tid) || !lineageOf(d, V).has(tid))) continue;
     const T = d.pool.get(tid); if (!T) continue;
     if (d.chain.length >= T.body.atLines && ph(d.chain, T.body.atLines) === T.body.atHash) {
       const mine = d.chain.slice(T.body.atLines);
@@ -198,14 +198,14 @@ function reconcile(w: any, d: any): void {
   }
   for (const [tid, ls] of Object.entries<any>(d.lost || {})) {
     if (tid.includes('#')) continue;
-    const T = d.pool.get(tid); if (!T || !v.isReady(tid) || v.void.includes(tid) || V.relVoid[tid]) continue;
+    const T = d.pool.get(tid); if (!T || !v.isReady(tid) || V.relVoid[tid]) continue;
     if (!lineageOf(d, V).has(tid)) continue;
     const n = T.body.atLines; if (!(d.chain.length >= n && ph(d.chain, n) === T.body.atHash)) continue;
     if (d.chain.length > n && !d.tails[tid]) d.tails[tid] = d.chain.slice(n);
     d.chain = d.chain.slice(0, n).concat(ls); delete d.lost[tid];
   }
   for (const E of d.pool.values()) {
-    if (E.kind !== 'takeover' || E.chat !== C || !v.isReady(E.id) || v.void.includes(E.id) || V.relVoid[E.id]) continue;
+    if (E.kind !== 'takeover' || E.chat !== C || !v.isReady(E.id) || V.relVoid[E.id]) continue;
     if (!lineageOf(d, V).has(E.id)) continue;
     if (Object.values<any>(V.versions).some((x) => x.pending && x.candidates.includes(E.id))) continue;
     const n = E.body.atLines;
@@ -227,9 +227,7 @@ function reconcile(w: any, d: any): void {
   }
 }
 
-// A witness records what the device held WHEN IT LEARNED of a removal (5.1). So it is taken atomically on first holding the removal.
-function learnAll(w: any): void { for (const d of w.devs) if (d.active) witness(w, d); }
-function applyEvent(w: any, ev: any): void { applyEvent0(w, ev); learnAll(w); }
+function applyEvent(w: any, ev: any): void { applyEvent0(w, ev); }
 function applyEvent0(w: any, ev: any): void {
   const devs = w.devs; const d = ev.d !== undefined ? devs[ev.d] : null;
   const rng = mulberry(ev.seed || 1);
@@ -259,7 +257,6 @@ function applyEvent0(w: any, ev: any): void {
     case 'takeover': return takeover(w, d, ev);
     case 'release': return release(w, d);
     case 'relate': return relate(w, d);
-    case 'witness': return witness(w, d);
     case 'onbehalf': return onbehalf(w, d);
     case 'rename': case 'flag': case 'talk': case 'format': case 'delete': case 'restore': return attr(w, d, ev);
     case 'add': {
@@ -276,8 +273,7 @@ function applyEvent0(w: any, ev: any): void {
 function doRemove(w: any, d: any, tg: any): void {
   if (!d || !d.active || !tg || tg === d) return; const v = view(w, d);
   if (v.members[d.id] !== 'member' || v.members[tg.id] !== 'member') return;
-  const last = lastBy(w, d, tg.id);
-  emitRoster(w, d, 'remove', tg, makeHeld({ [C]: { lastEntry: last, segment: 0, lines: d.chain.length, backed: backedList(w, d) } }));
+  emitRoster(w, d, 'remove', tg, {});
 }
 // 5.2: a device takes lines only from a peer that is a member in ITS OWN view. (Control entries are still exchanged.)
 function accepts(w: any, to: any, from: any): boolean { return view(w, to).members[from.id] === 'member'; }
@@ -290,33 +286,17 @@ function adopt(w: any, a: any, b: any, rng: () => number, full: boolean): void {
     b.chain = a.chain.slice(0, k).map((l: any) => ({ ...l }));
   }
 }
-function backedList(w: any, d: any): string[] {
-  const v = view(w, d); const out: string[] = [];
-  for (const e of d.pool.values()) if ((e.kind === 'claim' || e.kind === 'takeover') && e.chat === C && v.isReady(e.id)) {
-    const h = headOf(e); if (d.chain.length >= h.lines && ph(d.chain, h.lines) === h.hash) out.push(e.id);
-  }
-  return out.sort();
-}
-// The last CONTROL entry of `target` this device holds (a cut-off is a position in the chat's control log).
-function lastBy(w: any, d: any, target: string): string | null {
-  let best: string | null = null, bs = -1;
-  for (const e of d.pool.values()) {
-    if (isRoster(e) || e.device !== target) continue;
-    const sz = closure(d.pool, e.id).size; if (sz > bs || (sz === bs && best !== null && e.id < best)) { bs = sz; best = e.id; }
-  }
-  return best;
-}
 // Rule 9 as an automatic duty (also run in settle): a member holding lines for a chat that has no valid host entry claims it.
 function orphan(w: any, d: any): void {
   if (!d || !d.active || !d.chain.length) return;
   const v = view(w, d); const V = mainV(v);
   if (!V || V.pending || v.isRemoved(d.id) || v.members[d.id] !== 'member') return;
-  if (V.hostEntry || v.unbacked.length) {
+  if (V.hostEntry ) {
     // Rule 9 adopt: a member whose copy is not a prefix of any copy a valid host entry stands for writes a claim for what it holds.
     if (!w.readded) return;
     const mine = d.chain.map((l: any) => l.id); const memo = (d.adoptMemo ||= new Set()); const key = mine.join(',');
     if (memo.has(key)) return;
-    const refs: string[][] = []; for (const e of d.pool.values()) if ((e.kind === 'claim' || e.kind === 'takeover') && e.chat === C && v.isReady(e.id) && !v.void.includes(e.id) && !v.unbacked.includes(e.id)) { if (w.snaps[e.id]) refs.push(w.snaps[e.id]); }
+    const refs: string[][] = []; for (const e of d.pool.values()) if ((e.kind === 'claim' || e.kind === 'takeover') && e.chat === C && v.isReady(e.id)) { if (w.snaps[e.id]) refs.push(w.snaps[e.id]); }
     // WHY the tie-break: two member devices holding the SAME diverging copy (a re-paired device and one that copied from it) each saw the other as the
     // reference and neither wrote the claim, so the copy stayed outside every version. Another device stands for mine only if its copy is longer, or
     // equal and its device id is lower; then exactly one of two identical copies claims. (A device-duty fix in the harness, not a decide rule.)
@@ -352,7 +332,7 @@ function takeover(w: any, d: any, ev: any): void {
   if (!d || !d.active) return; const v = view(w, d); const V = mainV(v);
   if (!V || V.pending || v.isRemoved(d.id) || v.members[d.id] !== 'member') return;
   // Rule 9: the chat has no valid host entry at all and no takeover can name one as parent: write a fresh claim for what this device holds.
-  if (!V.hostEntry && !v.unbacked.length) { if (d.chain.length === 0) return; claim(w, d, false); d.fenced = false; return; }
+  if (!V.hostEntry ) { if (d.chain.length === 0) return; claim(w, d, false); d.fenced = false; return; }
   if (V.host === d.id) return;
   if (d.chain.length === 0) return;
   let reason: string, n: number;
@@ -373,7 +353,7 @@ function takeover(w: any, d: any, ev: any): void {
   }
   const v2 = view(w, d); const V2 = mainV(v2); if (!V2) return;
   // realism gate (not a design rule): a device only takes over a version whose lines it actually holds up to the point.
-  const refDev = V2.host ? devOf(w, V2.host) : null; if (!V2.hostEntry && !v2.unbacked.length) return;
+  const refDev = V2.host ? devOf(w, V2.host) : null; if (!V2.hostEntry ) return;
   const refChain = (refDev ? refDev.chain.concat(Object.values<any>(refDev.tails).flat()) : []).map((l: any) => l.id);
   const snap = w.snaps[V2.hostEntry] || [];
   const mine = d.chain.slice(0, n).map((l: any) => l.id);
@@ -382,7 +362,7 @@ function takeover(w: any, d: any, ev: any): void {
   // Rule 4: the takeover also names, as parents, this device's OWN host entries that are still tips.
   let parent: string[] = V2.hostEntry ? [V2.hostEntry] : [];
   const named = new Set<string>(); for (const e of d.pool.values()) if (e.kind === 'takeover') for (const p of e.body.parent) named.add(p);
-  const own = [...d.pool.values()].filter((e: any) => (e.kind === 'claim' || e.kind === 'takeover') && e.chat === C && hostDev(e) === d.id && v2.isReady(e.id) && !v2.void.includes(e.id) && !named.has(e.id) && !parent.includes(e.id)).map((e: any) => e.id);
+  const own = [...d.pool.values()].filter((e: any) => (e.kind === 'claim' || e.kind === 'takeover') && e.chat === C && hostDev(e) === d.id && v2.isReady(e.id) && !named.has(e.id) && !parent.includes(e.id)).map((e: any) => e.id);
   if (own.length) parent = [...new Set([...parent, ...own])].sort();
   // WHY: entries.ts refuses a takeover with no parent unless it says 'host-removed' (control.test.ts proves a hostile one is refused loudly). The real host-change.takeOver
   // now says exactly this when no host entry is left to name (host-change-service.test.ts), so the simulated device does the same.
@@ -420,7 +400,7 @@ function release(w: any, d: any): void {
 function relate(w: any, d: any): void {
   if (!d || !d.active) return; const v = view(w, d); const V = mainV(v); if (v.isRemoved(d.id)) return; if (!V || !V.pending) return;
   const M = V.candidates.map((id: string) => d.pool.get(id));
-  const have = new Set<string>(); for (const e of d.pool.values()) if (e.kind === 'relation' && v.isReady(e.id) && !v.void.includes(e.id)) have.add([e.body.a, e.body.b].sort().join('|'));
+  const have = new Set<string>(); for (const e of d.pool.values()) if (e.kind === 'relation' && v.isReady(e.id)) have.add([e.body.a, e.body.b].sort().join('|'));
   for (let i = 0; i < M.length; i++) for (let j = i + 1; j < M.length; j++) {
     const key = [M[i].id, M[j].id].sort().join('|'); if (have.has(key)) continue;
     let a = M[i], b = M[j]; let ha = headOf(a), hb = headOf(b);
@@ -440,16 +420,6 @@ function relate(w: any, d: any): void {
       prefix = ha.lines === hb.lines ? ha.hash === hb.hash : ph(d.chain, hb.lines) === hb.hash;
     }
     emitCtl(w, d, { kind: 'relation', a: M[i].id, b: M[j].id, prefix });
-  }
-}
-function witness(w: any, d: any): void {
-  if (!d || !d.active) return; const v = view(w, d); const rs = d.cache.rs;
-  for (const Rm of [...d.pool.values()].filter((e: any) => e.kind === 'remove' && rs.held.has(e.id))) {
-    if (Rm.device === d.id || d.witnessed.has(Rm.id)) continue; if (v.isRemoved(d.id)) continue;
-    d.witnessed.add(Rm.id);
-    w.t++;
-    const e = signEntry(d.ident, { kind: 'witness', body: { removal: hexB(Rm.id), held: makeHeld({ [C]: { lastEntry: lastBy(w, d, Rm.device), segment: 0, lines: d.chain.length, backed: backedList(w, d) } }) }, seen: rosterSeen(w, d), at: 1e10 + w.t * 1000 + d.skew });
-    const x = wrapRoster(e, d.id); d.pool.set(x.id, x); d.cache = null; w.stat.entries++;
   }
 }
 function ownLines(w: any, d: any, E: any, h: { lines: number; hash: string }, owner: string, oldEraOnly: boolean): any[] | null {
@@ -505,7 +475,7 @@ function attr(w: any, d: any, ev: any): void {
   // WHY the explicit version: a delete is about the version its author was looking at (design 5.4 rule 13, review F2b). The writer names that version by its stable id.
   else if (ev.t === 'delete') emitCtl(w, d, { kind: 'deleted', version: mainV(v).stableId ?? null });
   else if (ev.t === 'restore') {
-    const ds = [...d.pool.values()].filter((e: any) => e.kind === 'deleted' && v.isReady(e.id) && !v.void.includes(e.id)).sort((a: any, b: any) => (a.id < b.id ? -1 : 1));
+    const ds = [...d.pool.values()].filter((e: any) => e.kind === 'deleted' && v.isReady(e.id)).sort((a: any, b: any) => (a.id < b.id ? -1 : 1));
     if (!ds.length) return;
     const r = emitCtl(w, d, { kind: 'restored', deleted: ds[0].id }); w.restores.push({ id: r.id, saw: ds.map((x: any) => x.id) });
   }
@@ -521,9 +491,8 @@ export function settle(w: any): number {
       for (const [id, e] of a.pool) b.pool.set(id, e);
       b.cache = null; reconcile(w, b);
       if (isPrefix(b.chain, a.chain) && accepts(w, b, a) && !(() => { const m = mainV(view(w, b)); return m && m.host === b.id; })()) b.chain = a.chain.map((l: any) => ({ ...l }));
-      learnAll(w);
     }
-    for (const d of w.devs) if (d.active) { view(w, d); reconcile(w, d); witness(w, d); relate(w, d); release(w, d); onbehalf(w, d); orphan(w, d); learnAll(w); }
+    for (const d of w.devs) if (d.active) { view(w, d); reconcile(w, d); relate(w, d); release(w, d); onbehalf(w, d); orphan(w, d); }
     if (stateKey(w) === before && round > 0) return round;
   }
   return -1;
@@ -562,7 +531,7 @@ export function check(w: any): Fail[] {
   const V = out;
   // P9 liveness: nothing pending at the end
   for (const [id, v] of Object.entries<any>(V.versions)) if (v.pending) fails.push({ prop: 'P9-pending', detail: 'version ' + id.slice(0, 8) + ' still pending after full exchange' });
-  const live = (e: ParsedEntry) => out.isReady(e.idHex) && !out.void.includes(e.idHex);
+  const live = (e: ParsedEntry) => out.isReady(e.idHex);
   // P10 format: the answer is the highest minAppVersion among valid `format` entries (never an older one)
   { const fmts = es.filter((e) => e.body?.kind === 'format' && live(e)); const want = fmts.length ? Math.max(...fmts.map((e) => (e.body as any).minAppVersion)) : null;
     if (V.minAppVersion !== want) fails.push({ prop: 'P10-format', detail: 'minVersion ' + V.minAppVersion + ' expected ' + want }); }
@@ -588,12 +557,12 @@ export function check(w: any): Fail[] {
     if (V.versions[id]) continue;
     if (V.aliases && V.aliases[id] && V.versions[V.aliases[id]]) { fails.push({ prop: 'P7s-canonical-changed', detail: id.slice(0, 8) }); continue; }
     const rts: string[] = (w.seenRoots && w.seenRoots[id]) || [];
-    const gone = rts.length > 0 && rts.every((r) => out.void.includes(r) || out.parked.includes(r) || V.unbacked.includes(r) || !pool.has(r));
-    const anchorVoid = rts.some((r) => rootVersionId(C, r) === id && (out.void.includes(r) || out.parked.includes(r) || V.unbacked.includes(r) || !pool.has(r)));
-    const relVoided = rts.length === 1 && tailVersionId(C, rts[0]) === id && [...pool.values()].some((r) => r.kind === 'released' && r.body.takeover === rts[0] && (out.void.includes(r.id) || out.parked.includes(r.id)));
+    const gone = rts.length > 0 && rts.every((r) => out.parked.includes(r) || !pool.has(r));
+    const anchorVoid = rts.some((r) => rootVersionId(C, r) === id && (out.parked.includes(r) || !pool.has(r)));
+    const relVoided = rts.length === 1 && tailVersionId(C, rts[0]) === id && [...pool.values()].some((r) => r.kind === 'released' && r.body.takeover === rts[0] && (out.parked.includes(r.id)));
     // WHY parked counts like void (the same exemption P3 already makes for a parked host entry): a release that cites a device which was never effectively introduced
     // (its introducer was removed before anyone else saw the add) is parked for ever, and the tail version it made goes with it; the design shows that as "checking" (round 15 C-13).
-    const relGone = !!(w.seenRel && w.seenRel[id]) && (!pool.has(w.seenRel[id]) || out.void.includes(w.seenRel[id]) || out.parked.includes(w.seenRel[id]));
+    const relGone = !!(w.seenRel && w.seenRel[id]) && (!pool.has(w.seenRel[id]) || out.parked.includes(w.seenRel[id]));
     // WHY the absorbed entries are walked too: a tail version "went back to the host" (design 5.3, version ids) also when a LATER takeover that names the tail's entry
     // as a parent was cancelled by a removal and then stood again, and a winner's relation says its copy contains that takeover's copy. The tail's lines are then
     // inside the winner (P3 still checks that), so its id means "the version it was merged into" -- the promise the design makes.
@@ -612,13 +581,13 @@ export function check(w: any): Fail[] {
     for (const v of Object.values<any>(V.versions)) if (v.host && v.host !== 'pending') { const hd = devOf(w, v.host); for (const l of hd.chain) A.add(l.id); }
     // a version whose host was removed still has its lines on every remaining device that holds the version's head
     for (const v of Object.values<any>(V.versions)) if (v.host === null && v.hostEntry) { const ref = w.snaps[v.hostEntry] || []; for (const d of act) if (!out.isRemoved(d.id) && ref.every((id: string, i: number) => d.chain[i] && d.chain[i].id === id)) for (const l of d.chain) A.add(l.id); }
-    for (const [eid, st] of Object.entries<any>(w.snaps)) { if (V.relVoid[eid] || out.void.includes(eid) || !pool.has(eid)) continue; for (const id of st) A.add(id); }
+    for (const [eid, st] of Object.entries<any>(w.snaps)) { if (V.relVoid[eid] || !pool.has(eid)) continue; for (const id of st) A.add(id); }
     for (const t of V.tails) if (t.fate === 'version' && t.release) for (const id of (w.relSnaps[t.release] || [])) A.add(id);
     for (const r of w.replies) {
       if (A.has(r.id)) continue;
       // a delete is per version (rule 13): a reply written under a deleted version goes with it (30 days, restorable), it is not "lost"
       if (V.versions[V.entryVersion[r.E] ?? V.main]?.deleted) continue;
-      if (out.void.includes(r.E) || V.unbacked.includes(r.E)) continue;                      // writer's host entry itself void (beyond removal cut-off)
+      if (out.parked.includes(r.E)) continue;                                               // the writer's host entry is not applied
       // writer's host entry parked for ever because its signer was never effectively introduced (the introducer was removed before anyone else saw the add): the
       // lines stay set aside on the devices that held them, nothing is deleted, and the design shows such an entry as "checking" (round 15 C-13), not as a version
       if (out.parked.includes(r.E)) continue;
@@ -644,7 +613,7 @@ export function gen(seed: number, opts: any = {}): { cfg: any; events: any[] } {
   };
   const evs: any[] = []; const len = opts.len || 25 + ri(W0(opts) ? 60 : 40); const P = opts.noRemove ? 0 : 1;
   const W = opts.wide;
-  const wts: Array<[string, number]> = W ? [['sync', 26], ['write', 14], ['takeover', 16], ['release', 5], ['relate', 5], ['part', 6], ['heal', 4], ['rename', 2], ['flag', 1], ['delete', 3], ['restore', 3], ['talk', 1], ['format', 2], ['add', n > 3 ? 4 : 0], ['remove', 7 * P], ['mutual', 4 * P], ['witness', 3 * P], ['onbehalf', 3 * P]] : [['sync', 28], ['write', 14], ['takeover', 12], ['release', 6], ['relate', 6], ['part', 5], ['heal', 4], ['rename', 2], ['flag', 2], ['delete', 1], ['restore', 1], ['talk', 1], ['format', 1], ['add', n > 3 ? 4 : 0], ['remove', 4 * P], ['witness', 3 * P], ['onbehalf', 3 * P]];
+  const wts: Array<[string, number]> = W ? [['sync', 26], ['write', 14], ['takeover', 16], ['release', 5], ['relate', 5], ['part', 6], ['heal', 4], ['rename', 2], ['flag', 1], ['delete', 3], ['restore', 3], ['talk', 1], ['format', 2], ['add', n > 3 ? 4 : 0], ['remove', 7 * P], ['mutual', 4 * P], ['onbehalf', 3 * P]] : [['sync', 28], ['write', 14], ['takeover', 12], ['release', 6], ['relate', 6], ['part', 5], ['heal', 4], ['rename', 2], ['flag', 2], ['delete', 1], ['restore', 1], ['talk', 1], ['format', 1], ['add', n > 3 ? 4 : 0], ['remove', 4 * P], ['onbehalf', 3 * P]];
   const tot = wts.reduce((s, x) => s + x[1], 0);
   for (let i = 0; i < len; i++) {
     let r = rng() * tot, t = 'sync'; for (const [k, wt] of wts) { if ((r -= wt) < 0) { t = k; break; } }

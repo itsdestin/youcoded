@@ -60,7 +60,7 @@ export interface ControlFrame { group: string; header: { kind: string; from: Buf
 export interface ControlLogOptions {
   store: ControlStoreLike;
   identity: DeviceIdentity;
-  /** Public signing key of a device the roster introduced, REMOVED ones included (use `RosterVerifier.keyFor`): an entry a removed device wrote inside its cut-off still counts (decide.ts rule 2), so it must not be refused on arrival. Unknown devices are refused. */
+  /** Public signing key of a device the roster introduced, REMOVED ones included (use `RosterVerifier.keyFor`): what a removed device wrote before its removal still counts (decide.ts, "a removed device's past"), so it must not be refused on arrival. Unknown devices are refused. */
   signKeyFor: (device: Buffer) => Buffer | null | undefined;
   link: ControlLink;
   setId: Buffer;
@@ -180,7 +180,7 @@ export class ControlLog {
     const parsed: ParsedEntry[] = [];
     for (const r of raw) {
       try {
-        // Stored entries were checked when they arrived. Here they are only READ (the author may have been removed since; what that means is Phase 5's cut-off rule).
+        // Stored entries were checked when they arrived. Here they are only READ (the author may have been removed since; its entries still count).
         const { entry, body } = readStored(r.body);
         parsed.push({ entry, idHex: entry.id.toString('hex'), seenHex: entry.seen.map((s) => s.toString('hex')), body });
       } catch (e) {

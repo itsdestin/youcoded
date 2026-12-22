@@ -81,7 +81,7 @@ export class SimDev {
       replyEnds: async (l: Buffer) => { let rs: ReplyState | null = null; const confirmed: number[] = []; copyOf(l).lines.forEach((x, i) => { const st = replyEndStep('claude-code', rs, analyseLine('claude-code', x), i); rs = st.rs; confirmed.push(...st.confirmed); }); return { confirmed, pending: null }; },
       summary: async (l: Buffer) => { const c = copyOf(l); return { lines: c.lines.length, conversationLines: c.lines.length, replyEnds: 0, title: null, cwd: null, model: null, lastAppendMs: 1 }; },
     };
-    const rv = { decideView: () => ({ devices: () => this.net.devs.map((d) => d.hex), isKnown: () => true, isRemoved: () => false, removalsOf: () => [] }) };
+    const rv = { decideView: () => ({ devices: () => this.net.devs.map((d) => d.hex), isKnown: () => true, isRemoved: () => false }) };
     this.hc = new HostChange({ ctl: ctl as never, roster: rv as never, rep: rep as never, store: store as never, self: this.id.deviceId });
     this.listDeps = { control: { decision: (c: string) => this.hc.decision(c), chats: async () => [this.net.chat], entries: async () => [...this.entries.values()] }, rep, store, roster: { activeDevices: () => this.net.devs.map((d) => ({ deviceId: d.id.deviceId, name: d.hex.slice(0, 4) })) }, self: this.id.deviceId, confirmed: this.confirmed };
   }
