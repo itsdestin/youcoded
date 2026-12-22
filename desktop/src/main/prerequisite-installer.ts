@@ -946,7 +946,15 @@ async function runClaudeBootstrap(): Promise<void> {
 
 const CLAUDE_INSTALL_LOCK_RETRIES = 3;
 
-export async function installClaude(): Promise<{ success: boolean; error?: string }> {
+let claudeInstallInFlight: Promise<{ success: boolean; error?: string }> | null = null;
+
+/** A second request while one runs gets its answer: two installers collide on the same download file. */
+export function installClaude(): Promise<{ success: boolean; error?: string }> {
+  claudeInstallInFlight ??= runClaudeInstall().finally(() => { claudeInstallInFlight = null; });
+  return claudeInstallInFlight;
+}
+
+async function runClaudeInstall(): Promise<{ success: boolean; error?: string }> {
   // iPhone: the box installs Claude Code as it starts, so installing is starting it.
   const box = claudeBox();
   if (box) {

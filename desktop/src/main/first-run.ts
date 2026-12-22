@@ -795,8 +795,7 @@ export class FirstRunManager extends EventEmitter {
 
   private saveState(): void {
     try {
-      fs.mkdirSync(STATE_DIR, { recursive: true });
-      fs.writeFileSync(STATE_FILE, JSON.stringify(this.state, null, 2));
+      atomicWriteSync(STATE_FILE, JSON.stringify(this.state, null, 2));
     } catch (err) {
       log('WARN', 'first-run', 'Failed to save state', {
         error: String(err),
