@@ -42,7 +42,8 @@ export class MeshRosterRejected extends Error {
  *  writes a handful of entries a year); a hostile member is bounded by its own per-device quota of 512 anyway. */
 export const REMOTE_OWN_ENTRIES_PER_HOUR = 120;
 const HOUR_MS = 3_600_000;
-// WHY there is no time window any more: a removal by a device already shown removed is judged by the verifier alone (crypto/roster.ts DEFAULT_MUTUAL_RULE), a pure function of the entries, so every device ends with the same answer whatever the delivery order.
+// WHY there is no time window: whether a removal counts is decided by the verifier alone (crypto/roster.ts, removals only add up), a pure function of the
+// entries, so every device ends with the same answer whatever the delivery order.
 
 const MAX_RECORD = 1 << 20; // far above any entry; stops a damaged length field from allocating gigabytes
 const checkOf = (len: Buffer, body: Buffer): Buffer => sha256(len, body).subarray(0, 4);

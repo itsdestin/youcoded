@@ -250,7 +250,7 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
       const anySeen = [Buffer.alloc(32, 7)];
       // B, removed, signs an add of itself and an add of a stranger
       expect(await put(bKeys.identity, 'add', bKeys.identity.signKey, bKeys.identity.deviceId, anySeen)).toBe('signer-removed');
-      // (a removed signer's removal is judged against its stated ancestry for the mutual-removal rule: bogus ancestry is refused as such)
+      // (a removed signer's removal: the relay may name the bogus ancestry instead)
       expect(['signer-removed', 'bad-ancestry']).toContain(await put(bKeys.identity, 'remove', null, cKeys.identity.deviceId, anySeen));
       // A, a real member with a real history, is asked to re-add B: the relay's ban refuses it
       const seenA = seenForNextEntry(aRoster.entries, aKeys.identity.deviceId);

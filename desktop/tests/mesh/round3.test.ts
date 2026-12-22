@@ -168,29 +168,23 @@ describe('serious 3: the pre-signed counter-removal (mutual removal), exact outc
     for (const e of es) v.add(e);
     return activeNames(v, { A, B, X });
   };
-  // TRUTH TABLE (documented for the owner). Columns: which device the thief X is, and who removes it.
-  const table: Array<['creator' | 'middle' | 'last', 'A' | 'AB', string]> = [
-    ['creator', 'A', 'BX'], ['creator', 'AB', 'AB'],
-    ['middle', 'A', 'AB'], ['middle', 'AB', 'AB'],
-    ['last', 'A', 'AB'], ['last', 'AB', 'AB'],
-  ];
-  for (const [xPos, removers, want] of table) {
-    it(`3 devices, X is the ${xPos} device, removed by ${removers === 'A' ? 'A alone' : 'A and B'}: active = ${want}`, () => {
-      expect(build(xPos, removers)).toBe(want);
+  // WHY every row is just 'B' (owner's decision 2026-12-22, removals only add up): the thief stays out whichever device it is and whoever removes it. The price
+  // is that its back-dated removal of A also counts, so A pairs again.
+  for (const xPos of ['creator', 'middle', 'last'] as const) for (const removers of ['A', 'AB'] as const) {
+    it(`3 devices, X is the ${xPos} device, removed by ${removers === 'A' ? 'A alone' : 'A and B'}, with its own removal of A held back: only B is left`, () => {
+      expect(build(xPos, removers)).toBe('B');
     });
   }
-  const twoDevice = (thief: 'creator' | 'junior'): string => {
-    const X = generateIdentity(), A = generateIdentity();
-    const [first, second] = thief === 'creator' ? [X, A] : [A, X];
-    const g = makeGenesisEntry(first, 'f', 'linux', 1);
-    const add = makeAddEntry(first, info(second), [g.id], 2);
-    const v = new RosterVerifier();
-    for (const e of [g, add, makeRemoveEntry(A, X.deviceId, [add.id], 4), makeRemoveEntry(X, A.deviceId, [add.id], 3)]) v.add(e);
-    return activeNames(v, { A, X });
-  };
-  it('2 devices: the EARLIER device survives a mutual removal, so a stolen creator wins', () => {
-    expect(twoDevice('creator')).toBe('X');
-    expect(twoDevice('junior')).toBe('A');
+  it('2 devices that remove each other are both out, whichever was paired first', () => {
+    for (const thief of ['creator', 'junior'] as const) {
+      const X = generateIdentity(), A = generateIdentity();
+      const [first, second] = thief === 'creator' ? [X, A] : [A, X];
+      const g = makeGenesisEntry(first, 'f', 'linux', 1);
+      const add = makeAddEntry(first, info(second), [g.id], 2);
+      const v = new RosterVerifier();
+      for (const e of [g, add, makeRemoveEntry(A, X.deviceId, [add.id], 4), makeRemoveEntry(X, A.deviceId, [add.id], 3)]) v.add(e);
+      expect(activeNames(v, { A, X })).toBe('');
+    }
   });
   it('no third rule: nothing in an entry (its `seen`, its `at`) can tell a pre-signed counter-removal from a real concurrent one, because the signer writes both; so none is added', () => {
     // The thief can sign the stash with the same `seen` the honest remover cited and any `at`; the two entries are indistinguishable by content.
@@ -430,31 +424,8 @@ describe('CAP INVARIANT: for every cap, a flood from one signer never displaces 
 
 void makeHelloEntry;
 
-describe('work per evaluation is bounded by who can sign, not by how much one signer wrote', () => {
-  it('200 junk removals from one signer add no passes: only removals that could have an effect are ranked', () => {
-    const [X, A] = ids(2);
-    const g = makeGenesisEntry(X, 'X', 'linux', 1);
-    const v = new RosterVerifier();
-    v.add(g);
-    let prev = makeAddEntry(X, info(A), [g.id], 2); v.add(prev);
-    for (let i = 0; i < 200; i++) { prev = makeRemoveEntry(X, generateIdentity().deviceId, [prev.id], 10 + i); v.add(prev); }
-    void v.removed;
-    expect(v.diag.considered).toBe(0);
-    expect(v.diag.folds).toBeLessThanOrEqual(2);
-  });
-  it('one signer naming many REAL devices is ranked once per device, however often it repeats itself', () => {
-    const devs = ids(13);
-    const g = makeGenesisEntry(devs[0], 'g', 'linux', 1);
-    const v = new RosterVerifier();
-    v.add(g);
-    const log: SignedEntry[] = [g];
-    for (let d = 1; d < devs.length; d++) { const by = devs[Math.floor((d - 1) / 4)]; const e = makeAddEntry(by, info(devs[d]), seenForNextEntry(log, by.deviceId), d + 1); log.push(e); v.add(e); }
-    let prev = log[log.length - 1];
-    for (let d = 1; d < devs.length; d++) { prev = makeRemoveEntry(devs[0], devs[d].deviceId, [prev.id], 100 + d); v.add(prev); prev = makeRemoveEntry(devs[0], devs[d].deviceId, [prev.id], 200 + d); v.add(prev); }
-    void v.removed;
-    expect(v.diag.considered).toBe(devs.length - 1);
-  });
-  it('a removal by a device admitted AFTER a slot was freed (set was full) is still ranked, so an honest late device can remove the thief', () => {
+describe('a removal by a late device', () => {
+  it('a removal by a device admitted AFTER a slot was freed (set was full) counts, so an honest late device can remove the thief', () => {
     const devs = ids(MAX_SET_DEVICES + 2); // [0] creator, [1..15] fill the set, [16] = late honest device, thief = devs[2]
     const log: SignedEntry[] = [makeGenesisEntry(devs[0], 'g', 'linux', 1)];
     const v = new RosterVerifier();
