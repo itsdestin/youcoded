@@ -43,7 +43,11 @@ export function createWebPlayer(): ReadAloudPlayer {
       live.add(src);
       src.onended = () => { live.delete(src); onEnd(); };
     },
-    prime() { void context().resume().catch(() => {}); }, // benign: a browser that refuses leaves it for the next tap
+    prime() {
+      // A wake-up must never stop a reading from starting: with no sound output at all, schedule() is where that shows.
+      // benign: a browser that refuses (or has no AudioContext) is left for the next tap
+      try { void context().resume().catch(() => {}); } catch {}
+    },
     pause() { paused = true; void ctx?.suspend().catch(() => {}); }, // benign: pausing an audio context that is already closed is harmless
     resume() { paused = false; void ctx?.resume().catch(() => {}); }, // benign: resuming an audio context that is already closed is harmless
     stop() {
