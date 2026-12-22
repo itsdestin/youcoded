@@ -25,7 +25,7 @@ function sweepAbandoned(root: string): void {
 export default function setup() {
   const testHome = process.env.YOUCODED_TEST_HOME || path.join(os.tmpdir(), `youcoded-vitest-home-${process.pid}`);
   const testTmp = process.env.YOUCODED_TEST_TMP || path.join(os.tmpdir(), `yt${process.pid}`);
-  sweepAbandoned(path.dirname(testHome));
+  for (const root of new Set([path.dirname(testHome), path.dirname(testTmp)])) sweepAbandoned(root);
   // Pids are reused, so an older run's folder may still be here.
   remove(testHome);
   remove(testTmp);

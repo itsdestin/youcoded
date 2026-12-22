@@ -1,0 +1,20 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": "pages/library",
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0
+  },
+  "steps": [
+    { "do": "click", "target": { "role": "button", "label": "Add a page", "nth": 1 } },
+    { "do": "expect", "text": "Browse the marketplace" },
+    { "do": "click", "target": { "role": "button", "labelStarts": "Import a shared page", "nth": 1 } },
+    { "do": "click", "target": { "role": "button", "label": "Open a file…", "nth": 1 } },
+    { "do": "expect", "text": "Add Money" },
+    { "do": "expect", "text": "Not reviewed" },
+    { "do": "click", "target": { "role": "button", "label": "Add", "nth": 1 } },
+    { "do": "expect", "text": "Manage pages" }
+  ]
+}

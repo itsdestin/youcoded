@@ -31,6 +31,8 @@ export interface McpClientLike {
     options?: McpCallToolOptions
   ): Promise<{ content: unknown[]; isError?: boolean }>;
   close(): Promise<void>;
+  /** The SDK's Client calls this when the connection ends, whoever ended it. */
+  onclose?: () => void;
 }
 
 export type ClientFactory = () => McpClientLike;
@@ -139,6 +141,22 @@ export class McpConnection {
   private readonly connectTimeoutMs: number;
   private client: McpClientLike | null = null;
   private tools: McpToolDef[] = [];
+  /** The server went away on its own and has not been started again yet. */
+  private _dropped = false;
+  private reviving: Promise<void> | null = null;
+
+  get dropped(): boolean {
+    return this._dropped;
+  }
+
+  /** One restart after a crash, shared by everyone waiting; a failed one stays failed like any connect. */
+  revive(): Promise<void> {
+    if (this._dropped) {
+      this._dropped = false;
+      this.reviving = this.connect().finally(() => { this.reviving = null; });
+    }
+    return this.reviving ?? Promise.resolve();
+  }
   // Bounded ring of the piped stdio child's stderr — see buildTransport().
   private stderrBuffer = '';
 
@@ -196,6 +214,13 @@ export class McpConnection {
       this._state = 'ready';
       this._lastError = null;
       this._lastCode = null;
+      client.onclose = () => {
+        if (this.client !== client) return; // close() drops the client first, so this was not us
+        this.client = null;
+        this._dropped = true;
+        this._state = 'error';
+        this._lastError = `${this.server.label} stopped.`;
+      };
     } catch (err) {
       this._lastCode = errorCode(err);
       if (isUnauthorizedError(err)) {
@@ -216,6 +241,18 @@ export class McpConnection {
   }
 
   async callTool(name: string, args: unknown, signal: AbortSignal): Promise<ToolCallResult> {
+    // Before sending, so a call is never run twice. Stop must not wait out a slow restart.
+    let stopWaiting: (() => void) | undefined;
+    await Promise.race([
+      this.revive(),
+      new Promise<void>((resolve) => {
+        stopWaiting = resolve;
+        signal.addEventListener('abort', stopWaiting, { once: true });
+        if (signal.aborted) resolve();
+      }),
+    ]);
+    signal.removeEventListener('abort', stopWaiting!);
+    if (signal.aborted) return { text: `Call to "${name}" on ${this.server.label} was cancelled.`, isError: true };
     if (!this.client || this.state !== 'ready') {
       return { text: `${this.server.label} is not connected.`, isError: true };
     }
@@ -279,6 +316,7 @@ export class McpConnection {
 
   async close(): Promise<void> {
     this.closes++;
+    this._dropped = false;
     const client = this.client;
     this.client = null;
     this._state = 'idle';

@@ -133,6 +133,30 @@ attention.presence#2 | send attention:presence {"sessionId":"s","id":"i","toEnd"
 attention.report#0 | send attention:report "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
 attention.report#1 | send attention:report "s0" | "<undefined>" | "<undefined>" | "<undefined>"
 attention.report#2 | send attention:report {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | "<undefined>" | "<undefined>" | "<undefined>"
+automations.answer#0 | invoke automations:answer {"id":"<undefined>","allow":"<undefined>","note":"<undefined>","fromNowOn":"<undefined>"} | = | = | =
+automations.answer#1 | invoke automations:answer {"id":"s0","allow":"s1","note":"s2","fromNowOn":"s3"} | = | = | =
+automations.answer#2 | invoke automations:answer {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"allow":{"raw":true},"note":3,"fromNowOn":true} | = | = | =
+automations.list | invoke automations:list  | = | = | =
+automations.onChanged |  | fn | fn | fn
+automations.onProposed |  | fn | fn | fn
+automations.pageStart#0 | invoke automations:page-start {"pageId":"<undefined>"} | = | = | =
+automations.pageStart#1 | invoke automations:page-start {"0":"s","1":"1","pageId":"s0"} | = | = | =
+automations.pageStart#2 | invoke automations:page-start {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"raw":true} | = | = | =
+automations.remove#0 | invoke automations:remove {"id":"<undefined>"} | = | = | =
+automations.remove#1 | invoke automations:remove {"id":"s0"} | = | = | =
+automations.remove#2 | invoke automations:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+automations.runNow#0 | invoke automations:run-now {"id":"<undefined>"} | = | = | =
+automations.runNow#1 | invoke automations:run-now {"id":"s0"} | = | = | =
+automations.runNow#2 | invoke automations:run-now {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+automations.runs#0 | invoke automations:runs {"id":"<undefined>"} | = | = | =
+automations.runs#1 | invoke automations:runs {"id":"s0"} | = | = | =
+automations.runs#2 | invoke automations:runs {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+automations.save#0 | invoke automations:save {"job":"<undefined>"} | = | = | =
+automations.save#1 | invoke automations:save {"job":"s0"} | = | = | =
+automations.save#2 | invoke automations:save {"job":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+automations.setEnabled#0 | invoke automations:set-enabled {"id":"<undefined>","enabled":"<undefined>"} | = | = | =
+automations.setEnabled#1 | invoke automations:set-enabled {"id":"s0","enabled":"s1"} | = | = | =
+automations.setEnabled#2 | invoke automations:set-enabled {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"enabled":{"raw":true}} | = | = | =
 browser.ackFrame#0 | send browser:frame-ack {"sessionId":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
 browser.ackFrame#1 | send browser:frame-ack {"sessionId":"s0"} | "<undefined>" | "<undefined>" | "<undefined>"
 browser.ackFrame#2 | send browser:frame-ack {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | "<undefined>" | "<undefined>" | "<undefined>"
@@ -360,6 +384,7 @@ firstRun.cancelAuth | invoke first-run:cancel-auth  | = | = | =
 firstRun.connectLocalApp#0 | invoke first-run:connect-local-app {"baseUrl":"<undefined>","name":"<undefined>"} | = | = | =
 firstRun.connectLocalApp#1 | invoke first-run:connect-local-app {"baseUrl":"s0","name":"s1"} | = | = | =
 firstRun.connectLocalApp#2 | invoke first-run:connect-local-app {"baseUrl":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true}} | = | = | =
+firstRun.continueWithoutGit | invoke first-run:continue-without-git  | = | = | =
 firstRun.getState | invoke first-run:state  | = | = | =
 firstRun.localDownload | invoke first-run:local-download  | = | = | =
 firstRun.localSetup | invoke first-run:local-setup  | = | = | =
@@ -734,21 +759,82 @@ on.uiAction |  | fn | fn | fn
 openrouter.cancelSignIn | invoke openrouter:cancel-sign-in  | = | = | =
 openrouter.signIn | invoke openrouter:sign-in  | = | = | =
 openrouter.status | invoke openrouter:sign-in-status  | = | = | =
-pages.approve#0 | invoke pages:approve {"id":"<undefined>","keys":"<undefined>","addresses":"<undefined>"} | = | = | =
-pages.approve#1 | invoke pages:approve {"id":"s0","keys":"s1","addresses":"s2"} | = | = | =
-pages.approve#2 | invoke pages:approve {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"keys":{"raw":true},"addresses":3} | = | = | =
+pageShare.add#0 | invoke pageshare:add {"inspectId":"<undefined>","mode":"<undefined>"} | = | = | =
+pageShare.add#1 | invoke pageshare:add {"0":"s","1":"2","inspectId":"s0","mode":"s1"} | = | = | =
+pageShare.add#2 | invoke pageshare:add {"inspectId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true}} | = | = | =
+pageShare.chooseFile | invoke pageshare:choose-file  | = | = | =
+pageShare.discard#0 | invoke pageshare:discard {"prepId":"<undefined>"} | = | = | =
+pageShare.discard#1 | invoke pageshare:discard {"prepId":"s0"} | = | = | =
+pageShare.discard#2 | invoke pageshare:discard {"prepId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pageShare.inspect#0 | invoke pageshare:inspect {"source":"<undefined>"} | = | = | =
+pageShare.inspect#1 | invoke pageshare:inspect {"source":"s0"} | = | = | =
+pageShare.inspect#2 | invoke pageshare:inspect {"source":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pageShare.keepChanges#0 | invoke pageshare:keep-changes {"pageId":"<undefined>","action":"<undefined>"} | = | = | =
+pageShare.keepChanges#1 | invoke pageshare:keep-changes {"pageId":"s0","action":"s1"} | = | = | =
+pageShare.keepChanges#2 | invoke pageshare:keep-changes {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"action":{"raw":true}} | = | = | =
+pageShare.listing#0 | invoke pageshare:listing {"pageId":"<undefined>"} | = | = | =
+pageShare.listing#1 | invoke pageshare:listing {"pageId":"s0"} | = | = | =
+pageShare.listing#2 | invoke pageshare:listing {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pageShare.onUpdateChanged |  | fn | fn | fn
+pageShare.packageBytes#0 | invoke pageshare:package-bytes {"prepId":"<undefined>"} | = | = | =
+pageShare.packageBytes#1 | invoke pageshare:package-bytes {"prepId":"s0"} | = | = | =
+pageShare.packageBytes#2 | invoke pageshare:package-bytes {"prepId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pageShare.prepare#0 | invoke pageshare:prepare {"pageId":"<undefined>"} | = | = | =
+pageShare.prepare#1 | invoke pageshare:prepare {"pageId":"s0"} | = | = | =
+pageShare.prepare#2 | invoke pageshare:prepare {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pageShare.publish#0 | invoke pageshare:publish {"prepId":"<undefined>","who":"<undefined>","includeEntries":"<undefined>"} | = | = | =
+pageShare.publish#1 | invoke pageshare:publish {"prepId":"s0","who":"s1","includeEntries":"s2"} | = | = | =
+pageShare.publish#2 | invoke pageshare:publish {"prepId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"who":{"raw":true},"includeEntries":3} | = | = | =
+pageShare.saveFile#0 | invoke pageshare:save-file {"prepId":"<undefined>","includeEntries":"<undefined>"} | = | = | =
+pageShare.saveFile#1 | invoke pageshare:save-file {"prepId":"s0","includeEntries":"s1"} | = | = | =
+pageShare.saveFile#2 | invoke pageshare:save-file {"prepId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"includeEntries":{"raw":true}} | = | = | =
+pageShare.state#0 | invoke pageshare:state {"pageId":"<undefined>"} | = | = | =
+pageShare.state#1 | invoke pageshare:state {"pageId":"s0"} | = | = | =
+pageShare.state#2 | invoke pageshare:state {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pageShare.updateApply#0 | invoke pageshare:update-apply {"pageId":"<undefined>","choice":"<undefined>","contentId":"<undefined>"} | = | = | =
+pageShare.updateApply#1 | invoke pageshare:update-apply {"pageId":"s0","choice":"s1","contentId":"s2"} | = | = | =
+pageShare.updateApply#2 | invoke pageshare:update-apply {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"choice":{"raw":true},"contentId":3} | = | = | =
+pageShare.updates | invoke pageshare:updates  | = | = | =
+pageShare.upload#0 | invoke pageshare:upload {"base64":"<undefined>"} | = | = | =
+pageShare.upload#1 | invoke pageshare:upload {"base64":"s0"} | = | = | =
+pageShare.upload#2 | invoke pageshare:upload {"base64":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pages.approve#0 | invoke pages:approve {"id":"<undefined>","keys":"<undefined>","addresses":"<undefined>","folders":"<undefined>","acknowledgedPrograms":"<undefined>"} | = | = | =
+pages.approve#1 | invoke pages:approve {"id":"s0","keys":"s1","addresses":"s2","folders":"s3","acknowledgedPrograms":"<undefined>"} | = | = | =
+pages.approve#2 | invoke pages:approve {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"keys":{"raw":true},"addresses":3,"folders":true,"acknowledgedPrograms":"<undefined>"} | = | = | =
+pages.assistantChats#0 | invoke pages:assistant-chats {"id":"<undefined>"} | = | = | =
+pages.assistantChats#1 | invoke pages:assistant-chats {"id":"s0"} | = | = | =
+pages.assistantChats#2 | invoke pages:assistant-chats {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pages.chooseFolder | invoke pages:choose-folder  | = | = | =
+pages.deletePage#0 | invoke pages:delete {"id":"<undefined>","deleteAutomations":"<undefined>"} | = | = | =
+pages.deletePage#1 | invoke pages:delete {"id":"s0","deleteAutomations":"s1"} | = | = | =
+pages.deletePage#2 | invoke pages:delete {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"deleteAutomations":{"raw":true}} | = | = | =
 pages.deleteSavedKey#0 | invoke pages:delete-saved-key {"service":"<undefined>","address":"<undefined>"} | = | = | =
 pages.deleteSavedKey#1 | invoke pages:delete-saved-key {"service":"s0","address":"s1"} | = | = | =
 pages.deleteSavedKey#2 | invoke pages:delete-saved-key {"service":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"address":{"raw":true}} | = | = | =
 pages.fetch#0 | invoke pages:fetch {"id":"<undefined>","request":"<undefined>"} | = | = | =
 pages.fetch#1 | invoke pages:fetch {"id":"s0","request":"s1"} | = | = | =
 pages.fetch#2 | invoke pages:fetch {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"request":{"raw":true}} | = | = | =
+pages.files#0 | invoke pages:files {"id":"<undefined>","request":"<undefined>"} | = | = | =
+pages.files#1 | invoke pages:files {"id":"s0","request":"s1"} | = | = | =
+pages.files#2 | invoke pages:files {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"request":{"raw":true}} | = | = | =
+pages.forgetFile#0 | invoke pages:forget-file {"id":"<undefined>","connectionId":"<undefined>","fileId":"<undefined>"} | = | = | =
+pages.forgetFile#1 | invoke pages:forget-file {"id":"s0","connectionId":"s1","fileId":"s2"} | = | = | =
+pages.forgetFile#2 | invoke pages:forget-file {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"connectionId":{"raw":true},"fileId":3} | = | = | =
+pages.forgetOpenSite#0 | invoke pages:forget-open-site {"id":"<undefined>","site":"<undefined>"} | = | = | =
+pages.forgetOpenSite#1 | invoke pages:forget-open-site {"id":"s0","site":"s1"} | = | = | =
+pages.forgetOpenSite#2 | invoke pages:forget-open-site {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"site":{"raw":true}} | = | = | =
 pages.get#0 | invoke pages:get {"id":"<undefined>"} | = | = | =
 pages.get#1 | invoke pages:get {"id":"s0"} | = | = | =
 pages.get#2 | invoke pages:get {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 pages.list | invoke pages:list  | = | = | =
+pages.listFolder#0 | invoke pages:list-folder {"id":"<undefined>","ask":"<undefined>","folder":"<undefined>"} | = | = | =
+pages.listFolder#1 | invoke pages:list-folder {"id":"s0","ask":"s1","folder":"s2"} | = | = | =
+pages.listFolder#2 | invoke pages:list-folder {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"ask":{"raw":true},"folder":3} | = | = | =
 pages.onChanged |  | fn | fn | fn
 pages.onSocketEvent |  | fn | fn | fn
+pages.openWebsite#0 | invoke pages:open-website {"id":"<undefined>","url":"<undefined>","remember":"<undefined>","open":"<undefined>"} | = | = | =
+pages.openWebsite#1 | invoke pages:open-website {"id":"s0","url":"s1","remember":"s2","open":"s3"} | = | = | =
+pages.openWebsite#2 | invoke pages:open-website {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"url":{"raw":true},"remember":3,"open":true} | = | = | =
 pages.plaid#0 | invoke pages:plaid {"id":"<undefined>","request":"<undefined>"} | = | = | =
 pages.plaid#1 | invoke pages:plaid {"id":"s0","request":"s1"} | = | = | =
 pages.plaid#2 | invoke pages:plaid {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"request":{"raw":true}} | = | = | =
@@ -758,6 +844,9 @@ pages.refresh#2 | invoke pages:refresh {"id":{"sessionId":"s","id":"i","toEnd":t
 pages.removeConnection#0 | invoke pages:remove-connection {"id":"<undefined>","connectionId":"<undefined>"} | = | = | =
 pages.removeConnection#1 | invoke pages:remove-connection {"id":"s0","connectionId":"s1"} | = | = | =
 pages.removeConnection#2 | invoke pages:remove-connection {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"connectionId":{"raw":true}} | = | = | =
+pages.restoreVersion#0 | invoke pages:restore-version {"id":"<undefined>","at":"<undefined>"} | = | = | =
+pages.restoreVersion#1 | invoke pages:restore-version {"id":"s0","at":"s1"} | = | = | =
+pages.restoreVersion#2 | invoke pages:restore-version {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"at":{"raw":true}} | = | = | =
 pages.runProgram#0 | invoke pages:run-program {"id":"<undefined>","file":"<undefined>","input":"<undefined>"} | = | = | =
 pages.runProgram#1 | invoke pages:run-program {"id":"s0","file":"s1","input":"s2"} | = | = | =
 pages.runProgram#2 | invoke pages:run-program {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"file":{"raw":true},"input":3} | = | = | =
@@ -765,6 +854,9 @@ pages.savedKeys | invoke pages:saved-keys  | = | = | =
 pages.setData#0 | invoke pages:set-data {"id":"<undefined>","data":"<undefined>","edit":"<undefined>"} | = | = | =
 pages.setData#1 | invoke pages:set-data {"id":"s0","data":"s1","edit":"s2"} | = | = | =
 pages.setData#2 | invoke pages:set-data {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"data":{"raw":true},"edit":3} | = | = | =
+pages.setFolder#0 | invoke pages:set-folder {"id":"<undefined>","connectionId":"<undefined>","token":"<undefined>"} | = | = | =
+pages.setFolder#1 | invoke pages:set-folder {"id":"s0","connectionId":"s1","token":"s2"} | = | = | =
+pages.setFolder#2 | invoke pages:set-folder {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"connectionId":{"raw":true},"token":3} | = | = | =
 pages.setPinned#0 | invoke pages:set-pinned {"id":"<undefined>","pinned":"<undefined>"} | = | = | =
 pages.setPinned#1 | invoke pages:set-pinned {"id":"s0","pinned":"s1"} | = | = | =
 pages.setPinned#2 | invoke pages:set-pinned {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"pinned":{"raw":true}} | = | = | =
@@ -783,6 +875,9 @@ pages.socketSend#2 | invoke pages:socket-send {"sessionId":"s","id":"i","toEnd":
 pages.stopPrograms#0 | invoke pages:stop-programs {"id":"<undefined>"} | = | = | =
 pages.stopPrograms#1 | invoke pages:stop-programs {"id":"s0"} | = | = | =
 pages.stopPrograms#2 | invoke pages:stop-programs {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pages.versions#0 | invoke pages:versions {"id":"<undefined>"} | = | = | =
+pages.versions#1 | invoke pages:versions {"id":"s0"} | = | = | =
+pages.versions#2 | invoke pages:versions {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 pages.videoPing#0 | invoke pages:video-ping  | = | = | =
 pages.videoPing#1 | invoke pages:video-ping "s0" | = | = | =
 pages.videoPing#2 | invoke pages:video-ping {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
@@ -1073,6 +1168,9 @@ social.unblock#2 | invoke social:unblock {"userId":{"sessionId":"s","id":"i","to
 social.unfriend#0 | invoke social:unfriend {"userId":"<undefined>"} | = | = | =
 social.unfriend#1 | invoke social:unfriend {"userId":"s0"} | = | = | =
 social.unfriend#2 | invoke social:unfriend {"userId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+specialists.delete#0 | invoke specialists:delete {"id":"<undefined>","cwd":"<undefined>"} | = | = | =
+specialists.delete#1 | invoke specialists:delete {"id":"s0","cwd":"s1"} | = | = | =
+specialists.delete#2 | invoke specialists:delete {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cwd":{"raw":true}} | = | = | =
 specialists.getDelegatedModels | invoke specialists:delegated-get  | = | = | =
 specialists.interrupt#0 | invoke specialists:interrupt {"sessionId":"<undefined>","childId":"<undefined>"} | = | = | =
 specialists.interrupt#1 | invoke specialists:interrupt {"sessionId":"s0","childId":"s1"} | = | = | =
@@ -1080,6 +1178,12 @@ specialists.interrupt#2 | invoke specialists:interrupt {"sessionId":{"sessionId"
 specialists.list#0 | invoke specialists:list  | = | = | =
 specialists.list#1 | invoke specialists:list "s0" | = | = | =
 specialists.list#2 | invoke specialists:list {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+specialists.read#0 | invoke specialists:read {"id":"<undefined>","cwd":"<undefined>"} | = | = | =
+specialists.read#1 | invoke specialists:read {"id":"s0","cwd":"s1"} | = | = | =
+specialists.read#2 | invoke specialists:read {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cwd":{"raw":true}} | = | = | =
+specialists.save#0 | invoke specialists:save  | = | = | =
+specialists.save#1 | invoke specialists:save "s0" | = | = | =
+specialists.save#2 | invoke specialists:save {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 specialists.setDelegatedModel#0 | invoke specialists:delegated-set {"tier":"<undefined>","binding":"<undefined>"} | = | = | =
 specialists.setDelegatedModel#1 | invoke specialists:delegated-set {"tier":"s0","binding":"s1"} | = | = | =
 specialists.setDelegatedModel#2 | invoke specialists:delegated-set {"tier":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"binding":{"raw":true}} | = | = | =
@@ -1265,6 +1369,12 @@ voiceVocabulary.get | invoke voice:vocabulary-get  | = | = | =
 voiceVocabulary.save#0 | invoke voice:vocabulary-save {"phrases":"<undefined>"} | = | = | =
 voiceVocabulary.save#1 | invoke voice:vocabulary-save {"phrases":"s0"} | = | = | =
 voiceVocabulary.save#2 | invoke voice:vocabulary-save {"phrases":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+wall.close#0 | invoke wall:close {"token":"<undefined>"} | = | = | =
+wall.close#1 | invoke wall:close {"token":"s0"} | = | = | =
+wall.close#2 | invoke wall:close {"token":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+wall.open#0 | invoke wall:open {"kind":"<undefined>","document":"<undefined>"} | = | = | =
+wall.open#1 | invoke wall:open {"kind":"s0","document":"s1"} | = | = | =
+wall.open#2 | invoke wall:open {"kind":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"document":{"raw":true}} | = | = | =
 window.answerClose#0 | invoke window:answer-close  | = | = | =
 window.answerClose#1 | invoke window:answer-close "s0" | = | = | =
 window.answerClose#2 | invoke window:answer-close {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =

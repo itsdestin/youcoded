@@ -50,6 +50,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'specialists.steer', 'specialists.interrupt', 'on.specialistEvent',
   'mcp.list', 'mcp.check', 'mcp.save', 'mcp.setEnabled', 'mcp.remove', 'mcp.signIn', 'mcp.cancelSignIn',
   'mcp.signOut', 'mcp.signInStatus',
+  'specialists.read', 'specialists.save', 'specialists.delete',
   // Voice prompting.
   'voice.status', 'voice.download', 'voice.start', 'voice.stop', 'voice.cancel', 'voice.onEvent',
   'voice.sendAudio', 'voice.micAccess',
@@ -66,7 +67,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'theme.list', 'theme.readFile', 'theme.onReload',
   'firstRun.getState',
   'firstRun.localSetup', 'firstRun.localDownload',
-  'firstRun.resumeLocalDownload', 'firstRun.connectLocalApp', 'claudeCode.install',
+  'firstRun.resumeLocalDownload', 'firstRun.connectLocalApp', 'firstRun.continueWithoutGit', 'claudeCode.install',
   'artifacts.listProjectsIndex', 'artifacts.listSession', 'artifacts.listProject',
   'artifacts.listAllFiles', 'artifacts.listFolder', 'artifacts.get', 'artifacts.checkExistence',
   'artifacts.searchContent', 'artifacts.watchProject', 'artifacts.unwatchProject',
@@ -98,6 +99,12 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'pages.list', 'pages.get', 'pages.setPinned', 'pages.setData', 'pages.onChanged',
   // Pages connections.
   'pages.approve', 'pages.removeConnection', 'pages.refresh', 'pages.savedKeys', 'pages.deleteSavedKey',
+  // "Open this website?" and Page settings' site list.
+  'pages.openWebsite', 'pages.forgetOpenSite',
+  // Delete page, and the page's assistant (practice versions).
+  'pages.deletePage', 'pages.assistantChats', 'pages.versions', 'pages.restoreVersion',
+  // A page's files, over a practice home.
+  'pages.files', 'pages.chooseFolder', 'pages.setFolder', 'pages.forgetFile', 'pages.listFolder',
   // Office: files and versions without the add-on or a disk.
   'office.status', 'office.create', 'office.pick', 'office.open', 'office.invoke', 'office.close',
   'office.versions', 'office.restore', 'office.saveCopy',

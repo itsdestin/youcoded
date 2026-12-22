@@ -19,6 +19,9 @@ export interface McpConnectionLike {
   listTools(): McpToolDef[];
   callTool(name: string, args: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean }>;
   close(): Promise<void>;
+  /** Set when the server died on its own; revive() starts it again (mcp-client.ts). */
+  readonly dropped?: boolean;
+  revive?(): Promise<void>;
 }
 
 export type McpConnectionFactory = (server: ResolvedMcpServer) => McpConnectionLike;
@@ -245,6 +248,10 @@ export class McpManager {
           entry!.connecting = undefined;
         });
       }
+    }
+    if (entry.conn.dropped && !entry.connecting) {
+      const revived = entry;
+      entry.connecting = entry.conn.revive!().finally(() => { revived.connecting = undefined; });
     }
     entry.holders.add(leaseId);
     const held = this.leaseEntries.get(leaseId) ?? [];
