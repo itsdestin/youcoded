@@ -14,6 +14,7 @@
 import { announceFailed } from '../../utils/announce';
 import { copyText } from '../context-menu/clipboard';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ContextFile, ContextScope } from '../../../shared/project-context-types';
 import { ProjectDetailOverlay } from './ProjectDetailOverlay';
 import { useUnsavedGuard } from '../artifact-views/UnsavedChangesDialog';
@@ -179,7 +180,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     },
     cancelEdit: handleCancelEdit,
   };
-  const { guard, dialog: unsavedDialog } = useUnsavedGuard(guardRef, file.absolutePath.split(/[\\/]/).pop() || file.label);
+  const { guard, dialog: unsavedDialog } = useUnsavedGuard(guardRef, file.absolutePath.split(/[\\/]/).pop() || file.label, true);
   const close = () => guard(onClose);
 
   const handleReveal = () => {
@@ -266,7 +267,8 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     </>
   ) : undefined;
 
-  return (
+  // Portalled: Projects' scrolling body is masked, which traps a popup inside it under the phone's "Projects" head.
+  return createPortal(
     <ProjectDetailOverlay title={file.label} onClose={close} tools={tools} meta={meta}>
         <ScreenMark name="projects/context/editor" />
       {unsavedDialog}
@@ -330,6 +332,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         )}
       </div>
       </div>
-    </ProjectDetailOverlay>
+    </ProjectDetailOverlay>,
+    document.body,
   );
 }

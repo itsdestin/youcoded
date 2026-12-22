@@ -53,6 +53,7 @@ import ImportProjectModal from '../ImportProjectModal';
 import { FileFilterPopover } from './FileFilterPopover';
 import { HowContextWorksPopup } from './HowContextWorksPopup';
 import { ContextEditorOverlay } from './ContextEditorOverlay';
+import { guardProjectEditor } from '../artifact-views/dirty-editor-guard';
 
 // 2026-07-23: the Artifacts tab merged into Files. Artifacts was not a subset of
 // All files, so the merge moved externals into their own section inside this tab
@@ -404,7 +405,7 @@ export function ProjectView(props: ProjectViewProps) {
   // ESC closes the browser via the shared LIFO stack — the header says
   // "Esc · Back to chat", so the key must actually work. Child overlays
   // (detail, switcher, editor, delete modal) register later → they pop first.
-  useEscClose(projectViewOpen, () => dispatch({ type: 'PROJECT_VIEW_CLOSED' }));
+  useEscClose(projectViewOpen, () => guardProjectEditor(() => dispatch({ type: 'PROJECT_VIEW_CLOSED' })));
   // (The Remove confirm is the shared Dialog now, which registers its own Esc.)
   // The import-result modal likewise needs its own Esc handler now that it's
   // a real dialog instead of a Toast (a Toast never listened for Esc at all).
@@ -901,7 +902,7 @@ export function ProjectView(props: ProjectViewProps) {
         // WHY: every full screen's title carries its icon (decisions "Full-screen titles", H-1).
         icon={<ProjectsIcon />}
         title="Projects"
-        onBack={() => dispatch({ type: 'PROJECT_VIEW_CLOSED' })}
+        onBack={() => guardProjectEditor(() => dispatch({ type: 'PROJECT_VIEW_CLOSED' }))}
       />
 
       {/* The framed pane: rounded, canvas-coloured, inset by the frame edge

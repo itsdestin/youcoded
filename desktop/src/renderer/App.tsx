@@ -2,7 +2,7 @@ import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { withoutSession, pendingModelAfterClose } from './state/closed-session-state';
 import { nativeModelChangedHandler, withSessionModel } from './state/session-model-update';
 import { useModelModes } from './hooks/useModelModes';
-import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard';
+import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { applyCloseChoices } from './state/close-prompt-writes';
@@ -3716,24 +3716,28 @@ function AppInner() {
   const gamesOpenRef = useRef(gameState.panelOpen);
   gamesOpenRef.current = gameState.panelOpen;
   useEffect(() => registerPhoneNav((d) => {
-    if (d !== 'sessions') closePhoneMenuNow();
-    if (d !== 'settings') { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }
-    if (d !== 'games' && gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' });
-    // WHY (Destin's iPhone, 2026-12-13: Marketplace "gets stuck on top ... i cant easily switch back to sessions or other
-    // tabs"): the tab bar opened the Marketplace but no other tab ever closed it, so it stayed over every other screen.
-    if (d !== 'marketplace') setActiveView((v) => (v === 'marketplace' || v === 'library' ? 'chat' : v));
-    if (d === 'chat' || d === 'sessions' || d === 'settings' || d === 'games' || d === 'marketplace') { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }
-    if (d === 'chat') return; // everything is closed: the chat is what is left
-    // No chat yet: the first-session screen IS the Sessions tab (phone-first-session.tsx); the menu needs a chat.
-    if (d === 'sessions') { if (!phoneNoChatYet()) openPhoneMenuSoon(); }
-    else if (d === 'settings') setSettingsOpen(true);
-    else if (d === 'games') { if (!gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' }); }
-    else if (d === 'projects') dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' });
-    else if (d === 'pages') dispatchArtifact({ type: 'PAGE_VIEW_OPENED' });
-    // The Marketplace tab, where it stands in for Pages (OverflowMenu ScreenMenuFooter): the discovery page, no type
-    // chip, the same as the command drawer's way in.
-    else if (d === 'marketplace') { setMarketplaceInitialType(undefined); setActiveView('marketplace'); }
-    else dispatchArtifact({ type: 'PAGE_OPENED', pageId: d.page, focus: true });
+    const go = () => {
+      if (d !== 'sessions') closePhoneMenuNow();
+      if (d !== 'settings') { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }
+      if (d !== 'games' && gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' });
+      // WHY (Destin's iPhone, 2026-12-13: Marketplace "gets stuck on top ... i cant easily switch back to sessions or other
+      // tabs"): the tab bar opened the Marketplace but no other tab ever closed it, so it stayed over every other screen.
+      if (d !== 'marketplace') setActiveView((v) => (v === 'marketplace' || v === 'library' ? 'chat' : v));
+      if (d === 'chat' || d === 'sessions' || d === 'settings' || d === 'games' || d === 'marketplace') { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }
+      if (d === 'chat') return; // everything is closed: the chat is what is left
+      // No chat yet: the first-session screen IS the Sessions tab (phone-first-session.tsx); the menu needs a chat.
+      if (d === 'sessions') { if (!phoneNoChatYet()) openPhoneMenuSoon(); }
+      else if (d === 'settings') setSettingsOpen(true);
+      else if (d === 'games') { if (!gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' }); }
+      else if (d === 'projects') dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' });
+      else if (d === 'pages') dispatchArtifact({ type: 'PAGE_VIEW_OPENED' });
+      // The Marketplace tab, where it stands in for Pages (OverflowMenu ScreenMenuFooter): the discovery page, no type
+      // chip, the same as the command drawer's way in.
+      else if (d === 'marketplace') { setMarketplaceInitialType(undefined); setActiveView('marketplace'); }
+      else dispatchArtifact({ type: 'PAGE_OPENED', pageId: d.page, focus: true });
+    };
+    // Every other tab closes Projects, and with it an editor holding typed text.
+    if (d === 'projects') go(); else guardProjectEditor(go);
   }), [dispatchArtifact, gameDispatch]);
   phoneLayoutRef.current = phoneLayout;
   // Swipe a phone screen (Settings, Projects, Pages, a page, Games) away to the left, back to the chat.
@@ -3925,7 +3929,7 @@ function AppInner() {
     if (previous === screen) return;
     const closeAll = () => {
       setSettingsOpen(false); setProvidersAutoOpen(false); setResumeRequested(false);
-      dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' });
+      guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }));
       dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' });
       setActiveView('chat');
       // The drawer's own dialogs (Assistant settings, Appearance, Help) keep
@@ -3982,7 +3986,7 @@ function AppInner() {
     // Skip/Done leave the person on the welcome screen or their session — never inside a page the
     // tour opened. Escape (`stay`) closes only the bubble, like any popup: the screen under it stays.
     // WHY (backup-warning-1): Escape used to close that screen and leave the tour floating.
-    if (!stay) { setSettingsOpen(false); setProvidersAutoOpen(false); dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); }
+    if (!stay) { setSettingsOpen(false); setProvidersAutoOpen(false); guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' })); }
     if (!stay) { dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); requestGuideReset(); }
   }, []);
 
@@ -4737,7 +4741,7 @@ function AppInner() {
         // (list entry, view mode, focus) and leave pages so the chat shows.
         // PROJECT_VIEW_CLOSED too: comments' Ask Your Assistant opens this
         // from the Projects screen, and the new chat must be what shows next.
-        onCreated={(info) => { if (pageCreate?.closeSettingsOnCreate) setSettingsOpen(false); setPageCreate(null); adoptCreatedSession(info); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); }}
+        onCreated={(info) => { if (pageCreate?.closeSettingsOnCreate) setSettingsOpen(false); setPageCreate(null); adoptCreatedSession(info); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' })); }}
         onManageProjects={() => { setPageCreate(null); dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }); }}
       />
       {/* The game panel now renders inside the active session's framed-shell
@@ -5267,8 +5271,8 @@ export default function App() {
     // when ThemeProvider itself is the thing that crashed.
     <RootErrorBoundary>
       {/* EscCloseProvider owns capture-phase ESC routing — must wrap all
-          overlay-bearing providers so every overlay is a descendant. Buddy
-          windows (early-returned above) don't need it. */}
+          overlay-bearing providers so every overlay is a descendant. The buddy
+          windows are returned above; the chat one mounts its own. */}
       <EscCloseProvider>
       <ThemeProvider>
         <ThemeBg />
