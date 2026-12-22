@@ -22,6 +22,12 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
     }
   });
 
+  it('a provider that is not set up: the app\'s own sentence, the way to settings, no Try again (Q-1, Q-2)', () => {
+    const words = 'OpenRouter needs an API key — add one in Assistant settings → Cloud providers.';
+    expect(errorCardCopy('account', 'not-set-up', words, 'openrouter'))
+      .toEqual({ line: words, details: null, actions: ['switch-model', 'open-settings'] });
+  });
+
   it('too-long: Summarise and continue only (Q-3)', () => {
     expect(errorCardCopy('too-long', 'context-too-long', 'prompt is too long: 210000 tokens > 200000 maximum', 'anthropic'))
       .toEqual({ line: 'This conversation is too long for this model.', details: 'prompt is too long: 210000 tokens > 200000 maximum', actions: ['summarise'] });

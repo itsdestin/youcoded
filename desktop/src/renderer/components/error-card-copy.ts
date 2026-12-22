@@ -63,6 +63,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
       return plain(`${line} The app tried again for about a minute.`, ['switch-model', 'try-again']);
     }
     case 'account': {
+      // No key, switched off or removed: main's own sentence already says which.
+      if (code === 'not-set-up') return plain(words || `${who} isn't set up.`, ['switch-model', 'open-settings']);
       if (code === 'key-rejected') return plain(`${who} didn't accept your API key.`, ['open-settings']);
       if (code === 'no-access') return plain(`${yours} key doesn't have access to this model.`, ['switch-model', 'open-settings']);
       if (code === 'model-unavailable') return plain(`${who} doesn't offer this model, or no longer does.`, ['switch-model']);
