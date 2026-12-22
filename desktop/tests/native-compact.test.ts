@@ -57,7 +57,7 @@ function seeded(turns: number, model: any) {
     history.push({ role: 'user', content: `question ${i} ${'x'.repeat(400)}` });
     history.push({ role: 'assistant', content: `answer ${i} ${'y'.repeat(400)}` });
   }
-  (s as any).history = history;
+  (s as any).modelHistory.messages = history;
   return s;
 }
 
@@ -329,7 +329,7 @@ describe('HarnessSession.compactNow — user-initiated /compact', () => {
       const before = (session as any).history.slice();
       expect(await session.compactNow()).toEqual({ ok: false, reason: 'summary-failed' });
       expect((session as any).history).toEqual(before);
-      expect((session as any).rearmSummaryWatchdog).toBeNull();
+      expect((session as any).summary.rearmWatchdog).toBeNull();
       expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }
   });

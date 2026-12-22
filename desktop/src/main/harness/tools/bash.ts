@@ -505,7 +505,7 @@ function adminSudoSentence(): string {
 export const BashTool = defineTool({
   name: 'Bash',
   // Placeholder: the real text comes from the getter installed below, which
-  // resolves the shell on first read (harness-session.ts buildAiTools()).
+  // resolves the shell on first read (session-tools.ts build()).
   description: '',
   // Compact form for small local models (simplified presentation, spec §4.2).
   // MERGE RECONCILIATION: stays a plain static string rather than joining the
@@ -1196,7 +1196,7 @@ export const BashTool = defineTool({
 // Installed AFTER defineTool because that helper spreads its input ({...def}),
 // and a spread EVALUATES getters — declaring this inline would freeze the text
 // at import, defeating the lazy resolve. buildAiTools() reads .description once
-// per session (harness-session.ts), which is the moment we want detection.
+// per session (session-tools.ts), which is the moment we want detection.
 Object.defineProperty(BashTool, 'description', {
   get: bashDescription,
   enumerable: true,

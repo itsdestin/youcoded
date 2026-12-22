@@ -16,7 +16,7 @@ export const SPECIALIST_REPORT_SPILL_SUBDIR = 'specialist-reports';
 export interface ReportContext {
   nativeHome?: NativeHome;
   /** The parent conversation, when it is still live. */
-  parent?: { session: HarnessSession; cwd: string };
+  get(parentId: string): { session: HarnessSession; cwd: string } | undefined;
 }
 
 /** The tool result the parent reads: who reported, the body cut to what the parent can afford, and a readable file for
@@ -31,7 +31,8 @@ export function formatSpecialistReport(ctx: ReportContext, i: {
   // report.
   bodyIsFull?: boolean;
 }): { text: string; reportPath?: string } {
-  const parent = ctx.parent?.session;
+  const live = ctx.get(i.parentId);
+  const parent = live?.session;
   const window = parent?.contextWindowTokens ?? null;
   const used = parent?.contextUsedTokens ?? null;
   // Unmeasured occupancy falls back to the definition's cap.
@@ -53,7 +54,7 @@ export function formatSpecialistReport(ctx: ReportContext, i: {
   const bodyIsFull = i.bodyIsFull ?? true;
   if (cut.truncated) {
     if (!reportPath && bodyIsFull) {
-      const parentCwd = ctx.parent?.cwd;
+      const parentCwd = live?.cwd;
       if (ctx.nativeHome && parentCwd) {
         try {
           reportPath = ctx.nativeHome.writeSessionArtifact(nativeStoreSlug(parentCwd), path.join(SPECIALIST_REPORT_SPILL_SUBDIR, `${i.childId}.report.md`), i.body);
