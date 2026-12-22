@@ -660,7 +660,7 @@ export class MeshProject {
     if (need <= SMALL_UPDATE_BYTES) return true;
     const free = await (this.o.freeBytes ?? freeBytesNear)(this.root).catch(() => Number.POSITIVE_INFINITY /* benign: free space cannot be read, so the write itself reports a full disk */);
     if (need + KEEP_FREE_BYTES <= free) { this.warnedNoRoom = null; return true; }
-    if (this.warnedNoRoom !== to) { this.warnedNoRoom = to; this.emit({ type: 'blocked', project: this.o.projectId, noRoom: true, why: `not enough room on this device for the incoming files (${Math.ceil(need / 1048576)} MB)` }); }
+    if (this.warnedNoRoom !== to) { this.warnedNoRoom = to; this.emit({ type: 'blocked', project: this.o.projectId, noRoom: true, why: `not enough room on this device for the incoming files (${formatMbWhole(need)})` }); }
     return false;
   }
   private warnedNoRoom: string | null = null;
