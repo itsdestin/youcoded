@@ -75,7 +75,7 @@ export const ReadTool = defineTool({
   // The description states the per-call cap so a model can plan a paged read.
   description:
     'Read a TEXT file from the filesystem. Returns numbered lines. Use offset and limit for '
-    + 'large files — output is capped at 2000 lines or ~50 KB (less for a small context window), whichever comes first. '
+    + 'large files — output is capped at 2000 lines or ~50 KB, whichever comes first (smaller or larger with the context window). '
     + 'When you already know which part you need, read only that part with offset/limit. '
     + 'Word, Excel and PowerPoint files (.docx, .xlsx, .pptx) return their text, with headings, cell references '
     + 'or slide numbers. Images and other binary files are refused. '
@@ -86,8 +86,8 @@ export const ReadTool = defineTool({
   // Only vision models are told Read handles images.
   descriptionFor: (caps) => caps.supportsVision
     ? 'Read a file from the filesystem. Text files return numbered lines; use offset and '
-      + 'limit for large files — output is capped at 2000 lines or ~50 KB (less for a small context window), whichever comes '
-      + 'first. When you already know which part you need, read only that part with '
+      + 'limit for large files — output is capped at 2000 lines or ~50 KB, whichever comes '
+      + 'first (smaller or larger with the context window). When you already know which part you need, read only that part with '
       + 'offset/limit. Image files (png, jpg, gif, webp) are delivered to you as the actual '
       + 'picture alongside the result — Read is how you look at a screenshot or image the '
       + 'user mentions by path. '
