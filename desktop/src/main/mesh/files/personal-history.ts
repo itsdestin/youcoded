@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { isAppPersonalPath } from '../../sync-spaces/personal-folders';
 import { CarrierGit } from './git-run';
+import { neverSyncRule } from './inbound';
 import type { OlderHistory } from './github-history';
 
 // a fixed identity, and each commit keeps the older one's date: the new id is then a pure function of the older history
@@ -27,7 +28,8 @@ function entries(tree: Buffer): Entry[] {
 }
 
 /**
- * Every root tree of the older history -> the same tree without what never travels: the app's own folders, and links and nested repositories at ANY depth.
+ * Every root tree of the older history -> the same tree without what never travels: the app's own folders, and at ANY depth links, nested repositories and files that count as secrets (the older sync had
+ * uploaded some that the Mesh never sends, `.npmrc` say; they would otherwise ride along inside the history).
  * A folder left with nothing is left out too. Level by level (one call to read and one to write each level), deepest written first.
  */
 async function ownTrees(tmp: CarrierGit, roots: string[]): Promise<Map<string, string>> {
@@ -36,7 +38,7 @@ async function ownTrees(tmp: CarrierGit, roots: string[]): Promise<Map<string, s
   let wanted = roots.map((oid) => ({ at: '', oid }));
   while (wanted.length) {
     const raw = bodies((await tmp.bytes(['cat-file', '--batch'], { input: wanted.map((w) => w.oid).join('\n') + '\n' })).out);
-    const level = wanted.map((w, i) => ({ ...w, list: entries(raw[i]).filter((e) => (e.mode === '040000' || e.mode.startsWith('100')) && !(w.at === '' && isAppPersonalPath(e.name))) }));
+    const level = wanted.map((w, i) => ({ ...w, list: entries(raw[i]).filter((e) => (e.mode === '040000' || (e.mode.startsWith('100') && !neverSyncRule(w.at + e.name))) && !(w.at === '' && isAppPersonalPath(e.name))) }));
     levels.push(level);
     const below = new Map<string, { at: string; oid: string }>();
     for (const t of level) for (const e of t.list) if (e.mode === '040000') below.set(`${t.at}${e.name}/\0${e.oid}`, { at: `${t.at}${e.name}/`, oid: e.oid });

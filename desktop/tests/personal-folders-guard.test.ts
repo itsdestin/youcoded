@@ -42,7 +42,7 @@ describe('every folder the app keeps in Personal is listed', () => {
 
   it('a listed folder is kept out however it is spelled; the person\'s own are not', () => {
     for (const f of APP_PERSONAL_FOLDERS) for (const p of [`${f}/x`, `${f.toUpperCase()}/x`, `${f.toLowerCase()}./x`, f]) expect(isAppPersonalPath(p), p).toBe(true);
-    for (const p of ['.youcoded/x', '.hidden/x', '.note', 'CONVER~1/x']) expect(isAppPersonalPath(p), p).toBe(true);
-    for (const p of ['notes.txt', 'Recipes/soup.md', 'work/Tags/a', 'Conversations about dinner.txt', '.gitignore']) expect(isAppPersonalPath(p), p).toBe(false);
+    for (const p of ['.youcoded/x', '.YouCoded./x', '.git/config', '.DS_Store', '._photo.jpg', '.Trash-1000/x', 'YOUCOD~1/x', 'CONVER~1/x']) expect(isAppPersonalPath(p), p).toBe(true);
+    for (const p of ['notes.txt', 'Recipes/soup.md', 'work/Tags/a', 'Conversations about dinner.txt', '.gitignore', '.obsidian/app.json', '.hidden', '.youcoded-notes']) expect(isAppPersonalPath(p), p).toBe(false);
   });
 });
