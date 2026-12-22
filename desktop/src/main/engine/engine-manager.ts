@@ -87,34 +87,11 @@ export function selectInstallAsset(
   return null;
 }
 
-// The REAL effective context window for a local model = min(what llama-server
-// actually loaded, the GGUF-trained max). Guessing this overflows small models:
-// a 4k-trained model driven at a configured 32k -c silently corrupts once history
-// crosses the file's real ceiling. Take the smaller of the two known numbers;
-// with neither known, fall back to a conservative default that nothing overruns.
-/** Resolve the window from a RAW /props reading plus our own configured -c.
- *
- *  Extracted as a pure function because the bug this exists to prevent lived in
- *  an inline expression that no test could reach: `loaded ?? configured` does
- *  NOT fall back when loaded is 0, because `??` only catches null/undefined. In
- *  router mode /props reports a literal `n_ctx: 0`, so the fallback added on
- *  2026-07-26 was inert in precisely the case it was written for — and the unit
- *  tests passed anyway, because they exercised clampContextWindow directly with
- *  the values I ASSUMED reached it. Test the seam, not the collaborator.
- *
- *  A non-positive reading means "unknown", never "zero context". */
-export function resolveEffectiveContext(
-  loadedRaw: unknown,
-  configured: number | null,
-  trainedMax: number | null,
-): number {
+/** The window from a RAW /props reading, else our own configured -c, else a conservative default.
+ *  A non-positive reading means "unknown": router mode reports `n_ctx: 0` for a model it has not loaded. */
+export function resolveEffectiveContext(loadedRaw: unknown, configured: number | null): number {
   const loaded = typeof loadedRaw === 'number' && Number.isFinite(loadedRaw) && loadedRaw > 0 ? loadedRaw : null;
-  return clampContextWindow(loaded ?? configured, trainedMax);
-}
-
-export function clampContextWindow(loaded: number | null, trainedMax: number | null): number {
-  const vals = [loaded, trainedMax].filter((n): n is number => typeof n === 'number' && n > 0);
-  return vals.length ? Math.min(...vals) : 32_768;   // conservative default
+  return loaded ?? (configured && configured > 0 ? configured : 32_768);
 }
 
 // Task 13 fix pass — DiscoveredModel.totalSlots (capability-profile.ts) is fed
@@ -156,29 +133,11 @@ async function probeMachineChip(): Promise<MachineChip> {
   return { vendor: gpu.vendor, gfxTarget: gpu.gfxTarget };
 }
 
-/** The device the engine says it will run on, from the install's `.complete`
- *  marker (engine-acquisition writes it from `llama-server --list-devices`).
- *
- *  Read on EVERY status() rather than cached: it changes when the engine is
- *  installed, and again when the backend is switched, and it is a small file
- *  read — no subprocess — so there is nothing to defer.
- *
- *  Three answers, not two. `undefined` means "not known yet": no engine
- *  installed, or a marker written before the device list existed (T2 backfills
- *  those lazily). `null` means the engine looked and found no graphics chip.
- *  A string is the chip. Collapsing the first two into `null` is what would let
- *  the card assert "Processor only" about a machine it has not asked yet. */
+/** The graphics chip in the install's recorded device list. `undefined` = not known yet (no engine,
+ *  or no list recorded); `null` = the engine looked and found none. */
 function deviceNameOf(inst: InstalledEngine | null): string | null | undefined {
-  if (!inst) return undefined;
-  try {
-    const marker = JSON.parse(fs.readFileSync(path.join(inst.dir, '.complete'), 'utf8')) as { devices?: unknown };
-    if (!Array.isArray(marker.devices)) return undefined;   // no device list recorded yet
-    return gpuDeviceName(marker.devices);
-  } catch {
-    return undefined;   // no marker, or unreadable — not an answer, an absence
-  }
+  return Array.isArray(inst?.devices) ? gpuDeviceName(inst.devices) : undefined;
 }
-
 
 // ---------------------------------------------------------------------------
 // Switching to a GPU build: what has to be TRUE before the switch is kept
@@ -758,12 +717,7 @@ export class EngineManager extends EventEmitter {
    *  error: fit-estimator.ts then scores against detected VRAM or total RAM and
    *  never claims a model "fits on your GPU" on evidence it does not have. */
   installedDevices(): unknown {
-    const inst = this.currentInstall();
-    if (!inst) return null;
-    try {
-      const marker = JSON.parse(fs.readFileSync(path.join(inst.dir, '.complete'), 'utf8'));
-      return marker?.devices ?? null;
-    } catch { return null; }
+    return this.currentInstall()?.devices ?? null;
   }
 
   /** The last reply we could actually measure. `undefined`, never a zero, until
@@ -943,7 +897,7 @@ export class EngineManager extends EventEmitter {
   private async applyReload(): Promise<void> {
     if (!this.supervisor || this.supervisor.status() !== 'running') return; // its next boot reads the file
     const url = `http://127.0.0.1:${this.port}/models?reload=1`;
-    const res = await (this.supervisor?.authedFetch ?? this.opts.fetchImpl ?? fetch)(url, { method: 'GET' }); // WHY authedFetch: the engine demands a password only its supervisor holds (audit F1)
+    const res = await this.supervisor.authedFetch(url, { method: 'GET' }); // WHY authedFetch: the engine demands a password only its supervisor holds (audit F1)
     if (!res.ok) {
       const detail = res.statusText ? `${res.status} ${res.statusText}` : String(res.status);
       throw new Error(`The engine would not re-read its settings (HTTP ${detail}). It is still running with the previous ones.`);
@@ -1998,12 +1952,10 @@ export class EngineManager extends EventEmitter {
 
   /** The REAL context window HarnessSession should size its history + compaction
    *  from for a local model: the minimum of what llama-server actually loaded
-   *  (its /props n_ctx) and the model's GGUF-trained max. This replaces trusting
-   *  the configured -c blindly — a small model overflows if we size to a -c larger
-   *  than its trained ceiling. Boots the engine if needed (single-flight; it would
+   *  (its /props n_ctx), else the configured -c. Boots the engine if needed (single-flight; it would
    *  boot on the first send anyway) to read the live number. NEVER throws — a
-   *  status read must not break session create; on any failure we return the same
-   *  conservative default clampContextWindow uses.
+   *  status read must not break session create; on any failure we return the configured
+   *  -c, or a conservative default.
    *
    *  Task 13 fix pass: also returns `totalSlots` (llama-server's total_slots) —
    *  the local concurrency cap needs this, and it lives in the exact same
@@ -2016,10 +1968,8 @@ export class EngineManager extends EventEmitter {
   async effectiveContextWindow(modelId: string): Promise<{ contextLength: number; totalSlots: number | null }> {
     try {
       const inst = this.currentInstall();
-      // Engine not installed yet → no live number to read; fall through to the
-      // trained max (also null today) → conservative default. No engine means
-      // no slot count either — totalSlots is unknown, not zero.
-      if (!inst) return { contextLength: clampContextWindow(null, this.trainedContextFor(modelId)), totalSlots: null };
+      // No engine: no live number and no slot count (unknown, not zero).
+      if (!inst) return { contextLength: resolveEffectiveContext(null, null), totalSlots: null };
       await this.rebuildSupervisor(inst);
       await this.supervisor!.ensureRunning();
       // /props is a llama-server management endpoint at ROOT (not the /v1 OpenAI
@@ -2061,7 +2011,7 @@ export class EngineManager extends EventEmitter {
       const propsUrl = resident
         ? `http://127.0.0.1:${this.port}/props?model=${encodeURIComponent(modelId)}`
         : `http://127.0.0.1:${this.port}/props`;
-      const res = await (this.supervisor?.authedFetch ?? this.opts.fetchImpl ?? fetch)(propsUrl, { method: 'GET' });
+      const res = await this.supervisor!.authedFetch(propsUrl, { method: 'GET' });
       const props: any = await res.json();
       // The field carrying the loaded context has drifted across llama.cpp builds
       // (default_generation_settings.n_ctx vs a top-level n_ctx) — read both.
@@ -2075,7 +2025,6 @@ export class EngineManager extends EventEmitter {
       // fallback for older llama.cpp builds a user may still be running.
       const totalSlots = resolveSlotCount(props?.total_slots ?? props?.n_slots);
       if (totalSlots) this.slotPins.setSlotCount(modelId, totalSlots);
-      const trained = this.trainedContextFor(modelId);
       // Fall back to the -c WE spawned the server with, not a blind constant.
       //
       // WHY (found 2026-07-26 dogfooding): in `--models-dir` ROUTER mode — the
@@ -2093,26 +2042,6 @@ export class EngineManager extends EventEmitter {
       // still wins when present — it catches the case where the server clamped
       // our -c down to what the model or VRAM actually allowed.
       //
-      // ADDRESSING this function's own doc comment above ("replaces trusting the
-      // configured -c blindly — a small model overflows if we size to a -c larger
-      // than its trained ceiling"): that concern is real but it does NOT argue for
-      // the old behavior, because the constant it fell back to was 32_768 — itself
-      // far larger than the 4k-trained model the warning describes. The old default
-      // over-sized that model too; it just over-sized everything else DOWNWARD as
-      // well. Three things bound the risk here:
-      //   - the model-less /props (sent while the model is not resident) reports
-      //     0. Once the model is loaded, the next read names it and the live
-      //     n_ctx the engine holds for it wins — the full -c under the app's
-      //     spawn, -c / slots only with an explicit --parallel — so any
-      //     server-side clamp is respected.
-      //   - effectiveContextForModel then clamps to the registry's documented
-      //     maxContextWindow for every known family.
-      //   - trainedContextFor() is inert today, so the "trained max" guard the
-      //     comment relies on provides nothing either way. NOT for want of a
-      //     parser any more — see its own comment below.
-      // Closing the gap means handing this function the header reader's
-      // contextLength, not guessing low.
-      //
       // 2026-09-05 (§C3): the number to fall back on is THIS MODEL's configured
       // context length, not the engine-wide one — a model the user set to 128k
       // that happens to be asleep must not be sized as if it were on the
@@ -2120,7 +2049,7 @@ export class EngineManager extends EventEmitter {
       // setting ?? engine-wide) and lives with the estimator that also uses it.
       const cfg = readEngineConfig(this.home);
       const configured = contextLengthFor(modelId, cfg.models, cfg.contextSize);
-      return { contextLength: resolveEffectiveContext(loadedRaw, configured, trained), totalSlots };
+      return { contextLength: resolveEffectiveContext(loadedRaw, configured), totalSlots };
     } catch {
       // Same reasoning on the error path — prefer our own -c over a guess.
       // A failed read (network error, bad JSON, no supervisor) means the slot
@@ -2128,30 +2057,13 @@ export class EngineManager extends EventEmitter {
       try {
         const cfg = readEngineConfig(this.home);
         return {
-          contextLength: resolveEffectiveContext(null, contextLengthFor(modelId, cfg.models, cfg.contextSize), null),
+          contextLength: resolveEffectiveContext(null, contextLengthFor(modelId, cfg.models, cfg.contextSize)),
           totalSlots: null,
         };
       } catch {
         return { contextLength: 32_768, totalSlots: null };
       }
     }
-  }
-
-  /** The model's GGUF-trained max context, if known. Returns null, so
-   *  clampContextWindow falls back to the loaded /props value alone.
-   *
-   *  CORRECTED 2026-09-06 — the reader this was waiting for EXISTS. It used to
-   *  say "nothing here parses the GGUF header yet"; `models/gguf-header.ts` now
-   *  reads <arch>.context_length into `GgufHeader.contextLength` (cached in
-   *  userData, probe-pinned by test-engine/probe-headers.mjs) and the memory
-   *  estimator already depends on it. The only thing still missing is the wire:
-   *  the cache scan (scanGgufCache → EngineModel) carries no trained-context
-   *  field, so this function has nothing local to read. Anyone closing this gap
-   *  should surface the existing reader's number here — a model whose file was
-   *  trained smaller than the loaded context can then no longer be over-driven —
-   *  and must NOT write a second parser. */
-  private trainedContextFor(_modelId: string): number | null {
-    return null;
   }
 
   /** Switch the engine to a GPU build, and REFUSE the switch unless the new
@@ -2609,12 +2521,7 @@ export class EngineManager extends EventEmitter {
       throw new Error(`Invalid model id: ${JSON.stringify(id)}`);
     }
     if (this.supervisor?.status() === 'running') {
-      try {
-        await (this.supervisor?.authedFetch ?? this.opts.fetchImpl ?? fetch)(`http://127.0.0.1:${this.port}/models/unload`, {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ model: id }),
-        });
-      } catch { /* best-effort */ } // benign: unload is best-effort; the delete retries while the file is still held
+      await this.supervisor.unloadModel(id);
       await this.waitUntilReleased(id);
     }
     const rm = (p: string, recursive = false) =>
@@ -2665,11 +2572,7 @@ export class EngineManager extends EventEmitter {
    *  is not the folder itself. Anything else on the drive is not ours to touch. */
   private async deleteExternalModel(model: ExternalModel, folder: ResolvedFolder, cacheDir: string, shownFiles?: readonly string[]): Promise<void> {
     if (this.supervisor?.status() === 'running') {
-      try {
-        await (this.supervisor?.authedFetch ?? this.opts.fetchImpl ?? fetch)(`http://127.0.0.1:${this.port}/models/unload`, {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: model.id }),
-        });
-      } catch { /* best-effort */ } // benign: unload is best-effort; the delete retries while the file is still held
+      await this.supervisor.unloadModel(model.id);
       await this.waitUntilReleased(model.id);
     }
     // The list may be minutes old: look at the drive again, for this model, before removing anything.

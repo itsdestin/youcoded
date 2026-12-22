@@ -32,7 +32,7 @@ vi.mock('child_process', async (orig) => ({
 // reads llama-server's slot count off the SAME /props response that already
 // supplies the context window (no second HTTP round trip), with the same
 // defensive "absent/zero/non-numeric = unknown" posture n_ctx already gets
-// (see engine-manager.test.ts's clampContextWindow sections for the identical n_ctx bug —
+// (see engine-manager.test.ts's resolveEffectiveContext section for the identical n_ctx bug —
 // this mirrors that fix rather than reinventing the parsing strategy).
 //
 // Correction (measured live against the pinned b10665 in router
