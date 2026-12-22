@@ -67,7 +67,7 @@ import { moveHost } from './move-bridge';
 import { activeMeshUi } from './active';
 import { stillPaired, WatchOpens } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
-import { INTERNAL_PROJECT_IDS, PERSONAL_PAGES_ID } from './files/internal-projects';
+import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID } from './files/internal-projects';
 import { pickCarried } from './carried-mode';
 import { cleanedSetting } from './control/settings';
 import { isRecordKey, fieldFits, SETTING_FIELDS, type SettingValue } from './control/settings';
@@ -109,6 +109,7 @@ import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } f
 import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
+import { APP_PERSONAL_FOLDERS } from '../sync-spaces/personal-folders';
 import { setMeshRoot, hasMeshMarker, isOlderSyncHistory, meshFolderIdentity, readMeshMarkerId } from './files/mesh-roots';
 import { ensureYoucodedExcluded } from './files/git-exclude';
 import { ProjectWatcher } from './files/watcher';
@@ -2084,6 +2085,17 @@ export class MeshService {
     await this.registerProject({ id: `project:${PERSONAL_PAGES_ID}`, kind: 'project', root: folder }, PERSONAL_PAGES_ID, { seedRoot: true });
     return true;
   }
+  /**
+   * Carry the person's own files in ~/YouCoded/Personal between their devices, as Pages are. The app's folders there stay out (personal-folders.ts). Safe to call
+   * at every start. False when project files are not running here, or the older two-way sync still owns the folder (the next start tries again).
+   */
+  async syncPersonalFiles(folder: string): Promise<boolean> {
+    if (!this.#files || !this.#link) return false;
+    await fs.promises.mkdir(folder, { recursive: true });
+    if (await this.oldSyncClaims(folder)) { this.o.log('personal-wait-older-sync', {}); return false; }
+    await this.registerProject({ id: `project:${PERSONAL_FILES_ID}`, kind: 'project', root: folder }, PERSONAL_FILES_ID);
+    return true;
+  }
   /** Turn project sharing on for one folder of THIS device (a project this device chose to hold; nothing is downloaded otherwise). Returns the project to drive rounds with `pump()`. Throws when project files are not running.
    *  Registering a folder again returns the project it already has (WHY: the startup restore and a request can arrive together; two registrations of one folder would be two competing histories). */
   async registerProject(space: SyncSpace, projectId: string, opt: { watch?: boolean; seedRoot?: boolean } = {}): Promise<MeshProject> {
@@ -2248,7 +2260,8 @@ export class MeshService {
   private startWatcher(folder: string): void {
     const real = path.resolve(folder); const held = this.heldAt(real); const key = this.foldKey(held?.folder ?? real);
     if (!held || this.#projectWatchers.has(key)) return;
-    const w = ProjectWatcher.start({ root: held.folder, pump: () => held.project.pump(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
+    // WHY the app's folders are not watched in the Personal share: chats are written there all the time and none of it travels
+    const w = ProjectWatcher.start({ ...(held.id === PERSONAL_FILES_ID ? { ignoredDirs: new Set<string>(APP_PERSONAL_FOLDERS) } : {}), root: held.folder, pump: () => held.project.pump(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
     // WHY: files still being written are kept out of the next commit (a half-written file must never be sent as the final one)
     held.project.setUnsettled(() => w.unsettled());
     this.#projectWatchers.set(key, w);

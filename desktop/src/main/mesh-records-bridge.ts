@@ -41,6 +41,8 @@ export interface RecordsMesh {
   holdsChatFile?(chat: string): boolean;
   /** Carry the personal Pages folder between devices (MeshService.syncPersonalPages). Absent in a test double that has no files. */
   syncPersonalPages?(folder: string): Promise<boolean>;
+  /** Carry the person's own files in Personal (MeshService.syncPersonalFiles). */
+  syncPersonalFiles?(folder: string): Promise<boolean>;
 }
 export interface RecordsBridgeDeps {
   personalRoot(): string | null;
@@ -209,7 +211,10 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   const sharePages = (): Promise<void> => enqueue('carry the personal Pages folder to the other devices (it stays on this one; the next start tries again)', async () => {
     const root = d.personalRoot(); if (root && mesh.syncPersonalPages) await mesh.syncPersonalPages(path.join(root, PAGES_DIR));
   });
-  const all = (): Promise<unknown> => Promise.all([copyRecords(), sharePages()]);
+  const shareFiles = (): Promise<void> => enqueue('carry your files in the Personal folder to the other devices (they stay on this one; the next start tries again)', async () => {
+    const root = d.personalRoot(); if (root && mesh.syncPersonalFiles) await mesh.syncPersonalFiles(root);
+  });
+  const all = (): Promise<unknown> => Promise.all([copyRecords(), sharePages(), shareFiles()]);
   // WHY again when the logs start anew: a device pairing for the first time had no set (or its own) when the app started, and must not need a restart. Safe to repeat (see the rule above).
   const offStart = mesh.onLogStart?.(() => { void all(); });
   return { stop: () => { stopped = true; offLocal(); offMesh(); offStart?.(); }, ready: all().then(() => undefined) };

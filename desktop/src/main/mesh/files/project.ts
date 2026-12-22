@@ -35,7 +35,10 @@ import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
 import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
-import { neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
+import { neverSyncRule, parseLsTree, scanTree, type Issue, type Scan, type ScanOptions } from './inbound';
+import { PERSONAL_FILES_ID } from './internal-projects';
+import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
+import { rewriteOlderPersonalHistory } from './personal-history';
 import { formatMbWhole } from '../../../shared/format-bytes';
 import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE, isLinked } from './store-share';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
@@ -205,8 +208,13 @@ export class MeshProject {
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
-    this.inner = o.gitTransport ?? new GitTransport({ oversizeLeavesSync: true, neverPush: true, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null });
+    this.inner = o.gitTransport ?? new GitTransport({ oversizeLeavesSync: true, neverPush: true, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
+      ...(o.projectId === PERSONAL_FILES_ID ? { extraIgnores: personalExcludeLines() } : {}) });
   }
+
+  /** WHY by the project's id and not an option: every way a project is started (first share, restart, repair) must keep the same things out. */
+  private get keepOut(): ((rel: string) => boolean) | undefined { return this.o.projectId === PERSONAL_FILES_ID ? isAppPersonalPath : undefined; }
+  private scanOptions(): ScanOptions { return { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames, keepOut: this.keepOut }; }
 
   private log(m: string): void { (this.o.log ?? (() => {}))(`[mesh-files] ${this.o.projectId}: ${m}`); }
   private now(): number { return (this.o.now ?? Date.now)(); }
@@ -257,7 +265,8 @@ export class MeshProject {
       // WHY the marker BEFORE the history exists: a start that fails half way still leaves "this hidden history is mesh's own", so the next try adopts it (after the usual trust check) instead of calling it foreign
       await writeMeshMarker(this.root, this.o.projectId, this.o.unpacking === true);
       await this.inner.init(this.o.space);
-      if (this.o.seedRoot) await this.seedSharedRoot();
+      if (this.o.projectId === PERSONAL_FILES_ID) await this.startPersonalHistory();
+      else if (this.o.seedRoot) await this.seedSharedRoot();
       const bad = await inspectSyncRepo(this.mrDir, this.root, { allowedAlternates: SHARED_ALTERNATE });
       if (bad) throw untrustedRepoError(bad);
       if (!(await this.lstatOrNull(path.join(this.mrDir, 'HEAD')))) {
@@ -296,13 +305,32 @@ export class MeshProject {
     this.log('continuing the history this project had on GitHub');
   }
 
+  /** The Personal share's first commit: the empty one every device has, or on top of it what this device kept in step through GitHub (personal-history.ts).
+   *  WHY `main` is written once, at the end: a start that dies half way must try again, not be left on the empty commit for good. */
+  private async startPersonalHistory(): Promise<void> {
+    if (await this.head() !== null) return;
+    const root = await this.sharedRootCommit();
+    const old = await olderGitHubHistory(this.root);
+    if (!old) { await this.sgit.run(['update-ref', 'refs/heads/main', root]); return; }
+    await ensureDir(this.meshDir);
+    await this.loadState();
+    const start = await rewriteOlderPersonalHistory(old, this.sgit, root, path.join(this.meshDir, 'rewrite'));
+    this.state.sharedBase = start.fromGitHub; await this.saveState();
+    await this.sgit.run(['update-ref', 'refs/heads/main', start.head]);
+    await this.sgit.run(['read-tree', start.head]);
+    this.log('continuing the history these files had on GitHub');
+  }
+
   private async seedSharedRoot(): Promise<void> {
     if (await this.head() !== null) return;
+    await this.sgit.run(['update-ref', 'refs/heads/main', await this.sharedRootCommit()]);
+  }
+
+  private async sharedRootCommit(): Promise<string> {
     const tree = (await this.sgit.run(['hash-object', '-w', '-t', 'tree', '--stdin'], { input: '' })).out.trim();
     // a fixed identity and a fixed date: the commit id is then a pure function of its content, identical on every device
     const env = { GIT_AUTHOR_NAME: 'YouCoded Mesh', GIT_AUTHOR_EMAIL: 'mesh@youcoded.invalid', GIT_COMMITTER_NAME: 'YouCoded Mesh', GIT_COMMITTER_EMAIL: 'mesh@youcoded.invalid', GIT_AUTHOR_DATE: '946684800 +0000', GIT_COMMITTER_DATE: '946684800 +0000' };
-    const root = (await this.sgit.run(['commit-tree', tree, '-m', 'shared root'], { env })).out.trim();
-    await this.sgit.run(['update-ref', 'refs/heads/main', root]);
+    return (await this.sgit.run(['commit-tree', tree, '-m', 'shared root'], { env })).out.trim();
   }
 
   private emptyTreeMade = false;
@@ -484,7 +512,7 @@ export class MeshProject {
 
   private async scanOf(commit: string, git: CarrierGit): Promise<Scan> {
     const out = (await git.run(['ls-tree', '-r', '-l', '-z', commit])).out;
-    return scanTree(parseLsTree(out), { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames });
+    return scanTree(parseLsTree(out), this.scanOptions());
   }
   private async ownScanOf(commit: string): Promise<Scan> {
     let s = this.ownScan.get(commit);
@@ -1348,7 +1376,7 @@ export class MeshProject {
       const head = await this.head();
       if (!head) return { head: null, count: 0, files: 0, bytes: 0, historyBytes: 0, dropped: [], oversize: snap.oversize, issues: [] };
       const entries = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', head], { signal })).out);
-      const scan = scanTree(entries, { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames });
+      const scan = scanTree(entries, this.scanOptions());
       const hidden = hiddenCopies(new Map(entries.map((e) => [e.path, e.oid] as const)));
       const dropped = new Set([...scan.dropped, ...hidden]);
       const travelling = entries.filter((e) => !dropped.has(e.path));

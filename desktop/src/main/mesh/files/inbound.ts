@@ -203,6 +203,8 @@ export interface ScanOptions {
   maxFileBytes?: number;
   /** Does the user's file system fold names? Default: Windows and macOS. A test passes true. */
   foldsNames?: boolean;
+  /** More paths this device never writes, beside the never-sync list (the app's own folders in the Personal share). */
+  keepOut?: (p: string) => boolean;
 }
 
 /** Check a whole candidate tree. `issues` non-empty means the tip is refused (nothing from it is merged or written). */
@@ -236,7 +238,7 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
       const d = seenDirs.get(key);
       if (d !== undefined && d !== e.path) issues.push({ code: 'collision', path: e.path, detail: `file has the name of a folder holding ${d}` });
     }
-    if (neverSyncRule(e.path)) { dropped.push(e.path); continue; }
+    if (neverSyncRule(e.path) || o.keepOut?.(e.path)) { dropped.push(e.path); continue; }
     const x = execRule(e.path);
     if (x) exec.push({ path: e.path, rule: x });
   }

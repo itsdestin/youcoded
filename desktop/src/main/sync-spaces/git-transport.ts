@@ -243,17 +243,20 @@ export class GitTransport implements SyncTransport {
   private readonly holdBack?: () => string[] | Promise<string[]>;
   /** Mesh project files only: a TRACKED file that grows past the size limit is recorded as leaving sync (a deletion in the history, the file stays on this device) instead of silently keeping its last smaller version in the history, which the other devices would present as current for ever. The GitHub path leaves this off. */
   private readonly oversizeLeavesSync: boolean;
+  /** More lines for the private ignore list, beside DEFAULT_IGNORES (the Mesh leaves the app's own folders out of the Personal share). */
+  private readonly extraIgnores: string[];
   /** The over-limit files whose removal from the history was staged by the last push (read by the mesh carrier for the commit note). */
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[] }) {
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
     this.isSecret = opts.isSecret ?? isNeverSyncPath;
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
     this.holdBack = opts.holdBack;
     this.oversizeLeavesSync = opts.oversizeLeavesSync === true;
+    this.extraIgnores = opts.extraIgnores ?? [];
     this.gitDirName = opts.gitDirName ?? 'sync.git';
     this.neverPush = opts.neverPush === true;
     this.unsafeRepoForTests = opts.unsafeRepoForTests === true;
@@ -517,7 +520,7 @@ export class GitTransport implements SyncTransport {
     // WHY: also covers repos created earlier on a phone, where info/ never existed.
     // (async: init runs on the main process, which must never block — main-blocking-calls.test.ts)
     await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
-    await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), DEFAULT_IGNORES.join('\n') + '\n');
+    await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), [...DEFAULT_IGNORES, ...this.extraIgnores].join('\n') + '\n');
   }
 
   async hasRemote(space: SyncSpace): Promise<boolean> {
