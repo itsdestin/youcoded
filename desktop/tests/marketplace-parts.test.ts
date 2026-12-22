@@ -37,3 +37,11 @@ describe('installing only some parts', () => {
     expect(partRef(row('tool'))).toBeUndefined();
   });
 });
+
+describe('what a part brings along', () => {
+  it('drops the manifests that would register hooks or connections', () => {
+    w('hooks-manifest.json', '{}'); w('mcp-manifest.json', '{}'); w('settings.json', '{}'); w('LICENSE', 'x');
+    expect(keepOnlyParts(dir, ['agent:c'])).toBe(true);
+    expect(fs.readdirSync(dir).sort()).toEqual(['.claude-plugin', 'LICENSE', 'agents', 'scripts', 'skills']);
+  });
+});

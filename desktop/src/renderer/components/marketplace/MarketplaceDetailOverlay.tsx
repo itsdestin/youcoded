@@ -81,17 +81,20 @@ export default function MarketplaceDetailOverlay({
         onClose={onClose}
         installed={installed}
         favorited={favorited}
-        isInstalling={mp.installingIds.has(installTrackingKey('skill', target.id))}
+        // A part's install is tracked under its bundle.
+        isInstalling={mp.installingIds.has(installTrackingKey('skill', target.id)) || (!!bundleId && mp.installingIds.has(installTrackingKey('skill', bundleId)))}
         // The key is shared with uninstall and update: only an INSTALL failure feeds "Try again".
-        installError={errEntry?.op === 'install' ? errEntry.message : null}
+        installError={errEntry?.op === 'install' ? errEntry.message : (bundleId && mp.installError.get(installTrackingKey('skill', bundleId))?.op === 'install' ? mp.installError.get(installTrackingKey('skill', bundleId))!.message : null)}
         updateAvailable={!!mp.updateAvailable[target.id]}
         onNavigate={onNavigate}
         member={member}
-        onInstall={() => mp.installSkill(entry.id).catch(() => undefined)}
+        // With the bundle already in part, "all of it" means the rest of that bundle.
+        onInstall={() => (bundleId && mp.packages[bundleId]?.parts ? mp.installSkill(bundleId, '*') : mp.installSkill(entry.id)).catch(() => undefined)}
         onInstallPart={ref && bundleId ? () => mp.installSkill(bundleId, ref).catch(() => undefined) : undefined}
         partial={!!mp.packages[entry.id]?.parts}
         onInstallRest={() => mp.installSkill(entry.id, '*').catch(() => undefined)}
-        onUninstall={() => mp.uninstallSkill(entry.id).catch(() => undefined)}
+        // A part is removed with its bundle: there is no removing one alone.
+        onUninstall={() => mp.uninstallSkill(bundleId ?? entry.id).catch(() => undefined)}
         onToggleFavorite={() => mp.setFavorite(entry.id, !favorited).catch((e) => announceFailed('change your favorites', e))}
         onShare={onOpenShareSheet ? () => onOpenShareSheet(entry.id) : undefined}
       />
@@ -252,7 +255,7 @@ function SkillDetail({
       <DetailActions>
         {/* Bundled plugins cannot be uninstalled (the IPC handler rejects it too). */}
         <Button variant="secondary" size="lg" onClick={onUninstall} disabled={bundled} title={bundled ? BUNDLED_REASON : undefined}>
-          Uninstall
+          {catalog?.partOf ? `Uninstall ${catalog.partOf.displayName}` : 'Uninstall'}
         </Button>
         {updateAvailable && <UpdateButton id={entry.id} kind="skill" variant="button" primary block />}
         {partial && onInstallRest && <Button size="lg" onClick={onInstallRest}>Install the rest</Button>}

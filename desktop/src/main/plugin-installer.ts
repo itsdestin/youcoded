@@ -13,6 +13,7 @@ import {
 import { isBundledPlugin } from '../shared/bundled-plugins';
 import { getBundledPin, PIN_MARKER_FILE } from './bundled-plugin-sync';
 import { folderHash, keepCopy } from './plugin-files';
+import { keepOnlyParts } from './plugin-parts';
 import { legacyMarketplaceRoot, pluginsRoot, unlinkOldAddress } from './plugin-home';
 
 /**
@@ -74,6 +75,8 @@ import type { InstallResult } from '../shared/skills-types';
 export type { InstallResult };
 
 interface MarketplaceEntry {
+  // Install only these parts (plugin-parts.ts): trimmed before anything is registered or run.
+  parts?: string[];
   id: string;
   sourceType: string;
   sourceRef: string;
@@ -434,6 +437,16 @@ async function swapIn(id: string, staging: string, installedHash?: string): Prom
   return keptCopy ? { status: 'installed', keptCopy } : { status: 'installed' };
 }
 
+const NO_PART = 'That part cannot be installed on its own. Install the whole plugin instead.';
+/** Trims a staged copy to the wanted parts, before it can go live. */
+function trimStaging(staging: string, parts: string[] | undefined): InstallResult | null {
+  let ok = false;
+  try { ok = !parts || keepOnlyParts(staging, parts); } catch { /* an unreadable manifest: refuse */ }
+  if (ok) return null;
+  fs.rmSync(staging, { recursive: true, force: true });
+  return { status: 'failed', error: NO_PART };
+}
+
 /** Update a `url` or `git-subdir` plugin (installPlugin would just answer already_installed). Clone and pin in
  *  STAGING, then swap, so a failed update leaves the working install untouched. */
 export function upgradePluginFromGit(entry: MarketplaceEntry, installedHash?: string): Promise<InstallResult> {
@@ -467,6 +480,8 @@ async function upgradeFromGit(entry: MarketplaceEntry, installedHash?: string): 
     return fetched;
   }
   ensurePluginJson(id, entry, staging);
+  const refused = trimStaging(staging, entry.parts);
+  if (refused) return refused;
   const swapped = await swapIn(id, staging, installedHash);
   if (swapped.status !== 'installed') return swapped;
   // WHY: without this Claude Code's own list keeps the version from the first install.
@@ -479,11 +494,11 @@ async function upgradeFromGit(entry: MarketplaceEntry, installedHash?: string): 
 }
 
 /** Stages the new copy before touching the live install, which is restored if the swap throws. */
-export function upgradePluginFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, commit?: string, installedHash?: string): Promise<InstallResult> {
-  return oneAtATime(id, () => upgradeFromLocal(id, sourceRef, sourceMarketplace, commit, installedHash));
+export function upgradePluginFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, commit?: string, installedHash?: string, parts?: string[]): Promise<InstallResult> {
+  return oneAtATime(id, () => upgradeFromLocal(id, sourceRef, sourceMarketplace, commit, installedHash, parts));
 }
 
-async function upgradeFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, commit?: string, installedHash?: string): Promise<InstallResult> {
+async function upgradeFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, commit?: string, installedHash?: string, parts?: string[]): Promise<InstallResult> {
   if (!SAFE_ID_RE.test(id)) return { status: 'failed', error: 'Invalid plugin id' };
   // Built-ins only ever move to the commit this app was built with.
   const pin = isBundledPlugin(id) ? getBundledPin(id) : undefined;
@@ -521,6 +536,8 @@ async function upgradeFromLocal(id: string, sourceRef: string, sourceMarketplace
     fs.rmSync(staging, { recursive: true, force: true });
     return { status: 'failed', error: `upgrade copy failed: ${err?.message || String(err)}` };
   }
+  const refused = trimStaging(staging, parts);
+  if (refused) return refused;
   const swapped = await swapIn(id, staging, installedHash);
   if (swapped.status !== 'installed') return swapped;
   // Register the version actually on disk.
@@ -699,6 +716,8 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
 
     if (result.status === 'installed') {
       ensurePluginJson(id, entry, staging);
+      const refused = trimStaging(staging, entry.parts);
+      if (refused) return refused;
       // A folder with no manifest is the remains of a broken install.
       fs.rmSync(targetDir, { recursive: true, force: true });
       fs.renameSync(staging, targetDir);
@@ -718,7 +737,8 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
         return { status: 'failed', error: `Registry write failed: ${err?.message || String(err)}` };
       }
       // After registration; a failing script is logged, not fatal.
-      if (isPostInstallTrusted(entry)) {
+      // Not for a single part: the script sets up the whole plugin.
+      if (!entry.parts && isPostInstallTrusted(entry)) {
         const { ok, output } = await runShell(entry.postInstall!, path.join(pluginsRoot(), id));
         if (!ok) {
           console.warn(`[plugin-installer] postInstall failed for ${id}: ${output.slice(0, 200)}`);
