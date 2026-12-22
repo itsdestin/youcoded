@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { GitTransport } from '../../../src/main/sync-spaces/git-transport';
+import { repoNameForSpace } from '../../../src/main/sync-spaces/space-manager';
 import type { SyncSpace } from '../../../src/main/sync-spaces/types';
 import { serviceWorld } from '../service-world';
 import { tmp } from '../helpers';
@@ -13,7 +14,8 @@ import { tmp } from '../helpers';
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
 
-const bare = (): string => { const d = path.join(tmp('github-'), 'yc-project.git'); execFileSync('git', ['init', '-q', '--bare', '--initial-branch=main', d]); return d; };
+// the repository is named from the folder, as the older sync names it
+const bare = (): string => { const d = path.join(tmp('github-'), `${repoNameForSpace({ id: 'project:work', kind: 'project', root: '' })}.git`); execFileSync('git', ['init', '-q', '--bare', '--initial-branch=main', d]); return d; };
 const write = (root: string, f: string, text: string): void => { fs.writeFileSync(path.join(root, f), text); };
 const files = (root: string): string[] => fs.readdirSync(root).filter((f) => !f.startsWith('.')).sort();
 const read = (root: string, f: string): string => fs.readFileSync(path.join(root, f), 'utf8');
@@ -121,6 +123,36 @@ describe('projects already synced through GitHub', () => {
     await A.svc.reconcileSyncedProjects();
     expect(A.svc.sharedProject(ra)).toBeNull();
   }, 300_000);
+
+  it('a device that loses its history while both are idle on the GitHub version is still sent the project', async () => {
+    const { ra, rb } = await synced();
+    const { A, B } = await mesh({ A: [ra], B: [rb] });
+    for (let i = 0; i < 4; i++) { await A.svc.sharedProject(ra)!.pump(); await B.svc.sharedProject(rb)!.pump(); await W.elapse(5_000, 1_000); }
+    // what repair() does when the carrier copy is not whole
+    await B.svc.sharedProject(rb)!.rejoinWithoutBase();
+    fs.rmSync(path.join(rb, '.youcoded', 'sync.git', 'index'), { force: true });
+    execFileSync('git', ['--git-dir', path.join(rb, '.youcoded', 'sync.git'), 'update-ref', '-d', 'refs/heads/main']);
+    write(rb, 'new-on-b.txt', 'b\n');
+    await W.until(async () => { await A.svc.sharedProject(ra)!.pump(); await B.svc.sharedProject(rb)!.pump(); return files(ra).includes('new-on-b.txt'); }, 'A receives what B wrote', 600_000, 30_000);
+  }, 500_000);
+
+  it('a device that recorded the repository\'s older address (a renamed account) is still the same project', async () => {
+    const { url, ra, rb } = await synced();
+    execFileSync('git', ['--git-dir', path.join(rb, '.youcoded', 'sync.git'), 'config', 'remote.origin.url', `https://github.com/old-name/${path.basename(url)}`]);
+    write(ra, 'new-a.txt', 'a\n'); write(rb, 'new-b.txt', 'b\n');
+    const { A, B } = await mesh({ A: [ra], B: [rb] });
+    await rounds(ra, rb, A, B, () => files(ra).includes('new-b.txt') && files(rb).includes('new-a.txt'));
+  }, 400_000);
+
+  it('a folder copied by hand does not take the original\'s place, even when it is looked at first', async () => {
+    const { ra, rb } = await synced();
+    const copy = path.join(path.dirname(ra), 'aaa work copy'); fs.cpSync(ra, copy, { recursive: true });
+    write(copy, 'only-in-copy.txt', 'c\n'); write(ra, 'new-a.txt', 'a\n');
+    const { A, B } = await mesh({ A: [copy, ra], B: [rb] });
+    await rounds(ra, rb, A, B, () => files(rb).includes('new-a.txt'));
+    await W.elapse(30_000, 5_000);
+    expect(files(rb)).not.toContain('only-in-copy.txt');
+  }, 400_000);
 
   it('two folders that only share a name are not combined', async () => {
     const x = await olderSync('A', bare()); const y = await olderSync('B', bare());

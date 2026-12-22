@@ -26,9 +26,10 @@ export interface ConversationStore {
   upsert(partial: UpsertInput): Promise<ConversationRecord>;
   get(provider: string, id: string): Promise<ConversationRecord | null>;
   list(provider: string): Promise<ConversationRecord[]>;
-  setFlag(provider: string, id: string, flag: string, value: boolean): Promise<void>;
+  /** `at`: when the value was really set, for one that arrives from another device (default: now). */
+  setFlag(provider: string, id: string, flag: string, value: boolean, at?: string): Promise<void>;
   setTitle(provider: string, id: string, title: string): Promise<void>;
-  setNote(provider: string, id: string, note: string): Promise<void>;
+  setNote(provider: string, id: string, note: string, at?: string): Promise<void>;
   remove(provider: string, id: string): Promise<boolean>;
   root(): string;
 }
@@ -398,7 +399,7 @@ export function createConversationStore(conversationsRoot: string): Conversation
       return read.filter((r): r is ConversationRecord => r !== null);
     },
 
-    async setFlag(provider, id, flag, value) {
+    async setFlag(provider, id, flag, value, at) {
       await mutateRecord(provider, id, (existing) => {
         // Seed a flag-only record when the conversation isn't on disk yet — a
         // flag can legitimately be set before the first turn is recorded.
@@ -407,7 +408,7 @@ export function createConversationStore(conversationsRoot: string): Conversation
           ...base.flags,
           // Fresh updatedAt so this flag wins any future merge against an older
           // value for the same key.
-          [flag]: { value, updatedAt: new Date().toISOString() },
+          [flag]: { value, updatedAt: at ?? new Date().toISOString() },
         };
         return { ...base, flags };
       });
@@ -467,12 +468,12 @@ export function createConversationStore(conversationsRoot: string): Conversation
       return removed;
     },
 
-    async setNote(provider, id, note) {
+    async setNote(provider, id, note, at) {
       // Unlike setTitle, an EMPTY note is a valid value — clearing a note. So we
       // do not early-return on '' (that's how a user erases a note).
       await mutateRecord(provider, id, (existing) => {
         const base = existing ?? toRecord({ id, provider });
-        return { ...base, note, noteUpdatedAt: new Date().toISOString() };
+        return { ...base, note, noteUpdatedAt: at ?? new Date().toISOString() };
       });
     },
   };

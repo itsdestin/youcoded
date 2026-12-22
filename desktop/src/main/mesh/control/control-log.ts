@@ -110,7 +110,7 @@ export class ControlLog {
     return this.make(chat, { kind: 'summary', ...a });
   }
   rename(chat: string, title: string): Promise<SignedEntry> { return this.make(chat, { kind: 'renamed', title }); }
-  flag(chat: string, name: string, on: boolean): Promise<SignedEntry> { return this.make(chat, { kind: 'flag', name, on }); }
+  flag(chat: string, name: string, on: boolean, at?: number): Promise<SignedEntry> { return this.make(chat, { kind: 'flag', name, on }, at, at !== undefined); }
   segment(chat: string, a: { segment: number; previousHead?: { segment: number; lines: number; hash: string } | null }): Promise<SignedEntry> {
     return this.make(chat, { kind: 'segment', ...a });
   }
