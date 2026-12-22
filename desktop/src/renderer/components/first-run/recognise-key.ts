@@ -1,11 +1,5 @@
-// Whose API key was pasted, read from how it starts (design
-// 2026-09-14-first-run-local-models, F-1 "recognise it"). PURE so the prefixes
-// can be pinned by a test without a screen.
-//
-// WHY order matters: OpenAI keys start with a bare `sk-`, which the Anthropic
-// (`sk-ant-`) and OpenRouter (`sk-or-`) prefixes also begin with — the longer
-// prefixes must be tested first or both would read as OpenAI.
-
+// Whose API key was pasted, read from its prefix. Longer prefixes come first:
+// `sk-ant-` and `sk-or-` also start with OpenAI's bare `sk-`.
 import { DIRECT_PROVIDERS, PROVIDERS, type DirectProviderType } from '../../../shared/provider-types';
 
 export type KeyService = DirectProviderType | 'openrouter';

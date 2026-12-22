@@ -1,8 +1,8 @@
-// Saved engine settings that are not in force yet, and the wait for a quiet moment to apply them.
-// Changes are flags and a set of model ids, not a job queue: any number made during one wait cost one action.
+// Saved engine settings not yet in force, and the wait for a quiet moment to apply them.
+// Changes are flags and a set of model ids, not a queue: any number made during one wait cost one action.
 
-// Ten minutes is long enough that no real reply is cut short, and short enough that a stream which never
-// releases its hold cannot leave a saved setting unapplied for the rest of the session.
+// Ten minutes cuts no real reply short, yet a stream that never releases its hold
+// cannot leave a saved setting unapplied for the whole session.
 const POLL_MS = 1_000;
 const MAX_WAIT_MS = 10 * 60_000;
 
@@ -28,8 +28,8 @@ export class SettingsApply {
   private waiter: Promise<void> | null = null;
   /** Why the last apply failed, in the engine's words. */
   error: string | null = null;
-  // model id -> when its change lands whether or not the model is quiet. Per id: one shared deadline would let
-  // a change to one model inherit another's nearly expired wait and cut a reply early.
+  // model id -> when its change lands, quiet or not. Per id: a shared deadline would let one model's
+  // change inherit another's nearly expired wait and cut a reply early.
   private readonly pendingModels = new Map<string, number>();
   private modelWaiter: Promise<void> | null = null;
   // One-way: a waiter that outlives app quit would write into the engine folder or respawn the engine.
@@ -42,8 +42,8 @@ export class SettingsApply {
   constructor(private readonly host: SettingsApplyHost,
     private readonly timing: { pollMs?: number; maxWaitMs?: number } = {}) {}
 
-  /** Ask for a reload (context length) or a fresh spawn (speed switch) once no reply is streaming: stopping the
-   *  engine mid-answer kills it. The deadline is set here because it belongs to the oldest change. */
+  /** Ask for a reload (context length) or fresh spawn (speed switch) once no reply is streaming:
+   *  stopping the engine mid-answer kills it. The deadline belongs to the oldest change. */
   request(kind: 'reload' | 'restart'): void {
     if (this.stopped) return;
     if (kind === 'reload') this.needsReload = true; else this.needsRestart = true;
