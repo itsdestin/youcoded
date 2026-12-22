@@ -1,23 +1,12 @@
-// What each Browser tool DOES — runs inside the Browser's worker process
-// (browser-host.ts), the same code for native and Claude Code sessions.
-//
-// This file is also the Browser's ONE permission engine (design review 1 #1):
-// the session kinds' own permission systems pre-approve every Browser tool, and
-// every ask here is the app's own card, drawn from the conversation's state.
-// The rules (spec §1 "Asking first"):
-// - opening/reading pages never asks;
-// - clicking/typing/choosing on a site asks once per site per chat
-//   (Allow for this chat / Always allow <site> / Not now); My Chrome never
-//   offers Always and asks on every new site it navigates to;
-// - final steps (buy, send, delete, submit, … — by wording AND by form
-//   structure) ask every time;
-// - submitting ANY form asks, whatever the button says, until the person
-//   chooses "Always allow" for that site (its own list, apart from click/type
-//   permission) — except in Full Auto, which keeps only the word check above;
-// - home-network addresses ask per host:port per chat; metadata never opens;
-// - a declined or unanswered ask blocks the identical action for 2 minutes.
-// This is friction for a well-meaning assistant reading hostile pages, not a
-// sandbox — the result text and tool descriptions say the same.
+// What each Browser tool does, in the worker, for native and Claude Code sessions alike. Also the
+// Browser's ONE permission engine: the sessions' own systems pre-approve every Browser tool.
+//   - opening and reading never asks;
+//   - clicking or typing asks once per site per chat (My Chrome: never "Always", asks on each new site);
+//   - final steps (buy, send, delete…, by wording and form structure) ask every time;
+//   - submitting any form asks until "Always allow" for that site (its own list), except in Full Auto;
+//   - home-network addresses ask per host:port per chat; metadata never opens;
+//   - a declined or unanswered ask blocks the identical action for 2 minutes.
+// Friction for a well-meaning assistant reading hostile pages, not a sandbox.
 import * as fs from 'fs';
 import type { Locator, Page } from 'playwright-core';
 import { type BrowserToolArgs } from './browser-tool-specs';
@@ -28,8 +17,7 @@ import type { BrowserInstaller } from './browser-installer';
 import { classifyUrl, hostPortKey, personAddress, type LookupFn } from './browser-net';
 import { wrapUntrusted } from '../harness/tools/untrusted';
 
-/** One call's whole budget, queue wait included — under Claude Code's 120 s
- *  auto-background (design review 2 #2; cc-dependencies.md). */
+/** One call's whole budget, queue wait included: under Claude Code's 120 s auto-background. */
 export const CALL_DEADLINE_MS = 100_000;
 /** How long one call waits on a card before returning "still waiting"/"no answer". */
 const ASK_WAIT_MS = 90_000;
@@ -131,13 +119,11 @@ export function isFinalStep(action: string, info: ElementInfo | null, submitAfte
   return false;
 }
 
-/** Full Auto = the person chose not to be asked: YouCoded's 'full-auto', Claude Code's skip-permissions 'bypass'.
- *  Anything else, including an unknown or missing mode, asks (fail closed). Exported for tests. */
+/** 'full-auto' or Claude Code's 'bypass'; unknown or missing asks. */
 export function isFullAutoMode(mode: string | null | undefined): boolean { return mode === 'full-auto' || mode === 'bypass'; }
 
-/** Would this action send a form — by what actually happens (a control in a form, Enter in a form field),
- *  not by the button's words? WHY structure: the English-word check misses "Continue", icons and other languages.
- *  Exported for tests. */
+/** Would this action send a form, judged by structure: a word check misses "Continue", icons and other
+ *  languages. */
 export function isFormSubmit(action: string, info: ElementInfo | null, submitAfterType: boolean): boolean {
   if (!info) return false;
   if (action === 'click' || action === 'double_click') return info.clickSubmits;
@@ -157,9 +143,7 @@ async function elementInfo(target: { kind: 'page'; page: Page } | { kind: 'locat
     const tag = e.tagName.toLowerCase();
     const type = (e.getAttribute('type') || '').toLowerCase();
     const form = e.closest('form');
-    // BOTH the accessible label and the visible text: a page can show "Buy now"
-    // under aria-label="Next", and the final-step check must see the words a
-    // person sees as well as the ones a screen reader hears (code review F11).
+    // Both the accessible label and the visible text: "Buy now" can sit under aria-label="Next".
     const aria = (e.getAttribute('aria-label') || '').trim();
     const visible = ((e.innerText || '').trim() || (typeof e.value === 'string' ? e.value : '') || e.getAttribute('title') || e.getAttribute('placeholder') || '').trim();
     const label = (aria && visible && aria !== visible ? `${aria} — ${visible}` : aria || visible).replace(/\s+/g, ' ').slice(0, 120);
@@ -215,8 +199,7 @@ function receiptText(env: RunnerEnv, ctx: RunCtx): string {
 
 const OUTLINE_CACHE_CHARS = 120_000;
 interface OutlineCache { outline?: string; cut?: boolean; generation: number; active?: boolean }
-// WHY: weak page ownership cannot retain closed sessions. A main-frame navigation
-// invalidates even same-URL reloads; human DOM edits deliberately preserve historical parts.
+// Weak, per page. A main-frame navigation invalidates it; the person's DOM edits do not.
 const outlines = new WeakMap<Page, OutlineCache>();
 function outlineCache(page: Page): OutlineCache {
   let cache = outlines.get(page);
@@ -365,8 +348,7 @@ async function settle(page: Page): Promise<void> {
 
 /** Answer → result wording shared by every ask, so declined and unanswered read differently (review 2 #3). */
 function askOutcome(answer: PromptAnswer | 'cancelled' | 'timeout', what: string): RunResult | null {
-  // `what` can carry page text (a button's label), so these go in the untrusted
-  // frame too (code review F9).
+  // `what` can carry page text, so it goes in the untrusted frame too.
   const framed = (t: string) => err(wrapUntrusted('browser', t));
   if (answer === 'timeout') return framed(`The user didn't answer the request to ${what}. It was NOT done. Don't retry it — ask them in chat. (The Browser's questions show only in the app on the computer, so they may be away from it or using a phone.)`);
   if (answer === 'cancelled') return framed(`The request to ${what} was withdrawn (the browser stopped or the tabs closed). It was NOT done.`);
@@ -524,8 +506,7 @@ async function act(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserAct'>
     if (env.policy.isRefused(refKey)) return err(`The user already declined or didn't answer this exact step a moment ago. Don't retry — ask them in chat.`);
     const prefs = await env.settings.read();
     checkpoint(ctx);
-    // A form being sent that the word check did not already stop (a "final" card, below, covers the others).
-    // WHY skipped when `final`: that card is already an every-time ask for the same click; two cards would be noise.
+    // Forms the word check did not stop (`final` already asks every time).
     const formSite = foldHost(host);
     const formAsk = !final && !isFullAutoMode(ctx.mode) && isFormSubmit(a.action, info, !!a.submit)
       && !(prefs.alwaysAllowedFormSites.includes(formSite) && !prefs.useMyChrome);
@@ -568,8 +549,7 @@ async function act(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserAct'>
   if (hostOf(page.url()).toLowerCase() !== host) {
     return err(`The page moved to ${hostOf(page.url())} while waiting, so nothing was done. Take a new outline.`);
   }
-  // …and the element itself: a step that became a final step while the person
-  // was answering (the page changed its words) is not done (code review F11).
+  // The element too: a step that became final while the person was answering is not done.
   if (a.action !== 'hover' && !askedFinal) {
     try {
       const again = await elementInfo(locator ? { kind: 'locator', locator } : { kind: 'page', page }, 3000);
@@ -699,8 +679,8 @@ async function tabs(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserTabs
 async function waitFor(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserWait'>): Promise<RunResult> {
   const page = await getPage(env, ctx, false); if (!('goto' in page)) return page;
   checkpoint(ctx);
-  // WHY: zero means infinite in Playwright. Visibility filtering precedes first(),
-  // so hidden duplicates cannot satisfy disappearance or mask an appearance.
+  // Zero means forever in Playwright. Visibility is filtered before first(), so hidden duplicates cannot
+  // mislead.
   const cap = Math.max(1, Math.min(30_000, remaining(ctx) - 15_000));
   let lead = '';
   let failed = false;
@@ -765,10 +745,7 @@ async function askUser(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserA
  *  (stated in the spec): only documents, which carry readable page text. */
 export async function navigationVerdict(env: RunnerEnv, sessionId: string | null, url: string): Promise<'allow' | 'block'> {
   if (!/^https?:/i.test(url)) {
-    // WHY an allow-list (2026-10-30 audit B4): this used to wave EVERY non-web address through "because it has no network
-    // address" — which also let file: (the person's own files), data:, view-source: and browser-internal pages load in a tab.
-    // Only what a normal page needs stays: an empty page, a page's own embedded document, a blob it made itself, and
-    // Chromium's error page. (The model and the address box already refuse these; this is the second wall.)
+    // An allow-list of non-web addresses: anything else would let file:, data: and browser pages load.
     if (/^(about:blank|about:srcdoc|blob:|chrome-error:)/i.test(url.trim())) return 'allow';
     if (sessionId) env.service.addNote(sessionId, 'The browser stopped the page (or a part of it) from loading a local or special address (file:, data: or a browser-internal page). Only web addresses are opened.');
     return 'block';

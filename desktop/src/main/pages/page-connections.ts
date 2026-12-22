@@ -1,36 +1,20 @@
 // What a page says it wants to reach, and what the app recorded about it.
-//
-// Design: youcoded-dev/docs/archive/specs/2026-09-20-youcoded-pages-phase2-technical-design.md
-//
-// TWO RULES DECIDE EVERYTHING HERE, both from Destin's Phase 2 questions decks:
-//
-//   1. Anything not listed and approved is blocked. So parsing is strict and
-//      DROPS what it cannot vouch for, and a list that contradicts itself is
-//      dropped whole. Refusing costs a page its connections; guessing costs the
-//      person a promise the approval screen already made.
-//   2. "The whole internet" is never combined with a key or a sign-in on one
-//      page, because a page holding both could read private information and
-//      send it anywhere.
-//
-// An approval is recorded against a FINGERPRINT, not an id: widen the access or
-// change the address and the old approval no longer matches, so the page asks
-// again (deck S-change). Renaming the id alone does not re-ask.
+//   1. Anything not listed and approved is blocked: parsing drops what it cannot vouch for, and a list
+//      that contradicts itself is dropped whole.
+//   2. "The whole internet" is never combined with a key or sign-in on one page, which could read
+//      private information and send it anywhere.
+// An approval is recorded against a fingerprint: widening access or changing the address asks again.
 import type { KeyScheme, PageAccess, PageChatScope, PageConnection, VideoProfile } from '../../shared/pages-types';
 import { PLAID_SERVICE, plaidAddress } from '../../shared/pages-types';
 import { cleanDeviceAddress, urlMatchesDevice } from '../../shared/page-device-address';
 
-/** Where a key connection's key is attached when the manifest does not say.
- *  A header is the common case and the safer one: a key in a query string is
- *  written into the service's own access logs. */
+/** A header by default: a key in a query string lands in the service's access logs. */
 const DEFAULT_KEY_PLACEMENT = { in: 'header', param: 'authorization', scheme: 'bearer' } as const;
 
 export interface KeyPlacement { in: 'header' | 'query'; param: string; scheme: KeyScheme; }
 
-/** Where this connection wants its key, and the word before it. Always
- *  answers — an author who says nothing gets `Authorization: Bearer <key>`,
- *  the most common shape (Todoist, OpenAI-style APIs, most modern services).
- *  WHY a scheme at all: a bare key in an Authorization header is rejected by
- *  most services, so without it the commonest kind of key never worked. */
+/** Where this connection wants its key. The default is `Authorization: Bearer <key>`: most services
+ *  reject a bare key there. */
 export function keyPlacement(c: PageConnection): KeyPlacement {
   if (c.kind !== 'key' && c.kind !== 'device') return { ...DEFAULT_KEY_PLACEMENT };
   const inQuery = !!c.keyParam && c.keyIn === 'query';
@@ -68,18 +52,15 @@ const MAX_STEP = 200;
  *  case is not required of the author but is what we store and compare. */
 function cleanAddress(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  // A trailing dot is the same host to DNS but a different string to a naive
-  // comparison, so it is stripped here rather than at match time.
+  // `host.` and `host` are one host to DNS but two strings.
   const host = raw.trim().replace(/\.$/, '').toLowerCase();
   if (!host || host.length > MAX_ADDRESS) return null;
   if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host)) return null;
   const labels = host.split('.');
   // Every label of a real hostname is at most 63 characters.
   if (labels.some((l) => l.length > 63)) return null;
-  // A NAME, never an address literal: 10.0.0.1 satisfies the shape above but
-  // no real top-level name is all digits. net-guard refuses private addresses
-  // at request time too; this refuses them a manifest entry at all, so the
-  // approval screen never shows one.
+  // A name, never an IP literal (no real top-level name is all digits), so the approval card never shows
+  // a private address.
   if (/^\d+$/.test(labels[labels.length - 1])) return null;
   return host;
 }
@@ -109,10 +90,8 @@ function cleanKeyPage(raw: unknown): string | undefined {
   return /^(\/[A-Za-z0-9_.-]+)+\/?$/.test(p) && p.length <= 120 && !p.includes('..') ? p : undefined;
 }
 
-/** A device's socket greeting. Bounded, and the key token at most once: the
- *  app substitutes the key into this one message only, so it is the single
- *  place a key ever enters a socket. Dropped (not trimmed) when it breaks a
- *  rule, so a half-greeting is never sent. */
+/** A device's socket greeting. The key token appears at most once: the only place a key enters a
+ *  socket. A rule breaker is dropped whole, never trimmed. */
 const MAX_SOCKET_HELLO = 512;
 export const SOCKET_KEY_TOKEN = '{{key}}';
 function cleanSocketHello(raw: unknown): string | undefined {
@@ -120,9 +99,8 @@ function cleanSocketHello(raw: unknown): string | undefined {
   return raw.split(SOCKET_KEY_TOKEN).length <= 2 ? raw : undefined;
 }
 
-/** Device-profile cleaning (spec 2026-10-04). Every string is short and plain
- *  so nothing a manifest writes can become a pattern main would run. Anything
- *  that breaks a rule is DROPPED, never trimmed into something else. */
+/** Device-profile strings are short and plain so none can become a pattern main runs; a rule breaker
+ *  is dropped, never trimmed. */
 const MAX_PROFILE_WORD = 64;
 const MAX_VIDEO_SEND = 2048;
 const MAX_SOCKET_DENY = 16;
@@ -130,14 +108,9 @@ const MAX_SOCKET_DENY = 16;
 function cleanReplyType(raw: unknown): string | undefined {
   return typeof raw === 'string' && /^[A-Za-z0-9_./-]{1,64}$/.test(raw) ? raw : undefined;
 }
-/** The manifest's extra denied message-type prefixes (e.g. `config/`), lower-
- *  cased, sorted and de-duplicated so order never changes the fingerprint.
- *  WHY strict: the approval card lists exactly this list and main enforces
- *  exactly this list, so a list that is not wholly valid (wrong type, an
- *  odd entry, more than MAX_SOCKET_DENY) must never be half-kept. Returns
- *  `undefined` when the manifest has none, `null` when it is invalid, and the
- *  caller then drops the WHOLE connection (nothing runs on a profile the
- *  person was not shown accurately). */
+/** The manifest's extra denied message-type prefixes, normalized so order never changes the
+ *  fingerprint. The card shows this list and main enforces it, so an invalid one returns null and the
+ *  WHOLE connection is dropped (`undefined`: none given). */
 function cleanSocketDeny(raw: unknown): string[] | undefined | null {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw) || raw.length > MAX_SOCKET_DENY) return null;
@@ -156,8 +129,7 @@ function cleanDotted(raw: unknown): string | undefined {
 function cleanVideoProfile(raw: unknown): VideoProfile | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const o = raw as Record<string, unknown>;
-  // WHY must end with ".": the device's form is `domain.`; a bare letter or word
-  // would widen "a camera" to "anything the device has" (step-1 code review, item 5).
+  // Must end with ".": a bare word would widen "a camera" to anything the device has.
   const targetPrefix = typeof o.targetPrefix === 'string' && /^[a-z0-9_.]{1,64}$/.test(o.targetPrefix) && o.targetPrefix.endsWith('.') ? o.targetPrefix : undefined;
   // Where main opens ITS OWN socket for a video; absent means the Home Assistant path.
   const socketPath = typeof o.socketPath === 'string' && /^\/[A-Za-z0-9_./-]{0,127}$/.test(o.socketPath) && !o.socketPath.includes('..') ? o.socketPath : undefined;
@@ -179,10 +151,8 @@ function cleanSteps(raw: unknown): { steps: string[] } | undefined {
   return steps.length ? { steps } : undefined;
 }
 
-/** Places on YouCoded's own service where a page may make changes. Each is a
- *  plain path — letters, digits, `-`, `_` and `/` only — so nothing encoded,
- *  no `..`, no query. At most four, sorted, so their order never changes the
- *  fingerprint. (A campaign builder needs one; Destin, 2026-09-23.) */
+/** Places on YouCoded's own service a page may change: plain paths only (nothing encoded, no `..`),
+ *  sorted so order never changes the fingerprint. */
 function cleanWritePaths(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const out = new Set<string>();
@@ -228,21 +198,15 @@ export function parseConnections(raw: unknown): PageConnection[] {
         const service = typeof o.service === 'string' ? o.service.trim().slice(0, MAX_SERVICE) : '';
         if (address && service) {
           c = { id, kind: 'key', service, address, access: cleanAccess(o.access), keyHelp: cleanSteps(o.keyHelp) };
-          // Where the service takes the key. A bad name is DROPPED rather than
-          // corrected, so the default (an Authorization header) applies: a
-          // header or parameter name we cannot vouch for must never reach a
-          // request, and a page whose key lands in the wrong place simply
-          // fails to authenticate — it does not leak the key somewhere else.
+          // A bad name is dropped, not corrected, so the default header applies: the key fails to
+          // authenticate rather than leaking somewhere else.
           const param = cleanParam(o.keyParam);
           if (param) { c.keyIn = o.keyIn === 'query' ? 'query' : 'header'; c.keyParam = param; }
           if (o.keyScheme === 'bearer' || o.keyScheme === 'token' || o.keyScheme === 'none') c.keyScheme = o.keyScheme;
         }
         break;
       }
-      // Home-device deck (2026-10-01). The address is the page's SUGGESTION:
-      // the person may change it on the approval card, and the approval records
-      // what they allowed. A suggestion that is not a home address is dropped,
-      // so the card never offers a website in a device's clothing.
+      // The address is only a suggestion the person may change; a non-home one is dropped.
       case 'device': {
         const address = cleanDeviceAddress(o.address);
         const service = typeof o.service === 'string' ? o.service.trim().slice(0, MAX_SERVICE) : '';
@@ -255,9 +219,8 @@ export function parseConnections(raw: unknown): PageConnection[] {
           if (o.keyScheme === 'bearer' || o.keyScheme === 'token' || o.keyScheme === 'none') c.keyScheme = o.keyScheme;
           const hello = cleanSocketHello(o.socketHello);
           if (hello) c.socketHello = hello;
-          // WHY strict, like socketDeny: a bad socketAuthFailed silently dropped meant a wrong key was never
-          // recognised, so the socket retried logins for ten minutes (Home Assistant bans an address after a
-          // few failed logins). A reply type that is present but invalid drops the whole connection.
+          // Strict: a silently dropped socketAuthFailed meant a wrong key retried logins for minutes, and Home
+          // Assistant bans an address for that.
           const ready = cleanReplyType(o.socketReady);
           if (o.socketReady !== undefined && !ready) { c = null; break; }
           if (ready) c.socketReady = ready;
@@ -272,35 +235,27 @@ export function parseConnections(raw: unknown): PageConnection[] {
         }
         break;
       }
-      // Finance dashboard (2026-10-05): bank balances through Plaid. One per
-      // page; the environment decides which saved key and which Plaid host.
+      // Plaid bank balances, one per page; the environment picks the saved key and host.
       case 'plaid': {
         if (out.some((x) => x.kind === 'plaid')) break;
         const environment = o.environment === 'production' ? 'production' : o.environment === 'sandbox' ? 'sandbox' : null;
         if (environment) c = { id, kind: 'plaid', environment, keyHelp: cleanSteps(o.keyHelp) };
         break;
       }
-      // Page start session (spec 2026-10-14): open the new-conversation window
-      // with a message waiting. No settings, so nothing else the manifest wrote
-      // on the line is kept. One per page: a second would be a second card line
-      // for the same thing.
+      // Open a new conversation with a message waiting. One per page.
       case 'session': {
         if (out.some((x) => x.kind === 'session')) break;
         c = { id, kind: 'session' };
         break;
       }
-      // Pages read and change chats (spec 2026-10-16). One per page, like
-      // session: two lines would be two cards for the same list. A scope the
-      // parser cannot vouch for drops the line rather than widening to "all".
+      // Read or change chats. One per page; a bad scope drops the line rather than widening to "all".
       case 'chats': {
         if (out.some((x) => x.kind === 'chats')) break;
         const scope = cleanChatScope(o.scope);
         if (scope) c = { id, kind: 'chats', access: cleanAccess(o.access), scope };
         break;
       }
-      // Computer programs (Pages scope §9). The file is a bare name inside the
-      // page's own folder — no folders, no "..", nothing hidden — so the card's
-      // "Run <file name>" names the only thing that can run.
+      // A program: a bare file name in the page's own folder, so "Run <file>" names all that can run.
       case 'program': {
         const file = cleanProgramFile(o.file);
         if (file && !out.some((x) => x.kind === 'program' && x.file === file)) c = { id, kind: 'program', file };
@@ -314,10 +269,8 @@ export function parseConnections(raw: unknown): PageConnection[] {
     if (out.length >= MAX_CONNECTIONS) break;
   }
   const hasOpen = out.some((c) => c.kind === 'open');
-  // A device counts as credentialled even without a key: a page that could
-  // read the home AND send anywhere is the bridge the block exists to stop.
-  // WHY chats too (spec 2026-10-16): a chat list is private like a sign-in, and
-  // a page that could read it AND send anywhere is the same bridge.
+  // A device or chat access counts as credentialled: a page that could read it AND send anywhere is
+  // the bridge the block exists to stop.
   const hasCredential = out.some((c) => c.kind === 'key' || c.kind === 'youcoded' || c.kind === 'github' || c.kind === 'device' || c.kind === 'plaid' || c.kind === 'chats');
   if (hasOpen && hasCredential) return [];
   return out;
@@ -338,9 +291,7 @@ function profileSegment(c: Extract<PageConnection, { kind: 'device' }>): string 
   return `|profile:${JSON.stringify(sorted(profile))}`;
 }
 
-/** What an approval is recorded against. Access and address are in it because
- *  widening either must ask again; `keyHelp` and the id are not, because
- *  neither changes what the page can reach. */
+/** What an approval is recorded against: whatever widens reach. Not `keyHelp` or the id. */
 export function fingerprint(c: PageConnection): string {
   switch (c.kind) {
     // Adding or changing a place the page may make changes asks again; a
@@ -350,47 +301,34 @@ export function fingerprint(c: PageConnection): string {
     case 'github': return `github|${c.access}`;
     case 'public': return `public|${c.address}`;
     case 'key': {
-      // The placement rides the fingerprint only when it is NOT the default, so
-      // the ordinary key connection keeps the plain four-part string. Moving a
-      // key from a header into the URL changes who can see it — the service
-      // writes query strings into its own access logs — so that edit lapses the
-      // approval and the page asks again.
+      // Placement is included only when not the default, so ordinary approvals keep their string. Moving a
+      // key into the URL changes who sees it, so it asks again.
       const p = keyPlacement(c);
       const moved = p.in === DEFAULT_KEY_PLACEMENT.in && p.param === DEFAULT_KEY_PLACEMENT.param
         ? '' : `|${p.in}:${p.param}`;
       return `key|${c.service}|${c.address}|${c.access}${moved}`;
     }
-    // No address: the person chooses it, and it is recorded beside the
-    // approval (see withApprovedAddress). A page whose author later suggests a
-    // different address therefore does not re-ask — the one allowed stands.
-    // Placement and needsKey are in it because both change what is sent.
+    // No address: the person chose it, recorded beside the approval (withApprovedAddress).
     case 'device': {
       const p = keyPlacement(c);
       const moved = p.in === DEFAULT_KEY_PLACEMENT.in && p.param === DEFAULT_KEY_PLACEMENT.param ? '' : `|${p.in}:${p.param}`;
-      // WHY one `|profile:` segment: the greeting and every other device-profile
-      // field (what "logged in" looks like, what is refused, how video is
-      // asked for) decide what the page can do through the socket, so changing
-      // any of them asks again. It rides only when something is present, so a
-      // device page without any keeps the fingerprint it always had.
+      // The profile decides what the page can do through the socket, so any change asks again. Appended only
+      // when present, keeping older fingerprints.
       return `device|${c.service}|${c.access}|${c.needsKey ? 'key' : 'nokey'}${moved}${profileSegment(c)}`;
     }
     // Switching practice → real banks changes which money the page can see, so
     // it asks again.
     case 'plaid': return `plaid|${c.environment}`;
-    // A constant: the approval is keyed to the declaration alone (spec
-    // 2026-10-14, §3, Q-7), so no edit to the page can make it ask again.
+    // A constant: no edit to the page makes a session line ask again.
     case 'session': return 'session';
     // Widening read → change, or the chats covered, asks again (deck Q-1/Q-2).
     case 'chats': return `chats|${c.access}|${chatScopeKey(c.scope)}`;
-    // The file's CONTENTS are not in here (fingerprint is manifest-only); the
-    // approval records the program's hash beside it and the listing re-asks
-    // when the file changes (Pages scope §9: changed code never inherits trust).
+    // Manifest only; the program file's hash is checked beside the approval.
     case 'program': return `program|${c.file}`;
   }
 }
 
-/** A chat scope as one stable string: projects sorted, so their order in the
- *  manifest never re-asks. */
+/** Projects sorted, so manifest order never re-asks. */
 function chatScopeKey(s: PageChatScope): string {
   return 'all' in s ? 'all' : 'projects' in s ? `projects:${[...s.projects].sort().join(',')}` : `tag:${s.tag}`;
 }
@@ -422,39 +360,29 @@ function cleanProgramFile(raw: unknown): string | null {
   return ['page.html', 'page.json', 'data.json'].includes(f.toLowerCase()) ? null : f;
 }
 
-/** A device connection carries the address the person ALLOWED once approved,
- *  never the manifest's suggestion. Every reader that decides what a page may
- *  reach (the listing, approve, the fetch door) goes through this, so the
- *  suggestion can never be what is actually contacted. An approval with no
- *  usable address leaves the suggestion in place — and fetch() refuses a
- *  device that has none recorded. */
+/** A device connection with the address the person ALLOWED in place of the manifest's suggestion.
+ *  Every reader deciding what a page may reach goes through this. */
 export function withApprovedAddress(c: PageConnection, approvedAddress: string | undefined): PageConnection {
   if (c.kind !== 'device' || !approvedAddress) return c;
   const address = cleanDeviceAddress(approvedAddress);
   return address ? { ...c, address } : c;
 }
 
-/** Does this connection cover that hostname? EXACT match, never a suffix: a
- *  suffix test would let `api.example.com.attacker.test` pass for
- *  `api.example.com`. `open` covers anything the network guard allows. */
+/** EXACT match, never a suffix (`api.example.com.attacker.test`). */
 export function covers(c: PageConnection, target: string | URL): boolean {
   const hostname = typeof target === 'string' ? target : target.hostname;
   const host = hostname.trim().replace(/\.$/, '').toLowerCase();
   switch (c.kind) {
-    // A device is host AND port: another service on the same box is not the
-    // device that was allowed. A bare hostname (no URL) cannot prove its port,
-    // so it never matches.
+    // A device is host AND port, so a bare hostname never matches.
     case 'device': return typeof target !== 'string' && urlMatchesDevice(target, c.address);
     case 'open': return true;
     case 'public': return c.address === host;
     case 'key': return c.address === host;
     case 'youcoded': return host === YOUCODED_HOST;
     case 'github': return host === GITHUB_HOST;
-    // Never reachable through youcoded.fetch: Plaid is only ever called by main
-    // (plaid.ts), so a page cannot aim the Plaid keys at an address of its own.
+    // Only main calls Plaid: a page must not aim those keys at an address.
     case 'plaid': return false;
-    // Not a network destination: opening a conversation window reaches nothing.
-    // Chats and programs are app abilities, never an address for youcoded.fetch.
+    // App abilities, never a network destination.
     case 'session':
     case 'chats':
     case 'program':
@@ -468,16 +396,11 @@ export function covers(c: PageConnection, target: string | URL): boolean {
 const YOUCODED_HOST = 'api.youcoded.ai';
 const GITHUB_HOST = 'api.github.com';
 
-/** Look-up only means the app sends look-ups only; this is the check that
- *  makes "Cannot change anything there" true rather than decorative.
- *  `pathname` is the request's own (already dot-normalised by URL parsing):
- *  a YouCoded connection may change things only at a path it listed, matched
- *  exactly or at a `/` boundary, and never through an encoded path. */
+/** Look-up only sends look-ups only. A YouCoded connection changes things only at a listed path, matched
+ *  exactly or at a `/` boundary, never through an encoded path. */
 export function methodAllowed(c: PageConnection, method: string, pathname = '/'): boolean {
   const m = method.toUpperCase();
-  // WHY explicit: covers() already refuses every address for it, but a kind
-  // that is not a network connection must not read as "every method allowed"
-  // to any later caller that checks this alone.
+  // Said here too: these kinds must not read as "every method allowed".
   if (c.kind === 'session' || c.kind === 'chats' || c.kind === 'program') return false;
   if (c.kind === 'youcoded') {
     if (m === 'GET' || m === 'HEAD') return true;

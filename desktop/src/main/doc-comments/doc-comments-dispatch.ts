@@ -27,13 +27,12 @@ type Queued = { ok: true; queued: true };
 export const OUTSIDE_FILE_APPROVED: unique symbol = Symbol('outside-file-approved');
 export type OutsideApproval = typeof OUTSIDE_FILE_APPROVED;
 
-/** With no `projectRoot`, any absolute path resolves (safe for a sidecar, which is only a hash of it).
- *  Reading or writing the file's own bytes is refused unless the app already tracks it. */
+/** With no `projectRoot` any absolute path resolves, but the file's own bytes are only read or written
+ *  when the app already tracks it. */
 export type UntrackedSourceRefusal = { ok: false; error: 'path-not-tracked' };
 
-/** The containment gate for a native file's bytes: inside `projectRoot` when one is given, otherwise a
- *  file the app already tracks (or one approved on the outside-file card). A write is at least as
- *  sensitive as a read, so both use this. */
+/** The containment gate for a native file's bytes: inside `projectRoot`, else already tracked or
+ *  approved on the outside-file card. Reads and writes both use it. */
 async function resolveTarget(
   args: Target
 ): Promise<{ ok: true; absolutePath: string } | Refusal | UntrackedSourceRefusal> {
@@ -104,9 +103,7 @@ export async function listNativeComments(
   try {
     bytes = await fs.readFile(resolved.absolutePath);
   } catch {
-    // A resolved-but-unreadable path (permissions, or removed between
-    // containment check and read) — an honest, typed refusal, never a thrown
-    // exception into the IPC layer.
+    // Readable path, unreadable file: a typed refusal, never a throw into the IPC layer.
     return { ok: false, error: 'read-failed' };
   }
   return format === 'docx' ? (await import('./docx-comments')).readDocxComments(bytes, args.path) : (await import('./xlsx-comments')).readXlsxComments(bytes, args.path);

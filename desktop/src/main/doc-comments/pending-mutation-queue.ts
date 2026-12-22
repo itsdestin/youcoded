@@ -149,9 +149,7 @@ async function sweepStaleResults(pendingDir: string): Promise<void> {
   }
   const now = Date.now();
   await Promise.all(names
-    // Also leftover requests (a session killed mid-wait) and claims (the app
-    // killed mid-apply, or a malformed request set aside) — an hour old is
-    // never still wanted, and they otherwise pile up in the project folder.
+    // Also leftover requests and claims from a killed session or app.
     .filter((name) => name.endsWith('.json') || name.endsWith('.claimed'))
     .map(async (name) => {
       const full = path.join(pendingDir, name);
@@ -159,7 +157,7 @@ async function sweepStaleResults(pendingDir: string): Promise<void> {
         const stat = await fs.stat(full);
         if (now - stat.mtimeMs > STALE_RESULT_MS) await fs.unlink(full);
       } catch {
-        // vanished, or a races-with-someone-else's-unlink — nothing to sweep
+        // vanished already: nothing to sweep
       }
     }));
 }

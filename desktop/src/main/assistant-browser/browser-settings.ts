@@ -1,14 +1,6 @@
-// The Browser's saved choices: userData/assistant-browser/preferences.json.
-//
-// WHY per install (userData), not ~/.youcoded/config.json: design review 1 #24 —
-// config.json is shared by the dev instance and the installed app (and synced
-// across devices), so a dev run flipping "show window" would change the
-// installed app's behaviour, and the always-allowed site list is a fact about
-// this computer's browser storage, not about the person everywhere.
-//
-// WHY async with an in-memory copy: the panel and every tool call read these,
-// and performance rule 1 bans blocking fs on those paths. One process (the
-// main process) owns the file, so a write is temp-file + rename, no lock.
+// The Browser's saved choices, in userData/assistant-browser/preferences.json: per install, because the
+// dev and installed apps share config.json and the allowed sites belong to this browser's storage.
+// Cached in memory; one process owns the file.
 import * as fs from 'fs';
 import * as path from 'path';
 import { BROWSER_KINDS, type BrowserKind } from './browser-discovery';

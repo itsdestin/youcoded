@@ -1,13 +1,6 @@
-// The Browser's worker process: an Electron utilityProcess forked by
-// browser-client.ts. Owns BrowserService, the settings file, the installer and
-// the permission engine, and answers the main process over `parentPort`
-// (browser-protocol.ts). Nothing here touches Electron APIs, so the same
-// `createBrowserHost` runs under vitest with a fake port.
-//
-// WHY a separate process (design review 1 #6): Playwright parses every CDP
-// message, builds page outlines and screencast frames — real CPU that must not
-// land on the main thread every window shares. Quitting the app kills this
-// process, and its launched browser exits with it (Playwright's pipe closes).
+// The Browser's worker (an Electron utilityProcess): BrowserService, settings, installer and permission
+// engine, talking over `parentPort`. No Electron APIs, so tests run createBrowserHost directly. A
+// separate process because Playwright's CDP and screencast work must not load the main thread.
 import * as path from 'path';
 import { chromium } from 'playwright-core';
 import { BrowserService, firstLine } from './browser-service';
@@ -114,9 +107,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
         return true;
       case 'set-show-window': {
         await settings.update({ showWindow: c.show });
-        // WHY: a sign-in card's "Show window" holds the window open on its own,
-        // above the setting — so the panel's Hide did nothing while one waited.
-        // Hiding ends that hold too (it restarts only if the window must go).
+        // A waiting sign-in card holds the window shown above the setting, so Hide must end that hold.
         if (!c.show && service.hasWindowOverride()) await service.setWindowOverride(null);
         else if (service.isRunning() && !(await settings.read()).useMyChrome) await service.restart();
         send({ t: 'info-changed' });
@@ -126,8 +117,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
       case 'update-settings': {
         const before = await settings.read();
         const after = await settings.update(c.patch);
-        // Switching between the Browser's own browser and My Chrome, or picking
-        // another browser, takes effect by restarting; showing/hiding too.
+        // Browser choice and show/hide take effect by restarting.
         const restart = before.useMyChrome !== after.useMyChrome || before.preferredBrowser !== after.preferredBrowser || before.showWindow !== after.showWindow;
         if (restart && service.isRunning()) {
           if (before.useMyChrome !== after.useMyChrome) await service.stop();
@@ -138,8 +128,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
       }
       case 'remove-site': await settings.removeSite(c.host, c.form === true); send({ t: 'info-changed' }); return info();
       case 'clear-signins': {
-        // Signing out of everything = the browser's whole storage. Stop first:
-        // Chrome holds the folder open.
+        // Signing out of everything removes the profile; stop first, Chrome holds it open.
         const fs = await import('fs');
         // Nothing may start the browser while its folder is being removed.
         await service.withStartsBlocked(() => fs.promises.rm(path.join(rootDir, 'profile'), { recursive: true, force: true, maxRetries: 5 }));
@@ -154,9 +143,8 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
       case 'download': installer.start(); return info();
       case 'cancel-download': installer.cancel(); return true;
       case 'open': {
-        // The person browsing from the panel. Their own choice of address, so a
-        // home-network address needs no card (it is granted for this chat);
-        // a never-openable one is still refused.
+        // The person's own choice of address: a home-network one is granted for this chat without a card; a
+        // never-openable one is still refused.
         if (c.zoom !== undefined) { service.setZoom(c.sessionId, c.zoom === 'auto' ? null : c.zoom / 100); return { ok: true }; }
         if (c.tab) {
           try { await service.personTab(c.sessionId, c.tab, c.index); return { ok: true }; } catch (err) { return { ok: false, error: `That didn't work: ${firstLine(err)}` }; }
