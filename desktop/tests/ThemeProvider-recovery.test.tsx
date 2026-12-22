@@ -77,3 +77,18 @@ it('an abandoned preview stops taking over once you pick another theme, until it
   second.unmount();
   expect((await mount()).result.current.theme).toBe('_preview');
 });
+
+it('a theme folder removed while the app is open leaves the list, and the look falls back', async () => {
+  installed = ['mine', 'other'];
+  storage.set('youcoded-theme', 'mine');
+  const view = await mount();
+  installed = ['mine'];
+  await pushReload('other');
+  expect(view.result.current.allThemes.some((t) => t.slug === 'other')).toBe(false);
+  expect(view.result.current.theme).toBe('mine');
+  installed = [];
+  await pushReload('mine');
+  await flush();
+  expect(view.result.current.allThemes.some((t) => t.slug === 'mine')).toBe(false);
+  expect(view.result.current.theme).not.toBe('mine');
+});

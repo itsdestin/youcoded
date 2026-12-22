@@ -606,7 +606,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         } catch (e) {
           console.warn(`[ThemeProvider] Hot-reload failed for "${slug}":`, e);
         }
-      }).catch(() => {
+      }).catch(async () => {
         // Read failed: the theme was likely deleted.
         if (slug === PREVIEW_SLUG) {
           // Preview removed: revert.
@@ -619,7 +619,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
             persistAppearance({ theme: revert });
             return revert;
           });
+          return;
         }
+        // Only when the folder is really gone: a half-written file stays listed and is kept. The fallback
+        // above then runs if it was the active theme. Every window hears this, not just the one that removed it.
+        const slugs: string[] | null = await Promise.resolve(claude.theme.list?.()).catch((e: unknown) => {
+          console.warn(`[ThemeProvider] Could not check whether "${slug}" was removed:`, e);
+          return null;
+        });
+        if (!slugs || slugs.includes(slug)) return;
+        unreadable.current.delete(slug);
+        setUserThemes(prev => prev.filter(t => t.slug !== slug));
       });
     });
     return cleanup;
