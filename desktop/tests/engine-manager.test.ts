@@ -1932,7 +1932,7 @@ describe('launch auto-update', () => {
       const acqInstall = vi.spyOn((mgr as unknown as Internals).acquisition, 'install').mockRejectedValue(new Error('terminated'));
       await expect(mgr.install()).rejects.toThrow('terminated');
       expect(acqInstall.mock.calls.map(([a]) => a.backend)).toEqual(['vulkan']);
-      expect(readEngineConfig(home).backend).toBeUndefined();
+      expect(readEngineConfig(home).backend).toBeNull();
     });
 
     // The "would not start" mark must not survive into the next press.
