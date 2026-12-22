@@ -37,6 +37,19 @@ const INPUT = z.object({
 
 type Input = z.infer<typeof INPUT>;
 
+// The documents each chat made, path → contents. Not the Read gate's registry: that one also holds files the chat only
+// read (PDFs), which must never be replaced. Keyed by that registry so it lives and dies with the chat.
+const madeByChat = new WeakMap<ToolContext['readRegistry'], Map<string, string>>();
+function madeIn(ctx: ToolContext): Map<string, string> {
+  let made = madeByChat.get(ctx.readRegistry);
+  if (!made) madeByChat.set(ctx.readRegistry, (made = new Map()));
+  return made;
+}
+
+// Characters Windows (and a file synced to one) cannot hold; ":" there silently writes a hidden stream instead.
+// oxlint-disable-next-line no-control-regex
+const BAD_NAME = /[<>:"|?*\u0000-\u001f]/;
+
 const DESCRIPTION =
   'Make a real spreadsheet (.xlsx), Word document (.docx) or PDF (.pdf) from structured content. Use this, not a script '
   + 'or Write, whenever the user asks for one of these. Give `sheets` for .xlsx, `blocks` for .docx and .pdf. '
@@ -61,7 +74,8 @@ async function render(args: Input, ext: string, ctx: ToolContext): Promise<Buffe
 /** Plain words for the failures a person can do something about. */
 function saveFailure(err: unknown, name: string): string {
   const code = (err as NodeJS.ErrnoException)?.code;
-  const why = code === 'EACCES' || code === 'EPERM' ? 'you do not have permission to write there'
+  const why = code === 'EPERM' && process.platform === 'win32' ? 'the file is open in another program, or you do not have permission to write there'
+    : code === 'EACCES' || code === 'EPERM' ? 'you do not have permission to write there'
     : code === 'EROFS' ? 'that drive is read-only'
     : code === 'ENOSPC' || code === 'EDQUOT' ? 'the disk is full'
     : code === 'EBUSY' ? 'the file is open in another program'
@@ -71,10 +85,14 @@ function saveFailure(err: unknown, name: string): string {
   return `Could not save ${name}: ${why}. Nothing was changed. Tell the user, or try another folder.`;
 }
 
-/** New files are created exclusively; a replaced one is swapped in whole, so a failure never leaves half a file. */
-async function save(abs: string, data: Buffer, replacing: boolean): Promise<void> {
+/** Someone else's bytes are at the path now. */
+const taken = () => Object.assign(new Error('the file changed'), { code: 'EEXIST' });
+
+/** New files are created exclusively; a replaced one (`replacing` = its expected contents) is swapped in whole, so a
+ *  failure never leaves half a file. */
+async function save(abs: string, data: Buffer, replacing: string | null): Promise<void> {
   await fs.promises.mkdir(path.dirname(abs), { recursive: true });
-  if (!replacing) {
+  if (replacing === null) {
     try {
       await fs.promises.writeFile(abs, data, { flag: 'wx' });
     } catch (err) {
@@ -88,6 +106,8 @@ async function save(abs: string, data: Buffer, replacing: boolean): Promise<void
   const temp = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
   try {
     await fs.promises.writeFile(temp, data, { flag: 'wx' });
+    // Printing takes a while: a hand edit saved meanwhile must survive.
+    if (fingerprintOf(await fs.promises.readFile(target)) !== replacing) throw taken();
     await fs.promises.rename(temp, target);
   } catch (err) {
     await removeQuietly(temp);
@@ -109,6 +129,7 @@ async function make(args: Input, ctx: ToolContext): Promise<ToolResultPayload> {
   if (ext !== '.xlsx' && ext !== '.docx' && ext !== '.pdf') return fail('file_path must end in .xlsx, .docx or .pdf.');
   if (args.file_path.startsWith('~')) return fail('"~" is not expanded here; use an absolute path or a plain file name.');
   const abs = resolveP(args.file_path, ctx.cwd);
+  if (BAD_NAME.test(path.basename(abs))) return fail('That file name has a character Windows cannot hold (< > : " | ? *). Use a different file name.');
   const canonical = canonicalize(args.file_path, ctx.cwd);
   const name = path.basename(abs);
 
@@ -118,8 +139,10 @@ async function make(args: Input, ctx: ToolContext): Promise<ToolResultPayload> {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return fail(saveFailure(err, name));
   }
-  // Write's own gate: only a file this chat saw, unchanged since, may be replaced (a hand edit in the editor counts).
-  if (old && fingerprintOf(old) !== ctx.readRegistry.get(canonical)) {
+  // Only a document this chat made, unchanged since, may be replaced (a hand edit in the editor counts).
+  const made = madeIn(ctx);
+  const before = old ? fingerprintOf(old) : null;
+  if (before !== null && before !== made.get(canonical)) {
     return fail(`MakeDocument rejected: ${args.file_path} already exists and was not made in this chat, or has been `
       + 'changed since. It was left as it is. Use a different file name (for example add "-2"), and tell the user.');
   }
@@ -133,12 +156,13 @@ async function make(args: Input, ctx: ToolContext): Promise<ToolResultPayload> {
   }
   if (ctx.signal.aborted) return fail('Canceled: the user interrupted this operation.');
   try {
-    await save(abs, data, old !== null);
+    await save(abs, data, before);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return fail(`${args.file_path} appeared while this was being made. It was left as it is. Use a different file name.`);
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return fail(`${args.file_path} appeared or changed while this was being made. It was left as it is. Use a different file name.`);
     return fail(saveFailure(err, name));
   }
-  ctx.readRegistry.set(canonical, fingerprintOf(data));
+  // Deliberately not recorded for Write: its text would ruin a Word file or spreadsheet.
+  made.set(canonical, fingerprintOf(data));
   return {
     text: `${old ? 'Replaced' : 'Created'} ${toPosix(abs)}. The user sees it as a file card in the chat.`
       + (old ? ' Say that you replaced the earlier version.' : ''),
