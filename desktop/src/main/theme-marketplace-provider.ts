@@ -26,6 +26,7 @@ const REGISTRY_URL =
 const CACHE_DIR = path.join(os.homedir(), '.claude', 'youcoded-cache');
 const CACHE_PATH = path.join(CACHE_DIR, 'theme-registry.json');
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const STALE_LIST = 'did not match the reviewed version';
 
 // Max total download size per theme (10 MB)
 const MAX_THEME_SIZE_BYTES = 10 * 1024 * 1024;
@@ -145,11 +146,20 @@ export class ThemeMarketplaceProvider {
     if (!url.startsWith(THEME_FILES_ORIGIN)) return `Theme file ${label} is not hosted by the theme store`;
     if (expected === undefined) return null;
     const actual = crypto.createHash('sha256').update(bytes).digest('hex');
-    return actual === expected.toLowerCase() ? null : `Theme file ${label} did not match the reviewed version`;
+    return actual === expected.toLowerCase() ? null : `Theme file ${label} ${STALE_LIST}`;
+  }
+
+  async installTheme(slug: string): Promise<{ status: 'installed' | 'failed'; error?: string }> {
+    const first = await this.downloadTheme(slug);
+    if (!first.error?.endsWith(STALE_LIST)) return first;
+    // The fingerprints come from a list cached for 15 minutes while files come from the store as it is now, so a
+    // theme updated in between never matches. Read the list again once before reporting it.
+    this.invalidateRegistryCache();
+    return this.downloadTheme(slug);
   }
 
   // Download the manifest and assets, check and sanitize them, then write.
-  async installTheme(slug: string): Promise<{ status: 'installed' | 'failed'; error?: string }> {
+  private async downloadTheme(slug: string): Promise<{ status: 'installed' | 'failed'; error?: string }> {
     try {
       // Validate slug
       if (!SAFE_SLUG_RE.test(slug)) {
