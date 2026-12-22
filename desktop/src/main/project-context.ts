@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { discoverContext, RuleEntry } from './project/context-discovery';
 import { ccProjectSlug } from './slug-encoding';
+import { everyProjectInstructionsPath } from './harness/injection/project-instructions';
 import { RECOGNIZED_INSTRUCTION_FILES, ContextGroup, ContextFile } from '../shared/project-context-types';
 import { canonicalize } from '../shared/artifacts/canonicalize';
 import { formatBytes as formatBytesShared } from '../shared/format-bytes';
@@ -144,14 +145,23 @@ async function isAllowed(projectPath: string, absolutePath: string): Promise<boo
   return groups.some(g => g.files.some(f => canonicalize(f.absolutePath, null) === target));
 }
 
+// The one file that may be opened and saved before it exists: "Add your instructions" creates it. A link
+// pointing nowhere is NOT missing (lstat sees it), so a save never replaces the link.
+async function notYetWritten(absolutePath: string): Promise<boolean> {
+  if (canonicalize(absolutePath, null) !== canonicalize(everyProjectInstructionsPath(), null)) return false;
+  try { await fs.promises.lstat(absolutePath); return false; }
+  catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT'; }
+}
+
 export async function readContextFile(projectPath: string, absolutePath: string): Promise<{ ok: boolean; content?: string; error?: string }> {
+  if (await notYetWritten(absolutePath)) return { ok: true, content: '' };
   if (!await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
   try { return { ok: true, content: await fs.promises.readFile(absolutePath, 'utf8') }; }
   catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 }
 
 export async function writeContextFile(projectPath: string, absolutePath: string, content: string): Promise<{ ok: boolean; error?: string }> {
-  if (!await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
+  if (!await notYetWritten(absolutePath) && !await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
   // atomicWrite keeps a linked CLAUDE.md a link.
   try { await atomicWrite(absolutePath, content); return { ok: true }; }
   catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }

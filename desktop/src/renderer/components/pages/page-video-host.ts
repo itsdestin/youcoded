@@ -1,7 +1,7 @@
 // The host side of a page's camera video. The HOST holds the peer connection: the frame's CSP
 // blocks WebRTC, and the page never sees an SDP, candidate or device. The page gets only
 // pictures (ImageBitmaps), one at a time, the next after its ack. One hub per frame instance.
-import type { PageVideoCall, PageSocketEvent, PagesBridge } from '../../../shared/pages-types';
+import type { PageVideoCall, PageSocketEvent, PagesBridge, VideoProfile } from '../../../shared/pages-types';
 import {
   PAGE_VIDEO_ACK_MESSAGE, PAGE_VIDEO_EVENT_MESSAGE, PAGE_VIDEO_START_MESSAGE, PAGE_VIDEO_STOP_MESSAGE,
 } from './page-theme';
@@ -116,6 +116,10 @@ export function createPageVideoHub(opts: {
   post: (message: unknown, transfer?: Transferable[]) => boolean | void;
   isHidden?: () => boolean;
   deps?: Partial<VideoHostDeps>;
+  /** The approved device line's camera profile, by connection id (step 1b): what the
+   *  offer receives and which data channel it opens. Absent: Nest's audio + video +
+   *  `dataSendChannel`, as before. */
+  profileOf?: (connection: string) => VideoProfile | undefined;
 }): PageVideoHub {
   const deps = { ...defaultDeps(), ...opts.deps };
   const local = new Map<string, Entry>();
@@ -302,10 +306,12 @@ export function createPageVideoHub(opts: {
       try {
         const pc = deps.createPeer();
         e.pc = pc;
-        // Nest refuses an offer without audio, video and this exact data channel name.
-        pc.addTransceiver('audio', { direction: 'recvonly' });
-        pc.addTransceiver('video', { direction: 'recvonly' });
-        pc.createDataChannel('dataSendChannel');
+        // Nest needs audio, video and a data channel named exactly this (the default); another camera's
+        // profile names its own.
+        const profile = opts.profileOf?.(connection);
+        for (const kind of profile?.tracks ?? (['audio', 'video'] as const)) pc.addTransceiver(kind, { direction: 'recvonly' });
+        const channel = profile?.dataChannel === undefined ? 'dataSendChannel' : profile.dataChannel;
+        if (channel !== false) pc.createDataChannel(channel);
         pc.addEventListener('track', (ev: { track: unknown; streams?: unknown[] }) => {
           if (e.attempt !== attempt || !e.el) return;
           if ((ev.track as { kind?: string })?.kind !== 'video') return;

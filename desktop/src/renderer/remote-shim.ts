@@ -27,18 +27,19 @@ import { markScreensReady } from './state/screens-ready';
 import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has run (remote-timings.ts)
-import { announce } from './utils/announce';
-import { isUnsupportedHere } from './utils/ipc-error';
+import { announce, announceFailed } from './utils/announce';
 import { droppedByComputerNotice } from './saved-computer-notices';
 import { openTab } from './utils/open-tab';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
+import { applyWallState, makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
 import { createRemotePagesBridge } from './remote-pages-bridge';
 import { createRemoteTtsBridge } from './remote-tts-bridge';
 import { wavToText } from './recording/wav-text';
+import { createRemotePageShareBridge } from './remote-page-share-bridge';
 import { withStartSize } from './components/terminal-hidden-size';
 import { computerAnswers, PHONE_COMPUTER_TOO_OLD, PHONE_COMPUTER_UNREACHABLE } from './computer-answers';
 
@@ -463,6 +464,11 @@ function isAndroidPaired(): boolean {
   return isAndroidAppPage() && !!targetUrl;
 }
 
+/** Where this screen is, for remote-wall.ts: which kind of screen, and the host name it was served from. */
+function wallHostEnv(): WallHostEnv {
+  return { androidLocal: isAndroidLocal(), androidApp: isAndroidAppPage(), protocol: location.protocol, hostname: location.hostname };
+}
+
 function getWsUrl(): string {
   // connectToHost's override.
   if (targetUrl) return targetUrl;
@@ -829,6 +835,7 @@ function fire(type: string, payload: any): boolean {
 }
 
 const remotePages = createRemotePagesBridge(invoke, addListener, removeListener);
+const remotePageShare = createRemotePageShareBridge(invoke, addListener, removeListener);
 
 function addListener(channel: string, cb: Callback): Callback {
   let set = listeners.get(channel);
@@ -924,7 +931,7 @@ const PLAIN_PUSHES: ReadonlySet<string> = new Set([
   'engine:install-progress', 'engine:status-changed', 'models:download-progress',
   'native:model-state', 'native:permission-mode', 'native:shell-event', 'native:session-context',
   // Android's hardware back.
-  'system:back', 'pages:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
+  'system:back', 'pages:changed', 'pageshare:update-changed', 'automations:proposed', 'automations:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
   'specialists:event', 'agy:side-update', 'voice:event', 'social:presence-event',
   // The phone's own backend runs this device's setup.
   'first-run:state',
@@ -1020,6 +1027,10 @@ function routePush(type: string, payload: any): void {
       break;
     case 'pages:socket-event':
       remotePages.push(payload);
+      break;
+    case 'wall:state':
+      // The host's wall listener came up after this phone signed in; screens read capabilities on every call.
+      applyWallState((window as any).claude, (payload as any)?.wall, wallHostEnv());
       break;
     default:
       if (PLAIN_PUSHES.has(type)) dispatchEvent(type, payload);
@@ -1130,7 +1141,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           // host gets conservative defaults.
           const bridge = window.claude;
           if (bridge) {
-            bridge.capabilities = normalizeCapabilities(msg.capabilities);
+            bridge.capabilities = withWallForThisScreen(normalizeCapabilities(msg.capabilities), wallHostEnv());
             bridge.protocolVersion = normalizeProtocolVersion(msg.protocolVersion);
           }
           // Read by App through `remote.focus`.
@@ -1674,6 +1685,7 @@ async function uploadFileToDesktop(file: File): Promise<string | null> {
     if (file.size > MAX_UPLOAD_BYTES) { announce(UPLOAD_TOO_LARGE_SENTENCE, { durationMs: 5000 }); return null; }
     // FileReader encodes off the script thread; the data: prefix is cut off.
     const base64 = await fileToBase64(file);
+    // Longer for a bigger file: an ordinary request's 30 s is not enough to send 25 MB over weak mobile data.
     uploadMovingAt = Date.now();
     const result = await invoke('file:upload', {
       name: file.name,
@@ -1684,9 +1696,7 @@ async function uploadFileToDesktop(file: File): Promise<string | null> {
     if (result?.path) { rememberAttachmentPreview(result.path, file); /* the browser's own copy, for the card's picture */ return result.path; }
     if (typeof result?.error === 'string') announce(result.error, { durationMs: 5000 });
   } catch (err) {
-    console.error('Failed to upload file:', file.name, err);
-    // An older computer without uploads has already said so.
-    if (!isUnsupportedHere(err)) announce(`${file.name} wasn’t attached. Try again.`, { durationMs: 8000 });
+    announceFailed(`attach ${file.name}`, err);
   }
   return null;
 }
@@ -1924,10 +1934,12 @@ export function installShim(): void {
       openFile: () => (targetUrl || !isAndroidAppPage())
         ? pickAndUploadFiles()                   // Remote — pick on device, upload to desktop
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
-        : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? []).catch(() => [] as string[])
+        // A failure rejects, so the caller says Attach did not work; cancelling answers with nothing.
+        : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? [])
         : invoke('dialog:open-file')             // Local Android — native file picker
-            .then((r: any) => r?.paths ?? r ?? [])
-            .catch(() => [] as string[]),
+            .then((r: any) => r?.paths ?? r ?? []),
+      // A file dropped on the box: a browser File has no path to hand over, so it is uploaded like an attached one.
+      uploadFile: uploadFileToDesktop,
       openFolder: () => invoke('dialog:open-folder').catch(() => null),
       openSound: () => invoke('dialog:open-sound').catch(() => null),
       // Over remote, upload the pasted picture. `
@@ -2051,6 +2063,30 @@ export function installShim(): void {
       onChanged: subscribe('artifacts:changed'),
     },
     pages: remotePages.bridge,
+    pageShare: remotePageShare,
+        // Task 20: a phone's browser and the Android app's own backend frame the host's second-port listener (remote-wall.ts).
+    wall: makeRemoteWallBridge(invoke, wallHostEnv),
+    // Automations (pages-finish step 4) — the same shape as preload.ts's `automations`.
+    automations: {
+      // WHY the array check: a host that refuses these (a paired phone, for now) answers with a small
+      // object, and the screens read a list. An empty list is the honest "nothing to show here".
+      list: () => invoke('automations:list').then((r) => (Array.isArray(r) ? r : [])),
+      runs: (id: string) => invoke('automations:runs', { id }).then((r) => (Array.isArray(r) ? r : [])),
+      save: (job: any) => invoke('automations:save', { job }),
+      setEnabled: (id: string, enabled: boolean) => invoke('automations:set-enabled', { id, enabled }),
+      runNow: (id: string) => invoke('automations:run-now', { id }),
+      answer: (id: string, allow: boolean, note?: string, fromNowOn?: boolean) => invoke('automations:answer', { id, allow, note, fromNowOn }),
+      remove: (id: string) => invoke('automations:remove', { id }),
+      pageStart: (pageId: string, how: { job?: string; event?: string; data?: string }) => invoke('automations:page-start', { pageId, ...how }),
+      onChanged: (cb: (jobs: any[]) => void) => {
+        const handler = addListener('automations:changed', (jobs: any) => cb(jobs));
+        return () => removeListener('automations:changed', handler);
+      },
+      onProposed: (cb: (draft: any) => void) => {
+        const handler = addListener('automations:proposed', (draft: any) => cb(draft));
+        return () => removeListener('automations:proposed', handler);
+      },
+    },
     // Same shape as preload's docComments.
     docComments: {
       ...shared.docComments,
@@ -2125,6 +2161,7 @@ export function installShim(): void {
       submitApiKey: (key: string, service?: string) => isAndroidLocal() ? invoke('first-run:submit-api-key', { key, service }) : Promise.resolve(),
       cancelAuth: () => isAndroidLocal() ? invoke('first-run:cancel-auth') : Promise.resolve(),
       skip: () => isAndroidLocal() ? invoke('first-run:skip') : Promise.resolve(),
+      continueWithoutGit: () => isAndroidLocal() ? invoke('first-run:continue-without-git') : Promise.resolve(),
       // The band describes the host's first download, which a phone cannot read.
       localSetup: () => Promise.resolve(null),
       connectLocalApp: (_baseUrl: string, _name: string) => Promise.resolve({ ok: false, message: 'Setup runs on the computer itself.' }),

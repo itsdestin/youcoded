@@ -1,6 +1,7 @@
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
+import { remarkMathSpans } from './math/math-syntax';
 import type { AssistantTurn, TimelineEntry } from '../state/chat-types';
 import { projectTimeline } from '../state/timeline-presentation';
 import { detectLinkTokens } from './markdown-linkify';
@@ -11,7 +12,7 @@ import { splitComposeRefs } from './context-menu/compose-ref';
 type MarkdownNode = { type: string; value?: string; lang?: string; children?: MarkdownNode[] };
 export interface MessageFindRow { id: string; bodies: readonly string[]; markdown: boolean; attachments?: readonly string[] }
 export interface MessageFindHit { id: string; body: number; ordinal: number }
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMathSpans);
 const DOM_BLOCK = 'p,pre,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,hr';
 
 export function extractMessageFindRows(timeline: readonly TimelineEntry[], turns: ReadonlyMap<string, AssistantTurn>): MessageFindRow[] {
@@ -75,7 +76,8 @@ function markdownBlocks(source: string): string[] {
     if (node.type === 'text') return inLink ? node.value ?? '' : visiblePaths(node.value ?? '');
     if (node.type === 'inlineCode') return visiblePaths(node.value ?? '');
     if (node.type === 'break') return '\n';
-    if (node.type === 'image' || node.type === 'html') return '';
+    // A formula is skipped on screen too (data-message-find-ignore), so it is not counted here.
+    if (node.type === 'image' || node.type === 'html' || node.type === 'ycMath') return '';
     return node.children?.map((child) => inline(child, inLink || node.type === 'link' || node.type === 'linkReference')).join('') ?? '';
   };
   let closedDisclosure = false;

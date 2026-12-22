@@ -226,6 +226,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             if (ready != null && ready.token != loadedToken) {
                 loadedToken = ready.token
                 host.expectedToken = ready.token
+                AppWebView.backendPort = ready.port // WHY: the wall's loopback address is exempt from the router only on this exact port (task 20)
                 val view = webView
                 if (view != null) {
                     // Saved look settings are per address: copy them from the old file:// page first. Always opens the

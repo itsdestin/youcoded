@@ -1,13 +1,13 @@
 // files.ts — three single file channels: fs:read-head, file:upload and get-home-path.
 //
 // fs:read-head: cap and deny list live in main/fs-read-head.ts + shared/read-head.ts.
-// file:upload: a phone's attachment, written to the computer's own temp folder, never a project.
+// file:upload: a phone's attachment, written to the app's own folder on the computer, never a project.
 // Phone only: the computer's windows must not gain a write-to-disk channel.
 import fs from 'fs';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { readFileHead } from '../fs-read-head';
-import { uploadDir, MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, sanitizeUploadName, makeRoomForUpload, UPLOAD_FOLDER_FULL_SENTENCE } from '../upload-store';
+import { uploadDir, MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, sanitizeUploadName, sweepOldUploads, uploadFolderBytes, MAX_UPLOAD_FOLDER_BYTES, UPLOAD_FOLDER_FULL_SENTENCE } from '../upload-store';
 import { ensurePrivateTempDir } from '../private-temp-dir';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { refuseHeadOutsideKnownFolders } from './file-gates';
@@ -28,8 +28,13 @@ export const filesChannels: MainChannelDef[] = [
       const dir = uploadDir();
       try {
         await ensurePrivateTempDir(dir);
-        // Folder ceiling: the oldest attachments make way.
-        if (!(await makeRoomForUpload(Math.floor((payload.data.length * 3) / 4), dir))) return { error: UPLOAD_FOLDER_FULL_SENTENCE };
+        // Folder ceiling, after sweeping old files.
+        const incoming = Math.floor((payload.data.length * 3) / 4);
+        if ((await uploadFolderBytes(dir)) + incoming > MAX_UPLOAD_FOLDER_BYTES) {
+          // Out of room: give up files over an hour old rather than refuse the one being attached now.
+          await sweepOldUploads(dir, 3600_000);
+          if ((await uploadFolderBytes(dir)) + incoming > MAX_UPLOAD_FOLDER_BYTES) return { error: UPLOAD_FOLDER_FULL_SENTENCE };
+        }
         const filePath = path.join(dir, `${Date.now()}-${sanitizeUploadName(payload.name)}`);
         const buffer = Buffer.from(payload.data, 'base64');
         if (buffer.length > MAX_UPLOAD_BYTES) return { error: UPLOAD_TOO_LARGE_SENTENCE };

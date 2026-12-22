@@ -32,6 +32,9 @@ import { findChannel, serveRemoteChannel } from './ipc/channel-table';
 import { encodeBinaryFrame } from '../shared/binary-frame';
 import { getPagesService } from './pages/pages-service';
 import { clientOwnerKey, sendToClient } from './pages/page-owner';
+import { getWallRegistry } from './wall/wall-registry';
+import { createWallHttpServer, wallPortFor, ANDROID_WALL_PROVEN, type WallHttpServer } from './wall/wall-http-server';
+import { buildAppCsp } from '../shared/app-csp';
 import { sendToAllWindows } from './window-broadcast';
 import { resolveStaticFile } from './remote-static-path';
 import { log } from './logger';
@@ -64,6 +67,13 @@ const CLOSE_TOO_SLOW = 4009;
 // A phone counts only a COMPLETE frame as a sign of life, so a multi-MB answer over a slow link would
 // read as a dead computer and loop on reconnect. Sent in pieces of this size, each piece counts.
 const PIECE_CHARS = 256 * 1024;
+/** The host name a request was addressed to, only if it is a plain name or address (no scheme, path, quote or space): it ends up in a
+ *  response header, so anything else is refused rather than escaped. IPv6 literals keep their brackets. */
+function hostnameOf(hostHeader: string | undefined): string | null {
+  const m = /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(:\d+)?$/.exec(hostHeader ?? '');
+  return m ? m[1] : null;
+}
+
 /** Retry interval while Tailscale is installed but not connected. */
 const TAILSCALE_RETRY_MS = 20_000;
 
@@ -127,7 +137,7 @@ export function choosePhonePageSource(opts: { serveBuiltPage: boolean; hasBuild:
 
 /** The sign-in handshake. `capabilities` (shared/capabilities.ts) says what the screen may do;
  *  `sessionNaming` is the older flag the UI reads before first paint. */
-export function authOkMessage(who: { deviceId: string; secret?: string }, focusSessionId: string | null = null, local = false) {
+export function authOkMessage(who: { deviceId: string; secret?: string }, focusSessionId: string | null = null, local = false, wall = false) {
   return {
     type: 'auth:ok' as const,
     deviceId: who.deviceId,
@@ -144,6 +154,10 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
       nativeSessions: process.env.YOUCODED_NATIVE !== '0',
       // Set by the host, not the transport.
       chatgptAccount: process.env.YOUCODED_CHATGPT !== '0',
+      // A phone's browser reaches the COMPUTER's files through YouCoded's own chooser; the Android app's own backend does not yet (card #203).
+      pageFiles: !local,
+      // WHY (task 20): true only when this host's second-port wall listener is really running and the page it serves can frame it (built copy). The screen may still turn it off (remote-wall.ts) when it was not served by this host.
+      wall,
     },
     // A phone with no place of its own opens the computer's session.
     focus: { sessionId: focusSessionId },
@@ -162,6 +176,15 @@ export class RemoteServer {
   private uploadCleanupTimer: ReturnType<typeof setInterval> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private clients = new Set<AuthenticatedClient>();
+  /** The second-port wall listener (task 20): exists only while the main listener does. */
+  private wallServer: WallHttpServer | null = null;
+  /** True when the page this server hands out is a built copy (its policy can be sent as a header naming the wall). */
+  private pageIsBuilt = false;
+  /** Settles when the wall listener has bound or failed (never rejects). */
+  /** Read by tests/wall/wall-http-server.test.ts. */
+  wallReady: Promise<unknown> = Promise.resolve();
+  /** Which port the wall listens on, given the main one. A test seam (a test's main port is ephemeral, so +1000 may be taken or out of range). */
+  private wallPortChooser: (mainPort: number) => number = wallPortFor;
   private lastUsedRefreshAt = Date.now();
   private unauthSockets = 0;
   private lastClientActivityMs = 0; // see getLastClientActivityMs()
@@ -340,6 +363,7 @@ export class RemoteServer {
     const viteDevUrl = process.env.VITE_DEV_SERVER_URL || `http://127.0.0.1:${VITE_DEV_PORT}`;
     const builtIndex = path.join(staticDir, 'index.html');
     const hasStaticBuild = choosePhonePageSource({ serveBuiltPage: this.serveBuiltPage, hasBuild: fs.existsSync(builtIndex) }) === 'built';
+    this.pageIsBuilt = hasStaticBuild;
     // Log which copy and its age, so a stale one shows.
     if (hasStaticBuild) {
       console.log(`[RemoteServer] phone page: built copy from ${fs.statSync(builtIndex).mtime.toISOString()} (${staticDir})`);
@@ -427,6 +451,9 @@ export class RemoteServer {
         server.removeListener('error', onError);
         this.running = true;
         this.lastStartError = null;
+        // WHY after the main bind, on the same address: the wall listener never exists without the main one and binds
+        // exactly as privately. A failure only turns the wall off.
+        this.startWall((typeof server.address === 'function' ? (server.address() as { port: number } | null)?.port : undefined) ?? port);
         console.log(`[RemoteServer] Listening on ${this.bindAddress ?? '*'}:${port}`);
         // Delayed so launch is not slowed.
         if (hasStaticBuild && !this.local) setTimeout(() => { void this.assets.warm(staticDir); }, 30_000).unref?.();
@@ -434,6 +461,27 @@ export class RemoteServer {
         resolve();
       });
     });
+  }
+
+  /** Starts the wall listener beside the main one. Not awaited by callers: a phone that signed in a moment earlier is told by a `wall:state` announcement. */
+  private startWall(mainPort: number): void {
+    if (this.local && !ANDROID_WALL_PROVEN) return; // see ANDROID_WALL_PROVEN: no listener at all until the phone transport is proven on a device
+    const wall = createWallHttpServer(getWallRegistry());
+    this.wallServer = wall;
+    // WHY kept: a test (and anything that must know the answer) waits on this instead of guessing a time.
+    this.wallReady = wall.start({ bindAddress: this.bindAddress ?? '127.0.0.1', port: this.wallPortChooser(mainPort) }).then(
+      (p) => {
+        console.log(`[RemoteServer] wall listening on ${this.bindAddress ?? '127.0.0.1'}:${p}`);
+        // WHY (review 3, finding 9): a phone that signed in before the listener bound was told wall:false for its whole connection.
+        this.broadcast({ type: 'wall:state', payload: { wall: this.wallAdvertised() } });
+      },
+      (err) => { if (this.wallServer === wall) this.wallServer = null; console.warn('[RemoteServer] wall listener not started:', err?.message ?? err); },
+    );
+  }
+
+  /** Whether this host tells screens the wall works: the listener is up, and (for a phone's browser) the page it serves was built, so its policy can name the wall. */
+  private wallAdvertised(): boolean {
+    return this.wallServer?.port() != null && (!!this.local || this.pageIsBuilt);
   }
 
   /** Replayed to new connections. */
@@ -494,10 +542,12 @@ export class RemoteServer {
       // `clients` is cleared without removeClient, so do its cleanup here.
       this.handoffRoute?.cancelOwner(`remote:${client.id}`);
       getPagesService()?.closeOwner(clientOwnerKey(client.id));
+      getWallRegistry().closeOwner(clientOwnerKey(client.id));
       client.ws.close(1001, 'Server shutting down');
       this.leaveAudience(client);
     }
     this.clients.clear();
+    this.wallServer?.stop(); this.wallServer = null;
     if (this.wss) { this.wss.close(); this.wss = null; }
     if (this.httpServer) { this.httpServer.close(); this.httpServer = null; }
     if (forRollback) return;
@@ -560,6 +610,7 @@ export class RemoteServer {
     this.devices.touch(client.deviceId); // time connected counts as use
     this.leaveAudience(client);
     this.handoffRoute?.cancelOwner(`remote:${client.id}`);
+    getWallRegistry().closeOwner(clientOwnerKey(client.id)); // WHY: a phone's walled documents die with its connection
     getPagesService()?.closeOwner(clientOwnerKey(client.id)); // else its page sockets count against its reconnect for 60 s
     if (this.clients.size === 0 && this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
     this.emitStatus();
@@ -634,9 +685,23 @@ export class RemoteServer {
     ext: string,
     data: Buffer,
   ): void {
+    // WHY (task 20, spike S3): the page's policy reaches a phone's browser as an HTTP HEADER that names the wall's address, because the
+    // <meta> copy cannot (and would refuse the second port). The meta is removed from this response so the two cannot disagree.
+    const extra: Record<string, string> = {};
+    const wallPort = this.wallServer?.port();
+    if (urlPath === '/index.html' && wallPort && !this.local) {
+      const host = hostnameOf(req.headers.host);
+      if (host) {
+        data = Buffer.from(data.toString('utf8').replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\s*/i, ''));
+        extra['Content-Security-Policy'] = buildAppCsp({ wallOrigin: `http://${host}:${wallPort}` });
+        // Task 21: the stricter policy, report-only (the browser's console lists what it would refuse; nothing is blocked by it).
+        extra['Content-Security-Policy-Report-Only'] = buildAppCsp({ wallOrigin: `http://${host}:${wallPort}`, candidate: true });
+      }
+    }
     const policy = staticAssetPolicy(urlPath, ext, req.headers['accept-encoding'] as string, data.length);
 
     const headers: Record<string, string> = {
+      ...extra,
       'Content-Type': policy.contentType,
       'Cache-Control': policy.cacheControl,
       // Or a cache replays gzip to a client that did not ask.
@@ -739,7 +804,7 @@ export class RemoteServer {
           if (!localTokenMatches(msg.token, this.local.token)) { ws.send(JSON.stringify({ type: 'auth:failed', reason: 'invalid-credentials' })); ws.close(4001, 'Auth failed'); return; }
           releaseUnauth();
           this.addClient(ws, 'local', ip, { sendsReady: msg.readyHandshake === true, owner: true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
-          ws.send(JSON.stringify(authOkMessage({ deviceId: 'local' }, this.getFocusSessionId(), true))); replayEarly(); return;
+          ws.send(JSON.stringify(authOkMessage({ deviceId: 'local' }, this.getFocusSessionId(), true, this.wallAdvertised()))); replayEarly(); return;
         }
 
         if (!this.config.passwordHash) {
@@ -756,7 +821,7 @@ export class RemoteServer {
             releaseUnauth();
             this.config.markPaired();
             this.addClient(ws, result.device.id, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
-            ws.send(JSON.stringify(authOkMessage({ deviceId: result.device.id }, this.getFocusSessionId())));
+            ws.send(JSON.stringify(authOkMessage({ deviceId: result.device.id }, this.getFocusSessionId(), false, this.wallAdvertised())));
             replayEarly();
             return;
           }
@@ -796,7 +861,7 @@ export class RemoteServer {
           releaseUnauth();
           this.config.markPaired();
           this.addClient(ws, paired.deviceId, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
-          ws.send(JSON.stringify(authOkMessage({ deviceId: paired.deviceId, secret: paired.secret }, this.getFocusSessionId())));
+          ws.send(JSON.stringify(authOkMessage({ deviceId: paired.deviceId, secret: paired.secret }, this.getFocusSessionId(), false, this.wallAdvertised())));
           replayEarly();
         } else {
           this.recordFailedAttempt();
@@ -963,6 +1028,7 @@ export class RemoteServer {
           sendToWindows: (channel, payload) => this.broadcastToWindows(channel, payload),
           pageSocketPush: (event) => sendToClient(client, event),
           acceptsBinary: () => client.binary === true,
+          wall: { port: () => this.wallServer?.port() ?? null, peer: () => client.ip },
           host: { config: this.config, getClientCount: () => this.getClientCount(), getStatus: () => this.getStatus(), getDeviceList: () => this.getDeviceList() },
         },
         // Every screen: all phones (the sender included), then this computer's windows.

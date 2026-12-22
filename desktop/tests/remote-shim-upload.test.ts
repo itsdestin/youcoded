@@ -91,7 +91,7 @@ describe('uploading a file over a slow connection', () => {
     const { result } = await attach(ws);
     ws.onclose?.({ code: 1006, reason: '' });
     await expect(result).resolves.toBeUndefined();
-    expect(notices).toEqual(['holiday.jpg wasn’t attached. Try again.']);
+    expect(notices).toEqual(["Couldn't attach holiday.jpg."]);
   });
 
   it('gives up on a file that could not even be sent, instead of waiting out the long upload time', async () => {
@@ -103,6 +103,6 @@ describe('uploading a file over a slow connection', () => {
     await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
     for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(2_000);
     await expect(result).resolves.toBeUndefined();
-    expect(notices).toEqual(['a.png wasn’t attached. Try again.']);
+    expect(notices).toEqual(["Couldn't attach a.png."]);
   });
 });

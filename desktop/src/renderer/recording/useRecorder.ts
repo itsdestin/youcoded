@@ -111,7 +111,12 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
       // Release the slices once unneeded: the WAV already holds the same 19 MB of sound.
       if (how !== 'written-copy') taken = null;
       if (wavSeconds(wav) < MIN_SECONDS) { problem('too-short'); return; }
-      const saved = await bridge!.saveRecording(where, wav);
+      // A rejected call (the connection to the computer dropped) is tried once more: this is the only copy of the
+      // sound, and it is gone once this function ends. A refusal the computer answers with is final.
+      const save = () => bridge!.saveRecording(where, wav);
+      let saved: Awaited<ReturnType<typeof save>>;
+      try { saved = await save().catch(() => save()); }
+      catch (e) { console.error('Saving a recording failed:', e); problem('save'); return; }
       if (!saved.ok) { problem('save', saved.error); return; }
       // Called off or moved to another chat while it was saving: the file is not wanted any more, and the other chat must not receive it.
       if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; } // benign: deleting a recording nobody wants any more; a leftover is harmless
