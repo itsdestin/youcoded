@@ -214,7 +214,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // scrollTop on a hidden-overflow element).
   const mirrorContentRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
-  useToastClearance(barRef, !compact); // notices sit above the chips and the box, not over them
+  useToastClearance(barRef, true); // notices sit above the chips and the box, not over them (the buddy's too)
   const dispatch = useChatDispatch();
   // WHY: a primitive cached selector keeps streaming tokens from redrawing the
   // controlled textarea. An in-flight turn keeps Stop reachable even when stalled.

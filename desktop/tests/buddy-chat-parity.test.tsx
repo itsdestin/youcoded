@@ -14,6 +14,7 @@ vi.mock('../src/renderer/components/buddy/useBuddyFeed', () => ({ useBuddyFeed: 
 import { BuddyChat } from '../src/renderer/components/buddy/BuddyChat';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { SkillProvider } from '../src/renderer/state/skill-context';
+import { getFloatingNotices, resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
 let send: ReturnType<typeof vi.fn>;
@@ -25,6 +26,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true });
   send = vi.fn().mockResolvedValue({ status: 'sent' });
   sendInput = vi.fn();
+  resetFloatingNotices();
 });
 afterEach(cleanup);
 
@@ -60,5 +62,17 @@ describe('sending from the buddy', () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalled());
     expect(send.mock.calls[0][0]).toBe('s1');
     expect(sendInput).not.toHaveBeenCalled();
+  });
+});
+
+describe('a refused send in the buddy', () => {
+  it('says why, and keeps the words', async () => {
+    claudeStub({ provider: 'native' });
+    (window as any).claude.session.canSend = () => false;
+    await openBuddy();
+    await typeAndSend('hello there');
+    expect(getFloatingNotices().routine?.message).toBeTruthy();
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('hello there');
+    expect(send).not.toHaveBeenCalled();
   });
 });

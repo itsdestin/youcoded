@@ -18,6 +18,7 @@ import { useStaleSends } from '../../hooks/useStaleSends';
 import { CompactSurfaceContext, type CompactSurface } from '../../state/compact-surface-context';
 import { useBlockedSend } from '../../hooks/useBlockedSend';
 import { useChatStore } from '../../state/chat-context';
+import { showRoutineToast } from '../../state/floating-notices';
 import type { SessionChatState } from '../../state/chat-types';
 
 /**
@@ -188,7 +189,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         />
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
           {/* An unknown provider reads as Claude Code, so nothing is sent until the chat's own row is in. */}
-          <InputBar sessionId={viewedSession} compact provider={current?.provider} sendBlocked={!current} onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
+          <InputBar sessionId={viewedSession} compact provider={current?.provider} sendBlocked={!current} onToast={showRoutineToast} onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
       </div>
       </CompactSurfaceContext.Provider>
