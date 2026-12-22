@@ -10,24 +10,16 @@ import { type SessionEntry } from './session-marks';
 import { flowDots, COLLAPSED_PILL_PX, VEIL_PX } from './pill-flow';
 import { OVERFLOW_CHIP_PX, stripBudget } from './use-pill-packing';
 
-// Stable empty map for the non-dragging render, so a new Map is not allocated
-// on every frame the strip re-renders.
+// A stable empty map for the non-dragging render (no new Map per frame).
 const EMPTY_OFFSETS: ReadonlyMap<string, number> = new Map();
 
-/** How long the cursor must rest on a dot before its name peeks open. A peek
- *  widens the row (as far as there is room — see LabelStyleInput.room) and the
- *  centred strip re-lays out around it, so a peek must be MEANT: the hand
- *  crossing dots on its way somewhere, or drifting onto the next dot after a
- *  drop, opened one for a few frames and closed it again — the whole row
- *  shifted 5px and came back inside the drop's own settle (probed 2026-09-03
- *  with a hand that keeps moving after release; Destin, R8: "jumping/glitching
- *  back and forth on release before settling"). Once a peek is open, moving
- *  to the next dot switches it at once — the intent is already shown. */
+/** How long the cursor must rest on a dot before its name peeks open. A peek widens the row and the centred strip
+ *  re-lays out, so it must be MEANT: a hand crossing dots, or drifting after a drop, would open and close one
+ *  within a few frames and shift the whole row. Once a peek is open, the next dot switches at once. */
 const PEEK_DWELL_MS = 150;
 
-// A 1x1 transparent canvas for setDragImage: the compositor then carries
-// nothing visible and the strip draws the pill in hand itself (see
-// handleDragStart). Made once; a canvas needs no place in the document.
+// A 1x1 transparent canvas for setDragImage: the compositor carries nothing visible and the strip draws the pill
+// in hand itself (handleDragStart).
 let blankCanvas: HTMLCanvasElement | null = null;
 function blankDragImage(): HTMLCanvasElement {
   if (!blankCanvas) {
@@ -55,109 +47,60 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
 }) {
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  // THE DRAG VISUALS ARE STATE, NOT THE isDragging REF (2026-09-03, R10). The
-  // twin, the neighbours' step-aside and the hidden in-flow box used to read
-  // `isDragging.current` at render time — a ref that pointerup flips to false
-  // at once, while the drop itself is committed later (after dropResolve, an
-  // IPC round trip; 150ms in the workbench). Any render landing in that gap —
-  // and the last pointermove's own render does, whenever the hand lifts
-  // while still moving, which is how a touchpad or finger always lifts —
-  // unmounted the twin and drew the pill back at its ORIGIN with the
-  // neighbours still stepped aside; then the commit jumped everything to the
-  // new order. Fuzzed 2026-09-03: a 116px snap back on touch, a 7px snap
-  // forward-and-back on a drop in place. A still hand that pauses before
-  // letting go never hit it, which is why ten rounds of probes did not
-  // either. `dragActive` is set with the first real move and cleared only by
-  // releaseVisuals, in the same render as the reorder.
+  // THE DRAG VISUALS ARE STATE, NOT THE isDragging REF. pointerup flips the ref at once, but the drop commits
+  // later (after the dropResolve round trip), and a render in that gap (the last pointermove's own, when a hand
+  // lifts while moving) would unmount the twin and draw the pill back at its ORIGIN. `dragActive` is set with the
+  // first real move and cleared only by releaseVisuals, in the same render as the reorder.
   const [dragActive, setDragActive] = useState(false);
   const hoveredRef = useRef<string | null>(null);
-  // What the last pointer was. A finger gets no hover peek: after a tap the
-  // browser reports a mouse "hover" at the tap point that never leaves, so
-  // 150ms later the dot under the finger opened its name and kept it open
-  // through the next drag as a 56px wide neighbour the pill could overlap
-  // (fuzzed 2026-09-03 with touch input; the Z13 is a touchscreen).
+  // What the last pointer was. A finger gets no hover peek: after a tap the browser reports a mouse "hover" at
+  // the tap point that never leaves, so the dot would open and stay a wide neighbour through the next drag.
   const lastPointerType = useRef<string>('mouse');
   hoveredRef.current = hoveredId;
   const enterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The row STAYS on the drag's pack after a drop: the live packer, re-run on the new order, may open a
-  // different pill and re-centre the row under the cursor. Released when the pointer leaves the strip, on
-  // the next press or when the session list changes, never by a timer: nothing moves under a still hand.
+  // The row STAYS on the drag's pack after a drop: a re-run of the packer on the new order may open a different
+  // pill and re-centre the row under the cursor. Released when the pointer leaves the strip, on the next press or
+  // when the session list changes, never by a timer: nothing moves under a still hand.
   const [postDropHold, setPostDropHold] = useState(false);
   useEffect(() => { setPostDropHold(false); }, [sessions.length]);
   /* ── Pointer-event drag state ──────────────────────────── */
   // Keyed by SESSION ID, not index — see header/drag-order.ts.
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
-  // The strip's pill geometry, MEASURED ONCE at pointer-down and not touched
-  // again until the next one. A ref, not state: the render reads it to position
-  // neighbours, but writing it must not itself schedule a render.
-  //
-  // WHY frozen rather than re-measured per move: getBoundingClientRect()
-  // INCLUDES the translateX applied to the neighbours while a drag is in
-  // flight. Re-measuring would feed this frame's answer to "which pill am I
-  // over?" back in as next frame's input — the pills chatter back and forth at
-  // the boundaries, and the dragged pill's travel clamp (computed from its own
-  // rect) drifts.
+  // The strip's pill geometry, MEASURED ONCE at pointer-down. A ref: writing it must not schedule a render.
+  // Frozen rather than re-measured per move because getBoundingClientRect() includes the neighbours' translateX,
+  // which would feed back into "which pill am I over?" (chatter at boundaries, drifting travel clamp).
   const pillRectsRef = useRef<PillRect[]>([]);
-  // How far the pill in hand has travelled from where it was picked up, in CSS
-  // px, clamped to the strip. Null when nothing is in hand. Only X: the pill
-  // rides the strip line; downward motion is tear-off (below), never a Y offset.
+  // The pill in hand's left (CSS px), clamped to the strip; null when nothing is in hand. Only X: downward motion
+  // is tear-off, never a Y offset.
   const [dragLeft, setDragLeft] = useState<number | null>(null);
-  // Where inside the pill the cursor landed, as a FRACTION of its width. A
-  // fraction, not px: on a select-on-press the pill grows from a 24px dot to
-  // its full name while in hand, and a px offset would leave the cursor at its
-  // far left edge; a fraction keeps it under the same part of the pill.
-  // The cursor's x when the drag started. The twin is drawn at ITS IN-FLOW
-  // BOX plus how far the cursor has moved since — never anchored to a fraction
-  // of the pill under the cursor. WHY (2026-09-03): a drag usually starts while
-  // the row is still reflowing from the select-on-press (the old name
-  // collapsing, the strip re-centring, the pressed name still opening), and a
-  // cursor-anchored twin then parts from its box by the rest of that reflow —
-  // measured 15px, enough to sit on the dot behind it at pickup. Riding the
-  // box, the pill in hand keeps doing exactly what it did before the drag
-  // began (sliding with the row), and it is never anywhere the row's geometry
-  // does not account for. Once the row is still, the two anchorings are the
-  // same thing.
+  // The cursor's x when the drag started. The twin is drawn at ITS IN-FLOW BOX plus how far the cursor moved
+  // since, never anchored to a fraction of the pill under the cursor: a drag usually starts while the row is still
+  // reflowing from the select-on-press, and a cursor-anchored twin parts from its box by the rest of that reflow,
+  // onto the dot behind.
   const dragStartX = useRef(0);
   // The cursor's last x, for the rAF loop that positions the twin.
   const cursorXRef = useRef(0);
-  // The twin's `left` and `width` as React first mounted it. WHY they never
-  // change after that: React handles a pointermove as a CONTINUOUS event and
-  // may commit its render after this frame's rAF has run, so a `left` computed
-  // in the handler (against the bar as it was mid-frame, while the row is still
-  // settling) lands a frame late and overwrites the rAF loop's fresh value —
-  // measured 2026-09-03 as the twin alternating ±13px every other frame, and
-  // once landing on a dot. So React writes both exactly once, at mount, and
-  // the rAF loop is the only writer after that.
+  // The twin's `left` and `width` as React first mounted it, never changed by React after: a pointermove render
+  // may commit after this frame's rAF and overwrite its fresh value (the twin alternates every other frame). The
+  // rAF loop is the only writer after mount.
   const twinMount = useRef<{ left: number; width: number | undefined } | null>(null);
-  // The pack the row is settling INTO for this drag, computed at pointer-down
-  // (with the pressed session as active when the mode selects on press). Read
-  // in place of the live pack for the whole drag so a resize cannot repack
-  // under the cursor, and so the synthetic geometry and the rendered row agree.
+  // The pack the row is settling INTO, computed at pointer-down (pressed session active when the mode selects on
+  // press). Used for the whole drag, so a resize cannot repack under the cursor and geometry matches the row.
   const frozenPackRef = useRef<PackResult | null>(null);
-  // The bar's left edge at pointer-down. The synthetic geometry is laid out
-  // from where the row's first pill sat at press — but after a select-on-press
-  // the header re-centres the strip as the row reshapes (measured 2026-09-02:
-  // ~40px over 260ms), so the bar, and every pill in it, slides. Positions
-  // RELATIVE to the bar stay right; the drag reads the geometry shifted by
-  // however far the bar has moved since press.
+  // The bar's left edge at pointer-down. A select-on-press re-centres the strip as the row reshapes, sliding the
+  // bar; the synthetic geometry is read shifted by however far the bar has moved since press.
   const barLeftAtPress = useRef(0);
-  // Mirror of overId for the move handler: the next slot depends on the
-  // current one (the yield line is crossed early forward and late back), and
-  // the handler must read it at event time, not the value it closed over.
+  // Mirror of overId for the move handler: the next slot depends on the current one (the yield line is crossed
+  // early forward and late back), so it must be read at event time.
   const overIdRef = useRef<string | null>(null);
   // Which way the pill is travelling, with a dead-band (DRAG_TUNE.deadband):
   // `extreme` is the furthest the cursor has gone in the current direction, and
   // the direction flips only once the cursor has come back that far from it.
   const travel = useRef<{ dir: -1 | 0 | 1; extreme: number }>({ dir: 0, extreme: 0 });
-  // The settle glide after a drop (see the layout effect below). `settleRef`
-  // is armed in the same batch as the reorder; `settle` is the two-phase FLIP
-  // state that drives the pill's transform on the renders after it.
-  // Keyed by session id: where EVERY pill was drawn at the instant of the drop
-  // (the held pill via its twin), so that every pill — not only the held one —
-  // glides from where it was to where the reorder puts it. The neighbours step
-  // aside by a computed width during the drag; the real width differs by a few
-  // px, and without them in the settle they all hop that much at the drop.
+  // The settle glide after a drop (layout effect below). `settleRef` is armed in the same batch as the reorder.
+  // It records where EVERY pill was drawn at the drop, keyed by id (the held pill via its twin), so all glide:
+  // neighbours step aside by a computed width that differs from the real one by a few px, and would hop.
   const settleRef = useRef<{ heldId: string; lefts: Map<string, number> } | null>(null);
   const [settle, setSettle] = useState<{ heldId: string; deltas: Map<string, number>; phase: 'hold' | 'glide' } | null>(null);
   // Mirror for the rAF loop, which keeps the flow running through the settle.
@@ -174,22 +117,16 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
   const isDragging = useRef(false);
   // Suppress the click that fires after a drag release
   const suppressClick = useRef(false);
-  // Chrome-style live tear-off: once the user drags the pill far enough below
-  // the header, we spawn the new window mid-drag and stream cursor positions
-  // to it so it follows the mouse. Ref (not state) because we read/write it
-  // from pointermove without wanting a re-render per frame. `pending` guards
-  // the async spawn so we only fire the IPC once per drag.
+  // Chrome-style live tear-off: far enough below the header, spawn the new window mid-drag and stream cursor
+  // positions to it. A ref (no re-render per frame); `pending` guards the async spawn so the IPC fires once.
   const liveDetachedWindowId = useRef<number | null>(null);
   const liveDetachPending = useRef(false);
-  // Where inside the grabbed pill the cursor sits when pointerdown fires.
-  // Reused during live tear-off to position the new window so the cursor ends
-  // up over the *same spot* on the torn-off pill, not the window's corner.
+  // Where inside the grabbed pill the cursor sat at pointerdown, so a live tear-off places the new window with the
+  // cursor over the same spot on the pill.
   const grabOffsetInPill = useRef<{ x: number; y: number }>({ x: 40, y: 12 });
   const pointerCaptureEl = useRef<HTMLElement | null>(null);
   const pointerCaptureId = useRef<number | null>(null);
-  // Cross-window re-dock: true while another window is dragging a pill and
-  // the cursor is currently over this window's strip. Drives a visual drop-
-  // target highlight. Cleared on any non-hover tick or when the drag ends.
+  // Cross-window re-dock: true while another window drags a pill over this strip (drop-target highlight).
   const [incomingDropActive, setIncomingDropActive] = useState(false);
   // Listen for cross-window cursor updates from main — fires ~30Hz while
   // a peer window is dragging a pill. We hit-test each update against our
@@ -219,14 +156,9 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
   useEffect(() => { dragIdRef.current = dragId; }, [dragId]);
 
 
-  // No hover peek after a drop until the cursor LEAVES the strip or presses
-  // again (2026-09-03): the dropped pill settles out from under the cursor,
-  // which then rests on a neighbouring dot — and that dot's peek opened, the
-  // row widened and re-centred, all inside the drop's own settle. Destin: "it
-  // still bugs out a bit when the chip is released." It was released by 8px
-  // of pointer travel; a hand keeps moving after it lets go, so the peek
-  // still opened half a second after most drops (fuzzed, R10). The dwell
-  // (PEEK_DWELL_MS) is the other guard; this one is the intent to leave.
+  // No hover peek after a drop until the cursor LEAVES the strip or presses again: the pill settles out from
+  // under the cursor, which rests on a neighbouring dot, and a peek there re-centres the row inside the settle.
+  // A travel distance is not enough (a hand keeps moving after release); PEEK_DWELL_MS is the other guard.
   const hoverLock = useRef<{ x: number } | null>(null);
   const handleEnter = useCallback((id: string) => {
     if (hoverLock.current !== null) return;
@@ -250,12 +182,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
   }, []);
 
   const handleLeave = useCallback(() => {
-    // Widths freeze for the duration of a drag — and that includes the pill in
-    // hand. A fast drag leaves the pill's own box (mouseleave fires), and
-    // letting its peek collapse mid-drag would shrink the thing under the
-    // cursor by the width its neighbours had already stepped aside for. That
-    // was the ~150px void Destin photographed on 2026-09-01: the geometry was
-    // frozen at peek width, the pill was not. Hover is released at drop.
+    // Widths freeze for the duration of a drag, including the pill in hand: a fast drag leaves its own box
+    // (mouseleave), and collapsing its peek would shrink it under geometry frozen at peek width, leaving a void.
     if (dragIdRef.current !== null) return;
     if (enterTimer.current) { clearTimeout(enterTimer.current); enterTimer.current = null; }
     leaveTimer.current = setTimeout(() => setHoveredId(null), 80);
@@ -265,14 +193,9 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
   /* ── Pointer-event drag handlers ───────────────────────── */
 
   // ── Cross-window tear-off model ───────────────────────────────────────────
-  //
-  // Which mechanism carries a pill OUT of this window — and, on 'html-drag',
-  // which events carry the reorder INSIDE it too. See session-drag-model.ts
-  // for the measurements behind the fork. The 'html-drag' handlers live after
-  // handlePointerUp, because they feed the same slot logic.
-  //
-  // Read once per mount: preload reports it synchronously, and a drag cannot
-  // wait for a round trip.
+  // Which mechanism carries a pill OUT of this window and, on 'html-drag', which events carry the reorder inside
+  // it too (session-drag-model.ts). The 'html-drag' handlers are after handlePointerUp since they feed the same
+  // slot logic. Read once per mount: preload reports it synchronously, and a drag cannot wait.
   const tearOffModel = useMemo(
     () => chooseTearOffModel((window as any).claude?.platformFacts),
     [],
@@ -283,26 +206,18 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     if (e.button !== 0) return;
     // A viewer never drags (see `viewer`): no capture, no drag state, so the press is just a click.
     if (viewer) return;
-    // WHY: a finger swipe in the vertical menu belongs to native scrolling,
-    // not the pill bar's drag/tear-off path. Use the actual pointer so this
-    // also works in remote browsers and on touchscreen laptops. Taps still
-    // select through the row's click handler; header pill drags are unchanged.
+    // A finger swipe in the vertical menu belongs to native scrolling, not this drag path. Uses the actual pointer
+    // type, so it works in remote browsers and on touchscreen laptops. Taps still select via the row's click.
     if (!inStrip && e.pointerType === 'touch') return;
-    // WHY (Destin, 2026-12-09: "i seemingly have to click the session name twice for the menu to open"): on the phone the
-    // name is the one button that opens the menu; there is no row of pills to reorder or tear off. Starting the drag
-    // path there meant a finger's few pixels of wobble during a tap could count as a drag and swallow the tap.
+    // On the phone the name is the one button that opens the menu and there is no row to reorder; a finger's
+    // wobble would count as a drag and swallow the tap.
     if (inStrip && phoneRef.current) return;
-    // WHY (2026-09-07): the menu's native drag grip owns vertical reordering.
-    // The pill path ignores Y and its pointer capture can prevent dragstart.
-    // Mouse presses elsewhere on a menu row still use this path for tear-off
-    // on Windows/macOS; touch presses above are reserved for native scrolling.
+    // The menu's native drag grip owns vertical reordering; this path ignores Y and its pointer capture can
+    // prevent dragstart. Mouse presses elsewhere on a menu row still use this path for tear-off on Windows/macOS.
     if ((e.target as HTMLElement).closest?.('[data-menu-drag-grip]')) return;
     lastPointerType.current = e.pointerType || 'mouse';
-    // Another pill's peek closes NOW, before the drag geometry is frozen below:
-    // the packer counts that pill as a dot, but it is drawn 56px wide while its
-    // peek is open, and a drag judged against the dot-sized row ran the pill
-    // in hand 19px over it (fuzzed 2026-09-03). The pressed pill's own peek
-    // stays, as before — it becomes the active label.
+    // Another pill's peek closes NOW, before the geometry is frozen: the packer counts it as a dot but it is drawn
+    // wide, and the pill in hand would run over it. The pressed pill's own peek stays.
     if (hoveredRef.current !== null && hoveredRef.current !== sessionId) {
       if (enterTimer.current) { clearTimeout(enterTimer.current); enterTimer.current = null; }
       setHoveredId(null);
@@ -315,20 +230,13 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     if (!s) return;
     // Capture label + color eagerly so pointermove can start immediately
     setDragId(s.id);
-    // Hover is deliberately NOT cleared here. Clearing it collapsed the peek
-    // you had open to a dot on mouse-down, and the click then re-expanded the
-    // same pill as the active one: open → shut → open, on every click of a dot
-    // ("clicking is weird and jumpy", Destin 2026-09-01). The peek simply stays
-    // open and becomes the active label.
+    // Hover is deliberately NOT cleared here: it would collapse the open peek on mouse-down and the click would
+    // re-expand the same pill (open → shut → open). The peek stays and becomes the active label.
 
     const barEl = pillBarRef.current;
-    // Chrome selects a tab the instant you press it, and so does the strip
-    // (Destin picked "switch on press" over press-with-name-on-drop and
-    // switch-on-release, 2026-09-02). That reshapes the row — the old name
-    // collapses, the pressed one opens — while a drag may be starting on it,
-    // which is why the geometry below is SYNTHETIC: the row the drag is judged
-    // against is the one it is settling into, not the one mid-animation under
-    // the cursor. Menu rows never select on press.
+    // The strip selects the instant you press, like Chrome. That reshapes the row while a drag may be starting on
+    // it, so the geometry below is SYNTHETIC: the row the drag is judged against is the one being settled into.
+    // Menu rows never select on press.
     const selectsNow = inStrip && sessionId !== activeSessionId;
     const activeForDrag = selectsNow ? sessionId : activeSessionId;
     setPostDropHold(false);   // a press packs afresh — see displayPack
@@ -342,11 +250,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
       });
       frozenPackRef.current = target;
       const visible = sessions.filter(x => target.expanded.has(x.id) || target.collapsed.includes(x.id));
-      // A pill's settled width: its full measured width if the packer expands
-      // it (capped at the room the packer had, where CSS squeezes the active
-      // pill instead — pack-sessions.ts PackResult.pillBudget), else a dot. The pill in hand keeps its open name — Destin, 2026-09-02:
-      // "i want to keep the fully expanded name" — so in the row's eyes it is
-      // its full width, and a neighbour steps that far to make room.
+      // A pill's settled width: full measured width if the packer expands it (capped at PackResult.pillBudget),
+      // else a dot. The pill in hand keeps its open name, so neighbours step its full width.
       const widthOf = (id: string) => {
         if (!target.expanded.has(id)) return COLLAPSED_PILL_PX;
         return Math.min(metrics.get(id)?.expandedWidth ?? 120, Math.max(COLLAPSED_PILL_PX, target.pillBudget));
@@ -358,25 +263,16 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     }
     if (selectsNow) onSelectSession(sessionId, 'pill', e);
 
-    // Measure where in the pill the cursor landed. Used when the live-detach
-    // spawns a new window: we offset that window's screen position so the
-    // cursor stays over the pill, not the window's top-left corner.
+    // Where in the pill the cursor landed, so a live detach puts the cursor over the pill, not the window corner.
     const pillEl = (e.target as HTMLElement).closest('[data-session-idx]') as HTMLElement | null;
     if (pillEl) {
       const r = pillEl.getBoundingClientRect();
       grabOffsetInPill.current = { x: e.clientX - r.left, y: e.clientY - r.top };
     }
 
-    // Capture on the strip container (not the pill) so capture survives when
-    // the pill unmounts after ownership transfer during a live tear-off. If
-    // we captured on the pill itself, unmounting would release capture and
-    // the new window would stop following the cursor mid-drag.
-    //
-    // NOT on a mouse press under the 'html-drag' model: the browser is about
-    // to start a native drag from this press (the pill is `draggable` there),
-    // and a captured pointer can keep Chromium from ever firing dragstart. A
-    // finger keeps capture — touch never becomes a browser drag on Linux and
-    // reorders on the pointer path as before.
+    // Capture on the strip container, not the pill, so capture survives the pill unmounting during a live
+    // tear-off. NOT on a mouse press under 'html-drag': a captured pointer can stop Chromium firing dragstart.
+    // A finger keeps capture (touch never becomes a browser drag on Linux).
     if (tearOffModel === 'html-drag' && e.pointerType !== 'touch') return;
     const captureEl = (pillBarRef.current ?? (e.target as HTMLElement)) as HTMLElement;
     try { captureEl.setPointerCapture(e.pointerId); } catch { /* container not capturable */ }
@@ -384,10 +280,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     pointerCaptureId.current = e.pointerId;
   }, [sessions, sessionStatuses, activeSessionId, onSelectSession, metrics, measurementsOf, tearOffModel, viewer]);
 
-  // A press whose release never reached handlePointerUp. WHY (Destin,
-  // 2026-09-28: pills "stuck to my mouse ... even when i've clicked away"):
-  // 'html-drag' takes no pointer capture, so a release off the strip was lost,
-  // the press stayed armed, and merely crossing the strip later dragged a pill.
+  // A press whose release never reached handlePointerUp: 'html-drag' takes no capture, so a release off the strip
+  // is lost, and crossing the strip later would drag a pill.
   const abandonPress = useCallback(() => {
     if (dragOrigin.current === null) return;
     const wasDragging = isDragging.current;
@@ -440,12 +334,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
       if (tearOffModel !== 'html-drag') (window as any).claude?.detach?.dragStarted?.({ sessionId: draggedSession.id });
     }
 
-    // The pill in hand floats over the row, tracking the cursor 1:1 — no
-    // transition, no slot snapping — clamped so it cannot leave the row of
-    // pills. Its settled width comes from the synthetic geometry.
-    // The geometry, shifted by however far the bar has slid since press (see
-    // barLeftAtPress) — so the yield lines are where the dots ARE, not where
-    // they were before the header re-centred the strip.
+    // The pill in hand floats over the row tracking the cursor 1:1 (no transition or snapping), clamped to the row.
+    // Geometry is shifted by how far the bar slid since press (barLeftAtPress), so yield lines are where dots ARE.
     cursorXRef.current = e.clientX;
     const barLeftNow = pillBarRef.current ? pillBarRef.current.getBoundingClientRect().left : barLeftAtPress.current;
     const shift = barLeftNow - barLeftAtPress.current;
@@ -454,10 +344,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
       : pillRectsRef.current.map(r => ({ id: r.id, left: r.left + shift, right: r.right + shift }));
     const rects = settled;
     const held = rects.find(r => r.id === dragId);
-    // The settled width of the pill in hand — a dot. The twin is still
-    // shrinking towards that for the first --dur-reveal of a drag, so it is
-    // placed by its CURRENT width (the cursor stays at the same fraction of
-    // it) while the slot is judged by the dot it is becoming.
+    // The settled width of the pill in hand is a dot, but the twin is still shrinking towards it: place it by its
+    // CURRENT width, judge the slot by the dot it is becoming.
     const heldWidth = held ? held.right - held.left : 0;
     const heldEl = pillBarRef.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(dragId)}"]`);
     const widthNow = heldEl ? heldEl.getBoundingClientRect().width || heldWidth : heldWidth;
@@ -468,25 +356,12 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     // Bar-local against the bar's left edge NOW, for the same reason.
     if (floatLeft !== null) setDragLeft(floatLeft - barLeftNow);
 
-    // Chrome-style live tear-off. Once the pill has been dragged past the
-    // header (cursor Y below the strip's bottom by >= 60px, or above or below
-    // the source window), spawn the peer window NOW instead of waiting for
-    // pointerup. SIDEWAYS never tears off, as in Chrome: the pill is clamped
-    // to the row, and a hand reaching for the FIRST slot overshoots past the
-    // window's edge — which spawned a window and snapped the pill home
-    // (Destin, R6: "i still cant drag a session into the leftmost position";
-    // in the review pane the strip sits 15px from the edge). Subsequent pointermove frames hit the early-return block
-    // at the top of this callback and stream cursor positions to the new window.
+    // Live tear-off: once dragged 60px below the strip, or above or below the window, spawn the peer window now
+    // rather than on pointerup. SIDEWAYS never tears off, as in Chrome: the pill is clamped to the row, and a hand
+    // reaching for the first slot overshoots the window's edge. Later moves hit the early return above.
     const bar = pillBarRef.current;
-    // Don't allow tearing off the only session in a window — matches Chrome
-    // (a single tab can't be torn out of its window) and avoids the broken
-    // click-through state when the source window empties mid-drag.
-    //
-    // Never on 'html-drag': there the browser already carries the pill out
-    // of the window, and a drop on a window's body (SessionDropZone) or strip
-    // is what moves it. The pointer path only ever runs INSIDE the strip on
-    // that model (a mouse becomes a browser drag within a few px; a finger
-    // never leaves the pointer path and reorders only).
+    // Never tear off a window's only session (as Chrome). Never on 'html-drag': the browser already carries the
+    // pill out, and a drop on a window's body (SessionDropZone) or strip moves it.
     const canLeave = sessions.length > 1 && tearOffModel !== 'html-drag';
     if (!liveDetachPending.current && bar && dragId !== null && canLeave) {
       const stripRect = bar.getBoundingClientRect();
@@ -526,33 +401,15 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
       }
     }
 
-    // Which slot is the pill heading for? The one its CENTRE is nearest to,
-    // computed from the geometry frozen at pointer-down (drag-order.ts). Y is
-    // ignored on purpose: the pickup range is the full height of the window,
-    // so a slightly-low drag still reorders.
+    // Which slot: the one the pill's CENTRE is nearest, from the geometry frozen at pointer-down (drag-order.ts).
+    // Y is ignored: the pickup range is the window's full height.
     if (!bar) return;
-    // A drag from the All Sessions menu has no float (it is not in the row);
-    // nextSlotId then falls back to the pill nearest the cursor.
-    // The dot's centre — then mapped from the row AS DRAWN to the row as it
-    // will settle (mapToSettled): for the first --dur-reveal of a drag the
-    // row is still sliding under the cursor from the select-on-press, and a
-    // dot must yield when the pill visibly reaches it, not when it would have
-    // in the settled layout. Each pill's drawn left is its LAYOUT position
-    // (offsetLeft, which follows the row's reflow but ignores transforms) —
-    // never its bounding rect with the translate taken back out: a dot the
-    // flow has scaled towards its far edge reports a rect that has moved up
-    // to a dot's width, which mapped the pill's centre that far back and
-    // fired the yield a dot late (R7, 2026-09-03: the centre rule fired at
-    // the far edge — the whole drop travel it was meant to remove).
-    // The pill's drawn width is the twin's CURRENT width (widthNow), which is
-    // still opening for the first --dur-reveal of a drag begun on a cold press.
-    // The yield rule is about the pill's LEADING EDGE reaching a dot's centre,
-    // so it is the visible leading edge that is mapped, and the settled-width
-    // centre is derived from it — judging by a centre placed with the settled
-    // width put the pill's edge up to half its width ahead of where it was
-    // drawn, and two dots yielded before the pill visibly reached them
-    // (fuzzed 2026-09-03: a 60px glide on release to a slot the pill had never
-    // been near).
+    // A drag from the All Sessions menu has no float; nextSlotId falls back to the nearest pill.
+    // The pill is mapped from the row AS DRAWN to the row as it will settle (mapToSettled), because early in a
+    // drag the row is still sliding and a dot must yield when the pill visibly reaches it. A pill's drawn left is
+    // its offsetLeft, never its rect minus translate: a flow-scaled dot reports a shifted rect and yields late.
+    // The yield rule is about the pill's LEADING EDGE reaching a dot's centre, so the visible edge (current twin
+    // width) is mapped and the settled-width centre derived from it; otherwise dots yield before the pill arrives.
     const tv = travel.current;
     if (tv.dir >= 0 && e.clientX > tv.extreme) { tv.dir = 1; tv.extreme = e.clientX; }
     else if (tv.dir <= 0 && e.clientX < tv.extreme) { tv.dir = -1; tv.extreme = e.clientX; }
@@ -568,13 +425,9 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
       const r = el.getBoundingClientRect();
       const left = barLeftNow + el.offsetLeft;
       drawn.push({ id, left, right: left + el.offsetWidth });
-      // The veil, decided here for THIS move: a dot drawn within VEIL_PX of
-      // where the pill is about to be is hidden in the same render (see
-      // veiledRef). Only the rAF loop ever unveils.
-      // A dot the flow is shaping (`--flow` set, or scaled to nothing) is
-      // the flow's business: it cannot touch the pill, and veiling its
-      // zero-width point inside the pill's footprint made it FADE in after
-      // its jump instead of appearing whole (seen 2026-09-03 at pickup).
+      // The veil, decided for THIS move: a dot within VEIL_PX of where the pill is about to be is hidden in the same
+      // render (veiledRef); only the rAF loop unveils. A dot the flow is shaping is left alone: veiling it would
+      // make it fade in after its jump instead of appearing whole.
       if (floatLeft !== null && id !== dragId && dotIdsRef.current.has(id)
           && r.width >= 1 && el.offsetWidth <= COLLAPSED_PILL_PX + 1 && el.style.getPropertyValue('--flow') === ''
           && r.right > floatLeft - VEIL_PX && r.left < floatLeft + widthNow + VEIL_PX) {
@@ -613,10 +466,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
       ? sessions.find(x => x.id === releasedDragId) ?? null
       : null;
     const wasLiveDetached = liveDetachedWindowId.current !== null;
-    // Where the pill in hand is DRAWN at this instant — the settle glide after
-    // the drop starts from here, not from the pill's origin.
-    // Read off the DOM, not reconstructed: the twin is where the user sees the
-    // pill, and the neighbours' rects INCLUDE their step-aside transforms.
+    // Where the pill in hand is DRAWN now: the settle glide starts here. Read off the DOM, since the neighbours'
+    // rects include their step-aside transforms.
     const snapshot = new Map<string, number>();
     if (wasDragging && pillBarRef.current) {
       for (const el of Array.from(pillBarRef.current.querySelectorAll<HTMLElement>('[data-session-id]'))) {
@@ -632,11 +483,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     liveDetachPending.current = false;
     setTimeout(() => { suppressClick.current = false; }, 0);
 
-    // The drag VISUALS are not cleared here. They hold, frozen, until the drop
-    // is resolved — the release below is batched into the same render as the
-    // reorder, so the pill never springs back to its origin and then jumps to
-    // its new slot (what the first version did while it waited on the
-    // cross-window drop resolution).
+    // Drag visuals are not cleared here: they hold until the drop resolves and are released in the same render as
+    // the reorder, so the pill never springs back and then jumps.
     const releaseVisuals = () => {
       setDragId(null);
       setOverId(null);
@@ -645,10 +493,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
       setDragActive(false);   // see dragActive
     };
 
-    // Always notify main that the drag ended — even when live-detach already
-    // cleared dragId (so releasedSession is null). Main relies on this to
-    // turn off mouse-passthrough on the detached window and focus it. Skipping
-    // it leaves the new window click-through forever.
+    // Always tell main the drag ended, even when live detach already cleared dragId: main turns off the detached
+    // window's mouse passthrough and focuses it, or it stays click-through forever.
     const det = (window as any).claude?.detach;
     if (wasDragging) det?.dragEnded?.();
 
@@ -656,11 +502,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     // ownership mid-drag — nothing to resolve on release.
     if (wasLiveDetached) { releaseVisuals(); return; }
 
-    // Pointer capture is set on the strip container (not the pill button) so
-    // that capture survives live tear-off ownership transfer. Side-effect: the
-    // browser won't synthesize a click event on the button after pointerup
-    // (click requires the same physical target for both down and up). Handle
-    // session selection here for the no-drag case instead of relying on onClick.
+    // Pointer capture is on the strip container, so the browser synthesizes no click on the pill button. Handle
+    // selection here for the no-drag case.
     if (!wasDragging) {
       releaseVisuals();
       if (releasedSession) {
@@ -672,12 +515,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
 
     if (!releasedSession) { releaseVisuals(); return; }
 
-    // A local drop: the reorder, the release of the drag visuals and the
-    // arming of the settle glide all land in ONE render (React batches every
-    // update in a tick, inside a promise callback too). So the DOM order
-    // changes in the same commit the transforms drop — the neighbours are
-    // already exactly where they were drawn, and only the pill in hand has
-    // anywhere left to go.
+    // A local drop: reorder, visual release and settle arming land in ONE render, so the DOM order changes in the
+    // commit the transforms drop and only the pill in hand has anywhere to go.
     const commitLocal = () => {
       // Both ends resolved against the FULL session list — see drag-order.ts.
       if (releasedOverId !== null && onReorderSessions && releasedDragId !== null) {
@@ -698,11 +537,9 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     // the legacy local-only behavior.
     if (!det?.dropResolve) { commitLocal(); return; }
 
-    // Resolve drop across all peer windows: main hit-tests [data-session-strip]
-    // in each window against the current cursor. If a hit, re-dock there;
-    // if no hit and the cursor is above or below our own viewport, detach to
-    // a new peer window; otherwise fall through to the local reorder path.
-    // Sideways is not "outside" — same rule as the live tear-off above.
+    // Resolve across peer windows: main hit-tests each [data-session-strip] against the cursor. A hit re-docks
+    // there; no hit and above or below our viewport detaches to a new window; else local reorder. Sideways is not
+    // "outside", as for the live tear-off.
     const clientX = e.clientX;
     const clientY = e.clientY;
     const outsideOwnWindow = clientY < 0 || clientY > window.innerHeight;
@@ -723,12 +560,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
         det?.dragDropped?.({ sessionId: releasedSession.id, targetWindowId: target, insertIndex: 0 });
         return;
       }
-      // Dropped outside any window's strip → spawn new peer window. Skip if
-      // this would empty the source window (matches the live-tear-off rule:
-      // can't tear off a window's only session).
-      // Not on 'html-drag': this is a finger (a mouse became a browser drag),
-      // and the window it would spawn is placed from screen coordinates that
-      // are all zero there. Its route between windows is the pill's menu.
+      // Outside every strip: spawn a peer window, unless that would empty this one. Not on 'html-drag': this is a
+      // finger, and screen coordinates are all zero there; it moves between windows via the pill's menu.
       if (outsideOwnWindow && sessions.length > 1 && tearOffModel !== 'html-drag') {
         releaseVisuals();
         det?.detachStart?.({ sessionId: releasedSession.id, screenX, screenY });
@@ -741,22 +574,17 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
   }, [dragId, overId, onReorderSessions, sessions, onSelectSession, tearOffModel]);
 
   // ── 'html-drag' model: the browser owns the gesture ───────────────────────
-  //
-  // On Linux/Wayland the pill is a native `draggable`, so the browser starts a
-  // drag from the press itself and the compositor carries the picture to any
-  // window. Reordering feeds the SAME slot logic as the pointer path, from the
-  // `dragover` stream (~190/s, working clientX — measured 2026-09-04). Why not
-  // the pointer path plus a mid-gesture handoff: session-drag-model.ts.
+  // On Linux/Wayland the pill is a native `draggable` and the compositor carries it to any window. Reordering
+  // feeds the SAME slot logic as the pointer path from the `dragover` stream. Why not the pointer path plus a
+  // mid-gesture handoff: session-drag-model.ts.
   const htmlDragActive = useRef(false);
   // The pill in hand BELOW the row — see the drag stream listener further down.
   const [carried, setCarried] = useState(false);
   const carriedEl = useRef<HTMLDivElement | null>(null);
   const carriedPos = useRef({ x: 0, y: 0 });
 
-  // Every trace of the drag, cleared. Also the safety net below: if another
-  // window adopted the pill, its ownership leaves this window and the pill
-  // unmounts — and dragend, fired at a node that is no longer in the
-  // document, never reaches React.
+  // Clear every trace of the drag. Also the safety net: if another window adopted the pill it unmounts, and
+  // dragend fired at a detached node never reaches React.
   const clearHtmlDrag = useCallback(() => {
     htmlDragActive.current = false;
     endLocalSessionDrag();
@@ -784,16 +612,9 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     // 'move' is what a session transfer is, and the browser honours it here
     // (it was startDrag's FILE drag that could only offer copy — gone now).
     dt.effectAllowed = 'move';
-    // The picture the compositor carries is INVISIBLE (a 1x1 transparent
-    // canvas). The strip draws the pill in hand itself: inside the row that is
-    // the twin — #404's motion, untouched — and below the row it is the
-    // carried ghost, placed from the dragover stream (window-local
-    // coordinates, which work on Wayland). A first cut used a snapshot of the
-    // pill as the compositor's picture and switched the twin off: that
-    // flattened the whole in-row animation, because the loop that flows the
-    // dots around the pill keys off the twin (Destin, 2026-09-04: "completely
-    // broken the old animation"). The one place nothing is drawn is the bare
-    // desktop between two windows — where a release does nothing anyway.
+    // The compositor's picture is INVISIBLE (a 1x1 canvas); the strip draws the pill in hand itself (the twin in
+    // the row, the carried ghost below it). Do not give the compositor a snapshot and switch the twin off: the
+    // loop that flows the dots around the pill keys off the twin.
     try {
       dt.setDragImage(blankDragImage(), 0, 0);
     } catch { /* jsdom, or a platform without setDragImage: the browser's default picture */ }
@@ -801,14 +622,9 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     htmlDragActive.current = true;
     suppressClick.current = true;
     dragStartX.current = e.clientX;   // see dragStartX
-    // What the first real pointermove would have armed — there may not be one
-    // (Chromium promotes a press to a drag within a few px). DEFERRED by a
-    // tick, and this is load-bearing: `dragActive` re-renders the pill in its
-    // slot as `visibility: hidden`, and Chromium ABORTS a drag whose source is
-    // hidden synchronously inside dragstart — dragend fired 12ms after
-    // dragstart with the pointer still, every time (recorded in the dev
-    // window, 2026-09-04). A tick later the browser has its snapshot and no
-    // longer cares.
+    // What the first pointermove would have armed (there may be none). DEFERRED a tick, and this is load-bearing:
+    // `dragActive` renders the pill in its slot `visibility: hidden`, and Chromium ABORTS a drag whose source is
+    // hidden synchronously inside dragstart.
     setTimeout(() => {
       if (!htmlDragActive.current) return;   // already ended — nothing to arm
       isDragging.current = true;
@@ -816,15 +632,9 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     }, 0);
   }, [tearOffModel, sessions]);
 
-  // dropEffect 'move': something took it — this strip reordered, another
-  // window adopted, or a drop zone opened a window. 'none': released over
-  // NOTHING — the bare desktop, another app, a part of a window that takes no
-  // drop — which opens a new window, as it does on Windows and macOS. Escape
-  // ends a drag the same way and so ALSO opens a window: the two are
-  // indistinguishable (measured 2026-09-04), and Destin chose the desktop drop
-  // over Escape — "if a user wants to cancel, they can just drag it back into
-  // the original session switcher". A window's only session is the exception
-  // (Chrome's rule): it goes back.
+  // dropEffect 'move': something took it. 'none': released over nothing (desktop, another app, a non-drop area),
+  // which opens a new window as on Windows and macOS. Escape ends a drag identically and so ALSO opens one:
+  // deliberate (drag back into the strip to cancel). A window's only session goes back instead.
   const handleDragEnd = useCallback((e: React.DragEvent) => {
     if (!htmlDragActive.current) return;
     const mine = localSessionDrag();
@@ -836,24 +646,18 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     }
   }, [clearHtmlDrag]);
 
-  // The pill in hand BELOW the row: a ghost drawn under the cursor, anywhere
-  // in the window. Mounted by state, MOVED by a ref (one style write per
-  // dragover, no React churn — the same rule the twin follows).
+  // The pill in hand BELOW the row: a ghost under the cursor. Mounted by state, MOVED by a ref (one style write
+  // per dragover, as the twin).
   const placeCarried = (x: number, y: number) => {
     carriedPos.current = { x, y };
     const el = carriedEl.current;
     if (el) el.style.transform = `translate(${x - grabOffsetInPill.current.x}px, ${y - grabOffsetInPill.current.y}px)`;
   };
 
-  // The drag stream, for the whole window. One listener at the document,
-  // not per element: Chromium's dragenter/dragleave pairs carry no usable
-  // relatedTarget, so "is the cursor over the row" is a hit-test on each
-  // dragover, never an enter/leave count.
-  //   Our own pill, over or beside the row (the pointer path's own rule — Y
-  //   is ignored for the slot, 60px below the strip is "out"): the slot logic,
-  //   fed exactly as pointermove fed it. Below that: the carried ghost, and
-  //   the neighbours close the gap as Chrome's tabs do.
-  //   Another window's pill: the strip lights up while the cursor is over it.
+  // The drag stream for the whole window, one document listener: dragenter/dragleave carry no usable
+  // relatedTarget, so "over the row" is a hit-test per dragover.
+  //   Our pill over or beside the row (Y ignored; 60px below is "out"): the slot logic. Below that: the carried
+  //   ghost, and neighbours close the gap. Another window's pill: the strip lights up under the cursor.
   const latestMove = useRef(handlePointerMove);
   latestMove.current = handlePointerMove;
   useEffect(() => {
@@ -896,11 +700,9 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     };
   }, [tearOffModel]);
 
-  // The strip as a drop target — for its OWN pill (a reorder) and for another
-  // window's (adopt it). Accepting is all this does; the motion is fed by the
-  // document listener above. Never stopPropagation here: the drop zone over
-  // the chat (SessionDropZone) disarms itself on the document's drop, and a
-  // swallowed event would leave it covering the chat after a strip drop.
+  // The strip as drop target for its own pill (reorder) and another window's (adopt). It only accepts; motion
+  // comes from the document listener. Never stopPropagation: SessionDropZone disarms on the document's drop and
+  // would be left covering the chat.
   const handleDragOver = useCallback((e: React.DragEvent) => {
     if (tearOffModel !== 'html-drag' || !dragCarriesSession(e.dataTransfer)) return;
     e.preventDefault();
@@ -917,9 +719,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     e.preventDefault();
     setIncomingDropActive(false);
     if (!sessions.some((x) => x.id === sessionId)) {
-      // Another window's pill. Main resolves the source window from its
-      // ownership registry; this message deliberately carries no source, so it
-      // cannot be used to move a session this window was never offered.
+      // Another window's pill. Main resolves the source from its ownership registry; no source in the message, so
+      // it cannot move a session this window was never offered.
       (window as any).claude?.detach?.dragAdopt?.({ sessionId });
       return;
     }
@@ -946,39 +747,24 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
   const pillElement = (id: string) =>
     pillBarRef.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(id)}"]`) ?? null;
 
-  // The settle glide after a drop — a FLIP in two renders, all before paint.
-  //
-  // Render A (the drop's own render): the DOM order has changed and every
-  // transform has dropped, so the released pill is drawn IN its new slot. Not
-  // painted yet. This effect measures where that slot is, and the difference
-  // from where the pill was released is `delta`.
-  // Render B ('hold'): the pill is put back at its release position with
-  // `translateX(delta)` and NO transition, and the forced layout read below
-  // makes the browser compute that style.
-  // Render C ('glide'): the transform goes to zero on the settle curve — the
-  // browser sees delta → 0 with a transition and animates it. Chrome's
-  // release: the tab is already where it is going; it just has a little way
-  // left to travel.
+  // The settle glide after a drop, a FLIP before paint. Render A: DOM order changed, transforms dropped; measure
+  // the new slot and the delta from the release position. Render B ('hold'): put the pill back with
+  // translateX(delta), no transition, and force layout. Render C ('glide'): transform to zero on the settle curve.
   useLayoutEffect(() => {
     const armed = settleRef.current;
     if (armed !== null) {
       settleRef.current = null;
       const deltas = new Map<string, number>();
       for (const [id, wasLeft] of armed.lefts) {
-        // A DOT never glides: its two images (box + ghost, the flow) are already
-        // where the eye sees them, and after the reorder its box is simply at
-        // whichever of the two spots the order put it — the flow's layout effect
-        // re-sizes both in this same frame. Holding a dot at its old rect and
-        // gliding it (the FLIP below) drew a dot the pill had been over at FULL
-        // size under the settling pill, then slid it 128px (fuzzed 2026-09-03).
+        // A DOT never glides: its box and ghost are already where the eye sees them and the flow resizes both this
+        // frame; a FLIP would draw it full size under the settling pill and then slide it.
         if (dotIdsRef.current.has(id)) continue;
         const el = pillElement(id);
         if (!el) continue;
         const delta = wasLeft - el.getBoundingClientRect().left;
         if (Math.abs(delta) >= 0.5) deltas.set(id, delta);
       }
-      // The reads above also forced layout of render A, so the neighbours'
-      // "no transition" render has been computed and can now be restored.
+      // The reads above forced layout of render A, so the "no transition" render can now be restored.
       setReorderQuiet(false);
       if (deltas.size > 0) setSettle({ heldId: armed.heldId, deltas, phase: 'hold' });
       return;
@@ -991,20 +777,10 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
   });
   const flow = (bar: HTMLElement, t: DOMRect, heldId: string) =>
     flowDots(bar, t, heldId, dragOffsetsRef.current, dotIdsRef.current);
-  // The twin is a fresh element, so its label opens to full width the instant
-  // it mounts — while the in-flow box it stands in for is still mid-reveal
-  // after a select-on-press, and the dots beyond it have not been pushed yet.
-  // Measured 2026-09-01: the twin's leading edge sat 14px over the next dot
-  // for the first ~40ms of every drag started right after a press. So while a
-  // pill is in hand the twin's WIDTH follows the in-flow box's width, frame by
-  // frame, written straight to the DOM (no React churn for a 200ms settle).
-  // The loop also runs THROUGH THE SETTLE after a drop (2026-09-03): a drop
-  // can land while the dot ahead is mid-flow (part covered, its ghost part
-  // grown). The pill then glides back to its slot, and if the flow stopped at
-  // the drop that dot popped to full size under the gliding pill and the ghost
-  // vanished — Destin: "it still bugs out a bit when the chip is released".
-  // With the flow fed the REAL pill's rect during the glide, the dot regrows
-  // and the ghost shrinks away exactly as the pill uncovers them.
+  // The twin is a fresh element whose label opens to full width at once, while the box it stands for is still
+  // mid-reveal after a select-on-press; so while a pill is in hand its WIDTH follows that box frame by frame,
+  // written straight to the DOM. The loop also runs THROUGH THE SETTLE, fed the real pill's rect, or a dot
+  // mid-flow pops to full size under the gliding pill.
   const flowActive = dragLeft !== null || settle !== null;
   useEffect(() => {
     if (!flowActive) return;
@@ -1018,12 +794,8 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
       if (dragId !== null && real && twin) {
         const w = real.getBoundingClientRect().width;
         twin.style.width = `${w}px`;
-        // Its LEFT: the in-flow box plus the cursor's travel (dragStartX),
-        // clamped to the row of pills — never past the first pill's left edge
-        // or the last pill's right (Destin, R5: "it should stop moving at the
-        // left/right boundaries … rather than sliding past"; the handler's
-        // clamp never reached the DOM once React stopped writing `left`).
-        // Layout positions, so the yields' transforms do not move the ends.
+        // Left: the in-flow box plus the cursor's travel (dragStartX), clamped to the row of pills. Clamped here
+        // because React no longer writes `left`. Layout positions, so yield transforms do not move the ends.
         const barL = bar.getBoundingClientRect().left;
         const pills = bar.querySelectorAll<HTMLElement>('[data-session-id]');
         const first = pills[0], last = pills[pills.length - 1];
@@ -1083,53 +855,27 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
   }, [settle]);
 
   const dragging = dragId !== null && dragActive && dragLeft !== null;   // state, never the ref — see dragActive
-  // Chrome's model: the pill in hand is the thing that moves — under the
-  // cursor, clamped to the strip — and every pill between its origin and its
-  // target steps aside by one pill-width so the gap it will land in is already
-  // open. On release there is nothing to jump to: it glides the last few px
-  // home.
-  //
-  // HOW the pill in hand is drawn (2026-09-01): its in-flow box stays in the row
-  // but invisible, still holding its slot and still animating its own width
-  // (so the row reshapes naturally on a select-on-press), and a TWIN of it —
-  // the same markup, same styles — floats absolutely inside the bar at the
-  // cursor. The twin has no data attributes: everything that walks the row by
-  // `[data-session-id]` (tear-off placement in main.ts, the perf lab, the
-  // settle below) must find exactly one node per session.
+  // Chrome's model: the pill in hand moves under the cursor, clamped to the strip; pills between origin and target
+  // step aside by one pill-width, so on release it glides the last few px.
+  // The pill in hand: its in-flow box stays invisible, holding its slot and animating its width, and a TWIN floats
+  // in the bar at the cursor. The twin has no data attributes: everything walking the row by `[data-session-id]`
+  // (tear-off placement in main.ts, the perf lab, the settle) must find exactly one node per session.
   const dragOffsets = dragging && dragId
     ? neighbourOffsets(pillRectsRef.current, dragId, overId)
     : EMPTY_OFFSETS;
 
-  // NO DOT IS EVER DRAWN TOUCHING THE PILL IN HAND (2026-09-02). Destin, after
-  // a slide and then a blink had both been tried: "the problem is that the
-  // dragged session kept visibly overlapping dots before they appeared to
-  // begin to move. it would be fine if they teleport or fade in/fade out as
-  // long as they dont visually touch the dragged pill." So the rule is
-  // geometric, not timed: a dot within VEIL_PX of the twin is not drawn at
-  // all (`.session-pill--veiled`, instant), it moves — a plain jump — while
-  // it cannot be seen, and it fades back in only once it is clear of the pill
-  // again. Two writers keep the set in step: the rAF loop below (proximity,
-  // read off the DOM every frame, and the only thing that ever UNVEILS) and
-  // this render (a dot whose step-aside offset changes is veiled in the same
-  // commit that moves it, so a fast pointer can never land the jump in view).
-  // Only dots: a wide neighbour still slides, on the fast-deceleration curve;
-  // blanking a 190px name would leave a hole. Cleared when the drag ends.
+  // NO DOT IS EVER DRAWN TOUCHING THE PILL IN HAND, by geometry, not timing: a dot within VEIL_PX of the twin is
+  // hidden (`.session-pill--veiled`, instant), jumps unseen, and fades back once clear. Two writers: the rAF loop
+  // (proximity, the only thing that UNVEILS) and this render (a dot whose offset changes is veiled in the same
+  // commit). Only dots; blanking a wide neighbour would leave a hole. Cleared when the drag ends.
   const veiledRef = useRef<Set<string>>(new Set());
   if (!dragging && veiledRef.current.size > 0) veiledRef.current.clear();
   // Mirror of the offsets for the rAF loop, which reads them every frame.
   const dragOffsetsRef = useRef<ReadonlyMap<string, number>>(EMPTY_OFFSETS);
   dragOffsetsRef.current = dragOffsets;
-  // THE SWAP AND THE FLOW MUST LAND IN ONE FRAME. A yield is a React commit
-  // (the dot's step-aside transform moves its box one pill-width across); the
-  // flow that sizes the dot's two images ran only in the rAF loop below, one
-  // frame later. In between, one frame painted the box at its NEW spot with
-  // the OLD spot's scale and origin, and the ghost — still where the last
-  // frame left it — at that same spot: the dot doubled on one side of the pill
-  // and absent on the other. A hand rocking across the swap line does that
-  // several times a second (probed 2026-09-03 with WOBBLE=7: 12px flicker on
-  // every crossing; Destin, R9: "stilll janky"). So the flow also runs as a
-  // LAYOUT effect on every commit that moves a box or lands the pill — after
-  // the DOM changes, before paint — and the rAF loop only follows the cursor.
+  // THE SWAP AND THE FLOW MUST LAND IN ONE FRAME. A yield is a React commit that moves the dot's box; if the flow
+  // resizes its two images only in the next rAF, one frame shows the dot doubled on one side of the pill. So the
+  // flow also runs as a LAYOUT effect on every commit that moves a box or lands the pill.
   useLayoutEffect(() => {
     if (!flowActive) return;
     const bar = pillBarRef.current;
@@ -1140,23 +886,12 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     if (t) flow(bar, t, heldId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- overId (the yield) and settle (the drop) are the commits that move boxes; flow reads refs
   }, [flowActive, dragId, overId, settle]);
-  // THE DOT FLOWS AROUND THE PILL (2026-09-03). Hiding the dot the pill is
-  // passing over leaves its width as a hole beside the pill — always about
-  // one dot's worth, ahead or behind depending on when it jumps — and Destin
-  // saw it: "too much empty space on either side of the dragged chip". So
-  // a dot the pill is over SHRINKS towards its far edge as the pill covers
-  // its space, keeping FLOW_GAP_PX clear of the pill's edge, while a ghost of
-  // it GROWS at its spot across the pill, keeping the same gap from the other
-  // edge. When the pill has crossed its centre (DRAG_TUNE.margin) the real
-  // dot jumps to that spot and the ghost takes over at the old one — both
-  // images are drawn before and after, at sizes that sum to one, so the swap
-  // shows nothing. Mass flows through the pill; nothing touches it; the row
-  // never shows a hole. All of it is written by
-  // the rAF loop below from the twin's rect each frame (`--flow`, the ghost),
-  // never by React, for the reason twinMount gives. The veil stays as the
-  // safety net for geometry the flow does not account for (the pickup, while
-  // the row is still sliding under the cursor).
-  // Which pills are dots in the pack the drag is judged against — for the rAF loop.
+  // THE DOT FLOWS AROUND THE PILL, so passing it leaves no hole. A covered dot shrinks towards its far edge,
+  // keeping FLOW_GAP_PX clear, while a ghost of it grows across the pill; at the yield (DRAG_TUNE.margin) the real
+  // dot jumps there and the ghost takes over the old spot, sizes summing to one. Written by the rAF loop from the
+  // twin's rect (`--flow`, the ghost), never by React (see twinMount). The veil is the safety net for geometry the
+  // flow does not cover (pickup).
+  // Which pills are dots in the pack the drag is judged against, for the rAF loop.
   const dotIdsRef = useRef<Set<string>>(new Set());
 
 
