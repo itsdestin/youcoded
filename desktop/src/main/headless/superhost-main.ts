@@ -10,10 +10,11 @@ import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import net from 'net';
 import os from 'os';
-import { appImageLayout, HEALTHY_AFTER_MS, noteWhenAskedToStop, reportUp, type AppImageLayout } from './superhost-appimage';
+import { appImageLayout, canGoBack, HEALTHY_AFTER_MS, noteWhenAskedToStop, reportUp, type AppImageLayout } from './superhost-appimage';
 import { realCliEnv, runCli, superHostPaths } from './superhost-cli';
 import { socketTarget } from './superhost-control';
-import { watchStart } from './superhost-health';
+import { holdDataFolder } from './superhost-lock';
+import { troubleFrom, watchStart } from './superhost-health';
 
 const REFUSED = 3;
 const RETRY_LATER = 4;
@@ -52,6 +53,8 @@ async function start(): Promise<void> {
   const { meshSwitch } = await import('../mesh/config');
   const sw = await meshSwitch({ userData: p.userData, packaged: false });
   if (!sw.on) { console.error('[superhost] The Mesh is switched off in this folder, so there is nothing for a super-host to do. Nothing was created.'); process.exit(REFUSED); }
+  // WHY before anything is opened: never two copies on one folder, whatever started them. Not counted against the version.
+  if (!(await holdDataFolder(p.userData))) { console.error('[superhost] Another copy is already running on this data.'); process.exit(RETRY_LATER); }
   const { superHostKeyGate } = await import('./superhost-key');
   const gate = await superHostKeyGate({ userData: p.userData, safeStorage: shim.safeStorage, backend: () => shim.hostSecretStoreBackend(), testMode: sw.testMode });
   // WHY its own code for "try again": the start script must not count a locked keeper as this version failing to start
@@ -62,11 +65,12 @@ async function start(): Promise<void> {
   const health = process.env.YOUCODED_SUPERHOST_UPDATES === '1' ? appImageLayout(cli.home, p.userData) : null; // only under the unit or setup
   if (health) noteWhenAskedToStop(health.appDir);
   await import('./headless-main');
-  if (health) void watchHealth(p.socket, health);
+  if (health) void watchHealth(p.socket, health, p.userData);
 }
 
 /** Tells the start script how this run is going: up (the control socket answers), good once it has then stayed up two minutes; and ends a run whose Mesh never starts. */
-async function watchHealth(socket: string, l: AppImageLayout): Promise<void> {
+async function watchHealth(socket: string, l: AppImageLayout, userData: string): Promise<void> {
+  const bySetup = process.env.YOUCODED_SUPERHOST_SETUP === '1'; // a person is waiting for this run
   const t = socketTarget(socket);
   const { meshStartTrouble } = await import('../mesh/active');
   await watchStart({
@@ -77,6 +81,12 @@ async function watchHealth(socket: string, l: AppImageLayout): Promise<void> {
     sleep: (ms) => new Promise((r) => setTimeout(r, ms).unref()),
     exit: (code) => process.exit(code),
     log: (line) => console.error(`[superhost] ${line}`),
+    retryAfterMs: bySetup ? 0 : undefined,
+    rescue: async () => {
+      if (bySetup || (await canGoBack(l.target))) return false;
+      const { startNightUpdate } = await import('./superhost-night-update');
+      return startNightUpdate(userData, (what) => console.error(`[superhost] ${what}`)).then(() => true, (e: Error) => { console.error(`[superhost] Could not look for a newer version: ${e.message}`); return false; });
+    },
     onUp: () => {
       void reportUp(l.appDir).catch((e: Error) => console.error(`[superhost] Could not record that it is up: ${e.message}`)).then(() => {
         // two minutes from NOW, not from the start of the process (review F1)
@@ -87,7 +97,8 @@ async function watchHealth(socket: string, l: AppImageLayout): Promise<void> {
 }
 
 if (argv[0] === 'start') {
-  start().catch((e) => { console.error(`[superhost] Could not start: ${e instanceof Error ? e.message : String(e)}`); process.exit(1); });
+  // WHY a full disk and the like are not counted: they would roll back and skip a good version
+  start().catch((e) => { console.error(`[superhost] Could not start: ${e instanceof Error ? e.message : String(e)}`); process.exit(troubleFrom(e) === 'other' ? RETRY_LATER : 1); });
 } else {
   void runCli(argv, cli, terminalIo()).then((code) => process.exit(code));
 }

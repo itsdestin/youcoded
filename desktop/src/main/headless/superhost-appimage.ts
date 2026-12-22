@@ -151,6 +151,17 @@ export async function readSkippedChecksum(userData: string): Promise<string | nu
   return v || null;
 }
 
+/** Has the kept AppImage run well? The start script then keeps it, under a second name, as the one to go back to. */
+export async function keptIsProven(target: string): Promise<boolean> {
+  const [a, b] = await Promise.all([target, `${target}.prev`].map((f) => fs.promises.stat(f).catch(() => null /* benign: no such file */)));
+  return !!a && !!b && (a.ino === b.ino || (a.size === b.size && Math.floor(a.mtimeMs / 1000) === Math.floor(b.mtimeMs / 1000)));
+}
+/** Is there a DIFFERENT copy the start script could still put back? */
+export async function canGoBack(target: string): Promise<boolean> {
+  const there = await fs.promises.access(`${target}.prev`).then(() => true, () => false /* benign: none kept */);
+  return there && !(await keptIsProven(target));
+}
+
 export async function writePreStart(file: string): Promise<void> {
   await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.tmp`;

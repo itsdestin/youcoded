@@ -1,7 +1,8 @@
 // Review F2: a Mesh that fails to start leaves the process alive, so nothing was counted, nothing rolled back and the night update never ran.
 // The super-host now gives up with a failure after a limit; a cause that is not this version's fault never counts and is only retried slowly.
 import { describe, expect, it, vi } from 'vitest';
-import { watchStart, START_LIMIT_MS, RETRY_SLOWLY_MS, troubleFrom } from '../../src/main/headless/superhost-health';
+import { StoreError } from '../../src/main/mesh/store/errors';
+import { watchStart, RESCUE_WAIT_MS, START_LIMIT_MS, RETRY_SLOWLY_MS, troubleFrom } from '../../src/main/headless/superhost-health';
 
 function rig(o: { upAfter?: number; trouble?: () => 'version' | 'other' | null; network?: boolean } = {}) {
   let now = 0; const exits: Array<[number, number]> = []; let up = 0;
@@ -33,5 +34,21 @@ describe('watching the start', () => {
     for (const code of ['ENOSPC', 'EACCES', 'EROFS', 'ENETUNREACH', 'EAI_AGAIN', 'ECONNREFUSED']) expect(troubleFrom(Object.assign(new Error('x'), { code }))).toBe('other');
     expect(troubleFrom(Object.assign(new Error('x'), { name: 'MeshKeyStoreRefused' }))).toBe('other');
     expect(troubleFrom(new TypeError('x is not a function'))).toBe('version');
+  });
+  // review: these used to count against the version, so a good update was rolled back and skipped for a full disk
+  it('the chat store saying the disk is full or in use, also wrapped in another error, is not the version', () => {
+    expect(troubleFrom(new StoreError('disk-full'))).toBe('other');
+    expect(troubleFrom(new StoreError('store-locked'))).toBe('other');
+    expect(troubleFrom(new Error('open failed', { cause: Object.assign(new Error('x'), { code: 'ENOSPC' }) }))).toBe('other');
+    expect(troubleFrom(new StoreError('bad-argument'))).toBe('version');
+  });
+  // review: with neither the new nor the previous version starting, the night update (inside the Mesh) was never reached
+  it('a version that cannot start with nothing to go back to stays up to fetch a fix, then ends', async () => {
+    const r = rig({ trouble: () => 'version' }); let rescued = 0;
+    await watchStart({ ...r.deps, rescue: async () => { rescued++; return true; } });
+    expect(rescued).toBe(1); expect(r.exits).toEqual([[1, RESCUE_WAIT_MS]]);
+    const no = rig({ trouble: () => 'version' });
+    await watchStart({ ...no.deps, rescue: async () => false });
+    expect(no.exits).toEqual([[1, 0]]);
   });
 });

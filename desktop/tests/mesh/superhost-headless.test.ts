@@ -14,6 +14,7 @@ import { insecureTestSealer } from '../../src/main/mesh/keystore';
 import { MeshService } from '../../src/main/mesh/service';
 import { FakeRelay } from './fake-relay';
 import { tmp } from './helpers';
+import { holdDataFolder } from '../../src/main/headless/superhost-lock';
 
 const IN = { nodePath: '/usr/bin/node', launcherPath: '/opt/yc/dist/main/headless/superhost-main.js', userDataDir: '/home/u/.local/share/youcoded-superhost' };
 
@@ -240,7 +241,7 @@ describe('pairing a box with no screen', () => {
       expect(JSON.parse(fs.readFileSync(path.join(w.p.userData, 'mesh-switch.json'), 'utf8'))).toEqual({ enabled: true });
       const unit = path.join(w.p.configDir, 'systemd', 'user', UNIT_NAME);
       expect(fs.readFileSync(unit, 'utf8')).toContain(`ExecStart="${path.join(w.p.userData, 'app', 'youcoded')}" "${path.join(w.p.userData, 'app', 'resources', 'app.asar', 'dist', 'main', 'headless', 'superhost-main.js')}" start`);
-      expect(m.calls).toEqual(['systemctl --user daemon-reload', `systemctl --user is-enabled ${UNIT_NAME}`, `systemctl --user enable --now ${UNIT_NAME}`, 'loginctl show-user u --property=Linger --value', 'loginctl enable-linger u']);
+      expect(m.calls).toEqual([`systemctl --user is-active ${UNIT_NAME}`, 'systemctl --user daemon-reload', `systemctl --user is-enabled ${UNIT_NAME}`, `systemctl --user enable --now ${UNIT_NAME}`, 'loginctl show-user u --property=Linger --value', 'loginctl enable-linger u']);
       expect(out.join('\n')).toContain('Turned on running with nobody logged in.');
       expect(out.join('\n')).toContain('Tip: Claude can run commands on this computer.');
       expect(out.indexOf('Done. This computer is now your super-host.')).toBeGreaterThan(out.findIndex((l) => l.startsWith('Tip:')));
@@ -283,8 +284,8 @@ describe('pairing a box with no screen', () => {
       const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code], out));
       await approve(w.screen);
       expect(await done).toBe(1);
-      expect(out.join('\n')).toContain(`systemctl --user enable --now ${UNIT_NAME}`);
-      expect(w.counts().starts).toBe(2);                                          // it was brought back up so the box is not left dead
+      expect(out).toContain('It could not be set to start at login, so the super-host is off.');
+      expect(w.counts()).toEqual({ quits: 1, starts: 1 });                        // no second, unowned copy is left behind (review F4)
     });
 
     it('refuses other systems by name before starting anything', async () => {
@@ -486,7 +487,7 @@ describe('pairing a box with no screen', () => {
       const b = await setUp(); const layout = path.join(b.f.p.userData, 'app', 'resources', 'app.asar');
       fs.mkdirSync(layout, { recursive: true }); fs.writeFileSync(path.join(layout, 'package.json'), JSON.stringify({ version: kept }));
       const src = path.join(b.cli.home, 'Downloads', 'Y.AppImage'); fs.mkdirSync(path.dirname(src), { recursive: true }); fs.writeFileSync(src, `mine ${mine}`);
-      fs.writeFileSync(b.kept, `kept ${kept}`);
+      fs.writeFileSync(b.kept, `kept ${kept}`); fs.linkSync(b.kept, `${b.kept}.prev`);   // it has run well: the good copy is this same file
       const cli: CliEnv = { ...b.cli, appVersion: mine, env: { ...b.cli.env, APPIMAGE: src }, prepareAppImage: async (_c, l) => { fs.rmSync(l.target); fs.writeFileSync(l.target, fs.readFileSync(src)); return true; }, ...(o.fail ? { startBackend: async () => { throw new Error('no'); } } : {}) };
       return { ...b, cli, copy: () => fs.readFileSync(b.kept, 'utf8') };
     };
@@ -509,6 +510,73 @@ describe('pairing a box with no screen', () => {
       expect(fs.existsSync(`${bad.kept}.before-setup`)).toBe(false);
     });
 
+    // ---- review F3 (second round): a kept copy that never ran well can be replaced by an older download, or a first install has nothing that works
+    it('setup from an older AppImage replaces a newer kept copy that never proved itself', async () => {
+      const b = await withVersions('1.4.0', '1.3.0'); fs.rmSync(`${b.kept}.prev`);
+      expect(await runCli(['setup'], b.cli, io([], []))).toBe(0);
+      expect(b.copy()).toBe('mine 1.3.0');
+    });
+
+    // ---- review F4 (second round): one place owns what setup changed, and no path leaves a copy running or the unit on
+    /** A set-up, stopped box where `at` happens to the systemctl command `word`: the person presses Ctrl+C then, and/or the command fails. */
+    const during = async (word: string, o: { interrupt?: boolean; code?: number; enables?: boolean } = {}) => {
+      const b = await setUp(); let done: Promise<unknown> = Promise.resolve(); let fire: () => void = () => undefined;
+      const run: NonNullable<CliEnv['run']> = async (cmd, args, ms) => {
+        if (!args.includes(word)) return b.cli.run!(cmd, args, ms);
+        if (o.interrupt) fire();
+        if (o.enables ?? !o.code) return { ...(await b.cli.run!(cmd, args, ms)), code: o.code ?? 0 };
+        b.f.calls.push([cmd, ...args].join(' ')); return { code: o.code!, out: '' };
+      };
+      const cli: CliEnv = { ...b.cli, run, onInterrupt: (fn) => { fire = () => { done = Promise.resolve(fn()); }; return () => undefined; } };
+      const out: string[] = [];
+      const code = await runCli(['setup'], cli, io([], out)); await done;
+      return { ...b, out, code };
+    };
+    it.each([
+      ['while the services are being reloaded', 'daemon-reload', {}],
+      ['while it asks whether it is on', 'is-enabled', {}],
+      ['during enable, which succeeds', 'enable', {}],
+      ['during enable, which the same Ctrl+C ends', 'enable', { code: 130 }],
+      ['during enable, which switched it on and then failed', 'enable', { code: 1, enables: true }],
+      ['just after, while linger is looked at', 'show-user', {}],
+    ] as const)('Ctrl+C %s leaves it off with no copy running', async (_n, word, o) => {
+      const b = await during(word, { interrupt: true, ...o });
+      expect(b.code).not.toBe(0);
+      expect(b.sw.enabled).toBe(false); expect(b.isOn()).toBe(false);
+      expect(b.f.seen.starts).toBe(1);
+      expect(b.out.join('\n')).not.toContain('Done.');
+    });
+    it.each([['enable fails', false], ['enable switches it on but cannot start it', true]] as const)('when %s, no copy is left running and it is off', async (_n, enables) => {
+      const b = await during('enable', { code: 1, enables });
+      expect(b.code).toBe(1);
+      expect(b.sw.enabled).toBe(false); expect(b.isOn()).toBe(false); expect(b.f.seen.starts).toBe(1);
+      expect(b.out).toContain('It could not be set to start at login, so the super-host is off.');
+    });
+
+    // ---- review F4, new: never two copies on one data folder
+    it.each(['active', 'activating'])('a service that is %s but not answering yet is stopped before setup starts its own, and started again if setup gives up', async (state) => {
+      const b = await setUp({ enabled: true, comesUp: false }); let stopped = false;
+      const run: NonNullable<CliEnv['run']> = async (cmd, args, ms) => {
+        if (args.includes('is-active')) return { code: stopped ? 3 : 0, out: stopped ? 'inactive\n' : `${state}\n` };
+        if (args.includes('stop')) stopped = true;
+        return b.cli.run!(cmd, args, ms);
+      };
+      const startBackend = async () => { expect(stopped).toBe(true); return { kill: () => undefined }; };
+      expect(await runCli(['setup'], { ...b.cli, run, startBackend }, io([], []))).toBe(1);
+      expect(b.f.calls).toContain(`systemctl --user stop ${UNIT_NAME}`);
+      expect(b.f.calls).toContain(`systemctl --user start --no-block ${UNIT_NAME}`);
+      expect(b.sw.enabled).toBe(true);                     // it was on before, so it stays on
+    });
+    it('a copy that is still starting outside the service is waited for, never joined by a second one', async () => {
+      const b = await setUp(); const lock = await holdDataFolder(b.f.p.userData); let looks = 0; const out: string[] = [];
+      expect(lock).not.toBeNull();
+      expect(await holdDataFolder(b.f.p.userData)).toBeNull();   // the backend takes the same lock at start
+      const cli: CliEnv = { ...b.cli, target: () => ({ ...b.cli.target!(''), status: async () => { if (++looks < 4 && !b.isOn()) throw new Error('superhost-not-running'); return { inSet: true, alone: false, keeper: true, deviceId: 'x' }; } }) };
+      expect(await runCli(['setup'], cli, io([], out))).toBe(0);
+      expect(b.f.seen.starts).toBe(0);
+      expect(out).toContain('The super-host is still starting. Waiting for it...');
+      await lock!.release();
+    });
     // ---- review F4: Ctrl+C or a dropped connection while turning it back on leaves it off
     it('Ctrl+C while it is being turned back on leaves it off and ends the copy that was started', async () => {
       const b = await setUp(); let done: Promise<unknown> = Promise.resolve();
