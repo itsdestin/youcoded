@@ -250,7 +250,7 @@ export function createLateFirstRun(o: {
         // makes the next launch treat a months-old install as new and re-run the installers.
         await markSetupCompleted();
         manager = new FirstRunManager();
-        manager.forceStep('AUTHENTICATE');
+        manager.forceStep('AUTHENTICATE', { reopened: true });
         o.onReopened(manager);
         return manager.getState();
       } catch {

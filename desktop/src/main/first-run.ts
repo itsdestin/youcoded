@@ -809,9 +809,10 @@ export class FirstRunManager extends EventEmitter {
   }
 
   /** Force the state machine to a specific step (e.g., re-trigger auth from normal mode) */
-  forceStep(step: FirstRunStep): void {
+  forceStep(step: FirstRunStep, opts: { reopened?: boolean } = {}): void {
     this.state = this.defaultState();
     this.state.currentStep = step;
+    this.state.reopened = opts.reopened;
     if (step === 'AUTHENTICATE' || step === 'LAUNCH_WIZARD') {
       for (const p of this.state.prerequisites) {
         if (p.name !== 'auth') p.status = 'installed';

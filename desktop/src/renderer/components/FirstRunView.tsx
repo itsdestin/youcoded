@@ -235,7 +235,8 @@ function CompletionCard() {
 
 
 interface FirstRunViewProps {
-  onComplete: () => void;
+  /** `reopened`: an existing install signing in again, not a new one. */
+  onComplete: (reopened?: boolean) => void;
 }
 
 export default function FirstRunView({ onComplete }: FirstRunViewProps) {
@@ -271,7 +272,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
   useEffect(() => {
     if (!state) return;
     if (state.currentStep === 'LAUNCH_WIZARD' || state.currentStep === 'COMPLETE') {
-      const timer = setTimeout(onComplete, 1500);
+      const timer = setTimeout(() => onComplete(!!state.reopened), 1500);
       return () => clearTimeout(timer);
     }
   }, [state?.currentStep]); // eslint-disable-line react-hooks/exhaustive-deps

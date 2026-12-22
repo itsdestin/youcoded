@@ -458,7 +458,7 @@ function AppInner() {
   const [isFirstRun, setIsFirstRun] = useState<boolean | null>(null); // null = loading
   // Finishing setup is the only thing that owes a tour (guide-state.ts). The runtime and model are read again: the new-chat
   // form mounted during setup still holds the default from before setup chose one.
-  const handleFirstRunComplete = useCallback(() => { armGuideForFreshInstall(); setWelcomeRuntime(defaultRuntime()); setWelcomeBinding(loadLastBinding()); setIsFirstRun(false); }, []);
+  const handleFirstRunComplete = useCallback((reopened?: boolean) => { if (!reopened) armGuideForFreshInstall(); setWelcomeRuntime(defaultRuntime()); setWelcomeBinding(loadLastBinding()); setIsFirstRun(false); }, []);
   const [tourOpen, setTourOpen] = useState(false);
   useEffect(() => { if (isFirstRun === false && isGuidePending()) setTourOpen(true); }, [isFirstRun]);
 

@@ -27,6 +27,10 @@ export interface FirstRunState {
   authComplete: boolean;
   /** Git would not install and the person went on without it: no later run of this setup tries again. */
   gitSkipped?: boolean;
+  /** Setup reopened on a finished install (its sign-in stopped working): no new-user tour afterwards. */
+  reopened?: boolean;
+  /** What is known to have stopped setup, for the card's headline. */
+  stopReason?: 'offline' | 'disk';
   /** The provider setup finished on ('local', a model app's or API key's provider id); becomes the new-session default. */
   setupProvider?: string;
   /** iPhone: progress of Claude Code's first install in the box. `ratio` 0-1 is measured only while downloading. */
