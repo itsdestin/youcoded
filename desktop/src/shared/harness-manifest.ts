@@ -23,7 +23,7 @@ export interface HarnessManifest {
 
 export const NATIVE_TOOL_NAMES = [
   'Read', 'Write', 'Edit', 'Bash', 'BashOutput', 'KillShell', 'Glob', 'Grep',
-  'WebFetch', 'WebSearch', 'TodoWrite', 'AskUserQuestion', 'SendUserFile', 'SendUserLink',
+  'WebFetch', 'WebSearch', 'TodoWrite', 'AskUserQuestion', 'SendUserFile', 'SendUserLink', 'ProposeAutomation',
   // The document-comment tools, always attached.
   'ReadFileComments', 'ReplyToComment', 'ResolveComment', 'ReopenComment', 'AddComment', 'MoveComment',
 ] as const;

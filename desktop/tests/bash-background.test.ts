@@ -230,3 +230,94 @@ describe.skipIf(!posix)('hand-off at the time limit', () => {
     expect(r.text).toContain('· exit 124]');
   });
 });
+
+describe.skipIf(!posix)('a foreground command never waits on input', () => {
+  // With the default piped input, `rg word` (no folder) sat for the whole time limit and then found "nothing".
+  it('a command that reads its input gets end-of-file at once', async () => {
+    const r = await BashTool.execute({ command: 'cat; echo done', timeout: 3_000 }, ctx());
+    expect(r.text).toMatch(/done[\s\S]*· exit 0\]/);
+    expect(reg.list()).toHaveLength(0);
+  }, 10_000);
+});
+
+// Card #220: `server &` looked stuck until the time limit, then was marked finished while it kept running.
+describe.skipIf(!posix)('something a foreground command leaves running', () => {
+  const pidOf = (f: string) => Number(fs.readFileSync(f, 'utf8').trim());
+
+  it('returns at once, shows as running, and Stop ends it', async () => {
+    const pidFile = path.join(dir, 'pid');
+    const t0 = Date.now();
+    const r = await BashTool.execute({ command: `sleep 30 & echo $! > "${pidFile}"; echo started`, timeout: 8_000 }, ctx());
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('started');
+    expect(r.text).toMatch(/still running.*\(shell id sh-[0-9a-f]{4}\)/);
+    expect(r.text).toContain('· exit 0]');
+    const run = reg.list()[0];
+    expect(run.status).toBe('running');
+    // settle: it must not be marked finished just because the shell itself has exited
+    await new Promise((res) => setTimeout(res, 400));
+    expect(run.status).toBe('running');
+    await reg.kill(run.shellId, 'user');
+    expect(run.status).toBe('stopped');
+    expect(alive(pidOf(pidFile))).toBe(false);
+  }, 20_000);
+
+  it('Stop ends one that ignores the polite signal', async () => {
+    const pidFile = path.join(dir, 'pid');
+    await BashTool.execute({ command: `(trap '' TERM; exec sleep 30) & echo $! > "${pidFile}"`, timeout: 8_000 }, ctx());
+    await new Promise((res) => setTimeout(res, 200));
+    await reg.kill(reg.list()[0].shellId, 'user', { graceMs: 100 });
+    await waitFor(() => !alive(pidOf(pidFile)), 3_000);
+  }, 20_000);
+
+  // It may be an app with unsaved work (`kate notes.txt &`): only an explicit Stop ends it.
+  it('closing the chat or quitting the app leaves it running', async () => {
+    const pidFile = path.join(dir, 'pid');
+    await BashTool.execute({ command: `sleep 30 & echo $! > "${pidFile}"`, timeout: 8_000 }, ctx());
+    await reg.killAll('conversation-closed', { graceMs: 100 });
+    await reg.killAll('app-quit', { graceMs: 0 });
+    expect(alive(pidOf(pidFile))).toBe(true);
+    process.kill(pidOf(pidFile));
+  }, 20_000);
+
+  // The command is over once its shell exits: a held administrator password must not wait for the leftover.
+  it('ends the call\'s administrator access when the shell exits', async () => {
+    const pidFile = path.join(dir, 'pid');
+    const wipeUpfront = vi.fn();
+    const unregister = vi.fn();
+    await BashTool.execute(
+      { command: `sleep 30 & echo $! > "${pidFile}"`, timeout: 8_000 },
+      ctx({ adminPasswordService: { wipeUpfront }, runningCalls: { registerPid: vi.fn(async () => {}), unregister, release: () => false } as any }),
+    );
+    expect(reg.list()[0].status).toBe('running');
+    expect(unregister).toHaveBeenCalled();
+    expect(wipeUpfront).toHaveBeenCalled();
+    process.kill(pidOf(pidFile));
+  }, 20_000);
+
+  // Something that left the command's process group but kept its output cannot be followed: say so.
+  it.skipIf(process.platform !== 'linux')('says so when it may have left something running that it cannot follow', async () => {
+    const pidFile = path.join(dir, 'pid');
+    const r = await BashTool.execute({ command: `setsid sleep 4 & echo $! > "${pidFile}"; echo ok`, timeout: 8_000 }, ctx());
+    expect(r.text).toContain('may still be running');
+    expect(reg.list()).toHaveLength(0);
+  }, 20_000);
+
+  it('is reported finished when it ends by itself, with later output kept', async () => {
+    await BashTool.execute({ command: `(sleep 2; echo later) & echo now`, timeout: 8_000 }, ctx());
+    const run = reg.list()[0];
+    await run.exited;
+    expect(run.status).toBe('exited');
+    expect(run.exitCode).toBe(0);
+    expect((await reg.read(run.shellId))!.text).toContain('later');
+  }, 20_000);
+
+  it('a daemon that closed its output is left alone', async () => {
+    const pidFile = path.join(dir, 'pid');
+    const r = await BashTool.execute({ command: `sleep 5 >/dev/null 2>&1 & echo $! > "${pidFile}"` }, ctx());
+    expect(r.text).not.toContain('shell id');
+    expect(reg.list()).toHaveLength(0);
+    process.kill(pidOf(pidFile));
+  });
+});

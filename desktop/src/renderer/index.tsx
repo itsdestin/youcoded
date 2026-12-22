@@ -185,7 +185,7 @@ if ((import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === '1') && __buddyMo
         }
         // Photo-only build: the driver that opens named screens. Absent from every other build.
         if (typeof __SHOOT__ !== 'undefined' && __SHOOT__) {
-          const [{ installScreenDriver }, { SCREENS }, { default: IconSheet }, { default: PillSheet }, { default: OpenTasksPractice }, { default: GatePractice }, { default: ToastPractice }] = await Promise.all([
+          const [{ installScreenDriver }, { SCREENS }, { default: IconSheet }, { default: PillSheet }, { default: OpenTasksPractice }, { default: GatePractice }, { default: ToastPractice }, { default: ShareDesignsR3 }, { default: ShareDesignsR4 }, { default: ShareDesignsR5 }] = await Promise.all([
             import('./shoot-mode'),
             import('./dev/workbench/screens'),
             // Practice sheets that exist only in the photo-only build (dev/icons, dev/pills,
@@ -195,9 +195,15 @@ if ((import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === '1') && __buddyMo
             import('./dev/workbench/OpenTasksPractice'),
             import('./dev/workbench/GatePractice'),
             import('./dev/workbench/ToastPractice'),
+            // And the pages-sharing round 3 design drawings (`pages/*/r3-*`): drawn options, never in the real app.
+            import('./components/pages/sharing/ShareDesignsR3'),
+            // And round 4 (where shared pages appear in the marketplace, a plugin's page, the notes line).
+            import('./components/pages/sharing/ShareDesignsR4'),
+            // And round 5 (saving a file without GitHub, a newer file of a page you have).
+            import('./components/pages/sharing/ShareDesignsR5'),
           ]);
           installScreenDriver(SCREENS);
-          __mount.render(<><App /><IconSheet /><PillSheet /><OpenTasksPractice /><GatePractice /><ToastPractice /></>);
+          __mount.render(<><App /><IconSheet /><PillSheet /><OpenTasksPractice /><GatePractice /><ToastPractice /><ShareDesignsR3 /><ShareDesignsR4 /><ShareDesignsR5 /></>);
           return;
         }
       }
