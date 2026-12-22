@@ -6,12 +6,13 @@ import * as os from 'os';
 import * as path from 'path';
 import { slicesToWav } from '../src/renderer/recording/wav';
 
-let root: string; let oldHome: string | undefined;
+let root: string; let oldHome: string | undefined; let oldProfile: string | undefined;
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'rec-read-'));
-  oldHome = process.env.HOME; process.env.HOME = root; // os.homedir() on Linux/macOS reads HOME
+  oldHome = process.env.HOME; process.env.HOME = root; // os.homedir() reads HOME on Linux/macOS
+  oldProfile = process.env.USERPROFILE; process.env.USERPROFILE = root; // and USERPROFILE on Windows
 });
-afterEach(async () => { process.env.HOME = oldHome; await fs.rm(root, { recursive: true, force: true }); });
+afterEach(async () => { process.env.HOME = oldHome; if (oldProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = oldProfile; await fs.rm(root, { recursive: true, force: true }); });
 const wavBytes = () => Buffer.from(slicesToWav([new Int16Array(1600).fill(300).buffer as ArrayBuffer]));
 const NAME = 'Recording 2026-12-13 14.05.09.wav';
 async function put(rel: string, bytes: Buffer | string = wavBytes()) {
