@@ -200,8 +200,10 @@ class BackendService : Service() {
         var ready = false
         val log = File(installer.userData, "backend.log")
         log.parentFile?.mkdirs()
+        // Appended, so a restart or Retry keeps why the last run died; started afresh once it grows large.
+        if (log.length() > 1_000_000) log.delete()
         p.inputStream.bufferedReader().use { reader ->
-            log.bufferedWriter().use { out ->
+            java.io.FileOutputStream(log, true).bufferedWriter().use { out ->
                 while (true) {
                     val line = reader.readLine() ?: break
                     out.write(line); out.newLine(); out.flush()
