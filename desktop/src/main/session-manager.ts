@@ -21,6 +21,7 @@ import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaul
 import { deployClaudeCodeLinkMcp } from './claude-code-mcp';
 import { deployClaudeCodeDocCommentsMcp } from './claude-code-doc-comments-mcp';
 import { browserRelayAttachment } from './assistant-browser/claude-code-browser-mcp';
+import { mediaRelayAttachment } from './media/claude-code-media-mcp';
 import { deployClaudeCodePagesMcp, personalPagesRoot } from './claude-code-pages-mcp';
 
 // Optional — which may not be installed; fall back to bare command name
@@ -451,6 +452,11 @@ export class SessionManager extends EventEmitter {
       // "first --mcp-config/--allowedTools value" assertions keep working
       // unchanged.
       const { mcpConfigPaths, allowedToolNames } = this.attachAppTools(id, resolvedCwd, nodePath);
+      // Media making (card 267): the money card is the only ask, so make_picture is pre-approved (the Browser precedent). Null until startup finished.
+      // WHY here and not in attachAppTools: that set-up is shared with Antigravity chats, which are not offered media making for now (the relay
+      // only serves Claude Code chats, so every call there would be refused).
+      const mediaRelay = mediaRelayAttachment();
+      if (mediaRelay) { mcpConfigPaths.push(mediaRelay.configPath); allowedToolNames.push(...mediaRelay.allowedTools); }
       // WHY not in the box (yet): each of these helpers is started by Claude Code with this backend's own Node and
       // talks back to the backend over a local socket; neither exists inside the box until a tunnel is built for them.
       // (Master's box gating, applied to this branch's attachAppTools refactor.)

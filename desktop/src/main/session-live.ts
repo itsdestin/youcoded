@@ -58,7 +58,9 @@ const COMPACT_CHECK_MS = 30_000;
 
 export interface SessionLiveDeps {
   publish: Publish;
-  records: Pick<SessionRecords, 'facts' | 'hasPrompt' | 'isCompacting' | 'openPrompts' | 'epochOf' | 'browserAskOf'>;
+  records: Pick<SessionRecords, 'facts' | 'hasPrompt' | 'isCompacting' | 'openPrompts' | 'epochOf' | 'browserAskOf' | 'mediaAskOf' | 'mediaJobsOf'>;
+  /** Called once a Stop is confirmed for the session (the media ask book withdraws its open card). */
+  onStopConfirmed?: (sessionId: string) => void;
   /** Is this a Claude Code session? (A native session's host says these things itself; a shell has none.) */
   isClaude(sessionId: string): boolean;
   now?: () => number;
@@ -194,6 +196,8 @@ export class SessionLiveFacts {
     if (!facts?.working || facts.turnUserUuid !== userUuid) return;
     this.stopTargets.delete(requestId);
     this.live(sessionId, { kind: 'stop-confirmed', id: requestId, userUuid, at: this.now() });
+    // WHY: Stop must also withdraw a media card the chat was waiting on (card 267 §4); a Claude Code turn has no signal main can abort.
+    try { this.deps.onStopConfirmed?.(sessionId); } catch { /* benign: bookkeeping must not break Stop */ }
   }
 
   directCommandFinished(sessionId: string, request: ClaudeControlRequest, result: ClaudeControlResult): void {
@@ -443,6 +447,20 @@ export class SessionLiveFacts {
     const shown = this.deps.records.browserAskOf(sessionId);
     if ((shown?.id ?? null) === (prompt?.id ?? null)) return;
     this.live(sessionId, { kind: 'browser-ask', prompt });
+  }
+
+  /** The media money card for this conversation changed (main/media/ask.ts). Published only when the card itself changes, like browserAsk. */
+  mediaAsk(sessionId: string, ask: import('../shared/media-types').MediaAskFact | null): void {
+    const shown = this.deps.records.mediaAskOf(sessionId);
+    if ((shown?.id ?? null) === (ask?.id ?? null)) return;
+    this.live(sessionId, { kind: 'media-ask', ask });
+  }
+
+  /** The videos this conversation is making changed (main/media/jobs.ts). Published only when the list itself changed, so an unchanged 10-second poll is no event. */
+  mediaJobs(sessionId: string, jobs: import('../shared/media-types').MediaJobFact[]): void {
+    const shown = this.deps.records.mediaJobsOf(sessionId);
+    if (JSON.stringify(shown) === JSON.stringify(jobs)) return;
+    this.live(sessionId, { kind: 'media-jobs', jobs });
   }
 
   /** A running workflow's progress changed (main/workflow-watcher.ts reports only changes). One numbered event every screen draws. */

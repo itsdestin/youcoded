@@ -41,6 +41,7 @@ const hook = (type: string, id: string, extra: Record<string, unknown> = {}, ove
 type Step =
   | { label: string; t: TranscriptEvent }
   | { label: string; hook: HookEvent }
+  | { label: string; media: import('../src/shared/media-types').MediaAskFact | null }
   /** The computer's attention classifier changed its mind: the window dispatches it AND relays it (remote:attention-changed). */
   | { label: string; relay: string }
   /** The process exited: the window dispatches it and relays it. */
@@ -62,6 +63,12 @@ const script: Step[] = [
   { label: 'a helper (Task card) starts', t: ev('tool-use', { toolUseId: 'task-1', toolName: 'Task', toolInput: { description: 'x' } }, at(6)) },
   { label: 'a helper raises an ask', hook: hook('PermissionRequest', 'h1', { tool_name: 'Bash', tool_input: { command: 'rm y' }, specialist: { childId: 'c1', agentType: 'x', title: 'X', parentToolCallId: 'task-1' } }) },
   { label: 'the helper ask is answered', hook: hook('PermissionResolved', 'h1') },
+  // The media money card (card 267, rule R-5): red while it waits, on both screens, though no tool is waiting for approval.
+  { label: 'media money card shown', media: { id: 'm1', kind: 'approve', media: 'picture', prompt: 'a fox', at: 1 } },
+  { label: 'media money card answered', media: null },
+  // A notice stops nothing (the assistant already carried on), so it must not turn the chat red.
+  { label: 'media notice shown', media: { id: 'm2', kind: 'no-provider', media: 'picture', prompt: 'a fox', at: 2 } },
+  { label: 'media notice closed', media: null },
   { label: 'classifier: waiting for input', relay: 'awaiting-input' },
   { label: 'classifier: shell idle', relay: 'shell-idle' },
   { label: 'classifier: stuck', relay: 'stuck' },
@@ -107,6 +114,11 @@ describe('the dot a phone draws from the summary equals the dot the computer dra
           records.note(S, 'hook:event', step.hook);
           const a = hookEventToAction(step.hook);
           if (a) act(() => store.dispatch(a));
+        } else if ('media' in step) {
+          records.note(S, 'session:live', { sessionId: S, kind: 'media-ask', ask: step.media });
+          act(() => store.dispatch({ type: 'MEDIA_ASK_CHANGED', sessionId: S, ask: step.media } as ChatAction));
+          if (step.media?.kind === 'approve') expect(result.current.get(S)).toMatchObject({ status: 'red', awaitingApproval: true });
+          if (step.media?.kind === 'no-provider') expect(result.current.get(S)?.awaitingApproval).toBe(false);
         } else if ('relay' in step) {
           act(() => store.dispatch({ type: 'ATTENTION_STATE_CHANGED', sessionId: S, state: step.relay } as ChatAction));
           records.noteReportedAttention(S, step.relay);

@@ -27,6 +27,8 @@ type SliderProps = {
   max: number;
   step?: number;
   onChange: (next: number) => void;
+  /** Optional: called once when the person lets go (pointer up, a key released, focus leaving) with the final value, so a caller can save then instead of on every step. */
+  onCommit?: (value: number) => void;
   disabled?: boolean;
   /** Required: a slider with no name is unusable with a screen reader. */
   'aria-label': string;
@@ -38,7 +40,7 @@ type SliderProps = {
 /** Track height in px — the handle's diameter plus its ring. */
 const H = 20;
 
-export function Slider({ value, min, max, step = 1, onChange, disabled = false, className = '', ...aria }: SliderProps) {
+export function Slider({ value, min, max, step = 1, onChange, onCommit, disabled = false, className = '', ...aria }: SliderProps) {
   const span = max - min || 1;
   const t = Math.min(1, Math.max(0, (value - min) / span));
   return (
@@ -52,6 +54,9 @@ export function Slider({ value, min, max, step = 1, onChange, disabled = false, 
         type="range" min={min} max={max} step={step} value={value} disabled={disabled}
         aria-label={aria['aria-label']} aria-valuetext={aria['aria-valuetext']}
         onChange={(e) => onChange(parseFloat(e.target.value))}
+        // WHY these three: a drag ends with pointer up, arrow keys with key up, and a touch or tab-away with blur; each reports the value the person settled on.
+        onPointerUp={onCommit ? (e) => onCommit(parseFloat((e.target as HTMLInputElement).value)) : undefined}
+        onKeyUp={onCommit ? (e) => { if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End' || e.key === 'PageUp' || e.key === 'PageDown') onCommit(parseFloat((e.target as HTMLInputElement).value)); } : undefined}
         className="yc-slider-input peer absolute inset-0 w-full h-full m-0 opacity-0 cursor-pointer disabled:cursor-not-allowed"
       />
       {/* The handle, centred in the fill's rounded end. The focus ring follows the keyboard. */}

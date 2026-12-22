@@ -428,3 +428,23 @@ describe('bubble grouping — Claude Code (whole-block events, no partId)', () =
     expect(empty[1]).toMatch(/^\(no bubble\) F:The model returned an empty response twice/);
   });
 });
+
+// WHY here: this file already replays real chat events into a real AssistantTurnBubble.
+describe('Read aloud on an assistant reply', () => {
+  it('reads only the message words, never the time shown under the reply', async () => {
+    const { speakableFromElement } = await import('../src/renderer/components/read-aloud/speakable');
+    const { session, turns } = replay([['user', 'hi'], ['text', 'Hello there. Here is the plan.'], ['done']]);
+    const { container } = render(
+      <ChatProvider>
+        <AssistantTurnBubble turn={turns[0]} toolGroups={session.toolGroups} toolCalls={session.toolCalls} sessionId={S} showTimestamps />
+      </ChatProvider>,
+    );
+    const el = container.querySelector<HTMLElement>('[data-read-key]')!;
+    expect(container.querySelector('.bubble-timestamp')).not.toBeNull();
+    const spoken = speakableFromElement(el);
+    const shownTime = container.querySelector('.bubble-timestamp')!.textContent!.trim();
+    expect(spoken).toContain('Hello there.');
+    expect(shownTime.length).toBeGreaterThan(0);
+    expect(spoken).not.toContain(shownTime);
+  });
+});

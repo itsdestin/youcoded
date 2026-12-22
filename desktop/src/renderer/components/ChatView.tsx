@@ -1,5 +1,6 @@
 import type { SessionProvider } from '../../shared/types';
 import { KeepGoingRow } from './KeepGoingRow';
+import { ReadAloudHost } from './read-aloud/ReadAloudHost';
 import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
@@ -15,6 +16,7 @@ import { findArchiveBoundary } from '../state/archive-boundary';
 import { projectTimeline } from '../state/timeline-presentation';
 import ThinkingIndicator from './ThinkingIndicator';
 import BrowserAskCard, { PhoneBrowserAskCard } from './browser/BrowserAskCard';
+import { MediaAskCard } from './media/MediaAskCard';
 import { PendingAskBubble } from './PendingAskBubble';
 import { browserSupported } from '../state/browser-store';
 import AttentionBanner from './AttentionBanner';
@@ -1417,6 +1419,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
             {browserSupported() ? <BrowserAskCard sessionId={sessionId} />
               // A phone: the card the computer published (card #205).
               : state.browserAsk && <PhoneBrowserAskCard sessionId={sessionId} prompt={state.browserAsk} />}
+            {/* The media money card (card #267): the host's `media-ask` fact, so every window and a phone draw the same card and it clears
+                for all of them the moment one answers. key = the ask's id, so a new card starts with its own picks. */}
+            {state.mediaAsk && <MediaAskCard key={state.mediaAsk.id} sessionId={sessionId} ask={state.mediaAsk} />}
           </>
         )}
            </div>
@@ -1492,6 +1497,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         <div className="frame-edge" />
       </div>
 
+      <ReadAloudHost sessionId={sessionId} visible={visible} />
       {/* Jump to bottom button — .jump-to-bottom class handles glassmorphism
          offset so the button appears above the frosted input bar.
          Positioned in the outer absolute div so it floats above the full

@@ -35,6 +35,8 @@ import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventS
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
 import { createRemotePagesBridge } from './remote-pages-bridge';
+import { createRemoteTtsBridge } from './remote-tts-bridge';
+import { wavToText } from './recording/wav-text';
 import { withStartSize } from './components/terminal-hidden-size';
 import { computerAnswers, PHONE_COMPUTER_TOO_OLD, PHONE_COMPUTER_UNREACHABLE } from './computer-answers';
 // boundary). These interfaces mirror marketplace-auth-store.ts and
@@ -3533,6 +3535,26 @@ export function installShim(): void {
       onFrame: (_cb: (frame: any) => void) => () => {},
       onInfoChanged: (_cb: () => void) => () => {},
     },
+    // Media making (card 267) — mirrors preload.ts. All three are desktopOnly on the host for now (the paired-phone question is open), so from a
+    // visiting phone they reject; the Android app (the door's owner) and the computer's own window get real answers.
+    media: {
+      answer: (req: Record<string, unknown>) => invoke('media:answer', req),
+      info: (sessionId: string, mediaId: string) => invoke('media:info', { sessionId, mediaId }),
+      read: (sessionId: string, mediaId: string) => invoke('media:read', { sessionId, mediaId }),
+      openFile: (sessionId: string, mediaId: string) => invoke('media:open-file', { sessionId, mediaId }),
+      revealFile: (sessionId: string, mediaId: string) => invoke('media:reveal-file', { sessionId, mediaId }),
+      saveAs: (sessionId: string, mediaId: string) => invoke('media:save-as', { sessionId, mediaId }),
+      clearUnconfirmed: (sessionId: string, chargeId: string) => invoke('media:clear-unconfirmed', { sessionId, chargeId }),
+      stopVideo: (sessionId: string, mediaId: string) => invoke('media:stop-video', { sessionId, mediaId }),
+      // Recordings (task 10): only the Android app's OWN backend takes them; a paired phone or a browser is refused by the host and never shows the menu item.
+      saveRecording: (sessionId: string, bytes: Uint8Array) => wavToText(bytes).then((wav) => invoke('recording:save', { sessionId, wav })),
+      deleteRecording: (sessionId: string, path: string) => invoke('recording:delete', { sessionId, path }),
+      get recordingAvailable() { return hasAndroidHost() && targetUrl === null; },
+      prefsGet: () => invoke('media:prefs-get'),
+      prefsSet: (patch: Record<string, unknown>) => invoke('media:prefs-set', { readAloud: patch }),
+    },
+    // Read aloud (card 267 task 9): remote-tts-bridge.ts — the phone's own voice in the Android app, a cloud voice everywhere else.
+    tts: createRemoteTtsBridge({ invoke, addListener, removeListener }),
     // GPU / performance preference — mirrors preload.ts performance namespace.
     // multiGpuDetected: false in the response means the UI section stays hidden.
     performance: {

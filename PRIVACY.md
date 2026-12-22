@@ -1,6 +1,6 @@
 # YouCoded Privacy Policy
 
-**Effective date:** December 21, 2026
+**Effective date:** December 22, 2026
 
 YouCoded is made and published by **Destin's Adventures, LLC**, an Arizona limited liability company. It is not affiliated with Anthropic or any other commercial entity. This page explains, in plain words, what information the YouCoded app sends off your device, who gets it, how long it is kept, and what you can switch off.
 
@@ -167,13 +167,16 @@ These fetch public files. They do not send anything about you beyond what any we
 - **Announcements and changelog.** An announcement file is fetched from GitHub at launch and hourly while the app runs, and the changelog when you open it.
 - **Marketplace, themes, integrations, model lists, search settings.** Public lists and files from `raw.githubusercontent.com` and `api.youcoded.ai` (marketplace), plus public model lists from `models.dev` and OpenRouter.
 - **Theme fonts.** If a theme uses a Google web font in the document editors, the app downloads the font from Google Fonts.
-- **Setup downloads.** First-run setup downloads Claude Code (from claude.ai), Node.js (nodejs.org), and the GitHub command line tool and Git for Windows (from GitHub). Setup also offers Antigravity, which comes from Google. The Android app carries Claude Code and the programs it needs inside the app and downloads none of them at setup. The iPhone app runs Claude Code inside a small Linux system that is part of the app; the first time that starts, it downloads Claude Code (from claude.ai) and a few standard programs such as Git and Python (from Alpine Linux's public package servers). Voice input and local-AI models are downloaded from Hugging Face, npm and GitHub, only if you choose them.
+- **Setup downloads.** First-run setup downloads Claude Code (from claude.ai), Node.js (nodejs.org), and the GitHub command line tool and Git for Windows (from GitHub). Setup also offers Antigravity, which comes from Google. The Android app carries Claude Code and the programs it needs inside the app and downloads none of them at setup. The iPhone app runs Claude Code inside a small Linux system that is part of the app; the first time that starts, it downloads Claude Code (from claude.ai) and a few standard programs such as Git and Python (from Alpine Linux's public package servers). Voice input, the YouCoded read-aloud voice and local-AI models are downloaded from Hugging Face, npm and GitHub, only if you choose them.
 
 ### 3.10 Features you choose that talk to other companies
 
 Whatever you connect sends data to that company, under that company's policy:
 
 - **AI providers** you add (Anthropic, OpenAI/ChatGPT, Google, OpenRouter, other endpoints): they receive your prompts and what you attach. If you use Antigravity, YouCoded adds a small plugin to it that reports progress back to YouCoded on the same computer.
+- **Making pictures, sound and video**: the company you pick (Google, OpenAI or OpenRouter) receives your description, and the picture if you ask to change one. The finished file is saved on your device with a label inside it naming the maker and the time. If its project syncs, the file syncs too. What you spend on these is recorded only on your device.
+- **Read aloud**: with a cloud voice, the company you pick receives the words of the message being read. The YouCoded basic voice runs on your computer and sends nothing.
+- **Voice recordings you attach** stay on your device and do not sync. Your AI receives a written copy, not the sound.
 - **Web search** (DuckDuckGo by default, Exa or Tavily if you add a key): your search words.
 - **The built-in browser**: websites you visit see you as any browser would.
 - **Plaid** (banking page), **Google Drive via rclone**, **MCP servers**, **Home Assistant**, and other integrations: each receives what it needs to do the job.

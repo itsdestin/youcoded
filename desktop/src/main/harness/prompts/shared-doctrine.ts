@@ -17,6 +17,7 @@
 // capability profile or its role, both fixed at session start.
 
 import { ADMIN_WORK_GUIDANCE } from './admin-work-guidance';
+import { MEDIA_DOCTRINE } from '../../media/instructions';
 
 export interface DoctrineOpts {
   /** 'user' — the root session, whose reader is the person. 'parent' — a
@@ -34,6 +35,8 @@ export interface DoctrineOpts {
   /** promptVariant === 'local-small' — a trimmed doctrine for models with a
    *  2,000-token instruction budget: the same rules, fewer words, no checklist. */
   compact: boolean;
+  /** The media tools (make_picture ...) are attached to this session: add the paid-making rules. Optional so every other caller is byte-identical. */
+  media?: boolean;
 }
 
 const WORK_FULL = (o: DoctrineOpts) => [
@@ -135,6 +138,7 @@ export function sharedDoctrine(o: DoctrineOpts): string {
         o.audience === 'user' ? section('How you write:', WRITE_COMPACT) : null,
         section('Messages you may see:', ENVELOPES(o)),
         o.tools ? GIT_LINE : null,
+        o.media ? `Making pictures, sound and video:\n- ${MEDIA_DOCTRINE}` : null,
       ]
     : [
         o.tools ? section('Working rules, every conversation:', WORK_FULL(o)) : null,
@@ -142,6 +146,7 @@ export function sharedDoctrine(o: DoctrineOpts): string {
         o.audience === 'user' ? section('How you write:', WRITE_FULL) : null,
         section('Messages you may see:', ENVELOPES(o)),
         o.tools ? GIT_LINE : null,
+        o.media ? `Making pictures, sound and video:\n- ${MEDIA_DOCTRINE}` : null,
       ];
   return parts.filter((s): s is string => !!s).join('\n\n');
 }

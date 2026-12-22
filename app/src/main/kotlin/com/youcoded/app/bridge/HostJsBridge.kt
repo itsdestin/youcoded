@@ -6,6 +6,7 @@ import android.os.Looper
 import android.webkit.JavascriptInterface
 import com.youcoded.app.runtime.PairedDeviceStore
 import com.youcoded.app.ui.CleartextPolicy
+import com.youcoded.app.runtime.PhoneVoice
 import com.youcoded.app.runtime.VoiceRecognizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,9 @@ class HostJsBridge(
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var voice: VoiceRecognizer? = null
     private var micDenied = false
+    // Read aloud's phone voice (card 267 task 9): Android's own TextToSpeech, made on first use.
+    private var phoneVoice: PhoneVoice? = null
+    private fun phoneVoice(): PhoneVoice = phoneVoice ?: PhoneVoice(context) { event -> push("speech:event", event) }.also { phoneVoice = it }
 
     @JavascriptInterface
     fun invoke(id: String, type: String, payloadJson: String, token: String) {
@@ -158,8 +162,19 @@ class HostJsBridge(
                     }
                 }
             }
+            // Recordings (card 267 task 10): the page records with its own microphone, so it only needs the phone's permission first (the same question voice typing asks).
+            "recording:ensure-mic" -> main.post { ui.ensureMicPermission { granted -> reply(id, JSONObject().put("granted", granted == true)) } }
             "voice:stop" -> { main.post { voice?.stop() }; reply(id, JSONObject().put("ok", true)) }
             "voice:cancel" -> { main.post { voice?.cancel() }; reply(id, JSONObject().put("ok", true)) }
+            // Read aloud with the device's own voice (owner, 2026-12-13): the platform-neutral speech:* contract (docs/android-runtime.md, "Device voice host contract"),
+            // which the iOS app answers the same way. The page sends the sentences; progress comes back as speech:event pushes.
+            "speech:status" -> phoneVoice().status { reply(id, it) }
+            "speech:speak" -> {
+                val list = p.optJSONArray("sentences") ?: JSONArray()
+                val sentences = (0 until list.length()).map { list.optString(it) }
+                phoneVoice().speak(p.optString("readId"), sentences, p.optInt("from", 0), (if (p.isNull("voice")) null else p.optString("voice").ifEmpty { null }), p.optDouble("rate", 1.0).toFloat()) { error -> if (error == null) reply(id, JSONObject().put("ok", true)) else reply(id, null, error) }
+            }
+            "speech:stop" -> { phoneVoice().stop(); reply(id, JSONObject().put("ok", true)) }
             else -> reply(id, null, "The phone has no '$type'.")
         }
     }
@@ -176,7 +191,7 @@ class HostJsBridge(
     /** A hardware back press, for the page's overlay stack. */
     fun pressBack() = push("system:back", JSONObject())
 
-    fun release() { main.post { voice?.release(); voice = null } }
+    fun release() { main.post { voice?.release(); voice = null }; phoneVoice?.release(); phoneVoice = null }
 
     private fun voiceReadiness(): JSONObject = when {
         !android.speech.SpeechRecognizer.isRecognitionAvailable(context) ->
@@ -247,7 +262,8 @@ class HostJsBridge(
             "android:get-about", "android:get-paired-devices",
             "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
             "android:tailscale-status", "android:open-tailscale",
-            "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel",
+            "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
+            "speech:status", "speech:speak", "speech:stop",
         )
     }
 }
