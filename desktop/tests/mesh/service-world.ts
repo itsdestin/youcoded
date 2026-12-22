@@ -2,6 +2,7 @@
 // (more than 300 messages in 10 s closes the connection, more than 100 holds in 10 s is refused: MemoryCarrier.rules), on a virtual clock the test moves by hand.
 // This is the replicator test world (replicator-world.ts) one level up: there the replicator is built by hand; here `MeshService` builds it, exactly as the app does.
 // Synthetic data only; temp folders only.
+import { runsInFlightForTests } from '../../src/main/proc-runner/proc-runner';
 import fs from 'node:fs';
 import { createHook } from 'node:async_hooks';
 import path from 'node:path';
@@ -90,7 +91,7 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
     return d;
   }
 
-  const pending = (): number => process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout').length + fsInFlight.size + hub.inflight;
+  const pending = (): number => process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout').length + fsInFlight.size + hub.inflight + runsInFlightForTests();   // git runs outside this process's sight (proc-runner)
   /** Wait (real time) until no file-system request or live frame is in flight on two looks, so a virtual step is never taken over work that has not run. */
   async function quiet(maxMs = 60_000): Promise<void> {
     const t0 = performance.now(); let calm = 0;

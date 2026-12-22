@@ -124,8 +124,17 @@ async function ensureHelper(): Promise<Helper | null> {
   return starting;
 }
 
+let inFlight = 0;
+/** Tests with a virtual clock: how many calls are running now. WHY: a program run for us (here or in the helper) is invisible to the event loop's list of busy things, so a test would move its clock on over it. */
+export function runsInFlightForTests(): number { return inFlight; }
+
 /** Run a program and get its whole result. Never throws for a program that fails: the outcome says (code, signal, killed, spawnError, lost). */
 export async function runProcess(spec: RunSpec, signal?: AbortSignal): Promise<RunOutcome> {
+  inFlight++;
+  try { return await runProcessNow(spec, signal); } finally { inFlight--; }
+}
+
+async function runProcessNow(spec: RunSpec, signal?: AbortSignal): Promise<RunOutcome> {
   // WHY the environment and folder are filled in here: a call that leaves them out means "this app's own", and the helper's own are not that.
   const full: RunSpec = { ...spec, env: spec.env ?? (process.env as Record<string, string | undefined>), cwd: spec.cwd ?? process.cwd() };
   // WHY answered without starting anything: a call whose owner already gave up must not run at all (the in-process path used to start the program and stop it at once; the result is the same, minus the start)
