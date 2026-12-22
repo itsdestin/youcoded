@@ -59,6 +59,14 @@ export interface Capabilities {
   /** Pages are offered here (buttons, tabs, menu rows, /page-builder). False ONLY on the iPhone backend: App Store rule 2.5.2
    *  forbids apps generated inside an app. Office is not governed by this key. Default TRUE. */
   pages: boolean;
+  /** A page may use the COMPUTER's files (`youcoded.files`, pages-finish step 2): a computer window, and a phone's browser
+   *  watching it through YouCoded's own file chooser. FALSE on the Android app's own backend: its files are the phone's,
+   *  which need Android's document permissions (card #203), so its pages say "Not available on the Android app yet". */
+  pageFiles: boolean;
+  /** Untrusted documents (pages, HTML previews) are served from their own walled-off address (`wall:open`, task 18). TRUE only in the
+   *  computer's own window. FALSE for a phone's browser and the Android app until their transports exist (task 20): there a
+   *  document keeps its in-page frame exactly as before. */
+  wall: boolean;
 }
 
 /** What the computer's own window can do. The preload overrides `nativeSessions` from the YOUCODED_NATIVE kill switch. */
@@ -83,6 +91,8 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   claudeCode: true,
   cloudSync: true,
   pages: true,
+  pageFiles: true,
+  wall: true,
 };
 
 /** What a screen watching a computer can do. Also the CONSERVATIVE DEFAULT for a host that sends no capabilities: read and
@@ -112,6 +122,9 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   claudeCode: true,
   cloudSync: true,
   pages: true,
+  // FALSE by default: an older computer has no pages:files. A current one says true in its handshake.
+  pageFiles: false,
+  wall: false,
 };
 
 /** The Android app's own page on the phone's backend. It owns that backend (remote-local.ts), so it gets a window's abilities
@@ -137,6 +150,8 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   claudeCode: true,
   cloudSync: true,
   pages: true,
+  pageFiles: false,
+  wall: false,
 };
 
 /** The iPhone app's own page: as Android, minus everything that is a separate program (`programs`). */
@@ -164,6 +179,8 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   pages: false,
   // Media making and Read-aloud voices are not offered on the iPhone backend.
   mediaOwner: false,
+  pageFiles: false,
+  wall: false,
 };
 
 const KEYS = Object.keys(REMOTE_SCREEN_CAPABILITIES) as Array<keyof Capabilities>;

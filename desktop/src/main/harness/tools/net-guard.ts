@@ -1,10 +1,12 @@
 // SSRF guard for the web tools: http/https only, private and local addresses blocked, and
 // redirects followed MANUALLY so EVERY hop is re-validated.
 //
-// Limit: we validate the DNS answer, then fetch by hostname, so DNS rebinding between check
-// and fetch is possible. Honest friction, not a security boundary.
+// NAME-SERVER RE-BINDING: the up-front check reads one DNS answer, and a hostile name server can give the
+// connection another. So when the app makes the request itself (no injected fetchImpl) it uses undici with an
+// Agent whose connect-time lookup applies the same rule: one lookup decides both.
 import { isIP } from 'net';
 import { lookup as dnsLookup } from 'dns/promises';
+import { Agent, fetch as undiciFetch } from 'undici';
 import { isHomeIpv4 } from '../../../shared/page-device-address';
 import { embeddedIpv4, parseIpBytes } from './ip-bytes';
 
@@ -111,7 +113,7 @@ export async function assertPublicHttpUrl(raw: string, lookup: LookupFn = defaul
 
 /** Mirror of assertPublicHttpUrl for a page's device connection: a home IPv4 literal, or a
  *  name whose EVERY answer is one, so it can never be turned into a way out. IPv6 answers are
- *  ignored rather than trusted. Same DNS-rebind limit as above. */
+ *  ignored rather than trusted. A real request is re-checked at connect time (pinnedLookup). */
 export async function assertHomeHttpUrl(raw: string, lookup: LookupFn = defaultLookup, signal?: AbortSignal): Promise<URL> {
   signal?.throwIfAborted();
   let url: URL;
@@ -133,6 +135,60 @@ export async function assertHomeHttpUrl(raw: string, lookup: LookupFn = defaultL
   const outside = v4.find((a) => !isHomeIpv4(a.address));
   if (outside) throw new NetGuardError(`${host} points at ${outside.address}, which is outside your home network — reaching it is blocked.`);
   return url;
+}
+
+/** What undici asks a connect-time lookup with (Node's net `lookup` shape). */
+type ConnectLookupCallback = (err: Error | null, address: string | Array<{ address: string; family: number }>, family?: number) => void;
+
+/**
+ * A connect-time lookup that only ever hands out addresses the guard allows
+ * (`public`: none private; `home`: IPv4 inside the home or Tailscale, every
+ * other answer dropped — happy-eyeballs must never dial an unchecked AAAA).
+ * Exported for tests: it is the whole of the re-binding fix.
+ */
+export function pinnedLookup(reach: 'public' | 'home', lookup: LookupFn = defaultLookup) {
+  return (hostname: string, options: { all?: boolean } | number | undefined, callback: ConnectLookupCallback): void => {
+    const host = hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    const answer = (addrs: Array<{ address: string; family: number }>) => {
+      const all = typeof options === 'object' && options !== null && options.all === true;
+      if (all) callback(null, addrs);
+      else callback(null, addrs[0].address, addrs[0].family);
+    };
+    const refuse = (message: string) => callback(new NetGuardError(message), []);
+    const literal = isIP(host);
+    const decide = (addrs: Array<{ address: string; family: number }>) => {
+      if (reach === 'public') {
+        if (addrs.length === 0) return refuse(`Could not resolve ${host}.`);
+        const bad = addrs.find((a) => isPrivateIp(a.address));
+        if (bad) return refuse(`${host} resolves to the private/internal address ${bad.address} — fetching it is blocked.`);
+        return answer(addrs);
+      }
+      const v4 = addrs.filter((a) => a.family === 4 || /^\d+\.\d+\.\d+\.\d+$/.test(a.address));
+      if (v4.length === 0) return refuse(`Could not find ${host} on your network.`);
+      const outside = v4.find((a) => !isHomeIpv4(a.address));
+      if (outside) return refuse(`${host} points at ${outside.address}, which is outside your home network — reaching it is blocked.`);
+      return answer(v4.map((a) => ({ address: a.address, family: 4 })));
+    };
+    if (literal) { decide([{ address: host, family: literal }]); return; }
+    Promise.resolve().then(() => lookup(host)).then(decide, () => refuse(`Could not resolve ${host} — check the URL or the network connection.`));
+  };
+}
+
+/** One shared Agent per reach (and per injected lookup, for tests), so sockets
+ *  are pooled and nothing per request needs closing. */
+const agents = new Map<string, Agent>();
+const lookupIds = new WeakMap<LookupFn, number>();
+let lookupSeq = 0;
+function agentFor(reach: 'public' | 'home', lookup: LookupFn): Agent {
+  let id = lookupIds.get(lookup);
+  if (id === undefined) { id = ++lookupSeq; lookupIds.set(lookup, id); }
+  const key = `${reach}:${id}`;
+  let agent = agents.get(key);
+  if (!agent) {
+    agent = new Agent({ connect: { lookup: pinnedLookup(reach, lookup) as never } });
+    agents.set(key, agent);
+  }
+  return agent;
 }
 
 const MAX_REDIRECTS = 5;
@@ -157,7 +213,8 @@ export interface GuardedFetchOpts {
    */
   /** `url` is the whole hop address, for a caller whose rule includes the
    *  port (a page's device connection: one service on one box). */
-  allowHost?: (hostname: string, hop: number, url: URL) => HostDecision;
+  /** `method` is the one this hop will be sent with (a 303 turns a POST into a GET). */
+  allowHost?: (hostname: string, hop: number, url: URL, method: string) => HostDecision;
   /**
    * Headers sent ONLY while the hop's host still equals hop 0's. A redirect to
    * a different host keeps the request and loses these — the credential does
@@ -182,24 +239,30 @@ export interface GuardedFetchOpts {
  *  Caller abort / deadline (AbortError / TimeoutError) also ends DNS waiting;
  *  neither is a NetGuardError or proof that OS resolution was canceled. */
 export async function guardedFetch(rawUrl: string, opts: GuardedFetchOpts): Promise<{ res: Response; finalUrl: string }> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
   const lookup = opts.lookup ?? defaultLookup;
+  // An injected fetchImpl (tests) is used as given. Otherwise undici's own fetch
+  // with the pinned Agent for this reach (see the top of this file).
+  const dispatcher = opts.fetchImpl ? undefined : agentFor(opts.reach === 'home' ? 'home' : 'public', lookup);
+  const fetchImpl: typeof fetch = opts.fetchImpl
+    ?? (((input: string, init: RequestInit) => undiciFetch(input, { ...(init as object), dispatcher } as never)) as unknown as typeof fetch);
   // ONE deadline for all hops together, not per hop.
   const deadline = AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? 30_000)]);
   let current = rawUrl;
-  let originHost: string | null = null;
+  // WHY the whole origin, not just the host (design review 1, finding 5): a
+  // redirect from https to http on the same host, or to another port, is a
+  // different place to send a credential to.
+  let origin: string | null = null;
   let method = (opts.method ?? 'GET').toUpperCase();
   let body = opts.body;
   for (let hop = 0; ; hop++) {
     const url = opts.reach === 'home'
       ? await assertHomeHttpUrl(current, lookup, deadline)
       : await assertPublicHttpUrl(current, lookup, deadline);
-    const host = url.hostname.toLowerCase();
-    if (originHost === null) originHost = host;
-    const decision = opts.allowHost?.(url.hostname, hop, url);
+    if (origin === null) origin = url.origin;
+    const decision = opts.allowHost?.(url.hostname, hop, url, method);
     if (decision && !decision.ok) throw new NetGuardError(decision.message);
-    // Off-host: the request goes on, the credential (header or URL) does not.
-    const onOrigin = host === originHost;
+    // Off-origin (host, port or https to http): the request goes on, the credential (header or URL) does not.
+    const onOrigin = url.origin === origin;
     if (!onOrigin) for (const p of opts.credentialQueryParams ?? []) url.searchParams.delete(p);
     const target = url.toString();
     deadline.throwIfAborted(); // no dispatch after DNS or allowHost used the remaining budget
@@ -232,12 +295,27 @@ export async function guardedFetch(rawUrl: string, opts: GuardedFetchOpts): Prom
   }
 }
 
+/** The page's declared character set: the header, else a meta tag near the top, else UTF-8. Older Japanese,
+ *  Chinese, Russian and Western European pages read as replacement symbols when assumed to be UTF-8. */
+function decoderFor(contentType: string | null, bytes: Buffer): TextDecoder {
+  let label = /charset\s*=\s*["']?([\w:.-]+)/i.exec(contentType ?? '')?.[1];
+  if (!label) {
+    label = /<meta[^>]+?charset\s*=\s*["']?([\w:.-]+)/i.exec(bytes.toString('latin1', 0, 4096))?.[1];
+    // A tag that could be read byte by byte is not UTF-16; the HTML standard reads such a page as UTF-8.
+    if (/^utf-?16/i.test(label ?? '')) label = 'utf-8';
+  }
+  if (label) {
+    try { return new TextDecoder(label); } catch { /* benign: a name no decoder knows, so read it as UTF-8 */ }
+  }
+  return new TextDecoder();
+}
+
 /** Stream the body up to maxBytes and flag truncation. A byte cut, so the last character may
  *  decode as U+FFFD. */
 export async function readBodyCapped(res: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
   if (!res.body) return { text: await res.text(), truncated: false };
   const { bytes, truncated } = await readBytesCapped(res, maxBytes);
-  return { text: bytes.toString('utf8'), truncated };
+  return { text: decoderFor(res.headers.get('content-type'), bytes).decode(bytes), truncated };
 }
 
 /** The same capped read, as bytes — for a camera snapshot, where decoding to

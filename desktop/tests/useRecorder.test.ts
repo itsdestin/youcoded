@@ -20,7 +20,7 @@ const speak = (n: number) => { for (let i = 0; i < n; i++) act(() => emit(slice(
 describe('useRecorder', () => {
   it('a recording that cannot be saved is kept, returned or thrown, and Try again saves and attaches it', async () => {
     saveRecording.mockResolvedValueOnce({ ok: false, error: 'The recording could not be saved: ENOSPC.' } as any);
-    saveRecording.mockRejectedValueOnce(new Error('connection lost'));
+    saveRecording.mockRejectedValueOnce(new Error('connection lost')).mockRejectedValueOnce(new Error('connection lost'));
     const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'written-copy', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
     await act(async () => { await result.current.start(); }); speak(20);
     await act(async () => { await result.current.stop(); });
@@ -34,8 +34,8 @@ describe('useRecorder', () => {
     expect(result.current.unsaved?.error).toContain('connection lost');
     await act(async () => { await result.current.retry(); });
     expect(result.current.unsaved).toBeNull();
-    expect(saveRecording).toHaveBeenCalledTimes(3);
-    expect(wavSeconds(saveRecording.mock.calls[2][1])).toBe(2);
+    expect(saveRecording).toHaveBeenCalledTimes(4); // a dropped call is tried once more by itself
+    expect(wavSeconds(saveRecording.mock.calls[3][1])).toBe(2);
     expect(onAttach).toHaveBeenCalledWith(expect.objectContaining({ durationSec: 2, writtenCopy: 'tidy the budget' }));
   });
   it('Try again called off by leaving the chat keeps the recording waiting in its chat', async () => {
@@ -116,6 +116,24 @@ describe('useRecorder', () => {
     const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: { ...deps(), openMic: (async () => { throw err; }) as any } }));
     await act(async () => { await result.current.start(); });
     expect(onProblem).toHaveBeenCalledWith('mic', 'No microphone was found on this computer.');
+    expect(result.current.phase).toBe('idle');
+  });
+  it('a save that fails once is tried again with the same sound', async () => {
+    saveRecording.mockRejectedValueOnce(new Error('connection lost'));
+    const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps() }));
+    await act(async () => { await result.current.start(); }); speak(20);
+    await act(async () => { await result.current.stop(); });
+    expect(saveRecording).toHaveBeenCalledTimes(2);
+    expect(onAttach).toHaveBeenCalledTimes(1);
+    expect(onProblem).not.toHaveBeenCalled();
+  });
+  it('a save that keeps failing is kept for Try again, not silently lost', async () => {
+    saveRecording.mockRejectedValueOnce(new Error('gone')).mockRejectedValueOnce(new Error('gone'));
+    const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps() }));
+    await act(async () => { await result.current.start(); }); speak(20);
+    await act(async () => { await result.current.stop(); });
+    expect(result.current.unsaved?.error).toBe('gone');
+    expect(onAttach).not.toHaveBeenCalled();
     expect(result.current.phase).toBe('idle');
   });
   it('is not available on a paired phone or a remote browser', () => {

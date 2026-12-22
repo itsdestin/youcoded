@@ -108,7 +108,10 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
     let taken = job.taken;
     const mine = epoch.current;
     const { onAttach: attach, onProblem: problem } = live.current;
-    const saved = await bridge!.saveRecording(where, wav).catch((e) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }));
+    // A rejected call (the connection to the computer dropped) is tried once more by itself. A refusal the computer
+    // answers with is final.
+    const save = () => bridge!.saveRecording(where, wav);
+    const saved = await save().catch(() => save()).catch((e) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }));
     if (!saved.ok) { setUnsavedJobs((m) => ({ ...m, [where]: { ...job, error: saved.error } })); return; }
     /** Called off or moved to another chat part way: the file is not wanted, and the other chat must not receive it. A recording
      *  that was waiting for Try again goes back to waiting, so leaving the chat never loses it. */
