@@ -7,6 +7,7 @@ import { guardDirtyEditor } from './artifact-views/dirty-editor-guard';
 import { PageGlyph, PagesIcon } from './pages/page-icons';
 import { usePages } from './pages/use-pages';
 import { pagesOffered } from './pages/pages-offered';
+import { useAutomationsWaiting } from './automations/use-automations';
 import { MAX_PINNED_PAGES } from '../../shared/pages-types';
 import { PhoneTabBar, type PlaceTile } from './header/phone-screen-menu';
 import { goPhone, type PhoneDest } from './header/phone-tabs';
@@ -37,6 +38,7 @@ interface Props {
 export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
   const { rows } = useOverflowRows(props, (fn) => fn);
   const { pages } = usePages();
+  const waitingFor = useAutomationsWaiting();
   const pick = (k: string) => rows.find((r) => r.key === k)!;
   const tile = (k: string, dest: PhoneDest): PlaceTile => {
     const r = pick(k);
@@ -59,9 +61,10 @@ export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
     ...(pagesOffered() ? pages : []).filter((p) => p.pinned).slice(0, MAX_PINNED_PAGES).map((p) => ({
       key: `page:${p.id}`, label: p.name, icon: <PageGlyph icon={p.icon} customIcon={p.customIcon} />,
       onOpen: () => goPhone({ page: p.id }),
+      ...(waitingFor.pages.has(p.id) ? { dot: 'bg-amber-500' } : {}),
     })),
   ];
-  return <PhoneTabBar tabs={tabs} more={more} moreDot={props.challengePending ? games.dot : null} />;
+  return <PhoneTabBar tabs={tabs} more={more} moreDot={props.challengePending ? games.dot : waitingFor.total > 0 && pagesOffered() ? 'bg-amber-500' : null} />;
 }
 
 /** The ☰ inside the phone bar's name button. No badge: each dot sits on its own tile. */
@@ -93,8 +96,12 @@ function useOverflowRows({
   // challenge outranks info, as the cog does. The Browser's dot too.
   const browser = useBrowserButton(activeSessionId);
   const showBrowser = browserSupported();
+  // The header's Pages button dots for a waiting automation; a phone has no such button, so this does.
+  const waiting = useAutomationsWaiting();
+  const waitingPages = pagesOffered() && waiting.total > 0;
   const badgeColor = settingsDangerBadge ? 'bg-red-500'
     : challengePending ? 'bg-amber-700'
+    : waitingPages ? 'bg-amber-500'
     : settingsBadge || (showBrowser && browser.dot && !browser.open) ? 'bg-blue-500'
     : null;
 
@@ -132,7 +139,7 @@ function useOverflowRows({
       label: 'Pages',
       onClick: choose(() => dispatch({ type: 'PAGE_VIEW_OPENED' })),
       active: false,
-      dot: null,
+      dot: waiting.total > 0 ? 'bg-amber-500' : null,
       icon: <PagesIcon />,
     }] : []),
     {

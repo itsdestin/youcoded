@@ -3,6 +3,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { usePermissionCycling } from '../src/renderer/hooks/usePermissionCycling';
 import type { NativePermissionMode } from '../src/shared/permission-types';
 
@@ -14,15 +15,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
 function Chip({ from }: { from: NativePermissionMode }) {
-  const registry = { dispatch: vi.fn(), find: () => undefined } as any;
+  const held = { sessions: [], permissionModes: new Map(), nativeModes: new Map([['s', from]]), models: new Map() };
+  const registry = { dispatch: vi.fn(), find: () => undefined, get: () => held } as any;
   const { cycleNativePermission, fullAutoWarning } = usePermissionCycling({
-    sessionId: 's', registry, currentModel: 'unknown', canBypass: false, currentPermissionMode: 'unknown', currentNativeMode: from,
-    showBlockedSend: vi.fn(), cycleNativeNow: () => false, cycleClaudeNow: () => false,
+    sessionId: 's', registry, showBlockedSend: vi.fn(), cycleNativeNow: () => false, cycleClaudeNow: () => false,
   });
   return <><button onClick={() => void cycleNativePermission()}>chip</button>{fullAutoWarning}</>;
 }
 const tap = (from: NativePermissionMode) => {
-  render(<ChatProvider><Chip from={from} /></ChatProvider>);
+  render(<EscCloseProvider><ChatProvider><Chip from={from} /></ChatProvider></EscCloseProvider>);
   fireEvent.click(screen.getByText('chip'));
 };
 

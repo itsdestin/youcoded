@@ -7,6 +7,7 @@ import { Tooltip } from '../ui';
 import { MAX_PINNED_PAGES } from '../../../shared/pages-types';
 import { PageGlyph, PagesIcon } from './page-icons';
 import { usePages } from './use-pages';
+import { useAutomationsWaiting } from '../automations/use-automations';
 import { HEADER_ICON_BUTTON } from '../header/control-states';
 
 export function PagesButton({ active = false }: { active?: boolean } = {}) {
@@ -15,18 +16,22 @@ export function PagesButton({ active = false }: { active?: boolean } = {}) {
   // back. Narrow selector.
   const inView = useArtifactSelector((s) => s.pageViewOpen && !s.pageFocus);
   const toggle = () => dispatch({ type: inView ? 'PAGE_VIEW_CLOSED' : 'PAGE_VIEW_OPENED' });
+  // An automation waiting for you dots this button, the way Settings' dot works, so it shows whether or not
+  // Automations is pinned. Read before the early return (hook order).
+  const waiting = useAutomationsWaiting().total > 0;
   if (!pagesOffered()) return null;
   return (
     <Tooltip text={active ? 'Back to chat' : 'Pages'} placement="bottom">
       <button
         type="button"
-        className={`${HEADER_ICON_BUTTON} ${active ? 'text-fg bg-inset' : ''}`}
+        className={`relative ${HEADER_ICON_BUTTON} ${active ? 'text-fg bg-inset' : ''}`}
         onClick={toggle}
         aria-label="Open pages"
         aria-pressed={active}
         data-guide-anchor="pages"
       >
         <PagesIcon />
+        {waiting && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500" role="img" aria-label="An automation is waiting for you" data-pages-waiting />}
       </button>
     </Tooltip>
   );

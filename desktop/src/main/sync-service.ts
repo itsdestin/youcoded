@@ -31,6 +31,7 @@ import { isRunningOnPhone } from './backup-platform';
 import { datedFolderName, isBackupDue } from './sync-spaces/daily-backup';
 import { snapshotsToDelete, shouldStampDailyMarker } from './snapshot-retention';
 import { checkInternet } from './network-check';
+import { isAutomationSlug } from './slug-encoding';
 
 const execFileAsync = promisify(execFile);
 
@@ -544,6 +545,8 @@ export class SyncService extends EventEmitter {
     const projectsDir = path.join(this.claudeDir, 'projects');
     if (this.dirExists(projectsDir)) {
       for (const projectKey of fs.readdirSync(projectsDir)) {
+        // WHY: an automation run's folder is not one of the person's projects; it has no memory worth backing up.
+        if (isAutomationSlug(projectKey)) continue;
         const memoryDir = path.join(projectsDir, projectKey, 'memory');
         if (!this.dirExists(memoryDir)) continue;
         await copyStep(`memory/${projectKey}`, ['copy', memoryDir + '/', `${remoteBase}/memory/${projectKey}/`, '--update', '--skip-links']);
@@ -650,6 +653,8 @@ export class SyncService extends EventEmitter {
     const projectsDir = path.join(this.claudeDir, 'projects');
     if (this.dirExists(projectsDir)) {
       for (const projectKey of fs.readdirSync(projectsDir)) {
+        // WHY: an automation run's folder is not one of the person's projects; it has no memory worth backing up.
+        if (isAutomationSlug(projectKey)) continue;
         const memoryDir = path.join(projectsDir, projectKey, 'memory');
         if (!this.dirExists(memoryDir)) continue;
         const dest = path.join(datedRoot, 'memory', projectKey);

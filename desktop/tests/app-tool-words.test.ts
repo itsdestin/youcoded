@@ -57,7 +57,7 @@ describe('cards of YouCoded\'s own tools, in every chat type', () => {
       tool('mcp__youcoded-pages__ListPages', {}),
     ]);
     expect(headline).toBe('Read a file and worked on comments 4 times (+1 more)');
-    expect(buildToolGroupHeadline([tool('mcp__youcoded-pages__ListPages', {}), tool('mcp__youcoded-pages__ReadPageData', { page: 'personal:x' })])).toBe('Used your pages 2 times');
+    expect(buildToolGroupHeadline([tool('mcp__youcoded-pages__ListPages', {}), tool('mcp__youcoded-pages__ReadPageData', { page: 'personal:x' })])).toBe("Looked at your pages and read the page's information"); // page steps say what they did (pages step 3)
   });
 
   it('a refused new file never says "Created a file", alone or in a group', () => {
