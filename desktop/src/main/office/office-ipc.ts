@@ -82,6 +82,8 @@ const MSG = {
 
 /** A walk on a hung folder never ends: cap how many run. */
 const MAX_WALKS = 2;
+/** How long a slow walk's finished list waits for the page to ask again. */
+const HELD_WALK_MS = 60_000;
 
 /** Autosave is far too frequent to keep every version. */
 const AUTOSAVE_SNAPSHOT_MS = 10 * 60 * 1000;
@@ -691,28 +693,35 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
   }
 
   // One walk per folder, at most MAX_WALKS; a hung walk is shared, not restarted. A create marks it stale.
-  interface RunningWalk { walk: ProjectWalk; stale: boolean }
+  // owed: an answer went out before the walk finished, so its full list is kept for the next ask (or a slow folder
+  // would be walked from the start every time).
+  interface RunningWalk { walk: ProjectWalk; stale: boolean; owed: boolean; doneAt?: number }
   const walks = new Map<string, RunningWalk>();
   let realWalks = 0;
-  function walkFor(folder: string): ProjectWalk | null {
+  function walkFor(folder: string): RunningWalk | null {
     const cur = walks.get(folder);
-    if (cur && !cur.stale) return cur.walk;
+    if (cur && !cur.stale && (cur.doneAt === undefined || Date.now() - cur.doneAt < HELD_WALK_MS)) return cur;
     if (realWalks >= MAX_WALKS) {
       log('WARN', 'Office', 'project list skipped: other project folders are still being read', { running: realWalks });
       return null;
     }
-    const entry: RunningWalk = { walk: startWalk(folder, { fs: deps.walkFs }), stale: false };
+    const entry: RunningWalk = { walk: startWalk(folder, { fs: deps.walkFs }), stale: false, owed: false };
     walks.set(folder, entry);
     realWalks++;
     void entry.walk.done.then(() => {
       realWalks--;
-      if (walks.get(folder) === entry) walks.delete(folder);
+      if (walks.get(folder) !== entry) return;
+      if (entry.owed) entry.doneAt = Date.now(); else walks.delete(folder);
     });
-    return entry.walk;
+    return entry;
   }
-  async function projectListFor(folder: string): Promise<OfficeFile[]> {
-    const walk = walkFor(folder);
-    return walk ? answerBy(walk, deps.walkDeadlineMs) : [];
+  async function projectListFor(folder: string): Promise<{ files: OfficeFile[]; partial?: 'reading' | 'capped' }> {
+    const entry = walkFor(folder);
+    if (!entry) return { files: [], partial: 'reading' };
+    const files = await answerBy(entry.walk, deps.walkDeadlineMs);
+    if (!entry.walk.finished()) { entry.owed = true; return { files, partial: 'reading' }; }
+    if (walks.get(folder) === entry) walks.delete(folder);
+    return { files, ...(entry.walk.capped() ? { partial: 'capped' as const } : {}) };
   }
   function folderChanged(...dirs: string[]): void {
     for (const d of dirs) { const w = walks.get(d); if (w) w.stale = true; }
@@ -723,8 +732,8 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     if (!(await isReady())) return { available: false, recent: [], project: null };
     const folder = await folderOf(projectRoot);
     // Rejects only on a real read error, so the screen shows Retry, not an empty Recent.
-    const [list, files] = await Promise.all([recent.list(deps.userData), folder ? projectListFor(folder) : null]);
-    return { available: true, recent: list, project: folder && files ? { name: path.basename(folder), files } : null };
+    const [list, found] = await Promise.all([recent.list(deps.userData), folder ? projectListFor(folder) : null]);
+    return { available: true, recent: list, project: folder && found ? { name: path.basename(folder), ...found } : null };
   }
 
   async function create(kind: unknown, projectRoot: unknown): Promise<{ ok: true; file: OfficeFile } | { ok: false; message: string }> {

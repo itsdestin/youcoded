@@ -34,8 +34,9 @@ export interface OfficeStatus {
   /** False when this build carries no Office add-on (e.g. a platform without a bundle yet). */
   available: boolean;
   recent: OfficeFile[];
-  /** Office files in the project of the focused conversation. */
-  project: { name: string; files: OfficeFile[] } | null;
+  /** Office files in the project of the focused conversation. partial: the list is not all of them — still being
+   *  read (ask again), or cut because the project is too large. */
+  project: { name: string; files: OfficeFile[]; partial?: 'reading' | 'capped' } | null;
 }
 
 export interface OfficeBridge {

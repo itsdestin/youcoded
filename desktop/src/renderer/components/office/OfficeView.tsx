@@ -27,6 +27,8 @@ function officeBridge(): OfficeBridge | undefined {
 // 'unavailable': this build or this host cannot run Office at all — a fact, not a failure.
 type StatusLoad = { state: 'loading' } | { state: 'ready'; status: OfficeStatus } | { state: 'failed' } | { state: 'unavailable' };
 
+const ASK_AGAIN_MS = 3_000;
+
 /** projectRoot: the focused conversation's folder (PageHost passes it), for "In <project>". */
 /** visible: false while the page view is closed or elsewhere — this stays mounted, invisible but
  *  laid out, so no editor is torn down with unsaved changes or laid out at zero size. */
@@ -52,19 +54,28 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
         setLoad(/^remote-unsupported:/.test(String((e as Error)?.message ?? '')) ? { state: 'unavailable' } : { state: 'failed' });
       },
     );
-    if (projectRoot) {
-      const root = projectRoot;
-      b.status(root).then(
-        (status) => { if (n === request.current) setProject({ root, value: status.available ? status.project : null }); },
-        // The Recent request above reports a failure; an unreadable project list is just not shown.
-        () => {},
-      );
-    }
+    askProject(n);
+  };
+  const askProject = (n: number) => {
+    const b = officeBridge();
+    if (!b || !projectRoot) return;
+    const root = projectRoot;
+    b.status(root).then(
+      (status) => { if (n === request.current) setProject({ root, value: status.available ? status.project : null }); },
+      // The Recent request reports a failure; an unreadable project list is just not shown.
+      () => {},
+    );
   };
   // Asked on each showing and each return to Home (the page stays mounted, so Recent would go
   // stale); never while hidden.
   const onHome = active === HOME_TAB;
   useEffect(() => { if (visible && onHome) reloadStatus(); }, [projectRoot, visible, onHome]);
+  // A slow folder is asked again until it has been read through, so the list fills itself in.
+  useEffect(() => {
+    if (!visible || !onHome || project?.root !== projectRoot || project?.value?.partial !== 'reading') return;
+    const t = setTimeout(() => askProject(request.current), ASK_AGAIN_MS);
+    return () => clearTimeout(t);
+  }, [project, projectRoot, visible, onHome]);
   // Each mounted editor's handle, so the strip's save-failed actions reach it.
   const frames = useRef(new Map<string, EditorFrameHandle>());
 
@@ -291,10 +302,15 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
         </section>
 
         {/* A file already under Recent is not repeated here. */}
-        {projectShown.length > 0 && project && (
+        {project && (projectShown.length > 0 || (!q && project.partial)) && (
           <section className="flex flex-col gap-2">
             <Eyebrow>In {project.name}</Eyebrow>
-            <FileList files={projectShown} verb="Changed" actions={actions} />
+            {projectShown.length > 0 && <FileList files={projectShown} verb="Changed" actions={actions} />}
+            {project.partial && (
+              <div className="px-2 text-xs text-fg-muted">
+                {project.partial === 'reading' ? 'Still looking for more files…' : 'This project is large, so only some of its files are listed.'}
+              </div>
+            )}
             {hidden > 0 && (
               <div className="px-1">
                 <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>Show all {projectMatches.length}</Button>

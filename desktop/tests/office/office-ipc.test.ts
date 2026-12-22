@@ -386,8 +386,38 @@ describe('the start screen: Recent, the project list, New and Open', () => {
     expect(startWalk).toHaveBeenCalledTimes(2);
     // Two walks are stuck: a third folder gets an empty list, and no third walk starts.
     const third = await call('office:status', win1, c) as { project: { name: string; files: unknown[] } };
-    expect(third.project).toEqual({ name: 'c', files: [] });
+    expect(third.project).toEqual({ name: 'c', files: [], partial: 'reading' });
     expect(startWalk).toHaveBeenCalledTimes(2);
+  });
+
+  // A cut-short list must not pass for the whole project.
+  it('marks a list that is still being read, and hands the finished one to the next ask without reading again', async () => {
+    const project = path.join(dir, 'garden');
+    await mkdir(project);
+    await copyFile(MEMO, path.join(project, 'Plan.docx'));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const walkFs = { opendir: async (d: string) => { await gate; return fsp.opendir(d); }, stat: (p: string) => fsp.stat(p) };
+    ipc = fakeIpcMain();
+    registerOfficeIpc(ipc, { getSessions: () => registry, available: async () => true, root: path.join(dir, 'addon'), userData: path.join(dir, 'userData'), walkFs, walkDeadlineMs: 20 });
+    vi.mocked(startWalk).mockClear();
+    const first = await call('office:status', win1, project) as { project: { partial?: string; files: unknown[] } };
+    expect(first.project).toMatchObject({ files: [], partial: 'reading' });
+    release();
+    await vi.mocked(startWalk).mock.results[0].value.done;
+    const next = await call('office:status', win1, project) as { project: { partial?: string; files: Array<{ name: string }> } };
+    expect(next.project.files.map((f) => f.name)).toEqual(['Plan.docx']);
+    expect(next.project.partial).toBeUndefined();
+    expect(startWalk).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a list that was cut because the project is too large', async () => {
+    const project = path.join(dir, 'garden');
+    await mkdir(project);
+    for (let i = 0; i < 51; i++) await writeFile(path.join(project, `f${i}.docx`), 'x');
+    const s = await call('office:status', win1, project) as { project: { partial?: string; files: unknown[] } };
+    expect(s.project.files).toHaveLength(50);
+    expect(s.project.partial).toBe('capped');
   });
 
   it('has no project list for no conversation, a folder that is gone, or a path that is not absolute', async () => {
