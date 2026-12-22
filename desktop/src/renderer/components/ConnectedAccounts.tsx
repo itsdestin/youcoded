@@ -45,7 +45,7 @@ export function ConnectedAccountsBody({ status, refresh }: {
     setBusy(true);
     setError(null);
     try {
-      await (window as any).claude?.github?.disconnect?.();
+      await window.claude?.github?.disconnect?.();
       setConfirming(false);
       await refresh();
     } catch (err: any) {

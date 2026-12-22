@@ -31,7 +31,7 @@ export function BinaryFallback({ path, absolutePath, contentInfo, sniffedBinaryT
   const canOpenInOs = getCapabilities().openInOs;
   const openExternally = () => {
     // Open with the OS default app via shell.openPath (HTML→browser, etc.).
-    (window.claude as any).shell?.openPath?.(absolutePath);
+    window.claude.shell?.openPath?.(absolutePath);
   };
   return (
     <div className="flex flex-col items-center justify-center h-full p-8 text-fg-muted">

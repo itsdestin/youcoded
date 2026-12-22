@@ -88,7 +88,7 @@ export function useSessionMeta(sessionId: string | null): SessionMetaApi {
       setSupported(false);
       setUnsupportedReason(`Couldn't load this conversation's tags and note, so they can't be changed here: ${reason}`);
     };
-    Promise.resolve((window as any).claude.session.getMeta(sessionId))
+    Promise.resolve(window.claude.session.getMeta(sessionId))
       .then((m: SessionMetaResult) => {
         if (mine !== readSeq.current) return;
         if (m?.unreadable) { markUnreadable(m.unreadable); return; }
@@ -134,7 +134,7 @@ export function useSessionMeta(sessionId: string | null): SessionMetaApi {
     // rare and getMeta is one cheap IPC call, so an unconditional refetch is both
     // correct and inexpensive. The user's own edits are already covered optimistically
     // by setTag/setNote below.
-    const off = (window as any).claude.on?.sessionMetaChanged?.(() => refetch());
+    const off = window.claude.on?.sessionMetaChanged?.(() => refetch());
     return () => { readSeq.current++; if (typeof off === 'function') off(); };
   }, [sessionId, refetch]);
 
@@ -153,7 +153,7 @@ export function useSessionMeta(sessionId: string | null): SessionMetaApi {
     // swallows transport rejections (remote timeout / Android) — those are logged
     // backend-side and we leave the optimistic value rather than fighting the network.
     try {
-      Promise.resolve((window as any).claude.session.setTag(sessionId, tagId, next))
+      Promise.resolve(window.claude.session.setTag(sessionId, tagId, next))
         .then((res: any) => {
           // WHY both checks (review of 12b302b16): only the NEWEST save of this tag may set the confirmed value (an older ok landing
           // last would put older data back), and an answer for a conversation we have since left must touch nothing in the new one.
@@ -171,7 +171,7 @@ export function useSessionMeta(sessionId: string | null): SessionMetaApi {
     // Revert target is the last CONFIRMED text (a ref, so it is current even for two calls from one callback instance).
     setNoteState(text);
     try {
-      Promise.resolve((window as any).claude.session.setNote(sessionId, text))
+      Promise.resolve(window.claude.session.setNote(sessionId, text))
         .then((res: any) => {
           if (liveSession.current !== sessionId) return;   // another conversation is on screen now: this answer is not about it
           if (!res || res.ok !== false) { if (noteEdits.current === myEdit) savedNote.current = text; return; }   // only the newest edit confirms
@@ -188,7 +188,7 @@ export function useSessionMeta(sessionId: string | null): SessionMetaApi {
     const mine = nextSeq(`flag:${flag}`);
     setFlags((f) => ({ ...f, [flag]: next }));
     try {
-      Promise.resolve((window as any).claude.session.setFlag(sessionId, flag, next))
+      Promise.resolve(window.claude.session.setFlag(sessionId, flag, next))
         .then((res: any) => {
           if (liveSession.current !== sessionId) return;   // answer for a conversation we have left
           if (!res || res.ok !== false) { if (fieldSeq.current[`flag:${flag}`] === mine) confirmedFlags.current[flag] = next; return; }   // only the newest save confirms

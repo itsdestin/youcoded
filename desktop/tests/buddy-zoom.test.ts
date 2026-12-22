@@ -1,16 +1,11 @@
-import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { preloadJs } from './helpers/preload-vm';
 
-const preload = ts.transpileModule(
-  readFileSync(new URL('../src/main/preload.ts', import.meta.url), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.CommonJS } },
-).outputText;
 
 function boot(search: string) {
   const setZoomFactor = vi.fn();
-  vm.runInNewContext(preload, {
+  vm.runInNewContext(preloadJs, {
     exports: {}, process: { env: {}, platform: 'linux' },
     location: { search }, URLSearchParams,
     require: () => ({

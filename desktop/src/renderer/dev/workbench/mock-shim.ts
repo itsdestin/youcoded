@@ -4101,9 +4101,6 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       return [...skillFavourites];
     },
     getFeatured: async () => (marketplaceEmpty ? { hero: [], rails: [] } : JSON.parse(JSON.stringify(FEATURED))),
-    // ShareSheet's mount-time call: left to the catch-all, it resolves `[]`
-    // (truthy), and the QR code renders garbage instead of a real-looking link.
-    getShareLink: async (id: string) => `https://youcoded.app/skill/${id}`,
   };
   // fs:read-head — the first bytes of an attached file, for the composer's
   // attachment cards. Canned per file kind so the screenshot rig sees a REAL
@@ -4384,8 +4381,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
 
   return {
     // Marketplace feedback (overhaul §1.7). PARTIAL on purpose: only these three
-    // are hand-written; `install`, `rate`, `deleteRating`, `likeTheme` and
-    // `report` keep falling through to the catch-all, because withCatchAll takes
+    // are hand-written; `install`, `likeTheme` and
+    // `reportItem` keep falling through to the catch-all, because withCatchAll takes
     // from `impl` only the keys it hasOwnProperty — a partial namespace does not
     // shadow the rest.
     //

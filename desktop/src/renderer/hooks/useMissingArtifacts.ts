@@ -85,7 +85,7 @@ export async function refreshMissingArtifacts(root: string, ids: string[]): Prom
   if (entry.inFlight === request) return;
   entry.inFlight = request;
   try {
-    const res: any = await (window.claude as any)?.artifacts?.checkExistence?.(root, ids);
+    const res: any = await window.claude?.artifacts?.checkExistence?.(root, ids);
     if (res?.ok) {
       const next = new Set<string>(res.missingIds ?? []);
       // Ids that were NOT part of this request keep their previous verdict: the

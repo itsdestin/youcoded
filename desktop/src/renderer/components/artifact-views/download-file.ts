@@ -30,7 +30,7 @@ const REFUSALS: Record<string, string> = {
 
 export async function downloadFile(absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }): Promise<void> {
   const name = absolutePath.split('/').pop() ?? absolutePath;
-  const download = (window.claude as any)?.artifacts?.download;
+  const download = window.claude?.artifacts?.download;
   if (typeof download !== 'function') {
     announce(`Download isn’t available here.`);
     return;

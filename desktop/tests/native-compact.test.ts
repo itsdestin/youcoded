@@ -25,6 +25,7 @@ import type { TranscriptEvent } from '../src/shared/types';
 import { EMPTY_SKILL_CATALOG } from './helpers/harness-fakes';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import { SHORT_FAKE_SUMMARY } from './helpers/harness-fakes';
+import { bridgeSource } from './helpers/bridge-source';
 // WHY: these tests feed the mock model RAW provider stream parts on purpose, with
 // deliberately minimal shapes (usage carries only `total`, finishReason may be
 // partial). The strict LanguageModelV4StreamPart type demands every usage field,
@@ -558,10 +559,10 @@ describe('native /compact focus propagation', () => {
   });
 
   it('keeps optional focus on desktop and remote bridges through the same IPC payload', () => {
-    const preload = source('main/preload.ts');
-    const remote = source('renderer/remote-shim.ts');
+    const preload = bridgeSource('preload');
+    const remote = bridgeSource('shim');
     const handler = source('main/ipc/native.ts'); // WHY (2026-09-30 one-core R3-5): one table entry serves both doors
-    expect(preload).toMatch(/compact: \(sessionId: string, focus\?: string\) => ipcRenderer\.invoke\(IPC\.NATIVE_COMPACT, \{ sessionId, focus \}\)/);
+    expect(preload).toMatch(/compact: \(sessionId: string, focus\?: string\) => ipcRenderer\.invoke\(IPC\.NATIVE_COMPACT, \{ sessionId, focus \}/);
     expect(remote).toMatch(/compact: \(sessionId: string, focus\?: string\) => invoke\('native:compact', \{ sessionId, focus \}[,)]/);
     expect(handler).toMatch(/name: IPC\.NATIVE_COMPACT, kind: 'handle',\s+handler: async \(\{ sessionId, focus \}, ctx\)/);
   });

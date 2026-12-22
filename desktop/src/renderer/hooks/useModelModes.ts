@@ -12,7 +12,7 @@ export function useModelModes(reloadKey: unknown) {
   const [effort, setEffort] = useState('auto');
   const [read, setRead] = useState(false);
   useEffect(() => {
-    const api = (window.claude as any)?.modes;
+    const api = window.claude?.modes;
     if (!api) return;
     let cancelled = false;
     Promise.resolve(api.get()).then((m: { fast?: boolean; effort?: string }) => {

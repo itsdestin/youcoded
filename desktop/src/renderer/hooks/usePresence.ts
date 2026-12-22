@@ -61,7 +61,7 @@ export function usePresence(isLeader: boolean = true) {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const read = (attempt: number) => {
-      const p = (window as any).claude?.getIncognito?.();
+      const p = window.claude?.getIncognito?.();
       if (!p) { setIncognitoLoaded(true); return; }
       p.then((val: boolean) => {
         if (!alive) return;
@@ -80,7 +80,7 @@ export function usePresence(isLeader: boolean = true) {
   // during a phone's drop fell back to "not incognito" for the page's life (2026-09-11 phone
   // pass sweep). Only an answer changes it — a failed re-read keeps what is shown.
   useOnRemoteReconnect(() => {
-    const p = (window as any).claude?.getIncognito?.();
+    const p = window.claude?.getIncognito?.();
     p?.then((val: boolean) => { setIncognitoState(val ?? false); setIncognitoLoaded(true); }).catch(() => {});
   });
   // WHY (final review F27): the choice is per device but was read once per window, so switching
@@ -89,7 +89,7 @@ export function usePresence(isLeader: boolean = true) {
   // the existing live appearance relay (appearance:broadcast → appearance:sync, which ThemeProvider
   // ignores for keys it does not know), and each one applies it.
   useEffect(() => {
-    const onSync = (window as any).claude?.appearance?.onSync;
+    const onSync = window.claude?.appearance?.onSync;
     if (typeof onSync !== 'function') return;
     const unsub = onSync((prefs: any) => {
       if (prefs && typeof prefs.incognito === 'boolean') {
@@ -324,9 +324,9 @@ export function usePresence(isLeader: boolean = true) {
   const toggleIncognito = useCallback(() => {
     setIncognitoState(prev => {
       const next = !prev;
-      (window as any).claude?.setIncognito?.(next);
+      window.claude?.setIncognito?.(next);
       // Tell the other windows and phones (F27 above); fire-and-forget, a single window has no peers.
-      try { (window as any).claude?.appearance?.broadcast?.({ incognito: next }); } catch { /* best effort */ }
+      try { window.claude?.appearance?.broadcast?.({ incognito: next }); } catch { /* best effort */ }
       return next;
     });
   }, []);

@@ -44,7 +44,6 @@ function setupWindowClaude(chips: ChipConfig[], getChips?: () => Promise<ChipCon
       setChips,
       setFavorite: vi.fn().mockResolvedValue(undefined),
       setOverride: vi.fn().mockResolvedValue(undefined),
-      getShareLink: vi.fn().mockResolvedValue(''),
       publish: vi.fn().mockResolvedValue({ prUrl: '' }),
     },
   };

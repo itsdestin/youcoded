@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent, webFrame, webUtils } from 'electron';
-import type { AuthStartResponse, AuthPollResponse, PostRatingInput } from '../renderer/state/marketplace-api-client';
+import type { AuthStartResponse, AuthPollResponse } from '../renderer/state/marketplace-api-client';
 import type { MarketplaceUser } from './marketplace-auth-store';
 import type { ApiResult } from './marketplace-api-handlers';
 import type { AttentionSummary, AttentionPresence, AttentionReport, PerformanceConfigSnapshot, ReopenEntry, SessionMetaResult, TranscriptEvent } from '../shared/types';
@@ -11,6 +11,11 @@ import type { ClaudeAccountStatus } from '../shared/claude-account-types';
 import type { AgyAccountStatus } from '../shared/agy-account-types';
 import type { AgyReporterResult, AgyReporterStatus } from '../shared/agy-notice';
 import type { PreloadBridge } from '../shared/backend-contract';
+// WHY these may be runtime imports: scripts/build-preload.mjs bundles this file into one, because Electron's sandboxed
+// preload can require nothing but `electron`.
+import { IPC } from '../shared/backend-contract';
+import { DESKTOP_WINDOW_CAPABILITIES, PROTOCOL_VERSION } from '../shared/capabilities';
+import { bridgeMethods } from '../shared/bridge-methods';
 
 // WHY: buddy geometry and pointer offsets are native DIPs, so its CSS pixels
 // must stay at 100% even when a same-origin main window is zoomed. In Electron
@@ -24,598 +29,6 @@ if (['buddy-mascot', 'buddy-chat', 'buddy-bar'].includes(buddyMode ?? '')) {
 
 // WHY type-only shared alias: avoid a drifting mirrored update result in the sandbox.
 type ChangelogIpcResult = import('../shared/update-install-types').UpdateChangelogResult;
-
-// IPC channel names inlined here because Electron's sandboxed preload
-// cannot resolve relative imports to other modules. The list below is GENERATED from
-// shared/backend-contract.ts (WHY one-core R2, Destin 2026-09-29: generated, still statically
-// enumerated): every channel is a literal in this file, no Proxy, no runtime lookup.
-// Edit the contract, then `node scripts/generate-preload-channels.mjs` (build/dev do it for you).
-// >>> GENERATED-CHANNELS — written by scripts/generate-preload-channels.mjs from shared/backend-contract.ts. Do not edit by hand.
-const IPC = {
-  SESSION_CREATE: 'session:create',
-  HANDOFF_BEGIN: 'handoff:begin',
-  HANDOFF_STATUS: 'handoff:status',
-  HANDOFF_WAIT: 'handoff:wait',
-  HANDOFF_RETRY: 'handoff:retry',
-  HANDOFF_SAVED_COPY: 'handoff:saved-copy',
-  HANDOFF_FORCE: 'handoff:force',
-  HANDOFF_CANCEL: 'handoff:cancel',
-  SESSION_DESTROY: 'session:destroy',
-  SESSION_INPUT: 'session:input',
-  SESSION_CLAUDE_CONTROL: 'session:claude-control',
-  SESSION_QUEUE_ACTION: 'session:queue-action',
-  SESSION_RESIZE: 'session:resize',
-  SESSION_LIST: 'session:list',
-  SESSION_SWITCH: 'session:switch',
-  SESSION_SELECTED: 'session:selected',
-  SKILLS_LIST: 'skills:list',
-  COMMANDS_LIST: 'commands:list',
-  SKILLS_LIST_MARKETPLACE: 'skills:list-marketplace',
-  SKILLS_SEARCH: 'skills:search',
-  SKILLS_INSTALL: 'skills:install',
-  SKILLS_UNINSTALL: 'skills:uninstall',
-  SKILLS_GET_FAVORITES: 'skills:get-favorites',
-  SKILLS_SET_FAVORITE: 'skills:set-favorite',
-  SKILLS_GET_CHIPS: 'skills:get-chips',
-  SKILLS_SET_CHIPS: 'skills:set-chips',
-  SKILLS_PUBLISH: 'skills:publish',
-  SKILLS_GET_SHARE_LINK: 'skills:get-share-link',
-  SKILLS_IMPORT_FROM_LINK: 'skills:import-from-link',
-  SKILLS_GET_CURATED_DEFAULTS: 'skills:get-curated-defaults',
-  SKILLS_GET_FEATURED: 'skills:get-featured',
-  INTEGRATIONS_LIST: 'integrations:list',
-  INTEGRATIONS_INSTALL: 'integrations:install',
-  INTEGRATIONS_UNINSTALL: 'integrations:uninstall',
-  INTEGRATIONS_STATUS: 'integrations:status',
-  INTEGRATIONS_CONFIGURE: 'integrations:configure',
-  INTEGRATIONS_CONNECT: 'integrations:connect',
-  PLATFORM_GET: 'platform:get',
-  TERMINAL_READY: 'session:terminal-ready',
-  TERMINAL_ACK: 'session:terminal-ack',
-  TERMINAL_REPAINT: 'session:terminal-repaint',
-  SESSION_CREATED: 'session:created',
-  SESSION_DESTROYED: 'session:destroyed',
-  SESSION_MOVED: 'session:moved',
-  PTY_OUTPUT: 'pty:output',
-  HOOK_EVENT: 'hook:event',
-  SESSION_RENAMED: 'session:renamed',
-  DIALOG_OPEN_FILE: 'dialog:open-file',
-  DIALOG_OPEN_FOLDER: 'dialog:open-folder',
-  DIALOG_OPEN_SOUND: 'dialog:open-sound',
-  CLIPBOARD_SAVE_IMAGE: 'clipboard:save-image',
-  STATUS_DATA: 'status:data',
-  OPEN_CHANGELOG: 'shell:open-changelog',
-  UPDATE_CHANGELOG: 'update:changelog',
-  UPDATE_DOWNLOAD: 'update:download',
-  UPDATE_CANCEL: 'update:cancel',
-  UPDATE_LAUNCH: 'update:launch',
-  UPDATE_PROGRESS: 'update:progress',
-  UPDATE_INSTALL_PROGRESS: 'update:install-progress',
-  UPDATE_GET_CACHED_DOWNLOAD: 'update:get-cached-download',
-  UPDATE_GET_BETA_CHANNEL: 'update:get-beta-channel',
-  UPDATE_SET_BETA_CHANNEL: 'update:set-beta-channel',
-  UPDATE_GET_AUTO_INSTALL: 'update:get-auto-install',
-  UPDATE_SET_AUTO_INSTALL: 'update:set-auto-install',
-  UPDATE_RESTART_TO_UPDATE: 'update:restart-to-update',
-  OPEN_EXTERNAL: 'shell:open-external',
-  SHOW_ITEM_IN_FOLDER: 'shell:show-item-in-folder',
-  PICTURE_ACTION: 'shell:picture-action',
-  OPEN_PATH: 'shell:open-path',
-  PERMISSION_RESPOND: 'permission:respond',
-  REMOTE_GET_CONFIG: 'remote:get-config',
-  REMOTE_SET_PASSWORD: 'remote:set-password',
-  REMOTE_SET_CONFIG: 'remote:set-config',
-  REMOTE_DETECT_TAILSCALE: 'remote:detect-tailscale',
-  REMOTE_GET_CLIENT_COUNT: 'remote:get-client-count',
-  REMOTE_STATUS: 'remote:status',
-  REMOTE_DEVICES_LIST: 'remote:devices:list',
-  REMOTE_DEVICES_RENAME: 'remote:devices:rename',
-  REMOTE_DEVICES_UNPAIR: 'remote:devices:unpair',
-  REMOTE_INSTALL_TAILSCALE: 'remote:install-tailscale',
-  REMOTE_AUTH_TAILSCALE: 'remote:auth-tailscale',
-  REMOTE_REHYDRATE: 'remote:rehydrate',
-  UI_ACTION_BROADCAST: 'ui:action:broadcast',
-  UI_ACTION_RECEIVED: 'ui:action:received',
-  TRANSCRIPT_EVENT: 'transcript:event',
-  SESSION_BROWSE: 'session:browse',
-  SESSION_SET_FLAG: 'session:set-flag',
-  SESSION_MENU_LOCK: 'session:menu-lock',
-  SESSION_META_CHANGED: 'session:meta-changed',
-  SESSION_SET_TAG: 'session:set-tag',
-  SESSION_SET_NOTE: 'session:set-note',
-  SESSION_NAMING_GET: 'session-naming:get',
-  SESSION_NAMING_SET: 'session-naming:set',
-  SESSION_NAMING_TITLE: 'session-naming:title',
-  SESSION_NAMING_RENAME: 'session-naming:rename',
-  SESSION_WORKFLOW_STOP: 'session:workflow-stop',
-  SESSION_PEER_TITLES: 'session:peer-titles',
-  SESSION_GET_META: 'session:get-meta',
-  SESSION_REOPEN_LIST: 'session:reopen-list',
-  SESSION_FORGET_REOPEN: 'session:forget-reopen',
-  TAGS_LIST: 'tags:list',
-  TAGS_CREATE: 'tags:create',
-  TAGS_UPDATE: 'tags:update',
-  TAGS_DELETE: 'tags:delete',
-  TAGS_CHANGED: 'tags:changed',
-  FOLDERS_LIST: 'folders:list',
-  FOLDERS_ADD: 'folders:add',
-  FOLDERS_REMOVE: 'folders:remove',
-  FOLDERS_RENAME: 'folders:rename',
-  FOLDERS_SET_DESCRIPTION: 'folders:set-description',
-  THEME_RELOAD: 'theme:reload',
-  THEME_LIST: 'theme:list',
-  THEME_READ_FILE: 'theme:read-file',
-  THEME_WRITE_FILE: 'theme:write-file',
-  WINDOW_MINIMIZE: 'window:minimize',
-  WINDOW_MAXIMIZE: 'window:maximize',
-  WINDOW_CLOSE: 'window:close',
-  WINDOW_SET_ICON: 'window:set-icon',
-  WINDOW_SET_TRAFFIC_LIGHT_POS: 'window:set-traffic-light-pos',
-  WINDOW_CLOSE_REQUEST: 'window:close-request',
-  WINDOW_ANSWER_CLOSE: 'window:answer-close',
-  WINDOW_CLOSE_REQUEST_CANCELLED: 'window:close-request-cancelled',
-  ZOOM_IN: 'zoom:in',
-  ZOOM_OUT: 'zoom:out',
-  ZOOM_RESET: 'zoom:reset',
-  ZOOM_GET: 'zoom:get',
-  THEME_MARKETPLACE_LIST: 'theme-marketplace:list',
-  THEME_MARKETPLACE_DETAIL: 'theme-marketplace:detail',
-  THEME_MARKETPLACE_INSTALL: 'theme-marketplace:install',
-  THEME_MARKETPLACE_UNINSTALL: 'theme-marketplace:uninstall',
-  THEME_MARKETPLACE_UPDATE: 'theme-marketplace:update',
-  THEME_MARKETPLACE_PUBLISH: 'theme-marketplace:publish',
-  THEME_MARKETPLACE_GENERATE_PREVIEW: 'theme-marketplace:generate-preview',
-  THEME_MARKETPLACE_RESOLVE_PUBLISH_STATE: 'theme-marketplace:resolve-publish-state',
-  THEME_MARKETPLACE_REFRESH_REGISTRY: 'theme-marketplace:refresh-registry',
-  MARKETPLACE_GET_PACKAGES: 'marketplace:get-packages',
-  SKILLS_UPDATE: 'skills:update',
-  MARKETPLACE_READ_COMPONENT: 'marketplace:read-component',
-  FIRST_RUN_STATE: 'first-run:state',
-  FIRST_RUN_RETRY: 'first-run:retry',
-  FIRST_RUN_START_AUTH: 'first-run:start-auth',
-  FIRST_RUN_SUBMIT_API_KEY: 'first-run:submit-api-key',
-  FIRST_RUN_CANCEL_AUTH: 'first-run:cancel-auth',
-  FIRST_RUN_SKIP: 'first-run:skip',
-  FIRST_RUN_LOCAL_SETUP: 'first-run:local-setup',
-  FIRST_RUN_CONNECT_LOCAL_APP: 'first-run:connect-local-app',
-  FIRST_RUN_LOCAL_DOWNLOAD: 'first-run:local-download',
-  FIRST_RUN_RESUME_LOCAL_DOWNLOAD: 'first-run:resume-local-download',
-  SYNC_GET_STATUS: 'sync:get-status',
-  SYNC_GET_CONFIG: 'sync:get-config',
-  SYNC_SET_CONFIG: 'sync:set-config',
-  SYNC_FORCE: 'sync:force',
-  SYNC_GET_LOG: 'sync:get-log',
-  SYNC_DISMISS_WARNING: 'sync:dismiss-warning',
-  SYNC_START_FRESH: 'sync:start-fresh',
-  SYNC_SPACES_STATUS: 'syncspaces:status',
-  SYNC_SPACES_ENABLE: 'syncspaces:enable',
-  SYNC_SPACES_SYNC_NOW: 'syncspaces:sync-now',
-  SYNC_SPACES_CREATE_PROJECT: 'syncspaces:create-project',
-  SYNC_SPACES_IMPORT_PROJECT: 'syncspaces:import-project',
-  SYNC_SPACES_RENAME_PROJECT: 'syncspaces:rename-project',
-  SYNC_SPACES_SET_PROJECT_DESCRIPTION: 'syncspaces:set-project-description',
-  SYNC_SPACES_STOP_PROJECT: 'syncspaces:stop-project',
-  SYNC_SPACES_REMOVE_PROJECT: 'syncspaces:remove-project',
-  SYNC_SPACES_LEASE_QUERY: 'syncspaces:lease-query',
-  SYNC_SPACES_LEASE_TAKEOVER: 'syncspaces:lease-takeover',
-  SYNC_SPACES_LEASE_FORCE: 'syncspaces:lease-force',
-  SYNC_SPACES_LIST_DEVICES: 'syncspaces:list-devices',
-  SYNC_SPACES_RENAME_DEVICE: 'syncspaces:rename-device',
-  SYNC_SPACES_REMOVE_DEVICE: 'syncspaces:remove-device',
-  SYNC_SPACES_EVENT: 'syncspaces:event',
-  GITHUB_STATUS: 'github:status',
-  GITHUB_CONNECT_START: 'github:connect-start',
-  GITHUB_CONNECT_CANCEL: 'github:connect-cancel',
-  GITHUB_INSTALL_GH: 'github:install-gh',
-  GITHUB_DISCONNECT: 'github:disconnect',
-  GITHUB_CONNECT_DONE: 'github:connect-done',
-  WINDOW_GET_ID: 'window:get-id',
-  WINDOW_DIRECTORY_UPDATED: 'window:directory-updated',
-  WINDOW_GET_DIRECTORY: 'window:get-directory',
-  WINDOW_LEADER_CHANGED: 'window:leader-changed',
-  WINDOW_OPEN_DETACHED: 'window:open-detached',
-  WINDOW_FOCUS_AND_SWITCH: 'window:focus-and-switch',
-  SESSION_OWNERSHIP_ACQUIRED: 'session:ownership-acquired',
-  SESSION_OWNERSHIP_LOST: 'session:ownership-lost',
-  DETACH_CLAIM_PENDING: 'detach:claim-pending',
-  SESSION_OPEN: 'session:open',
-  SESSION_UNWATCH: 'session:unwatch',
-  SESSION_SEND_OUTCOMES: 'session:send-outcomes',
-  SESSION_SUMMARY: 'session:summary',
-  SESSION_LIVE: 'session:live',
-  SESSION_PERMISSION_MODE: 'session:permission-mode',
-  SESSION_REFILL: 'session:refill',
-  HOOK_REPLAY_COMPLETE: 'hook:replay-complete',
-  SESSION_DETACH_START: 'session:detach-start',
-  SESSION_DETACH_LIVE: 'session:detach-live',
-  SESSION_DRAG_WINDOW_MOVE: 'session:drag-window-move',
-  SESSION_DRAG_STARTED: 'session:drag-started',
-  SESSION_DRAG_ENDED: 'session:drag-ended',
-  SESSION_DRAG_DROPPED: 'session:drag-dropped',
-  SESSION_DRAG_ADOPT: 'session:drag-adopt',
-  SESSION_DROP_RESOLVE: 'session:drop-resolve',
-  CROSS_WINDOW_CURSOR: 'session:cross-window-cursor',
-  TRANSCRIPT_PAGE: 'transcript:page',
-  APPEARANCE_BROADCAST: 'appearance:broadcast',
-  APPEARANCE_SYNC: 'appearance:sync',
-  APPEARANCE_GET_FAVORITE_THEMES: 'appearance:get-favorite-themes',
-  APPEARANCE_FAVORITE_THEME: 'appearance:favorite-theme',
-  BUDDY_SHOW: 'buddy:show',
-  BUDDY_HIDE: 'buddy:hide',
-  BUDDY_TOGGLE_CHAT: 'buddy:toggle-chat',
-  BUDDY_SET_SESSION: 'buddy:set-session',
-  BUDDY_GET_VIEWED_SESSION: 'buddy:get-viewed-session',
-  BUDDY_MOVE_MASCOT: 'buddy:move-mascot',
-  BUDDY_CAPTURE_DESKTOP: 'buddy:capture-desktop',
-  BUDDY_ATTACH_FILE: 'buddy:attach-file',
-  BUDDY_DRAG_ENDED: 'buddy:drag-ended',
-  BUDDY_MASCOT_HIT: 'buddy:mascot-hit',
-  BUDDY_OPEN_MAIN: 'buddy:open-main',
-  BUDDY_DISMISS: 'buddy:dismiss',
-  BUDDY_GET_STATUS: 'buddy:get-status',
-  BUDDY_STATUS_CHANGED: 'buddy:status-changed',
-  BUDDY_BAR_STATE: 'buddy:bar-state',
-  BUDDY_MASCOT_STATE: 'buddy:mascot-state',
-  BUDDY_CHAT_STATE: 'buddy:chat-state',
-  BUDDY_TOGGLE_CHAT_SIZE: 'buddy:toggle-chat-size',
-  BUDDY_CHAT_SIZE: 'buddy:chat-size',
-  BUDDY_HELPER_STATUS: 'buddy:helper-status',
-  BUDDY_INSTALL_HELPER: 'buddy:install-helper',
-  BUDDY_REMOVE_HELPER: 'buddy:remove-helper',
-  SESSION_FOCUS_REQUEST: 'session:focus-request',
-  SESSION_SEEN_IN_BUDDY: 'session:seen-in-buddy',
-  SESSION_ATTENTION_SUMMARY: 'session:attention-summary',
-  ATTENTION_REPORT: 'attention:report',
-  ATTENTION_GET_SUMMARY: 'attention:get-summary',
-  ATTENTION_PRESENCE: 'attention:presence',
-  ATTENTION_CHIME: 'attention:chime',
-  DEV_LOG_TAIL: 'dev:log-tail',
-  DEV_DIAGNOSTICS: 'dev:diagnostics',
-  DEV_SUMMARIZE_ISSUE: 'dev:summarize-issue',
-  DEV_SUBMIT_ISSUE: 'dev:submit-issue',
-  DEV_SETUP_WORKSPACE: 'dev:setup-workspace',
-  DEV_SETUP_STATUS: 'dev:setup-status',
-  DEV_SETUP_CLEAR: 'dev:setup-clear',
-  DEV_OPEN_SESSION_IN: 'dev:open-session-in',
-  PERFORMANCE_GET_CONFIG: 'performance:get-config',
-  PERFORMANCE_SET_CONFIG: 'performance:set-config',
-  PERFORMANCE_DRAWING: 'performance:drawing',
-  PERFORMANCE_DRAWING_CHANGED: 'performance:drawing-changed',
-  APP_RESTART: 'app:restart',
-  BROWSER_STATE: 'browser:state',
-  BROWSER_INFO: 'browser:info',
-  BROWSER_WATCH: 'browser:watch',
-  BROWSER_UNWATCH: 'browser:unwatch',
-  BROWSER_FRAME_ACK: 'browser:frame-ack',
-  BROWSER_ANSWER: 'browser:answer',
-  BROWSER_OPEN_WINDOW_FOR_HANDOFF: 'browser:open-window-for-handoff',
-  BROWSER_SET_SHOW_WINDOW: 'browser:set-show-window',
-  BROWSER_UPDATE_SETTINGS: 'browser:update-settings',
-  BROWSER_REMOVE_SITE: 'browser:remove-site',
-  BROWSER_CLEAR_SIGNINS: 'browser:clear-signins',
-  BROWSER_STOP: 'browser:stop',
-  BROWSER_CLOSE_SESSION: 'browser:close-session',
-  BROWSER_DOWNLOAD: 'browser:download',
-  BROWSER_CANCEL_DOWNLOAD: 'browser:cancel-download',
-  BROWSER_CHECK_MY_CHROME: 'browser:check-my-chrome',
-  BROWSER_OPEN: 'browser:open',
-  BROWSER_INPUT: 'browser:input',
-  BROWSER_VIEW_SIZE: 'browser:view-size',
-  BROWSER_SELECTION: 'browser:selection',
-  BROWSER_STATE_CHANGED: 'browser:state-changed',
-  BROWSER_FRAME: 'browser:frame',
-  BROWSER_INFO_CHANGED: 'browser:info-changed',
-  SYSTEM_NOTIFY_STACK_STATE: 'system:notify-stack-state',
-  SYSTEM_BACK: 'system:back',
-  NATIVE_SUPPORTED: 'native:supported',
-  NATIVE_SEND: 'native:send',
-  NATIVE_QUEUE_REMOVE: 'native:queue-remove',
-  NATIVE_QUEUE_SEND_NOW: 'native:queue-send-now',
-  NATIVE_INTERRUPT: 'native:interrupt',
-  NATIVE_RETRY: 'native:retry',
-  NATIVE_CONTINUE_TURN: 'native:continue-turn',
-  NATIVE_STARTUP_ACTION: 'native:startup-action',
-  NATIVE_COMPACT: 'native:compact',
-  NATIVE_CLEAR: 'native:clear',
-  NATIVE_INVOKE_SKILL: 'native:invoke-skill',
-  NATIVE_SET_BINDING: 'native:set-binding',
-  NATIVE_SWITCH_MODEL: 'native:switch-model',
-  NATIVE_SET_CONTEXT_SIZE: 'native:set-context-size',
-  NATIVE_SET_EFFORT: 'native:set-effort',
-  NATIVE_SET_PERMISSION_MODE: 'native:set-permission-mode',
-  NATIVE_GET_PERMISSION_MODE: 'native:get-permission-mode',
-  NATIVE_PERMISSION_MODE: 'native:permission-mode',
-  NATIVE_GET_CONTEXT_PREFERENCES: 'native:get-context-preferences',
-  NATIVE_SET_CONTEXT_PREFERENCES: 'native:set-context-preferences',
-  NATIVE_GET_STEP_GUARD: 'native:get-step-guard',
-  NATIVE_SET_STEP_GUARD: 'native:set-step-guard',
-  NATIVE_SESSIONS_LIST: 'native:sessions-list',
-  NATIVE_KILL_SHELL: 'native:kill-shell',
-  NATIVE_SUBMIT_ADMIN_PASSWORD: 'native:submit-admin-password',
-  NATIVE_SESSION_CONTEXT: 'native:session-context',
-  NATIVE_SESSION_CONTEXT_TEXT: 'native:session-context-text',
-  PROVIDER_LIST: 'provider:list',
-  PROVIDER_UPSERT: 'provider:upsert',
-  PROVIDER_REMOVE: 'provider:remove',
-  PROVIDER_TEST: 'provider:test',
-  PROVIDER_SET_KEY: 'provider:set-key',
-  PROVIDER_CATALOG: 'provider:catalog',
-  PROVIDER_SERVICES: 'provider:services',
-  PROVIDER_REFRESH_CATALOG: 'provider:refresh-catalog',
-  PROVIDER_AGY_SKILLS_STATUS: 'provider:agy-skills-status',
-  PROVIDER_AGY_REFRESH_USAGE: 'provider:agy-refresh-usage',
-  CHATGPT_STATUS: 'chatgpt:status',
-  CHATGPT_SIGN_IN: 'chatgpt:sign-in',
-  CHATGPT_CANCEL_SIGN_IN: 'chatgpt:cancel-sign-in',
-  CHATGPT_SIGN_OUT: 'chatgpt:sign-out',
-  OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
-  OPENROUTER_SIGN_IN: 'openrouter:sign-in',
-  OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
-  ANTIGRAVITY_STATUS: 'antigravity:status',
-  ANTIGRAVITY_SIGN_IN: 'antigravity:sign-in',
-  ANTIGRAVITY_CANCEL_SIGN_IN: 'antigravity:cancel-sign-in',
-  ANTIGRAVITY_SIGN_OUT: 'antigravity:sign-out',
-  ANTIGRAVITY_INSTALL: 'antigravity:install',
-  ANTIGRAVITY_PLUGIN_STATUS: 'antigravity:plugin-status',
-  ANTIGRAVITY_PLUGIN_INSTALL: 'antigravity:plugin-install',
-  ANTIGRAVITY_PLUGIN_REMOVE: 'antigravity:plugin-remove',
-  CLAUDE_CODE_STATUS: 'claude-code:status',
-  CLAUDE_CODE_INSTALL: 'claude-code:install',
-  CLAUDE_CODE_SIGN_IN: 'claude-code:sign-in',
-  CLAUDE_CODE_CANCEL_SIGN_IN: 'claude-code:cancel-sign-in',
-  NETWORK_CHECK: 'network:check',
-  SEARCH_LIST: 'search:list',
-  SEARCH_SET_KEY: 'search:set-key',
-  SEARCH_REMOVE_KEY: 'search:remove-key',
-  SEARCH_TEST: 'search:test',
-  PAGES_LIST: 'pages:list',
-  PAGES_GET: 'pages:get',
-  PAGES_SET_PINNED: 'pages:set-pinned',
-  PAGES_SET_DATA: 'pages:set-data',
-  PAGES_CHANGED: 'pages:changed',
-  PAGES_APPROVE: 'pages:approve',
-  PAGES_REMOVE_CONNECTION: 'pages:remove-connection',
-  PAGES_REFRESH: 'pages:refresh',
-  PAGES_SAVED_KEYS: 'pages:saved-keys',
-  PAGES_DELETE_SAVED_KEY: 'pages:delete-saved-key',
-  PAGES_FETCH: 'pages:fetch',
-  PAGES_PLAID: 'pages:plaid',
-  PAGES_RUN_PROGRAM: 'pages:run-program',
-  PAGES_STOP_PROGRAMS: 'pages:stop-programs',
-  PAGES_SOCKET_OPEN: 'pages:socket-open',
-  PAGES_SOCKET_SEND: 'pages:socket-send',
-  PAGES_SOCKET_CLOSE: 'pages:socket-close',
-  PAGES_SOCKET_PING: 'pages:socket-ping',
-  PAGES_SOCKET_EVENT: 'pages:socket-event',
-  PAGES_VIDEO_START: 'pages:video-start',
-  PAGES_VIDEO_STOP: 'pages:video-stop',
-  PAGES_VIDEO_PING: 'pages:video-ping',
-  FS_READ_HEAD: 'fs:read-head',
-  FILE_UPLOAD: 'file:upload',
-  PERMISSIONS_LIST: 'permissions:list',
-  PERMISSIONS_REMOVE: 'permissions:remove',
-  PERMISSIONS_REMOVE_PROJECT: 'permissions:remove-project',
-  SPECIALISTS_LIST: 'specialists:list',
-  SPECIALISTS_DELEGATED_GET: 'specialists:delegated-get',
-  SPECIALISTS_DELEGATED_SET: 'specialists:delegated-set',
-  SPECIALISTS_STEER: 'specialists:steer',
-  SPECIALISTS_INTERRUPT: 'specialists:interrupt',
-  SPECIALISTS_EVENT: 'specialists:event',
-  ENGINE_STATUS: 'engine:status',
-  ENGINE_INSTALL: 'engine:install',
-  ENGINE_RESTART: 'engine:restart',
-  ENGINE_INSTALL_PROGRESS: 'engine:install-progress',
-  ENGINE_STATUS_CHANGED: 'engine:status-changed',
-  ENGINE_SET_BACKEND: 'engine:set-backend',
-  ENGINE_SET_CONTEXT: 'engine:set-context',
-  ENGINE_SET_CONFIG: 'engine:set-config',
-  ENGINE_RUN_IN_TERMINAL: 'engine:run-in-terminal',
-  ENGINE_PREREQS: 'engine:prereqs',
-  MODELS_CURATED: 'models:curated',
-  MODELS_SEARCH: 'models:search',
-  MODELS_QUANTS: 'models:quants',
-  MODELS_DOWNLOAD: 'models:download',
-  MODELS_DOWNLOAD_CANCEL: 'models:download-cancel',
-  MODELS_DOWNLOAD_PROGRESS: 'models:download-progress',
-  MODELS_DELETE: 'models:delete',
-  MODELS_INSTALLED: 'models:installed',
-  MODELS_RESUME: 'models:resume',
-  MODELS_SETTINGS: 'models:settings',
-  MODELS_SET_SETTINGS: 'models:set-settings',
-  MODELS_ADD_VISION: 'models:add-vision',
-  MODELS_FOLDERS: 'models:folders',
-  MODELS_ADD_FOLDER: 'models:add-folder',
-  MODELS_REMOVE_FOLDER: 'models:remove-folder',
-  MODELS_SET_DOWNLOAD_FOLDER: 'models:set-download-folder',
-  ENDPOINTS_DETECT: 'endpoints:detect',
-  ENGINE_MODELS: 'engine:models',
-  NATIVE_MODEL_STATE: 'native:model-state',
-  AGY_SIDE_UPDATE: 'agy:side-update',
-  NATIVE_SHELL_EVENT: 'native:shell-event',
-  MODELS_MEMORY_CHECK: 'models:memory-check',
-  MODELS_LOAD: 'models:load',
-  VOICE_STATUS: 'voice:status',
-  VOICE_DOWNLOAD: 'voice:download',
-  VOICE_START: 'voice:start',
-  VOICE_STOP: 'voice:stop',
-  VOICE_CANCEL: 'voice:cancel',
-  VOICE_MIC_ACCESS: 'voice:mic-access',
-  VOICE_VOCABULARY_GET: 'voice:vocabulary-get',
-  VOICE_VOCABULARY_SAVE: 'voice:vocabulary-save',
-  VOICE_AUDIO: 'voice:audio',
-  VOICE_EVENT: 'voice:event',
-  PERF_HITCH_BATCH: 'perf:hitch-batch',
-  OFFICE_STATUS: 'office:status',
-  OFFICE_CREATE: 'office:create',
-  OFFICE_PICK: 'office:pick',
-  OFFICE_OPEN: 'office:open',
-  OFFICE_INVOKE: 'office:invoke',
-  OFFICE_CLOSE: 'office:close',
-  OFFICE_VERSIONS: 'office:versions',
-  OFFICE_RESTORE: 'office:restore',
-  OFFICE_SAVE_COPY: 'office:save-copy',
-  OFFICE_RENAME: 'office:rename',
-  OFFICE_DUPLICATE: 'office:duplicate',
-  OFFICE_FORGET_RECENT: 'office:forget-recent',
-  OFFICE_JOURNAL_DONE: 'office:journal-done',
-  OFFICE_OTHER_UNSAVED: 'office:other-unsaved',
-  OFFICE_PROCEED: 'office:proceed',
-  OFFICE_DISMISS: 'office:dismiss',
-  OFFICE_COMMENTS_ANSWER: 'office:comments-answer',
-  OFFICE_COMMENTS_CHANGED: 'office:comments-changed',
-  OFFICE_CHANGED: 'office:changed',
-  OFFICE_JOURNAL_REQUEST: 'office:journal-request',
-  OFFICE_UNSAVED_PROMPT: 'office:unsaved-prompt',
-  OFFICE_COMMENTS_REQUEST: 'office:comments-request',
-  MODEL_GET_PREFERENCE: 'model:get-preference',
-  MODEL_SET_PREFERENCE: 'model:set-preference',
-  APPEARANCE_GET: 'appearance:get',
-  APPEARANCE_SET: 'appearance:set',
-  MODEL_READ_LAST: 'model:read-last',
-  DEFAULTS_GET: 'defaults:get',
-  DEFAULTS_SET: 'defaults:set',
-  SETTINGS_GET: 'settings:get',
-  SETTINGS_SET: 'settings:set',
-  SETTINGS_REPAIR_NOTICE: 'settings:repair-notice',
-  MODES_GET: 'modes:get',
-  MODES_SET: 'modes:set',
-  ACCOUNT_START: 'account:start',
-  ACCOUNT_POLL: 'account:poll',
-  ACCOUNT_SIGNED_IN: 'account:signed-in',
-  ACCOUNT_USER: 'account:user',
-  ACCOUNT_REFRESH: 'account:refresh',
-  ACCOUNT_SIGN_OUT: 'account:sign-out',
-  ACCOUNT_SIGN_OUT_ALL: 'account:sign-out-all',
-  ACCOUNT_UPDATE_PROFILE: 'account:update-profile',
-  ACCOUNT_SET_HANDLE: 'account:set-handle',
-  ACCOUNT_DELETE: 'account:delete',
-  ACCOUNT_EXPORT: 'account:export',
-  SOCIAL_LOOKUP_HANDLE: 'social:lookup-handle',
-  SOCIAL_SEND_REQUEST: 'social:send-request',
-  SOCIAL_LIST_REQUESTS: 'social:list-requests',
-  SOCIAL_ACCEPT_REQUEST: 'social:accept-request',
-  SOCIAL_DECLINE_REQUEST: 'social:decline-request',
-  SOCIAL_CANCEL_REQUEST: 'social:cancel-request',
-  SOCIAL_LIST_FRIENDS: 'social:list-friends',
-  SOCIAL_UNFRIEND: 'social:unfriend',
-  SOCIAL_BLOCK: 'social:block',
-  SOCIAL_UNBLOCK: 'social:unblock',
-  SOCIAL_LIST_BLOCKS: 'social:list-blocks',
-  SOCIAL_PRESENCE_CONNECT: 'social:presence-connect',
-  SOCIAL_PRESENCE_DISCONNECT: 'social:presence-disconnect',
-  SOCIAL_PRESENCE_SEND: 'social:presence-send',
-  SOCIAL_PRESENCE_EVENT: 'social:presence-event',
-  MARKETPLACE_INSTALL: 'marketplace:install',
-  MARKETPLACE_RATE: 'marketplace:rate',
-  MARKETPLACE_RATE_DELETE: 'marketplace:rate:delete',
-  MARKETPLACE_THUMB: 'marketplace:thumb',
-  MARKETPLACE_THUMB_GET: 'marketplace:thumb:get',
-  MARKETPLACE_COMMENT: 'marketplace:comment',
-  MARKETPLACE_THEME_LIKE: 'marketplace:theme:like',
-  MARKETPLACE_REPORT: 'marketplace:report',
-  MARKETPLACE_REPORT_ITEM: 'marketplace:report-item',
-  REMOTE_ATTENTION_CHANGED: 'remote:attention-changed',
-  ANALYTICS_GET_OPT_IN: 'analytics:get-opt-in',
-  ANALYTICS_SET_OPT_IN: 'analytics:set-opt-in',
-  ARCADE_LEADERBOARD: 'arcade:leaderboard',
-  ARCADE_RECORDS: 'arcade:records',
-  ARCADE_ROOM_TICKET: 'arcade:room-ticket',
-  ARCADE_STATUS: 'arcade:status',
-  ARCADE_SUBMIT_SCORE: 'arcade:submit-score',
-  ARTIFACTS_APPEND_VERSION: 'artifacts:append-version',
-  ARTIFACTS_CHANGED: 'artifacts:changed',
-  ARTIFACTS_CHECK_EXISTENCE: 'artifacts:check-existence',
-  ARTIFACTS_DELETE_PROJECT: 'artifacts:delete-project',
-  ARTIFACTS_DOWNLOAD: 'artifacts:download',
-  ARTIFACTS_EXCLUDE: 'artifacts:exclude',
-  ARTIFACTS_GET: 'artifacts:get',
-  ARTIFACTS_IMPORT_FILE: 'artifacts:import-file',
-  ARTIFACTS_INCLUDE_EXTERNAL: 'artifacts:include-external',
-  ARTIFACTS_LIST_ALL_FILES: 'artifacts:list-all-files',
-  ARTIFACTS_LIST_FOLDER: 'artifacts:list-folder',
-  ARTIFACTS_LIST_PROJECT: 'artifacts:list-project',
-  ARTIFACTS_LIST_PROJECTS_INDEX: 'artifacts:list-projects-index',
-  ARTIFACTS_LIST_SESSION: 'artifacts:list-session',
-  ARTIFACTS_READ_BINARY: 'artifacts:read-binary',
-  ARTIFACTS_REMOVE_RECORD: 'artifacts:remove-record',
-  ARTIFACTS_RENAME: 'artifacts:rename',
-  ARTIFACTS_RESOLVE_PATH: 'artifacts:resolve-path',
-  ARTIFACTS_SAVE: 'artifacts:save',
-  ARTIFACTS_SEARCH_CONTENT: 'artifacts:search-content',
-  ARTIFACTS_UNWATCH_PROJECT: 'artifacts:unwatch-project',
-  ARTIFACTS_WATCH_PROJECT: 'artifacts:watch-project',
-  CHATSEARCH_READ: 'chatsearch:read',
-  CHATSEARCH_RESOLVE: 'chatsearch:resolve',
-  DOC_COMMENTS_ADD: 'docComments:add',
-  DOC_COMMENTS_CHANGED: 'docComments:changed',
-  DOC_COMMENTS_DELETE: 'docComments:delete',
-  DOC_COMMENTS_DELETE_REPLY: 'docComments:delete-reply',
-  DOC_COMMENTS_EDIT: 'docComments:edit',
-  DOC_COMMENTS_EDIT_REPLY: 'docComments:edit-reply',
-  DOC_COMMENTS_LIST: 'docComments:list',
-  DOC_COMMENTS_MOVE: 'docComments:move',
-  DOC_COMMENTS_REOPEN: 'docComments:reopen',
-  DOC_COMMENTS_REPLY: 'docComments:reply',
-  DOC_COMMENTS_RESOLVE: 'docComments:resolve',
-  DOC_COMMENTS_UNWATCH: 'docComments:unwatch',
-  DOC_COMMENTS_WATCH: 'docComments:watch',
-  FAVORITES_GET: 'favorites:get',
-  FAVORITES_SET: 'favorites:set',
-  GAME_GET_INCOGNITO: 'game:getIncognito',
-  GAME_SET_INCOGNITO: 'game:setIncognito',
-  GIT_CHANGED: 'git:changed',
-  GIT_COMMIT: 'git:commit',
-  GIT_COMMIT_FILE_DIFF: 'git:commit-file-diff',
-  GIT_DISCARD: 'git:discard',
-  GIT_FILE_REVIEW: 'git:file-review',
-  GIT_FILE_STATUS: 'git:file-status',
-  GIT_STAGE: 'git:stage',
-  GIT_UNSTAGE: 'git:unstage',
-  GIT_UNWATCH: 'git:unwatch',
-  GIT_WATCH: 'git:watch',
-  PROJECT_LIST_CONTEXT: 'project:list-context',
-  PROJECT_LIST_CONVERSATIONS: 'project:list-conversations',
-  PROJECT_READ_CONTEXT_FILE: 'project:read-context-file',
-  PROJECT_REPO_INFO: 'project:repo-info',
-  PROJECT_WRITE_CONTEXT_FILE: 'project:write-context-file',
-  SYNC_ADD_BACKEND: 'sync:add-backend',
-  SYNC_OPEN_FOLDER: 'sync:open-folder',
-  SYNC_PUSH_BACKEND: 'sync:push-backend',
-  SYNC_REMOVE_BACKEND: 'sync:remove-backend',
-  SYNC_SETUP_AUTH_GDRIVE: 'sync:setup:auth-gdrive',
-  SYNC_SETUP_AUTH_GITHUB: 'sync:setup:auth-github',
-  SYNC_SETUP_CHECK_GDRIVE: 'sync:setup:check-gdrive',
-  SYNC_SETUP_CHECK_PREREQS: 'sync:setup:check-prereqs',
-  SYNC_SETUP_CREATE_REPO: 'sync:setup:create-repo',
-  SYNC_SETUP_INSTALL_RCLONE: 'sync:setup:install-rclone',
-  SYNC_UPDATE_BACKEND: 'sync:update-backend',
-  WINDOW_FULLSCREEN_CHANGED: 'window:fullscreen-changed',
-} as const;
-// <<< GENERATED-CHANNELS
-
-// >>> GENERATED-CAPABILITIES — written by scripts/generate-preload-channels.mjs from shared/capabilities.ts. Do not edit by hand.
-const PROTOCOL_VERSION = 1;
-const DESKTOP_WINDOW_CAPABILITIES = {
-  nativeWindows: true,
-  openInOs: true,
-  openExternal: true,
-  git: true,
-  themePictures: true,
-  themeRigs: true,
-  nativeSessions: true,
-  chatgptAccount: true,
-  buddy: true,
-  projectWrites: true,
-  contentSearch: true,
-  liveHandoff: true,
-  sessionRecord: true,
-  assistantBrowser: true,
-  programs: true,
-  claudeCode: true,
-  cloudSync: true,
-  pages: true,
-} as const;
-// <<< GENERATED-CAPABILITIES
 
 // The pushes `session.open`'s answer replays through the live listeners (see session.play below). A list, not "anything", so a
 // confused answer cannot make this window emit a channel it never meant to (an ipcRenderer.emit of an arbitrary name).
@@ -631,8 +44,7 @@ const PLAYABLE_PUSHES = new Set<string>([
 ]);
 
 // ── Hitch recorder, renderer half (2026-10-05) ─────────────────────────────────────────
-// WHY here: the sandboxed preload cannot import another module, and a second preload file
-// would need its own per-window registration. The main half (hitch-recorder.ts) documents
+// WHY here: a second preload file would need its own per-window registration. The main half (hitch-recorder.ts) documents
 // what is and is not recorded; this half only OBSERVES what the browser already measured:
 // it adds no work when nothing is slow (the observers call back only for a >50 ms frame or
 // a >=104 ms interaction) and never reads text, keys or element content. Desktop only —
@@ -1054,7 +466,13 @@ const browserListen = (ch: string) => (cb: (v: any) => void) => {
   return () => { ipcRenderer.removeListener(ch, h); };
 };
 
+// The requests shared with the phone page. Windows are not on a network, so the wait option is dropped.
+const shared = bridgeMethods({ call: (channel, ...rest) => ipcRenderer.invoke(channel, ...rest.slice(0, 1)) });
+
 contextBridge.exposeInMainWorld('claude', {
+  setFavorites: shared.setFavorites,
+  getIncognito: shared.getIncognito,
+  setIncognito: shared.setIncognito,
   // Dev-instance descriptor from `run-dev.sh --label` (YOUCODED_DEV_LABEL). The
   // StatusBar version pill shows it so concurrent dev instances are tellable
   // apart FROM INSIDE the window: the OS window title is set too, but KDE/Wayland
@@ -1080,25 +498,15 @@ contextBridge.exposeInMainWorld('claude', {
   // and keep the previously saved value, which a resolved failure would paint
   // over as success.
   sessionNaming: {
-    get: () => ipcRenderer.invoke(IPC.SESSION_NAMING_GET),
+    ...shared.sessionNaming,
     set: (value: unknown) => unwrap(ipcRenderer.invoke(IPC.SESSION_NAMING_SET, { value })),
-    title: (sessionId: string, fallback: string) =>
-      ipcRenderer.invoke(IPC.SESSION_NAMING_TITLE, { sessionId, fallback }),
     rename: (sessionId: string, title: string) =>
       unwrap(ipcRenderer.invoke(IPC.SESSION_NAMING_RENAME, { sessionId, title })),
   },
   session: {
+    ...shared.session,
     // WHY: begin returns the pending token immediately; wait is a separate bounded observation.
-    handoff: {
-      begin: (conversationId: string, provider: 'claude' | 'native', create?: import('../shared/types').HandoffCreateParams) => ipcRenderer.invoke(IPC.HANDOFF_BEGIN, { conversationId, provider, create }) as Promise<import('../shared/types').HandoffAttemptResult>,
-      status: (id: string) => ipcRenderer.invoke(IPC.HANDOFF_STATUS, { id }) as Promise<import('../shared/types').HandoffAttemptResult>,
-      wait: (id: string) => ipcRenderer.invoke(IPC.HANDOFF_WAIT, { id }) as Promise<import('../shared/types').HandoffAttemptResult>,
-      retry: (id: string) => ipcRenderer.invoke(IPC.HANDOFF_RETRY, { id }) as Promise<import('../shared/types').HandoffAttemptResult>,
-      savedCopy: (id: string, consent: boolean) => ipcRenderer.invoke(IPC.HANDOFF_SAVED_COPY, { id, consent }) as Promise<import('../shared/types').HandoffAttemptResult>,
-      // WHY: force is separate from saved-copy consent and names the exact holder shown to the user.
-      force: (id: string, consent: boolean, expectedHolderId: string) => ipcRenderer.invoke(IPC.HANDOFF_FORCE, { id, consent, expectedHolderId }) as Promise<import('../shared/types').HandoffAttemptResult>,
-      cancel: (id: string) => ipcRenderer.invoke(IPC.HANDOFF_CANCEL, { id }) as Promise<import('../shared/types').HandoffAttemptResult>,
-    },
+    handoff: shared.session.handoff,
     create: (opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native'; model?: string }) =>
       ipcRenderer.invoke(IPC.SESSION_CREATE, opts),
     // The ONE way a conversation is filled (one-core R5-2; the host half is main/session-open.ts): the newest page, the record's recent
@@ -1109,8 +517,6 @@ contextBridge.exposeInMainWorld('claude', {
     // End a PHONE's watch of one conversation (one-core R5-3). A window has no such thing (its audience is ownership), so the
     // computer's door answers ok and changes nothing; this exists so the bridge has one shape on every screen.
     unwatch: (sessionId: string) => ipcRenderer.invoke(IPC.SESSION_UNWATCH, { sessionId }),
-    peerTitles: () => ipcRenderer.invoke(IPC.SESSION_PEER_TITLES) as Promise<Record<string, string>>,
-    stopWorkflow: (sessionId: string, name?: string) => ipcRenderer.invoke(IPC.SESSION_WORKFLOW_STOP, { sessionId, name }),
     // Hand pushes (an open's `before` / `after`) to the SAME listeners a live push reaches. `ipcRenderer` is an event emitter, so
     // emitting the channel locally runs exactly the handlers `on.*` registered, with no second set of rules for a filled window.
     onRefill: (cb: (sessionId: string) => void) => {
@@ -1124,15 +530,10 @@ contextBridge.exposeInMainWorld('claude', {
         try { ipcRenderer.emit(p.type, {}, p.payload); } catch (e) { console.error('[preload] replayed push failed:', p.type, e); }
       }
     },
-    destroy: (sessionId: string) =>
-      ipcRenderer.invoke(IPC.SESSION_DESTROY, { sessionId }),
     list: () => ipcRenderer.invoke(IPC.SESSION_LIST),
     // The desktop talks over IPC, so there is no connection to be down. Present on both
     // bridges so the composer can ask without knowing which one it has.
     canSend: () => true,
-    // One device at a time answers a menu by verified navigation — the lock
-    // lives in main (menu-answer-lock.ts), shared with the remote host.
-    menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> => ipcRenderer.invoke(IPC.SESSION_MENU_LOCK, { sessionId, holder, action }),
     sendInput: (sessionId: string, text: string, notice?: 'model-switch', sendId?: string) =>
       ipcRenderer.send(IPC.SESSION_INPUT, { sessionId, text, notice, sendId }),
     queue: { action: (sessionId: string, action: import('../shared/conversation-queue-channel-types').ConversationQueueAction) => ipcRenderer.invoke(IPC.SESSION_QUEUE_ACTION, { sessionId, action }) },
@@ -1153,41 +554,13 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.send(IPC.TERMINAL_REPAINT, { sessionId }),
     respondToPermission: (requestId: string, decision: object) =>
       ipcRenderer.invoke(IPC.PERMISSION_RESPOND, { requestId, decision }),
-    // includeOpen: also list the chats open right now, marked `open` (a page's chat list; the Resume list leaves them out).
-    browse: (opts?: { includeOpen?: boolean }): Promise<any[]> =>
-      ipcRenderer.invoke(IPC.SESSION_BROWSE, opts?.includeOpen ? { includeOpen: true } : undefined),
-    switch: (sessionId: string) =>
-      ipcRenderer.invoke(IPC.SESSION_SWITCH, { sessionId }),
     // Remote access batch 2 (§2): report this window's selection to main, which
     // caches it per window so a phone's first connect opens what the desktop shows.
     noteSelected: (sessionId: string | null) =>
       ipcRenderer.send(IPC.SESSION_SELECTED, { sessionId }),
-    // Mark/unmark a session flag (complete, priority, helpful, …).
-    // Persists in conversation-index.json and rides the existing sync pipeline.
-    setFlag: (sessionId: string, flag: string, value: boolean) =>
-      ipcRenderer.invoke(IPC.SESSION_SET_FLAG, { sessionId, flag, value }),
-    // Toggle a custom user tag on a session (persists in conversation-index.json).
-    setTag: (sessionId: string, tagId: string, value: boolean) =>
-      ipcRenderer.invoke(IPC.SESSION_SET_TAG, { sessionId, tagId, value }),
-    // Set the freeform note on a session.
-    setNote: (sessionId: string, note: string) =>
-      ipcRenderer.invoke(IPC.SESSION_SET_NOTE, { sessionId, note }),
-    // Read a session's applied tag ids + note (used by the in-session Tag chip).
-    getMeta: (sessionId: string): Promise<SessionMetaResult> =>
-      ipcRenderer.invoke(IPC.SESSION_GET_META, { sessionId }),
-    // Welcome back (design §3): conversation ids open at the last shutdown.
-    reopenList: (): Promise<ReopenEntry[]> =>
-      ipcRenderer.invoke(IPC.SESSION_REOPEN_LIST),
-    forgetReopen: (ids: string[]): Promise<{ ok: boolean }> =>
-      ipcRenderer.invoke(IPC.SESSION_FORGET_REOPEN, { ids }),
   },
   // Tag registry CRUD (custom user-defined tags shared across sessions).
-  tags: {
-    list: () => ipcRenderer.invoke('tags:list'),
-    create: (label: string, color: string) => ipcRenderer.invoke('tags:create', { label, color }),
-    update: (id: string, patch: object) => ipcRenderer.invoke('tags:update', { id, patch }),
-    delete: (id: string) => ipcRenderer.invoke('tags:delete', { id }),
-  },
+  tags: shared.tags,
   on: {
     sessionCreated: (cb: (info: any) => void) => {
       const handler = (_e: IpcRendererEvent, info: any) => cb(info);
@@ -1339,46 +712,14 @@ contextBridge.exposeInMainWorld('claude', {
   // computer's record, one-core R5-2.)
   fireRemoteAttentionChanged: (payload: { sessionId: string; state: string }) =>
     ipcRenderer.send(IPC.REMOTE_ATTENTION_CHANGED, payload),
-  skills: {
-    list: (): Promise<any[]> => ipcRenderer.invoke(IPC.SKILLS_LIST),
-    listMarketplace: (filters?: any): Promise<any[]> => ipcRenderer.invoke(IPC.SKILLS_LIST_MARKETPLACE, filters),
-    search: (query: string): Promise<any[]> => ipcRenderer.invoke(IPC.SKILLS_SEARCH, { query }),
-    install: (id: string): Promise<void> => ipcRenderer.invoke(IPC.SKILLS_INSTALL, { id }),
-    uninstall: (id: string): Promise<void> => ipcRenderer.invoke(IPC.SKILLS_UNINSTALL, { id }),
-    getFavorites: (): Promise<string[]> => ipcRenderer.invoke(IPC.SKILLS_GET_FAVORITES),
-    setFavorite: (id: string, favorited: boolean): Promise<void> => ipcRenderer.invoke(IPC.SKILLS_SET_FAVORITE, { id, favorited }),
-    getChips: (): Promise<any[]> => ipcRenderer.invoke(IPC.SKILLS_GET_CHIPS),
-    setChips: (chips: any[]): Promise<void> => ipcRenderer.invoke(IPC.SKILLS_SET_CHIPS, { chips }),
-    publish: (id: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_PUBLISH, { id }),
-    getShareLink: (id: string): Promise<string> => ipcRenderer.invoke(IPC.SKILLS_GET_SHARE_LINK, { id }),
-    importFromLink: (encoded: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_IMPORT_FROM_LINK, { encoded }),
-    getCuratedDefaults: (): Promise<string[]> => ipcRenderer.invoke(IPC.SKILLS_GET_CURATED_DEFAULTS),
-    getFeatured: (): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_GET_FEATURED),
-    // Phase 3b: update an already-installed plugin
-    update: (id: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_UPDATE, { id }),
-  },
-  commands: {
-    list: (): Promise<any[]> => ipcRenderer.invoke(IPC.COMMANDS_LIST),
-  },
+  skills: shared.skills,
+  commands: shared.commands,
   // Phase 3: unified marketplace APIs (packages map, per-entry config)
-  marketplace: {
-    getPackages: (): Promise<Record<string, any>> => ipcRenderer.invoke(IPC.MARKETPLACE_GET_PACKAGES),
-    // In-app file viewer — returns { content, source, path } or { error }.
-    readComponent: (args: { pluginId: string; kind: 'skill' | 'command' | 'agent'; name: string }): Promise<any> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_READ_COMPONENT, args),
-  },
+  marketplace: shared.marketplace,
   // Marketplace redesign Phase 3 — integrations as a first-class content kind.
   // Scaffold only: list/status return real data from integrations.json, but
   // install/uninstall/configure are stubbed pending Google OAuth work.
-  integrations: {
-    list: (): Promise<any> => ipcRenderer.invoke(IPC.INTEGRATIONS_LIST),
-    install: (slug: string): Promise<any> => ipcRenderer.invoke(IPC.INTEGRATIONS_INSTALL, { slug }),
-    uninstall: (slug: string): Promise<any> => ipcRenderer.invoke(IPC.INTEGRATIONS_UNINSTALL, { slug }),
-    status: (slug: string): Promise<any> => ipcRenderer.invoke(IPC.INTEGRATIONS_STATUS, { slug }),
-    configure: (slug: string, settings: Record<string, any>): Promise<any> =>
-      ipcRenderer.invoke(IPC.INTEGRATIONS_CONFIGURE, { slug, settings }),
-    connect: (slug: string): Promise<any> => ipcRenderer.invoke(IPC.INTEGRATIONS_CONNECT, { slug }),
-  },
+  integrations: shared.integrations,
   // Returns the raw process.platform code so the renderer can gate UI (e.g.
   // hide Install buttons on macOS-only integrations when running on Windows).
   getPlatform: (): Promise<'darwin' | 'win32' | 'linux' | 'android'> =>
@@ -1403,72 +744,13 @@ contextBridge.exposeInMainWorld('claude', {
   // (structuredClone drops Error fields). signedIn is a pure local read; user may
   // lazily heal via /auth/me; signOut best-effort revokes the session server-side
   // before the local clear. None of those three wrap in ApiResult.
-  account: {
-    start: (): Promise<ApiResult<AuthStartResponse>> =>
-      ipcRenderer.invoke(IPC.ACCOUNT_START),
-    poll: (deviceCode: string): Promise<ApiResult<AuthPollResponse>> =>
-      ipcRenderer.invoke(IPC.ACCOUNT_POLL, { deviceCode }),
-    signedIn: (): Promise<boolean> =>
-      ipcRenderer.invoke(IPC.ACCOUNT_SIGNED_IN),
-    user: (): Promise<MarketplaceUser | null> =>
-      ipcRenderer.invoke(IPC.ACCOUNT_USER),
-    // Force a /auth/me round-trip and return the fresh profile (null if signed
-    // out or 401-cleared). No ApiResult wrapper — same raw shape as user().
-    refresh: (): Promise<MarketplaceUser | null> =>
-      ipcRenderer.invoke(IPC.ACCOUNT_REFRESH),
-    signOut: (): Promise<void> =>
-      ipcRenderer.invoke(IPC.ACCOUNT_SIGN_OUT),
-    signOutAll: (): Promise<ApiResult<void>> =>
-      ipcRenderer.invoke(IPC.ACCOUNT_SIGN_OUT_ALL),
-    updateProfile: (displayName: string): Promise<ApiResult<{ display_name: string }>> =>
-      ipcRenderer.invoke(IPC.ACCOUNT_UPDATE_PROFILE, { displayName }),
-    setHandle: (handle: string): Promise<ApiResult<{ handle: string }>> =>
-      ipcRenderer.invoke(IPC.ACCOUNT_SET_HANDLE, { handle }),
-    deleteAccount: (): Promise<ApiResult<void>> =>
-      ipcRenderer.invoke(IPC.ACCOUNT_DELETE),
-    // Export all account data. Resolves to { path } on save, { canceled: true }
-    // on cancel, or { ok:false, status, error } on fetch failure — NOT ApiResult.
-    exportData: (): Promise<{ path: string } | { canceled: true } | { ok: false; status: number; error: string }> =>
-      ipcRenderer.invoke(IPC.ACCOUNT_EXPORT),
-  },
+  account: shared.account,
   // Social graph (accounts Phase 2) — friends / requests / blocks. Every method
   // returns ApiResult so the renderer can read .status (404 unknown/blocked
   // handle, 429 caps, 400 self-request). Args are positional to match the
   // ipcMain.handle signatures in social-handlers.ts.
   social: {
-    lookupHandle: (handle: string): Promise<ApiResult<unknown>> =>
-      ipcRenderer.invoke(IPC.SOCIAL_LOOKUP_HANDLE, { handle }),
-    sendRequest: (handle: string): Promise<ApiResult<unknown>> =>
-      ipcRenderer.invoke(IPC.SOCIAL_SEND_REQUEST, { handle }),
-    listRequests: (): Promise<ApiResult<unknown>> =>
-      ipcRenderer.invoke(IPC.SOCIAL_LIST_REQUESTS),
-    acceptRequest: (id: string): Promise<ApiResult<unknown>> =>
-      ipcRenderer.invoke(IPC.SOCIAL_ACCEPT_REQUEST, { id }),
-    declineRequest: (id: string): Promise<ApiResult<unknown>> =>
-      ipcRenderer.invoke(IPC.SOCIAL_DECLINE_REQUEST, { id }),
-    cancelRequest: (id: string): Promise<ApiResult<unknown>> =>
-      ipcRenderer.invoke(IPC.SOCIAL_CANCEL_REQUEST, { id }),
-    listFriends: (): Promise<ApiResult<unknown>> =>
-      ipcRenderer.invoke(IPC.SOCIAL_LIST_FRIENDS),
-    unfriend: (userId: string): Promise<ApiResult<unknown>> =>
-      ipcRenderer.invoke(IPC.SOCIAL_UNFRIEND, { userId }),
-    block: (userId: string): Promise<ApiResult<unknown>> =>
-      ipcRenderer.invoke(IPC.SOCIAL_BLOCK, { userId }),
-    unblock: (userId: string): Promise<ApiResult<unknown>> =>
-      ipcRenderer.invoke(IPC.SOCIAL_UNBLOCK, { userId }),
-    listBlocks: (): Promise<ApiResult<unknown>> =>
-      ipcRenderer.invoke(IPC.SOCIAL_LIST_BLOCKS),
-    // Presence socket. connect/disconnect/send return { ok: true };
-    // all real data arrives asynchronously via onPresenceEvent. message is
-    // passed positionally (matches the ipcMain.handle signature).
-    presenceConnect: (opts?: { hidden?: boolean }): Promise<{ ok: true }> => // hidden = incognito (presence-socket.ts)
-      ipcRenderer.invoke(IPC.SOCIAL_PRESENCE_CONNECT, opts ?? {}),
-    presenceDisconnect: (): Promise<{ ok: true }> =>
-      ipcRenderer.invoke(IPC.SOCIAL_PRESENCE_DISCONNECT),
-    // presenceSend returns an honest receipt: { ok:false, status:0, message }
-    // when no socket is connected (the frame would otherwise silently drop).
-    presenceSend: (message: Record<string, unknown>): Promise<{ ok: true } | { ok: false; status: number; message: string }> =>
-      ipcRenderer.invoke(IPC.SOCIAL_PRESENCE_SEND, { message }),
+    ...shared.social,
     // Subscribe to relayed presence events (server frames + synthetic
     // connection-state events). Returns an unsubscribe that removes the listener
     // — same pattern as onChatExportSnapshot above.
@@ -1480,26 +762,7 @@ contextBridge.exposeInMainWorld('claude', {
   },
   // Marketplace write endpoints — all return ApiResult so the renderer can
   // surface install-gate (403) vs. generic errors.
-  marketplaceApi: {
-    install: (pluginId: string): Promise<ApiResult<void>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_INSTALL, { pluginId }),
-    rate: (input: PostRatingInput): Promise<ApiResult<{ hidden: boolean }>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_RATE, input),
-    deleteRating: (pluginId: string): Promise<ApiResult<void>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_RATE_DELETE, { pluginId }),
-    likeTheme: (themeId: string): Promise<ApiResult<{ liked: boolean }>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_THEME_LIKE, { themeId }),
-    thumb: (input: { plugin_id: string; value: 'up' | 'down' | null }): Promise<ApiResult<{ vote: 'up' | 'down' | null; thumbs_up: number; thumbs_down: number }>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_THUMB, input),
-    myThumb: (pluginId: string): Promise<ApiResult<{ vote: 'up' | 'down' | null; thumbs_up: number; thumbs_down: number }>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_THUMB_GET, { plugin_id: pluginId }),
-    comment: (input: { plugin_id: string; text: string }): Promise<ApiResult<{ id: string; hidden: boolean }>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_COMMENT, input),
-    report: (input: { rating_user_id: string; rating_plugin_id: string; reason?: string }): Promise<ApiResult<void>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_REPORT, input),
-    reportItem: (input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<void>> =>
-      ipcRenderer.invoke(IPC.MARKETPLACE_REPORT_ITEM, input),
-  },
+  marketplaceApi: shared.marketplaceApi,
   dialog: {
     openFile: (): Promise<string[]> =>
       ipcRenderer.invoke(IPC.DIALOG_OPEN_FILE),
@@ -1532,18 +795,11 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.OPEN_PATH, { filePath }),
   },
   update: {
-    changelog: (opts: { forceRefresh: boolean }): Promise<ChangelogIpcResult> =>
-      ipcRenderer.invoke(IPC.UPDATE_CHANGELOG, opts),
+    ...shared.update,
     download: () => ipcRenderer.invoke(IPC.UPDATE_DOWNLOAD),
     cancel: (jobId: string) => ipcRenderer.invoke(IPC.UPDATE_CANCEL, { jobId }),
     launch: (jobId: string, filePath: string) => ipcRenderer.invoke(IPC.UPDATE_LAUNCH, { jobId, filePath }),
     getCachedDownload: (version: string) => ipcRenderer.invoke(IPC.UPDATE_GET_CACHED_DOWNLOAD, { version }),
-    // Shared UpdateBetaChannelState documents saved versus effective channel.
-    getBetaChannel: (): Promise<import('../shared/update-install-types').UpdateBetaChannelState> => ipcRenderer.invoke(IPC.UPDATE_GET_BETA_CHANNEL),
-    setBetaChannel: (enabled: boolean): Promise<import('../shared/update-install-types').UpdateBetaChannelState> => ipcRenderer.invoke(IPC.UPDATE_SET_BETA_CHANNEL, { enabled }),
-    // "Install updates automatically" (#183); {supported:false} where there is no in-app updater.
-    getAutoInstall: (): Promise<import('../shared/update-install-types').UpdateAutoInstallState> => ipcRenderer.invoke(IPC.UPDATE_GET_AUTO_INSTALL),
-    setAutoInstall: (enabled: boolean): Promise<import('../shared/update-install-types').UpdateAutoInstallState> => ipcRenderer.invoke(IPC.UPDATE_SET_AUTO_INSTALL, { enabled }),
     // Restart to update (#183 T3).
     restartToUpdate: (): Promise<import('../shared/update-install-types').UpdateRestartResult> => ipcRenderer.invoke(IPC.UPDATE_RESTART_TO_UPDATE),
     onInstallProgress: (handler: (ev: import('../shared/update-install-types').UpdateInstallProgressEvent) => void) => {
@@ -1558,22 +814,15 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   remote: {
-    getConfig: () => ipcRenderer.invoke(IPC.REMOTE_GET_CONFIG),
-    setPassword: (password: string) => ipcRenderer.invoke(IPC.REMOTE_SET_PASSWORD, password),
-    setConfig: (updates: { enabled?: boolean }) =>
-      ipcRenderer.invoke(IPC.REMOTE_SET_CONFIG, updates),
-    detectTailscale: () => ipcRenderer.invoke(IPC.REMOTE_DETECT_TAILSCALE),
-    getClientCount: () => ipcRenderer.invoke(IPC.REMOTE_GET_CLIENT_COUNT),
-    getStatus: () => ipcRenderer.invoke(IPC.REMOTE_STATUS),
+    ...shared.remote,
     onStatus: (cb: (status: unknown) => void) => {
       const listener = (_e: unknown, status: unknown) => cb(status);
       ipcRenderer.on(IPC.REMOTE_STATUS, listener);
       return () => ipcRenderer.removeListener(IPC.REMOTE_STATUS, listener);
     },
     devices: {
+      ...shared.remote.devices,
       list: () => ipcRenderer.invoke(IPC.REMOTE_DEVICES_LIST),
-      rename: (deviceId: string, name: string) => ipcRenderer.invoke(IPC.REMOTE_DEVICES_RENAME, { deviceId, name }),
-      unpair: (deviceId: string) => ipcRenderer.invoke(IPC.REMOTE_DEVICES_UNPAIR, { deviceId }),
     },
     installTailscale: () => ipcRenderer.invoke(IPC.REMOTE_INSTALL_TAILSCALE),
     authTailscale: () => ipcRenderer.invoke(IPC.REMOTE_AUTH_TAILSCALE),
@@ -1583,18 +832,9 @@ contextBridge.exposeInMainWorld('claude', {
     rehydrate: () => ipcRenderer.invoke(IPC.REMOTE_REHYDRATE),
     reportFill: (_report: { round?: number; failed?: number }) => {},
   },
-  model: {
-    getPreference: (): Promise<string> => ipcRenderer.invoke(IPC.MODEL_GET_PREFERENCE),
-    setPreference: (model: string): Promise<boolean> => ipcRenderer.invoke(IPC.MODEL_SET_PREFERENCE, { model }),
-    readLastModel: (transcriptPath: string): Promise<string | null> => ipcRenderer.invoke(IPC.MODEL_READ_LAST, { transcriptPath }),
-  },
+  model: shared.model,
   appearance: {
-    get: (): Promise<{ theme?: string; themeCycle?: string[]; reducedEffects?: boolean; showTimestamps?: boolean; lookOverrides?: Record<string, unknown> } | null> =>
-      ipcRenderer.invoke(IPC.APPEARANCE_GET),
-    // Accepts arbitrary appearance prefs — lookOverrides holds the user's global
-    // look choices laid over every theme (renderer themes/look-overrides.ts)
-    set: (prefs: { theme?: string; themeCycle?: string[]; reducedEffects?: boolean; showTimestamps?: boolean; lookOverrides?: Record<string, unknown> }): Promise<boolean> =>
-      ipcRenderer.invoke(IPC.APPEARANCE_SET, prefs),
+    ...shared.appearance,
     // Multi-window appearance sync: any window calling broadcast forwards its
     // change to every OTHER peer window so ThemeProvider can apply it without
     // reading from disk. onSync receives those forwards.
@@ -1604,133 +844,42 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.APPEARANCE_SYNC, h);
       return () => ipcRenderer.removeListener(IPC.APPEARANCE_SYNC, h);
     },
-    favoriteTheme: (slug: string, favorited: boolean): Promise<string[]> =>
-      ipcRenderer.invoke(IPC.APPEARANCE_FAVORITE_THEME, { slug, favorited }),
     getFavoriteThemes: (): Promise<string[]> =>
       ipcRenderer.invoke(IPC.APPEARANCE_GET_FAVORITE_THEMES),
   },
-  defaults: {
-    get: (): Promise<{ skipPermissions: boolean; model: string; projectFolder: string }> =>
-      ipcRenderer.invoke(IPC.DEFAULTS_GET),
-    set: (updates: Partial<{ skipPermissions: boolean; model: string; projectFolder: string }>): Promise<any> =>
-      ipcRenderer.invoke(IPC.DEFAULTS_SET, updates),
-  },
+  defaults: shared.defaults,
   // Anonymous analytics opt-out — read/write the gate that analytics-service
   // checks on launch. Default state is ON; users flip from About → Privacy.
-  analytics: {
-    getOptIn: (): Promise<boolean> => ipcRenderer.invoke(IPC.ANALYTICS_GET_OPT_IN),
-    setOptIn: (enabled: boolean): Promise<void> =>
-      ipcRenderer.invoke(IPC.ANALYTICS_SET_OPT_IN, { enabled }),
-  },
+  analytics: shared.analytics,
   // Claude Code settings.json — used by Preferences panel (/config intercept).
   // Field names follow Claude Code's schema; dot-paths supported (e.g. 'permissions.defaultMode').
   settings: {
-    get: (field: string): Promise<unknown> => ipcRenderer.invoke(IPC.SETTINGS_GET, { field }),
-    set: (field: string, value: unknown): Promise<boolean> => ipcRenderer.invoke(IPC.SETTINGS_SET, { field, value }),
+    ...shared.settings,
     // Card #11 a: asked once at start-up; answers the backup's path the first time after a repair, then null.
     takeRepairNotice: (): Promise<{ backupPath: string } | null> => ipcRenderer.invoke(IPC.SETTINGS_REPAIR_NOTICE),
   },
   // Fast mode + effort level — local-only state for /fast and /effort UI.
-  modes: {
-    get: (): Promise<{ fast: boolean; effort: string }> => ipcRenderer.invoke(IPC.MODES_GET),
-    set: (modes: { fast?: boolean; effort?: string }): Promise<any> => ipcRenderer.invoke(IPC.MODES_SET, modes),
-  },
-  folders: {
-    list: (): Promise<any[]> => ipcRenderer.invoke(IPC.FOLDERS_LIST),
-    add: (folderPath: string, nickname?: string): Promise<any> => ipcRenderer.invoke(IPC.FOLDERS_ADD, { folderPath, nickname }),
-    remove: (folderPath: string): Promise<boolean> => ipcRenderer.invoke(IPC.FOLDERS_REMOVE, { folderPath }),
-    rename: (folderPath: string, nickname: string): Promise<boolean> => ipcRenderer.invoke(IPC.FOLDERS_RENAME, { folderPath, nickname }),
-    setDescription: (folderPath: string, description: string): Promise<boolean> =>
-      ipcRenderer.invoke(IPC.FOLDERS_SET_DESCRIPTION, { folderPath, description }),
-  },
+  modes: shared.modes,
+  folders: shared.folders,
   // Settings → Development feature (bug report, contribute, known issues)
-  dev: {
-    logTail: (maxLines: number) =>
-      ipcRenderer.invoke(IPC.DEV_LOG_TAIL, maxLines),
-    diagnostics: (): Promise<string> =>
-      ipcRenderer.invoke(IPC.DEV_DIAGNOSTICS),
-    summarizeIssue: (args: { kind: 'bug' | 'feature'; description: string; log?: string }) =>
-      ipcRenderer.invoke(IPC.DEV_SUMMARIZE_ISSUE, args),
-    submitIssue: (args: { kind: 'bug' | 'feature'; title: string; summary: string; description: string; log?: string; label: 'bug' | 'enhancement' }) =>
-      ipcRenderer.invoke(IPC.DEV_SUBMIT_ISSUE, args),
-    setupWorkspace: () =>
-      ipcRenderer.invoke(IPC.DEV_SETUP_WORKSPACE),
-    setupStatus: () =>
-      ipcRenderer.invoke(IPC.DEV_SETUP_STATUS),
-    clearSetupStatus: () =>
-      ipcRenderer.invoke(IPC.DEV_SETUP_CLEAR),
-    openSessionIn: (args: { cwd: string; initialInput?: string }) =>
-      ipcRenderer.invoke(IPC.DEV_OPEN_SESSION_IN, args),
-  },
+  dev: shared.dev,
   off: (channel: string, handler: (...args: any[]) => void) =>
     ipcRenderer.removeListener(channel, handler),
   sync: {
-    getStatus: () => ipcRenderer.invoke(IPC.SYNC_GET_STATUS),
-    getConfig: () => ipcRenderer.invoke(IPC.SYNC_GET_CONFIG),
-    setConfig: (updates: any) => ipcRenderer.invoke(IPC.SYNC_SET_CONFIG, { updates }),
+    ...shared.sync,
     force: () => ipcRenderer.invoke(IPC.SYNC_FORCE),
-    getLog: (lines?: number) => ipcRenderer.invoke(IPC.SYNC_GET_LOG, { lines }),
-    dismissWarning: (warning: string) => ipcRenderer.invoke(IPC.SYNC_DISMISS_WARNING, { warning }),
-    // Sets an unreadable backup-settings file aside so backups can be set up again (backup fixes 2026-11-18).
-    startFresh: () => ipcRenderer.invoke(IPC.SYNC_START_FRESH),
-    // V2: Per-instance backend management
-    addBackend: (instance: any) => ipcRenderer.invoke('sync:add-backend', instance),
-    removeBackend: (id: string) => ipcRenderer.invoke('sync:remove-backend', { id }),
-    updateBackend: (id: string, updates: any) => ipcRenderer.invoke('sync:update-backend', { id, updates }),
-    pushBackend: (id: string) => ipcRenderer.invoke('sync:push-backend', { id }),
-    openFolder: (id: string) => ipcRenderer.invoke('sync:open-folder', { id }),
     // Guided setup wizard
     setup: {
-      checkPrereqs: (backend: string) => ipcRenderer.invoke('sync:setup:check-prereqs', { backend }),
-      installRclone: () => ipcRenderer.invoke('sync:setup:install-rclone'),
-      checkGdrive: () => ipcRenderer.invoke('sync:setup:check-gdrive'),
+      ...shared.sync.setup,
       authGdrive: (existingRemote?: string) => ipcRenderer.invoke('sync:setup:auth-gdrive', existingRemote ? { existingRemote } : undefined),
       authGithub: () => ipcRenderer.invoke('sync:setup:auth-github'),
-      createRepo: (repoName: string) => ipcRenderer.invoke('sync:setup:create-repo', { repoName }),
     },
   },
   // Cross-device sync spaces (spec 2026-07-03) — the new folder-based sync
   // engine. Kept as its own namespace so it never entangles with the legacy
   // sync.* backup API above.
   syncSpaces: {
-    status: () => ipcRenderer.invoke(IPC.SYNC_SPACES_STATUS),
-    enable: (enabled: boolean) => ipcRenderer.invoke(IPC.SYNC_SPACES_ENABLE, { enabled }),
-    // Optional spaceId narrows to one space (Project View "Sync now"); omit for all.
-    syncNow: (spaceId?: string) => ipcRenderer.invoke(IPC.SYNC_SPACES_SYNC_NOW, { spaceId }),
-    createProject: (name: string) => ipcRenderer.invoke(IPC.SYNC_SPACES_CREATE_PROJECT, { name }),
-    // Spec §3 import: move an existing folder into ~/YouCoded/Projects/<name>.
-    importProject: (sourcePath: string, name: string) =>
-      ipcRenderer.invoke(IPC.SYNC_SPACES_IMPORT_PROJECT, { sourcePath, name }),
-    // Cross-device rename (display-name only) + stop-syncing (2026-07-12).
-    renameProject: (name: string, displayName: string) =>
-      ipcRenderer.invoke(IPC.SYNC_SPACES_RENAME_PROJECT, { name, displayName }),
-    stopProject: (name: string) =>
-      ipcRenderer.invoke(IPC.SYNC_SPACES_STOP_PROJECT, { name }),
-    // Remove = stop syncing + off every device's lists; files and GitHub untouched (backlog row 10).
-    removeProject: (name: string) =>
-      ipcRenderer.invoke(IPC.SYNC_SPACES_REMOVE_PROJECT, { name }),
-    // Synced project description — payload-object shape, same convention
-    // as renameProject above.
-    setProjectDescription: (name: string, description: string) =>
-      ipcRenderer.invoke(IPC.SYNC_SPACES_SET_PROJECT_DESCRIPTION, { name, description }),
-    // Conversation-lease takeover. The Resume Browser calls
-    // leaseQuery before resuming a store-backed row; if held elsewhere it offers
-    // leaseTakeover (ask-hand-off), falling back to leaseForce on timeout.
-    leaseQuery: (claudeSessionId: string) =>
-      ipcRenderer.invoke(IPC.SYNC_SPACES_LEASE_QUERY, { claudeSessionId }),
-    leaseTakeover: (claudeSessionId: string) =>
-      ipcRenderer.invoke(IPC.SYNC_SPACES_LEASE_TAKEOVER, { claudeSessionId }),
-    leaseForce: (claudeSessionId: string) =>
-      ipcRenderer.invoke(IPC.SYNC_SPACES_LEASE_FORCE, { claudeSessionId }),
-    // Device registry: the "Your devices" list marks the
-    // current machine with self:true; renameDevice sets a friendly label.
-    listDevices: () => ipcRenderer.invoke(IPC.SYNC_SPACES_LIST_DEVICES),
-    renameDevice: (id: string, name: string) =>
-      ipcRenderer.invoke(IPC.SYNC_SPACES_RENAME_DEVICE, { id, name }),
-    // removeDevice forgets a row whose device is gone. A LIVE device re-registers
-    // itself on its next launch — that's intended, not a bug.
-    removeDevice: (id: string) =>
-      ipcRenderer.invoke(IPC.SYNC_SPACES_REMOVE_DEVICE, { id }),
+    ...shared.syncSpaces,
     // Returns an unsubscribe function — callers MUST invoke it on unmount to
     // avoid leaking listeners across mounts.
     onEvent: (cb: (e: unknown) => void) => {
@@ -1744,15 +893,7 @@ contextBridge.exposeInMainWorld('claude', {
   // requests and the connect-done push event. The access token NEVER crosses this
   // boundary — only the public status/login/error fields do.
   github: {
-    status: () => ipcRenderer.invoke(IPC.GITHUB_STATUS),
-    // Returns {userCode, verificationUri, expiresAt} AND begins main-side polling;
-    // completion arrives via onConnectDone below.
-    connectStart: () => ipcRenderer.invoke(IPC.GITHUB_CONNECT_START),
-    connectCancel: () => ipcRenderer.invoke(IPC.GITHUB_CONNECT_CANCEL),
-    installGh: () => ipcRenderer.invoke(IPC.GITHUB_INSTALL_GH),
-    // Deletes the app's stored token (Settings → GitHub → Disconnect). Does NOT
-    // touch a gh CLI login — the app doesn't own that credential.
-    disconnect: () => ipcRenderer.invoke(IPC.GITHUB_DISCONNECT),
+    ...shared.github,
     // Push subscription — returns an unsubscribe function (callers MUST invoke it
     // on unmount to avoid leaking listeners across modal open/close cycles).
     onConnectDone: (cb: (payload: { ok: boolean; login?: string; error?: string }) => void) => {
@@ -1762,9 +903,6 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   getFavorites: () => ipcRenderer.invoke('favorites:get'),
-  setFavorites: (favorites: string[]) => ipcRenderer.invoke('favorites:set', favorites),
-  getIncognito: () => ipcRenderer.invoke('game:getIncognito'),
-  setIncognito: (incognito: boolean) => ipcRenderer.invoke('game:setIncognito', incognito),
   window: {
     minimize: () => ipcRenderer.invoke(IPC.WINDOW_MINIMIZE),
     maximize: () => ipcRenderer.invoke(IPC.WINDOW_MAXIMIZE),
@@ -1883,6 +1021,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.TRANSCRIPT_PAGE, req),
   },
   theme: {
+    ...shared.theme,
     list: () => ipcRenderer.invoke(IPC.THEME_LIST),
     readFile: (slug: string) => ipcRenderer.invoke(IPC.THEME_READ_FILE, { slug }),
     writeFile: (slug: string, content: string) => ipcRenderer.invoke(IPC.THEME_WRITE_FILE, { slug, content }),
@@ -1892,14 +1031,7 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener(IPC.THEME_RELOAD, wrapped);
     },
     marketplace: {
-      list: (filters?: any): Promise<any[]> => ipcRenderer.invoke(IPC.THEME_MARKETPLACE_LIST, filters),
-      detail: (slug: string): Promise<any> => ipcRenderer.invoke(IPC.THEME_MARKETPLACE_DETAIL, { slug }),
-      install: (slug: string): Promise<any> => ipcRenderer.invoke(IPC.THEME_MARKETPLACE_INSTALL, { slug }),
-      uninstall: (slug: string): Promise<any> => ipcRenderer.invoke(IPC.THEME_MARKETPLACE_UNINSTALL, { slug }),
-      // Phase 3b: re-install a theme at the same slug, overwriting files
-      update: (slug: string): Promise<any> => ipcRenderer.invoke(IPC.THEME_MARKETPLACE_UPDATE, { slug }),
-      publish: (slug: string): Promise<any> => ipcRenderer.invoke(IPC.THEME_MARKETPLACE_PUBLISH, { slug }),
-      generatePreview: (slug: string): Promise<string | null> => ipcRenderer.invoke(IPC.THEME_MARKETPLACE_GENERATE_PREVIEW, { slug }),
+      ...shared.theme.marketplace,
       // Publish-lifecycle: derive button state from registry + gh PRs + local content hash
       resolvePublishState: (slug: string): Promise<any> =>
         ipcRenderer.invoke(IPC.THEME_MARKETPLACE_RESOLVE_PUBLISH_STATE, { slug }),
@@ -2059,26 +1191,10 @@ contextBridge.exposeInMainWorld('claude', {
   // The Browser (2026-10-13): computer's own window only (capabilities.assistantBrowser); pictures arrive only for a
   // conversation this window asked to watch. Helpers browserInvoke/browserListen sit above exposeInMainWorld.
   browser: {
-    state: (sessionId: string) => browserInvoke(IPC.BROWSER_STATE, { sessionId }),
-    info: () => browserInvoke(IPC.BROWSER_INFO),
-    watch: (sessionId: string) => browserInvoke(IPC.BROWSER_WATCH, { sessionId }),
-    unwatch: (sessionId: string) => browserInvoke(IPC.BROWSER_UNWATCH, { sessionId }),
+    ...shared.browser,
     ackFrame: (sessionId: string) => ipcRenderer.send(IPC.BROWSER_FRAME_ACK, { sessionId }),
-    answer: (sessionId: string, promptId: string, answer: string) => browserInvoke(IPC.BROWSER_ANSWER, { sessionId, promptId, answer }),
-    openWindowForHandoff: (sessionId: string) => browserInvoke(IPC.BROWSER_OPEN_WINDOW_FOR_HANDOFF, { sessionId }),
-    setShowWindow: (show: boolean) => browserInvoke(IPC.BROWSER_SET_SHOW_WINDOW, { show }),
-    updateSettings: (patch: Record<string, unknown>) => browserInvoke(IPC.BROWSER_UPDATE_SETTINGS, patch),
-    removeSite: (host: string, form?: boolean) => browserInvoke(IPC.BROWSER_REMOVE_SITE, { host, form }),
-    clearSignins: () => browserInvoke(IPC.BROWSER_CLEAR_SIGNINS),
-    stop: () => browserInvoke(IPC.BROWSER_STOP),
-    closeSession: (sessionId: string) => browserInvoke(IPC.BROWSER_CLOSE_SESSION, { sessionId }),
-    download: () => browserInvoke(IPC.BROWSER_DOWNLOAD),
-    cancelDownload: () => browserInvoke(IPC.BROWSER_CANCEL_DOWNLOAD),
-    checkMyChrome: () => browserInvoke(IPC.BROWSER_CHECK_MY_CHROME),
-    open: (req: Record<string, unknown>) => browserInvoke(IPC.BROWSER_OPEN, req),
     input: (sessionId: string, event: unknown) => ipcRenderer.send(IPC.BROWSER_INPUT, { sessionId, event }),
     viewSize: (sessionId: string, width: number, height: number) => ipcRenderer.send(IPC.BROWSER_VIEW_SIZE, { sessionId, width, height }),
-    selection: (sessionId: string) => browserInvoke(IPC.BROWSER_SELECTION, { sessionId }),
     onState: browserListen(IPC.BROWSER_STATE_CHANGED),
     onFrame: browserListen(IPC.BROWSER_FRAME),
     onInfoChanged: browserListen(IPC.BROWSER_INFO_CHANGED),
@@ -2086,10 +1202,7 @@ contextBridge.exposeInMainWorld('claude', {
   // GPU / performance preference — read and write the preferPowerSaving flag.
   // multiGpuDetected: false in the response means the UI section stays hidden.
   performance: {
-    get: (): Promise<PerformanceConfigSnapshot> =>
-      ipcRenderer.invoke(IPC.PERFORMANCE_GET_CONFIG),
-    set: (preferPowerSaving: boolean): Promise<{ ok: true }> =>
-      ipcRenderer.invoke(IPC.PERFORMANCE_SET_CONFIG, { preferPowerSaving }),
+    ...shared.performance,
     // Drawing without the graphics chip? (main/drawing-status.ts; the Reduce visual effects offer.)
     drawing: (opts?: { claim?: boolean }): Promise<{ withoutGpu: boolean; claimed?: boolean }> =>
       ipcRenderer.invoke(IPC.PERFORMANCE_DRAWING, opts ?? {}),
@@ -2101,20 +1214,13 @@ contextBridge.exposeInMainWorld('claude', {
   },
   // WHY: named 'app:restart' (not 'performance:restart') so any future
   // restart-required setting can reuse this single generic channel.
-  app: {
-    restart: (): Promise<void> => ipcRenderer.invoke(IPC.APP_RESTART),
-  },
+  app: shared.app,
   // Native first-party harness: enabled by default; YOUCODED_NATIVE=0 is the kill switch.
   native: {
+    ...shared.native,
     supported: process.env.YOUCODED_NATIVE !== '0',
-    startupAction: (sessionId: string, attemptId: string, action: 'retry' | 'continue') => ipcRenderer.invoke(IPC.NATIVE_STARTUP_ACTION, { sessionId, attemptId, action }),
     // M1: invoke — matches the handle signature, returns {status,reason}
     send: (sessionId: string, text: string, attachments?: string[], sendId?: string) => ipcRenderer.invoke(IPC.NATIVE_SEND, { sessionId, text, attachments, sendId }),
-    // Task 11: cancel/edit a queued message before it sends. Request-response
-    // (unlike interrupt below) — the renderer needs the true/false result to
-    // decide between "removed, proceed" and a "too late" toast.
-    queueRemove: (sessionId: string, queueId: string) => ipcRenderer.invoke(IPC.NATIVE_QUEUE_REMOVE, { sessionId, queueId }),
-    queueSendNow: (sessionId: string, queueId: string) => ipcRenderer.invoke(IPC.NATIVE_QUEUE_SEND_NOW, { sessionId, queueId }),
     // Fire-and-forget: match ipcMain.on handler that destructures { sessionId }.
     interrupt: (sessionId: string) => ipcRenderer.send(IPC.NATIVE_INTERRUPT, { sessionId }),
     // Fire-and-forget like interrupt: the stalled card needs no answer — either
@@ -2122,40 +1228,6 @@ contextBridge.exposeInMainWorld('claude', {
     // is already gone).
     retry: (sessionId: string) => ipcRenderer.send(IPC.NATIVE_RETRY, { sessionId }),
     continueTurn: (sessionId: string) => ipcRenderer.send(IPC.NATIVE_CONTINUE_TURN, { sessionId }),
-    // User-initiated /compact. Request-response, NOT fire-and-forget: the caller
-    // needs the {ok, reason} result to tell the user why nothing happened when a
-    // compaction is refused (turn in flight, nothing to compact, summary failed).
-    compact: (sessionId: string, focus?: string) => ipcRenderer.invoke(IPC.NATIVE_COMPACT, { sessionId, focus }),
-    // /clear as a context barrier — appends a marker, never erases the log.
-    clear: (sessionId: string) => ipcRenderer.invoke(IPC.NATIVE_CLEAR, { sessionId }),
-    invokeSkill: (sessionId: string, skill: string, args?: string) => ipcRenderer.invoke(IPC.NATIVE_INVOKE_SKILL, { sessionId, skill, args }),
-    // Request-response: match the positional ipcMain.handle signatures.
-    setBinding: (sessionId: string, binding: unknown) => ipcRenderer.invoke(IPC.NATIVE_SET_BINDING, { sessionId, binding }),
-    // U11: the picker's fit-checked switch; `summarize` answers the popup.
-    switchModel: (sessionId: string, binding: unknown, summarize?: boolean) => ipcRenderer.invoke(IPC.NATIVE_SWITCH_MODEL, { sessionId, binding, summarize }),
-    setContextSize: (sessionId: string, mode: unknown, summarize?: boolean) => ipcRenderer.invoke(IPC.NATIVE_SET_CONTEXT_SIZE, { sessionId, mode, summarize }),
-    setEffort: (sessionId: string, effort: unknown) => ipcRenderer.invoke(IPC.NATIVE_SET_EFFORT, { sessionId, effort }),
-    setPermissionMode: (sessionId: string, mode: string) => ipcRenderer.invoke(IPC.NATIVE_SET_PERMISSION_MODE, { sessionId, mode }),
-    // Read the session's current permission mode — seeds the chip on create/resume.
-    getPermissionMode: (sessionId: string) => ipcRenderer.invoke(IPC.NATIVE_GET_PERMISSION_MODE, { sessionId }),
-    getContextPreferences: () => ipcRenderer.invoke(IPC.NATIVE_GET_CONTEXT_PREFERENCES),
-    setContextPreferences: (patch: unknown) => ipcRenderer.invoke(IPC.NATIVE_SET_CONTEXT_PREFERENCES, { patch }),
-    getStepGuard: () => ipcRenderer.invoke(IPC.NATIVE_GET_STEP_GUARD),
-    setStepGuard: (value: number | null) => ipcRenderer.invoke(IPC.NATIVE_SET_STEP_GUARD, { value }),
-    sessionsList: () => ipcRenderer.invoke(IPC.NATIVE_SESSIONS_LIST),
-    // G-1: the Bash card's Stop button. Request-response — the card needs
-    // {ok, reason} to stop showing "Stopping…" when nothing was stopped.
-    killShell: (sessionId: string, shellId: string) => ipcRenderer.invoke(IPC.NATIVE_KILL_SHELL, { sessionId, shellId }),
-    // admin-password design §2.5: the card's Confirm button. Request-response —
-    // the card needs the boolean to show itself as ended on a false (expired ask).
-    // Never logged/echoed on this side either; main converts to a Buffer at once.
-    submitAdminPassword: (requestId: string, password: string) =>
-      ipcRenderer.invoke(IPC.NATIVE_SUBMIT_ADMIN_PASSWORD, { requestId, password }),
-    // One file's text for the "What the assistant was given" panel, read when the
-    // user opens that row. Runs the session's OWN fitter and budget in main, so
-    // what the panel shows is what the model would receive.
-    sessionContextText: (sessionId: string, kind: 'project' | 'user' | 'skill', id?: string) =>
-      ipcRenderer.invoke(IPC.NATIVE_SESSION_CONTEXT_TEXT, { sessionId, kind, id }),
     // Pushed once per session from nativeHost's 'session-context' listener in
     // ipc-handlers.ts. Returns the unsubscribe fn, same as shellEvent above.
     onSessionContext: (cb: (e: { sessionId: string; context: unknown }) => void) => {
@@ -2182,17 +1254,10 @@ contextBridge.exposeInMainWorld('claude', {
   // runtime model providers. All request-response; positional args match the
   // ipcMain.handle signatures in ipc-handlers.ts.
   providers: {
-    list: () => ipcRenderer.invoke(IPC.PROVIDER_LIST),
-    upsert: (config: unknown) => ipcRenderer.invoke(IPC.PROVIDER_UPSERT, config),
-    remove: (id: string) => ipcRenderer.invoke(IPC.PROVIDER_REMOVE, { id }),
+    ...shared.providers,
     // `key`: an optional CANDIDATE key checked instead of the saved one, so the
     // Connect dialog can refuse a bad key before it replaces a working one.
     test: (id: string, key?: string) => ipcRenderer.invoke(IPC.PROVIDER_TEST, { id, key }),
-    setKey: (id: string, key: string) => ipcRenderer.invoke(IPC.PROVIDER_SET_KEY, { id, key }),
-    catalog: (opts?: { antigravity?: boolean }) => ipcRenderer.invoke(IPC.PROVIDER_CATALOG, opts),
-    services: () => ipcRenderer.invoke(IPC.PROVIDER_SERVICES),
-    refreshCatalog: () => ipcRenderer.invoke(IPC.PROVIDER_REFRESH_CATALOG),
-    agySkillsStatus: () => ipcRenderer.invoke(IPC.PROVIDER_AGY_SKILLS_STATUS),
     refreshAgyUsage: () => ipcRenderer.invoke(IPC.PROVIDER_AGY_REFRESH_USAGE),
   },
   // Sign in with ChatGPT (backend design 2026-09-05 §5, §6). The account state
@@ -2229,16 +1294,10 @@ contextBridge.exposeInMainWorld('claude', {
   // Antigravity's own Google sign-in (main/agy/account.ts). Its verbs can THROW a sentence for the card, hence unwrapInvokeError.
   // `refresh: true` asks Antigravity again (it may have been signed in or out outside the app).
   antigravity: {
-    status: (opts?: { refresh?: boolean }): Promise<AgyAccountStatus> => ipcRenderer.invoke(IPC.ANTIGRAVITY_STATUS, opts),
+    ...shared.antigravity,
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_CANCEL_SIGN_IN)),
     signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_OUT)),
-    // Google's own installer (main/agy/install.ts); a failure is answered, never thrown.
-    install: (opts?: { noticeAccepted?: boolean }): Promise<{ success: boolean; error?: string; notice?: 'required'; plugin?: boolean }> => ipcRenderer.invoke(IPC.ANTIGRAVITY_INSTALL, opts),
-    // YouCoded's optional plugin inside Antigravity (main/agy/reporter-plugin.ts).
-    pluginStatus: (): Promise<AgyReporterStatus | null> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_STATUS),
-    installPlugin: (): Promise<AgyReporterResult> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_INSTALL),
-    removePlugin: (): Promise<AgyReporterResult> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_REMOVE),
   },
   // Claude Code's own sign-in, read live from `claude auth status` (2026-09-09).
   // No sign-out verb on purpose: Claude Code owns its login and the app cannot clear it. Sign-in
@@ -2246,28 +1305,18 @@ contextBridge.exposeInMainWorld('claude', {
   // `refresh: true` drops main's 60s cache first; the Cloud providers page
   // passes it so opening Settings always shows today's answer.
   claudeCode: {
-    status: (opts?: { refresh?: boolean }): Promise<ClaudeAccountStatus> =>
-      ipcRenderer.invoke(IPC.CLAUDE_CODE_STATUS, opts),
-    // First-run local models (F-5): the Settings card's Install Claude Code.
-    install: (): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke(IPC.CLAUDE_CODE_INSTALL),
+    ...shared.claudeCode,
     // Card #236: sign in again. signIn() can THROW a sentence written for the screen, so it
     // goes through unwrapInvokeError like the other providers' sign-ins.
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CLAUDE_CODE_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CLAUDE_CODE_CANCEL_SIGN_IN)),
   },
   // Card #236: the app's own connection check (never rejects; offline = both probes failed).
-  network: {
-    check: (): Promise<{ online: boolean }> => ipcRenderer.invoke(IPC.NETWORK_CHECK),
-  },
+  network: shared.network,
   // WebSearch providers: keyed Tavily/Exa upgrades. list = the
   // fixed backend rows (hasKey flags); set/remove-key manage the encrypted key;
   // test = never-throws connectivity check. Positional args match ipc-handlers.
-  search: {
-    list: () => ipcRenderer.invoke('search:list'),
-    setKey: (backend: string, key: string) => ipcRenderer.invoke('search:set-key', { backend, key }),
-    removeKey: (backend: string) => ipcRenderer.invoke('search:remove-key', { backend }),
-    test: (backend: string, key: string) => ipcRenderer.invoke('search:test', { backend, key }),
-  },
+  search: shared.search,
   // Remembered "Always allow" rules (Settings → Permissions, M5 2a). Keyed by
   // PROJECT SLUG, not cwd — the cwd is not recoverable from the lossy slug, so
   // the renderer sends back the slug it was handed. remove/removeProject resolve
@@ -2276,59 +1325,25 @@ contextBridge.exposeInMainWorld('claude', {
   // First bytes of a file the user attached, for the composer's preview cards.
   // Positional args like every other namespace here; main clamps maxBytes to
   // READ_HEAD_MAX_BYTES (shared/read-head.ts) and refuses sensitive paths.
-  fs: {
-    readHead: (filePath: string, maxBytes?: number) => ipcRenderer.invoke('fs:read-head', { filePath, maxBytes }),
-  },
+  fs: shared.fs,
   // Games arcade scores. Positional args like every other namespace
   // here. Scores cross as raw NUMBERS — how a game WORDS its score ("31 pipes")
   // comes from game-registry.ts in the renderer, so adding a game never touches
   // this file, main, or the Worker.
-  arcade: {
-    status: () => ipcRenderer.invoke('arcade:status'),
-    leaderboard: (game: string) => ipcRenderer.invoke('arcade:leaderboard', { game }),
-    submitScore: (game: string, score: number) => ipcRenderer.invoke('arcade:submit-score', { game, score }),
-    // Head-to-head records. `game` is optional — omitted means every game.
-    records: (game?: string) => ipcRenderer.invoke('arcade:records', { game }),
-    // A one-time pass to join a two-player room (2026-11-09 final review F-3).
-    roomTicket: (game: string, room: string) => ipcRenderer.invoke('arcade:room-ticket', { game, room }),
-  },
-  permissions: {
-    list: () => ipcRenderer.invoke('permissions:list'),
-    remove: (slug: string, rule: unknown) => ipcRenderer.invoke('permissions:remove', { slug, rule }),
-    removeProject: (slug: string) => ipcRenderer.invoke('permissions:remove-project', { slug }),
-  },
+  arcade: shared.arcade,
+  permissions: shared.permissions,
   // Specialists 1c — roster + tier reads/writes + card actions.
   // Positional args, matching every other request-response namespace above
   // (permissions, search, providers) — the remote-shim equivalent below takes
   // an object payload instead, same split as those.
   specialists: {
+    ...shared.specialists,
     list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => ipcRenderer.invoke('specialists:list', opts),
-    getDelegatedModels: () => ipcRenderer.invoke('specialists:delegated-get'),
-    setDelegatedModel: (tier: 'budget' | 'frontier', binding: { providerId: string; modelId: string } | null) =>
-      ipcRenderer.invoke('specialists:delegated-set', { tier, binding }),
-    steer: (sessionId: string, childId: string, text: string) => ipcRenderer.invoke('specialists:steer', { sessionId, childId, text }),
-    interrupt: (sessionId: string, childId: string) => ipcRenderer.invoke('specialists:interrupt', { sessionId, childId }),
   },
   // Local llama.cpp engine (Plan B). Progress/status pushes return an
   // unsubscribe, matching every other on* subscription in this file.
   engine: {
-    status: (): Promise<unknown> => ipcRenderer.invoke(IPC.ENGINE_STATUS),
-    install: (): Promise<unknown> => ipcRenderer.invoke(IPC.ENGINE_INSTALL),
-    restart: (): Promise<unknown> => ipcRenderer.invoke(IPC.ENGINE_RESTART),
-    // Plan C context-length knob. Now a thin alias for setConfig({contextSize}).
-    setContext: (contextSize: number): Promise<unknown> => ipcRenderer.invoke(IPC.ENGINE_SET_CONTEXT, { contextSize }),
-    // Every engine-wide setting in one write. The value saves at once; it
-    // reaches the engine after the reply that is streaming right now.
-    setConfig: (patch: { contextSize?: number; speed?: { speculative?: boolean; compressCache?: boolean } }): Promise<unknown> =>
-      ipcRenderer.invoke(IPC.ENGINE_SET_CONFIG, patch),
-    // Opens a plain-shell session in the folder this window is working in and
-    // types `command` onto its prompt. It is NOT run — the user presses Enter.
-    // The returned id is the session the caller then selects.
-    runInTerminal: (command: string): Promise<{ sessionId: string }> =>
-      ipcRenderer.invoke(IPC.ENGINE_RUN_IN_TERMINAL, { command }),
-    // What a faster engine build needs on this machine before it can be
-    // installed (Linux ROCm). The card's "Check again" re-invokes this.
-    prereqs: (backend: string): Promise<unknown> => ipcRenderer.invoke(IPC.ENGINE_PREREQS, { backend }),
+    ...shared.engine,
     onInstallProgress: (cb: (p: unknown) => void) => {
       const listener = (_e: unknown, p: unknown) => cb(p);
       ipcRenderer.on(IPC.ENGINE_INSTALL_PROGRESS, listener);
@@ -2339,47 +1354,12 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.ENGINE_STATUS_CHANGED, listener);
       return () => ipcRenderer.removeListener(IPC.ENGINE_STATUS_CHANGED, listener);
     },
-    // Live per-model residency (state: unloaded|loading|loaded|sleeping).
-    models: (): Promise<unknown> => ipcRenderer.invoke(IPC.ENGINE_MODELS),
   },
   // Model manager (Plan C) — curated catalog, HF search, downloads, endpoint
   // detectors, engine backend switch. Download progress pushes return an
   // unsubscribe, matching engine.onInstallProgress above.
   models: {
-    curated: () => ipcRenderer.invoke(IPC.MODELS_CURATED),
-    search: (query: string) => ipcRenderer.invoke(IPC.MODELS_SEARCH, { query }),
-    quants: (repo: string) => ipcRenderer.invoke(IPC.MODELS_QUANTS, { repo }),
-    download: (repo: string, quant: unknown) => ipcRenderer.invoke(IPC.MODELS_DOWNLOAD, { repo, quant }),
-    downloadCancel: (downloadId: string) => ipcRenderer.invoke(IPC.MODELS_DOWNLOAD_CANCEL, { downloadId }),
-    delete: (id: string, shownFiles?: string[]) => ipcRenderer.invoke(IPC.MODELS_DELETE, { id, shownFiles }),
-    installed: () => ipcRenderer.invoke(IPC.MODELS_INSTALLED),
-    // Resume an interrupted download from the manifest beside its .partial
-    // (2026-08-26) — no Hugging Face round trip, so it works when the network
-    // is the reason the download stopped.
-    resume: (modelId: string) => ipcRenderer.invoke(IPC.MODELS_RESUME, { modelId }),
-    // One model's stored settings (2026-09-05). The answer is the STORED shape,
-    // which carries two things the user never sets: whether the last save is
-    // still waiting on the reply that is streaming, and why the model last
-    // failed to load.
-    settings: (modelId: string) => ipcRenderer.invoke(IPC.MODELS_SETTINGS, { modelId }),
-    // Save one model's settings. The patch holds the four fields the dialog
-    // owns, plus `dismissMemoryWarning: true|false` — a signal, not a value:
-    // main works out the context length to remember it against, because only
-    // main knows how this model's setting and the engine-wide default combine.
-    setSettings: (modelId: string, patch: unknown) => ipcRenderer.invoke(IPC.MODELS_SET_SETTINGS, { modelId, patch }),
-    // Give a downloaded model its eye: fetch the vision file and move the model
-    // into a folder of its own. Progress rides the ordinary download stream.
-    addVision: (modelId: string) => ipcRenderer.invoke(IPC.MODELS_ADD_VISION, { modelId }),
-    // Card #333: model folders outside the app's own.
-    folders: (probe?: boolean) => ipcRenderer.invoke(IPC.MODELS_FOLDERS, { probe }),
-    addFolder: (path: string) => ipcRenderer.invoke(IPC.MODELS_ADD_FOLDER, { path }),
-    removeFolder: (path: string) => ipcRenderer.invoke(IPC.MODELS_REMOVE_FOLDER, { path }),
-    setDownloadFolder: (path: string | null) => ipcRenderer.invoke(IPC.MODELS_SET_DOWNLOAD_FOLDER, { path }),
-    detectEndpoints: () => ipcRenderer.invoke(IPC.ENDPOINTS_DETECT),
-    setBackend: (backend: string) => ipcRenderer.invoke(IPC.ENGINE_SET_BACKEND, { backend }),
-    // Create-time / swap memory guard + [Reload Model] (2026-07-14).
-    memoryCheck: (modelId: string) => ipcRenderer.invoke(IPC.MODELS_MEMORY_CHECK, { modelId }),
-    load: (modelId: string, sessionId?: string) => ipcRenderer.invoke(IPC.MODELS_LOAD, { modelId, sessionId }),
+    ...shared.models,
     onDownloadProgress: (cb: (p: unknown) => void) => {
       const listener = (_e: unknown, p: unknown) => cb(p);
       ipcRenderer.on(IPC.MODELS_DOWNLOAD_PROGRESS, listener);
@@ -2429,29 +1409,9 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   artifacts: {
-    listSession: (sessionId: string, projectRoot: string) =>
-      ipcRenderer.invoke('artifacts:list-session', { sessionId, projectRoot }),
-    listProject: (projectId: string, opts?: { withCount?: boolean }) =>
-      ipcRenderer.invoke('artifacts:list-project', { projectId, opts }),
-    listAllFiles: (projectId: string, opts?: { force?: boolean }) =>
-      ipcRenderer.invoke('artifacts:list-all-files', { projectId, opts }),
-    // One folder of Project Files, a page at a time, from disk (folder-listing.ts).
-    // relDir is project-relative ('' = the project folder). Answers
-    // { ok:true, files, folders, total, offset, hasMore } or { ok:false, error }.
-    listFolder: (projectId: string, relDir: string, opts?: { sort?: 'name' | 'recent'; offset?: number; limit?: number; snapshot?: string; namesOnly?: boolean }) =>
-      ipcRenderer.invoke('artifacts:list-folder', { projectId, relDir, opts }),
-    // Resolve ONE file path tapped in chat to the record the drawer opens — a
-    // tracked record, or the on-disk file inside the folder. Replaces
-    // downloading the whole project list to find one file (read-service.ts
-    // resolveArtifactPath). Answers { ok:true, artifact } or { ok:false, error }; `sessionId` also searches beside that chat's files (card #40).
-    resolvePath: (projectRoot: string, filePath: string, sessionId?: string) =>
-      ipcRenderer.invoke('artifacts:resolve-path', { projectRoot, path: filePath, sessionId }),
+    ...shared.artifacts,
     listProjectsIndex: (opts?: { withCounts?: boolean }) =>
       ipcRenderer.invoke('artifacts:list-projects-index', opts),
-    // opts: { full? } — full opts into reading up to FULL_READ_MAX_BYTES for a
-    // file the pane is currently showing as a prefix.
-    get: (projectRoot: string, artifactId: string, opts?: { full?: boolean }) =>
-      ipcRenderer.invoke('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
     // Read a file as base64 — binary viewers (xlsx/docx/pdf/image) decode this
     // to bytes (renderer can't fetch a file:// URL from the http/app origin).
     // `{ raw: true }`: the bytes themselves (a Uint8Array), not base64 — no encode in main, no decode loop here.
@@ -2463,53 +1423,6 @@ contextBridge.exposeInMainWorld('claude', {
     // renderer has one shape on both transports.
     download: (absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }) =>
       ipcRenderer.invoke('artifacts:download', { absolutePath, ...opts }),
-    // opts: { baseMtimeMs?, confirmed? } — concurrency token + confirm-tier ack
-    save: (projectRoot: string, projectId: string, projectName: string,
-           artifactId: string, content: string, sessionId: string,
-           opts?: { baseMtimeMs?: number; confirmed?: boolean }) =>
-      ipcRenderer.invoke('artifacts:save', { projectRoot, projectId, projectName, artifactId, content, sessionId, ...opts }),
-    // Fix: data-flow gap — renderer Tracker calls this on Write/Edit/MultiEdit
-    // transcript events so the central index is populated automatically.
-    appendVersion: (projectRoot: string, sessionId: string, args: any) =>
-      ipcRenderer.invoke('artifacts:append-version', { projectRoot, sessionId, args }),
-    // Copy or move a picked file INTO the project folder — see
-    // artifacts/import-file.ts for the traversal/collision/protected-path policy.
-    importFile: (projectRoot: string, sourcePath: string, destDir: string,
-                 opts: {
-                   mode: 'move' | 'copy';
-                   onCollision: 'replace' | 'keep-both' | 'skip';
-                   // The colliding basenames the dialog NAMED to the user —
-                   // 'replace' is limited to these, so an undisclosed collision
-                   // can never be overwritten. See artifacts/import-file.ts.
-                   disclosedCollisions?: string[];
-                 }) =>
-      ipcRenderer.invoke('artifacts:import-file', { projectRoot, sourcePath, destDir, opts }),
-    includeExternal: (projectRoot: string, absolutePath: string) =>
-      ipcRenderer.invoke('artifacts:include-external', { projectRoot, absolutePath }),
-    exclude: (projectRoot: string, canonicalPath: string) =>
-      ipcRenderer.invoke('artifacts:exclude', { projectRoot, canonicalPath }),
-    // Task 7.3: remove a project from the central index (files untouched)
-    deleteProject: (projectId: string, deleteSidecar: boolean) =>
-      ipcRenderer.invoke('artifacts:delete-project', { projectId, deleteSidecar }),
-    // Returns the subset of artifactIds whose underlying file is missing from
-    // disk. Used to fold "file not on disk" into the deleted UI state.
-    checkExistence: (projectRoot: string, artifactIds: string[]) =>
-      ipcRenderer.invoke('artifacts:check-existence', { projectRoot, artifactIds }),
-    // Rename an artifact's file on disk; newName is the basename without extension.
-    rename: (projectRoot: string, artifactId: string, newName: string) =>
-      ipcRenderer.invoke('artifacts:rename', { projectRoot, artifactId, newName }),
-    // Remove a tracking RECORD from the sidecar (never the file on disk).
-    removeRecord: (projectRoot: string, artifactId: string) =>
-      ipcRenderer.invoke('artifacts:remove-record', { projectRoot, artifactId }),
-    // Subscribe/unsubscribe this renderer to external file-change events for a
-    // project root — events arrive via onChanged with by:'external'.
-    watchProject: (projectRoot: string) =>
-      ipcRenderer.invoke('artifacts:watch-project', { projectRoot }),
-    unwatchProject: (projectRoot: string) =>
-      ipcRenderer.invoke('artifacts:unwatch-project', { projectRoot }),
-    // Project-wide content search (ripgrep in main; desktop-only).
-    searchContent: (projectRoot: string, query: string) =>
-      ipcRenderer.invoke('artifacts:search-content', { projectRoot, query }),
     onChanged: (cb: (event: any) => void) => {
       const handler = (_e: any, payload: any) => cb(payload);
       ipcRenderer.on('artifacts:changed', handler);
@@ -2547,50 +1460,13 @@ contextBridge.exposeInMainWorld('claude', {
     onSocketEvent: (cb: (e: unknown) => void) => { const h = (_e: unknown, ev: unknown) => cb(ev); ipcRenderer.on(IPC.PAGES_SOCKET_EVENT, h); return () => ipcRenderer.removeListener(IPC.PAGES_SOCKET_EVENT, h); },
   },
   // Document comments (T3, design docs/active/specs/2026-09-26-doc-comments-
-  // build-design.md §1.6). Channel strings are inlined, as in the git and artifacts
-  // namespaces above (Electron's sandboxed preload forbids a relative import).
-  // Every call sends ONE object argument (never positional args) so main's
+  // build-design.md §1.6). Every call sends ONE object argument (never positional args) so main's
   // handler can destructure `{path, ...}` uniformly — reply/resolve/reopen/
   // move all carry `path`, containment-checked identically to add's own
   // (review 3, F1): the sidecar holding a comment id can only be found by
   // knowing the file.
   docComments: {
-    list: (filePath: string, projectRoot?: string) =>
-      ipcRenderer.invoke('docComments:list', { path: filePath, projectRoot }),
-    // `id` (F4, T5 review): the renderer mints the comment id and sends it
-    // here — main uses it instead of minting its own, closing the
-    // local-id/server-id swap window doc-comments-store.ts's (renderer)
-    // `addComment` used to need.
-    add: (filePath: string, selector: unknown, text: string, author: string, projectRoot?: string, id?: string) =>
-      ipcRenderer.invoke('docComments:add', { path: filePath, selector, text, author, projectRoot, id }),
-    reply: (filePath: string, id: string, text: string, author: string, projectRoot?: string) =>
-      ipcRenderer.invoke('docComments:reply', { path: filePath, id, text, author, projectRoot }),
-    resolve: (filePath: string, id: string, by: string, projectRoot?: string) =>
-      ipcRenderer.invoke('docComments:resolve', { path: filePath, id, by, projectRoot }),
-    reopen: (filePath: string, id: string, by: string, projectRoot?: string) =>
-      ipcRenderer.invoke('docComments:reopen', { path: filePath, id, by, projectRoot }),
-    move: (filePath: string, id: string, newSelector: unknown, projectRoot?: string) =>
-      ipcRenderer.invoke('docComments:move', { path: filePath, id, newSelector, projectRoot }),
-    // Edit/delete build (2026-09-28, design doc §"Edit and delete"): anyone's
-    // comment/reply can be edited or deleted; deleting a thread's first
-    // comment deletes the whole thread (docComments:delete); a single reply
-    // is removed with docComments:delete-reply instead.
-    edit: (filePath: string, id: string, text: string, projectRoot?: string) =>
-      ipcRenderer.invoke('docComments:edit', { path: filePath, id, text, projectRoot }),
-    editReply: (filePath: string, id: string, replyId: string, text: string, projectRoot?: string) =>
-      ipcRenderer.invoke('docComments:edit-reply', { path: filePath, id, replyId, text, projectRoot }),
-    delete: (filePath: string, id: string, projectRoot?: string) =>
-      ipcRenderer.invoke('docComments:delete', { path: filePath, id, projectRoot }),
-    deleteReply: (filePath: string, id: string, replyId: string, projectRoot?: string) =>
-      ipcRenderer.invoke('docComments:delete-reply', { path: filePath, id, replyId, projectRoot }),
-    // Subscribe/unsubscribe this renderer to comment changes for a file's
-    // project (chokidar in main, refcounted — doc-comments/doc-comments-watcher.ts).
-    // Events arrive on onChanged with the SOURCE file's path; a window not
-    // showing that path ignores the push cheaply (design §1.5 "Broadcast scope").
-    watch: (filePath: string, projectRoot?: string) =>
-      ipcRenderer.invoke('docComments:watch', { path: filePath, projectRoot }),
-    unwatch: (filePath: string, projectRoot?: string) =>
-      ipcRenderer.invoke('docComments:unwatch', { path: filePath, projectRoot }),
+    ...shared.docComments,
     // `projectRoot` (F3, T5 review): identifies WHICH project's copy of a
     // possibly-shared relative path changed — see doc-comments-store.ts's
     // (renderer) `keyFor`.
@@ -2601,25 +1477,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   git: {
-    fileStatus: (projectRoot: string, relPath: string) =>
-      ipcRenderer.invoke('git:file-status', { projectRoot, relPath }),
-    fileReview: (projectRoot: string, relPath: string, opts?: { logSkip?: number }) =>
-      ipcRenderer.invoke('git:file-review', { projectRoot, relPath, ...opts }),
-    // prevPath (project-root-relative old name) is passed for the rename
-    // commit itself so the main-process handler can pair the rename with -M
-    // instead of rendering the add-side full-file wall.
-    commitFileDiff: (projectRoot: string, sha: string, relPath: string, prevPath?: string) =>
-      ipcRenderer.invoke('git:commit-file-diff', { projectRoot, sha, relPath, prevPath }),
-    stage: (projectRoot: string, relPath: string) =>
-      ipcRenderer.invoke('git:stage', { projectRoot, relPath }),
-    unstage: (projectRoot: string, relPath: string) =>
-      ipcRenderer.invoke('git:unstage', { projectRoot, relPath }),
-    commit: (projectRoot: string, message: string, relPath?: string) =>
-      ipcRenderer.invoke('git:commit', { projectRoot, message, relPath }),
-    discard: (projectRoot: string, relPath: string) =>
-      ipcRenderer.invoke('git:discard', { projectRoot, relPath }),
-    watch: (projectRoot: string) => ipcRenderer.invoke('git:watch', { projectRoot }),
-    unwatch: (projectRoot: string) => ipcRenderer.invoke('git:unwatch', { projectRoot }),
+    ...shared.git,
     onChanged: (cb: (event: any) => void) => {
       const handler = (_e: any, payload: any) => cb(payload);
       ipcRenderer.on('git:changed', handler);
@@ -2628,22 +1486,9 @@ contextBridge.exposeInMainWorld('claude', {
   },
   // Office (§3a): editor requests reach main only via invoke (main re-checks). Shape: shared/office-types.ts; handlers: main/office/office-ipc.ts, main/unsaved-quit.ts.
   office: {
-    // One object per request, like every other table channel (main/ipc/office.ts).
-    status: (projectRoot: string | null) => ipcRenderer.invoke(IPC.OFFICE_STATUS, { projectRoot }),
-    create: (kind: string, projectRoot: string | null) => ipcRenderer.invoke(IPC.OFFICE_CREATE, { kind, projectRoot }),
-    pick: () => ipcRenderer.invoke(IPC.OFFICE_PICK),
-    open: (p: string) => ipcRenderer.invoke(IPC.OFFICE_OPEN, { path: p }),
-    invoke: (token: string, cmd: string, args: unknown) => ipcRenderer.invoke(IPC.OFFICE_INVOKE, { token, cmd, args }),
-    close: (token: string) => ipcRenderer.invoke(IPC.OFFICE_CLOSE, { token }),
-    versions: (p: string) => ipcRenderer.invoke(IPC.OFFICE_VERSIONS, { path: p }),
-    restore: (p: string, versionId: string) => ipcRenderer.invoke(IPC.OFFICE_RESTORE, { path: p, versionId }),
+    ...shared.office,
     // After a restore, the editor holding the token reopens its file (EditorFrame).
     onChanged: (cb: (p: { path: string; token: string }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
-    saveCopy: (token: string, mode: string, data?: string | Uint8Array | ArrayBuffer) => ipcRenderer.invoke(IPC.OFFICE_SAVE_COPY, { token, mode, data }),
-    // Office Home's row actions (card #143).
-    rename: (p: string, newName: string) => ipcRenderer.invoke(IPC.OFFICE_RENAME, { path: p, newName }),
-    duplicate: (p: string) => ipcRenderer.invoke(IPC.OFFICE_DUPLICATE, { path: p }),
-    forgetRecent: (p: string) => ipcRenderer.invoke(IPC.OFFICE_FORGET_RECENT, { path: p }),
     // Before its window closes, its editors journal their newest edits (main/office/office-journal-sync.ts) — desktop only.
     onJournalRequest: (cb: (id: string) => void) => officePush(IPC.OFFICE_JOURNAL_REQUEST, cb),
     journalDone: (id: string) => ipcRenderer.send(IPC.OFFICE_JOURNAL_DONE, { id }),
@@ -2659,25 +1504,10 @@ contextBridge.exposeInMainWorld('claude', {
   },
   // Project View IPC — sibling to artifacts. Backs the project overlay's
   // conversations / repo / context tabs.
-  project: {
-    listConversations: (projectPath: string) =>
-      ipcRenderer.invoke('project:list-conversations', { projectPath }),
-    repoInfo: (projectPath: string) =>
-      ipcRenderer.invoke('project:repo-info', { projectPath }),
-    listContext: (projectPath: string) =>
-      ipcRenderer.invoke('project:list-context', { projectPath }),
-    readContextFile: (projectPath: string, absolutePath: string) =>
-      ipcRenderer.invoke('project:read-context-file', { projectPath, absolutePath }),
-    writeContextFile: (projectPath: string, absolutePath: string, content: string) =>
-      ipcRenderer.invoke('project:write-context-file', { projectPath, absolutePath, content }),
-  },
+  project: shared.project,
   // Session references: turn the short ids a chatsearch result printed back
   // into conversations, and read one page of one for the preview pane.
-  chatsearch: {
-    resolve: (shortIds: string[]) => ipcRenderer.invoke('chatsearch:resolve', { shortIds }),
-    read: (req: { provider: string; id: string; before?: number; projectSlug?: string }) =>
-      ipcRenderer.invoke('chatsearch:read', req),
-  },
+  chatsearch: shared.chatsearch,
   // WHY `satisfies`: compile-time only (erased from the built preload, so the sandbox sees no
   // import); keeps `session`, `on` and favorites in step with remote-shim.ts (shared/backend-contract.ts).
 } satisfies PreloadBridge);

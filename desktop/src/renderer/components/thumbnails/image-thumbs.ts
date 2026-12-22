@@ -160,7 +160,7 @@ let shared: ReturnType<typeof createThumbLoader> | null = null;
 /** The window's one loader: every card (Files grid, chat tool cards, sent files, session drawer) shares queue and cache. */
 export function thumbLoader(): ReturnType<typeof createThumbLoader> {
   if (!shared) {
-    const art = (window as any).claude?.artifacts;
+    const art = window.claude?.artifacts;
     shared = createThumbLoader({
       readBinary: typeof art?.readBinary === 'function' ? (p, o) => art.readBinary(p, o) : null,
       spawn: typeof Worker === 'undefined' ? null : () => new ThumbWorker(),

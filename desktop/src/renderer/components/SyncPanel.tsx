@@ -268,7 +268,7 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
 
   const loadStatus = useCallback(async () => {
     try {
-      const s = await (window as any).claude.sync.getStatus();
+      const s = await window.claude.sync.getStatus();
       setStatus(s);
     } catch {}
     setLoading(false);
@@ -285,7 +285,7 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
   // (Full status still comes from getSyncStatus — status:data only has the
   // live-updating fields: lastSyncEpoch, syncInProgress, backupMeta, warnings.)
   useEffect(() => {
-    const handler = (window as any).claude?.on?.statusData?.((data: any) => {
+    const handler = window.claude?.on?.statusData?.((data: any) => {
       if (!data) return;
       setStatus(prev => {
         if (!prev) return prev;
@@ -317,7 +317,7 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
       });
     });
     return () => {
-      if (handler) (window as any).claude?.off?.('status:data', handler);
+      if (handler) window.claude?.off?.('status:data', handler);
     };
   }, []);
 
@@ -336,7 +336,7 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
   // the engine's own event push (same subscription the popup uses).
   const [rowSpaces, setRowSpaces] = useState<any>(null);
   const loadRowSpaces = useCallback(async () => {
-    const fn = (window as any).claude?.syncSpaces?.status;
+    const fn = window.claude?.syncSpaces?.status;
     if (typeof fn !== 'function') { setRowSpaces(null); return; }
     try { setRowSpaces(await fn()); } catch { setRowSpaces(null); }
   }, []);
@@ -345,7 +345,7 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
     return () => clearTimeout(timer);
   }, [loadRowSpaces]);
   useEffect(() => {
-    const off = (window as any).claude?.syncSpaces?.onEvent?.(() => { void loadRowSpaces(); });
+    const off = window.claude?.syncSpaces?.onEvent?.(() => { void loadRowSpaces(); });
     return () => { off?.(); };
   }, [loadRowSpaces]);
 
@@ -929,7 +929,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
   // real failure and { ok:false, error } for the self-guard, so silence would leave
   // the user staring at a row that didn't go away with no idea why.
   const handleRemoveDevice = useCallback(async (id: string): Promise<string | null> => {
-    const fn = (window as any).claude?.syncSpaces?.removeDevice;
+    const fn = window.claude?.syncSpaces?.removeDevice;
     if (typeof fn !== 'function') return 'Removing devices is not available here.';
     let res: { ok?: boolean; error?: string } | undefined;
     try {

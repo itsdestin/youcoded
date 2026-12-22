@@ -73,7 +73,7 @@ export function resolveRelativeRef(htmlAbsPath: string, ref: string): string {
 async function fetchBytes(absPath: string): Promise<Uint8Array | null> {
   try {
     // WHY raw (card #378): the file arrives as bytes instead of text the page has to decode letter by letter.
-    const res = await (window.claude as any).artifacts?.readBinary?.(absPath, { raw: true });
+    const res = await window.claude.artifacts?.readBinary?.(absPath, { raw: true });
     if (!res?.ok) return null;
     if (res.bytes instanceof Uint8Array) return res.bytes;
     if (typeof res.base64 !== 'string') return null; // an older host answers with text

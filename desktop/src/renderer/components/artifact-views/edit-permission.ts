@@ -48,7 +48,7 @@ export const DRAFT_READ_FAILED = "YouCoded couldn't read this file.";
 export async function draftFileStatus(projectRoot: string, artifact: ArtifactRecord): Promise<'editable' | 'gone' | 'protected' | { error: string }> {
   if (rendersFromBytesOnly(artifact.path)) return 'gone';
   let res: any;
-  try { res = await (window.claude as any)?.artifacts?.get(projectRoot, artifact.id); } catch (e) {
+  try { res = await window.claude?.artifacts?.get(projectRoot, artifact.id); } catch (e) {
     // WHY general (final review, finding 5): the request itself failed, so its message is an IPC
     // or bridge error — a raw string that can name folders and asserts nothing a person can act
     // on. The detail goes to the log; the row offers Retry.

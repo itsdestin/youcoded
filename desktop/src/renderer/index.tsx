@@ -105,7 +105,7 @@ syncDocHidden();
 // In fullscreen the traffic lights disappear, so we remove the inset.
 if (navigator.platform === 'MacIntel' || navigator.platform === 'MacPPC') {
   document.body.classList.add('mac-titlebar-inset');
-  const claude = (window as any).claude;
+  const claude = window.claude;
   if (claude?.window?.onFullscreenChanged) {
     claude.window.onFullscreenChanged((isFullscreen: boolean) => {
       if (isFullscreen) {
@@ -118,7 +118,7 @@ if (navigator.platform === 'MacIntel' || navigator.platform === 'MacPPC') {
 }
 
 // Capture before any shim can modify window.claude
-const isElectron = !!(window as any).claude;
+const isElectron = !!window.claude;
 // Android WebView loads from file:// — always auto-connects, never needs a password screen
 const isAndroid = isAndroidAppPage();
 

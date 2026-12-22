@@ -12,6 +12,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { IPC } from '../src/shared/backend-contract';
 import { readSource } from './helpers/guard-scope';
+import { bridgeSource } from './helpers/bridge-source';
 
 const root = path.join(__dirname, '..');
 const byValue = new Map<string, string>(Object.entries(IPC).map(([k, v]) => [k, v as string]));
@@ -64,7 +65,7 @@ function resolveChannel(c: ts.Expression, sf: ts.SourceFile, fileConsts: Map<str
 
 /** channel -> the set of keys of the payload OBJECT LITERAL some call passes (spreads/ternaries skipped). */
 function payloadKeys(file: string, callee: (e: ts.Expression) => boolean): Map<string, Set<string>[]> {
-  const src = fs.readFileSync(path.join(root, file), 'utf8');
+  const src = bridgeSource(file.endsWith('preload.ts') ? 'preload' : 'shim');
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
   const out = new Map<string, Set<string>[]>();
   const fileConsts = fileStringConsts(sf);

@@ -78,7 +78,7 @@ export function ProviderRow({ title, info, status, detail, notice, action, accou
           <div className="shrink-0 flex items-center gap-1.5 max-sm:self-end max-sm:flex-wrap max-sm:justify-end max-sm:max-w-full">
             {account && (
               <Button variant="secondary" size="sm"
-                onClick={() => void (window as any).claude.shell.openExternal(account)}>
+                onClick={() => void window.claude.shell.openExternal(account)}>
                 My account
               </Button>
             )}
@@ -190,7 +190,7 @@ export function ClaudeCodeBlock({
     setInstalling(true);
     setInstallError(null);
     try {
-      const result = await (window as any).claude?.claudeCode?.install?.();
+      const result = await window.claude?.claudeCode?.install?.();
       if (result && result.success === false) setInstallError(result.error ?? 'Claude Code could not be installed.');
     } catch (e) {
       setInstallError(e instanceof Error ? e.message : 'Claude Code could not be installed.');
@@ -351,7 +351,7 @@ function chatGptApi(): {
   cancelSignIn: () => Promise<boolean>;
   signOut: () => Promise<boolean>;
 } {
-  return (window as any).claude.chatgpt;
+  return window.claude.chatgpt;
 }
 
 export function ChatGptBlock() {
@@ -368,7 +368,7 @@ export function ChatGptBlock() {
   // Providers popup, which Assistant settings deletes — the card is now mounted
   // straight onto the Cloud providers page, so the gate travels with the card
   // or it does not exist at all. Merged 2026-09-07.
-  const supported = (window as any).claude?.chatgpt?.supported === true;
+  const supported = window.claude?.chatgpt?.supported === true;
   // WHY: the account is visible remotely too, but OAuth must open a browser on
   // the backend's own device. Android local has this ability; visiting clients do not.
   const canSignIn = getCapabilities().openExternal;
@@ -651,7 +651,7 @@ function openRouterSignInApi(): {
   signIn: () => Promise<boolean>;
   cancelSignIn: () => Promise<boolean>;
 } | undefined {
-  return (window as any).claude?.openrouter;
+  return window.claude?.openrouter;
 }
 
 export function OpenRouterBlock() {
@@ -725,7 +725,7 @@ export function OpenRouterBlock() {
   const [offline, setOffline] = useState(false);
   const startSignIn = async () => {
     try {
-      const net = await (window as any).claude?.network?.check?.();
+      const net = await window.claude?.network?.check?.();
       if (net?.online === false) { setOffline(true); return; }
     } catch { /* a failed check proves nothing — go on */ }
     setOffline(false);
@@ -1078,7 +1078,7 @@ export function SearchProvidersBlock() {
   // WHY the failure is kept (error inventory 2026-09-10, Settings row 95): a failed read used to empty
   // the list, so the Tavily/Exa rows quietly vanished. Rows already on screen stay; the failure is shown.
   const [loadError, setLoadError] = useState<string | null>(null);
-  const refresh = useCallback(() => (window as any).claude.search?.list()
+  const refresh = useCallback(() => window.claude.search?.list()
     .then((r: Array<{ id: SearchBackendId; label: string; hasKey: boolean }>) => { setRows(r); setLoadError(null); })
     .catch((e: unknown) => setLoadError(plainMessage(e, 'the list did not come back'))), []);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -1099,12 +1099,12 @@ export function SearchProvidersBlock() {
       // (ipcRenderer.invoke) can still reject — so can setKey below. Catch both:
       // { ok, message } IS the logical result; a caught reject becomes an honest
       // note too. Only persist the key when the test actually passed.
-      const res = await (window as any).claude.search.test(id, key) as { ok: boolean; message: string };
+      const res = await window.claude.search.test(id, key) as { ok: boolean; message: string };
       if (!res.ok) {
         setTestMsg((m) => ({ ...m, [id]: { ok: false, text: res.message } }));
         return; // keep the input open with the rejection message
       }
-      await (window as any).claude.search.setKey(id, key);
+      await window.claude.search.setKey(id, key);
       // Success: the "Key saved" badge is the confirmation — drop the ok note so
       // it doesn't linger as a redundant line under the row.
       setTestMsg((m) => { const n = { ...m }; delete n[id]; return n; });
@@ -1121,7 +1121,7 @@ export function SearchProvidersBlock() {
   const remove = async (id: SearchBackendId) => {
     setBusy(true);
     try {
-      await (window as any).claude.search.removeKey(id);
+      await window.claude.search.removeKey(id);
       setTestMsg((m) => { const n = { ...m }; delete n[id]; return n; });
       void refresh();
     } catch (e) {
@@ -1201,7 +1201,7 @@ export function SearchProvidersBlock() {
                   </InputGroup>
                   <div className="flex items-center justify-between gap-2">
                     <button
-                      onClick={() => void (window as any).claude.shell.openExternal(meta.url)}
+                      onClick={() => void window.claude.shell.openExternal(meta.url)}
                       className="text-3xs text-accent hover:underline"
                     >
                       Get a free key

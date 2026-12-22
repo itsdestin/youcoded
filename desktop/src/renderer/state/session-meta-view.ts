@@ -35,7 +35,7 @@ function read(sessionId: string): void {
   const mine = (reads.get(sessionId) ?? 0) + 1;
   reads.set(sessionId, mine);
   inflight.add(sessionId);
-  Promise.resolve((window as any).claude?.session?.getMeta?.(sessionId))
+  Promise.resolve(window.claude?.session?.getMeta?.(sessionId))
     .then((m: SessionMetaResult | undefined) => {
       if (reads.get(sessionId) !== mine) return;
       // Nobody shows it any more: drop the answer, so a meta change missed meanwhile can't leave it stale for the next
@@ -58,7 +58,7 @@ function refreshAllRead(): void {
 function wire(): void {
   if (wired) return;
   wired = true;
-  (window as any).claude?.on?.sessionMetaChanged?.(() => refreshAllRead());
+  window.claude?.on?.sessionMetaChanged?.(() => refreshAllRead());
   window.addEventListener(REMOTE_RECONNECTED_EVENT, refreshAllRead);
 }
 

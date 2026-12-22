@@ -67,6 +67,11 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     if (sid) void window.claude.buddy?.setSession?.(sid);
   }, []);
 
+  // The panel beside the mascot takes the screenshot; main sends its file to this window, and InputBar attaches it.
+  useEffect(() => window.claude.buddy?.onAttachFile?.((filePath) => {
+    window.dispatchEvent(new CustomEvent('buddy:attach-file', { detail: { filePath } }));
+  }), []);
+
   // Every session in every window — the buddy owns none, it can show any.
   useEffect(() => {
     let cancelled = false;

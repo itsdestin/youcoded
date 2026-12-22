@@ -744,7 +744,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     setUnconfirmed(false);
     try {
       // A non-tool ask is answered through its own channel, not the session's permission socket.
-      const delivered = await (custom ? custom.answer(decision) : (window as any).claude.session.respondToPermission(requestId, decision));
+      const delivered = await (custom ? custom.answer(decision) : window.claude.session.respondToPermission(requestId, decision));
       if (delivered === false) {
         // The host confirmed the request is already closed — that one IS expired.
         console.warn('Permission response not delivered — socket already closed');
@@ -1199,7 +1199,7 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
     }
     const hasNotes = Object.keys(notesObj).length > 0;
     try {
-      const delivered = await (window as any).claude.session.respondToPermission(requestId, {
+      const delivered = await window.claude.session.respondToPermission(requestId, {
         decision: {
           behavior: 'allow',
           updatedInput: {
@@ -1232,7 +1232,7 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
     setResponding(true);
     setUnconfirmed(false);
     try {
-      const delivered = await (window as any).claude.session.respondToPermission(requestId, {
+      const delivered = await window.claude.session.respondToPermission(requestId, {
         decision: { behavior: 'deny' },
       });
       if (delivered === false) {
@@ -1650,7 +1650,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             if (!sessionId) return;
             const action = { type: 'PERMISSION_CARD_RESOLVED' as const, sessionId, toolUseId: tool.toolUseId };
             dispatch(action);
-            (window as any).claude?.remote?.broadcastAction?.(action);
+            window.claude?.remote?.broadcastAction?.(action);
           };
           return isPlanApproval && sessionId
             ? <PlanApprovalCard sessionId={sessionId} onAnswered={settle} />
@@ -1660,14 +1660,14 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
           if (sessionId && tool.requestId) {
             const action = { type: 'PERMISSION_RESPONDED' as const, sessionId, requestId: tool.requestId };
             dispatch(action);
-            (window as any).claude?.remote?.broadcastAction(action);
+            window.claude?.remote?.broadcastAction(action);
           }
         };
         // One-core R6-2: a phone answers at once (state/phone-actions.ts); the computer's own window and a helper's ask keep the old path.
         const answerNow = (decision: object): boolean => !!sessionId && !!tool.requestId && !tool.specialist && answerPermission({
           sessionId, requestId: tool.requestId, decision, dispatch,
           tools: () => chatStore.getSession(sessionId).toolCalls,
-          broadcast: (a) => (window as any).claude?.remote?.broadcastAction?.(a),
+          broadcast: (a) => window.claude?.remote?.broadcastAction?.(a),
         });
         const onFailedCb = () => {
           if (sessionId && tool.requestId) {
@@ -1679,7 +1679,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
               requestId: tool.requestId, reason: 'delivery-failed' as const,
             };
             dispatch(action);
-            (window as any).claude?.remote?.broadcastAction(action);
+            window.claude?.remote?.broadcastAction(action);
           }
         };
         return isAskUser ? (
@@ -1708,7 +1708,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
               // a late one changes nothing). Never a deny here: a deny that beat
               // the keystroke would reject the plan the user just approved.
               if (tool.requestId) {
-                (window as any).claude.session.respondToPermission(tool.requestId, {}).catch(() => {});
+                window.claude.session.respondToPermission(tool.requestId, {}).catch(() => {});
               }
             }}
           />

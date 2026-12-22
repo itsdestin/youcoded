@@ -25,7 +25,7 @@ export function useProjectWatch(
   onReconnectedRef.current = onReconnected;
   useEffect(() => {
     if (!projectRoot) return;
-    const api = (window.claude as any).artifacts;
+    const api = window.claude.artifacts;
     if (!api?.watchProject) return;
     let unwatchNeeded = true;
     const subscribe = () => Promise.resolve(api.watchProject(projectRoot))

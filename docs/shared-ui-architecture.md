@@ -24,9 +24,9 @@ Most features share both their UI and backend. Kotlin implements only phone-spec
 
 1. **Contract:** add the request/response types in `desktop/src/shared/backend-contract.ts` (`ChannelTypes`) and the channel name in `IPC`.
 2. **Shared handler:** add one `defineChannel` entry in `desktop/src/main/ipc/<family>.ts` and register its family in `channel-table.ts`. Both Electron and WebSocket requests use this entry; do not add separate feature handlers to `ipc-handlers.ts` or `remote-server.ts`.
-3. **Desktop bridge:** expose the method in `desktop/src/main/preload.ts` as needed and regenerate its channel list with `node scripts/generate-preload-channels.mjs` from `desktop/`.
-4. **Socket bridge:** expose the matching method in `desktop/src/renderer/remote-shim.ts`. Keep the shared `window.claude` interface consistent with preload.
-5. **Policy and verification:** declare remote restrictions on the channel entry (`desktopOnly`, `remoteAllowed`, guards and refusal/reply shaping). Check `ipc-channels.test.ts`, `channel-table-complete.test.ts` and `generate-preload-channels.test.ts`.
+3. **Both bridges at once:** a request that is the same on every screen is one member of `desktop/src/shared/bridge-methods.ts`; `preload.ts` and `remote-shim.ts` spread it.
+4. **Where a screen differs** (pushes, local files and dialogs, the Android bridge, reply shapes), write the member by hand in `preload.ts` and in `desktop/src/renderer/remote-shim.ts`. `scripts/build-preload.mjs` bundles preload after `tsc`, because a sandboxed preload can require only `electron`.
+5. **Policy and verification:** declare remote restrictions on the channel entry (`desktopOnly`, `remoteAllowed`, guards and refusal/reply shaping). Check `ipc-channels.test.ts`, `channel-table-complete.test.ts` and `bridge-wire.test.ts`.
 
 Phone-only calls are separate: `invokeAndroidHost` communicates with `HostJsBridge.kt`. Add those calls to both sides and run `android-host-channels.test.ts`. Ordinary shared features need no Kotlin handler. The local-owner policy in `serveRemoteChannel` bypasses visitor restrictions, so use the capability contract to determine which interface a device can actually offer.
 

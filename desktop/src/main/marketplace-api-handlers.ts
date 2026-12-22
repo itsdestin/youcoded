@@ -3,7 +3,7 @@
 // crosses the contextBridge into the renderer bundle) and hands it to the channel table.
 //
 // WHY (2026-09-30 one-core R3-3): the eight marketplace write handlers that lived here (install
-// report, rate, rate:delete, thumb, thumb:get, comment, theme:like, report) are table entries now
+// report, thumb, thumb:get, comment, theme:like, report) are table entries now
 // (main/ipc/marketplace.ts), like the account handlers before them (main/ipc/account.ts). What
 // stays is the one job the table cannot do: constructing the client from THIS store.
 

@@ -102,10 +102,10 @@ function useAttention(open: boolean): Set<PageId> {
     // `{ ok: false, error: 'not-implemented-on-mobile' }`, and reading any
     // `error` as trouble turned the red dot ON for every Android install
     // forever — pointing at a Local models page Android never shows.
-    if ((window as any).claude?.native?.supported !== true) { setPages(next); return; }
-    const chatgpt = (window as any).claude?.chatgpt;
-    const engine = (window as any).claude?.engine;
-    const providers = (window as any).claude?.providers;
+    if (window.claude?.native?.supported !== true) { setPages(next); return; }
+    const chatgpt = window.claude?.chatgpt;
+    const engine = window.claude?.engine;
+    const providers = window.claude?.providers;
     Promise.all([
       chatgpt?.status?.().then((s: { state?: string }) => { if (s?.state === 'blocked') next.add('cloud'); }).catch(() => {}),
       // `state === 'error'` ONLY. A transport-level `{ ok: false }` means the
@@ -162,7 +162,7 @@ export default function AssistantSettingsRow({
 
   // WHY capability-only: Android now runs this backend locally, and remote
   // clients can manage its providers. The old Android override stranded sign-in.
-  const nativeSupported = (window as any).claude?.native?.supported === true;
+  const nativeSupported = window.claude?.native?.supported === true;
   // The Browser page's own gate: the computer's own window only.
   const hasBrowser = browserSupported();
   const pages = useMemo(

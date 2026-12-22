@@ -24,7 +24,7 @@ export function useExpiredSignIns(): boolean {
   }, []);
   useEffect(() => {
     let alive = true;
-    const api = (window as any).claude;
+    const api = window.claude;
     // Each answer is optional: a surface without a channel says nothing, never "expired".
     void Promise.all([
       Promise.resolve(api?.claudeCode?.status?.(nonce > 0 ? { refresh: true } : undefined)).catch(() => null),

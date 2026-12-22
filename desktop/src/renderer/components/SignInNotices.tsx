@@ -99,7 +99,7 @@ function LiveClaudeSignInNotice() {
   useEffect(() => {
     recheckExpiredSignIns();
     let alive = true;
-    Promise.resolve((window as any).claude?.claudeCode?.status?.({ refresh: true }))
+    Promise.resolve(window.claude?.claudeCode?.status?.({ refresh: true }))
       .then((s: any) => { if (alive && s?.state === 'signed-in' && s.expired === true) resetSignIn('claude'); })
       .catch(() => { /* unknown: leave the card as it is */ });
     return () => { alive = false; };
@@ -124,7 +124,7 @@ function useOpenRouterConnectedVia(enabled: boolean): 'key' | 'browser' | undefi
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
-    Promise.resolve((window as any).claude?.providers?.list?.())
+    Promise.resolve(window.claude?.providers?.list?.())
       .then((rows: Array<{ id?: string; type?: string; connectedVia?: 'key' | 'browser' }> | undefined) => {
         const row = rows?.find((p) => p.id === 'openrouter' || p.type === 'openrouter');
         if (alive) setVia(row?.connectedVia);
@@ -146,7 +146,7 @@ function useAgySignedIn(enabled: boolean): boolean {
     if (!enabled) return;
     let alive = true;
     const read = (refresh: boolean) => {
-      Promise.resolve((window as any).claude?.antigravity?.status?.(refresh ? { refresh: true } : undefined))
+      Promise.resolve(window.claude?.antigravity?.status?.(refresh ? { refresh: true } : undefined))
         .then((s: any) => { if (alive && (s?.state === 'signed-in' || s?.state === 'signed-out')) setSignedIn(s.state === 'signed-in'); })
         .catch(() => { /* benign: an unread status proves nothing, so the card stays as it is */ });
     };
@@ -176,7 +176,7 @@ export function ProviderSignInCard({ provider, keyExpired, neverSignedIn, onPast
   useEffect(() => {
     recheckExpiredSignIns();
     let alive = true;
-    const api = (window as any).claude;
+    const api = window.claude;
     const stillBroken = provider === 'chatgpt'
       ? Promise.resolve(api?.chatgpt?.status?.()).then((s: any) => s?.state === 'signed-out')
       : provider === 'antigravity' ? Promise.resolve(api?.antigravity?.status?.()).then((s: any) => s?.state === 'signed-out')
@@ -223,7 +223,7 @@ export function ClaudeConnectionNotice({ fallback }: { fallback: React.ReactNode
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
     let alive = true;
-    Promise.resolve((window as any).claude?.network?.check?.())
+    Promise.resolve(window.claude?.network?.check?.())
       .then((r: { online?: boolean } | undefined) => { if (alive) setOffline(r?.online === false); })
       .catch(() => { /* a failed check proves nothing: keep Claude Code's own words */ });
     return () => { alive = false; };
@@ -234,7 +234,7 @@ export function ClaudeConnectionNotice({ fallback }: { fallback: React.ReactNode
   if (!offline) return <>{fallback}</>;
   return (
     <NoInternetNotice onRetry={() => {
-      void Promise.resolve((window as any).claude?.network?.check?.()).then((r: { online?: boolean } | undefined) => {
+      void Promise.resolve(window.claude?.network?.check?.()).then((r: { online?: boolean } | undefined) => {
         if (r?.online === false) { setNonce((n) => n + 1); return; }
         setBackOnline(true);
       });

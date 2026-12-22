@@ -719,7 +719,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     setLoadGen((g) => g + 1);
     setLoading(true);
     setLoadError(null);
-    (window as any).claude.session.browse()
+    window.claude.session.browse()
       .then((list: PastSession[]) => { setSessions(list); setLoadError(null); setLoadedOnce(true); })
       .catch((err: any) => {
         setSessions([]);
@@ -1137,7 +1137,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       });
     };
     try {
-      const res: any = await (window as any).claude.session.setFlag(sessionId, flag, next);
+      const res: any = await window.claude.session.setFlag(sessionId, flag, next);
       if (res && res.ok === false) revert();
     } catch {
       revert();
@@ -1154,7 +1154,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         : s));
     apply(next);
     try {
-      const res: any = await (window as any).claude.session.setTag(sessionId, tagId, next);
+      const res: any = await window.claude.session.setTag(sessionId, tagId, next);
       if (res && res.ok === false) apply(!next);
     } catch (e) { apply(!next); console.error('resume: setTag failed', e); }
   };
@@ -1165,7 +1165,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       list.map((s) => s.sessionId === sessionId ? { ...s, note: text } : s));
     apply(note);
     try {
-      const res: any = await (window as any).claude.session.setNote(sessionId, note);
+      const res: any = await window.claude.session.setNote(sessionId, note);
       if (res && res.ok === false) apply(prev);
     } catch (e) { apply(prev); console.error('resume: setNote failed', e); }
   };
@@ -1173,7 +1173,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Listen for cross-tab / cross-device meta changes while the browser is open.
   useEffect(() => {
     if (!open) return;
-    const sub = (window as any).claude?.on?.sessionMetaChanged;
+    const sub = window.claude?.on?.sessionMetaChanged;
     if (!sub) return;
     const off = sub((sid: string, meta: { flag?: string; value?: boolean; note?: string }) => {
       setSessions((prev) => prev.map((s) => {

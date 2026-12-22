@@ -240,7 +240,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   useEffect(() => {
     if (!open) return;
     setLoaded(false);
-    const api = (window.claude as any).modes;
+    const api = window.claude.modes;
     if (!api) {
       setLoaded(true);
       return;
@@ -396,7 +396,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     if (sessionId && !sendPtyCommand(`/fast ${v ? 'on' : 'off'}\r`)) return;
     latestFast.current = v;
     setFast(v);
-    const api = (window.claude as any).modes;
+    const api = window.claude.modes;
     // WHY roll back + say so (R-1, Destin H-3: on/off settings snap back to the real value with a message): the
     // switch used to flip and a failed save was swallowed, so it read ON until the next launch put it back to OFF.
     Promise.resolve(api?.set({ fast: v })).catch((cause: unknown) => {
@@ -426,7 +426,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     const before = effort;
     latestEffort.current = level;
     setEffort(level);
-    const api = (window.claude as any).modes;
+    const api = window.claude.modes;
     // WHY roll back + say so: same as applyFast (R-1, Destin H-3).
     Promise.resolve(api?.set({ effort: level })).catch((cause: unknown) => {
       if (latestEffort.current === level) {

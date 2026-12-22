@@ -108,7 +108,7 @@ export class PartyClient {
     const passQuery = async (): Promise<RoomQuery> => {
       let res: any;
       try {
-        res = await (window as any).claude.arcade.roomTicket(options.party ?? '', options.room);
+        res = await window.claude.arcade.roomTicket(options.party ?? '', options.room);
       } catch (e) {
         res = { ok: false, message: e instanceof Error ? e.message : undefined };
       }

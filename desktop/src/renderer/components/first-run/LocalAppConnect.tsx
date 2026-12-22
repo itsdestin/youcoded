@@ -26,7 +26,7 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
 
   const detect = async () => {
     setHits(null);
-    try { setHits(await (window as any).claude.models.detectEndpoints() as DetectedEndpoint[]); }
+    try { setHits(await window.claude.models.detectEndpoints() as DetectedEndpoint[]); }
     catch { setHits([]); }
   };
   useEffect(() => { void detect(); }, []);
@@ -38,7 +38,7 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
     setConnectingTo(name);
     setAddressError(null);
     try {
-      const result = await (window as any).claude?.firstRun?.connectLocalApp?.(baseUrl, name);
+      const result = await window.claude?.firstRun?.connectLocalApp?.(baseUrl, name);
       if (result && result.ok === false) {
         setConnectingTo(null);
         setAddressError(result.message ?? `Couldn’t connect to ${name}.`);

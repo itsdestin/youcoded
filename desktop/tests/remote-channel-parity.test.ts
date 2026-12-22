@@ -4,17 +4,18 @@ import { describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readSource, readStripped, assertPatternMatches } from './helpers/guard-scope';
+import { readSource, readStripped, stripComments, assertPatternMatches } from './helpers/guard-scope';
+import { bridgeSource } from './helpers/bridge-source';
 
 describe('remote channels — every channel is answered', () => {
   // WHY: readSource already normalises \r\n/\r — the old inline .replace() here is redundant now.
   const read = (rel: string) => readSource(fileURLToPath(new URL(rel, import.meta.url)));
-  const shim = read('../src/renderer/remote-shim.ts');
+  const shim = bridgeSource('shim');
   const server = read('../src/main/remote-server.ts');
   // Comment-blanked copies for the guards below: the WHY comments beside a case
   // quote channel names, and a guard reading raw text would count the explanation
   // of a missing case as the case.
-  const shimCode = readStripped(fileURLToPath(new URL('../src/renderer/remote-shim.ts', import.meta.url)));
+  const shimCode = stripComments(bridgeSource('shim'));
   const serverCode = readStripped(fileURLToPath(new URL('../src/main/remote-server.ts', import.meta.url)));
 
   /** Every `remote:*` channel the shim asks the host for an answer on. */
@@ -190,9 +191,9 @@ describe('remote channels — every channel is answered', () => {
 
 describe('remote channels — device list channels', () => {
   const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-  const preload = read('../src/main/preload.ts');
+  const preload = bridgeSource('preload');
   const handlers = read('../src/main/ipc-handlers.ts');
-  const shim = read('../src/renderer/remote-shim.ts');
+  const shim = bridgeSource('shim');
   const CHANNELS = ['remote:devices:list', 'remote:devices:rename', 'remote:devices:unpair'];
 
   describe('the device list exists on every surface', () => {
@@ -242,12 +243,12 @@ describe('remote channels — rehydrate channels', () => {
     it('both IPC maps name remote:rehydrate', () => {
       const constant = /REMOTE_REHYDRATE:\s*'remote:rehydrate'/;
       assertPatternMatches(constant, "REMOTE_REHYDRATE: 'remote:rehydrate',", 'the IPC map entry');
-      expect(src('main', 'preload.ts')).toMatch(constant);
+      expect(bridgeSource('preload')).toMatch(constant);
       expect(src('shared', 'backend-contract.ts')).toMatch(constant);
     });
 
     it('preload declares rehydrate, reportFill and the status push', () => {
-      const preload = src('main', 'preload.ts');
+      const preload = bridgeSource('preload');
       const invoke = /rehydrate:\s*\(\)\s*=>\s*ipcRenderer\.invoke\(IPC\.REMOTE_REHYDRATE\)/;
       assertPatternMatches(invoke, 'rehydrate: () => ipcRenderer.invoke(IPC.REMOTE_REHYDRATE)', 'the preload invoke');
       expect(preload).toMatch(invoke);
@@ -266,7 +267,7 @@ describe('remote channels — rehydrate channels', () => {
     });
 
     it('the shim starts a Refresh round and exposes reportFill and the status push', () => {
-      const shim = src('renderer', 'remote-shim.ts');
+      const shim = bridgeSource('shim');
       // WHY no invoke any more (one-core R5-2): Refresh is filled by App through session:open; the shim only starts the round.
       const start = /dispatchEvent\(new CustomEvent\(REMOTE_REFRESH_EVENT/;
       assertPatternMatches(start, 'window.dispatchEvent(new CustomEvent(REMOTE_REFRESH_EVENT, {', 'the shim Refresh');

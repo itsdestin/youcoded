@@ -31,7 +31,7 @@ export default function SessionMessagesSection() {
 
   useEffect(() => {
     let cancelled = false;
-    const api = (window.claude as any)?.settings;
+    const api = window.claude?.settings;
     if (!api) { setValue('default'); return undefined; }
     Promise.resolve(api.get(FIELD)).then((raw) => { if (!cancelled) setValue(choiceOf(raw)); }, () => { if (!cancelled) setValue('default'); });
     return () => { cancelled = true; };
@@ -41,7 +41,7 @@ export default function SessionMessagesSection() {
     const previous = value;
     setValue(next);
     setFailed(null);
-    const api = (window.claude as any)?.settings;
+    const api = window.claude?.settings;
     // "Ask when their settings differ" is Claude Code's default: the field is removed rather than written.
     Promise.resolve(api?.set(FIELD, next === 'default' ? null : next)).then((ok) => {
       if (ok === false) { setValue(previous); setFailed(next); }

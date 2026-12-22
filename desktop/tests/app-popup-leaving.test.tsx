@@ -16,7 +16,8 @@ vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
 budgetCpuPerTest();
 afterEach(cleanup);
 
-const WAIT = { timeout: 15_000 };
+// WHY the long wall limit: a role query over the whole app can pass 15 s on a loaded machine; the CPU budget still bounds it.
+const WAIT = { timeout: CPU_BOUND_WALL_LIMIT_MS };
 
 describe('the instructions editor and the phone tab bar', () => {
   it.each(['settings', 'sessions'] as const)('the %s tab asks before closing Projects over typed text', async (tab) => {

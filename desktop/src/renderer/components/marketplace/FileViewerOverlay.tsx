@@ -43,7 +43,7 @@ export default function FileViewerOverlay({ target, onClose }: Props) {
 
   useEffect(() => {
     let cancelled = false;
-    const api = (window as any).claude?.marketplace;
+    const api = window.claude?.marketplace;
     if (!api?.readComponent) {
       setState({ status: "error", error: "File viewer not available on this platform", retryable: false });
       return;

@@ -430,7 +430,7 @@ export function ProjectView(props: ProjectViewProps) {
     setIndexFailed(false);
     // Phase 1: fast list (sidecar-only counts) so the list/switcher appears
     // instantly and a project is selected without waiting on disk scans.
-    (window.claude as any).artifacts.listProjectsIndex().then((res: any) => {
+    window.claude.artifacts.listProjectsIndex().then((res: any) => {
       if (cancelled) return;
       // WHY: a refused read used to leave "Select a project" with no hint the list never arrived.
       if (!res?.ok) { console.warn('[project-view] project list refused:', res?.error); setIndexFailed(true); return; }
@@ -577,7 +577,7 @@ export function ProjectView(props: ProjectViewProps) {
     // drive root) return { gated } with NO scan → null here → the stat renders "—".
     const getAllFilesCount = async (): Promise<{ count: number | null; truncated: boolean }> => {
       try {
-        const res = await (window.claude as any).artifacts.listAllFiles(id);
+        const res = await window.claude.artifacts.listAllFiles(id);
         if (res?.gated) return { count: null, truncated: false };
         return res?.ok && Array.isArray(res.files)
           ? { count: res.files.length, truncated: !!res.truncated }
@@ -590,7 +590,7 @@ export function ProjectView(props: ProjectViewProps) {
         getConversations(),
         getContext(),
         getAllFilesCount(),
-        (window.claude as any).project.repoInfo(path).catch(() => null),
+        window.claude.project.repoInfo(path).catch(() => null),
       ]);
       if (cancelled) return;
 
@@ -664,7 +664,7 @@ export function ProjectView(props: ProjectViewProps) {
           .catch(() => { if (!cancelled) setSyncStatus(null); });
         if (listChanged) {
           listChanged = false;
-          (window.claude as any).artifacts.listProjectsIndex({ withCounts: true })
+          window.claude.artifacts.listProjectsIndex({ withCounts: true })
             .then((res: any) => {
               if (cancelled || !res?.ok) return;
               setProjects(res.projects);
@@ -744,9 +744,9 @@ export function ProjectView(props: ProjectViewProps) {
     // artifact-history sidecar + any index entry. Order and failures: runProjectRemove above.
     const out = await runProjectRemove<CentralIndexProject>({
       removeSynced: synced ? () => (window.claude as any).syncSpaces.removeProject?.(space!.id.slice('project:'.length)) : null,
-      removeFolder: () => (window.claude as any).folders.remove(removing.path),
-      deleteSidecar: alsoDeleteSidecar ? () => (window.claude as any).artifacts.deleteProject(removing.id, true) : null,
-      listProjects: () => (window.claude as any).artifacts.listProjectsIndex({ withCounts: true }),
+      removeFolder: () => window.claude.folders.remove(removing.path),
+      deleteSidecar: alsoDeleteSidecar ? () => window.claude.artifacts.deleteProject(removing.id, true) : null,
+      listProjects: () => window.claude.artifacts.listProjectsIndex({ withCounts: true }),
     });
     if (out.error !== null) { setRemoveError(out.error); return; }
     // Refresh the project list; if the refresh failed, at least the removed one leaves the screen.
@@ -784,7 +784,7 @@ export function ProjectView(props: ProjectViewProps) {
   // overwrite.
   const computeImportCollisions = async (paths: string[]): Promise<string[]> => {
     if (!activeProject) return [];
-    const listFolder = (window.claude as any).artifacts.listFolder;
+    const listFolder = window.claude.artifacts.listFolder;
     if (!listFolder) return [];
     let existing: Set<string> | null = null;
     try {
@@ -803,7 +803,7 @@ export function ProjectView(props: ProjectViewProps) {
   // surprising once you have navigated in.
   const importFiles = async () => {
     if (!activeProject) return;
-    const paths: string[] = await (window.claude as any).dialog.openFile();
+    const paths: string[] = await window.claude.dialog.openFile();
     if (!paths || paths.length === 0) return;
     const collisions = await computeImportCollisions(paths);
     setPendingImport({ sources: paths, collisions });
@@ -816,7 +816,7 @@ export function ProjectView(props: ProjectViewProps) {
     // Card #134 round 4: one file's call REJECTING used to abort the whole batch silently (dialog stuck, nothing said). It is now
     // that file's own line in the result dialog, with the real message; the other files' outcomes still show.
     const results = await Promise.all(sources.map((p) =>
-      Promise.resolve((window.claude as any).artifacts.importFile(activeProject.path, p, destDir, {
+      Promise.resolve(window.claude.artifacts.importFile(activeProject.path, p, destDir, {
         mode,
         onCollision,
         // Forward the EXACT collision list the dialog named. Main applies
@@ -972,7 +972,7 @@ export function ProjectView(props: ProjectViewProps) {
                   // as handleAdded (exact === path compare is a latent Windows
                   // drive-case/slash footgun).
                   try {
-                    const res = await (window.claude as any).artifacts.listProjectsIndex({ withCounts: true });
+                    const res = await window.claude.artifacts.listProjectsIndex({ withCounts: true });
                     if (res?.ok) {
                       setProjects(res.projects);
                       const cur = res.projects.find(

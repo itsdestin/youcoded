@@ -185,7 +185,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
     if (!code) return;
     // Desktop: hand off to the OS default browser. Remote/Android render a link
     // instead (handled in the JSX) — this path is Electron-only.
-    (window as any).claude?.shell?.openExternal?.(code.verificationUri);
+    window.claude?.shell?.openExternal?.(code.verificationUri);
   }, [code]);
 
   return (

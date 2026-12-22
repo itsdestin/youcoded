@@ -144,7 +144,7 @@ export function useClaudeStatus(): { status: ClaudeAccountStatus | null; refresh
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
     let alive = true;
-    const api = (window as any).claude?.claudeCode;
+    const api = window.claude?.claudeCode;
     if (!api?.status) return;
     // `refresh: true` only on an explicit re-ask — the first read is happy with
     // main's 60s cache, so mounting three readers costs one subprocess, not three.
@@ -175,7 +175,7 @@ export function useAvailabilityData(reloadKey?: unknown): AvailabilityData & { l
   const { status: claudeStatus } = useClaudeStatus();
   useEffect(() => {
     let cancelled = false;
-    const api = (window as any).claude?.providers;
+    const api = window.claude?.providers;
     if (!api?.list || !api?.catalog) { setLoaded(true); return; }
     Promise.all([
       api.list(),

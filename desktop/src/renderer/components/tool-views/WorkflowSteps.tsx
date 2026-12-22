@@ -98,7 +98,7 @@ export function WorkflowStop({ sessionId, name }: { sessionId: string | undefine
     setFailed(null);
     let r: WorkflowStopResult | { ok: false; reason: 'unreachable' };
     try {
-      r = await (window as any).claude.session.stopWorkflow(sessionId, name);
+      r = await window.claude.session.stopWorkflow(sessionId, name);
     } catch {
       r = { ok: false, reason: 'unreachable' };
     }
