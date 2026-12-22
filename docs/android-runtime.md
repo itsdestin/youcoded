@@ -17,7 +17,7 @@ Android app (one APK)
 │   runtime/HostSocketServer the backend's calls to the phone (open a link, keep awake, notify, status: live counts + "needs you" alerts from desktop/src/main/background-status.ts)
 ├─ WebView: the shared React page, remote-shim in "android-local" mode → ws://localhost:<port>, token sign-in
 └─ node desktop/dist/main/headless/headless-main.js  (the desktop backend, Electron replaced by a stand-in)
-    └─ node-pty → Claude Code 2.1.x (official musl build), bash, git, rg — all bundled
+    └─ node-pty → Claude Code 2.1.x (official musl build), bash, git, rg, jq, sqlite3, nano — all bundled
 ```
 
 - **The backend** is `desktop/src/main/headless/`: `headless-main.ts` points `require('electron')` at
@@ -34,7 +34,7 @@ Android app (one APK)
 ## Bundled programs (`app/runtime/`)
 
 `build-runtime.sh <applicationId> <out>` (Gradle `buildRuntime<Variant>`) assembles them from the
-Alpine branch and upstream versions in `pins.env`: Alpine Linux **musl** packages (Node, bash, git, ripgrep), musl built from source with
+Alpine branch and upstream versions in `pins.env`: Alpine Linux **musl** packages (Node, bash, git, ripgrep, jq, sqlite, nano), musl built from source with
 Alpine's own patches applied first (vendored in `app/runtime/alpine-musl-patches/` with their sha512s from Alpine's APKBUILD; `alpine-musl-patches.py apply`
 verifies and applies them, `alpine-musl-patches.py refresh` updates the set from aports by git, and the daily security watch says when a refresh is
 due — so the phone's libc carries the same security fixes as Alpine's `musl` package; before 2026-11-10 it silently lacked them) and then
