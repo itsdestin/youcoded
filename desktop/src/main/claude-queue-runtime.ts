@@ -68,6 +68,8 @@ interface Binding { incarnation: string; conversationId?: string; seenConversati
 /** One lazy instance per runtime. No userData read/staging before final dev profile selection. */
 export class ClaudeQueueRuntime {
  private service?: Promise<{ queue: ClaudeQueue; transport: ClaudeQueueTransport }>;
+ /** The same queue once built, for publish() (which cannot await). */
+ private built?: ClaudeQueue;
  private readonly bindings = new Map<string, Binding>();
  private closed = false;
  /** `sendNow`: the note says why Send now could not send yet; it is re-read on every publish (see publish). */
@@ -140,6 +142,7 @@ export class ClaudeQueueRuntime {
     prepare: (p,cwd) => prepareClaudeQueueInput({text:p.originalText,attachments:p.preparedAttachments ?? p.attachments,cwd}),
     onIssue: (id,issue) => { this.issues.set(id,{ message: issue.message, ...(issue.queueItemId ? { queueItemId: issue.queueItemId } : {}) }); const root=this.bindings.get(id)?.queueId;if(root)this.publish(id,queue.snapshot(root)); },
     onComposerBusy: (id,busy) => { if (busy) this.composerBusy.add(id); else this.composerBusy.delete(id); const root=this.bindings.get(id)?.queueId;if(root)this.publish(id,queue.snapshot(root)); } });
+   this.built = queue;
    await queue.restore(); this.options.bridge.attachQueueTransport(transport); return { queue, transport };
   })();
   // WHY: a failed start-up (e.g. a briefly locked journal file) must not be remembered forever. Forget it so the next
@@ -179,6 +182,20 @@ export class ClaudeQueueRuntime {
   this.noted.set(id, reason);
   log('WARN', 'ClaudeQueue', msg, { sessionId: id, ...(detail === undefined ? {} : { error: detail instanceof Error ? detail.message : String(detail) }) });
  }
+ /** Is this message on screen as a sent bubble, not a row in the strip? (IMMEDIATE_HIDE_MS still applies on top.) */
+ private asBubble(id: string, i: QueueJournal['items'][number]): boolean {
+  // A send waiting on text in the terminal's box shows at once, with its note, rather than as a bubble that looks sent.
+  return !!i.immediate && !this.composerBusy.has(id) && (i.status === 'delivering' || (i.status === 'waiting' && !this.options.working(id) && this.options.inputSafe(id)));
+ }
+ /**
+  * The message just sent (still a bubble), which a Stop must not let go out after all. It stays in the queue, held, until
+  * the screen that sent it has put the words in its box and removed it (state/take-back.ts).
+  * WHY not hand the words back in Stop's reply (review F1): a watcher gives up after 8 s and a phone can drop, and then
+  * the words existed nowhere.
+  */
+ private justSent(id: string, r: QueueJournal): string[] {
+  return r.items.filter(i => this.asBubble(id, i) && Date.now() - i.timestamp < IMMEDIATE_HIDE_MS).map(i => i.queueItemId);
+ }
  private publish(id: string, r: QueueJournal): void {
   const now = Date.now();
   // A problem belongs to one message; once that message has left the queue, its note goes too.
@@ -192,15 +209,15 @@ export class ClaudeQueueRuntime {
   // waiting work remains visible; an accepted receipt is tracked internally until its UUID arrives.
   // WHY the IMMEDIATE_HIDE_MS cap (2026-10-22): the chat now draws an idle send's bubble at once, so a hidden item that
   // stalls would look sent while nothing happens. After the cap it shows in the strip, which takes its bubble's place.
+  const held = (i: QueueJournal['items'][number]) => !!this.built?.isHeld(i.queueItemId);
   const hidden = (i: QueueJournal['items'][number]) => {
-   // A send waiting on text in the terminal's box shows at once, with its note, rather than as a bubble that looks sent.
-   if (!i.immediate || this.composerBusy.has(id) || !(i.status === 'delivering' || (i.status === 'waiting' && !this.options.working(id) && this.options.inputSafe(id)))) return false;
+   if (held(i) || !this.asBubble(id, i)) return false;
    const left = i.timestamp + IMMEDIATE_HIDE_MS - now;
    if (left <= 0) return false;
    nextReveal = Math.min(nextReveal, left); return true;
   };
   const visible = r.items.filter(i => !i.attempt?.receipt && !hidden(i));
-  const firstWaiting = visible.find(i => i.status === 'waiting' && (!r.paused || i.pauseBypass));
+  const firstWaiting = visible.find(i => i.status === 'waiting' && !held(i) && (!r.paused || i.pauseBypass));
   const noticeOf = (i: QueueJournal['items'][number]): string | undefined => {
    const current = this.issues.get(id);
    // Text left in the terminal's own box is the more useful thing to say than a Send now reason.
@@ -209,7 +226,7 @@ export class ClaudeQueueRuntime {
    return undefined;
   };
   this.options.publish(id, { kind: 'queue', queueIdentity: { queueId: r.queueId, sendEpoch: r.sendEpoch }, paused: r.paused,
-   queue: visible.map(i => { const notice = noticeOf(i); return { queueId: i.queueItemId, content: i.displayContent, timestamp: i.timestamp, sendId: i.sendId, sendEpoch: i.sendEpoch, attachments: [...i.attachments], status: i.status, editing: !!i.checkout, paused: r.paused && !i.pauseBypass, ...(notice ? { notice } : {}) }; }),
+   queue: visible.map(i => { const notice = noticeOf(i); return { queueId: i.queueItemId, content: i.displayContent, timestamp: i.timestamp, sendId: i.sendId, sendEpoch: i.sendEpoch, attachments: [...i.attachments], status: i.status, editing: !!i.checkout, paused: held(i) || (r.paused && !i.pauseBypass), ...(held(i) ? { takenBack: true as const } : {}), ...(notice ? { notice } : {}) }; }),
    // Which transcript line each recent send became, so every screen can show what the person typed instead of the
    // text the queue gave Claude Code, and confirm the sender's instant bubble by identity rather than by wording.
    // WHY (run 19: the last gap of the lost late message): an item handed to Claude is hidden from `queue` above until its transcript line arrives, so the move could see an empty queue in that gap; these two numbers count every item still unconfirmed.
@@ -269,7 +286,7 @@ export class ClaudeQueueRuntime {
    // WHY: remember the interrupt so a /clear typed right after it waits for Claude Code to finish handling it (see 'clear').
    // Whatever the helper's last turn report said: it can lag the Stop (live re-test: it said "no turn" with the reply still streaming).
    if (b) { b.stoppedAt = Date.now(); log('INFO', 'ClaudeQueue', 'Stop noted', { sessionId: id }); this.settleStop(id); }
-   if(b)void b.ready.then(async()=>{const s=await this.get();const revoke=s.transport.revoke(id).catch(()=>{});if(b.queueId)await s.queue.stop(b.queueId,b.incarnation);await revoke;}).catch(()=>{});
+   if(b)void b.ready.then(async()=>{const s=await this.get();const revoke=s.transport.revoke(id).catch(()=>{});if(b.queueId)await s.queue.stop(b.queueId,b.incarnation,this.justSent(id,s.queue.snapshot(b.queueId)));await revoke;}).catch(()=>{});
    return {status:'done'};
   }
   if (!b) return {status:'unavailable'};

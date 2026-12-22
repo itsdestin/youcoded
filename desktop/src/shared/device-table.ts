@@ -53,6 +53,7 @@ export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
   { channel: 'session:terminal-ready', why: 'A window tells the computer its terminal has drawn.' },
   { channel: 'session:terminal-ack', why: 'A window confirms it received terminal output.' },
   { channel: 'session:terminal-repaint', why: 'A window asks the computer to redraw its terminal.' },
+  { channel: 'session:note-send-refused', why: 'A window notes in this computer\'s log why a send was refused.' },
   { channel: 'ui:action:broadcast', why: 'The computer tells its own windows an action happened.' },
   { channel: 'system:notify-stack-state', why: 'The computer tells its own windows about stacked notices.' },
   { channel: 'attention:', why: 'Reports that the computer\'s windows send to each other about a chat needing attention.' },

@@ -1590,3 +1590,58 @@ describe('InputBar — the empty box re-measures when the theme font arrives', (
     }
   });
 });
+
+// WHY (two-computer runs n, o and p, 2026-12-21): Enter did nothing three runs running. The real order: a "Devices" window
+// stayed open over the chat, words were typed, and more than 750 ms passed before Enter, so the box had let go of focus.
+describe('InputBar — a refused Enter keeps the words and says why in the log', () => {
+  const noteSendRefused = vi.fn();
+  const enqueue = vi.fn(async () => ({ status: 'unavailable' }));
+  const sendInput = vi.fn();
+  beforeEach(() => {
+    vi.useFakeTimers();
+    (global as any).ResizeObserver = NoopResizeObserver;
+    noteSendRefused.mockReset(); sendInput.mockReset();
+    (window as any).claude = {
+      session: { sendInput, noteSendRefused, queue: { action: enqueue } },
+      skills: { list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]), getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]) },
+    };
+  });
+  afterEach(() => { cleanup(); clearChatNotice('sess-r'); vi.useRealTimers(); });
+  const mount = (props: { popup?: boolean; sendBlocked?: boolean; onToast?: (m: string) => void }) => {
+    render(
+      <EscCloseProvider><ChatProvider><SkillProvider>
+        <InputBar sessionId="sess-r" provider="claude" sendBlocked={props.sendBlocked} onToast={props.onToast} />
+        {props.popup && <Dialog open title="Devices" onClose={() => {}} noScreen="test">joined</Dialog>}
+      </SkillProvider></ChatProvider></EscCloseProvider>,
+    );
+    const box = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    act(() => { box.focus(); });
+    fireEvent.change(box, { target: { value: 'words to keep' } });
+    fireEvent.input(box, { target: { value: 'words to keep' } });
+    return box;
+  };
+  it('a window open over the chat: the idle box lets go, Enter belongs to the window, the words stay', () => {
+    const box = mount({ popup: true });
+    act(() => { vi.advanceTimersByTime(800); });
+    expect(document.activeElement).not.toBe(box);
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    expect(box.value).toBe('words to keep');
+    expect(noteSendRefused).toHaveBeenCalledExactlyOnceWith('sess-r', 'popup-open');
+  });
+  it('the same Enter with no window open sends', () => {
+    const box = mount({});
+    act(() => { vi.advanceTimersByTime(800); });
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    expect(box.value).toBe('');
+    expect(noteSendRefused).not.toHaveBeenCalled();
+  });
+  it('a chat still moving here says so instead of ignoring Enter', () => {
+    const onToast = vi.fn();
+    const box = mount({ sendBlocked: true, onToast });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(box.value).toBe('words to keep');
+    expect(onToast).toHaveBeenCalledExactlyOnceWith('This conversation is not ready to send yet. Your message is still here.');
+    expect(noteSendRefused).toHaveBeenCalledExactlyOnceWith('sess-r', 'chat-not-ready');
+    expect(sendInput).not.toHaveBeenCalled();
+  });
+});

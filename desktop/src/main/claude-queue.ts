@@ -262,6 +262,7 @@ export class ClaudeQueue {
       this.live(r, incarnation); if (r.clear && r.clear.phase !== 'rebound') throw Error('Clear is still frozen');
       if (r.quarantines.length) throw Error('Composer quarantine remains unresolved');
       const i = this.waiting(r, itemId); if (i.checkout) throw Error('Item reserved for checkout');
+      this.held.delete(itemId); // Send now is the person asking for it after all
       r.items.splice(r.items.indexOf(i), 1); r.items.unshift(i); r.paused = false; delete r.pauseCause;
       return { interrupt: active }; // intent for a future adapter, not an Escape side effect
     });
@@ -271,7 +272,7 @@ export class ClaudeQueue {
     return this.transition(id, r => {
       validAlias(token.alias);
       if (!identity(token.boundaryId) || !Number.isSafeInteger(token.boundarySeq) || token.boundarySeq < 1 || !/^[a-f0-9]{64}$/.test(token.wireHash)) throw Error('Invalid claim token');
-      const head = r.items.find(i => i.status === 'waiting' && (!r.paused || i.pauseBypass));
+      const head = r.items.find(i => i.status === 'waiting' && !this.held.has(i.queueItemId) && (!r.paused || i.pauseBypass));
       if ((r.paused && !head?.pauseBypass) || r.quarantines.length > 0 || !r.live || r.live.incarnation !== token.incarnation || !sameAlias(r.alias, token.alias)
         || token.boundarySeq <= r.boundaryHighWater
         || r.items.some(i => i.status === 'delivering') || this.options.ready?.(id, structuredClone(token)) !== true) return null;
@@ -333,12 +334,27 @@ export class ClaudeQueue {
       const i = this.attempted(r, a); this.retire(r, i, 'confirmed', transcriptUuid);
     });
   }
+  /** Attempts a Stop quarantined; messages it caught in flight; and caught ones proven unsent, which are HELD: still in the
+   *  queue (so the words cannot be lost) but never dispatched. In memory only: a restart pauses the whole queue anyway. */
+  private readonly stoppedClaims = new Set<string>();
+  private readonly takenBack = new Set<string>();
+  private readonly held = new Set<string>();
+  isHeld(itemId: string): boolean { return this.held.has(itemId); }
+  /** A claimed message proven never sent goes back in line; true unless a Stop caught it (then it is held). */
+  private unsent(i: QueueItem): boolean {
+    i.status = 'waiting'; delete i.immediate; delete i.attempt;
+    if (!this.takenBack.delete(i.queueItemId)) return true;
+    this.held.add(i.queueItemId); return false;
+  }
   notSent(id: string, attempt: QueueAttempt): Promise<void> {
     const a = structuredClone(attempt);
     return this.transition(id, r => {
       const i = this.attempted(r, a); this.live(r, a.incarnation);
-      if (i.status !== 'delivering' || i.attempt?.admission || i.attempt?.receipt || (r.clear && r.clear.phase !== 'rebound') || !sameAlias(r.alias, a.alias)) throw Error('Claim cannot be retried');
-      i.status = 'waiting'; delete i.immediate; delete i.attempt; // caller must prove NO writes/effect, not merely a timeout
+      // WHY stoppedClaims: a Stop quarantines the claim before this proof arrives; refusing it then left the message
+      // "Unconfirmed" although nothing had ever been written to Claude Code.
+      if ((i.status !== 'delivering' && !this.stoppedClaims.has(a.attemptId)) || i.attempt?.admission || i.attempt?.receipt || (r.clear && r.clear.phase !== 'rebound') || !sameAlias(r.alias, a.alias)) throw Error('Claim cannot be retried');
+      r.quarantines = r.quarantines.filter(q => q !== a.attemptId);
+      this.unsent(i); // caller must prove NO writes/effect, not merely a timeout
     });
   }
   private quarantine(r: QueueJournal, i: QueueItem): void {
@@ -362,7 +378,7 @@ export class ClaudeQueue {
       const i = this.attempted(r, a);
       if (i.attempt!.admission || i.attempt!.receipt) throw Error('Native admission already won');
       r.quarantines = r.quarantines.filter(id => id !== a.attemptId);
-      i.status = 'waiting'; delete i.immediate; delete i.pauseBypass; delete i.attempt; // leave paused/frozen; this is not automatic replay
+      delete i.pauseBypass; this.unsent(i); // leave paused/frozen; this is not automatic replay
     });
   }
   /** Trusted native terminal proof: CAS admitted, but this exact handler NEVER invoked next(e). */
@@ -372,8 +388,9 @@ export class ClaudeQueue {
     return this.transition(id,r => {
       const i = this.attempted(r,a); if (i.attempt!.receipt) throw Error('Native acceptance already observed');
       r.quarantines = r.quarantines.filter(id => id !== a.attemptId);
-      i.status = 'waiting'; delete i.immediate; delete i.pauseBypass; delete i.attempt; // preserve pause; explicit resolution is never permission to replay automatically
-      r.paused = true; delete r.pauseCause;
+      delete i.pauseBypass;
+      // preserve pause; explicit resolution is never permission to replay automatically
+      if (this.unsent(i)) { r.paused = true; delete r.pauseCause; }
     });
   }
   private unresolved(r: QueueJournal): boolean {
@@ -393,12 +410,20 @@ export class ClaudeQueue {
       if (Buffer.byteLength(JSON.stringify(r), 'utf8') + CLEAR_RESERVATION_BYTES > ClaudeQueueStore.MAX_BYTES) throw Error('Clear alias storage reservation unavailable');
     });
   }
-  stop(id: string, incarnation: string): Promise<QueueAttempt[]> {
-    // Stop only invalidates the current claimed work; waiting user intent remains eligible.
+  stop(id: string, incarnation: string, takeBack: readonly string[] = []): Promise<QueueAttempt[]> {
+    // Stop only invalidates the current claimed work; waiting user intent remains eligible. The exception is `takeBack`:
+    // the just-sent message the person pressed Stop on, which must not go out after all (its sender takes it back).
     return this.transition(id, r => {
       this.live(r, incarnation);
       const revoked = r.items.flatMap(i => i.status === 'delivering' && i.attempt ? [this.attemptIdentity(i.attempt)] : []);
-      for (const i of r.items) if (i.status === 'delivering' || i.status === 'uncertain') this.quarantine(r, i);
+      for (const a of revoked) this.stoppedClaims.add(a.attemptId);
+      for (const i of [...r.items]) {
+        if (takeBack.includes(i.queueItemId)) {
+          if (i.status === 'waiting') { this.held.add(i.queueItemId); continue; }
+          if (i.status === 'delivering') this.takenBack.add(i.queueItemId);
+        }
+        if (i.status === 'delivering' || i.status === 'uncertain') this.quarantine(r, i);
+      }
       return revoked;
     });
   }

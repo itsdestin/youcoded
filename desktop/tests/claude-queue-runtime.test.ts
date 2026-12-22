@@ -361,6 +361,58 @@ describe('instance-owned Claude queue runtime', () => {
   expect(await f.runtime.action('s',{kind:'send-now',itemId:queued.itemId})).toMatchObject({status:'done'});
   await f.runtime.close();
  });
+ // WHY (two-computer run, 2026-12-21): a message stopped 0.3 s after Send was put back in line and sent a moment later.
+ type Snapshot = { queue: { queueId: string; sendId: string; status: string; paused: boolean; takenBack?: true }[]; pending: { waiting: number; delivered: number } };
+ const sendThenStop = async (answer: 'proven-unsent' | 'unknown', stops = 1) => {
+  const f = await fixture(); f.safe(); const identity = await f.runtime.action('s', { kind: 'identity' }); if (identity.status !== 'identity') throw Error('identity');
+  await f.runtime.action('s', { kind: 'enqueue', queueId: identity.identity.queueId, payload: { sendEpoch: identity.identity.sendEpoch, sendId: 'quick', originalText: 'stop me', attachments: [], displayContent: 'stop me' } });
+  const transport = f.bridge.attachQueueTransport.mock.lastCall![0] as ClaudeQueueTransport; await transport.poll('s', 'inc');
+  const pending = transport.offer('s', 'inc', { boundaryId: 'idle', boundarySeq: 1, conversationId: 'conversation', turnId: null, kind: 'idle', expiresAt: Date.now() + 10000 });
+  const lease = (await transport.poll('s', 'inc')).lease!; const ids = { attemptId: lease.attemptId, wireHash: lease.wireHash };
+  await transport.event('s', 'inc', { kind: 'staged', ...ids });
+  const replies = []; for (let n = 0; n < stops; n++) replies.push(f.runtime.action('s', { kind: 'stop' }));
+  // Stop answers at once (a watching device gives up after 8 s), before the outcome is known.
+  expect(await Promise.all(replies)).toEqual(replies.map(() => ({ status: 'done' })));
+  expect((await transport.poll('s', 'inc')).kind).toBe('revoke');
+  await transport.event('s', 'inc', answer === 'unknown' ? { kind: 'unknown', ...ids } : { kind: 'revoked', beforeAdmission: true, composerSafe: true, ...ids });
+  await pending;
+  const last = () => f.publish.mock.lastCall?.[1] as Snapshot;
+  return { f, transport, last };
+ };
+ it('Stop holds the message it caught, words and all, never sends it, and lets its sender remove it', async () => {
+  const { f, transport, last } = await sendThenStop('proven-unsent');
+  await vi.waitFor(() => expect(last().queue).toEqual([expect.objectContaining({ sendId: 'quick', status: 'waiting', paused: true, takenBack: true })]));
+  expect((await transport.offer('s', 'inc', { boundaryId: 'again', boundarySeq: 2, conversationId: 'conversation', turnId: null, kind: 'idle', expiresAt: Date.now() + 10000 })).released).toBe(true);
+  expect(last().queue[0]).toMatchObject({ status: 'waiting' });
+  expect(await f.runtime.action('s', { kind: 'remove', itemId: last().queue[0].queueId })).toEqual({ status: 'done' });
+  expect(last()).toMatchObject({ queue: [], pending: { waiting: 0, delivered: 0 } });
+  await f.runtime.close();
+ });
+ it('two Stops close together hold one message and leave no unconfirmed row', async () => {
+  const { f, last } = await sendThenStop('proven-unsent', 2);
+  await vi.waitFor(() => expect(last().queue).toEqual([expect.objectContaining({ status: 'waiting', takenBack: true })]));
+  await f.runtime.close();
+ });
+ it('Stop takes nothing back when whether the message went in is unknown', async () => {
+  const { f, last } = await sendThenStop('unknown');
+  await vi.waitFor(() => expect(last().queue).toEqual([expect.objectContaining({ status: 'uncertain' })]));
+  expect(last().queue[0].takenBack).toBeUndefined();
+  await f.runtime.close();
+ });
+ it('Stop before the message is staged, pressed twice, leaves no unconfirmed row behind', async () => {
+  const f = await fixture(); f.safe(); const identity = await f.runtime.action('s', { kind: 'identity' }); if (identity.status !== 'identity') throw Error('identity');
+  const gate = deferred();
+  f.manager.queueWorkerCommand.mockImplementation(async (_id: string, c: { type: string }) => { if (c.type === 'queue-acquire') { await gate.promise; return { status: 'owned' }; } return { status: c.type === 'queue-revoke' ? 'revoked' : 'released' }; });
+  await f.runtime.action('s', { kind: 'enqueue', queueId: identity.identity.queueId, payload: { sendEpoch: identity.identity.sendEpoch, sendId: 'early', originalText: 'early', attachments: [], displayContent: 'early' } });
+  const transport = f.bridge.attachQueueTransport.mock.lastCall![0] as ClaudeQueueTransport;
+  const pending = transport.offer('s', 'inc', { boundaryId: 'idle', boundarySeq: 1, conversationId: 'conversation', turnId: null, kind: 'idle', expiresAt: Date.now() + 10000 });
+  await vi.waitFor(() => expect(f.manager.queueWorkerCommand).toHaveBeenCalled());
+  await f.runtime.action('s', { kind: 'stop' }); await f.runtime.action('s', { kind: 'stop' });
+  await new Promise(r => setTimeout(r, 50));
+  gate.resolve(); await pending;
+  await vi.waitFor(() => expect((f.publish.mock.lastCall?.[1] as Snapshot).queue).toEqual([expect.objectContaining({ status: 'waiting', takenBack: true })]));
+  await f.runtime.close();
+ });
  it('pauses retained messages around Clear and uses one authorized command, preserving the current-only Stop byte', async () => {
   const f = await fixture(); const identity = await f.runtime.action('s', { kind: 'identity' }); if (identity.status !== 'identity') throw Error('identity');
   await f.runtime.action('s', { kind: 'enqueue', queueId: identity.identity.queueId, payload: { sendEpoch: identity.identity.sendEpoch, sendId: 'one', originalText: 'keep', attachments: [], displayContent: 'keep' } });

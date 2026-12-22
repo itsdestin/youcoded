@@ -46,6 +46,7 @@ import { sendBlock, pendingInteractionRefusalCopy, waitForMessageBox } from '../
 import { buildOutgoingMessage } from './outgoing-message';
 import { sendToClaudeCode, sendToNative, putWordsBack, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT, LATE_DELIVERED_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
+import { noteSendRefused } from '../state/send-refusal-log';
 import { clearRecoveryDraft } from '../state/draft-recovery';
 import { registerComposer, mergeWords, draftKeyOf } from '../state/chat-draft';
 import { raiseNotice } from '../state/raise-notice';
@@ -551,7 +552,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const popupOpen = usePopupOpen();
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (disabled) return;
+      // WHY logged, only with words in the box: an Enter that went nowhere used to leave no trace at all.
+      const unsent = e.key === 'Enter' && !e.shiftKey && !!(inputRef.current?.value.trim() || attachmentsRef.current.length);
+      if (disabled) { if (unsent && !isTypingTarget(e.target as Element) && !isInteractiveTarget(e.target as Element)) noteSendRefused('box-disabled', activeSessionRef.current); return; }
       if (e.defaultPrevented) return;
       // isTypingTarget: covers INPUT/TEXTAREA and the CodeMirror editor (a
       // contenteditable DIV) — without it, every printable key typed in the
@@ -569,7 +572,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // WHY (Destin, approved in chat 2026-10-12): with a popup open, Enter belongs to the popup.
       // This listener ran first, sent the draft and marked the key handled, so the popup's own
       // Enter (Close session) stood down and a message went out behind it.
-      if (e.key === 'Enter' && popupOpen()) return;
+      if (e.key === 'Enter' && popupOpen()) { if (unsent) noteSendRefused('popup-open', activeSessionRef.current); return; }
       if (e.key !== 'Backspace' && e.key !== 'Enter' && e.key.length !== 1) return;
       // WHY: a key arriving while no text field has focus came from a physical
       // keyboard — an on-screen keyboard only exists while a field is focused.
@@ -911,6 +914,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       }
       // WHY read the live gate again: a status push can precede React's next render.
       if (provider === 'native' && nativeStartupBlocked(getNativeStartup(sessionId))) {
+        noteSendRefused('chat-not-ready', sessionId);
         onToast?.('This conversation is not ready to send yet. Your message is still here.');
         return false;
       }
@@ -934,6 +938,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         // looked sent. sendBlock also reads the live terminal.
         const block = sendBlock(getSessionState?.(sessionId), sessionId);
         if (block) {
+          noteSendRefused(block.kind === 'screen' ? 'claude-screen' : 'card-waiting', sessionId);
           // Offer an ESC-first escape hatch instead of a dead-end toast: press
           // ESC (closes any genuinely-live Ink menu; a no-op on an idle input
           // bar, so it can NEVER answer a real menu), then re-send with the
@@ -962,6 +967,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // waits for you to press Send. It is NOT queued — queueing is what let a message the
       // app had already reported as failed run minutes later, after a reconnect.
       if (window.claude.session.canSend?.() === false) {
+        noteSendRefused('not-connected', sessionId);
         onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
         return false;
       }
@@ -1052,6 +1058,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           const instant = optimisticScreen() && connected() && canDrawSendNow(getSessionState?.(sessionId));
           const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
+          noteSendRefused(out.result?.status === 'failed' && out.result.reason === 'moving' ? 'chat-moving' : 'host-refused', sessionId);
           reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
           // WHY (native chats move between devices too): a DEFINITE refusal (the host said the chat is moving, or the send was refused before it left because the tab had ended) hands the words back by the one shared rule
           // (state/submit-outgoing.ts putWordsBack): into the chat's one draft, with the usual sentence. Nothing else counts: what the tab's state is when the answer arrives says nothing about what happened to THIS send (review 2).
@@ -1144,7 +1151,17 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // WHY guard here, not only on the button: Enter, form submit, global keys,
     // and the pending-prompt retry all reach this path. No override grants freshness.
     // a file still going to the other device (or failed) is not part of the message yet: Send waits until it is done or removed
-    if (sendBlocked || attachments.some((a) => a.upload) || !sendMessage(currentText, attachments, force)) return;
+    // WHY say so (2026-12-21): a chat still moving here (or a local model still starting) ignored Enter without a word.
+    if (sendBlocked) {
+      if (currentText.trim() || attachments.length) {
+        noteSendRefused('chat-not-ready', sessionId);
+        onToast?.('This conversation is not ready to send yet. Your message is still here.');
+      }
+      return;
+    }
+    // The chip itself shows the file sending or failed, so this one only logs.
+    if (attachments.some((a) => a.upload)) { noteSendRefused('file-not-ready', sessionId); return; }
+    if (!sendMessage(currentText, attachments, force)) return;
     // The message has gone, so the dictation behind it goes too. Without this,
     // sending mid-sentence sent the unsettled GREY words along with it AND left
     // them in the box, and the next thing the engine said re-typed the whole
@@ -1162,7 +1179,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     onCloseDrawer?.();
     // Reset height after clearing
     if (inputRef.current) inputRef.current.style.height = 'auto';
-  }, [text, attachments, sendMessage, sendBlocked, onCloseDrawer, sessionId, draftKey]);
+  }, [text, attachments, sendMessage, sendBlocked, onCloseDrawer, sessionId, draftKey, onToast]);
 
   // Keep sendRef pointing at the latest send so the global keydown handler
   // (which can't depend on send without thrashing the listener) stays current
@@ -1174,21 +1191,21 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (sendBlocked) return;
     // A send puts this chat's strip notice away (Destin, K-1: "leaves once the question is answered or you send").
     // The terminal-touch branch below never reaches send(), so it clears here too.
     if (sessionId) clearChatNotice(sessionId);
-    if (minimal && sessionId) {
+    if (minimal && sessionId && !sendBlocked) {
       const val = inputRef.current?.value ?? text;
       // pty-worker auto-splits text+\r with a 600ms gap so Enter isn't
       // swallowed by Ink's paste buffer. No renderer-side setTimeout needed.
       // A false return means the connection is down: keep the draft (R2).
       if (window.claude.session.canSend?.() === false) {
+        noteSendRefused('not-connected', sessionId);
         onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
         return;
       }
       // A chat another device runs has no terminal here: the words stay in the box with a plain sentence instead of going to nothing.
-      if (isWatchedChat(sessionId)) { onToast?.(watchedNoticeText()); return; }
+      if (isWatchedChat(sessionId)) { noteSendRefused('other-device', sessionId); onToast?.(watchedNoticeText()); return; }
       window.claude.session.sendInput(sessionId, val + '\r');
       clearRecoveryDraft(`composer:${draftKey}`);
       setText('');
@@ -1519,16 +1536,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                 // blocked send. A guard inside send() would silently turn both
                 // of those into a stop — a button that says Send and doesn't.
                 if (voiceListening) { void voice.stop(); return; }
-                // WHY the touch-terminal Enter path bypasses send(): keep the
-                // same freshness fence even when the user changes view.
-                if (sendBlocked) return;
-                if (minimal && sessionId) {
+                // WHY !sendBlocked: the touch-terminal path types straight into the terminal, so the same
+                // freshness fence applies there; send() is what refuses, and says so.
+                if (minimal && sessionId && !sendBlocked) {
                   // WHY ask canSend first (error inventory 2026-09-10, false message 6):
                   // this branch sent and cleared unconditionally. Over remote access
                   // session:input is refused while the connection is down, so the box
                   // emptied as if the line had gone through and the words were lost.
                   // Same check, same sentence as the composer's own send path.
                   if (window.claude.session.canSend?.() === false) {
+                    noteSendRefused('not-connected', sessionId);
                     onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
                     return;
                   }
@@ -1536,7 +1553,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                   // pty-worker auto-splits text+\r with a 600ms gap so Ink
                   // sees Enter as a distinct keystroke after paste commits.
                   const val = inputRef.current?.value ?? text;
-                  if (isWatchedChat(sessionId)) { onToast?.(watchedNoticeText()); return; }
+                  if (isWatchedChat(sessionId)) { noteSendRefused('other-device', sessionId); onToast?.(watchedNoticeText()); return; }
                   window.claude.session.sendInput(sessionId, val + '\r');
                   clearRecoveryDraft(`composer:${draftKey}`);
                   setText('');

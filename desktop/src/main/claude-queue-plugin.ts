@@ -168,8 +168,20 @@ function queueBoxIsOurs(text, owned) {
     // exact head/tail/line-count shape built from OUR text is still proof, and only staged ownership reaches here.
     || (owned.staged === true && typeof owned.submitText === 'string' && (queueShortenedSubmit(text, owned.wireText) !== null || queueShortenedSubmit(text, owned.wireText.trim()) !== null)));
 }
+// A short bounded wait (3 s) for this plugin's own submit handler / the box to settle.
+async function queueSettle($, done) {
+  for (let i = 0; i < 60; i++) {
+    if (await done()) return true;
+    await new Promise(r => $.clock.after(50, r));
+  }
+  return false;
+}
 async function queueRevoke($, lease) {
   if (!lease || lease.incarnation !== incarnation || queueWasAbandoned(lease)) return;
+  const mine = queueOwned?.attemptId === lease.attemptId ? queueOwned : null;
+  // WHY: past admission our handler is still deciding; let it finish so the answer is "accepted" or "never invoked",
+  // not an "unknown" that leaves the message unconfirmed and its words in the box.
+  if (mine?.submitting && !mine.submitted && (await $.state.get(queueRef)).value?.state === 'admitted') await queueSettle($, () => mine.submitted);
   const known = queueEvidence.get(lease.attemptId);
   if (known?.status === 'accepted') { await queueEvent($, lease, 'accepted'); return; }
   const held = await $.state.get(queueRef);
@@ -194,12 +206,23 @@ async function queueRevoke($, lease) {
   }
   let safe = false; let cleanupDetail = '';
   if (beforeAdmission || beforeInvocation) {
-    const box = await $.prompt.read();
-    cleanupDetail = 'cleanupLength=' + box.text.length + '; trimEqual=' + (box.text === lease.wireText.trim());
-    if (box.text === '') safe = true;
-    else if (queueOwned?.attemptId === lease.attemptId && queueOwned.staged === true && (queueBoxIsOurs(box.text, queueOwned) || (beforeInvocation && (box.text === lease.wireText.trim() || box.text === queueOwned.stagedText?.trim())))) {
+    let box = await $.prompt.read();
+    // WHY (two-computer run, 2026-12-21: Stop 0.3 s after Send): an empty box after our fill means Enter already went in.
+    // Claude Code holds the words while its submit hooks run and puts them BACK when ours drops them (measured 2.1.354,
+    // test-conpty/probe-composer-drop.mjs). Judging the box before that left the words there and the queue stuck behind them.
+    let inFlight = false;
+    if (box.text === '' && mine?.staged === true) {
+      const back = await queueSettle($, async () => mine.submitted === true && (await $.prompt.read()).text !== '');
+      box = await $.prompt.read();
+      // WHY !back alone (review F2): our hook having finished is no proof; words that return after the wait would be left there.
+      inFlight = !back; // not seen back: where they are is unknown, so the row stays "Unconfirmed"
+    }
+    cleanupDetail = 'cleanupLength=' + box.text.length + '; trimEqual=' + (box.text === lease.wireText.trim()) + '; inFlight=' + inFlight;
+    if (box.text === '') safe = !inFlight;
+    else if (queueOwned?.attemptId === lease.attemptId && queueOwned.staged === true && (queueBoxIsOurs(box.text, queueOwned) || ((beforeInvocation || queueOwned.submitted === true) && (box.text === lease.wireText.trim() || box.text === lease.wireText.trimEnd() || box.text === queueOwned.stagedText?.trim())))) {
       // Never erase a changed human draft. Exact staged bytes are required, except
       // actual 2.1.303 restores the exact trim on a terminal not-invoked drop (measured).
+      // 2.1.354 restores only the END trimmed (leading spaces stay).
       // That exception requires BOTH the same lease's terminal proof and staged ownership.
       const cleared = await $.prompt.fill({ text: '', mode: 'replace' });
       safe = cleared.isFilled && (await $.prompt.read()).text === '';
@@ -267,6 +290,10 @@ async function queueNotInvoked($, lease) {
 async function onQueueAdmission($, e, next) {
   const lease = queueOwned;
   if (!lease || e.agentId !== undefined) return next(e);
+  lease.submitting = true; // queueRevoke waits for this handler before it judges the box
+  try { return await queueAdmit($, e, next, lease); } finally { lease.submitted = true; }
+}
+async function queueAdmit($, e, next, lease) {
   let called = false; let result;
   try {
     const held = await $.state.get(queueRef);
