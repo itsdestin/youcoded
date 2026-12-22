@@ -16,16 +16,9 @@ import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond'
 // Unlike regular tools (allow/deny), we must collect the user's selections
 // and return them via updatedInput.answers so Claude gets the actual answer.
 
-// Ledger G-2 (2026-08-26 harness comparison): every other harness lets the user
-// type their own answer; ours only offered the listed choices, and Dismiss ended
-// the turn. The card now adds an "Other" row per question plus one text box
-// whose placeholder flips between "Explain…" (Other picked — the text IS the
-// answer, so it's required) and "Add a note…" (a listed option picked — the
-// text is optional steering that rides along with the choice).
-//
-// The sentinel is an internal selection key only; it never reaches the model.
-// A model-authored option literally labelled "__other__" would collide, which
-// is not a real risk worth a second code path.
+// Each question gets an "Other" row plus one text box: "Explain…" when Other is picked (the text IS the answer,
+// required), "Add a note…" when a listed option is (optional steering). The sentinel is an internal selection key
+// that never reaches the model.
 
 export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
   tool: ToolCallState;
@@ -153,8 +146,7 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
       // An Enter InputBar already sent as a message is not an answer here.
       if (e.defaultPrevented) return;
       if (isTypingTarget(e.target as Element)) return;
-      // WHY (Destin, approved in chat 2026-10-12): with a popup open, its keys are its own —
-      // Enter on an empty spot in the popup answered this card behind it, and a digit could too.
+      // With a popup open its keys are its own: Enter or a digit must not answer the card behind it.
       if (popupOpen()) return;
 
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {

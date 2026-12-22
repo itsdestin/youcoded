@@ -94,8 +94,7 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
   const [commentNote, setCommentNote] = useState<{ kind: 'held' | 'error'; text: string } | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [signIn, setSignIn] = useState<null | 'vote' | 'comment'>(null);
-  // This account's held-for-review comments: the public list omits them, so they come from this
-  // device's record.
+  // This account's held-for-review comments: the public list omits them, so they come from this device's record.
   const [held, setHeld] = useState<HeldComment[]>([]);
   const userId = auth.signedIn ? auth.user?.id ?? null : null;
 

@@ -12,8 +12,7 @@ import { editGrantChoices, isFileEditTool } from '../../../shared/edit-grants';
 import { isTypingTarget } from '../../utils/is-typing-target';
 import { useCardKeysLive } from '../../state/card-keys-context';
 import { usePopupOpen } from '../../hooks/use-esc-close';
-// Full-auto safety stop (spec 2026-08-12, M5 2b): per-family copy + the
-// status-bar chip colors, so the footer band can never drift from the chip.
+// Full-auto safety stop: per-family copy plus the status-bar chip colors, so the footer band cannot drift.
 import { FullAutoStops, BROAD_ALLOW_COLORS } from '../permissions/FullAutoStops';
 import { OutsideCommentsAsk } from '../permissions/OutsideCommentsAsk';
 import { floorAskNote } from '../permissions/deny-list-copy';
@@ -30,8 +29,8 @@ const NATIVE_ALWAYS_ALLOW = 'native:always-allow';
 
 export function PermissionButtons({ requestId, suggestions, denyListed, command, filePath, chainsHonoured, folderName, toolName, external, specialistName, suppressAlwaysAllow, floorStop, alwaysAllowNote, site, permissionMode, onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, bare = false, noKeyboard = false, custom }: {
   requestId: string;
-  /** A non-tool ask (the browser's) that must look and behave exactly like a tool ask (Destin, 2026-11-02): same
-   *  colours, keys and click-only rule, with its own question, note and place to send the answer. */
+  /** A non-tool ask (the browser's) that must look and behave exactly like a tool ask: same colours, keys and
+   *  click-only rule, with its own question, note and answer sink. */
   custom?: { question: string; note?: React.ReactNode; body?: React.ReactNode; money?: { approve: string; decline: string; chat?: string; approveVariant?: 'primary'; approveDisabled?: boolean; lead?: React.ReactNode }; answer: (decision: object) => Promise<unknown> };
   /** Specialists 1c: render the generic row WITHOUT its own band (border/bg/
    *  padding) so a host can lay it out inline — the specialists popup puts the
@@ -77,14 +76,12 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
    *  the card can name it plainly. Only a native ask shows it; Claude Code asks about
    *  websites in its own words. */
   site?: string;
-  /** The session's mode when the ask fired (native broker only). 'full-auto'
-   *  + denyListed renders the safety-stop footer instead of the generic row —
-   *  Full auto's only rule-based ask IS the destructive-command stop, and a
-   *  generic "may I?" there reads as noise (spec 2026-08-12, M5 2b). */
+  /** The session's mode when the ask fired (native broker only). 'full-auto' + denyListed renders the
+   *  safety-stop footer: Full auto's only rule-based ask IS the destructive-command stop. */
   permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
   onResponded?: () => void;
   onFailed?: () => void;
-  /** One-core R6-2: on a phone, answers the card at once and sees the answer through (state/phone-actions.ts); returns true when it took the answer. */
+  /** On a phone, answers the card at once and sees it through (state/phone-actions.ts); true when it took it. */
   onAnswerNow?: (decision: object) => boolean;
   /** The card was put back after an answer got no reply (kept on the tool, so it survives this component remounting). */
   answerUnconfirmed?: boolean;
@@ -126,13 +123,10 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     && (toolName === 'doom_loop' || toolName === 'max_steps');
   const siteAsk = isNative && toolName === 'WebFetch' && !!site;
   const [confirmingExternal, setConfirmingExternal] = useState(false);
-  // WHY (card #207): a comment tool reaching a file outside the chat's project
-  // gets its own three-choice row — once / this chat / no — like the Browser's
-  // site ask. "This chat" covers comments on any outside file until the chat
-  // ends (Destin chose any-file over per-folder, 2026-10-29); it never covers
-  // editing those files. Both surfaces flag the ask `external`: the native
-  // path guard, and main.ts for Claude Code's comment server. A helper's ask
-  // keeps the plain row — a helper can never hold a chat-wide grant.
+  // A comment tool reaching a file outside the chat's project gets three choices: once / this chat / no. "This
+  // chat" covers comments on any outside file until the chat ends, never editing them. Both surfaces flag the ask
+  // `external` (native path guard; main.ts for Claude Code's comment server). A helper keeps the plain row: it
+  // can never hold a chat-wide grant.
   const outsideComments = external === true && !specialistName && bareDocCommentsToolName(toolName ?? '') !== null;
   // Consequence-gated confirm strip (deny-listed asks) — mirrors the delete-model
   // confirm in LocalModelsSection: replace the button row with a plain-language
@@ -169,10 +163,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   const chosenScope: GrantScope = choices.length === 1 ? choices[0].scope : grantPick;
   const chosen = choices.find((o) => o.scope === chosenScope) ?? choices[0];
   const canAlwaysAllow = (hasSuggestions || isNative) && !suppressAlwaysAllow && !noGrantPossible;
-  // Both layouts start on index 0 — Yes / Run it, a one-time allow.
-  // WHY: the generic row used to start on Always allow, so any Enter the card
-  // caught saved a lasting rule; a stray key must never be able to do that
-  // (2026-09-14). Always allow stays one arrow press away.
+  // Both layouts start on index 0 (a one-time allow): never start on Always allow, or a stray Enter saves a
+  // lasting rule.
   const [focusIdx, setFocusIdx] = useState(0);
   const buttonsRef = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -250,8 +242,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
       if (e.defaultPrevented) return;
       // Don't steal keyboard events when user is typing in an input
       if (isTypingTarget(e.target as Element)) return;
-      // WHY (Destin, approved in chat 2026-10-12): with a popup open, its keys are its own —
-      // Enter on an empty spot in the popup answered this card behind it, and a digit could too.
+      // With a popup open its keys are its own: Enter or a digit must not answer the card behind it.
       if (popupOpen()) return;
 
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -299,15 +290,9 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
         )}
         {denyListed && (
           <p className="text-2xs text-fg-dim leading-relaxed">
-            {/* Owner-set copy (2026-08-12), shared by every mode's confirm. The
-                rule also applies to the REST OF THIS SESSION — the "future
-                sessions" understatement was accepted knowingly. Gated on
-                denyListed: an ordinary command never carried this warning, and
-                showing "may delete files" over `npm run build` would be the
-                misleading-error failure in a different costume. */}
-            {/* Destin's 2026-08-26/27 copy review: "This can delete", and the
-                "during future sessions" hedge dropped — the rule is simply on
-                from now on in this project. */}
+            {/* Owner-set copy, shared by every mode's confirm. The rule also applies to the rest of this session.
+                Gated on denyListed: "may delete files" over an ordinary command would mislead. */}
+            {/* Owner-reviewed wording. */}
             {canChooseAdmin ? "This runs with full control of your computer, and you won't be asked again within the scope you choose."
               : "This can delete files or change published code, and you won't be asked again in this project."}
           </p>
@@ -404,8 +389,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
               <Button variant="primary" size="sm" disabled={responding || m.approveDisabled} onClick={() => handleRespond({ decision: { behavior: 'allow' } })}>{m.approve}</Button>
             </>
           ) : (
-            // Destin (2026-11-18): "just use normal approval card styling" - the very pills the generic ask uses
-            // (green yes, blue chat-wide choice, red no), in its order, with this ask's words.
+            // The same pills as the generic ask (green yes, blue chat-wide, red no), in its order.
             <>
               <button disabled={responding || m.approveDisabled} onClick={() => handleRespond({ decision: { behavior: 'allow' } })}
                 className={`px-3 ${pad} text-xs font-medium rounded-lg bg-green-400/60 hover:bg-green-400/80 text-green-100 transition-colors disabled:opacity-50`}>{m.approve}</button>

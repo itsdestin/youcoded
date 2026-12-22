@@ -44,12 +44,7 @@ function ArtifactListItemImpl({ artifact, projectRoot, isActive, isDeleted, sess
     <div className="group relative mx-2 my-1.5 rounded-lg border border-edge-dim bg-inset">
       <Tooltip text={isDeleted ? 'Deleted (file is no longer on disk)' : ''}>
       <button
-        // WHY bg-accent/10, not bg-inset, when selected (fix batch 1,
-        // 2026-09-24): both this and the hover state used the SAME token, so
-        // a hovered-but-not-selected row looked identical to the actually
-        // selected one (inventory/cards-rows-spacing.md's hover/selected
-        // collision finding). Selected gets an accent tint, matching
-        // ModelPicker/FolderSwitcher; hover only applies when NOT selected.
+        // Selected is bg-accent/10, not bg-inset (which hover uses); hover applies only when not selected.
         className={`w-full text-left rounded-lg px-2 py-2.5 ${canRemove ? 'pr-8' : ''} transition-colors ${
           isActive ? 'bg-accent/10' : 'hover:bg-inset'
         } ${isDeleted ? 'opacity-50' : ''}`}
@@ -118,8 +113,7 @@ export function statusInfo(artifact: ArtifactRecord, isDeleted: boolean, session
   if (isDeleted) return 'deleted';
   const sessionVersions = versionsInSession(artifact, sessionId);
   const versions = sessionVersions.length > 0 ? sessionVersions : artifact.versions;
-  // 'read' and 'delivered' are not modifications. A delivered-only file says
-  // "delivered" (more than a view, less than an edit) — spec 2026-08-25 §4.2.
+  // 'read' and 'delivered' are not modifications; a delivered-only file says "delivered".
   const modifying = versions.filter((v) => v.type !== 'read' && v.type !== 'delivered').length;
   if (modifying === 0) return versions.some((v) => v.type === 'delivered') ? 'delivered' : 'viewed';
   if (modifying > 1) return 'edited';

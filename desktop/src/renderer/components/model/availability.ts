@@ -59,13 +59,8 @@ function isFreeform(p: ProviderRow, catalog: CatalogRow[]): boolean {
   return p.type === 'openai-compatible' && !catalog.some((c) => c.providerId === p.id);
 }
 
-/**
- * The reason this choice cannot be used, or null when it can.
- *
- * Deliberately never repairs anything: it reports. Every caller shows the
- * reason instead of quietly moving the user to a model they did not choose,
- * which is the rule Destin set on 2026-09-07 ("nothing should be overridden").
- */
+/** The reason this choice cannot be used, or null. It only reports, never repairs: callers show the reason
+ *  instead of quietly moving the user to a model they did not choose. */
 export function unavailableReason(choice: ModelChoice | null | undefined, d: AvailabilityData): string | null {
   if (!choice) return null;
   if (choice.runtime === 'claude') {
@@ -114,13 +109,9 @@ function normalize(raw: unknown): ClaudeAccountStatus {
 }
 
 /**
- * Claude Code's live sign-in, and a way to ask again.
- *
- * WHY the optimistic default: null (not asked yet) and `unknown` both count as
- * available everywhere downstream. Greying every Claude model because a status
- * call has not come back yet — or came back from a surface that cannot answer —
- * would be the app inventing a problem, which is Destin's standing rule
- * (2026-09-07). Only a definite `signed-out` / `not-installed` greys anything.
+ * Claude Code's live sign-in, and a way to ask again. null (not asked yet) and `unknown` count as available
+ * everywhere: greying models because a status call has not answered would invent a problem. Only a definite
+ * `signed-out` / `not-installed` greys anything.
  */
 export function useClaudeStatus(): { status: ClaudeAccountStatus | null; refresh: () => void } {
   const [status, setStatus] = useState<ClaudeAccountStatus | null>(null);
@@ -152,9 +143,8 @@ export function useAvailabilityData(reloadKey?: unknown): AvailabilityData & { l
   const [providers, setProviders] = useState<ProviderRow[]>([]);
   const [catalog, setCatalog] = useState<CatalogRow[]>([]);
   const [loaded, setLoaded] = useState(false);
-  // WHY (error inventory 2026-09-10, row 33): a failed read used to become two empty lists, which
-  // the Default model row then judged as "provider not set up". A failure now leaves `loaded`
-  // false, so nothing is judged from a list we never received.
+  // A failed read leaves `loaded` false, so nothing is judged from lists never received (empty lists would read
+  // as "provider not set up").
   const { status: claudeStatus } = useClaudeStatus();
   useEffect(() => {
     let cancelled = false;

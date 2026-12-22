@@ -10,8 +10,7 @@ interface WidgetDef {
   defaultVisible: boolean;
   locked?: boolean;     // core control — always on, non-toggleable in the config menu
   description: string;  // Its first sentence is the row's hint in the config popup
-  /** A hint written for the row when the first sentence would drop a caveat the user needs
-   *  (final review F45: "informational only on Pro/Max", "resets on a rolling window"). */
+  /** A hint written for the row when the first sentence would drop a caveat the user needs. */
   hint?: string;
 }
 
@@ -56,8 +55,7 @@ export const WIDGET_CATEGORIES: WidgetCategory[] = [
         description: 'Messages from the YouCoded team — new releases, outages, tips. Click the announcement in the bar to read the whole message.',
       },
       {
-        // WHY always on (popup-cards-8#W-1, Destin: "we should also make the version chip
-        // always-on"): it is where an available update shows, so it must not be switched off.
+        // Always on: it is where an available update shows.
         id: 'version',
         label: 'Version',
         defaultVisible: true,
