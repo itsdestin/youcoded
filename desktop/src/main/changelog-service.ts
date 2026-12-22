@@ -7,6 +7,7 @@ import * as path from 'path';
 import * as https from 'https';
 import { app } from 'electron';
 import { parseChangelog, ChangelogEntry } from './changelog-parser';
+import { atomicWriteSync } from './atomic-write';
 
 const CHANGELOG_URL = 'https://raw.githubusercontent.com/itsdestin/youcoded/master/CHANGELOG.md';
 const FETCH_TIMEOUT_MS = 10000;
@@ -41,16 +42,8 @@ function readCache(): CacheFile | null {
 }
 
 function writeCache(data: CacheFile): void {
-  // Atomic write: dump to a .tmp sibling then rename so a crash mid-write can't
-  // leave a half-written JSON file that readCache would fail to parse.
   try {
-    const finalPath = cachePath();
-    const dir = path.dirname(finalPath);
-    fs.mkdirSync(dir, { recursive: true });
-    // pid-suffixed temp name: two processes sharing ~/.claude must not race the same .tmp
-    const tmp = `${finalPath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-    fs.renameSync(tmp, finalPath);
+    atomicWriteSync(cachePath(), JSON.stringify(data, null, 2));
   } catch (err) {
     // Best-effort — a failed cache write shouldn't fail the whole operation,
     // but surface a diagnostic so silent disk failures are debuggable.

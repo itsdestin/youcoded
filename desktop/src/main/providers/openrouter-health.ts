@@ -13,9 +13,10 @@
 // ~/.youcoded/providers.json: the key it describes is per-profile, so a record
 // there would let one app copy's check describe another copy's key.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProviderHealth } from '../../shared/provider-types';
+import { atomicWriteSync } from '../atomic-write';
 
 const FILE = 'provider-health.json';
 const CHECK_TIMEOUT_MS = 10_000;
@@ -106,12 +107,7 @@ export class OpenRouterHealth {
   private save(): void {
     const records = this.load();
     try {
-      mkdirSync(join(this.file, '..'), { recursive: true });
-      // Write-then-rename so a crash mid-write never leaves half a file.
-      // Per-process name (ast-grep atomic-tmp-name-per-process).
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ v: 1, records } satisfies HealthFile));
-      renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify({ v: 1, records } satisfies HealthFile));
     } catch {
       // A verdict that could not be saved is still correct in memory for this
       // run; losing it only means the next launch checks again.

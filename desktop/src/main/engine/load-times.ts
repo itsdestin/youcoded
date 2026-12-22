@@ -12,6 +12,7 @@
 // write is async and best-effort: a lost file only means no estimate.
 
 import * as fs from 'fs';
+import { atomicWrite } from '../atomic-write';
 
 interface Entry { ms: number; sizeBytes: number | null }
 interface FileShape { v: 1; models: Record<string, Entry> }
@@ -59,12 +60,8 @@ export class LoadTimes {
     this.models.set(modelId, { ms: prev ? (prev.ms + ms) / 2 : ms, sizeBytes });
     while (this.models.size > MAX_ENTRIES) this.models.delete(this.models.keys().next().value!);
     const body: FileShape = { v: 1, models: Object.fromEntries(this.models) };
-    // Serialized writes, each to a temp file then renamed in, so a crash
-    // mid-write leaves the previous file whole.
-    this.writing = this.writing.then(async () => {
-      const tmp = `${this.filePath}.${process.pid}.tmp`; // per process: dev and built app share the folder
-      await fs.promises.writeFile(tmp, JSON.stringify(body));
-      await fs.promises.rename(tmp, this.filePath);
-    }).catch(() => { /* best-effort */ });
+    // Serialized, so an older save cannot land over a newer one.
+    this.writing = this.writing.then(() => atomicWrite(this.filePath, JSON.stringify(body)))
+      .catch(() => { /* best-effort */ });
   }
 }

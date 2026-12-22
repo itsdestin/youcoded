@@ -9,6 +9,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { atomicWrite } from './atomic-write';
 
 interface Entry { stamps: Record<string, number>; loaded: Promise<void> | null; writing: Promise<void> | null; dirty: boolean }
 const entries = new Map<string, Entry>();
@@ -64,14 +65,8 @@ function schedule(file: string, e: Entry): void {
   e.writing = (async () => {
     while (e.dirty) {
       e.dirty = false;
-      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-      try {
-        await fs.promises.mkdir(path.dirname(file), { recursive: true });
-        await fs.promises.writeFile(tmp, JSON.stringify(e.stamps));
-        await fs.promises.rename(tmp, file); // atomic: a reader never sees half a file
-      } catch {
-        await fs.promises.rm(tmp, { force: true }).catch(() => {});
-      }
+      // benign: the memory copy still serves readers, and the next stamp writes again
+      await atomicWrite(file, JSON.stringify(e.stamps)).catch(() => {});
     }
   })().finally(() => { e.writing = null; });
 }
