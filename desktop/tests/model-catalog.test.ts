@@ -580,6 +580,17 @@ describe("an unmatched custom endpoint is asked for its own /models", () => {
     expect((await cat.get([custom('https://flaky.example.com')] as any)).map((r) => r.id)).toEqual(['kept']);
     expect(fetchImpl.mock.calls.filter(([u]) => u === 'https://flaky.example.com/models')).toHaveLength(2);
   });
+  it('after a failed ask, a passing Test or re-save asks again without sitting out the wait', async () => {
+    let up = false;
+    const fetchImpl = vi.fn(async (url: string) => ({ ok: url.endsWith('/models') ? up : true, json: async () => (url.endsWith('/models') ? { data: [{ id: 'now-up' }] } : {}) }));
+    const cat = new ModelCatalog(dir, fetchImpl as any);
+    const p = [custom('http://localhost:11434/v1')] as any;
+    expect(await cat.get(p)).toEqual([]);
+    up = true;
+    expect(await cat.get(p)).toEqual([]); // still waiting
+    cat.retryEndpoint('c1');
+    expect((await cat.get(p)).map((r) => r.id)).toEqual(['now-up']);
+  });
   it('a session-start lookup (cacheOnly) never asks the endpoint', async () => {
     const { cat, calls } = rig({ data: [{ id: 'a' }] });
     expect(await cat.get([custom('https://quiet.example.com')] as any, { cacheOnly: true })).toEqual([]);

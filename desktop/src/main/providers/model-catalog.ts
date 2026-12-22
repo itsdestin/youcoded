@@ -287,6 +287,11 @@ export class ModelCatalog {
     return hit && !opts?.force ? { rows: hit.rows, ok: true } : running;
   }
 
+  /** The person just tested or saved this provider: ask it again now rather than sit out the wait. */
+  retryEndpoint(providerId: string): void {
+    for (const k of this.endpointFailedAt.keys()) if (k.startsWith(`${providerId}\0`)) this.endpointFailedAt.delete(k);
+  }
+
   private askEndpoint(p: ProviderStatus, cacheKey: string, key: string | undefined): Promise<{ rows: CatalogModel[]; ok: boolean }> {
     const hit = this.endpointCache.get(cacheKey);
     const url = `${p.baseUrl!.replace(/\/+$/, '')}/models`;
