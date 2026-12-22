@@ -99,6 +99,9 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
   bridge.onEvent(onEvent);
   device.onEvent(onEvent);
 
+  /** A call that is rejected (a dropped connection, a timeout) is an answer too, or the chip says Reading forever. */
+  const ask = (req: Parameters<TtsBridge['speak']>[0]) => bridge.speak(req).catch((e: Error): Awaited<ReturnType<TtsBridge['speak']>> => ({ ok: false, error: `Reading aloud failed: ${e.message}`, kind: 'failed' }));
+
   async function begin(key: string, list: string[], from = 0) {
     const sessionId = state.sessionId ?? undefined;
     if (route === 'device') {
@@ -113,7 +116,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     readId = newId();
     const id = readId;
     if (route === 'cloud') { void runCloud(id, list, sessionId); return; }
-    const r = await bridge.speak({ readId: id, sessionId, sentences: list, from: 0, tier: 'basic', basicVoice, speed });
+    const r = await ask({ readId: id, sessionId, sentences: list, from: 0, tier: 'basic', basicVoice, speed });
     if (readId !== id) return;
     if (!r.ok) { if ('needs' in r) { reset(); set({ ...IDLE, phase: 'offer', key, sessionId: state.sessionId, offer: { engine: 'basic', lang: basicLangOf(basicVoice), sizeMb: r.sizeMb, instead: null } }); pending = { key, sessionId: state.sessionId, sentences: list }; } else fail(r.error); }
   }
@@ -126,7 +129,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     for (;;) {
       await gate;
       if (readId !== id) return;
-      const r = await bridge.speak({ readId: id, sessionId, sentences: list, from, tier: 'cloud', speed }); // WHY tier on every part: each part is paid, and says so
+      const r = await ask({ readId: id, sessionId, sentences: list, from, tier: 'cloud', speed }); // WHY tier on every part: each part is paid, and says so
       if (readId !== id) return;
       if (!r.ok) { if ('error' in r && r.kind === 'stopped') return; fail('error' in r ? r.error : 'The voice could not start.'); return; }
       if (r.via !== 'cloud') { fail('The voice could not start.'); return; }

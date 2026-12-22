@@ -137,6 +137,17 @@ describe('the read-aloud store', () => {
     expect(t.store.get().phase).toBe('idle');
   });
 
+  it('a request that never comes back ends with a notice, not a chip stuck on Reading', async () => {
+    const lost = async (): Promise<TtsSpeakResult> => { throw new Error('the connection to your computer timed out'); };
+    for (const over of [{}, { prefs: { mode: 'cloud' as const } }]) {
+      const t = setup(status({ cloud: { ready: true } as any }), lost, over);
+      await t.store.start('m1', 'One.');
+      await vi.waitFor(() => expect(t.store.get().phase).toBe('failed'));
+      expect(t.store.get().error).toContain('timed out');
+      expect(t.bridge.speak).toHaveBeenCalledTimes(1); // a paid part is never sent again by itself
+    }
+  });
+
   it('events from an older reading are ignored', async () => {
     const t = setup(status());
     await t.store.start('m1', 'One.');
