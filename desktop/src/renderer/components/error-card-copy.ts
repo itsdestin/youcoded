@@ -82,7 +82,7 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
         : code === 'not-gguf' ? "This file isn't a valid model file."
         : code === 'damaged' ? 'This model file looks damaged or incomplete.'
         : code === 'unsupported' ? "The local engine can't load this model."
-        : code === 'out-of-memory' ? "There isn't enough memory to load this model."
+        : code === 'out-of-memory' ? "There isn't enough memory to load this model. A shorter context length in its settings (Assistant settings → Local models) often helps."
         : "The model couldn't be loaded.";
       if (code === 'unknown-load-failure') return { line: words || line, details: null, actions: ['switch-model', 'report-bug', 'try-again'] };
       return plain(line, code === 'out-of-memory' || code === 'drive-away' ? ['switch-model', 'try-again'] : ['switch-model']);
