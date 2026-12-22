@@ -451,6 +451,7 @@ export class MeshService {
   /** The personal records log (tags, projects): its own log beside #ctl, see control-log.ts `scope` and settings.ts. */
   #records: ControlLog | null = null;
   readonly #recordListeners = new Set<(key: string) => void>();
+  readonly #logStartListeners = new Set<() => void>();
   /** The host-change actions and duties (takeover, release, delete, restore); created with the control log. */
   #hostChange: HostChange | null = null;
   /** "Continue here" data step (become-host.ts): one at a time, the last answer per chat, the chats that wait for lines to arrive, and the takeover each chat was last settled for. */
@@ -1151,6 +1152,7 @@ export class MeshService {
     this.#ctl = ctl;
     await ctl.start();
     await records.start();
+    for (const l of this.#logStartListeners) { try { l(); } catch (cause) { reportFailure({ what: 'bring tags, projects, notes and Pages to the new device set (tried at the next start)', cause, where: 'mesh.records' }); } }
     // WHY the journals are read, and every chat's pending placement recovered, BEFORE the chat feed first looks at any file: a placement that a kill left half done (a version made, the file not yet bound or placed) must be
     // bound to the right file first, or the feed would read the older file as this chat's file and start new generations (a second version after a crash). The feed starts only when this is done.
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
@@ -2660,6 +2662,8 @@ export class MeshService {
   private tellRecordListeners(key: string): void {
     for (const l of this.#recordListeners) { try { l(key); } catch (cause) { reportFailure({ what: 'apply a tag, project or note change from another device (it applies at the next change)', cause, where: 'mesh.records' }); } }
   }
+  /** Told each time the logs start anew: the first device set, or a move into another device's set at pairing. A new set's logs begin without what this device held. */
+  onLogStart(cb: () => void): () => void { this.#logStartListeners.add(cb); return () => { this.#logStartListeners.delete(cb); }; }
   onRecordChange(cb: (key: string) => void): () => void { this.#recordListeners.add(cb); return () => { this.#recordListeners.delete(cb); }; }
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
   /** WHY (2026-12-17, names that did not sync): does the control log hold anything for this chat? A rename or flag of a chat nobody here knows must not invent log entries for it, so callers that only have an id ask first. */

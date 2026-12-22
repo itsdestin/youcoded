@@ -653,6 +653,7 @@ export class MeshDevicesUi {
   recordSettings(): ReturnType<MeshService['recordSettings']> { return this.#svc.recordSettings(); }
   chatSettings(): ReturnType<MeshService['chatSettings']> { return this.#svc.chatSettings(); }
   onRecordChange(cb: (key: string) => void): () => void { return this.#svc.onRecordChange(cb); }
+  onLogStart(cb: () => void): () => void { return this.#svc.onLogStart(cb); }
   syncPersonalPages(folder: string): Promise<boolean> { return this.#svc.syncPersonalPages(folder); }
   /** Does the Mesh know this chat (so a rename or flag of it should travel)? */
   knowsChat(chatId: string): Promise<boolean> { return this.#svc.knowsChat(chatId); }

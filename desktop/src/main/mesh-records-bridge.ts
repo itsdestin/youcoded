@@ -29,6 +29,8 @@ export interface RecordsMesh {
   recordSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>>;
   chatSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>>;
   onRecordChange(cb: (key: string) => void): () => void;
+  /** Told when the logs start anew (MeshService.onLogStart). Absent in a test double. */
+  onLogStart?(cb: () => void): () => void;
   knowsChat(chatId: string): Promise<boolean>;
   /** The flags the log holds for a chat (`tag:<id>` among them). */
   flagsOf(chat: string): Promise<Record<string, boolean>>;
@@ -200,10 +202,13 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
 
   const offLocal = (d.localChanges ?? onLocalRecordChange)((c) => { void toMesh(c); });
   const offMesh = mesh.onRecordChange((key) => { void enqueue('apply a tag, project or note change from another device (it applies at the next change)', () => applyKey(key)); });
-  const records = enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await importChatModes(); await importChatFlags(); await applyAll(); });
+  const copyRecords = (): Promise<void> => enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await importChatModes(); await importChatFlags(); await applyAll(); });
   // WHY here too: the personal Pages folder is the same kind of thing (the person's own, kept in step across devices) and starts at the same moment. Its own step, so a failure of one never stops the other.
-  const pages = enqueue('carry the personal Pages folder to the other devices (it stays on this one; the next start tries again)', async () => {
+  const sharePages = (): Promise<void> => enqueue('carry the personal Pages folder to the other devices (it stays on this one; the next start tries again)', async () => {
     const root = d.personalRoot(); if (root && mesh.syncPersonalPages) await mesh.syncPersonalPages(path.join(root, PAGES_DIR));
   });
-  return { stop: () => { stopped = true; offLocal(); offMesh(); }, ready: Promise.all([records, pages]).then(() => undefined) };
+  const all = (): Promise<unknown> => Promise.all([copyRecords(), sharePages()]);
+  // WHY again when the logs start anew: a device pairing for the first time had no set (or its own) when the app started, and must not need a restart. Safe to repeat (see the rule above).
+  const offStart = mesh.onLogStart?.(() => { void all(); });
+  return { stop: () => { stopped = true; offLocal(); offMesh(); offStart?.(); }, ready: all().then(() => undefined) };
 }
