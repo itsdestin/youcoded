@@ -4,7 +4,7 @@ export default function UpdateCount({ count }: { count: number }) {
   return (
     <span
       aria-label={`${count} update${count === 1 ? '' : 's'} available`}
-      className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-0.5 rounded-full bg-accent text-on-accent text-3xs font-medium leading-[15px] text-center pointer-events-none"
+      className="absolute -top-1 -right-1 min-w-3.75 h-3.75 px-0.5 rounded-full bg-accent text-on-accent text-3xs font-medium leading-3.75 text-center pointer-events-none"
     >
       {count}
     </span>

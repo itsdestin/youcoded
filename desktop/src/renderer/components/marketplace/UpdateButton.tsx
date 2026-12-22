@@ -40,7 +40,7 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
     setUpdating(true);
     setError(null);
     try {
-      const result: any = await mp.update(id, kind, confirmed);
+      const result: any = await (confirmed ? mp.update(id, kind, true) : mp.update(id, kind));
       if (result?.needsOk) setAsking(result.needsOk);
       else if (result && result.ok === false) setError(result.error || NO_REASON);
       else if (result?.keptCopy) announceKept(asking?.name ?? id);

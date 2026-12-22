@@ -28,7 +28,7 @@ describe('asking before an update', () => {
   it('updates at once when nothing new is asked', async () => {
     render(<UpdateButton id="plain" kind="skill" />);
     fireEvent.click(screen.getByText('Update'));
-    await waitFor(() => expect(update).toHaveBeenCalledWith('plain', 'skill', undefined));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('plain', 'skill'));
   });
 
   it('says what the new version can do and waits for a yes', async () => {
