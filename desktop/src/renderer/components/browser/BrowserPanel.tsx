@@ -33,6 +33,22 @@ function DownloadNotice({ download: d }: { download: NonNullable<BrowserSessionS
   );
 }
 
+/** A website's "are you sure?", raised by the person's own click. Closing it means Cancel. */
+function PageQuestion({ sessionId, question }: { sessionId: string; question: { id: number; message: string } }) {
+  const answer = (ok: boolean) => void bridge().open({ sessionId, dialog: { id: question.id, ok } })
+    .catch(() => undefined); // benign: unanswered, it is cancelled after a minute
+  return (
+    <Dialog open onClose={() => answer(false)} title="This page asks" size="prompt"
+      noScreen="a website's own question inside the Browser panel; pinned by BrowserPanel.test.tsx">
+      <p className="text-sm text-fg-2 whitespace-pre-wrap break-words">{question.message}</p>
+      <div className="flex justify-end gap-2 mt-4">
+        <Button variant="secondary" onClick={() => answer(false)}>Cancel</Button>
+        <Button variant="primary" onClick={() => answer(true)}>OK</Button>
+      </div>
+    </Dialog>
+  );
+}
+
 // Not saved: hiding the notice lasts until the next launch, so "no extra protection" is never hidden for good.
 let sandboxNoticeDismissedThisLaunch = false;
 
@@ -778,6 +794,7 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
       )}
       {(narrow || expanded || chatHidden) && !noBrowser && <BrowserAskCard sessionId={sessionId} inPanel />}
       {body}
+      {state?.dialog && <PageQuestion key={state.dialog.id} sessionId={sessionId} question={state.dialog} />}
       <Dialog
         open={confirmWindow !== null}
         onClose={() => setConfirmWindow(null)}

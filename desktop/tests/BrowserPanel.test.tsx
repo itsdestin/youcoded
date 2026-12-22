@@ -199,6 +199,18 @@ describe('Browser panel', () => {
     });
   });
 
+  it('shows a website\'s question with OK and Cancel and sends the answer', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ dialog: { id: 3, message: 'Delete the draft?' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText('Delete the draft?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(b.bridge.open).toHaveBeenLastCalledWith({ sessionId: 's1', dialog: { id: 3, ok: true } });
+    act(() => setBrowserState(browserState({ dialog: { id: 4, message: 'Leave?' } })));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(b.bridge.open).toHaveBeenLastCalledWith({ sessionId: 's1', dialog: { id: 4, ok: false } });
+  });
+
   it('says what the browser is doing, in plain words', () => {
     expect(browserStatusWord(null)).toBe('Idle');
     expect(browserStatusWord(browserState({ busy: true }))).toBe('Working');

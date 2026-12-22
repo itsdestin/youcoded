@@ -52,6 +52,8 @@ export interface BrowserSessionState {
   installError?: string | null;
   /** With run 'error': there is no browser to start, so the screens offer the download. */
   errorCode?: 'no-browser' | null;
+  /** A website's "are you sure?" raised by the person's own use of a hidden page. */
+  dialog?: { id: number; message: string } | null;
   download?: BrowserDownload | null;
   /** The page zoom the panel's − / + shows (the person and the assistant share
    *  it); `auto` = the default, which follows the panel's width. null when the
@@ -119,7 +121,9 @@ type BrowserOpenRequest =
   | { sessionId: string; nav: 'back' | 'forward' | 'reload' | 'stop' }
   | { sessionId: string; tab: 'new' | 'select' | 'close'; index?: number }
   /** The panel's − / + (a percent), or its % button ('auto' = the default). */
-  | { sessionId: string; zoom: number | 'auto' };
+  | { sessionId: string; zoom: number | 'auto' }
+  /** OK or Cancel to the website's question (BrowserSessionState.dialog). */
+  | { sessionId: string; dialog: { id: number; ok: boolean } };
 
 /** The person using the page through the panel's picture. Coordinates are page
  *  (CSS) pixels of the live picture's frame. */

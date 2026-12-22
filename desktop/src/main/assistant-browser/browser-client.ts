@@ -66,7 +66,7 @@ export class BrowserClient extends EventEmitter {
       // addresses, so its Try again can reopen them (no restart on our own).
       for (const [sid, st] of this.lastState) {
         const lost = !this.disposed && st.tabs.length > 0;
-        const next: BrowserSessionState = { ...st, run: lost ? 'error' : 'stopped', error: lost ? 'The browser stopped unexpectedly.' : null, tabs: lost ? st.tabs : [], prompt: null, busy: false, downloadPercent: null };
+        const next: BrowserSessionState = { ...st, run: lost ? 'error' : 'stopped', error: lost ? 'The browser stopped unexpectedly.' : null, tabs: lost ? st.tabs : [], prompt: null, dialog: null, busy: false, downloadPercent: null };
         this.lastState.set(sid, next);
         this.emit('state', next);
       }

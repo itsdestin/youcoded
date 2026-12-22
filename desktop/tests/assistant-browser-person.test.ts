@@ -147,3 +147,64 @@ describe('a computer with no browser', () => {
     expect((await info(2)).browsers).toHaveLength(1);
   });
 });
+
+describe('a website asking "are you sure?"', () => {
+  function question(type = 'confirm') {
+    return { type: () => type, message: () => 'Delete the draft?', accept: vi.fn(async () => {}), dismiss: vi.fn(async () => {}) };
+  }
+  async function clicked(over: Partial<BrowserServiceOptions> = {}) {
+    const made = setup(over);
+    made.service.watch('s');
+    await made.service.personInput('s', { type: 'mouse', action: 'down', x: 1, y: 1, clickCount: 1 });
+    return made;
+  }
+
+  it('after the person\'s click it is shown in the panel and answered as they choose', async () => {
+    const { service, page } = await clicked();
+    const d = question();
+    page.handlers.dialog(d);
+    expect(d.accept).not.toHaveBeenCalled();
+    expect(d.dismiss).not.toHaveBeenCalled();
+    const shown = service.state('s').dialog!;
+    expect(shown.message).toBe('Delete the draft?');
+    service.answerDialog('s', shown.id, true);
+    expect(d.accept).toHaveBeenCalled();
+    expect(service.state('s').dialog).toBeNull();
+  });
+
+  it('is answered Cancel when nobody answers in time', async () => {
+    const { service, page } = await clicked({ dialogMs: 20 });
+    const d = question();
+    page.handlers.dialog(d);
+    await vi.waitFor(() => expect(d.dismiss).toHaveBeenCalled());
+    expect(service.state('s').dialog).toBeNull();
+  });
+
+  it('is answered Cancel when the assistant starts to act', async () => {
+    const { service, page } = await clicked();
+    const d = question();
+    page.handlers.dialog(d);
+    await service.withSession('s', async () => {});
+    expect(d.dismiss).toHaveBeenCalled();
+    expect(service.state('s').dialog).toBeNull();
+  });
+
+  it('during the assistant\'s own step it is answered at once, as before', async () => {
+    const { service, page } = await clicked();
+    const d = question();
+    await service.withSession('s', async () => { page.handlers.dialog(d); });
+    expect(d.dismiss).toHaveBeenCalled();
+    expect(service.state('s').dialog).toBeNull();
+  });
+
+  // Seen on a real Chrome window: it draws its own box while we hold the question, and answering there works.
+  it.each(['confirm', 'alert', 'prompt'])('in a shown window a %s is left for the person to answer there', async (type) => {
+    const { service, page } = setup();
+    (service as any).windowShown = true;
+    const d = question(type);
+    page.handlers.dialog(d);
+    expect(d.accept).not.toHaveBeenCalled();
+    expect(d.dismiss).not.toHaveBeenCalled();
+    expect(service.state('s').dialog).toBeNull();
+  });
+});
