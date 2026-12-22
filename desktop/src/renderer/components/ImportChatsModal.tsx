@@ -59,6 +59,7 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
     if (!working) return;
     setProgress(null);
     const timer = setInterval(() => {
+      if (document.hidden) return;
       window.claude.chatImport.progress()
         .then((p) => { if (mountedRef.current && p) setProgress(p); })
         .catch(() => { /* benign: the bar waits for the next tick */ });
