@@ -14,7 +14,7 @@ let W: JoinWorld | null = null;
 const stops: Array<() => void> = [];
 afterEach(async () => { for (const s of stops.splice(0)) s(); await W?.close(); W = null; });
 
-async function app(name: string, svc: MeshService): Promise<{ tags: ReturnType<typeof createTagRegistry>; pages: string }> {
+async function app(name: string, svc: MeshService): Promise<{ tags: ReturnType<typeof createTagRegistry>; pages: string; personal: string }> {
   const personal = path.join(W!.devs.get(name)!.dir, 'Personal');
   fs.mkdirSync(path.join(personal, 'Pages'), { recursive: true });
   const tags = createTagRegistry(path.join(personal, 'Tags'));

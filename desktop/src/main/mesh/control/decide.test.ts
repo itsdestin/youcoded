@@ -120,7 +120,7 @@ describe('who hosts the chat', () => {
   });
   it('when the host was removed the version has no host and the row says who was removed', () => {
     const l = new Log(); const c = l.mk(B, claim(B));
-    const r = roster([A, B, C], [{ by: A, target: B, held: { [CHAT]: { lastEntry: c.idHex, backed: [c.idHex] } } }]);
+    const r = roster([A, B, C], [{ by: A, target: B }]);
     const d = decide(CHAT, l.all, r.view);
     expect(mainOf(d)).toMatchObject({ host: null, hostRemoved: id(B) });
     expect(noticesFor(d, { self: id(C), hostOnline: false, localLines: 4 })).toEqual([{ row: 'host-removed', host: id(B) }]);
@@ -339,7 +339,7 @@ describe('independent-test defects (review 2026-12-04), each from the tester\'s 
     const l = new Log(); const c = l.mk(A, claim(A));
     const tb = l.mk(B, takeover(B, [c], 4, 'chip'), [c]); const td = l.mk(C, takeover(C, [tb], 4, 'chip'), [tb]);
     const tb2 = l.mk(B, takeover(B, [td], 4, 'chip'), [td]); l.mk(B, relation(tb, tb2, true), [tb2]);
-    const r = roster([A, B, C], [{ by: A, target: C, held: { [CHAT]: { lastEntry: null, backed: [] } } }]);
+    const r = roster([A, B, C], [{ by: A, target: C }]);
     const d = decide(CHAT, l.all, r.view);
     expect(d.versions[CHAT].host).toBe(id(B));
     expect(noticesFor(d, { self: id(B), hostOnline: true, localLines: 4 }).map((n) => n.row)).not.toContain('lost-race');
