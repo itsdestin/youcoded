@@ -238,7 +238,7 @@ describe('SettingsPanel — the Android app\'s saved computers', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
   it('a Remove that fails says so with the runtime\'s own words, keeps the row, and Retry works', async () => {
-    const { ConnectToDesktopButton } = await import('../src/renderer/components/SettingsPanel');
+    const { default: ConnectToDesktopButton } = await import('../src/renderer/components/ConnectToDesktop');
     const removePairedDevice = vi.fn()
       .mockRejectedValueOnce(new Error('The phone did not answer.'))
       .mockResolvedValue(true);
@@ -268,7 +268,7 @@ describe('SettingsPanel — leaving the computer this phone is connected to', ()
     const disconnectFromHost = vi.fn().mockRejectedValueOnce(new Error('The computer did not answer.')).mockResolvedValue(undefined);
     vi.doMock('../src/renderer/remote-shim', () => ({ connectToHost: vi.fn(), disconnectFromHost }));
     (await import('../src/renderer/platform')).setConnectionMode('remote');
-    const { ConnectToDesktopButton } = await import('../src/renderer/components/SettingsPanel');
+    const { default: ConnectToDesktopButton } = await import('../src/renderer/components/ConnectToDesktop');
     (window as any).claude = { android: { getPairedDevices: async () => ({ devices: [] }), tailscaleStatus: async () => ({ on: true }) } };
     render(<ConnectToDesktopButton />);
     fireEvent.click(await screen.findByText('Connect to Desktop'));

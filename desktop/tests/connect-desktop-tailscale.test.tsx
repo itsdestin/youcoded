@@ -5,7 +5,7 @@
 import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
-import { ConnectToDesktopButton } from '../src/renderer/components/SettingsPanel';
+import ConnectToDesktopButton from '../src/renderer/components/ConnectToDesktop';
 
 // The saved computer's row is not a <button> (it carries its own Remove button), so "can it be tapped" is asked the
 // honest way: tap it and see whether a connection was attempted.
