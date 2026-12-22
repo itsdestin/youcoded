@@ -188,8 +188,10 @@ function expandBraces(word: Word, room: { left: number }): Word[] {
  * The ways to read one command. Could the shell find other words in it than `tokenize` gives at first? Then it is read a second time.
  * WHY twice and not just the better way: the second reading can only add a question. Whatever was asked about before still is.
  */
-export type Reading = 'plain' | 'bash' | 'bash-extglob';
-export function readingsOf(command: string): Reading[] {
+export type Reading = 'plain' | 'bash' | 'bash-extglob' | 'powershell';
+/** `posix` false: the command goes to PowerShell. */
+export function readingsOf(command: string, posix = true): Reading[] {
+  if (!posix && /['"\u2018-\u201e]/.test(command) && /[*?[~\\]/.test(command)) return [...readingsOf(command), 'powershell'];
   if (/extglob/.test(command) && /[?*+@!]\(/.test(command)) return ['plain', 'bash-extglob'];
   return /\{|\$['"]|\\\r?\n|\S[<>]/.test(command) ? ['plain', 'bash'] : ['plain'];
 }
@@ -197,9 +199,12 @@ export function readingsOf(command: string): Reading[] {
 /** 'bash' also reads `$'…'` and `$"…"`, joins lines split with a backslash, writes out `{a,b}` lists, and starts a
  *  new word at a `>` or `<` typed against the one before it (`cat .env>x`, `echo a>~/.youcoded/permissions.json`).
  *  'bash-extglob' also takes the wider wildcards (`@(a|b)`) as one `*`; bash knows them only after `extglob` was switched on. */
-export function tokenize(command: string, backslashEscapes: boolean, reading: Reading = 'plain'): Tokenized {
-  return once(`words ${backslashEscapes} ${reading} ${command}`, () => {
+export function tokenize(typed: string, backslashEscapes: boolean, reading: Reading = 'plain'): Tokenized {
+  return once(`words ${backslashEscapes} ${reading} ${typed}`, () => {
+    // PowerShell takes curly quotes for straight ones. One character each, so every position stays the same.
+    const command = reading === 'powershell' ? typed.replace(/[\u2018-\u201b]/g, "'").replace(/[\u201c-\u201e]/g, '"') : typed;
     const { tokens, nested, lostAt } = cutIntoWords(command, backslashEscapes, reading);
+    if (reading === 'powershell') openQuotedPaths(tokens);
     const { texts, unread } = shellInput(tokens);
     // A quote or `$(` that nothing closes may be no such sign at all, and then what follows it is commands. So it is read once more
     // without that sign, from the start, because a `cd` above counts for them.
@@ -208,8 +213,29 @@ export function tokenize(command: string, backslashEscapes: boolean, reading: Re
   });
 }
 
+/** PowerShell's own file commands: every `Verb-Noun`, and the short names for them. */
+const CMDLET = /^(?:[a-z]+-[a-z]+|cat|gc|type|cp|copy|cpi|mv|move|mi|ren|rni|rm|del|erase|ri|rd|rmdir|sc|ac|clc|sls|ls|dir|gci|gi|gp|sp|ii|ni|si|cd|chdir|sl|pushd|ipcsv|epcsv|tee|rvpa|cvpa)$/i;
+
+/**
+ * WHY (2026-12-21): `cat 'C:\Users\me\.cl*\*.json'` read a sign-in file with no question. Quotes keep `*` and `~` as plain text in bash, but
+ * PowerShell hands the text to its command, and that command looks the wildcard and the home folder up itself. WHY only its own commands:
+ * an ordinary program (`git`, `rg`, `node`) gets the text as typed, and quoted patterns are everyday there.
+ */
+function openQuotedPaths(tokens: Token[]): void {
+  let program: string | null = null;
+  for (const token of tokens) {
+    // A command also starts after `$x =`.
+    if (token.op !== undefined || token.value === '.' || token.value.endsWith('=')) { program = null; continue; }
+    if (program === null) { program = token.value; continue; }
+    if (!CMDLET.test(program)) continue;
+    token.glob = token.glob.map((wild, i) => wild || '*?['.includes(token.value[i]));
+    token.bare = token.glob.map(() => true);
+    token.tilde ||= token.value.startsWith('~');
+  }
+}
+
 function cutIntoWords(command: string, backslashEscapes: boolean, reading: Reading): Pick<Tokenized, 'tokens' | 'nested'> & { lostAt: number } {
-  const asBash = reading !== 'plain';
+  const asBash = reading === 'bash' || reading === 'bash-extglob';
   const out: Token[] = [];
   const nested: string[] = [];
   let cur: Word | null = null;
@@ -289,6 +315,8 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
       if (two === '&&' || two === '||') { out.push({ op: two }); i += 2; } else { out.push({ op: c }); i++; }
       continue;
     }
+    // PowerShell runs what stands between `{` and `}` as commands of their own, with or without spaces.
+    if (reading === 'powershell' && (c === '{' || c === '}')) { end(); out.push({ op: ';' }); i++; continue; }
     if (asBash && c === '\\' && /^\r?\n/.test(command.slice(i + 1, i + 3))) { i += command[i + 1] === '\r' ? 3 : 2; continue; }
     if (asBash && c === '$' && command[i + 1] === "'") {
       start();
@@ -322,7 +350,9 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
       i++;
       while (i < command.length && command[i] !== '"') {
         if (asBash && command[i] === '\\' && command[i + 1] === '\n') { i += 2; continue; }
-        if (command[i] === '\\' && i + 1 < command.length) {
+        // WHY not in PowerShell (2026-12-21): a backslash there is only a folder sign. Dropping it made `"C:\Users\me\.ssh\id_rsa"` one
+        // meaningless name, so a quoted path to a secret file was read with no question.
+        if (reading !== 'powershell' && command[i] === '\\' && i + 1 < command.length) {
           if (!'$`"\\\n'.includes(command[i + 1])) (start().slashes ??= []).push(start().value.length);
           push(command[i + 1]);
           i += 2;

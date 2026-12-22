@@ -454,7 +454,7 @@ function judgeSecrets(command: string, ctx: SecretPathContext): SecretHit | null
     return null;
   }
 
-  for (const reading of readingsOf(command)) {
+  for (const reading of readingsOf(command, !win)) {
     bases = [base];
     guessed = false;
     const hit = analyse(command, reading);
