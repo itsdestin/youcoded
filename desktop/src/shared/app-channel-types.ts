@@ -12,7 +12,7 @@
 import type { RemoteConfig } from '../main/remote-config';
 import type { listWithState, IntegrationInstaller } from '../main/integration-installer';
 import type { ArcadeOps } from '../main/arcade-handlers';
-import type { AttentionReport, AttentionSummary, BuddyHelperStatus, BuddyShowResult, BuddyStyle, PerformanceConfigSnapshot } from './types';
+import type { AttentionPresence, AttentionReport, AttentionSummary, BuddyHelperStatus, BuddyShowResult, BuddyStyle, PerformanceConfigSnapshot } from './types';
 import type { CommentAuthor, CommentSelector } from './doc-comments-types';
 import type { ApiResult } from './account-types';
 import type { ThemeIconSet } from './theme-icons';
@@ -82,6 +82,7 @@ export interface AppChannelTypes {
   'performance:set-config': { request: { preferPowerSaving: boolean }; response: { ok: true } };
   'performance:drawing': { request: { claim?: boolean }; response: { withoutGpu: boolean; claimed?: boolean } };
   'attention:report': { request: AttentionReport; response: Nothing };
+  'attention:presence': { request: AttentionPresence; response: Nothing };
   'attention:get-summary': { request: void; response: AttentionSummary };
   'remote:attention-changed': { request: { sessionId: string; state: string }; response: Nothing };
 

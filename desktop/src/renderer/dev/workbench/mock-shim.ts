@@ -203,7 +203,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'defaults.get', 'defaults.set', 'detach.openDetached',
   'tags.list', 'tags.create', 'tags.update', 'tags.delete',
   'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionRenamed',
-  'on.sessionMetaChanged',
+  'on.sessionMetaChanged', 'on.sessionSummary', 'attention.presence',
   'theme.list', 'theme.readFile', 'theme.writeFile', 'theme.onReload',
   'firstRun.getState', 'terminal.getScreenText',
   // First-run local models (2026-09-14) — real channels, faked so the setup card and
@@ -3782,6 +3782,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // sessionRenamed is registered but never fired: preload has no renderer-side
   // rename writer (renames are emitted by the main process's auto-namer), so
   // there is nothing in a browser-only workbench that could trigger one.
+  let unseenOpened = false;
+  const summarySubs = new Set<() => void>();
   const on: Ns<'on'> & {
     sessionMetaChanged: (fn: (id: string, meta: any) => void) => () => void;
     // MOCK_ONLY until batch 2's backend lands the channel on every surface.
@@ -3794,6 +3796,13 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       return () => { startupListeners.delete(cb); };
     },
     sessionCreated: (cb) => { subs.created.add(cb); return () => { subs.created.delete(cb); }; },
+    // One finished reply nobody has opened yet, so the blue "Response Ready" light can be reviewed. The real answer comes from the computer
+    // (main/reply-attention.ts); opening the chat clears it here too (attention.presence below).
+    sessionSummary: (cb) => {
+      const say = () => cb({ summaries: { 'wb-6': { working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: !unseenOpened } } });
+      summarySubs.add(say); say();
+      return () => { summarySubs.delete(say); };
+    },
     sessionDestroyed: (cb) => { subs.destroyed.add(cb); return () => { subs.destroyed.delete(cb); }; },
     sessionRenamed: (cb) => { subs.renamed.add(cb); return () => { subs.renamed.delete(cb); }; },
     sessionMetaChanged: (cb) => { subs.meta.add(cb); return () => { subs.meta.delete(cb); }; },
@@ -4427,12 +4436,12 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     terminal, artifacts, syncSpaces, sync, project, account, social, appearance, specialists, shell,
     // WHY only on the buddy chat view (buddy rebuild, 2026-10-25): the buddy draws every dot from main's merged summary, and its
     // review needs each colour on screen. The main window computes its own dots and is left exactly as it was.
-    ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'buddy-chat' ? { attention: { getSummary: async () => {
+    ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'buddy-chat' ? { attention: { presence: () => {}, getSummary: async () => {
       const colours = ['green', 'red', 'blue', 'amber'];
       const perSession: Record<string, { status: string }> = {};
       store.getState().sessions.forEach((x: any, i: number) => { perSession[x.id] = { status: colours[i] ?? 'gray' }; });
       return { anyNeedsAttention: true, perSession };
-    } } } : {}),
+    } } } : { attention: { presence: (p: { sessionId: string | null }) => { if (p?.sessionId === 'wb-6' && !unseenOpened) { unseenOpened = true; summarySubs.forEach((say) => say()); } } } }),
     skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
