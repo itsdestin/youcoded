@@ -13,6 +13,8 @@ import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { BuddyWelcome } from './BuddyWelcome';
 import { BuddyResumeList } from './BuddyResumeList';
 import { OverlayPanel, Scrim } from '../overlays/Overlay';
+import { CloseChatPrompt } from '../CloseChatPrompt';
+import { CLOSE_PROMPT_SUPPRESS_KEY } from '../CloseSessionPrompt';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useBuddyFeed } from './useBuddyFeed';
 import { useMessageTimes, useSessionSummaries } from '../../hooks/useSessionSummaries';
@@ -112,14 +114,19 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     if (info?.id) select(info.id);
     return undefined;
   }, [select]);
-  const closeSession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
+  // The main window's close question, and its "Don't show again": one click must not end a chat that may be mid-task.
+  const [closing, setClosing] = useState<{ id: string; name?: string } | null>(null);
+  const closeSession = useCallback((id: string, name?: string) => {
+    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') void window.claude.session.destroy(id);
+    else setClosing({ id, name });
+  }, []);
   // Past chats open over this chat, as on the buddy's empty screen: raising the main window showed no list.
   const [resuming, setResuming] = useState(false);
   const openResume = useCallback(() => setResuming(true), []);
   const closeResume = useCallback(() => setResuming(false), []);
   useEscClose(resuming, closeResume);
   // Each open of the buddy starts on the chat.
-  useEffect(() => { setResuming(false); }, [opened]);
+  useEffect(() => { setResuming(false); setClosing(null); }, [opened]);
 
   // Escape closes the window unless something inside used it.
   useEffect(() => {
@@ -206,6 +213,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
             </OverlayPanel>
           </>
         )}
+        <CloseChatPrompt
+          chatId={closing?.id ?? null}
+          name={closing?.name}
+          onDismiss={() => setClosing(null)}
+          onClose={(id) => { void window.claude.session.destroy(id); }}
+        />
       </div>
       </CompactSurfaceContext.Provider>
     </ArtifactProvider>

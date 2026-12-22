@@ -21,6 +21,11 @@ vi.mock('../src/renderer/hooks/useChromeMeasurements', () => ({ useChromeMeasure
 vi.mock('../src/renderer/hooks/useStaleSends', () => ({ useStaleSends: () => {} }));
 vi.mock('../src/renderer/hooks/useBlockedSend', () => ({ useBlockedSend: () => ({ showBlockedSend: () => {} }) }));
 vi.mock('../src/renderer/components/buddy/useBuddyFeed', () => ({ useBuddyFeed: () => {} }));
+vi.mock('../src/renderer/components/CloseChatPrompt', () => ({
+  CloseChatPrompt: ({ chatId, name, onDismiss, onClose }: any) => (chatId ? (
+    <div>close {name}?<button onClick={() => { onClose(chatId); onDismiss(); }}>yes close</button><button onClick={onDismiss}>keep</button></div>
+  ) : null),
+}));
 vi.mock('../src/renderer/components/buddy/BuddyResumeList', () => ({
   BuddyResumeList: ({ onResumed, onCancel }: { onResumed: (id: string) => void; onCancel: () => void }) => (
     <div>past chats<button onClick={() => onResumed('s2')}>pick past</button><button onClick={onCancel}>back</button></div>
@@ -38,8 +43,11 @@ beforeEach(() => {
       onDirectoryUpdated: () => () => {},
     },
     buddy: { getViewedSession: vi.fn(async () => 's1'), setSession: vi.fn(), openMain: vi.fn() },
-    session: {},
+    session: { destroy: vi.fn(async () => true) },
   };
+  // This suite's jsdom ships no localStorage.
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } } });
   (window as any).claude = claude;
 });
 afterEach(cleanup);
@@ -59,5 +67,22 @@ describe('buddy chat: Resume', () => {
     await press('pick past');
     expect(screen.queryByText('past chats')).toBeNull();
     expect(screen.getByTestId('chatview').textContent).toBe('s2');
+  });
+});
+
+describe('buddy chat: closing a chat', () => {
+  it('asks first, like the main window, and Don\'t show again closes at once', async () => {
+    await mount();
+    await press('strip close');
+    expect(claude.session.destroy).not.toHaveBeenCalled();
+    await press('keep');
+    expect(claude.session.destroy).not.toHaveBeenCalled();
+    await press('strip close');
+    await press('yes close');
+    expect(claude.session.destroy).toHaveBeenCalledWith('s1');
+    localStorage.setItem('youcoded-close-prompt-disabled', '1');
+    await press('strip close');
+    expect(claude.session.destroy).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('close One?')).toBeNull();
   });
 });
