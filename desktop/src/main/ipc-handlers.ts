@@ -50,7 +50,8 @@ import { talkOnlyNote } from './mesh/talk-only-words';
 import { prepareTalkOnlySettings } from './talk-only-settings';
 import { reportFailure } from './report-failure';
 import { makeMoveHost, signInForTakeover } from './mesh-move-host';
-import { adoptChatModes, launchModesOf } from './chat-modes';
+import { adoptChatModes, launchModesOf, rememberChatMode } from './chat-modes';
+import { SessionModeTrust } from './persisted-mode';
 import { prepareFastSettings } from './launch-fast-settings';
 import { lastChatMode, resolveResumeMode } from './carried-start';
 import { previewResumeSkip, resumeModeSources } from './resume-mode-sources';
@@ -640,6 +641,17 @@ export function registerIpcHandlers(
   const talkOnlyScratchDir = async (_chat: string): Promise<string> => { await prepareTalkOnlySettings(app.getPath('userData')); /* throws talk-only-relay-missing: the start is refused where the person sees it */ const dir = path.join(app.getPath('userData'), 'talk-only', 'shared'); await fs.promises.mkdir(dir, { recursive: true }); return dir; };
   // Sessions running chat-only, and the mode each chat really has. WHY: what such a session shows is not the chat's mode, so it is never recorded or sealed over it.
   const chatOnlyModes = new Map<string, string | null>();
+  // The mode of each Claude Code session as far as it may be KEPT (persisted-mode.ts): the badge's own value can come from text that only quotes a mode footer.
+  const modeTrust = new SessionModeTrust();
+  // WHY under the chat's id (not a tab's or a placed file's): the next resume asks by that id. A new chat's first seconds are kept under the tab id and adopted at SessionStart.
+  const keepModeHere = (claudeId: string, mode: string): void => {
+    // WHY nothing here may throw: it runs inside a start, and remembering a mode must never fail one
+    const failed = (cause: unknown) => log('WARN', 'IPC', 'could not remember which permission mode a chat is in', { error: String(cause) });
+    try {
+      const conv = (activeMeshUi()?.chatKeyFor('claude-code', claudeId) ?? `claude-code:${claudeId}`).slice('claude-code:'.length);
+      void rememberChatMode(conv, mode).catch(failed);
+    } catch (cause) { failed(cause); }
+  };
   const startSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, rawOpts: Parameters<SessionManager['createSession']>[0], attemptCheck?: () => void) => {
     // "No folder" (shared/no-folder.ts): the renderer's sentinel becomes the
     // app-owned empty folder here, before the session manager or the native
@@ -706,7 +718,7 @@ export function registerIpcHandlers(
         const from = resumeModeSources({
           ui, native, id: opts.resumeSessionId, folder: opts.talkOnly ? opts.talkOnly.transcriptCwd ?? undefined : opts.cwd,
           transcriptPath: resumeBoundary?.jsonlPath, logOnly: !!(opts.talkOnly || opts.contextNote),
-        }, true);
+        });
         const deps = {
           setNativeMode: (sid: string, mode: string | null) => nativeHost.setStartMode(sid, mode as NativePermissionMode | null),
           log: (what: string, f?: Record<string, unknown>) => log('INFO', 'IPC', what, f),
@@ -724,6 +736,12 @@ export function registerIpcHandlers(
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
     if (opts.talkOnly) chatOnlyModes.set(info.id, keptMode); else chatOnlyModes.delete(info.id);   // WHY the delete: an assistant chat keeps its id across reopens
+    if (info.provider !== 'native' && info.provider !== 'shell') {
+      modeTrust.start(info.id, info.permissionMode ?? null, !!info.skipPermissions || info.permissionMode === 'bypass');
+      // WHY at the start (review F4): a session killed before Claude Code writes anything must still reopen as it was launched, e.g. with Skip permissions just turned off
+      const launched = opts.talkOnly ? keptMode : modeTrust.current(info.id);
+      if (launched) keepModeHere(opts.resumeSessionId ?? info.id, launched);
+    }
     // WHY after the session exists: the control log must never say "files are back" for a chat that did not start. A failed write is loud (the note would be sent again at the next start, which is the safe direction).
     // WHY the entry waits for the session to have really started (reviewer round 5): a Claude Code chat's first SessionStart report (a native chat: its resume succeeding) is the proof; a start that dies first leaves the log unchanged, so the next start sends the note again.
     if (afterStart && info.provider !== 'native') startAfter.set(info.id, afterStart);
@@ -1177,6 +1195,7 @@ export function registerIpcHandlers(
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
     chatOnlyModes.delete(sessionId);
+    modeTrust.end(sessionId);
     startAfter.delete(sessionId); resumedWithOwnModes.delete(sessionId);
     void claudeQueues?.forget(sessionId).catch(error => {
       // WHY (shutdown noise): quitting closes every queue first, so each session's own tidy-up then finds its queue already gone ("Unknown queue"): the job is done, not failed
@@ -1403,9 +1422,25 @@ export function registerIpcHandlers(
   // Only a chat this device runs (it has a Mesh id here); a value that is not a known mode is never written.
   runtime.records.onModeChange((id, mode) => {
     if (chatOnlyModes.has(id)) return;   // chat-only: see chatOnlyModes
+    // A Claude Code mode came off the screen: keep it only if it may be (review F3). An assistant chat's comes from its host.
+    if (isClaudeMode(mode)) {
+      if (!modeTrust.fromScreen(id, mode, liveFacts.modeSteppedAt(id), Date.now())) return;
+      keepModeHere(sessionIdMap.get(id) || id, mode);
+    }
+    tellDevices(id, mode);
+  });
+  const tellDevices = (id: string, mode: string): void => {
     const chat = meshHost()?.chatIdForSession(id); const ui = activeMeshUi();
     if (!chat || !ui || !(isClaudeMode(mode) || isNativeMode(mode))) return;
     void ui.setSetting(chat, 'permissionMode', mode).catch((cause) => log('WARN', 'IPC', 'could not tell the other devices which permission mode a chat is in', { error: String(cause) }));
+  };
+  // Claude Code's own word for its mode, on its hooks: how a mode changed without a Shift+Tab (a plan approved) is kept. A helper's hook speaks for the helper, not the chat.
+  hookRelay?.on('hook-event', (event: { sessionId: string; payload?: Record<string, unknown> }) => {
+    if (chatOnlyModes.has(event.sessionId) || event.payload?.agent_id !== undefined) return;
+    const mode = modeTrust.fromClaude(event.sessionId, event.payload?.permission_mode);
+    if (!mode) return;
+    keepModeHere(sessionIdMap.get(event.sessionId) || event.sessionId, mode);
+    tellDevices(event.sessionId, mode);
   });
 
   // Also push immediately on first hook event (session is active)
@@ -2684,7 +2719,8 @@ export function registerIpcHandlers(
     // WHY a fresh read, never the 60 s memory (see signInForTakeover): the answer decides whether a chat may be taken over
     claudeSignIn: async () => { claudeAccount.invalidate(); return signInForTakeover(await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))); },
     providerOf: (id) => runtime?.nativeHost.providerForSession(id) ?? null,
-    modeOf: (id) => (chatOnlyModes.has(id) ? chatOnlyModes.get(id)! : runtime?.records.facts(id)?.permissionMode ?? null),
+    // WHY the kept value for Claude Code (review F3): this one is sealed into a take-over and launched on the other device
+    modeOf: (id) => (chatOnlyModes.has(id) ? chatOnlyModes.get(id)! : modeTrust.current(id) ?? runtime?.records.facts(id)?.permissionMode ?? null),
     modelsFor: (rt) => rt === 'native' ? nativeModels(runtime) : Promise.resolve(claudeModels()),
     startingFor: (conversationId) => startingConversations.has(conversationId) || sessionManager.listSessions().some((i) => i.status !== 'destroyed' && i.provider !== 'native' && i.resumeSessionId === conversationId),
   }));

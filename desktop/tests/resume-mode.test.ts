@@ -1,11 +1,13 @@
 // A reopened chat comes back in the permission mode it last had (Destin, 2026-12-21: "yes always reopen with same permissions settings").
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { resolveResumeMode, type ResumeModeSources, type ResumeStartOpts } from '../src/main/carried-start';
 import { lastTranscriptMode } from '../src/main/transcript-permission-mode';
 import { previewResumeSkip } from '../src/main/resume-mode-sources';
+import { rememberChatMode, chatModesOf, adoptChatModes, setChatModes, lastModeOf } from '../src/main/chat-modes';
+import { resumeModeSources } from '../src/main/resume-mode-sources';
 import { claudeStartMode } from '../src/main/claude-start-mode';
 import { buildSessionCreateArgs } from '../src/shared/session-create-args';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
@@ -146,7 +148,7 @@ describe('the Resume screen asks what will happen', () => {
   const ui = (o: { mode?: string; talkOnly?: boolean; note?: boolean } = {}) => ({
     localFolder: async (d: string) => d, chatKeyFor: (k: string, id: string) => `${k}:${id}`,
     startPlanFor: async () => (o.talkOnly ? { talkOnly: true, note: 'n' } : o.note ? { talkOnly: false, note: 'n' } : null),
-    carriedMode: async () => { throw new Error('a look must never use up a takeover value'); },
+    carriedMode: async (_c: string, peek?: boolean) => { if (!peek) throw new Error('a look must never use up a takeover value'); return null; },
     settingsOf: async () => (o.mode ? { permissionMode: o.mode } : {}), settingTimesOf: async () => ({ permissionMode: 1 }),
   }) as never;
   it('answers from the same records as the launch, and null when the device default decides', async () => {
@@ -156,5 +158,54 @@ describe('the Resume screen asks what will happen', () => {
     expect(await previewResumeSkip(null, 's', os.tmpdir())).toBeNull();
     expect(await previewResumeSkip(ui({ mode: 'bypass', talkOnly: true }), 's', '/not/here')).toBe(false);
     expect(await previewResumeSkip(ui({ mode: 'bypass', note: true }), 's', os.tmpdir())).toBe(true);
+  });
+});
+
+describe('the preview gives the same answer as the launch (review F6, F7)', () => {
+  it('honours the value sealed at a take-over without using it up, and reads each record once', async () => {
+    let logReads = 0; const peeks: unknown[] = [];
+    const ui = {
+      localFolder: async (d: string) => d, chatKeyFor: (k: string, id: string) => `${k}:${id}`, startPlanFor: async () => null,
+      carriedMode: async (_c: string, peek?: boolean) => { peeks.push(peek); return { mode: 'bypass', sealed: false }; },
+      settingsOf: async () => { logReads += 1; return { permissionMode: 'plan' }; }, settingTimesOf: async () => ({ permissionMode: 1 }),
+    };
+    expect(await previewResumeSkip(ui as never, 'f7', os.tmpdir())).toBe(false);
+    expect(logReads).toBe(1);
+    expect(peeks).toEqual([true]);
+    const sealed = { ...ui, carriedMode: async () => ({ mode: 'bypass', sealed: true }) };
+    expect(await previewResumeSkip(sealed as never, 'f7', os.tmpdir())).toBe(true);
+  });
+  it('a transcript with no mode record is read once while it does not change', async () => {
+    const f = file([{ type: 'user', timestamp: '2026-01-01T00:00:00Z' }]);
+    const open = vi.spyOn(fs.promises, 'open');
+    try {
+      expect(await lastTranscriptMode(f)).toBeNull();
+      expect(await lastTranscriptMode(f)).toBeNull();
+      expect(open).toHaveBeenCalledTimes(1);
+      fs.appendFileSync(f, JSON.stringify(rec('plan')) + '\n');
+      expect((await lastTranscriptMode(f))?.mode).toBe('plan');
+    } finally { open.mockRestore(); }
+  });
+});
+
+describe('this device\'s own record of a chat\'s mode (review F4: Claude Code writes none when it is killed)', () => {
+  const from = (id: string, transcriptPath?: string) => resumeModeSources({ ui: null, native: false, id, folder: undefined, transcriptPath, logOnly: false }, false);
+  it('works with the Mesh off, and a stricter mode just before a hard close beats the older transcript', async () => {
+    const t = file([{ type: 'user', timestamp: '2026-01-01T00:00:00Z', permissionMode: 'bypassPermissions' }]);
+    fs.utimesSync(t, new Date('2026-01-01'), new Date('2026-01-01'));
+    await rememberChatMode('hard-kill', 'plan');
+    expect((await resolveResumeMode({ ...claude, resumeSessionId: 'hard-kill' }, from('hard-kill', t), deps)).startMode).toBe('plan');
+  });
+  it('a later transcript (the chat was used elsewhere) beats it', async () => {
+    await rememberChatMode('used-elsewhere', 'plan', Date.parse('2026-01-01'));
+    const t = file([{ type: 'user', timestamp: '2026-02-01T00:00:00Z', permissionMode: 'acceptEdits' }, rec('acceptEdits'), { type: 'user', timestamp: '2026-02-01T00:01:00Z' }]);
+    expect((await resolveResumeMode({ ...claude, resumeSessionId: 'used-elsewhere' }, from('used-elsewhere', t), deps)).startMode).toBe('auto-accept');
+  });
+  it('sits beside effort and Fast mode without disturbing them, and follows a new chat to its own id', async () => {
+    await rememberChatMode('tab-1', 'bypass');
+    await setChatModes('tab-1', { effort: 'high' });
+    await adoptChatModes('tab-1', 'conv-1');
+    expect((await lastModeOf('conv-1'))?.mode).toBe('bypass');
+    expect(await chatModesOf('conv-1')).toEqual({ effort: 'high' });
   });
 });

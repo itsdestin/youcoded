@@ -12,6 +12,8 @@ import { reportFailure } from './report-failure';
 import { emitLocalRecordChange } from './conversations/record-changes';
 
 export interface ChatModes { effort?: string; fast?: boolean }
+// WHY beside them (2026-12-21): the chat's last permission mode on THIS device, because Claude Code writes none to its transcript when it is killed. Not part of ChatModes: screens never see it here.
+interface Entry extends ChatModes { mode?: string; modeAt?: number }
 export const EFFORT_VALUES = ['low', 'medium', 'high', 'max', 'auto'] as const;
 // Resolved per call (not at load): the home folder is a test's to redirect.
 const file = () => path.join(os.homedir(), '.claude', 'youcoded-chat-modes.json');
@@ -23,15 +25,20 @@ const clean = (m: unknown): ChatModes => {
   return { ...(typeof o.effort === 'string' && (EFFORT_VALUES as readonly string[]).includes(o.effort) ? { effort: o.effort } : {}), ...(typeof o.fast === 'boolean' ? { fast: o.fast } : {}) };
 };
 
+const cleanEntry = (m: unknown): Entry => {
+  const o = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
+  return { ...clean(m), ...(typeof o.mode === 'string' && typeof o.modeAt === 'number' ? { mode: o.mode, modeAt: o.modeAt } : {}) };
+};
+
 // One read-merge-write at a time (same reason as ipc/modes.ts: two quick saves must not erase each other).
 let queue: Promise<unknown> = Promise.resolve();
 const serial = <T>(job: () => Promise<T>): Promise<T> => { const next = queue.then(job, job); queue = next.catch(() => { /* benign: only the queue's copy; the caller gets its own failure */ }); return next; };
 
-async function readAll(): Promise<Record<string, ChatModes>> {
+async function readAll(): Promise<Record<string, Entry>> {
   try {
     const raw = JSON.parse(await fs.promises.readFile(file(), 'utf-8')) as { chats?: Record<string, unknown> };
-    const out: Record<string, ChatModes> = {};
-    for (const [id, v] of Object.entries(raw?.chats && typeof raw.chats === 'object' ? raw.chats : {})) out[id] = clean(v);
+    const out: Record<string, Entry> = {};
+    for (const [id, v] of Object.entries(raw?.chats && typeof raw.chats === 'object' ? raw.chats : {})) out[id] = cleanEntry(v);
     return out;
   } catch { return {}; /* benign: no file yet (or an unreadable one): every chat starts from the device's last choice */ }
 }
@@ -43,7 +50,13 @@ export async function deviceModes(): Promise<{ fast: boolean; effort: string }> 
 }
 
 /** This chat's own values; a field the chat never set is absent. */
-export async function chatModesOf(chatId: string): Promise<ChatModes> { return (await readAll())[chatId] ?? {}; }
+export async function chatModesOf(chatId: string): Promise<ChatModes> { return clean((await readAll())[chatId]); }
+/** The permission mode this device last saw the chat in, and when. */
+export async function lastModeOf(chatId: string): Promise<{ mode: string; at: number } | null> {
+  const e = (await readAll())[chatId];
+  return e?.mode !== undefined && e.modeAt !== undefined ? { mode: e.mode, at: e.modeAt } : null;
+}
+export async function rememberChatMode(chatId: string, mode: string, at = Date.now()): Promise<void> { await write(chatId, { mode, modeAt: at }); }
 
 /** Save a change made on THIS device and tell the Mesh bridge (which writes it into the chat's settings). `chat` = the Mesh's id for the chat (`claude-code:<id>`), when it has one. */
 export async function setChatModes(chatId: string, patch: ChatModes, meshChat?: string | null): Promise<void> {
@@ -53,7 +66,7 @@ export async function setChatModes(chatId: string, patch: ChatModes, meshChat?: 
 /** A value saved under a window's tab id before Claude Code reported the chat's own id (the first seconds of a new chat) moves to that id. */
 export async function adoptChatModes(fromId: string, toId: string): Promise<void> {
   if (!fromId || !toId || fromId === toId) return;
-  const own = (await readAll())[fromId]; if (!own || (own.effort === undefined && own.fast === undefined)) return;
+  const own = (await readAll())[fromId]; if (!own || (own.effort === undefined && own.fast === undefined && own.mode === undefined)) return;
   await write(toId, own);
 }
 /** Save a value that ARRIVED from another device: never announced. True when something changed. */
@@ -64,13 +77,13 @@ export async function applyChatModes(chatId: string, patch: ChatModes): Promise<
   await write(chatId, p);
   return true;
 }
-async function write(chatId: string, patch: ChatModes): Promise<void> {
-  const p = clean(patch);
-  if (!chatId || (p.effort === undefined && p.fast === undefined)) return;
+async function write(chatId: string, patch: Entry): Promise<void> {
+  const p = cleanEntry(patch);
+  if (!chatId || (p.effort === undefined && p.fast === undefined && p.mode === undefined)) return;
   await serial(async () => {
     try {
       const all = await readAll();
-      const merged: Record<string, ChatModes> = { ...all }; delete merged[chatId];   // re-inserted last, so the oldest entries are the ones a full file drops
+      const merged: Record<string, Entry> = { ...all }; delete merged[chatId];   // re-inserted last, so the oldest entries are the ones a full file drops
       merged[chatId] = { ...(all[chatId] ?? {}), ...p };
       const ids = Object.keys(merged); for (const id of ids.slice(0, Math.max(0, ids.length - MAX_CHATS))) delete merged[id];
       await fs.promises.mkdir(path.dirname(file()), { recursive: true });

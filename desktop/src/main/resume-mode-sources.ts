@@ -1,7 +1,8 @@
 // resume-mode-sources.ts — where a reopened chat's last mode is read from, for the launch AND for the Resume screen's switch.
 // WHY one file for both (2026-12-21): the switch must show what will happen, so it asks the very records the launch reads, by the same rules (carried-start.ts).
 import * as fs from 'fs';
-import { resolveResumeMode, type ResumeModeSources } from './carried-start';
+import { applyCarriedMode, lastChatMode, newerRecord, type ResumeModeSources } from './carried-start';
+import { lastModeOf } from './chat-modes';
 import { lastTranscriptMode } from './transcript-permission-mode';
 import { findResumeBoundary } from './transcript-page-source';
 import type { MeshDevicesUi } from './mesh/devices-ui';
@@ -18,16 +19,19 @@ export interface ResumeSourceQuery {
   logOnly: boolean;
 }
 
-export function resumeModeSources(q: ResumeSourceQuery, takeover: boolean): ResumeModeSources {
+/** `peek`: only look at a take-over's value; the start the take-over makes is what uses it up. */
+export function resumeModeSources(q: ResumeSourceQuery, peek = false): ResumeModeSources {
   const { ui, id } = q;
   // WHY through the alias (2026-12-19, review): a chat placed beside an older file resumes under a fresh id, so the plain id is not the chat's
   const chat = ui?.chatKeyFor(q.native ? 'native' : 'claude-code', id);
   return {
-    takeover: async () => (takeover && ui && chat ? ui.carriedMode(chat) : null),
+    takeover: async () => (ui && chat ? ui.carriedMode(chat, peek) : null),
     recorded: async () => {
-      if (!ui || !chat) return null;
-      const mode = (await ui.settingsOf(chat)).permissionMode;
-      return typeof mode === 'string' ? { mode, at: (await ui.settingTimesOf(chat)).permissionMode } : null;
+      const mode = ui && chat ? (await ui.settingsOf(chat)).permissionMode : undefined;
+      const log = typeof mode === 'string' ? { mode, at: (await ui!.settingTimesOf(chat!)).permissionMode } : null;
+      // WHY this device's own record too (review F4): it works with the Mesh off and survives a session that was killed. Assistant chats have their own store.
+      const own = q.native ? null : await lastModeOf((chat ?? `claude-code:${id}`).slice('claude-code:'.length));
+      return newerRecord(q.native, log, own);
     },
     transcript: async () => {
       if (q.logOnly) return null;
@@ -43,10 +47,10 @@ export async function previewResumeSkip(ui: MeshDevicesUi | null, id: string, pr
   const here = await fs.promises.stat(local).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */);
   const plan = await ui?.startPlanFor('claude-code', id, here);
   if (plan && 'talkOnly' in plan && plan.talkOnly) return false;   // chat-only never skips (session-manager.ts)
-  // WHY no takeover source: that value is used once, by the start the takeover itself makes; reading it here would use it up.
-  const from = resumeModeSources({ ui, native: false, id, folder: local, logOnly: !!(plan && 'note' in plan && plan.note) }, false);
+  // WHY read ONCE and applied twice (review F7): equal answers mean the chat decides; different ones mean the caller's default does.
+  const carried = await lastChatMode(false, resumeModeSources({ ui, native: false, id, folder: local, logOnly: !!(plan && 'note' in plan && plan.note) }, true));
+  if (!carried) return null;
   const deps = { setNativeMode: async () => {}, log: () => {} };
-  // WHY run both ways through the launch's own function: equal answers mean the chat decides; different ones mean the caller's default does.
-  const [off, on] = await Promise.all([false, true].map(async (skipPermissions) => !!(await resolveResumeMode({ provider: 'claude', resumeSessionId: id, skipPermissions }, from, deps)).skipPermissions));
+  const [off, on] = await Promise.all([false, true].map(async (skipPermissions) => !!(await applyCarriedMode({ provider: 'claude', resumeSessionId: id, skipPermissions }, carried, deps)).skipPermissions));
   return off === on ? off : null;
 }

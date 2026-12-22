@@ -27,6 +27,19 @@ function readLine(line: Buffer): Line {
  * WHY two times: a `permission-mode` record carries none of its own, so it lies between the timed line before it and the timed line after it (or, with none after, the file's last change).
  */
 export async function lastTranscriptMode(jsonlPath: string): Promise<TranscriptMode | null> {
+  // WHY remembered by size and change time (review F7): the Resume screen asks on every selection, and a transcript with no mode record is read back a long way each time.
+  let key: string;
+  try { const s = await fs.promises.stat(jsonlPath); key = `${s.size}:${s.mtimeMs}`; } catch { return null; /* benign: no transcript here */ }
+  const known = answered.get(jsonlPath);
+  if (known?.key === key) return known.answer;
+  const answer = await readTranscriptMode(jsonlPath);
+  answered.delete(jsonlPath); answered.set(jsonlPath, { key, answer });
+  if (answered.size > 200) answered.delete(answered.keys().next().value!);
+  return answer;
+}
+const answered = new Map<string, { key: string; answer: TranscriptMode | null }>();
+
+async function readTranscriptMode(jsonlPath: string): Promise<TranscriptMode | null> {
   let handle: fs.promises.FileHandle | undefined;
   try {
     handle = await fs.promises.open(jsonlPath, 'r');
@@ -35,11 +48,18 @@ export async function lastTranscriptMode(jsonlPath: string): Promise<TranscriptM
     const stop = Math.max(0, at - MAX_READ);
     let mode: string | null = null;
     let later: number | null = null;   // the nearest timed line AFTER where the reading is
+    let laterRaw: Buffer | null = null;   // the same, not parsed yet (only needed once a mode is found)
     let before = stat.mtimeMs;
     // Lines arrive newest first; true = enough is known.
     const take = (raw: Buffer): boolean => {
+      // WHY not parsed (review F7): until a mode is found, lines that carry none are only kept in case their time is wanted
+      if (mode === null && !raw.includes('"permissionMode":')) { if (raw.includes('"timestamp":')) laterRaw = raw; return false; }
       const l = readLine(raw);
-      if (mode === null && l.mode !== null) { mode = BADGE_FOR_CC_MODE[l.mode] ?? l.mode; if (later !== null) before = later; }
+      if (mode === null && l.mode !== null) {
+        mode = BADGE_FOR_CC_MODE[l.mode] ?? l.mode;
+        later = l.at === null && laterRaw ? readLine(laterRaw).at : later;
+        if (later !== null) before = later;
+      }
       if (l.at !== null) { later = l.at; if (mode !== null) return true; }
       return false;
     };

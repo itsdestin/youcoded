@@ -31,6 +31,13 @@ export interface ResumeModeSources {
  */
 export const CLOCK_MARGIN_MS = 2 * 60_000;
 
+/** The control log's value and this device's own record of the chat's mode, as one: the later, or the stricter when the times are too close to order. */
+export function newerRecord(native: boolean, log: RecordedMode | null, own: RecordedMode | null): RecordedMode | null {
+  if (!log || !own) return log ?? own;
+  const mode = newerMode(native, log, { mode: own.mode, after: own.at, before: own.at });
+  return { mode, at: mode === own.mode ? own.at : log.at };
+}
+
 /** The newer of the two records, or when they cannot be ordered the stricter. An unknown name is `none`: not a mode, so the device's own default. */
 function newerMode(native: boolean, log: RecordedMode, file: TranscriptMode): string {
   if (log.mode === file.mode) return log.mode;

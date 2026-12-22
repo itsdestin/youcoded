@@ -432,6 +432,21 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
         expect(setSetting).toHaveBeenCalledTimes(2);
       } finally { listening.mockRestore(); bindMeshHost(null); setActiveMeshUi(null); fs.rmSync(file, { force: true }); fs.rmSync(second, { force: true }); fs.rmSync(back, { recursive: true, force: true }); }
     });
+    // WHY (review F3): a mode footer on screen can be a file that merely quotes one.
+    it('does not keep a screen reading of Skip permissions for a session started without it', async () => {
+      const setSetting = vi.fn(async () => true);
+      setActiveMeshUi({ startPlanFor: async () => null, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting } as never);
+      const listening = vi.spyOn(SessionRecords.prototype, 'onModeChange');
+      try {
+        await runSessionCreate({ provider: 'claude', name: 'x', cwd: '/tmp', skipPermissions: false });
+        bindMeshHost({ chatIdForSession: () => 'claude-code:footer' } as never);
+        const changed = listening.mock.calls.at(-1)![0] as (s: string, m: string) => void;
+        changed('desktop-1', 'bypass');
+        expect(setSetting).not.toHaveBeenCalled();
+        changed('desktop-1', 'plan');
+        expect(setSetting).toHaveBeenCalledWith('claude-code:footer', 'permissionMode', 'plan');
+      } finally { listening.mockRestore(); bindMeshHost(null); setActiveMeshUi(null); }
+    });
     it('talk-only: the host resumes under the project path with talkOnly + the note; the session keeps the scratch folder', async () => {
       rec.resumes.length = 0;
       const file = place(GONE, 'mesh-talk-1');
