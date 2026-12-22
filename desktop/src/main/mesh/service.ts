@@ -100,7 +100,7 @@ import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_NOTE, KIND_ROSTER, noteBody, parseN
 import { reportFailure } from '../report-failure';
 import { MeshFilesTransport } from './files/transport';
 import { MeshProject } from './files/project';
-import { githubProjectId, olderGitHubHistory } from './files/github-history';
+import { githubProjectId, olderGitHubHistory, repositoryName } from './files/github-history';
 import { setCarrierPrograms } from './files/git-run';
 import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
 import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
@@ -109,6 +109,7 @@ import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } f
 import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
+import { repoNameForSpace } from '../sync-spaces/space-manager';
 import { APP_PERSONAL_FOLDERS } from '../sync-spaces/personal-folders';
 import { setMeshRoot, hasMeshMarker, isOlderSyncHistory, meshFolderIdentity, readMeshMarkerId } from './files/mesh-roots';
 import { ensureYoucodedExcluded } from './files/git-exclude';
@@ -2346,8 +2347,18 @@ export class MeshService {
   private async githubIdFor(real: string, ids: ProjectIds): Promise<string | null> {
     if (await ids.lookup(real)) return null;   // it has its id for good
     const old = await olderGitHubHistory(real); if (!old) return null;
-    const id = githubProjectId(old.url); const at = await ids.folderOf(id);
+    const id = githubProjectId(old); const at = await ids.folderOf(id);
     if (at && path.resolve(at) !== path.resolve(real)) return null;
+    // WHY: a folder copied by hand carries the original's history. The older sync named the repository after the folder, so where several synced folders
+    // hold one history only the one the repository is named for is the project; a copy gets an id of its own.
+    if (repositoryName(old.url) !== repoNameForSpace({ id: `project:${path.basename(real)}`, kind: 'project', root: '' })) {
+      const { on, off } = await this.o.syncedProjects?.() ?? { on: [], off: [] };
+      for (const other of [...on, ...off]) {
+        const o = await realOrResolved(other); if (path.resolve(o) === path.resolve(real)) continue;
+        const theirs = await olderGitHubHistory(o);
+        if (theirs && githubProjectId(theirs) === id) return null;
+      }
+    }
     await ids.adopt(id, real);
     return id;
   }

@@ -298,7 +298,7 @@ export class MeshProject {
   private async continueOlderHistory(): Promise<void> {
     if (this.o.unpacking || !this.o.projectId.startsWith(GITHUB_PROJECT_PREFIX) || (await this.head()) !== null) return;
     const old = await olderGitHubHistory(this.root);
-    if (!old || githubProjectId(old.url) !== this.o.projectId) return;
+    if (!old || githubProjectId(old) !== this.o.projectId) return;
     await this.sgit.run(['fetch', '--quiet', '--no-tags', old.gitDir, '+refs/heads/main:refs/remotes/mesh/older']);
     await this.sgit.run(['update-ref', 'refs/heads/main', old.head]);
     // WHY: the index then matches the history, so the next save records only what the folder changed since

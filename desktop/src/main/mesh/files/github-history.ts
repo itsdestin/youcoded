@@ -13,7 +13,7 @@ import { CarrierGit } from './git-run';
 /** A project id that says "this came from a GitHub-synced folder": only such a project starts from an older history. */
 export const GITHUB_PROJECT_PREFIX = 'github-';
 
-export interface OlderHistory { gitDir: string; head: string; /** the last version this device got from GitHub */ fromGitHub: string; url: string }
+export interface OlderHistory { gitDir: string; head: string; /** the last version this device got from GitHub */ fromGitHub: string; url: string; /** the first version the repository ever had */ start: string }
 
 /** The older sync's history in this folder, if it really synced with GitHub: still in place, or set aside by the Mesh. Null otherwise. */
 export async function olderGitHubHistory(root: string): Promise<OlderHistory | null> {
@@ -28,15 +28,22 @@ export async function olderGitHubHistory(root: string): Promise<OlderHistory | n
     const url = (await git.run(['config', '--get', 'remote.origin.url'], { ok: true })).out.trim();
     const rev = async (ref: string): Promise<string> => (await git.run(['rev-parse', '-q', '--verify', `${ref}^{commit}`], { ok: true })).out.trim();
     const head = await rev('refs/heads/main'); const fromGitHub = await rev('refs/remotes/origin/main');
-    if (url && head && fromGitHub) return { gitDir, head, fromGitHub, url };
+    if (!url || !head || !fromGitHub) continue;
+    // the earliest of the history's starting commits (a later merge of another device's own start does not change it)
+    const starts = (await git.run(['rev-list', '--max-parents=0', '--format=%ct %H', '--no-commit-header', fromGitHub], { ok: true })).out.split('\n').filter(Boolean).sort((a, b) => Number(a.split(' ')[0]) - Number(b.split(' ')[0]) || a.localeCompare(b));
+    const start = starts[0]?.split(' ')[1];
+    if (start) return { gitDir, head, fromGitHub, url, start };
   }
   return null;
 }
 
-/** The id every device gives a project synced with this GitHub repository. Hashed: the address names the person's account. */
-export function githubProjectId(url: string): string {
-  const same = url.trim().toLowerCase().replace(/\/+$/, '').replace(/\.git$/, '');
-  return `${GITHUB_PROJECT_PREFIX}${createHash('sha256').update(same).digest('hex').slice(0, 32)}`;
+/** The repository's own name at the end of its address. */
+export const repositoryName = (url: string): string => url.trim().toLowerCase().replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).pop() ?? '';
+
+/** The id every device gives a project synced through one GitHub repository: the repository's name and the first version it ever had. WHY not the whole
+ *  address: a device may hold an older one (a renamed account) for the same repository. Both together, so neither a shared name nor a shared start merges on a guess. */
+export function githubProjectId(old: Pick<OlderHistory, 'url' | 'start'>): string {
+  return `${GITHUB_PROJECT_PREFIX}${createHash('sha256').update(`${repositoryName(old.url)}\n${old.start}`).digest('hex').slice(0, 32)}`;
 }
 
 /**
