@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SessionInfo } from '../../../shared/types';
 import type { SessionStatusColor } from '../StatusDot';
-import InputBar from '../InputBar';
+import InputBar, { type InputBarHandle } from '../InputBar';
 import ChatView from '../ChatView';
 import SessionStrip from '../SessionStrip';
 import { ArtifactProvider, createArtifactStore } from '../../state/ArtifactContext';
@@ -17,7 +17,8 @@ import { usePresenceReport } from '../../hooks/usePresenceReport';
 import { useStaleSends } from '../../hooks/useStaleSends';
 import { CompactSurfaceContext, type CompactSurface } from '../../state/compact-surface-context';
 import { useBlockedSend } from '../../hooks/useBlockedSend';
-import { useChatStore } from '../../state/chat-context';
+import { useChatDispatch, useChatStore } from '../../state/chat-context';
+import { createConversationQueueActions } from '../../state/conversation-queue-actions';
 import { showRoutineToast } from '../../state/floating-notices';
 import type { SessionChatState } from '../../state/chat-types';
 
@@ -145,6 +146,16 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   }, [viewedSession, showBlockedSend]);
   const getSessionState = useCallback((sid: string) => chatStateRef.current.get(sid), []);
 
+  // Cancel / Edit / Send now on a queued message, the main window's own actions.
+  const dispatch = useChatDispatch();
+  const inputBarRef = useRef<InputBarHandle>(null);
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const [queueActions] = useState(() => createConversationQueueActions({
+    provider: (sid) => sessionsRef.current.find((s) => s.id === sid)?.provider,
+    composer: () => inputBarRef.current, session: (sid) => chatStore.getState().get(sid), dispatch, toast: showRoutineToast,
+  }));
+
   if (!viewedSession) {
     return (
       <div className="buddy-chat-shell" style={{ height: '100vh', padding: '12px 10px' }}>
@@ -186,10 +197,13 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
           provider={current?.provider}
           model={current?.model}
           providerType={current?.providerType}
+          onCancelQueued={queueActions.cancel}
+          onEditQueued={queueActions.edit}
+          onSendQueuedNow={queueActions.sendNow}
         />
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
           {/* An unknown provider reads as Claude Code, so nothing is sent until the chat's own row is in. */}
-          <InputBar sessionId={viewedSession} compact provider={current?.provider} sendBlocked={!current} onToast={showRoutineToast} onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
+          <InputBar ref={inputBarRef} sessionId={viewedSession} compact provider={current?.provider} sendBlocked={!current} onToast={showRoutineToast} onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
       </div>
       </CompactSurfaceContext.Provider>

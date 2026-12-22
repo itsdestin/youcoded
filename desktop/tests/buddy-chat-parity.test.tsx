@@ -76,3 +76,23 @@ describe('a refused send in the buddy', () => {
     expect(send).not.toHaveBeenCalled();
   });
 });
+
+describe('a queued message in the buddy', () => {
+  it('can be cancelled, edited back into the box, and sent now, as in the main chat', async () => {
+    claudeStub({ provider: 'native' });
+    const queueRemove = vi.fn().mockResolvedValue(true);
+    const queueSendNow = vi.fn().mockResolvedValue(true);
+    Object.assign((window as any).claude.native, { queueRemove, queueSendNow });
+    await openBuddy();
+
+    await act(async () => { await seen.chat.onCancelQueued('s1', 'q1'); });
+    expect(queueRemove).toHaveBeenCalledWith('s1', 'q1');
+
+    await act(async () => { await seen.chat.onEditQueued('s1', 'q2', 'words waiting in line'); });
+    expect(queueRemove).toHaveBeenCalledWith('s1', 'q2');
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('words waiting in line');
+
+    await act(async () => { await seen.chat.onSendQueuedNow('s1', 'q3'); });
+    expect(queueSendNow).toHaveBeenCalledWith('s1', 'q3');
+  });
+});
