@@ -150,3 +150,79 @@ describe('fetchToFile', () => {
       .rejects.toThrow(ENOSPC_TEXT);
   });
 });
+
+// WHY: a multi-gigabyte download must ride out a brief drop by itself and carry on from the bytes it has.
+describe('fetchToFile with retry', () => {
+  const retry = { delaysMs: [1, 1], gaveUp: (why: 'connection' | number) => `GAVE UP ${why}` };
+
+  /** Each request sends the next `chunk` bytes from the asked-for offset, then drops the line. */
+  function dropping(chunk: number) {
+    const ranges: Array<string | undefined> = [];
+    const fetchImpl: DownloadFetch = async (_u, init) => {
+      ranges.push(init?.headers?.Range);
+      const start = init?.headers?.Range ? Number(/bytes=(\d+)-/.exec(init.headers.Range)![1]) : 0;
+      let sent = false;
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (!sent && chunk > 0) { sent = true; c.enqueue(new Uint8Array(BODY.subarray(start, start + chunk))); return; }
+          if (start + chunk >= BODY.length) c.close(); else c.error(new TypeError('terminated'));
+        },
+      }), { status: start > 0 ? 206 : 200 });
+    };
+    return { fetchImpl, ranges };
+  }
+
+  it('resumes by Range after each drop, and counts tries only since the last new byte', async () => {
+    const d = dropping(4);
+    await fetchToFile({ fetchImpl: d.fetchImpl, url: 'u', dest, errors, retry });
+    expect(fs.readFileSync(dest)).toEqual(BODY);
+    // three drops with only two tries allowed: each brought bytes, so the count restarted
+    expect(d.ranges).toEqual([undefined, 'bytes=4-', 'bytes=8-', 'bytes=12-']);
+  });
+
+  it('gives up with the caller\'s sentence when nothing new arrives', async () => {
+    const d = dropping(0);
+    await expect(fetchToFile({ fetchImpl: d.fetchImpl, url: 'u', dest, errors, retry })).rejects.toThrow('GAVE UP connection');
+    expect(d.ranges.length).toBe(3);
+  });
+
+  it('retries a refused connection, 429 and 5xx', async () => {
+    const good = serving();
+    const answers: Array<() => Response> = [
+      () => { throw new TypeError('fetch failed'); },
+      () => new Response(null, { status: 503 }),
+    ];
+    const fetchImpl: DownloadFetch = async (u, init) => (answers.shift() ?? null)?.() ?? good.fetchImpl(u, init);
+    await fetchToFile({ fetchImpl, url: 'u', dest, errors, retry });
+    expect(fs.readFileSync(dest)).toEqual(BODY);
+    const busy = vi.fn<DownloadFetch>(async () => new Response(null, { status: 429 }));
+    await expect(fetchToFile({ fetchImpl: busy, url: 'u', dest: dest + '2', errors, retry })).rejects.toThrow('GAVE UP 429');
+    expect(busy).toHaveBeenCalledTimes(3);
+  });
+
+  it('never retries a 4xx, a full disk or a pause', async () => {
+    const gone = vi.fn<DownloadFetch>(async () => new Response(null, { status: 404 }));
+    await expect(fetchToFile({ fetchImpl: gone, url: 'u', dest, errors, retry })).rejects.toThrow('HTTP 404');
+    expect(gone).toHaveBeenCalledTimes(1);
+
+    const rig = diskFullRig('mid-stream');
+    const full = vi.fn<DownloadFetch>(async () => rig.response());
+    await expect(fetchToFile({ fetchImpl: full, url: 'u', dest: dest + '2', errors, retry, openWrite: rig.openWrite })).rejects.toThrow();
+    expect(full).toHaveBeenCalledTimes(1);
+
+    // Pause pressed while waiting for the next try.
+    const ac = new AbortController();
+    const down = vi.fn<DownloadFetch>(async () => { setTimeout(() => ac.abort(), 1); throw new TypeError('fetch failed'); });
+    await expect(fetchToFile({ fetchImpl: down, url: 'u', dest: dest + '3', errors, signal: ac.signal, retry: { ...retry, delaysMs: [60_000] } }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(down).toHaveBeenCalledTimes(1);
+  });
+
+  it('a request that never answers is given up after the stall limit, and tried again', async () => {
+    const good = serving();
+    let n = 0;
+    const fetchImpl: DownloadFetch = (u, init) => (++n === 1 ? new Promise<Response>(() => {}) : good.fetchImpl(u, init));
+    await fetchToFile({ fetchImpl, url: 'u', dest, errors, retry, stall: { ms: 20, message: 'QUIET' } });
+    expect(fs.readFileSync(dest)).toEqual(BODY);
+  });
+});

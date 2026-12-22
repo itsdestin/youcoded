@@ -30,7 +30,7 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, r
 // to see WHERE resume went, not to move bytes.
 const recordingFetch = (async (url: any) => {
   urls.push(String(url));
-  return new Response(null, { status: 500 });
+  return new Response(null, { status: 404 });
 }) as typeof fetch;
 
 function manager(opts: { freeDiskBytes?: number } = {}): ModelManager {

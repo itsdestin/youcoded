@@ -218,7 +218,7 @@ describe('ModelDownloader', () => {
   });
 
   it('keeps the manifest when the download errors', async () => {
-    const dead: typeof fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+    const dead: typeof fetch = (async () => new Response(null, { status: 404 })) as typeof fetch;
     const dl = new ModelDownloader(dir, dead);
     const id = await dl.start('unsloth/M-GGUF', quantOpt(), () => {});
     await dl.wait(id).catch(() => {});
@@ -226,7 +226,7 @@ describe('ModelDownloader', () => {
   });
 
   it('records the repo and the whole file set, so resume needs no network', async () => {
-    const dead: typeof fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+    const dead: typeof fetch = (async () => new Response(null, { status: 404 })) as typeof fetch;
     const dl = new ModelDownloader(dir, dead);
     const id = await dl.start('unsloth/M-GGUF', quantOpt(), () => {});
     await dl.wait(id).catch(() => {});
@@ -241,7 +241,7 @@ describe('ModelDownloader', () => {
     // Six+ Hugging Face accounts publish byte-identical filenames with different
     // builds (spec §1b). Range-continuing repo A's bytes with repo B's would
     // only be discovered when the integrity check fails at the very end.
-    const dead: typeof fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+    const dead: typeof fetch = (async () => new Response(null, { status: 404 })) as typeof fetch;
     const dl = new ModelDownloader(dir, dead);
     const id = await dl.start('unsloth/M-GGUF', quantOpt(), () => {});
     await dl.wait(id).catch(() => {});
@@ -334,18 +334,18 @@ describe('ModelDownloader — the vision folder', () => {
   });
 
   it('closes an unpunctuated error before continuing the sentence', async () => {
-    // Node's own network failures read "socket hang up" — no full stop — and the
-    // wrapper adds a sentence after it. Without this the user reads a run-on.
-    const rude = (async (url: any) => {
-      if (String(url).includes('mmproj')) throw new Error('socket hang up');
-      return new Response(new Blob([PART1]).stream(), { status: 200 });
-    }) as typeof fetch;
-    const dl = new ModelDownloader(dir, rude);
+    // The system's own write failures have no full stop, and the wrapper adds a sentence
+    // after them. Without this the user reads a run-on.
+    const serve = (async () => new Response(new Blob([PART1]).stream(), { status: 200 })) as typeof fetch;
+    const dl = new ModelDownloader(dir, serve, (file, opts) => {
+      if (file.includes('mmproj')) throw new Error('EPERM: operation not permitted, open');
+      return fs.createWriteStream(file, opts);
+    });
     const events: DownloadProgress[] = [];
     const id = await dl.start('unsloth/V-GGUF', { ...visionQuant(), sha256ByFile: { 'V-Q4_K_M.gguf': null } }, (p) => events.push(p));
     await expect(dl.wait(id)).rejects.toThrow();
     expect(events[events.length - 1].message).toBe(
-      'The model downloaded, but its vision file did not: socket hang up. '
+      'The model downloaded, but its vision file did not: EPERM: operation not permitted, open. '
       + "You can add it later from the model's row in Local Models.");
   });
 
@@ -445,5 +445,39 @@ describe('ModelDownloader when the disk fills up', () => {
     await expect(dl.wait(id)).rejects.toThrow(ENOSPC_TEXT);
     expect(events[events.length - 1]).toMatchObject({ state: 'error', message: ENOSPC_TEXT });
     expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf'))).toBe(false);
+  });
+});
+
+describe('ModelDownloader on a bad connection', () => {
+  const FAST = { retryDelaysMs: [1], stallMs: 30 };
+
+  it('carries on by itself after a dropped line', async () => {
+    let n = 0;
+    const fetchImpl = (async (_url: any, init?: any) => {
+      const start = Number(/bytes=(\d+)-/.exec(init?.headers?.Range ?? '')?.[1] ?? 0);
+      const drop = ++n === 1;
+      let sent = false;
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (!sent) { sent = true; c.enqueue(new Uint8Array(PART1.subarray(start, drop ? 3 : undefined))); return; }
+          if (drop) c.error(new TypeError('terminated')); else c.close();
+        },
+      }), { status: start ? 206 : 200 });
+    }) as typeof fetch;
+    const dl = new ModelDownloader(dir, fetchImpl, undefined, FAST);
+    const q = { ...visionQuant(), visionFile: undefined, visionBytes: undefined };
+    await dl.wait(await dl.start('unsloth/V-GGUF', q, () => {}));
+    expect(fs.readFileSync(path.join(dir, 'V-Q4_K_M.gguf'))).toEqual(PART1);
+    expect(n).toBe(2);
+  });
+
+  it('a connection that stays down ends in one plain sentence, not the fetch error', async () => {
+    const down = (async () => { throw new TypeError('fetch failed'); }) as typeof fetch;
+    const dl = new ModelDownloader(dir, down, undefined, FAST);
+    const events: DownloadProgress[] = [];
+    const id = await dl.start('unsloth/M-GGUF', quantOpt(), (p) => events.push(p));
+    await dl.wait(id).catch(() => {});
+    expect(events[events.length - 1].message)
+      .toBe('The download kept failing over the connection. The part already downloaded is kept.');
   });
 });

@@ -11,7 +11,7 @@ import { ulid } from 'ulid';
 import { hfResolveUrl } from './hf-client';
 import { writeManifestAsync, readManifestAsync, markManifestCompleteAsync, isManifestComplete, downloadDirFor } from './download-manifest';
 import type { DownloadProgress, QuantOption } from '../../shared/model-manager-types';
-import { fetchToFile, type OpenWrite } from '../download-stream';
+import { fetchToFile, DOWNLOAD_RETRY_DELAYS_MS, DOWNLOAD_STALL_MS, type OpenWrite } from '../download-stream';
 import { sha256Hex } from '../file-digest';
 
 interface ActiveDownload {
@@ -29,6 +29,9 @@ export class ModelDownloader {
     private fetchImpl: typeof fetch = fetch,
     // Test seam (see OpenWrite).
     private openWrite: OpenWrite = fs.createWriteStream,
+    // Test seam: the waits between tries, and how long silence lasts before one.
+    private limits: { retryDelaysMs: readonly number[]; stallMs: number } =
+      { retryDelaysMs: DOWNLOAD_RETRY_DELAYS_MS, stallMs: DOWNLOAD_STALL_MS },
   ) {}
 
   /** Progress via onProgress; await wait(id) for the outcome. Rejects if already
@@ -213,6 +216,13 @@ export class ModelDownloader {
         empty: () => 'Empty download response.',
       },
       onProgress: (received) => emit(received),
+      stall: { ms: this.limits.stallMs, message: 'Hugging Face stopped sending. The part already downloaded is kept.' },
+      retry: {
+        delaysMs: this.limits.retryDelaysMs,
+        gaveUp: (why) => why === 'connection'
+          ? 'The download kept failing over the connection. The part already downloaded is kept.'
+          : `Hugging Face kept answering with HTTP ${why}. The part already downloaded is kept.`,
+      },
       keepCompleteOn416: { expectedBytes },
     });
     return bytes;
