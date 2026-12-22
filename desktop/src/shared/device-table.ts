@@ -130,6 +130,10 @@ export const DEVICE_TABLE: DeviceRow[] = [
     note: 'Uses the computer\'s own folder chooser, and the folder is on the computer. The phone-app cell is a guess: not tried on a phone.' },
 
   // ── Voice ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+  { id: 'edit-specialists', name: 'Create, change or delete your own specialists (helpers)', group: 'Setup and settings',
+    channels: ['specialists:read', 'specialists:save', 'specialists:delete'], apis: [], capability: 'openInOs',
+    doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    note: 'These files decide what a helper may do, so only the computer’s own window writes them.' },
   { id: 'voice-typing', name: 'Speak your message (voice typing)', group: 'Voice',
     channels: ['voice:status', 'voice:download', 'voice:start', 'voice:stop', 'voice:cancel', 'voice:mic-access', 'voice:audio'], apis: ['voice'],
     doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
