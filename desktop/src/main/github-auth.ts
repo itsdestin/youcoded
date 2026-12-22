@@ -156,7 +156,12 @@ export interface PollOptions {
   signal?: AbortSignal;
 }
 
-/** Poll until the user approves. Rejects with Error 'expired', 'denied', 'network' or 'cancelled'. */
+/** Failed polls in a row before giving up (about half a minute): one dropped request must not throw
+ *  away the code the person is typing. */
+const MAX_FAILED_POLLS = 6;
+
+/** Poll until the user approves. Rejects with Error 'expired', 'denied', 'network', 'cancelled' or
+ *  'github-error:<code>'. */
 export async function pollForToken(
   deviceCode: string,
   opts: PollOptions,
@@ -164,6 +169,7 @@ export async function pollForToken(
   const fetchFn = opts.fetchFn ?? defaultFetch;
   const sleepFn = opts.sleepFn ?? defaultSleep;
   let interval = opts.intervalMs;
+  let failed = 0;
 
   for (;;) {
     if (opts.signal?.aborted) throw new Error('cancelled');
@@ -179,9 +185,9 @@ export async function pollForToken(
 
     if (opts.signal?.aborted) throw new Error('cancelled');
 
-    let res: Awaited<ReturnType<FetchLike>>;
+    let data: any;
     try {
-      res = await fetchFn(TOKEN_URL, {
+      const res = await fetchFn(TOKEN_URL, {
         method: 'POST',
         headers: {
           Accept: 'application/json',
@@ -194,22 +200,22 @@ export async function pollForToken(
         }).toString(),
         signal: opts.signal,
       });
+      data = await res.json();
     } catch {
       // An abort mid-request makes fetch throw: that is a cancel, not a network failure.
       if (opts.signal?.aborted) throw new Error('cancelled');
-      throw new Error('network');
+      data = undefined;
     }
-
-    let data: any;
-    try {
-      data = await res.json();
-    } catch {
-      throw new Error('network');
+    // No answer, an error page, or JSON that says neither: ask again.
+    if (!data?.access_token && typeof data?.error !== 'string') {
+      if (++failed >= MAX_FAILED_POLLS) throw new Error('network');
+      continue;
     }
+    failed = 0;
 
-    if (data && data.access_token) return { token: data.access_token };
+    if (data.access_token) return { token: data.access_token };
 
-    switch (data && data.error) {
+    switch (data.error) {
       case 'authorization_pending':
         continue;
       case 'slow_down':
@@ -224,7 +230,7 @@ export async function pollForToken(
       case 'access_denied':
         throw new Error('denied');
       default:
-        throw new Error('network');
+        throw new Error(`github-error:${String(data.error).replace(/[^\w-]/g, '').slice(0, 40)}`);
     }
   }
 }

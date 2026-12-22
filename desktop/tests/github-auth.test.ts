@@ -217,6 +217,25 @@ describe('pollForToken', () => {
     ).rejects.toThrow('denied');
   });
 
+  test('a dropped request or an error page does not throw away the code being typed', async () => {
+    const answers: Array<() => Promise<any>> = [
+      async () => { throw new Error('socket hang up'); },
+      async () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError('<html>'); } }),
+      async () => ({ ok: true, status: 200, json: async () => ({ access_token: 'gho_late' }) }),
+    ];
+    const fetchFn: FetchLike = () => answers.shift()!();
+    await expect(
+      pollForToken('DC', { intervalMs: 1, expiresAt: future(), fetchFn, sleepFn: async () => {} }),
+    ).resolves.toEqual({ token: 'gho_late' });
+  });
+
+  test("an OAuth error we do not know is reported by GitHub's own code, not as a connection problem", async () => {
+    const fetchFn = makeFetch([{ error: 'unsupported_grant_type' }]);
+    await expect(
+      pollForToken('DC', { intervalMs: 1, expiresAt: future(), fetchFn, sleepFn: async () => {} }),
+    ).rejects.toThrow('github-error:unsupported_grant_type');
+  });
+
   test('network error during poll rejects Error("network")', async () => {
     const fetchFn: FetchLike = async () => {
       throw new Error('socket hang up');
