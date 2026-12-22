@@ -100,5 +100,7 @@ if (argv[0] === 'start') {
   // WHY a full disk and the like are not counted: they would roll back and skip a good version
   start().catch((e) => { console.error(`[superhost] Could not start: ${e instanceof Error ? e.message : String(e)}`); process.exit(troubleFrom(e) === 'other' ? RETRY_LATER : 1); });
 } else {
+  // WHY: a closed terminal (a dropped connection) must not end the tidy-up with a failed write
+  for (const s of [process.stdout, process.stderr]) s.on('error', () => undefined /* benign: nobody is left to read it */);
   void runCli(argv, cli, terminalIo()).then((code) => process.exit(code));
 }

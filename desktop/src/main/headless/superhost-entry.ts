@@ -9,6 +9,9 @@ import path from 'path';
 
 const at = process.argv.indexOf('--super-host');
 const args = at >= 0 ? process.argv.slice(at + 1).filter((a) => a !== '--no-sandbox') : [];
-// Ctrl+C reaches the child directly (same terminal); it does its own tidying and this process then reports its code
+// Ctrl+C reaches the child directly (same terminal); it does its own tidying and this process then reports its code.
+// WHY the empty handlers (VM test): without them Ctrl+C or a closed terminal ended THIS process at once, and on an AppImage that takes the program's files away
+// from the child, which died halfway through switching things back off. A handler replaces "die"; the child, a new program, still gets the signal as usual.
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(s, () => undefined);
 const r = spawnSync(process.execPath, [path.join(__dirname, 'superhost-main.js'), ...args], { stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
 process.exit(r.status ?? (r.signal ? 130 : 1));
