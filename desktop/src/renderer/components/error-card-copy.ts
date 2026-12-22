@@ -27,6 +27,11 @@ export function providerName(providerType: string | null | undefined): string {
   }
 }
 
+/** The built-in engine, or Ollama / LM Studio / another server on this computer or network. */
+function localDown(providerType: string | null | undefined): string {
+  return providerType === 'local-engine' ? "The local model isn't answering" : "The local model server isn't answering";
+}
+
 /** The provider's billing page, or null (the card then offers Settings). */
 export function billingUrl(providerType: string | null | undefined): string | null {
   switch (providerType) {
@@ -56,7 +61,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
       if (code === 'load-busy') return plain("The local engine wasn't ready. The app tried again.", ['switch-model', 'try-again']);
       // Retried only twice, so no "about a minute".
       if (code === 'unfinished') return plain(`${who} didn't finish answering. The app tried again.`, ['switch-model', 'try-again']);
-      const line = code === 'overloaded' ? `${who} is overloaded right now.`
+      const line = code === 'local-unreachable' ? `${localDown(providerType)}.`
+        : code === 'overloaded' ? `${who} is overloaded right now.`
         : code === 'rate-limited' ? `${who} is limiting how fast requests can be sent right now.`
         : code === 'network' ? `Couldn't reach ${whoMid}. Check your internet connection.`
         : code === 'provider-timeout' || code === 'upstream-error' ? `${who} didn't finish answering.`
@@ -106,7 +112,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
 /** The thinking line while waiting to retry, naming the reason. */
 export function retryWaitLine(code: string | null | undefined, providerType: string | null | undefined, secondsLeft: number): string | null {
   const who = providerName(providerType);
-  const reason = code === 'overloaded' ? `${who} is overloaded`
+  const reason = code === 'local-unreachable' ? localDown(providerType)
+    : code === 'overloaded' ? `${who} is overloaded`
     : code === 'rate-limited' ? `${who} is limiting requests`
     : code === 'network' ? `Can't reach ${who === 'The provider' ? 'the provider' : who}`
     : code ? `${who} had a problem` : null;

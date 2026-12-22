@@ -16,6 +16,12 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
       .toBe("The provider didn't finish answering. The app tried again.");
   });
 
+  it('a local model or server that is down is not blamed on the internet', () => {
+    expect(errorCardCopy('temporary', 'local-unreachable', 'x', 'local-engine')!.line).toBe("The local model isn't answering. The app tried again for about a minute.");
+    expect(errorCardCopy('temporary', 'local-unreachable', 'x', 'openai-compatible')!.line).toBe("The local model server isn't answering. The app tried again for about a minute.");
+    expect(retryWaitLine('local-unreachable', 'openai-compatible', 8)).toBe("The local model server isn't answering — trying again in 8s…");
+  });
+
   it('account: never Try again; the button that fixes it plus Switch model (Q-2)', () => {
     expect(errorCardCopy('account', 'key-rejected', 'invalid x-api-key', 'anthropic')).toMatchObject({ line: "Anthropic didn't accept your API key.", actions: ['open-settings'] });
     expect(errorCardCopy('account', 'spend-limit', 'cap reached', 'anthropic')).toMatchObject({ actions: ['switch-model', 'billing'] });

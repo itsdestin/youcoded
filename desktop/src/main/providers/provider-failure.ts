@@ -100,7 +100,7 @@ function networkCodeOf(e: any): string | undefined {
 
 /** Did the request go to this machine or the LAN? Then the server is down, not the internet. Reads the error's
  *  `url`, never its message. */
-export function failedAgainstLocalServer(error: unknown, providerType?: string): boolean {
+function failedAgainstLocalServer(error: unknown, providerType?: string): boolean {
   if (providerType === 'local-engine') return true;
   const e: any = (error as any)?.lastError ?? error;
   let host = '';
@@ -119,7 +119,8 @@ export class NoInternetError extends Error {
   constructor(readonly cause: unknown) { super('No internet connection.'); this.name = 'NoInternetError'; }
 }
 
-export function classifyFailure(error: unknown): ProviderFailure {
+/** `providerType` settles "was that server on this computer?" for errors that carry no url. */
+export function classifyFailure(error: unknown, providerType?: string): ProviderFailure {
   const e: any = (error as any)?.lastError ?? error;
   if (!e || typeof e !== 'object') return { kind: 'unknown', code: 'unknown' };
   // Temporary, with its own code for the No internet card.
@@ -184,7 +185,10 @@ export function classifyFailure(error: unknown): ProviderFailure {
     return temporary('upstream-error');
   }
   // The AI SDK's own network wrapper, and raw network codes from fetch/undici.
-  if (/^Cannot connect to API:/.test(String(e.message ?? '')) || networkCodeOf(e)) return temporary('network');
+  if (/^Cannot connect to API:/.test(String(e.message ?? '')) || networkCodeOf(e)) {
+    // Down here, not out there: the card must not send the person to check their internet.
+    return temporary(failedAgainstLocalServer(e, providerType) ? 'local-unreachable' : 'network');
+  }
   // A 2xx with a cut-off or garbled body: safe to retry, nothing was accepted.
   if (e.message === 'Failed to process successful response') return temporary('garbled-response');
   // The OpenAI-compatible library's words when the connection closes before the reply says it is done.
@@ -195,8 +199,8 @@ export function classifyFailure(error: unknown): ProviderFailure {
 
 /** Sorts a turn-ending failure and logs one line: kind, code and status only, never the message (it can quote
  *  the conversation). */
-export function logTurnFailure(sessionId: string, error: unknown): ProviderFailure {
-  const failure = classifyFailure(error);
+export function logTurnFailure(sessionId: string, error: unknown, providerType?: string): ProviderFailure {
+  const failure = classifyFailure(error, providerType);
   const e: any = (error as any)?.lastError ?? error;
   // For too-long, keep only the digits, to tell what the engine counted.
   const tokenCounts = failure.kind === 'too-long'

@@ -93,6 +93,15 @@ describe('retry-after and the wait before each retry', () => {
     expect(retryWaitMs(cut, 2, TEMPORARY_RETRY_DELAYS_MS)).toBeNull();
   });
 
+  // "Check your internet connection" is wrong when the server that is down is on this computer or the LAN.
+  it('a model server here that is not answering has its own code, never the internet one', () => {
+    const refused = { message: 'Cannot connect to API: connect ECONNREFUSED 127.0.0.1:11434', url: 'http://127.0.0.1:11434/v1/chat/completions' };
+    expect(classifyFailure(refused)).toEqual({ kind: 'temporary', code: 'local-unreachable' });
+    // A stream dropped mid-reply carries no url: the chat's provider type still says it is local.
+    expect(classifyFailure({ message: 'terminated', cause: { code: 'UND_ERR_SOCKET' } }, 'local-engine')).toEqual({ kind: 'temporary', code: 'local-unreachable' });
+    expect(retryWaitMs(refused, 0, TEMPORARY_RETRY_DELAYS_MS)).toBe(1_000);
+  });
+
   it('abortableDelay ends at once when Stop is pressed, without the timer ever firing', async () => {
     vi.useFakeTimers();
     try {
