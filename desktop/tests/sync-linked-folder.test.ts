@@ -81,9 +81,23 @@ describe('a linked folder', () => {
       const end = await h.settle(h.b, h.a);
       expect(end.a).toEqual(end.b);
       if (rel) expect(Object.values(end.a)).toContain('from B\n');
-      // The link is carried too: under its own name, or git's when this device's folder keeps that name.
-      expect(Object.values(end.a)).toContain(`-> ${h.outside}`);
+      // The link is carried too: under its own name, or a copy name when this device's folder keeps that name.
+      const links = Object.entries(end.a).filter(([, t]) => t === `-> ${h.outside}`).map(([n]) => n);
+      expect(links).toHaveLength(1);
+      expect(links[0]).toMatch(rel === 'd/new.md' ? /^d \(from A, [\d-]+\)$/ : rel ? /^d \(from A, [\d-]+\)$/ : /^d$/);
     });
+
+  // A person's own name may end the way git's renames do: it is never cut.
+  it.each(['notes~HEAD', 'notes~origin_main'])('a clash in a file really called %s keeps the whole name on the copy', async (name) => {
+    const h = await devices();
+    put(h.a, 'notes', 'n\n'); put(h.a, name, 'base\n');
+    await h.sync(h.a); await h.sync(h.b);
+    put(h.a, name, 'from A\n'); put(h.b, name, 'from B\n');
+    await h.sync(h.a); await h.sync(h.b);
+    const end = tree(h.b.root);
+    expect(end[name]).toBe('from A\n');
+    expect(Object.entries(end).filter(([n]) => n.startsWith(`${name} (from B, `)).map(([, t]) => t)).toEqual(['from B\n']);
+  });
 
   it.each([['its own text', 'from B\n'], ['the same text as what the link points at', OUTSIDE['f.md']]])(
     'a link arriving where this device keeps an unsynced file with %s: the file is kept beside it', async (_name, mine) => {

@@ -19,7 +19,8 @@ import WallpaperBackdrop from '../WallpaperBackdrop';
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
 import { plainMessage, isUnsupportedHere } from '../../utils/ipc-error';
-import { announceFailed } from '../../utils/announce';
+import { announce, announceFailed } from '../../utils/announce';
+import { SYNC_WAITING_MESSAGE } from '../../../shared/sync-waiting';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { useEscClose } from '../../hooks/use-esc-close';
@@ -963,10 +964,11 @@ export function ProjectView(props: ProjectViewProps) {
                 onNewConversation={props.onNewConversation}
                 sync={heroSync}
                 onTurnOnSync={() => setTurnOnSyncFor({ path: activeProject.path, name: activeProject.name })}
-                // .catch: the phone's bridge refuses sync-now (no engine there), and a
-                // refused promise nobody catches is an unhandled rejection in the console.
-                // The sync dot already shows the outcome; nothing to say here.
-                onSyncNow={(spaceId) => { void (window.claude as any).syncSpaces.syncNow(spaceId).catch(() => {}); }}
+                // Only "still waiting" is said here: the sync dot shows every other outcome, and a phone's bridge
+                // refuses sync-now (no engine there). .catch also keeps that refusal from going unhandled.
+                onSyncNow={(spaceId) => { void (window.claude as any).syncSpaces.syncNow(spaceId).catch((e: unknown) => {
+                  if (plainMessage(e, '').includes(SYNC_WAITING_MESSAGE)) announce(SYNC_WAITING_MESSAGE, { durationMs: 5000 });
+                }); }}
                 onRenamed={async () => {
                   // try/catch + slash/case-normalized match — same conventions
                   // as handleAdded (exact === path compare is a latent Windows

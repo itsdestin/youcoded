@@ -1111,23 +1111,25 @@ export class GitTransport implements SyncTransport {
         // read as raw bytes via showStage so binary and >1MB files survive the
         // copy intact (utf8 strings would corrupt bytes; Node's 1MB default
         // buffer would reject big files).
-        if (sides.has('2')) {
-          // git calls our side "<name>~HEAD" when a folder took its name; the copy is named after the real one.
-          const copyRel = this.freeCopyName(space, rel.replace(/~HEAD(_\d+)?$/, ''));
-          const link = /(?:^|\0)120000 (\S+) 2\t/.exec(staged.stdout)?.[1];
+        const base = await this.gitRenamedFrom(space, rel);
+        // The side kept under a "(from …)" name: ours always, theirs only when git had to rename it out of the way.
+        const stage = sides.has('2') ? 2 : base && sides.has('3') ? 3 : null;
+        if (stage) {
+          const copyRel = this.freeCopyName(space, base ?? rel, stage === 3 ? await this.theirDevice(space, base!) : undefined);
+          const link = new RegExp(`(?:^|\\0)120000 (\\S+) ${stage}\\t`).exec(staged.stdout)?.[1];
           if (link) {
             // A link stays a link: git writes it from its record.
             this.assertLocalOk(space, 'update-index', await this.git(space, ['update-index', '--add', '--cacheinfo', `120000,${link},${copyRel}`]));
             this.assertLocalOk(space, 'checkout-index', await this.git(space, ['checkout-index', '--', copyRel]));
           } else {
-            const ours = await this.showStage(space, 2, rel);
+            const bytes = await this.showStage(space, stage, rel);
             await fs.promises.mkdir(path.dirname(path.join(space.root, copyRel)), { recursive: true });
-            await fs.promises.writeFile(path.join(space.root, copyRel), ours);
+            await fs.promises.writeFile(path.join(space.root, copyRel), bytes);
             this.assertLocalOk(space, 'add', await this.git(space, ['add', '--', copyRel]));
           }
           copies.push(copyRel);
         }
-        if (sides.has('3')) {
+        if (sides.has('3') && stage !== 3) {
           // git writes theirs itself, so the canonical stays byte-faithful.
           this.assertLocalOk(space, 'checkout', await this.git(space, ['checkout', '--theirs', '--', rel]));
           this.assertLocalOk(space, 'add', await this.git(space, ['add', '--', rel]));
@@ -1322,11 +1324,34 @@ export class GitTransport implements SyncTransport {
     return copies;
   }
 
-  private freeCopyName(space: SyncSpace, rel: string): string {
-    let candidate = conflictCopyName(rel, this.deviceName, new Date());
+  /** The real name behind "<name>~HEAD" / "<name>~origin_main", which git makes when a folder or link takes a
+   *  name. Null when either side has a file of exactly this name: that is a person's own, and is never cut. */
+  private async gitRenamedFrom(space: SyncSpace, rel: string): Promise<string | null> {
+    const base = rel.replace(/~(HEAD|origin_main)(_\d+)?$/, '');
+    if (base === rel) return null;
+    const inASide = async (name: string) => {
+      for (const ref of ['HEAD', 'origin/main']) {
+        const r = await this.git(space, ['ls-tree', '-z', ref, '--', name]);
+        this.assertLocalOk(space, 'ls-tree', r);
+        if (r.stdout) return true;
+      }
+      return false;
+    };
+    return !(await inASide(rel)) && (await inASide(base)) ? base : null;
+  }
+
+  /** The device that last changed `rel` on the other side (each device commits under its own name). */
+  private async theirDevice(space: SyncSpace, rel: string): Promise<string> {
+    const r = await this.git(space, ['log', '-1', '--format=%an', 'origin/main', '--', rel]);
+    this.assertLocalOk(space, 'log', r);
+    return /\((.+)\)$/.exec(r.stdout.trim())?.[1] ?? this.deviceName;
+  }
+
+  private freeCopyName(space: SyncSpace, rel: string, from = this.deviceName): string {
+    let candidate = conflictCopyName(rel, from, new Date());
     let i = 2;
     while (fs.existsSync(path.join(space.root, candidate))) {
-      candidate = conflictCopyName(rel, `${this.deviceName} ${i++}`, new Date());
+      candidate = conflictCopyName(rel, `${from} ${i++}`, new Date());
     }
     return candidate;
   }
