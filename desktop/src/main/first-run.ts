@@ -362,6 +362,7 @@ export class FirstRunManager extends EventEmitter {
     for (const { name, install, detect, label } of installable) {
       const prereq = this.state.prerequisites.find((p) => p.name === name);
       if (prereq?.status === 'installed') continue;
+      if (name === 'git' && this.state.gitSkipped) { this.updatePrereq(name, { status: 'skipped' }); continue; }
 
       // Re-detect first: it may have been installed by hand or by a part-successful attempt,
       // and re-running install() can then fail forever.
@@ -741,6 +742,15 @@ export class FirstRunManager extends EventEmitter {
       }
     }
 
+    await this.run();
+  }
+
+  /** Offline, no admin rights or a closed password window must not end setup: only the features that use Git wait for it. */
+  async continueWithoutGit(): Promise<void> {
+    if (this.running || this.state.prerequisites.find((p) => p.name === 'git')?.status !== 'failed') return;
+    this.updateState({ gitSkipped: true, lastError: undefined });
+    this.updatePrereq('git', { status: 'skipped', error: undefined });
+    this.noteSetupChoice('nogit');
     await this.run();
   }
 

@@ -178,7 +178,8 @@ async function installPortableGit(): Promise<void> {
 
 /** First match wins; `test` is the binary whose presence picks the row. */
 const LINUX_GIT_INSTALLERS: ReadonlyArray<{ test: string; args: string[]; manual: string }> = [
-  { test: '/usr/bin/apt-get', args: ['apt-get', 'install', '-y', 'git'], manual: 'sudo apt install git' },
+  // WHY the lock timeout: a new Ubuntu runs its own updates at first boot and would fail this at once.
+  { test: '/usr/bin/apt-get', args: ['apt-get', 'install', '-y', '-o', 'DPkg::Lock::Timeout=120', 'git'], manual: 'sudo apt install git' },
   { test: '/usr/bin/dnf', args: ['dnf', 'install', '-y', 'git'], manual: 'sudo dnf install git' },
   { test: '/usr/bin/pacman', args: ['pacman', '-S', '--noconfirm', '--needed', 'git'], manual: 'sudo pacman -S git' },
   { test: '/usr/bin/zypper', args: ['zypper', '--non-interactive', 'install', 'git'], manual: 'sudo zypper install git' },

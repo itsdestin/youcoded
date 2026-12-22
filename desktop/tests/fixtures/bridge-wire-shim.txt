@@ -319,6 +319,7 @@ engine.setContext#2 | engine:set-context {"contextSize":{"sessionId":"s","id":"i
 engine.status | engine:status "<undefined>" wait 30000 | = | = | reject unsupported
 firstRun.cancelAuth |  | "<undefined>" | "<undefined>" | "<undefined>"
 firstRun.connectLocalApp |  | {"ok":false,"message":"Setup runs on the computer itself."} | {"ok":false,"message":"Setup runs on the computer itself."} | {"ok":false,"message":"Setup runs on the computer itself."}
+firstRun.continueWithoutGit |  | "<undefined>" | "<undefined>" | "<undefined>"
 firstRun.getState |  | {"currentStep":"COMPLETE"} | {"currentStep":"COMPLETE"} | {"currentStep":"COMPLETE"}
 firstRun.localDownload |  | null | null | null
 firstRun.localSetup |  | null | null | null

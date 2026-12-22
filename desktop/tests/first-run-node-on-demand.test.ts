@@ -26,7 +26,7 @@ vi.mock('../src/main/prerequisite-installer', () => ({
 }));
 
 import * as prereq from '../src/main/prerequisite-installer';
-import { FirstRunManager, CLAUDE_FIRST_RUN_TIMEOUT_MS } from '../src/main/first-run';
+import { FirstRunManager, CLAUDE_FIRST_RUN_TIMEOUT_MS, flushFirstRunWrites } from '../src/main/first-run';
 
 const SCRATCH_HOME = join(tmpdir(), `first-run-node-test-home-${process.pid}`);
 const m = vi.mocked(prereq);
@@ -143,3 +143,26 @@ describe('"Log in with Claude" Cancel during the link wait', () => {
     expect(fr.getState().lastError).toBeUndefined(); // a cancel is not an error
   });
 });
+
+describe('a Git that will not install does not end setup', () => {
+  beforeEach(() => { m.installGit.mockReset(); m.installGit.mockResolvedValue({ success: false, error: 'password window closed' }); });
+
+  it('Continue without Git reaches sign-in, and a later launch does not try Git again', async () => {
+    const fr = new FirstRunManager();
+    await fr.run();
+    expect(row(fr, 'git').status).toBe('failed');
+    expect(fr.getState().currentStep).toBe('INSTALL_PREREQUISITES');
+
+    await fr.continueWithoutGit();
+    expect(fr.getState().currentStep).toBe('AUTHENTICATE');
+    expect(row(fr, 'git').status).toBe('skipped');
+    expect(fr.getState().lastError).toBeUndefined();
+
+    await flushFirstRunWrites();
+    const next = new FirstRunManager();
+    await next.run();
+    expect(next.getState().currentStep).toBe('AUTHENTICATE');
+    expect(m.installGit).toHaveBeenCalledTimes(1);
+  });
+});
+

@@ -125,6 +125,13 @@ export const firstRunChannels: MainChannelDef[] = [
       manager()?.skip();
     },
   }),
+  defineChannel({
+    name: IPC.FIRST_RUN_CONTINUE_WITHOUT_GIT, kind: 'handle', desktopOnly: true,
+    handler: async () => {
+      try { await manager()?.continueWithoutGit(); }
+      catch (e) { log('ERROR', 'FirstRun', 'Continue without Git failed', { error: String(e) }); }
+    },
+  }),
   // The wizard's suggestion for this computer's memory, from the curated list.
   defineChannel({
     name: IPC.FIRST_RUN_LOCAL_SETUP, kind: 'handle', desktopOnly: true,

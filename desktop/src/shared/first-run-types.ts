@@ -25,6 +25,8 @@ export interface FirstRunState {
   authMode: 'none' | 'oauth' | 'apikey' | 'chatgpt' | 'openrouter' | 'antigravity' | 'local';
   /** Whether auth completed successfully */
   authComplete: boolean;
+  /** Git would not install and the person went on without it: no later run of this setup tries again. */
+  gitSkipped?: boolean;
   /** The provider setup finished on ('local', a model app's or API key's provider id); becomes the new-session default. */
   setupProvider?: string;
   /** iPhone: progress of Claude Code's first install in the box. `ratio` 0-1 is measured only while downloading. */

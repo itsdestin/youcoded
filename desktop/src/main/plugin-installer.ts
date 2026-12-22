@@ -132,7 +132,9 @@ function runGit(...args: string[]): Promise<{ ok: boolean; output: string }> {
       if (err) {
         // When git never ran, both streams are empty: show the OS error instead.
         const printed = `${stderr}\n${stdout}`.trim();
-        resolve({ ok: false, output: printed || err.message });
+        // Setup can be finished without Git, so say that rather than "spawn git ENOENT".
+        const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+        resolve({ ok: false, output: printed || (missing ? 'Git is not installed on this computer. Install Git, then try again.' : err.message) });
       } else {
         resolve({ ok: true, output: stdout.trim() });
       }
