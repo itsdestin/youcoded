@@ -1,13 +1,6 @@
-// headless-boot.ts — the desktop backend with no windows: what the Android app runs.
-//
-// WHY (2026-10-14, Android clean rebuild P1): the phone runs the computer's own backend instead of a
-// Kotlin copy of it. This file is main.ts's backend half — the same objects, built in the same order,
-// wired to the same channel table — minus everything that draws (windows, buddy, tray, Office, the
-// built-in browser, desktop voice). The only screen is the Android app's WebView, which signs in to
-// the socket door in local mode (remote-server.ts) as this backend's owner.
-//
-// Keep it in step with main.ts: a service main.ts starts that a phone should also have belongs here
-// too. Loaded only through headless-main.ts, after `electron` points at electron-headless.ts.
+// The desktop backend with no windows, which the Android and iOS apps run; their WebView signs in to the socket
+// door in local mode as its owner. Keep in step with main.ts: a service a phone should also have belongs here.
+// Loaded only through headless-main.ts, after `electron` points at electron-headless.ts.
 import { setHookInlet } from '../claude-box';
 import fs from 'fs';
 import os from 'os';
@@ -105,17 +98,12 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   });
   setSyncSpacesWindowBroadcaster(() => {});
 
-  // --- What main.ts does in app.whenReady() before the window ---
-  // WHY "android" + the phone's own ID (analytics audit 2026-10-31): this backend
-  // only ever runs inside the Android app, which checked in as "desktop" from
-  // 1.3.1 to 1.3.3 and minted a new random ID on every reinstall. The ID is
-  // read once and removed so programs this backend starts never inherit it.
+  // The phone's own install id is read once and removed, so programs this backend starts never inherit it.
   markBackendAsPhone(); // WHY: so backend messages say "phone", not "this computer" (device-noun.ts)
   setAndroidId(process.env.YOUCODED_ANDROID_ID);
   delete process.env.YOUCODED_ANDROID_ID;
-  // WHY no heartbeat from an iPhone yet (2026-11-25, card #89): the counting service accepts only "desktop" and
-  // "android" (wecoded-marketplace worker/src/app/routes.ts PLATFORMS). Checking in as "android" would count iPhones
-  // as Android phones; until the service learns "ios", an iPhone is simply not counted.
+  // No heartbeat from an iPhone: the counting service accepts only "desktop" and "android", and "android" would
+  // count it as an Android phone.
   if (hostOs() === 'android') startDailyHeartbeat({ platform: 'android' });
   let firstRunManager: FirstRunManager | undefined;
   try {
@@ -125,14 +113,10 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     log('ERROR', 'Headless', 'First-run detection failed, skipping', { error: String(e) });
   }
 
-  // Hooks: Claude Code reaches this backend through the relay scripts it is told about in its settings.
-  // WHY not awaited here (launch speed, 2026-12-01): these chores took ~0.25 s of every phone launch before the app
-  // could even list chats, and listing chats needs none of them. They run while the rest starts; a terminal session
-  // waits for them before its program starts (sessionManager.setLaunchGate), because Claude Code reads the settings and
-  // hook scripts when it starts. Same steps, same order, same error handling as before.
+  // Not awaited, so the app can list chats at once; a terminal session waits for these (setLaunchGate) because
+  // Claude Code reads the settings and hook scripts when it starts.
   const startupChores = runLaunchChores({ side: 'Headless', packaged: true, installHooks: true, phone: true, sessionManager, hookRelay });
-  // A ceiling, so a hung chore can never hold every terminal back forever without a word (review 2026-12-01). Before the
-  // chores ran in the background, the same hang stopped the whole backend; now terminals start after 15 s, logged.
+  // A ceiling: a hung chore must not hold every terminal back for ever without a word.
   let choresSettled = false;
   void startupChores.finally(() => { choresSettled = true; });
   sessionManager.setLaunchGate(Promise.race([startupChores, new Promise<void>((resolve) => {
@@ -163,17 +147,15 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     leases.wiring,
     nativeRuntime, welcomeBackStore);
 
-  // WHY (Android background notifications, 2026-11-01): the phone's always-on notification shows "N working · N waiting · N done" and
-  // alerts when a session needs the person. The backend decides (background-status.ts); the phone only displays what 'status' hands it.
-  // The app tells us when it is on screen ('foreground' event) so a reply that lands meanwhile counts as unseen (reply-attention.ts).
+  // The phone's notification counts working and waiting sessions. The backend decides; the app says when it is on
+  // screen, so a reply that lands meanwhile counts as unseen.
   if (hasHost() && nativeRuntime) {
     const bg = startBackgroundStatus({
       records: nativeRuntime.records,
       nameOf: (id) => sessionManager.listSessions().find((s) => s.id === id)?.name || 'A session',
       send: (status) => hostNotify('status', status as unknown as Record<string, unknown>),
     });
-    // WHY iPhone only (2026-12-19): Android's foreground service keeps a reply running with the screen off, and the phone's
-    // screen must not be held on there or on a computer. Released on reply end, error, interrupt, chat close, and quit (stop below).
+    // iPhone only: Android's foreground service already keeps a reply running with the screen off.
     if (hostOs() === 'ios') keepAwakeStop = startKeepAwakeWhileWorking({ records: nativeRuntime.records, blocker: { start: () => powerSaveBlocker.start('prevent-display-sleep'), stop: (id) => powerSaveBlocker.stop(id) } }).stop;
     const reopenFailed = (e: unknown) => log('ERROR', 'Headless', 'Could not reopen the local door', { error: String(e) });
     onHostEvent((event, params) => {
@@ -181,17 +163,13 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       const said = params as { on?: boolean; cannotReach?: boolean } | null;
       const on = !!said?.on;
       nativeRuntime?.replyAttention.setAppForeground(on); // off screen, nobody is reading: a reply counts as unseen (card #232)
-      // Back on screen: iOS may have taken the page's door away while the app was suspended (reviveLocalListener).
-      // `cannotReach` is the app saying its own knock went unanswered: reopen without asking (see `force` there).
-      // WHY iPhone only (pre-merge review, 2026-12-16): Android's foreground service is never suspended, and a slow answer
-      // to the check would close a door that was fine and cut the page off.
+      // iOS may have closed the page's door while the app was suspended; `cannotReach` reopens without asking. iPhone
+      // only: on Android a slow answer to the check would close a working door and cut the page off.
       if (on && hostOs() === 'ios') void remoteServer.reviveLocalListener({ force: said?.cannotReach === true, why: said?.cannotReach ? 'the app could not reach it' : 'the app is back on screen' }).catch(reopenFailed);
       // The same for a sign-in that is waiting on the browser (the person left the app to fetch a code).
       if (on && hostOs() === 'ios') void reviveSignInListeners();
     });
-    // WHY the backend also notices a pause by itself, on the iPhone only (2026-12-04, see pause-watch.ts): the
-    // "back on screen" message above travels over a line iOS may have cut in the same pause. Android is never
-    // paused this way (a foreground service keeps it running), so it does not pay for the timer.
+    // The backend also notices a pause itself, because the "back on screen" message travels over a line iOS may have cut.
     if (hostOs() === 'ios') {
       watchForPause((pausedMs) => {
         console.log(`[Headless] running again after a pause of about ${Math.round(pausedMs / 1000)} s; checking the app's line and the local door`);
@@ -245,10 +223,8 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     ipcWiring.publish(sessionId, IPC.HOOK_EVENT, evt, { windows: () => {} });
   });
 
-  // --- main.ts's post-window services ---
-  // WHY (backup fixes 2026-11-18): this backend only ever runs on a phone, which has no rclone (Google Drive backup)
-  // and no gh (GitHub backup). The backup code cannot tell from process.platform ("linux" here), so it is told once,
-  // here — and only here, never from the environment — before the backup service is built.
+  // A phone has no rclone or gh, and process.platform cannot tell (it says "linux"). Set only here, never from the
+  // environment, before the backup service is built.
   setRunningOnPhone(true);
   startBackgroundServices({
     side: 'Headless', userData, safeStorage, authStore: marketplaceAuthStore, leaseClient: leases.leaseClient,

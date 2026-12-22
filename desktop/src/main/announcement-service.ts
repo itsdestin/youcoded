@@ -5,35 +5,10 @@ import { log } from './logger';
 import { hostOs } from './headless/host-bridge';
 import { isExpired, sanitizeAnnouncementText, type Announcement } from '../shared/announcement';
 
-/**
- * Announcement Service
- *
- * Fetches the first non-comment line from youcoded's announcements.txt
- * (repo root) and caches it at ~/.claude/.announcement-cache.json for the
- * status bar widget and the terminal statusline.
- *
- * Format on the wire (first non-# line wins):
- *   YYYY-MM-DD: message         -> expires at that date
- *   message                     -> never expires
- *   (empty or comments only)    -> no announcement
- *
- * Who a line is for (iPhone lifecycle fix, backend F-3: every iPhone showed the Android announcement): a line may start with
- * a tag in square brackets naming the apps it is for, `[android]`, `[ios]`, `[desktop]`, several with commas, or `[all]`. The
- * tag comes before the optional date: `[ios] 2027-01-31: message`. A line with NO tag is for the computer and Android apps only
- * (every line written so far predates the iPhone app and meant them), so an iPhone shows only lines tagged for it. The first
- * line that is for THIS app wins. A new tag must stay below any untagged line the older apps should show: they read the first
- * line and would print the tag.
- *
- * Lifecycle bugs this service is responsible for preventing:
- *   - Fetch-time expiry filter: past-date lines are treated as empty so
- *     already-stale content never lands in the cache.
- *   - Clear propagation: when the remote file is empty, we *write* a
- *     cleared cache ({ message: null, fetched_at }) rather than returning
- *     without touching disk. This is what lets the status bar pill
- *     disappear within the refresh interval instead of lingering.
- *
- * Called on app launch and every 1h while running.
- */
+// The first non-comment line of the repo's announcements.txt that is for this app, cached for the status bar and
+// statusline. Line format: `[tags] YYYY-MM-DD: message`; the date (expiry) and tags (`android`, `ios`, `desktop`,
+// `all`) are optional. An untagged line is for computer and Android only, never iPhone. Older apps read the first line
+// and print tags, so keep a tagged line below any untagged line they should show.
 
 const ANNOUNCEMENTS_URL =
   'https://raw.githubusercontent.com/itsdestin/youcoded/master/announcements.txt';
@@ -84,12 +59,7 @@ function parseAnnouncement(text: string, app: AppKind = thisApp()): { message: s
   return null;
 }
 
-/**
- * Fetch announcements once. Network failure or non-200 leaves the existing
- * cache intact (users don't lose announcements on going offline). An empty
- * or all-expired remote file writes a cleared cache so the status bar
- * pill disappears within the refresh interval.
- */
+// Offline or an error keeps the cache; an empty or expired file writes a cleared one, so the pill disappears.
 async function fetchAnnouncement(): Promise<void> {
   let response: Response;
   try {
@@ -128,10 +98,7 @@ async function fetchAnnouncement(): Promise<void> {
 
 let refreshTimer: NodeJS.Timeout | null = null;
 
-/**
- * Kick off the first fetch immediately and schedule a 1h refresh loop. Safe
- * to call more than once; subsequent calls reset the timer.
- */
+// Safe to call again: it resets the hourly timer.
 export function startAnnouncementService(): void {
   stopAnnouncementService();
   fetchAnnouncement().catch(e =>

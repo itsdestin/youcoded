@@ -1,14 +1,5 @@
-// Integration installer — plugin-wrapping flow.
-//
-// setup.type === 'plugin' routes through the existing PluginInstaller +
-// ClaudeCodeRegistry rather than inventing a parallel install pipeline. After
-// a successful install, the returned state carries an optional
-// `postInstallCommand` so the renderer can spin up a fresh Sonnet session
-// that runs the setup command (e.g. /google-services-setup) without
-// interrupting the user's active session.
-//
-// api-key / macos-only / script setup types are still stubs — tracked as
-// follow-ups once OAuth + keyring work lands.
+// Installs an integration through the plugin installer. A `postInstallCommand` comes back so the screen can run setup
+// in a new session. The api-key, macos-only and script setup types are not built yet.
 
 import fs from "fs";
 import path from "path";
@@ -32,9 +23,7 @@ export interface IntegrationInstallResult extends IntegrationState {
   postInstallCommand?: string;
 }
 
-// The installer looks up plugin entries through a provider-shaped callback so
-// it doesn't have a hard dep on the SkillProvider class (keeps this file
-// unit-testable with a fake).
+// A callback, not the provider class, so tests can fake it.
 export interface IntegrationInstallerDeps {
   getPluginEntryById?: (id: string) => Promise<SkillEntry | null>;
 }
@@ -47,7 +36,7 @@ function currentPlatform(): "darwin" | "linux" | "win32" | "unknown" {
   return "unknown";
 }
 
-/** A plugin folder that an uninstall tried to delete and could not (card #134 round 4); carries the real reason. */
+// A plugin folder an uninstall could not delete; carries the real reason.
 export class IntegrationUninstallError extends Error {}
 
 export class IntegrationInstaller {
@@ -104,9 +93,7 @@ export class IntegrationInstaller {
       return this.recordFailure(slug, `Integration is not available: status=${entry.status}`);
     }
 
-    // Platform gate — honour entry.platforms if present.
-    // Error copy uses display names (macOS / Windows / Linux) since this
-    // message can surface in the UI if the renderer gate is bypassed.
+    // Display names: this message can reach the screen.
     if (entry.platforms && entry.platforms.length > 0) {
       const cur = currentPlatform();
       if (cur === "unknown" || !entry.platforms.includes(cur as any)) {
@@ -118,9 +105,7 @@ export class IntegrationInstaller {
       return this.installPluginBacked(entry);
     }
 
-    // Non-plugin setup types — still stubs. Keep the manifest in sync with
-    // the UI so the user sees a clear error rather than a success that silently
-    // does nothing.
+    // An error, not a success that does nothing.
     return this.recordFailure(slug, `This integration's setup method isn't supported in this version.`);
   }
 
@@ -155,9 +140,7 @@ export class IntegrationInstaller {
     const state: IntegrationState = {
       slug: entry.slug,
       installed: true,
-      // `connected` stays false until the post-install setup actually wires
-      // up credentials. For plugins without a postInstallCommand we flip it
-      // true immediately since there's nothing else to do.
+      // Not connected until the post-install command has set up credentials.
       connected: !entry.setup.postInstallCommand,
       lastSync: new Date().toISOString(),
     };
@@ -175,9 +158,7 @@ export class IntegrationInstaller {
       const entry = (catalog.integrations || []).find((e) => e.slug === slug);
       if (entry?.setup.type === "plugin" && entry.setup.pluginId) {
         const outcome = await uninstallPlugin(entry.setup.pluginId);
-        // Card #134 round 4: a delete that was attempted and left the folder behind used to be ignored, the manifest was cleared and
-        // the page closed as if it worked. Now the manifest stays (it IS still installed) and the caller sees the failure.
-        // (A refused id or an already-missing folder still clears, as before.)
+        // A delete that was tried and left the folder keeps the manifest: it is still installed.
         if (outcome && outcome.ok === false && outcome.reason === "delete-failed") {
           throw new IntegrationUninstallError(`its folder could not be deleted${outcome.detail ? ` (${outcome.detail})` : ''}`);
         }
@@ -195,12 +176,7 @@ export class IntegrationInstaller {
     return { slug, installed: false, connected: false };
   }
 
-  // Re-run the post-install setup command for an already-installed integration.
-  // Used by the "Connect" button on the detail overlay when state is
-  // installed-but-not-connected (e.g. OAuth expired or user skipped the
-  // initial setup flow). Does NOT re-install the plugin — just returns the
-  // command so the renderer can spawn it in a fresh Sonnet session, same
-  // path that install() uses.
+  // Returns the setup command again (expired sign-in, skipped setup) without reinstalling.
   async connect(slug: string): Promise<IntegrationInstallResult> {
     const manifest = this.readManifestForUpdate();
     const current = manifest[slug];
@@ -219,10 +195,7 @@ export class IntegrationInstaller {
       return { ...current, error: `${slug} has no connect flow` };
     }
 
-    // Clear any prior error so the UI flips out of the "Error" badge when
-    // the user kicks off a retry. State stays installed=true/connected=false
-    // until the post-install command actually succeeds (which is outside the
-    // installer's visibility — the user's Claude session runs it).
+    // Clears the old error; whether the setup command succeeds is not visible here.
     const next: IntegrationState = { ...current, error: undefined };
     manifest[slug] = next;
     this.writeManifest(manifest);
