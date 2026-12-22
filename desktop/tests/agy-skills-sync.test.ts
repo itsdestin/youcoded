@@ -327,18 +327,20 @@ describe('AgySkillsSync', () => {
 
   it('a hung import does not hold the chat back; the next start retries', async () => {
     let clock = 1_000_000;
-    const r = rig({ alpha: 'standard' }, { commandTimeoutMs: 600, now: () => clock });
+    let limit = 600; // only for the import that hangs: the one that must work at the end gets time to start on a busy computer
+    const run: AgyRunner = (program, args, env, cwd, ms, stop) => runAgyPlugin(program, args, env, cwd, Math.min(ms, limit), stop);
+    const r = rig({ alpha: 'standard' }, { run, now: () => clock });
     fs.writeFileSync(path.join(r.home, 'hang'), '');
     const runs = vi.spyOn(r.sync, 'sync');
-    const t0 = Date.now();
     expect(await r.sync.beforeChat(150)).toEqual({ ran: false, reason: 'timeout' });
-    expect(Date.now() - t0).toBeLessThan(500);
+    expect(runs.mock.settledResults[0]!.type).toBe('incomplete'); // the chat went on while the import still hung (WHY not a stopwatch: a busy computer breaks one)
     // The abandoned run ends (killed at 600 ms) and is recorded as failed. WHY `hang` stays until then: a slow-starting child that
     // finds it gone would import normally.
     // WHY the run itself is waited for, not its file: the file is written just before the run ends, and a chat that starts in between joins it.
     await runs.mock.results[0]!.value;
     expect(state(r).lastError).toMatch(/timed out/);
     expect(state(r).hash).toBe('');
+    limit = 10_000;
     fs.rmSync(path.join(r.home, 'hang'));
     expect(await r.sync.beforeChat()).toMatchObject({ ran: false, reason: 'backoff' }); // not hammered on every start
     clock += 11 * 60_000;
@@ -515,24 +517,39 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 
 describe('a wedged agy is killed with everything it started, and the whole sync has one deadline', () => {
   it('a command that ignores SIGTERM and has a child is gone (child included) once its time is up', async () => {
-    const r = rig({ alpha: 'standard' }, { commandTimeoutMs: 400, deadlineMs: 5000 });
-    fs.writeFileSync(path.join(r.home, 'hang-stubborn'), '');
-    const res = await r.sync.sync();
-    expect(res.reason).toBe('failed');
-    const pids = fs.readFileSync(path.join(r.home, 'pids.log'), 'utf8').split('\n').filter(Boolean).map(Number);
-    expect(pids.length).toBeGreaterThanOrEqual(2);
+    // WHY the test's own clock (2026-12-21): with a real limit of under a second, a busy computer killed the fake before it had started its child.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let pids: number[] = [];
+    try {
+      const r = rig({ alpha: 'standard' }, { commandTimeoutMs: 60_000 });
+      fs.writeFileSync(path.join(r.home, 'hang-stubborn'), '');
+      const running = r.sync.sync();
+      const log = path.join(r.home, 'pids.log');
+      await vi.waitFor(() => {
+        pids = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(Number) : [];
+        expect(pids.length).toBeGreaterThanOrEqual(2);
+      }, 20_000); // moves the test's clock on by at most this much, well short of the limit
+      expect(pids.every(alive)).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((await running).reason).toBe('failed');
+    } finally { vi.useRealTimers(); }
     await vi.waitFor(() => { expect(pids.filter(alive)).toEqual([]); });
   });
 
   it('after the overall deadline no further command is started', async () => {
-    const r = rig({ alpha: 'standard', beta: 'root', gamma: 'root' }, { commandTimeoutMs: 10_000, deadlineMs: 500 });
-    fs.writeFileSync(path.join(r.home, 'hang'), '');
-    const t0 = Date.now();
+    // WHY a stand-in command and clock (2026-12-21): half a real second was sometimes over before the fake had even started. The test above kills a real one.
+    let clock = Date.now();
+    const given: Array<{ command: string; ms: number }> = [];
+    const run: AgyRunner = async (_program, args, _env, _cwd, ms) => {
+      given.push({ command: args.slice(1).join(' '), ms });
+      clock += ms; // it hangs until its limit
+      return { code: 1, stdout: '', stderr: `timed out after ${ms} ms` };
+    };
+    const r = rig({ alpha: 'standard', beta: 'root', gamma: 'root' }, { commandTimeoutMs: 10_000, deadlineMs: 500, now: () => clock, run });
     const res = await r.sync.sync();
-    expect(Date.now() - t0).toBeLessThan(3000);
     expect(res.reason).toBe('failed');
     expect(res.error).toMatch(/timed out/);
-    expect(r.calls()).toEqual(['plugin import claude --force']);
+    expect(given).toEqual([{ command: 'plugin import claude --force', ms: 500 }]); // what is left of the whole, not the command's own ten seconds
   });
 });
 
