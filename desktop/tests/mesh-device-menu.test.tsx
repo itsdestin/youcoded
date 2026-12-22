@@ -240,7 +240,8 @@ describe('a reply being written makes the move wait (it does not block)', () => 
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
     expect(continueHere).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
-    await waitFor(() => expect(continueHere).toHaveBeenCalledTimes(2));
+    // two tries to bring it here, then (the window having started it) one question: did it come up?
+    await waitFor(() => expect(continueHere.mock.calls.filter(([r]) => !(r as { startedSession?: string }).startedSession)).toHaveLength(2));
   });
 });
 

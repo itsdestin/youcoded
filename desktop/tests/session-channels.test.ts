@@ -37,14 +37,15 @@ describe('session channels: what is in the table and who may call it', () => {
     //      page open unwatch prompt-report set-flag set-tag set-note get-meta reopen-list forget-reopen + 4 naming; a new one must be decided here.
     // +2: peer-titles (your titles for other sessions' codes) and workflow-stop (the workflow card's Stop button).
     // +1: resume-mode (the Resume screen's Skip permissions switch shows what will happen).
-    expect(names.length).toBe(33); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
+    // +1: note-send-refused (one log line when a press of Send goes nowhere).
+    expect(names.length).toBe(34); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 
   it('a phone may use exactly what it could before plus set-flag; the window-only ones stay computer-only', () => {
     const entries = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && !NOT_YET.has(d.name));
     const refused = entries.filter((d) => d.desktopOnly || d.remoteAllowed === false).map((d) => d.name).sort();
-    expect(refused).toEqual(['session:forget-reopen', 'session:reopen-list', 'session:selected', 'session:terminal-ack', 'session:terminal-ready', 'session:terminal-repaint']);
+    expect(refused).toEqual(['session:forget-reopen', 'session:note-send-refused', 'session:reopen-list', 'session:selected', 'session:terminal-ack', 'session:terminal-ready', 'session:terminal-repaint']);
   });
 
   it('a phone asking for the refused ones gets what it always got: an empty answer, silence, or the standard refusal', async () => {
