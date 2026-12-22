@@ -72,7 +72,7 @@ function stateWord(p: ProviderStatus): string {
 }
 
 // 'cloud' = API-key providers and remote custom endpoints; 'local' = endpoints on this computer.
-export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'local' }) {
+export default function ProvidersSection({ embedded, reloadKey }: { embedded: 'cloud' | 'local'; reloadKey?: number }) {
   const supported = window.claude?.native?.supported === true;
 
   const [rows, setRows] = useState<ProviderStatus[] | null>(null);
@@ -97,7 +97,7 @@ export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'lo
   useEffect(() => {
     if (!supported) return;
     void refresh();
-  }, [supported, refresh]);
+  }, [supported, refresh, reloadKey]);
 
   if (!supported) return null;
 

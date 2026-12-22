@@ -874,12 +874,13 @@ export const LOCAL_MODELS_INFO = {
 };
 
 export function LocalModelsBlock() {
+  const [providersChanged, setProvidersChanged] = useState(0);
   return (
     <section>
-      <LocalModelsSection />
+      <LocalModelsSection onProvidersChanged={() => setProvidersChanged((n) => n + 1)} />
       {/* Custom endpoints on this computer (Ollama, LM Studio) file here. */}
       <div className="mt-2">
-        <ProvidersSection embedded="local" />
+        <ProvidersSection embedded="local" reloadKey={providersChanged} />
       </div>
     </section>
   );
