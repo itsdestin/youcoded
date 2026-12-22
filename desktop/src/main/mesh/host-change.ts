@@ -77,10 +77,10 @@ export class HostChange {
   }
 
   // ---------------------------------------------------------------- actions
-  /** The longest copy of the holder's that holds the first `lines` lines with this hash, or undefined. WHY the hash: an unrelated copy (an older branch of the same chat) may be longer, and says nothing about a seal. */
+  /** The longest copy of the holder's (null: of anyone's) that holds the first `lines` lines with this hash, or undefined. WHY the hash: an unrelated copy (an older branch of the same chat) may be longer, and says nothing about a seal. */
   async #holding(chat: string, hostHex: string | null, seal: { lines: number; hash: string }): Promise<{ copy: Copy; lines: number } | undefined> {
     let best: { copy: Copy; lines: number } | undefined;
-    for (const c of (await this.copies(chat)).filter((x) => x.writer === hostHex)) {
+    for (const c of (await this.copies(chat)).filter((x) => hostHex === null || x.writer === hostHex)) {
       const n = (await this.#d.store.head(c.local)).lines;
       if (n >= seal.lines && (!best || n > best.lines) && (await this.#d.store.hashAt(c.local, 0, seal.lines)) === seal.hash) best = { copy: c, lines: n };
     }
@@ -129,7 +129,7 @@ export class HostChange {
         if (f.v) {
           c = (await this.copies(chat)).find((x) => toHex(x.wire) === f.v);
           if (c && !((await this.#d.store.head(c.local)).lines >= f.lines && (await this.#d.store.hashAt(c.local, 0, f.lines)) === f.hash)) c = undefined;
-        } else c = (await this.#holding(chat, hostHex, f))?.copy;
+        } else c = hostHex ? (await this.#holding(chat, hostHex, f))?.copy : undefined;
         if (c) {
           copy = c;
           if (!o.final && sealed && await carriedOn(this.#d.store, c.local, sealed.lines, chat.startsWith('native:') ? 'native' : 'claude-code')) { atLeast = sealed.lines; sealed = null; }
@@ -144,13 +144,15 @@ export class HostChange {
       const named = !!mv.hostEntry && this.#d.rep.describe(c.wire)?.token === `${hostHex}:${mv.hostEntry}`;
       if (n > best || (n === best && named)) { best = n; copy = c; }
     }
+    // WHY not just any copy when the holder wrote none (it took the chat and never ran it): the one that holds what it was handed, so a take-back never goes by an unrelated branch
+    const hostBody = mv.hostEntry ? entries.find((e) => e.idHex === mv.hostEntry)?.body : null;
+    if (!copy && hostBody?.kind === 'takeover') { const t = hostBody as TakeoverBody; copy = (await this.#holding(chat, null, { lines: t.atLines, hash: t.atHash }))?.copy; }
     copy ??= all[0];
     // WHY refused when no copy is held (review T2): a point this device cannot check against any lines is never signed; the person is told the chat is still being checked (the existing refusal) and can ask again once lines are here
     if (!copy) throw new Error('checking');
     {
       // How much is kept: real-prompt.ts pointToKeep. WHY only the sealed head counts when the old host named one (one writer per chat): lines the old holder wrote after its seal are ITS tail, a labelled side version.
-      const held = mv.hostEntry ? entries.find((e) => e.idHex === mv.hostEntry)?.body : null;
-      atLines = await pointToKeep(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code', { sealed: o.final?.lines ?? sealed?.lines ?? null, handed: Math.max(atLeast, held?.kind === 'takeover' ? (held as TakeoverBody).atLines : 0) || null });
+      atLines = await pointToKeep(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code', { sealed: o.final?.lines ?? sealed?.lines ?? null, handed: Math.max(atLeast, hostBody?.kind === 'takeover' ? (hostBody as TakeoverBody).atLines : 0) || null });
       // WHY refused (live run 12): a point of 0 gives the new host nothing and the chat could be opened nowhere
       if (atLines === 0) throw new Error('nothing-to-continue');
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;

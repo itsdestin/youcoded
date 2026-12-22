@@ -113,6 +113,17 @@ describe('the takeover point', () => {
     const take = await afterSeal([older.concat(L.assistantText('x', 'msg_q'), L.user('y')), wentOn], sealedCopy, 4);
     expect([take.atLines, take.atHash]).toEqual([5, rawHashAt(wentOn, 5)]);
   });
+  it('when the holder never wrote a copy of its own, the copy holding what it was handed is used, not whichever is listed first', async () => {
+    const full = [u1, a1, u2, a2];
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn([u1, L.assistantText('another try', 'msg_z')], 0); A.setOwn(full, 1);
+    A.write(CHAT, await claimBody(A.id, CHAT, full, true), []); n.syncAll();
+    await B.hc.takeOver(CHAT, { reason: 'chip', knowing: true, final: { v: '', lines: 4, hash: rawHashAt(full, 4) as string } });
+    n.syncAll();
+    await A.hc.takeOver(CHAT, { reason: 'chip', knowing: true });   // B's program would not start: A takes the chat back
+    const points = [...A.entries.values()].filter((e) => e.body?.kind === 'takeover').map((e) => e.body as { atLines: number; atHash: string });
+    expect(points.map((p) => [p.atLines, p.atHash])).toEqual([[4, rawHashAt(full, 4)], [4, rawHashAt(full, 4)]]);
+  });
   // With no confirmed finished reply the cut is right after the LAST REAL PROMPT: nothing the old device may still be writing crosses.
   const cutFor = async (own: Buffer[]): Promise<number> => {
     const n = new SimNet(2); const [A, B] = n.devs;
