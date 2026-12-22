@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
-// The REAL App with several chats open, driven the way a person and the computer drive it
-// (tests/helpers/busy-app.tsx over the workbench's fake backend). What it holds: every
-// per-chat value follows its own chat through creating, switching, renaming, closing,
-// resuming, arriving from elsewhere and reloading; commands give one result wherever they
-// are started; screens open, close and take Escape one at a time.
-//
-// Values are compared between chats and across time, never against fixed wording.
+// The real App with several chats over the workbench's fake backend (tests/helpers/busy-app.tsx): every
+// per-chat value follows its own chat, commands give one result wherever started, and screens take Escape
+// one at a time. Values are compared between chats and across time, never with fixed wording.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, fireEvent } from '@testing-library/react';
 

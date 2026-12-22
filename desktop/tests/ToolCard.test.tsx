@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// ToolCard — the permission and question cards a waiting tool shows in the chat:
-// what an unconfirmed answer leaves on screen, which cards a stray Enter may answer,
-// and the deny-listed Always-allow confirm. Each section keeps its own window.claude
-// fake and hooks.
+// The permission and question cards of a waiting tool: unconfirmed answers, stray Enter, and the
+// Always-allow confirm. Each section keeps its own window.claude fake.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
@@ -15,22 +13,9 @@ import { Dialog } from '../src/renderer/components/ui/Dialog';
 import type { ToolCallState } from '../src/shared/types';
 import type { InteractivePrompt } from '../src/renderer/state/chat-types';
 
-/**
- * An approval answer that got no reply is not an "expired" request.
- *
- * The approval card (PermissionButtons),
- * the question card (AskUserQuestionCard) and the buddy's compact strip all handled a
- * REJECTED respondToPermission exactly like `delivered === false`: dispatch
- * PERMISSION_EXPIRED, which marks the tool failed with "Permission request expired —
- * socket closed before a response was sent", and broadcast that to every connected device.
- * Over remote access that rejection is the 30-second timeout, which remote-shim.ts
- * documents as a request that MAY have run — so the answer could have reached the session
- * while every screen said it had expired and offered no way to answer again.
- *
- * `delivered === false` is the host saying the request is already closed; that still
- * expires (pinned below). A rejection now keeps the card answerable and says the answer
- * could not be confirmed.
- */
+/** An answer with no reply is not an "expired" request. Over remote access a rejected respondToPermission
+ *  is a timeout that may have run, so the card stays answerable and says it could not be confirmed.
+ *  `delivered === false` (host says closed) still expires. */
 describe('an answer with no reply', () => {
   let respond: ReturnType<typeof vi.fn>;
   let broadcast: ReturnType<typeof vi.fn>;
@@ -138,17 +123,8 @@ describe('an answer with no reply', () => {
   });
 });
 
-/**
- * Pins that a stray Enter can never answer a card the user isn't looking at,
- * and can never save an Always-allow rule.
- *
- * The bug (2026-09-14): every open session's ChatView stays mounted, and each
- * waiting card listens for keys on `window`. The composer idle-blurs after
- * 0.75s, after which InputBar's own window listener sends on Enter — and every
- * card in every hidden chat ALSO took that Enter, on a default button of
- * Always allow. Bash asks opened the confirm by themselves; other asks saved a
- * rule outright.
- */
+/** A stray Enter must never answer a card the user is not looking at or save an Always-allow rule: every
+ *  open chat stays mounted with waiting cards listening on `window`, and the composer idle-blurs. */
 describe('a stray Enter', () => {
   const respondToPermission = vi.fn().mockResolvedValue(true);
 
@@ -218,7 +194,7 @@ describe('a stray Enter', () => {
     });
 
     it('ignores Enter while a popup is open over the chat', async () => {
-      // Destin, approved in chat 2026-10-12: Enter in a popup answered the card behind it.
+      // Enter in a popup must not answer the card behind it.
       render(
         <EscCloseProvider>
           <ChatProvider>
@@ -284,17 +260,9 @@ describe('a stray Enter', () => {
   });
 });
 
-/**
- * Pins the deny-listed "Always allow" consequence confirm (ToolCard.tsx).
- *
- * Two things here are easy to regress silently and expensive when they do:
- *  1. "Nevermind, allow once" must SEND a plain allow. It replaced a Cancel
- *     button that merely closed the confirm, so a careless revert turns a
- *     one-click answer back into a dead end.
- *  2. The confirm must not promise a Settings undo. There is no UI to remove a
- *     remembered rule (PermissionStore exposes only rulesFor/remember), so that
- *     claim was inaccurate on the highest-stakes prompt in the app.
- */
+/** The Always-allow confirm on deny-listed tools:
+ *  1. "Nevermind, allow once" SENDS a plain allow, not just closes.
+ *  2. It promises no Settings undo: there is no UI to remove a remembered rule. */
 describe('Always-allow on a deny-listed tool', () => {
   const respondToPermission = vi.fn().mockResolvedValue(true);
 
@@ -386,7 +354,7 @@ describe('a refused admin password request', () => {
 
   it('shows the plain explanation inside the opened card, and not on the folded card', () => {
     render(<ChatProvider><ToolCard tool={bash("sudo: no password was provided\n[YouCoded] The admin password request was refused because it could not be verified as coming from the system's sudo (reason: parent-not-sudo).")} sessionId="s1" /></ChatProvider>);
-    // Folded like any failed command — nothing pinned on the header (review 5).
+    // Folded like any failed command, nothing pinned on the header.
     expect(screen.queryByTestId('admin-refused-note')).toBeNull();
     fireEvent.click(screen.getByText('sudo whoami', { exact: false }).closest('button') ?? screen.getAllByRole('button')[0]);
     expect(screen.getByTestId('admin-refused-note')).toHaveTextContent("YouCoded couldn't confirm this password request came from your computer's admin program");

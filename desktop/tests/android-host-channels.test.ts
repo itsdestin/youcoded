@@ -1,7 +1,6 @@
-// What the shared page asks the Android app itself (invokeAndroidHost in remote-shim.ts) and what the app
-// answers (HostJsBridge.kt) must be the same list. WHY (2026-10-14, Android clean rebuild): everything else
-// goes to the desktop backend running on the phone, so this short list is the whole Kotlin surface the page
-// depends on — a type on one side only is a button that waits two minutes and then fails.
+// What the shared page asks the Android app itself (invokeAndroidHost in remote-shim.ts) and what
+// HostJsBridge.kt answers must be the same list: everything else goes to the desktop backend on the phone,
+// and a type on one side only is a button that waits two minutes and fails.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';

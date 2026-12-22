@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { levelsFromComposite, parseConfigOptions } from '../src/main/agy/config-options';
 
-// agy's configOptions as measured live 2026-12-14 (see 05-answers-and-phase0.md §10).
+// agy's configOptions as measured live.
 const model = { id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [
   { value: 'gemini-4-neon', name: 'Gemini 4 Neon' }, { value: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' }] };
 const level = { id: 'thought_level', category: 'thought_level', currentValue: 'high', options: [

@@ -109,8 +109,8 @@ describe('an exact command', () => {
     expect(await d.ask({ name: 'edit_file', kind: 'edit', rawInput: { Path: other, Edits: [{ Target: 'x', Replacement: 'y' }, { Target: 'z', Replacement: 'w' }] } })).toBe('ran');
   });
 
-  // WHY (2026-12-17): a several-change step can now be remembered, and every edit is judged by the shared checks first; a saved answer for
-  // the whole folder must not carry such a step past them.
+  // Every edit is judged by the shared checks first: a saved whole-folder answer must not carry a
+  // several-change step past them.
   it('several changes to a protected file keep their card and offer nothing, even after "Always allow" for the folder', async () => {
     vi.spyOn(os, 'platform').mockReturnValue('linux');
     const cwd = folder(); const c = chat(cwd);
@@ -353,7 +353,7 @@ describe('what is never covered', () => {
   });
 });
 
-// The shared checks read every Antigravity command again (2026-12-17), so what Antigravity's own cards add must sit beside their warnings.
+// The shared checks read every Antigravity command, so Antigravity's card additions sit beside their warnings.
 describe('the shared checks on an Antigravity card', () => {
   it('a command outside the sandbox, with an argument the app does not know, or an edit in several parts keeps the full warning', async () => {
     vi.spyOn(os, 'platform').mockReturnValue('linux');
@@ -374,8 +374,8 @@ describe('the shared checks on an Antigravity card', () => {
     expect(pushed.card!.payload.floorStop).toBeUndefined();
   });
 
-  // WHY (2026-12-17, safety 7d18c8f14 combined): Antigravity's commands go through the same here-document reading as Claude Code's, so a
-  // line hidden after a commit message that says "case" and a note with an apostrophe is judged on its card, and no saved answer runs it.
+  // Antigravity commands get the same here-document reading as Claude Code's: a line hidden after a commit
+  // message is judged on its card, and no saved answer runs it.
   it('a line hidden after a commit message and a here-document is judged, and a folder answer for the commit does not run it', async () => {
     vi.spyOn(os, 'platform').mockReturnValue('linux');
     const cwd = folder(); const c = chat(cwd);

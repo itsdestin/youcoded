@@ -133,7 +133,7 @@ describe('a real run with two sub-agents', () => {
   });
 });
 
-// Recorded 2026-12-16 with the shipped plugin: one sub-agent's command waited four seconds for an answer while the other went on working.
+// Recorded: one sub-agent's command waits for an answer while another keeps working.
 it('a real run where one sub-agent waits for approval while the other works: the approval stays, and nothing is drawn twice', async () => {
   const list = await recordedReports('hook-sub-ask');
   const acp = recordedLines('sub-ask');
@@ -545,7 +545,7 @@ describe('the plan box beside the task list and a sub-agent', () => {
   });
 });
 
-// Shapes from Google's hook and sub-agent pages (2026-12); none of these is in a recording.
+// Shapes from Google's hook and sub-agent pages; none is in a recording.
 describe('documented, not recorded', () => {
   const start = (id: string, ...children: string[]): AgyReport => ({ event: 'PostToolUse', root: 'R', conversation: 'R', call: { id, name: 'invoke_subagent', args: {} }, result: children.map((c) => `"conversationId": "${c}"`).join('\n') });
   const stopped = (c: string, over: Partial<AgyReport> = {}): AgyReport => ({ event: 'Stop', root: 'R', conversation: c, idle: true, reason: 'NO_TOOL_CALL', ...over });

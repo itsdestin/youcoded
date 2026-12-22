@@ -9,7 +9,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-models-'));
 afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 const lv = (...v: string[]) => v.map((value) => ({ value, name: value === 'xhigh' ? 'Extra' : value[0].toUpperCase() + value.slice(1) }));
-// What the real agy answered (measured 2026-12-14): families in configOptions, plus the legacy flat list.
+// What the real agy answers: families in configOptions plus the legacy flat list.
 const setup = {
   sessionId: 'S',
   models: { availableModels: [

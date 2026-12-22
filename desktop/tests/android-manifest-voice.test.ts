@@ -3,21 +3,12 @@ import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 import { readSource } from './helpers/guard-scope';
 
-// WHY this test lives in the DESKTOP suite even though it checks an Android file:
-// it is the only suite that runs on every change (scripts/verify.sh). Under Gradle
-// alone this guard would only fire when someone happens to build the phone app, and
-// the two lines below are exactly the kind that get dropped in a manifest cleanup
-// and noticed months later by a user whose voice button does nothing.
-// Test file is at desktop/tests/, so two levels up reaches the repo root.
+// An Android guard in the desktop suite, which runs on every change: under Gradle it would fire only when
+// someone builds the phone app, and a manifest cleanup could silently break the voice button.
 const MANIFEST_PATH = join(__dirname, '..', '..', 'app', 'src', 'main', 'AndroidManifest.xml');
 
-// WHY a real parser: a substring check on `toContain('android.speech.RecognitionService')`
-// stays green even if the node it's asking about moves out of the <queries> block
-// entirely, or the attribute it lives on gets renamed. Parsing the manifest as XML and
-// reading the actual node is what electron-builder-style config readers do; do the same
-// here. jsdom's DOMParser doesn't resolve the `android:` namespace prefix for
-// attribute-selector matching, so nodes are found by tag name and the attribute read by
-// getAttribute rather than a namespaced querySelector.
+// A real XML parser: a substring check stays green if the node leaves <queries>. jsdom does not resolve
+// the `android:` prefix in attribute selectors, so find by tag and getAttribute.
 describe('AndroidManifest voice prompting requirements', () => {
   const doc = new DOMParser().parseFromString(readSource(MANIFEST_PATH), 'text/xml');
 

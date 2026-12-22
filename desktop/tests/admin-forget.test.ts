@@ -1,7 +1,5 @@
-// admin-forget.test.ts — design §5: "when the LAST registered call that
-// received a password exits, run <the verified sudo> -K … Also on app
-// quit." `execFile` is mocked throughout — this never runs a real `sudo`
-// (CI runs this suite on Windows/macOS too, where sudo may not even exist).
+// When the last call that received a password exits (and on quit) the app runs `sudo -K`. execFile is
+// mocked: no real sudo runs.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { execFileMock } = vi.hoisted(() => ({
@@ -20,7 +18,6 @@ beforeEach(() => {
   execFileMock.mockClear();
 });
 
-// admin-password design section 5, review 2 finding E5.
 describe('forgetOnCallExit — the granted-calls Set emptying triggers sudo -K', () => {
   it('never runs -K for a call that was never granted a password', () => {
     const rc = new RunningCalls(okReader);

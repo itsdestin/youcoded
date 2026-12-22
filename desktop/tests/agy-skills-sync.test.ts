@@ -171,8 +171,7 @@ describe('AgySkillsSync', () => {
     expect(r.manifest().map((e) => e.name)).toEqual(['beta']);
   });
 
-  // WHY (Task 36 review): the claims used to live only in memory until the end of a run, so a quit, a crash or a failed write after the import
-  // lost them for good (the names were then "already there" on every later run). The names about to be imported are saved first.
+  // Claims are saved before importing, or a quit, crash or failed write loses them for good.
   it('a run interrupted right after the import still lets the next sync claim, and later remove, what it added', async () => {
     let crash = true;
     const run: AgyRunner = async (...a) => {
@@ -229,7 +228,7 @@ describe('AgySkillsSync', () => {
     expect(state(r).ours).toEqual(['alpha']);
   });
 
-  // WHY (Task 36 re-review): an app that quit before importing X leaves X pending; if the person imports X by hand days later, it is theirs.
+  // A name left pending by an early quit and imported by hand days later is the person's.
   it('a pending name imported long after it was saved is the person\'s, not claimed', async () => {
     const r = rig({ alpha: 'standard' });
     await r.sync.sync();
@@ -517,7 +516,7 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 
 describe('a wedged agy is killed with everything it started, and the whole sync has one deadline', () => {
   it('a command that ignores SIGTERM and has a child is gone (child included) once its time is up', async () => {
-    // WHY the test's own clock (2026-12-21): with a real limit of under a second, a busy computer killed the fake before it had started its child.
+    // The test's own clock: a short real limit can kill the fake before it starts its child on a busy machine.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let pids: number[] = [];
     try {
@@ -537,7 +536,8 @@ describe('a wedged agy is killed with everything it started, and the whole sync 
   });
 
   it('after the overall deadline no further command is started', async () => {
-    // WHY a stand-in command and clock (2026-12-21): half a real second was sometimes over before the fake had even started. The test above kills a real one.
+    // A stand-in command and clock: half a real second can end before the fake starts. The test above kills
+    // a real one.
     let clock = Date.now();
     const given: Array<{ command: string; ms: number }> = [];
     const run: AgyRunner = async (_program, args, _env, _cwd, ms) => {

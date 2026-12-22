@@ -1,13 +1,7 @@
-// agy-install-real.test.ts — YouCoded's REAL Antigravity install code against Google's REAL installer, on a real computer.
-//
-// WHY it exists: the in-app install had only ever run against fake installers (agy-install.test.ts). This file is what the
-// `agy-install-check` workflow runs on GitHub's Windows, macOS (Apple silicon) and Linux runners, so "it works on macOS/Windows" rests
-// on a real run (docs/agy-dependencies.md → "The in-app install on every system: the real-runner check").
-// WHY skipped unless AGY_REAL_INSTALL=1: it downloads and installs a real program. On a developer's computer it never runs by accident.
-//
-// What it never does: sign in, open a browser, read or log anything in ~/.gemini. HOME (and on Windows USERPROFILE and LOCALAPPDATA)
-// point at this run's own sandbox folder (vitest.config.ts), and Google's installers write only under those (read in install.sh /
-// install.ps1), so the runner's real profile is never the target.
+// The real install code against Google's real installer, run by the `agy-install-check` workflow on Windows,
+// macOS and Linux runners (docs/agy-dependencies.md). Skipped unless AGY_REAL_INSTALL=1: it downloads a
+// real program. It never signs in or touches ~/.gemini; HOME (and USERPROFILE, LOCALAPPDATA) are sandboxed
+// (vitest.config.ts) and the installers write only under them.
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -59,10 +53,7 @@ function descendantsOf(root: number, table: Map<number, number>): number[] {
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
 
-/**
- * While `during` runs, keep a list of every process that was ever below this test process (except the lister itself), so that after a kill
- * we can check that none of them is still running. Returns the largest tree seen and every pid seen.
- */
+/** Records every process ever below this one while `during` runs, to check none survives a kill. */
 async function watchTree<T>(during: () => Promise<T>): Promise<{ result: T; seen: Set<number>; largest: number }> {
   const seen = new Set<number>();
   let largest = 0;
@@ -226,11 +217,9 @@ describe.runIf(REAL)("Google's real Antigravity installer, run by YouCoded's own
 });
 
 describe.runIf(REAL)("the reporter plugin's hook command, run as Antigravity runs it", () => {
-  // WHY this way: Antigravity runs a hook only inside a signed-in chat, which these runs never have. Measured on agy 1.5.32 (Linux): a
-  // plugin's hook commands run through `sh -c` in the plugin's folder with our variables set. On Windows the shell is NOT observed; this
-  // runs it through `cmd.exe /d /s /c`, the usual Windows command shell.
-  // WHY both `exit` and `close` are measured: Antigravity is a Go program, and Go's Wait returns only when the process has exited AND its
-  // output pipe has closed. A hook whose shell exits at once while a child it started still holds that pipe has not "returned" for agy.
+  // agy runs hooks only in a signed-in chat, which CI lacks. On Linux it runs them through `sh -c` in the
+  // plugin folder; the Windows shell is unobserved, so cmd.exe is assumed. Both `exit` and `close` are
+  // measured: agy (Go) waits for the output pipe too, so a lingering child keeps a hook from "returning".
   const payload = (() => {
     const line = fs.readFileSync(path.join(__dirname, 'fixtures', 'agy', 'hook-sub.jsonl'), 'utf8').split('\n')
       .map((l) => (l.trim() ? JSON.parse(l) as Record<string, unknown> : null))
