@@ -20,6 +20,7 @@ export interface PushResult {
   // Optional: a transport that does not track it is read as contact (the
   // pre-2026-09-16 behaviour); the git transport always reports it.
   contacted?: boolean;
+  waiting?: boolean;        // an interrupted merge is still recent: nothing was synced
   commit?: string;          // HEAD sha after commit, when one was made
   oversize: string[];       // rel paths excluded for exceeding MAX_SYNC_FILE_BYTES
   // Present when a rejected push ran a RECOVERY pull (a peer pushed first).
@@ -36,6 +37,7 @@ export interface PullResult {
   conflictCopies: string[]; // rel paths of conflict copies written this pull
   // The fetch reached origin (exit 0). See PushResult.contacted for why.
   contacted?: boolean;
+  waiting?: boolean;        // see PushResult.waiting
 }
 
 export interface SpaceVersion { commit: string; date: string; message: string; }

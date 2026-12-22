@@ -361,6 +361,8 @@ export class SpaceSyncEngine {
           this.reportedOversize.set(space.id, reported);
           this.onEvent({ type: 'oversize', spaceId: space.id, files: fresh });
         }
+        // No 'synced' for a cycle that only waited: it would read as healthy and clear an earlier error.
+        if (pull.waiting || push.waiting) return;
         // `contacted`: did THIS cycle reach GitHub at all? An offline cycle
         // completes silently and still emits 'synced' so the panel's
         // state machine sees the cycle end — but the service must not stamp
