@@ -1120,6 +1120,22 @@ describe('parseTranscriptLine — a turn is summed across all its requests', () 
     const events = parseTranscriptLine(assistantLine('e1', 'end_turn', req(7, 1, 900, 93)), 's1', tally);
     expect(usageOf(events)!.inputTokens).toBe(1_000);
   });
+
+  // Claude Code writes one line per content block of a reply, each repeating that request's whole usage.
+  const block = (uuid: string, id: string, type: string, stopReason: string, usage = req(10, 100, 1_000)) => JSON.stringify({
+    type: 'assistant', uuid, timestamp: '2026-09-03T00:00:00.000Z',
+    message: { id, role: 'assistant', model: 'claude-opus-5', stop_reason: stopReason, usage,
+      content: [type === 'text' ? { type, text: 'hi' } : type === 'thinking' ? { type, thinking: 'hm' } : type === 'redacted_thinking' ? { type, data: 'x' } : { type: 'tool_use', id: uuid, name: 'Bash', input: {} }] },
+  });
+
+  it('counts a request once however many lines it spans', () => {
+    const tally = emptyTurnUsageTally();
+    parseTranscriptLine(block('f1', 'msg_1', 'thinking', 'tool_use'), 's1', tally);
+    parseTranscriptLine(block('f2', 'msg_1', 'text', 'tool_use'), 's1', tally);
+    parseTranscriptLine(block('f3', 'msg_1', 'tool_use', 'tool_use'), 's1', tally);
+    const events = parseTranscriptLine(block('f4', 'msg_2', 'text', 'end_turn', req(1, 2, 30, 4)), 's1', tally);
+    expect(usageOf(events)).toEqual({ inputTokens: 1_045, outputTokens: 102, cacheReadTokens: 1_030, cacheCreationTokens: 4 });
+  });
 });
 
 // Queued messages and task notices are recorded outside an ordinary user line; dropping them

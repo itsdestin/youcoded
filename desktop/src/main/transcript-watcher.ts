@@ -16,13 +16,16 @@ import { claudeAliasForModelId, isPlaceholderModelId } from '../shared/model-ids
 // parseTranscriptLine
 // ---------------------------------------------------------------------------
 
-/** Running token tally for the turn being parsed. Claude Code writes one assistant line per API request and a turn is
- *  many requests, so usage must be summed, as native-session-host.ts does. Subagents write to their own files. */
+/** Running token tally for the turn being parsed. A turn is many API requests, so usage must be summed, as
+ *  native-session-host.ts does. Claude Code writes one line per content block of a request's reply, each repeating that
+ *  request's whole usage, so only a new `message.id` is added. Subagents write to their own files. */
 export interface TurnUsageTally {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
   cacheCreationTokens: number;
+  /** The request last added. Kept across turns: one reply's lines can sit either side of a turn's end. */
+  lastMessageId?: string;
   /** Typed prompts already read, by the entry they follow (parentUuid → text): see the re-recorded prompt check below. */
   promptsByParent?: Map<string, string>;
   /** When the latest compaction boundary line was written, until the summary after it is read: see the compact-summary branch. */
@@ -335,11 +338,12 @@ export function parseTranscriptLine(
     }
   }
 
-  // Every assistant line adds to the turn's tally, `tool_use` ones included.
+  // Every request adds to the turn's tally, `tool_use` ones included.
   // inputTokens is the WHOLE prompt (remainder + cache read + cache creation), matching the native runtime and
   // hook-scripts/statusline.sh.
   const requestUsage = message.usage;
-  if (requestUsage) {
+  if (requestUsage && (!message.id || message.id !== tally.lastMessageId)) {
+    tally.lastMessageId = message.id;
     const read = requestUsage.cache_read_input_tokens ?? 0;
     const create = requestUsage.cache_creation_input_tokens ?? 0;
     tally.inputTokens += (requestUsage.input_tokens ?? 0) + read + create;
@@ -353,7 +357,10 @@ export function parseTranscriptLine(
     // a final line without usage still closes measured requests.
     const hasUsage = tally.inputTokens > 0 || tally.outputTokens > 0
       || tally.cacheReadTokens > 0 || tally.cacheCreationTokens > 0;
-    const usage = hasUsage ? { ...tally } : undefined;
+    const usage = hasUsage ? {
+      inputTokens: tally.inputTokens, outputTokens: tally.outputTokens,
+      cacheReadTokens: tally.cacheReadTokens, cacheCreationTokens: tally.cacheCreationTokens,
+    } : undefined;
     tally.inputTokens = 0; tally.outputTokens = 0;
     tally.cacheReadTokens = 0; tally.cacheCreationTokens = 0;
     events.push({
