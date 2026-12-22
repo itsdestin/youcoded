@@ -291,6 +291,8 @@ dialog.openFolder | dialog:open-folder "<undefined>" wait 30000 | = | = | null
 dialog.openSound | dialog:open-sound "<undefined>" wait 30000 | = | = | null
 dialog.saveClipboardImage#0 |  | "<undefined>" | "<undefined>" | "<undefined>"
 dialog.saveClipboardImage#12 |  | reject Cannot read properties of undefined (reading 'split') | reject Cannot read properties of undefined (reading 'split') | reject Cannot read properties of undefined (reading 'split')
+dialog.uploadFile#0 |  | reject Cannot read properties of undefined (reading 'name') | reject Cannot read properties of undefined (reading 'name') | reject Cannot read properties of undefined (reading 'name')
+dialog.uploadFile#12 |  | null | null | null
 docComments.add#0 | docComments:add {} wait 30000 | = | = | reject unsupported
 docComments.add#1 | docComments:add {"path":"s0","selector":"s1","text":"s2","author":"s3"} wait 30000 | = | = | reject unsupported
 docComments.add#2 | docComments:add {"path":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"selector":{"raw":true},"text":3,"author":true} wait 30000 | = | = | reject unsupported
@@ -1066,6 +1068,9 @@ social.unblock#2 | social:unblock {"userId":{"sessionId":"s","id":"i","toEnd":tr
 social.unfriend#0 | social:unfriend {} wait 30000 | = | = | reject unsupported
 social.unfriend#1 | social:unfriend {"userId":"s0"} wait 30000 | = | = | reject unsupported
 social.unfriend#2 | social:unfriend {"userId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+specialists.delete#0 | specialists:delete {} wait 30000 | = | = | reject unsupported
+specialists.delete#1 | specialists:delete {"id":"s0","cwd":"s1"} wait 30000 | = | = | reject unsupported
+specialists.delete#2 | specialists:delete {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cwd":{"raw":true}} wait 30000 | = | = | reject unsupported
 specialists.getDelegatedModels | specialists:delegated-get "<undefined>" wait 30000 | = | = | reject unsupported
 specialists.interrupt#0 | specialists:interrupt {} wait 30000 | = | = | reject unsupported
 specialists.interrupt#1 | specialists:interrupt {"sessionId":"s0","childId":"s1"} wait 30000 | = | = | reject unsupported
@@ -1073,6 +1078,12 @@ specialists.interrupt#2 | specialists:interrupt {"sessionId":{"sessionId":"s","i
 specialists.list#0 | specialists:list {} wait 30000 | = | = | reject unsupported
 specialists.list#1 | specialists:list "s0" wait 30000 | = | = | reject unsupported
 specialists.list#2 | specialists:list {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+specialists.read#0 | specialists:read {} wait 30000 | = | = | reject unsupported
+specialists.read#1 | specialists:read {"id":"s0","cwd":"s1"} wait 30000 | = | = | reject unsupported
+specialists.read#2 | specialists:read {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cwd":{"raw":true}} wait 30000 | = | = | reject unsupported
+specialists.save#0 | specialists:save "<undefined>" wait 30000 | = | = | reject unsupported
+specialists.save#1 | specialists:save "s0" wait 30000 | = | = | reject unsupported
+specialists.save#2 | specialists:save {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
 specialists.setDelegatedModel#0 | specialists:delegated-set {} wait 30000 | = | = | reject unsupported
 specialists.setDelegatedModel#1 | specialists:delegated-set {"tier":"s0","binding":"s1"} wait 30000 | = | = | reject unsupported
 specialists.setDelegatedModel#2 | specialists:delegated-set {"tier":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"binding":{"raw":true}} wait 30000 | = | = | reject unsupported
