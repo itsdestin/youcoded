@@ -168,6 +168,8 @@ const closeRequests = createCloseRequestManager({
   genId: () => randomUUID(),
 });
 const updatePromptTracker = createUpdatePromptTracker(closeRequests);
+// The window showing the Restart-to-update question, so a quit can withdraw it from that one.
+let updateAskedIn: number | null = null;
 // Built inside createWindow; the quit path and the post-window services read them.
 let conversationLeases: ReturnType<typeof createConversationLeases> | null = null;
 let leaseClient: LeaseClient | null = null;
@@ -538,10 +540,15 @@ function bindWindowPlumbing() {
   bindUpdateRestart(createRestartToUpdate({
     service: () => getUpdateService(),
     allSessionIds: () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id)),
-    ask: async (count) => {
-      // WHY pickLiveWindow: window 1 may be closed while another stays open; the dead reference hid the prompt.
-      const win = pickLiveWindow(null, mainWindow);
+    ask: async (count, from) => {
+      // The window whose button was pressed, or the question waits behind it. WHY pickLiveWindow: window 1 may be
+      // closed while another stays open; the dead reference hid the prompt.
+      const win = pickLiveWindow(from === undefined ? null : webContents.fromId(from), mainWindow);
       if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+      updateAskedIn = win.webContents.id;
       updatePromptTracker.shownIn(win.webContents.id);
       return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason: 'update' });
     },
@@ -751,7 +758,8 @@ wireBrowserSessionCleanup(sessionManager);
 // A quit beats any close prompt still waiting: settle them as "keep tracked" synchronously, before any await.
 function settlePendingCloseRequests(): void {
   closeRequests.settleAll((windowId, requestId) => {
-    const win = windowId === UPDATE_REQUEST_KEY ? pickLiveWindow(null, mainWindow) : windowFromWcId(windowId); // the update prompt is shown in the main window
+    const win = windowId !== UPDATE_REQUEST_KEY ? windowFromWcId(windowId)
+      : pickLiveWindow(updateAskedIn === null ? null : webContents.fromId(updateAskedIn), mainWindow);
     if (win && !win.isDestroyed()) sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST_CANCELLED, [{ requestId }]);
   });
 }
