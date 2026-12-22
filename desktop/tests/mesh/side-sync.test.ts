@@ -96,6 +96,15 @@ describe('when side files are asked for', () => {
     expect((await B.fetchSideFiles(CC_CHAT, A_HEX)).ok).toBe(true);
   }, 60_000);
 
+  it('looking at a chat before moving it here does not leave the move with an old to-do list', async () => {
+    const w = world(); const B = w.device(B_HEX, w.b);
+    await B.opened(CC_CHAT);
+    expect(fs.existsSync(side(w.b, 'tool-results/toolu_01.txt'))).toBe(true);
+    put(w.a.claude, `tasks/${CC_ID}/1.json`, '{"id":"1","status":"done"}');
+    await B.fetchSideFiles(CC_CHAT, A_HEX);
+    expect(fs.readFileSync(task(w.b), 'utf8')).toContain('done');
+  }, 60_000);
+
   it('a device that only kept a YouCoded chat can still hand its helpers on', async () => {
     const w = world(); const na = home(); nativeChat(na); const kept = home(); const late = home();
     w.chats.splice(0, 1, { chat: NATIVE_CHAT, host: A_HEX, stamp: '1', lastUsedMs: 0 });

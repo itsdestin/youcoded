@@ -53,11 +53,11 @@ interface Note {
   /** key -> the holder's [size, time] of the copy taken from it */
   seen: Record<string, [number, number]>;
   missing: { files: number; bytes: number };
-  /** a move or an opening is still owed the files from this device */
-  wanted?: string;
+  /** a move or an opening is still owed the files from this device; `move`: the whole-rewritten files too (list.ts isRewritable) */
+  wanted?: string; move?: boolean;
   done?: { stamp: string; level: Level };
 }
-interface Pull { level: Level; signal: AbortSignal; onProgress?: (done: number, total: number) => void }
+interface Pull { level: Level; /** a move or an opening: remembered until it has been done */ asked?: boolean; signal: AbortSignal; onProgress?: (done: number, total: number) => void }
 
 export class SideFiles {
   readonly #o: SideFilesOptions;
@@ -137,19 +137,21 @@ export class SideFiles {
   // ---------------------------------------------------------------- the two deliberate asks
   /** THE MOVE'S STEP. Bring everything beside `chat` here from the device `from`, after the chat's own file is placed here and before its program starts. `signal` is "go on without": it
    *  resolves at once, and the files arrive later. It never rejects. */
-  fetchSideFiles(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}): Promise<SideResult> {
-    const signal = o.signal ? AbortSignal.any([o.signal, this.#stop.signal]) : this.#stop.signal;
-    // WHY the background work gives way: a person is waiting on this one
-    this.#background?.abort(); this.#waiting++;
-    const work = this.#inTurn(() => this.#pull(chat, from, { level: 'all', signal, onProgress: o.onProgress })).finally(() => { this.#waiting--; });
-    const gone = new Promise<SideResult>((res) => { const no = (): void => res({ ok: false, reason: 'cancelled', missing: { files: 0, bytes: 0 } }); if (signal.aborted) no(); else signal.addEventListener('abort', no, { once: true }); });
-    return Promise.race([work, gone]);
-  }
-  /** A chat was opened on this device. */
+  fetchSideFiles(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}): Promise<SideResult> { return this.#asked(chat, from, 'all', o); }
+  /** A chat was opened on this device. WHY not the whole-rewritten files: looking is not running it, and a first copy of a to-do list taken now would be the one a later move is left with. */
   async opened(chat: string): Promise<void> {
     const note = await this.#note(chat); const [c] = await this.#o.chats([chat]);
     const from = note?.wanted ?? (c?.host !== this.#o.self ? c?.host : null);
-    if (from) await this.fetchSideFiles(chat, from);
+    if (from) await this.#asked(chat, from, note?.move ? 'all' : 'files', {});
+  }
+  /** A fetch a person is waiting on. */
+  #asked(chat: string, from: string, level: Level, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void }): Promise<SideResult> {
+    const signal = o.signal ? AbortSignal.any([o.signal, this.#stop.signal]) : this.#stop.signal;
+    // WHY the background work gives way: a person is waiting on this one
+    this.#background?.abort(); this.#waiting++;
+    const work = this.#inTurn(() => this.#pull(chat, from, { level, asked: true, signal, onProgress: o.onProgress })).finally(() => { this.#waiting--; });
+    const gone = new Promise<SideResult>((res) => { const no = (): void => res({ ok: false, reason: 'cancelled', missing: { files: 0, bytes: 0 } }); if (signal.aborted) no(); else signal.addEventListener('abort', no, { once: true }); });
+    return Promise.race([work, gone]);
   }
 
   // ---------------------------------------------------------------- the background
@@ -165,7 +167,7 @@ export class SideFiles {
       if (this.#stop.signal.aborted) return;
       const note = await this.#note(c.chat);
       let from: string | null = null; let level: Level = 'files';
-      if (note?.wanted && this.#o.online(note.wanted)) { from = note.wanted; level = 'all'; }
+      if (note?.wanted && this.#o.online(note.wanted)) { from = note.wanted; level = note.move ? 'all' : 'files'; }
       else if (c.host && c.host !== this.#o.self) {
         const recent = this.#now() - c.lastUsedMs < RECENT_MS;
         if (!keeps && !recent) continue;
@@ -192,7 +194,7 @@ export class SideFiles {
     const old = await this.#note(chat);
     const note: Note = old ? { ...old, seen: { ...old.seen } } : { chat, from, seen: {}, missing: { files: 0, bytes: 0 } };
     // WHY written down before anything is asked: a stop, a crash or a device that is off leaves this behind, and the files are fetched later
-    if (p.level === 'all') { note.wanted = from; await this.#save(note); }
+    if (p.asked) { note.wanted = from; note.move = note.move || p.level === 'all'; await this.#save(note); }
     const fail = (reason: SideFailure): SideResult => ({ ok: false, reason, missing: note.missing });
     // WHY answered at once: a move with the old computer off must never wait out the retries
     if (!this.#o.online(from)) return fail('offline');
@@ -238,7 +240,7 @@ export class SideFiles {
       // the holder says it is missing some itself: this device is not complete either
       if (listing.partial && note.missing.files === 0) note.missing = { files: 1, bytes: 0 };
       const whole = note.missing.files === 0;
-      if (whole && p.level === 'all') delete note.wanted;
+      if (whole && p.level !== 'look' && (p.level === 'all' || !note.move)) { delete note.wanted; delete note.move; }
       // WHY only from the chat's own device: another one (the super-host) may be behind it, so the question stays open
       if (c && from === c.host && (whole || p.level === 'look')) note.done = { stamp: c.stamp, level: p.level };
       await this.#save(note);
