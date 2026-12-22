@@ -1028,6 +1028,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   app: shared.app,
+  alerts: shared.alerts,
   // YOUCODED_NATIVE=0 is the kill switch.
   native: {
     ...shared.native,

@@ -2233,6 +2233,7 @@ export function installShim(): void {
     },
     // 'app:restart', so any restart-required setting can reuse it.
     app: shared.app,
+    alerts: shared.alerts,
     native: {
       ...shared.native,
       get supported(): boolean { return window.claude?.capabilities?.nativeSessions === true; },
