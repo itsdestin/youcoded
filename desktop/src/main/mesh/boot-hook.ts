@@ -133,7 +133,7 @@ async function chooseSealer(i: MeshBootInput, testMode: boolean, event: (e: stri
 /** Shrunk timers for the rig (test mode only; a normal run uses the service's own defaults). */
 function rigTimers(testMode: boolean) {
   const ms = (name: string): number | undefined => (testMode && process.env[name] ? Number(process.env[name]) : undefined);
-  return { relayBaseDelayMs: ms('YOUCODED_MESH_RELAY_BACKOFF_MS'), pairConfirmMs: ms('YOUCODED_MESH_PAIR_CONFIRM_MS'), removeWaitMs: ms('YOUCODED_MESH_REMOVE_WAIT_MS'), relayRetryMs: ms('YOUCODED_MESH_RELAY_RETRY_MS'), genTakeoverMs: ms('YOUCODED_MESH_GEN_TAKEOVER_MS'), headsEveryMs: ms('YOUCODED_MESH_HEADS_MS') };
+  return { relayBaseDelayMs: ms('YOUCODED_MESH_RELAY_BACKOFF_MS'), removeWaitMs: ms('YOUCODED_MESH_REMOVE_WAIT_MS'), relayRetryMs: ms('YOUCODED_MESH_RELAY_RETRY_MS'), genTakeoverMs: ms('YOUCODED_MESH_GEN_TAKEOVER_MS'), headsEveryMs: ms('YOUCODED_MESH_HEADS_MS') };
 }
 
 async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle | null> {

@@ -186,7 +186,7 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
 
   it('a pairing whose new device is slow to connect is NEVER undone by a timer: it stays listed as pending, and finishes when the device shows up', async () => {
     relay = await new FakeRelay().ready();
-    const A = await mk('A', { pairConfirmMs: 100 });
+    const A = await mk('A', {});
     await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A ready');
     const ghost = await mk('G');

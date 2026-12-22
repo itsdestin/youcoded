@@ -74,7 +74,6 @@ import { HostChange } from './host-change';
 import { becomeHost, loadAliases, loadAdoptions, saveAdoption, type BecomeHostResult, type BesideInfo } from './become-host';
 import { finishedThroughOf, messageLinesOf, queuedPromptsInStore } from './store/file-messages';
 import { foldedChats } from './chat-fold';
-import { continueInNewChat, loadContinued, type NewChatResult } from './new-chat';
 import { realFs, type Fs } from './store/fsio';
 import { descendsFrom } from './transcript-place';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
@@ -141,8 +140,6 @@ export interface MeshServiceOptions {
   now?: () => number;
   /** Relay timing, shrunk by the rig (design 5.2: "the rig must be able to shrink" timers). */
   relayBaseDelayMs?: number;
-  /** Kept for old callers; no longer used. A pairing is never undone by a timer (review N8): an unconfirmed device stays listed as pending. */
-  pairConfirmMs?: number;
   /** Each rank in the member order waits this much longer before making the next shared secret itself (default 15 s). */
   genTakeoverMs?: number;
   /** How often this device repeats its roster heads so a dropped frame heals (default 30 s). */
@@ -305,7 +302,6 @@ function offlineCarrier(): Carrier {
     pass: () => false, onPass: () => undefined,
   };
 }
-let serviceObjectsMade = 0;
 /** The working folders named inside a few of the transcripts in one transcript folder (the first lines hold them). Reads at most three files, 64 KB each. */
 async function transcriptCwds(dir: string): Promise<string[]> {
   const out = new Set<string>();
@@ -460,8 +456,6 @@ export class MeshService {
   readonly #adopted = new Set<string>();
   /** The number of finished replies this device has already summarised, per chat (see `summaryIfHost`). */
   readonly #summarizedReplies = new Map<string, number>();
-  /** Chats continued in a new chat (old chat -> the new one): frozen, never read again by the feed. Loaded from `<mesh>/new-chat` before the feed starts. */
-  #continued = new Map<string, { newChat: string; stage: 'begun' | 'placed' }>();
   /** Project files carrier (mesh/files); null unless the fence allows it. */
   #files: MeshFilesTransport | null = null;
   /** "Copy this chat's project to this device" (files/fetch.ts, files/fetcher.ts): the folder-to-id registry, the answering side, the asking side and the job. All null unless project files run. */
@@ -1131,7 +1125,6 @@ export class MeshService {
         chatOfConversation: (id) => { const hits: string[] = []; for (const [chat, file] of this.#boundFile) if (this.runsHere(chat) && path.basename(file, '.jsonl') === id && chat !== `claude-code:${id}`) hits.push(chat); return hits.sort()[0] ?? null; },
         conversationOf: (chat) => { const f = this.#boundFile.get(chat); return f && this.runsHere(chat) ? path.basename(f, '.jsonl') : null; },
       });
-      this.#continued = await loadContinued(this.o.chatFs ?? realFs, path.join(this.dir, 'new-chat'));
     }
     for (const c of this.#summaryOwed) { this.#summaryOwed.delete(c); this.bg('write the chat summary that was owed during a restart (written again after the next reply)', this.summaryIfHost(c)); }
     this.#recovery = Promise.all((await ctl.chats()).map((c) => this.onControlChanged(c).catch((cause) => reportFailure({ what: 'apply a control change (host, duties; the next change applies it again)', cause, where: 'mesh.service' })))).then(() => undefined);
@@ -1156,15 +1149,11 @@ export class MeshService {
           if (!this.#hostEntries.get(chat)) { await this.#hostChange?.duties(chat); return; }
           await this.customTitleIfHost(chat).catch((cause) => reportFailure({ what: 'send a /rename to the other devices (it stays on this one)', cause, where: 'mesh.service' }));
           await this.summaryIfHost(chat);
-        }, binding: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null }, hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
+        }, binding: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null }, hostedVersion: (chat) => this.hostedChild(chat) });
       this.#feed = feed; this.#feedAt = this.now();
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
       this.bg('start copying chat files into the mesh store (the next scan tries again)', this.#recovery.then(() => feed.start()));
       // a "Continue in a new chat" that a kill interrupted is finished now (its journal says where it stopped)
-      for (const [old, c] of this.#continued) if (c.stage === 'begun') this.bg('finish a new chat that was being started (tried again at the next start)', this.continueInNewChat(old).then((r) => {
-        // a copy that can never be finished is taken back by `continueInNewChat` (journal removed): the chat is unfrozen and no new chat is listed; said loudly
-        if (r.outcome === 'refused') { this.#continued.delete(old); reportFailure({ what: `a new chat that was being started could not be made (${r.why}); the old chat is unfrozen and continues as it was`, where: 'mesh.service' }); }
-      }));
     }
   }
 
@@ -1193,30 +1182,6 @@ export class MeshService {
   }
   /** The person CLOSED this chat here (the chat's own close button, or the tab of a chat another device runs): `open` is the open they closed. Every device then ends that open. A deliberate close only; quitting, sleeping, a crash or a move never call this. */
   async userClosedChat(chat: string, open: string): Promise<void> { await this.flagChat(chat, `${CLOSED_PREFIX}${open}`, true); this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) }); }
-  /** "Continue in a new chat" (owner deck 17, R-1): for a chat that refuses new lines because newer lines of its own are missing. Starts a NEW chat holding every line this device still has; the old chat stays listed, frozen
-   *  and readable (see `continuedChats()`); lines that arrive later still land in the old chat. Refuses by name when the chat is not in that state. Safe to ask again. */
-  async continueInNewChat(chat: string): Promise<NewChatResult> {
-    return this.runContinueInNewChat(chat).catch((e: unknown) => {
-      // WHY named here: a failure of this copy (a rename whose source is gone, a crash) used to carry only the file system's words; the log now says which chat, which service object (a restart makes a new one, so old and new instance differ) and the error's own path, so a recurrence can be traced to a writer
-      this.o.log('new-chat-failed', { chat, serviceObject: this.#runNo, error: e instanceof Error ? `${e.message}${(e as NodeJS.ErrnoException).path ? ` [path ${(e as NodeJS.ErrnoException).path}]` : ''}` : String(e) });
-      throw e;
-    });
-  }
-  /** Which service object this is in this process (1 = first made; a restart in a test world makes a new object). Only for the log line above. */
-  #runNo = ++serviceObjectsMade;
-  private async runContinueInNewChat(chat: string): Promise<NewChatResult> {
-    const rep = this.#rep; const store = this.#repStore;
-    if (!rep || !store || !this.o.chatRoots) throw new Error('the replicator is not running (needs the replicator and chat folders)');
-    const r = await continueInNewChat({ fs: this.o.chatFs ?? realFs, dir: path.join(this.dir, 'new-chat'), self: this.id.deviceId, roots: this.o.chatRoots, rep, store, feedPath: (c) => this.#feed?.pathOf(c) ?? null }, chat);
-    if (r.outcome === 'started') {
-      this.#continued.set(chat, { newChat: r.newChat, stage: 'placed' });
-      // the new chat's file is found like any chat: a new version, this device its host
-      await this.#feed?.poke();
-    } else if (r.why === 'cannot-complete') this.#continued.delete(chat);   // (taken back: unfrozen)
-    return r;
-  }
-  /** Chats that were continued in a new chat: the old one (frozen: listed and readable, never written again from this device's file) and the new one. */
-  continuedChats(): Array<{ chat: string; newChat: string }> { return [...this.#continued].filter(([, c]) => c.stage === 'placed').map(([chat, c]) => ({ chat, newChat: c.newChat })); }
   /** "Start this chat over on this device" (owner deck 17, R-3): for each copy of the chat that another device wrote and that is stuck here, set it aside (kept on disk) and fetch a fresh one. What the stuck copy held that
    *  no other device is known to hold stays on this device as an ordinary second version (`leftovers()`). Returns what happened per copy; copies that are not stuck are not touched. */
   async startChatOver(chat: string): Promise<Array<{ version: string; outcome: 'started' | 'refused'; leftover?: string | null; why?: string }>> {
@@ -2491,7 +2456,7 @@ export class MeshService {
     return {
       sink: importSinkFromReplicator({ rep, store, setId, self: this.id.deviceId }),
       mineByChat: mineByChatFromReplicator({ rep, store, self: this.id.deviceId }),
-      feedView: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null, isFrozen: (c) => this.#continued.has(c) },
+      feedView: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null },
       rollbackSource: {
         chats: async () => (await this.chats()).map((r) => ({ chatId: r.chatId, runtime: r.runtime, title: r.title, project: r.project, lastUsedMs: r.lastUsedMs, deleted: r.deleted, versions: r.versions.map((v) => ({ version: v.version, lines: v.lines })) })),
         lines: (v, a, b) => this.chatLines(v, a, b),

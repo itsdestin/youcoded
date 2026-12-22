@@ -147,7 +147,7 @@ describe('the set of one, "Continue here" and "Continue in a new chat" create no
     const h2 = await startMeshIfEnabled({ userData: d2, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     expect(h2).not.toBeNull();
     expect(listFiles(d2).some((f) => f.startsWith('mesh/roster'))).toBe(true);
-    for (const f of ['new-chat', 'placed', 'aside']) expect(fs.existsSync(path.join(d2, 'mesh', f)), `${f} appears only when used`).toBe(false);
+    for (const f of ['placed', 'aside']) expect(fs.existsSync(path.join(d2, 'mesh', f)), `${f} appears only when used`).toBe(false);
     await h2!.stop();
   });
 });

@@ -225,7 +225,7 @@ export interface ImportOptions {
   mineByChat?: () => Promise<Map<string, Array<{ lines: number; hash: string }>>>;
   /** How the chat feed names and reads the chat files of this device (service: the same binding it is given). WHY (live run 11): a transcript placed beside an older file by a takeover has a fresh session id in its file name, and the feed copies it
    *  under the ORIGINAL chat's id; looking for it by file name never found it, so the phase waited for ever. The older file of such a chat and a chat set aside by "Continue in a new chat" are never read by the feed at all. */
-  feedView?: { chatOf(file: string): string | null; fileFor(chat: string): string | null; isFrozen(chat: string): boolean };
+  feedView?: { chatOf(file: string): string | null; fileFor(chat: string): string | null };
   /** A phase that never completes must not be possible: a chat still not copied after this long is named (reportFailure) and stops blocking. Unset = it blocks for ever (the restore lane). */
   abandonAfterMs?: number;
 }
@@ -260,7 +260,6 @@ export async function runImport(o: ImportOptions): Promise<ImportReport> {
     for (const root of o.roots.chatRoots) for (const f of await listJsonl(root.dir, root.runtime, [])) {
       // the name the feed gives this file, and whether the feed reads it at all (see feedView)
       const chat = o.feedView?.chatOf(f.file) ?? f.chatId;
-      if (o.feedView?.isFrozen(chat)) continue;
       const bound = o.feedView?.fileFor(chat); if (bound && bound !== f.file) continue;
       const fp = await scanChain(f.file, chat);
       const heads = mine.get(chat) ?? [];
