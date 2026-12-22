@@ -983,6 +983,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     onOpenProviderSettings={onOpenProviderSettings}
                     onSwitchProviders={onSwitchProviders}
                     accountLinks={accountLinks}
+                    summarising={!!state.compactionPending}
                     // Stalled card only. Retry re-runs the PARKED STEP, deliberately not sendNativeMessage, which
                     // would fork the conversation mid-turn. An ENDED turn's Try again runs the model again on the
                     // history as it stands, never a new message.

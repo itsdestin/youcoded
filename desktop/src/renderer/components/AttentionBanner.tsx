@@ -55,6 +55,8 @@ interface Props {
   providerType?: string | null;
   /** Too-long card: summarise older messages, then try the reply again. */
   onSummarise?: () => void;
+  /** A summary is running: Try again, Summarise and Restart engine would be refused, so they are not offered. */
+  summarising?: boolean;
   /** Local engine card: restart it, then try the reply again. */
   onRestartEngine?: () => void;
   /** Which runtime the session runs. Only 'native' changes anything: the
@@ -113,7 +115,7 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, onRestartEngine, provider }: Props) {
+export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, onRestartEngine, summarising, provider }: Props) {
   // Rides the shared seconds clock while parked. `stalledSince` IS serialized
   // to the host (chat-types.ts) so a reconnecting phone can still see the card
   // — see that field's own comment for why the elapsed number is only
@@ -139,7 +141,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
 
   const sorted = state === 'error' ? errorCardCopy(errorKind, errorCode, errorMessage ?? '', providerType) : null;
   if (sorted) return <SortedErrorCard copy={sorted} providerType={providerType ?? null} anthropicRequestId={anthropicRequestId}
-    rawError={errorMessage ?? ''} handlers={{ onRetry, onOpenProviderSettings, onSwitchProviders, onSummarise, onRestartEngine }} />;
+    rawError={errorMessage ?? ''} handlers={{ onOpenProviderSettings, onSwitchProviders, ...(summarising ? {} : { onRetry, onSummarise, onRestartEngine }) }} />;
 
   const destructive = DESTRUCTIVE.includes(state);
   // attention-bubble: a hook for the buddy's small window, which wraps the buttons under the sentence (buddy.css).
