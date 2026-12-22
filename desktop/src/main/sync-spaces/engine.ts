@@ -58,6 +58,7 @@ interface SpaceState {
   watchCount: number;
   debounce: ReturnType<typeof setTimeout> | null;
   syncing: boolean;
+  waiting?: boolean;
   rerun: boolean;
   // The in-flight sync's promise, so stop() can await it. Without this, quit
   // teardown (and tests' temp-dir cleanup) races the git subprocesses a sync
@@ -307,9 +308,10 @@ export class SpaceSyncEngine {
   }
 
   /** Pull first (reduces non-fast-forward pushes), then push. Never throws. */
-  async syncSpace(space: SyncSpace): Promise<void> {
+  /** False when the cycle only waited on an interrupted merge: nothing was sent or received. */
+  async syncSpace(space: SyncSpace): Promise<boolean> {
     const st = this.states.get(space.id);
-    if (!st) return;
+    if (!st) return true;
     // Single-flight: if a sync is already running, flag exactly ONE follow-up
     // rerun (the finally block below fires it) — extra requests coalesce.
     // The caller still waits for THAT follow-up, not just the run in flight:
@@ -321,9 +323,10 @@ export class SpaceSyncEngine {
       // The finished run's finally block has started the follow-up by now.
       const followUp = this.states.get(space.id)?.current;
       if (followUp) await followUp;
-      return;
+      return !st.waiting;
     }
     st.syncing = true;
+    st.waiting = false;
     // Keep the whole pull+push chain as a promise on the state so stop() can
     // await an in-flight sync instead of resolving with git still running.
     st.current = (async () => {
@@ -362,7 +365,7 @@ export class SpaceSyncEngine {
           this.onEvent({ type: 'oversize', spaceId: space.id, files: fresh });
         }
         // No 'synced' for a cycle that only waited: it would read as healthy and clear an earlier error.
-        if (pull.waiting || push.waiting) return;
+        if (pull.waiting || push.waiting) { st.waiting = true; return; }
         // `contacted`: did THIS cycle reach GitHub at all? An offline cycle
         // completes silently and still emits 'synced' so the panel's
         // state machine sees the cycle end — but the service must not stamp
@@ -439,6 +442,7 @@ export class SpaceSyncEngine {
       }
     })();
     await st.current;
+    return !st.waiting;
   }
 
   /** Ids of the spaces this engine currently watches. Used by the service's

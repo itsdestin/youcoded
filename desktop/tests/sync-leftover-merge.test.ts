@@ -48,12 +48,12 @@ const repoHead = (s: SyncSpace) => execFileSync('git', ['rev-parse', 'HEAD'], { 
 type Step = (s: SyncSpace) => void;
 interface Setup { base?: Step; a?: Step; b?: Step; maxFileBytes?: number }
 
-/** `x.md` always clashes, so there is always a half-finished merge to undo. */
-async function halfMerged(setup: Setup = {}) {
+/** Two devices and the second one's hidden repo. */
+async function devices(maxFileBytes?: number) {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-leftover-'));
   const bare = path.join(tmp, 'remote.git');
   execFileSync('git', ['init', '--bare', '--initial-branch=main', bare]);
-  const transport = new GitTransport({ deviceName: 'B', maxFileBytes: setup.maxFileBytes });
+  const transport = new GitTransport({ deviceName: 'B', maxFileBytes });
   const device = async (name: string) => {
     const s: SyncSpace = { id: 'personal', kind: 'personal', root: path.join(tmp, name) };
     fs.mkdirSync(s.root);
@@ -62,24 +62,16 @@ async function halfMerged(setup: Setup = {}) {
   };
   const a = await device('a'); const b = await device('b');
   const gitDir = path.join(b.root, '.youcoded', 'sync.git');
-  const git = (...args: string[]) => execFileSync('git', [...ID, ...args],
-    { cwd: b.root, env: { ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: b.root }, stdio: 'pipe' }).toString();
-  put(a, 'x.md', 'base\n'); setup.base?.(a);
-  await transport.push(a, 'base'); await transport.pull(b);
-  put(a, 'x.md', 'from A\n'); setup.a?.(a);
-  await transport.push(a, 'A');
-  put(b, 'x.md', 'from B\n'); setup.b?.(b);
-  git('add', '-A'); git('commit', '-qm', 'B'); git('fetch', '-q', 'origin');
-  try { git('merge', '--no-commit', '--no-edit', 'origin/main'); } catch { /* the clash */ }
-  const mergeHead = path.join(gitDir, 'MERGE_HEAD');
-  expect(fs.existsSync(mergeHead)).toBe(true);
+  const env = { ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: b.root };
+  const git = (...args: string[]) => execFileSync('git', [...ID, ...args], { cwd: b.root, env, stdio: 'pipe' }).toString();
   const age = (name: string, ms = -3 * 24 * 60 * 60_000) => {
     const when = new Date(Date.now() + ms);
     fs.utimesSync(path.join(gitDir, name), when, when);
   };
-  age('MERGE_HEAD');
-
-  const leftover = () => fs.existsSync(mergeHead) || git('ls-files', '-u') !== '';
+  const marker = path.join(gitDir, 'youcoded-merging');
+  /** What the app writes before it runs `git merge`. */
+  const mark = () => { fs.writeFileSync(marker, git('rev-parse', 'origin/main')); age('youcoded-merging'); };
+  const leftover = () => fs.existsSync(path.join(gitDir, 'MERGE_HEAD')) || fs.existsSync(marker) || git('ls-files', '-u') !== '';
   /** The next cycles on both devices: nothing half done remains, both hold the same, no markers under a real name. */
   const settle = async () => {
     await transport.pull(b); await transport.push(b, 'B again'); await transport.pull(a);
@@ -90,7 +82,23 @@ async function halfMerged(setup: Setup = {}) {
     return all;
   };
   const snapshots = () => git('for-each-ref', '--format=%(refname)', 'refs/youcoded').split('\n').filter(Boolean);
-  return { a, b, bare, git, gitDir, age, transport, settle, leftover, snapshots };
+  return { a, b, bare, git, gitDir, env, age, mark, marker, transport, settle, leftover, snapshots };
+}
+
+/** `x.md` always clashes, so there is always a half-finished merge to undo. */
+async function halfMerged(setup: Setup = {}) {
+  const h = await devices(setup.maxFileBytes);
+  const { a, b, git, transport, gitDir, age } = h;
+  put(a, 'x.md', 'base\n'); setup.base?.(a);
+  await transport.push(a, 'base'); await transport.pull(b);
+  put(a, 'x.md', 'from A\n'); setup.a?.(a);
+  await transport.push(a, 'A');
+  put(b, 'x.md', 'from B\n'); setup.b?.(b);
+  git('add', '-A'); git('commit', '-qm', 'B'); git('fetch', '-q', 'origin');
+  try { git('merge', '--no-commit', '--no-edit', 'origin/main'); } catch { /* the clash */ }
+  expect(fs.existsSync(path.join(gitDir, 'MERGE_HEAD'))).toBe(true);
+  age('MERGE_HEAD');
+  return h;
 }
 type H = Awaited<ReturnType<typeof halfMerged>>;
 /** The texts kept as copies of `stem`. */
@@ -124,7 +132,12 @@ const CASES: [string, Setup, (h: H) => void, (h: H, all: Record<string, string>)
     (_h, all) => expect(all.ln).toBe('-> missing-target')],
   ['a folder swapped for a link to a folder outside', { base: (s) => put(s, 'd/f.md', 'base\n'), a: (s) => put(s, 'd/new.md', 'from A\n') },
     ({ b }) => { outside('new.md', 'from A\n'); outside('f.md', 'OUTSIDE\n'); link(b, 'd', path.join(tmp, 'outside')); },
-    (_h, all) => { expect(tree(path.join(tmp, 'outside'))).toEqual({ 'f.md': 'OUTSIDE\n', 'new.md': 'from A\n' }); expect(all['d/new.md']).toBe('from A\n'); }],
+    ({ bare }, all) => {
+      expect(tree(path.join(tmp, 'outside'))).toEqual({ 'f.md': 'OUTSIDE\n', 'new.md': 'from A\n' });
+      expect(all['d/new.md']).toBe('from A\n');
+      expect(all['d/f.md']).toBe('base\n');
+      expect(execFileSync('git', ['--git-dir', bare, 'log', '-p', '--all']).toString()).not.toContain('+OUTSIDE');
+    }],
   ['a file swapped for a link to a file outside', { base: (s) => put(s, 'm.md', 'base\n'), a: (s) => put(s, 'm.md', 'from A\n') },
     ({ b }) => link(b, 'm.md', outside('secret', 'OUTSIDE-SECRET\n')),
     ({ bare }, all) => {
@@ -144,6 +157,9 @@ const CASES: [string, Setup, (h: H) => void, (h: H, all: Record<string, string>)
   ['killed before MERGE_HEAD was written', {},
     ({ b, gitDir, age }) => { put(b, 'x.md', 'typed\n'); fs.rmSync(path.join(gitDir, 'MERGE_HEAD')); age('index'); },
     (_h, all) => { expect(all['x.md']).toBe('from A\n'); expect(copies(all, 'x')).toContain('typed\n'); }],
+  ['edits `git add`ed during the half merge', { base: (s) => put(s, 'v.md', 'base\n') },
+    ({ b, git }) => { put(b, 'x.md', 'typed x\n'); put(b, 'v.md', 'typed v\n'); git('add', '--', 'x.md', 'v.md'); },
+    (_h, all) => { expect(copies(all, 'x')).toContain('typed x\n'); expect(Object.values(all)).toContain('typed v\n'); }],
   ['an empty MERGE_HEAD after a power cut', {},
     ({ gitDir, age }) => { fs.writeFileSync(path.join(gitDir, 'MERGE_HEAD'), ''); age('MERGE_HEAD'); },
     (_h, all) => { expect(all['x.md']).toBe('from A\n'); expect(copies(all, 'x')).toEqual(['from B\n']); }],
@@ -182,7 +198,7 @@ describe('a leftover merge', () => {
   ])('%s: an error each time, nothing lost, clears once moved', async (_name, crash, named, kept) => {
     const h = await halfMerged({ base: (s) => { put(s, 'm.md', 'base\n'); put(s, 'd/f.md', 'base\n'); }, a: (s) => { put(s, 'm.md', 'from A\n'); put(s, 'd/f.md', 'from A\n'); put(s, 'new.md', 'A only\n'); } });
     crash(h.b);
-    for (let i = 0; i < 2; i++) await expect(h.transport.pull(h.b)).rejects.toThrow(`move "${named}"`);
+    for (let i = 0; i < 2; i++) await expect(h.transport.pull(h.b)).rejects.toMatchObject({ message: expect.stringContaining(`move "${named}"`), syncErrorCode: 'merge-blocked' });
     expect(read(h.b, kept)).toBe('PRECIOUS\n');
     fs.renameSync(at(h.b, named), path.join(tmp, 'moved'));
     await h.settle();
@@ -196,6 +212,83 @@ describe('a leftover merge', () => {
     rm(h.a, 'new.md');
     await h.transport.push(h.a, 'A changes its mind');
     expect((await h.settle())['new.md']).toBeUndefined();
+  });
+
+  // A real `git merge` is killed while it writes files: no MERGE_HEAD, no clashed entries, only the marker.
+  it.runIf(process.platform === 'linux').each(['a1.md', 'm.md', 'z.md'])('git killed while writing %s: put back, then merged again', async (victim) => {
+    const h = await devices();
+    const files = ['a1.md', 'm.md', 'x.md', 'z.md'];
+    for (const f of files) put(h.a, f, 'base\n');
+    put(h.a, 'mine.md', 'base\n');
+    await h.transport.push(h.a, 'base'); await h.transport.pull(h.b);
+    for (const f of files) put(h.a, f, `A-${f}\n`);
+    await h.transport.push(h.a, 'A');
+    put(h.b, 'x.md', 'b\n'); put(h.b, 'mine.md', 'only B committed this\n');
+    const killer = path.join(tmp, 'killer.sh');
+    fs.writeFileSync(killer, '#!/bin/sh\np=$PPID; while [ "$(cat /proc/$p/comm)" != git ]; do p=$(awk \'{print $4}\' /proc/$p/stat); done; kill -9 $p\n', { mode: 0o755 });
+    const attributes = path.join(h.gitDir, 'info', 'attributes');
+    const real = (h.transport as any).git.bind(h.transport);
+    const spy = vi.spyOn(h.transport as any, 'git').mockImplementation(async (...args: any[]) => {
+      if (args[1][0] !== 'merge') return real(...args);
+      const before = fs.readFileSync(attributes, 'utf8');
+      fs.appendFileSync(attributes, `${victim} filter=k\n`);
+      let signal: string | null = null;
+      try { h.git('-c', `filter.k.smudge=${killer}`, '-c', 'filter.k.clean=cat', ...args[1]); } catch (e: any) { signal = e.signal; }
+      fs.writeFileSync(attributes, before);
+      expect(signal).toBe('SIGKILL');
+      return { code: 1, stdout: '', stderr: 'killed', killed: true };
+    });
+    await expect(h.transport.pull(h.b)).rejects.toThrow('git was stopped');
+    spy.mockRestore();
+    expect(fs.existsSync(path.join(h.gitDir, 'MERGE_HEAD'))).toBe(false);
+    expect(h.git('ls-files', '-u')).toBe('');
+    expect(await h.transport.push(h.b, 'too soon')).toMatchObject({ waiting: true });
+    put(h.b, 'mine.md', 'typed after the crash\n');
+    for (const name of ['youcoded-merging', 'index']) h.age(name);
+    if (fs.existsSync(path.join(h.gitDir, 'index.lock'))) h.age('index.lock');
+    const all = await h.settle();
+    for (const f of files) expect(all[f]).toBe(`A-${f}\n`);
+    expect(all['mine.md']).toBe('typed after the crash\n');
+    expect(copies(all, 'mine')).toEqual([]);
+    expect(copies(all, 'x')).toContain('b\n');
+  });
+
+  it('with an empty MERGE_HEAD, the marker names the other side even after it has moved on', async () => {
+    const h = await halfMerged({ a: (s) => put(s, 'new.md', 'A only\n') });
+    h.mark();
+    fs.writeFileSync(path.join(h.gitDir, 'MERGE_HEAD'), ''); h.age('MERGE_HEAD');
+    fs.rmSync(path.join(h.gitDir, 'AUTO_MERGE'), { force: true });
+    rm(h.a, 'new.md');
+    await h.transport.push(h.a, 'A changes its mind');
+    h.git('fetch', '-q', 'origin');
+    expect((await h.settle())['new.md']).toBeUndefined();
+  });
+
+  it('leaves no marker after a merge that finishes or never starts', async () => {
+    const h = await devices();
+    put(h.a, 'x.md', 'base\n'); await h.transport.push(h.a, 'base'); await h.transport.pull(h.b);
+    put(h.a, 'y.md', 'clean\n'); await h.transport.push(h.a, 'A');
+    put(h.b, 'z.md', 'b\n'); await h.transport.pull(h.b);
+    expect(fs.existsSync(h.marker)).toBe(false);
+    put(h.a, 'x.md', 'from A\n'); await h.transport.push(h.a, 'A2');
+    put(h.b, 'x.md', 'from B\n'); await h.transport.pull(h.b);
+    expect(fs.existsSync(h.marker)).toBe(false);
+    put(h.a, 'x.md', 'again\n'); await h.transport.push(h.a, 'A3');
+    const real = (h.transport as any).git.bind(h.transport);
+    vi.spyOn(h.transport as any, 'git').mockImplementation(async (...args: any[]) =>
+      args[1][0] === 'merge' && args[1][1] === '--no-edit' ? { code: 2, stdout: '', stderr: 'refused' }
+        : args[1][0] === 'commit' && args[1][1] === '--no-edit' ? { code: 1, stdout: 'nothing to commit', stderr: '' } : real(...args));
+    await expect(h.transport.pull(h.b)).rejects.toThrow('could not complete');
+    expect(fs.existsSync(h.marker)).toBe(false);
+  });
+
+  it('drops a snapshot older than thirty days', async () => {
+    const h = await halfMerged();
+    const old = 'refs/youcoded/leftover/1000000000000';
+    h.git('update-ref', old, 'HEAD');
+    await h.transport.pull(h.b);
+    expect(h.snapshots()).toHaveLength(1);
+    expect(h.snapshots()).not.toContain(old);
   });
 
   it('keeps the whole folder under a ref that is never sent, five at most', async () => {

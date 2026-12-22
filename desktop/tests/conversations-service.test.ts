@@ -571,6 +571,20 @@ describe('conversations service composition root', () => {
     vi.useRealTimers();
   });
 
+  // WHY: the holder releases the conversation when this resolves, so a sync that sent nothing must reject.
+  it('flushSessionToSpace rejects when the sync only waited on an interrupted update', async () => {
+    vi.resetModules();
+    const svc = await import('../src/main/conversations/service');
+    await svc.startConversationStore(startOpts());
+    const dir = path.join(tmpRoot, 'waiting-proj');
+    fs.mkdirSync(dir, { recursive: true });
+    const id = '44444444-4444-4444-4444-444444444444';
+    svc.noteSessionStarted(id, dir, 'claude');
+    h.syncSpacesSyncNowAwaited.mockResolvedValue(false as any);
+    await expect(svc.flushSessionToSpace(id)).rejects.toThrow('interrupted update');
+    svc.stopConversationStore();
+  });
+
   // No known cwd for the id → flush is a silent no-op (can't locate the transcript).
   it('flushSessionToSpace with no known session is a no-op', async () => {
     const svc = await freshService(startOpts());

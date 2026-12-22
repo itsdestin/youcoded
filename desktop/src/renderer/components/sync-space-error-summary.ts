@@ -40,7 +40,8 @@ export function summarizeSpaceSyncError(raw: string | null | undefined, errorCod
   // instead of flattening "reconnect your GitHub account" into the generic
   // "unexpected problem" line. Gated on the machine-readable code, never on
   // matching the prose itself.
-  if (errorCode === 'github-auth' && raw) {
+  // 'merge-blocked' names the file to move: without it the person has nothing to act on.
+  if ((errorCode === 'github-auth' || errorCode === 'merge-blocked') && raw) {
     return { interrupted: false, summary: raw };
   }
   // Corruption-family codes (two-tier repair, 2026-07-30 spec). Matched on the

@@ -477,7 +477,7 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     const engine = new SpaceSyncEngine(t, { debounceMs: 50, pollMs: 0, onEvent: e => events.push(e) });
     const space: SyncSpace = { id: 'personal', kind: 'personal', root: tmp };
     await engine.addSpace(space);
-    await engine.syncSpace(space);
+    expect(await engine.syncSpace(space)).toBe(false);
     expect(events.filter(e => e.type === 'synced' || e.type === 'error')).toEqual([]);
     await engine.stop();
   });
