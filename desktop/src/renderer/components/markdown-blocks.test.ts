@@ -258,13 +258,9 @@ describe('advanceStream: the groups a growing message is drawn as', () => {
   });
 });
 
-// An open code fence must be recognised however the streamed words happen to line up.
-// WHY (2026-10-04, perf fix 5): the splitter records where an open fence's code starts, but only once the
-// opening line has its line ending. When that line ending arrived in an update that was then ADDED to the
-// previous piece without parsing, the record stayed "unknown" for the rest of the fence, so the fence was
-// never drawn in chunks and every word re-read and re-coloured all of it (the app sat at 85-100% busy
-// writing a 500-line file). This path has now been alignment-dependent three times, so the test is a matrix:
-// what comes before the fence x how many characters arrive per update x the fence's shape.
+// An open fence must be found however streamed words line up: its code start is recorded only once the
+// opening line has its ending, and missing it means every word re-colours the whole fence. A matrix of
+// preface x characters per update x fence shape.
 describe('an open code fence is found however the words arrive', () => {
   const body = (n: number) => Array.from({ length: n }, (_, i) => `  const value${i} = compute(${i}, "row-${i}");`).join('\n');
   const prefaces: Record<string, string> = {
@@ -344,8 +340,8 @@ describe('an open code fence is found however the words arrive', () => {
   });
 });
 
-// A long tight list that is still being typed is cut into finished chunks and a small tail
-// (perf-lab pathlist-stream, 2026-10-22). The chunks and tail must give back exactly the text.
+// A long tight list still being typed is cut into finished chunks plus a tail; together they give back
+// exactly the text.
 describe('splitOpenList', () => {
   const item = (i: number) => `- item ${i} /home/u/p${i}.ts`;
   const list = (n: number) => Array.from({ length: n }, (_, i) => item(i)).join('\n') + '\n';

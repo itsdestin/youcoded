@@ -1,5 +1,5 @@
-// Antigravity's own modes in a chat: chosen, confirmed, saved, put back. The fake agy reports and sets modes as 1.5.32 does (recorded
-// 2026-12-16): the same four, a `current_mode_update` per change, "Unknown mode" for any other, and Default again in every new process.
+// Antigravity's modes: chosen, confirmed, saved, put back. The fake matches 1.5.32: four modes, a
+// `current_mode_update` per change, "Unknown mode" otherwise, and Default in every new process.
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';

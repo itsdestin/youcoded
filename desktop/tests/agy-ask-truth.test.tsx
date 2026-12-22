@@ -121,8 +121,7 @@ describe('arguments a card has no place for', () => {
   });
 });
 
-// The owner's dev window (2026-12-18): "Reading a file · README.md" showed an "Also sent" box with {"EndLine": 300, "StartLine": 1}. Fields
-// agy sends that we understand are said in words, on the heading or in the details; only fields we do not know stay listed as they came.
+// agy fields we understand are said in words; only unknown ones stay listed as they came.
 describe('arguments we know, in words', () => {
   it.each([
     [{ StartLine: 1, EndLine: 300 }, 'lines 1-300'],

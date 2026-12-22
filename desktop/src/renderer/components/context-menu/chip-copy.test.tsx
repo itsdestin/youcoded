@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// A file chip in a message shows only the file name; every copy route must put
-// the FULL PATH on the clipboard instead. Chips come from the real
-// MarkdownContent, so a chip that stops carrying its path fails here.
+// A file chip shows only the name; every copy route must give the FULL PATH. Chips come from the real
+// MarkdownContent, so one that stops carrying its path fails here.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render } from '@testing-library/react';
 import MarkdownContent from '../MarkdownContent';

@@ -1,26 +1,9 @@
 // @vitest-environment jsdom
-// With eight tabs open, everyday actions redraw only what the user can see.
-//
-// Destin reported heavy lag switching tabs and typing with many sessions open
-// (2026-09-23). The causes were all the same shape: work done for tabs nobody
-// can see — a root re-render reaching every tab's terminal, one window listener
-// per tab, a "thinking…" timer ticking in a hidden tab. Each was fixed (or is
-// being fixed) in its own component, and each could come back through a
-// component nobody thought to test. So this file does not test components: it
-// mounts the REAL app shell against the UI Workbench's fake backend
-// (tests/helpers/busy-app.tsx), opens eight sessions the way the app opens them,
-// drives the things a user does all day, and counts what React redrew.
-// A new surface mounted in the app is inside these budgets automatically.
-//
-// How renders are counted: a <Profiler> inside a copy of each session's
-// ChatView and TerminalView (busy-app-probes.tsx) — it fires when that tab's
-// chat or terminal renders, or when anything under it commits. The shell count
-// is App.tsx's own DEV counter (AppInner commits).
-//
-// Every budget is met (2026-09-23, the many-tabs perf batch). Each test's
-// comment names the fix that met it and what master did before. A zero can
-// also "pass" because a probe went blind, so the three controls at the bottom
-// prove the probes can see renders at all.
+// With eight tabs open, everyday actions redraw only what the user can see. Mounts the REAL app shell on
+// the workbench's fake backend (tests/helpers/busy-app.tsx), so a new surface is inside the budgets
+// automatically. Renders are counted by a <Profiler> in each ChatView and TerminalView
+// (busy-app-probes.tsx); the shell count is App.tsx's DEV counter. A zero could mean a blind probe, so the
+// controls at the bottom prove the probes see renders.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
@@ -115,11 +98,7 @@ afterEach(() => {
 const zeros = (...except: string[]) => Object.fromEntries(app.sessionIds.filter((id) => !except.includes(id)).map((id) => [id, BUDGET.unrelatedTab]));
 
 describe('eight tabs open: a reply streaming', () => {
-  // Met by: TerminalView is memoised. The turn starting flips "thinking",
-  // which re-renders App once (allowed); an unmemoised terminal re-rendered
-  // with it in every Claude Code tab.
-  // Before (master): 2 renders (turn opened, turn ended) in each of the 3
-  // other Claude Code tabs' terminals; 0 in every other tab's chat. Now: 0.
+  // TerminalView is memoised: the turn starting re-renders App once (allowed), not the other tabs' terminals.
   it('into a hidden tab redraws no other tab', async () => {
     const [visible, hidden] = app.sessionIds;
     const reply = await app.beginReply(hidden);
@@ -131,10 +110,8 @@ describe('eight tabs open: a reply streaming', () => {
     expect(app.visibleId()).toBe(visible);
   });
 
-  // Met by: a hidden ChatView reads useChatState(id, { paused: true }) and
-  // holds its last picture until shown (chat-state-paused.test.tsx pins that
-  // it is current on the first shown frame).
-  // Before (master): 45 renders for a 40-word reply with one tool call. Now: 0.
+  // A hidden ChatView reads useChatState with { paused: true } and holds its picture until shown
+  // (chat-state-paused.test.tsx).
   it('into a hidden tab redraws that tab a few times, never once per word', async () => {
     const hidden = app.sessionIds[1];
     const reply = await app.beginReply(hidden);
@@ -166,10 +143,8 @@ describe('eight tabs open: a reply streaming', () => {
 });
 
 describe('eight tabs open: the notice strip', () => {
-  // waiting-notice T1: the strip above the message box watches the chat only to take a notice away when its
-  // reason is gone. With no notice showing it must watch nothing, or every streamed word would redraw the
-  // message box area. Met by: the strip reads only its own notice store, and listens to the chat only while a
-  // notice with a "still true" test is up.
+  // With no notice showing, the strip above the message box listens to nothing, or every streamed word would
+  // redraw that area.
   it('a streamed reply into the visible tab never redraws it while no notice is showing', async () => {
     const reply = await app.beginReply(app.visibleId());
     await reply.words(1);
@@ -199,11 +174,8 @@ describe('eight tabs open: typing in the composer', () => {
     expect(app.shellRenders()).toBe(BUDGET.shellPerSlashKeystroke * 3);
   });
 
-  // Met by: the slash filter leaving App state AND TerminalView's memo. The
-  // "/" itself still opens the drawer through App (allowed), which reached the
-  // hidden terminals until the memo.
-  // Before (master): 5 renders in each hidden Claude Code terminal for typing
-  // "/" through "/abc" (2 with the slash fix alone); 0 in hidden chats. Now: 0.
+  // The "/" opens the drawer through App; hidden terminals are kept out by TerminalView's memo and the slash
+  // filter staying out of App state.
   it('a slash command redraws no hidden tab', async () => {
     const visible = app.visibleId();
     for (const value of ['/', '/a', '/ab', '/abc']) await app.type(value);
@@ -212,10 +184,7 @@ describe('eight tabs open: typing in the composer', () => {
 });
 
 describe('eight tabs open: background events', () => {
-  // Met by: chats read the artifact store through narrow selectors (not the
-  // whole context), and TerminalView's memo.
-  // Before (master): after the list refresh, 1 render in every other tab's
-  // chat, plus 2 in each Claude Code tab's terminal (3 per Claude Code tab). Now: 0.
+  // Chats read the artifact store through narrow selectors, and TerminalView is memoised.
   it('a file written in a hidden tab redraws no other tab', async () => {
     const hidden = app.sessionIds[3];
     await app.writeFile(hidden, 'notes.md');
@@ -268,17 +237,13 @@ describe('eight tabs open: switching tabs', () => {
   });
 });
 
-// The switching budgets (2026-10-05, perf-switch). A switch changes the current
-// session, which lives in AppInner state, so the shell re-renders; everything a
-// switch does not concern must not follow it. Profile of a real window: Settings,
-// the command drawer, every closed dialog and the strip's layout read ran on every
-// switch although none of them was on screen.
+// A switch re-renders the shell (the current session is AppInner state); nothing it does not concern may
+// follow.
 describe('eight tabs open: one plain switch', () => {
   const SWITCH = {
     /** Everything that is closed: nothing of it is rebuilt by a switch. */
     closed: ['SettingsPanel', 'BugReportPopup', 'CommandDrawer', 'SkillCard', 'Dialog(closed)'],
-    /** What a switch genuinely changes, each at the count it costs today (2026-10-05). These
-     *  were already met before the fix: they are a ratchet, so a new re-render has to be argued for. */
+    /** What a switch genuinely changes, at today's counts: a ratchet. */
     shell: 2,         // the selection, plus the provider-type hook settling on the new session
     sessionStrip: 3,  // the new active id, its repack, and the "arrival" window closing
     headerBar: 3,
@@ -299,12 +264,8 @@ describe('eight tabs open: one plain switch', () => {
     reads: { getComputedStyle: 0, getBoundingClientRect: 0 },
   };
 
-  // Met by: memoWhileClosed on SettingsPanel, CommandDrawer, BugReportPopup, FirstTimeWarning,
-  // ResumeBrowser, CloseSessionPrompt, PreferencesPopup, ModelPickerPopup, OpenTasksPopup and
-  // UnsavedBeforeQuit; and SessionStrip's cached room (no getComputedStyle on a switch, no
-  // repack per ResizeObserver re-subscription).
-  // Before (master): per switch SettingsPanel 2, BugReportPopup 2, CommandDrawer 2, SkillCard 18,
-  // closed Dialogs 28, and 1 getComputedStyle on the strip. Now: 0 of each.
+  // memoWhileClosed on the closed screens, and SessionStrip's cached room (no getComputedStyle or repack on
+  // a switch).
   it('rebuilds nothing that is closed and reads no layout in the strip', async () => {
     const [first, second] = app.sessionIds;
     await app.switchMeasured(second);
@@ -323,8 +284,7 @@ describe('eight tabs open: one plain switch', () => {
       .querySelector('path[d^="M10.325 4.317"]')?.closest('button');
     expect(gear, 'the settings button').toBeTruthy();
     const panel = () => document.querySelector('.settings-drawer')?.parentElement;
-    // WHY wait: Settings loads its code on demand (App.tsx deferredScreen, 2026-10-22), so the closed panel appears a
-    // moment after the app; asserting at once failed whenever that load had not finished yet.
+    // Settings loads on demand (App.tsx deferredScreen), so wait for the closed panel to appear.
     for (let i = 0; i < 40 && !panel(); i++) await app.wait(50);
     expect(panel()?.className).toContain('-translate-x-full');
     await act(async () => { fireEvent.click(gear!); });
@@ -356,9 +316,7 @@ describe('eight tabs open: global listeners', () => {
     expect(total(growth((t) => INPUT.has(t)))).toBeLessThanOrEqual(BUDGET.listenersFor7MoreTabs);
   });
 
-  // Met by: all terminals share ONE window 'resize' listener (TerminalView.tsx
-  // onWindowResize); each used to add its own, hidden or not.
-  // Before (master): +3 resize for 3 more Claude Code tabs. Now: 0.
+  // All terminals share ONE window 'resize' listener (TerminalView.tsx onWindowResize).
   it('of every other kind do not grow with the number of tabs', () => {
     expect(total(growth((t) => !INPUT.has(t)))).toBeLessThanOrEqual(BUDGET.listenersFor7MoreTabs);
   });

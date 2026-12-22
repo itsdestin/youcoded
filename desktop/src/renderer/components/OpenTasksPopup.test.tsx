@@ -118,10 +118,7 @@ describe('OpenTasksPopup', () => {
         onUnhide={noop}
       />
     );
-    // Scrim primitive does not forward arbitrary props, so find it by its
-    // theme-driven class name rather than a test id.
-    // Queried off `document`, not `container`: this popup used to render inline,
-    // and <Dialog> portals to document.body like every other dialog does.
+    // <Scrim> forwards no arbitrary props, so find it by class. On `document`: <Dialog> portals to body.
     const scrim = document.querySelector('.layer-scrim');
     expect(scrim).toBeTruthy();
     fireEvent.click(scrim!);
@@ -155,7 +152,6 @@ describe('OpenTasksPopup', () => {
 
 describe('OpenTasksPopup folded sections', () => {
   it('folds Completed and Marked inactive in the shared fold, with no full-width line', () => {
-    // Destin, submit-ticket-5#ST5-Q2: the sweep's hard line above "Marked inactive".
     render(
       <OpenTasksPopup open onClose={noop} onMarkInactive={noop} onUnhide={noop} tasks={[
         task({ id: '1', subject: 'Done thing', status: 'completed' }),
@@ -171,9 +167,7 @@ describe('OpenTasksPopup folded sections', () => {
   });
 });
 
-// WHY (Open tasks rework, 2026-10-13; Destin small-fixes-1#SF-8 "align with the new ui guide",
-// built without review rounds): the popup is built only from the guide's existing pieces, and
-// these pin the ones a later edit could quietly undo.
+// The popup is built only from the design guide's pieces; these pin the ones an edit could quietly undo.
 describe('OpenTasksPopup follows the guide', () => {
   const tasks = [
     task({ id: '7', subject: 'Fix it', activeForm: 'Fixing it', status: 'in_progress', orderIndex: 0, description: 'The longer note' }),

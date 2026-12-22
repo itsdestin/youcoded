@@ -1,16 +1,7 @@
-// AcceptedHistoryCapture — the harness's in-memory bookkeeping for WHICH
-// transcript events the CURRENT model history was accepted from (Stage 4 of the
-// ChatGPT cache-efficiency work, architecture doc
-// docs/archive/plans/2026-09-09-cache-stage4-architecture.md → "Capture").
-//
-// Two intents this file exists to pin:
-//  1. ATTEMPT SCOPING. A stream attempt that gets abandoned (a stall auto-retry,
-//     a manual Retry, an interrupt before any text) emitted real transcript
-//     events the user saw — but its text never entered history, so its uuids
-//     must never be published as the provenance of a message.
-//  2. REVISION HONESTY. Every mutation of history bumps the revision (the fence
-//     the durable store checks); request-only work (fitToContext) never reaches
-//     this class at all, so it cannot bump it.
+// AcceptedHistoryCapture records which transcript events the current model history was accepted from.
+// 1. An abandoned stream attempt's uuids are never published as provenance (its text never entered history).
+// 2. Every history mutation bumps the revision the durable store checks; request-only fitToContext does not
+//    reach this class.
 import { describe, expect, it } from 'vitest';
 import { AcceptedHistoryCapture } from '../src/main/harness/accepted-history-capture';
 

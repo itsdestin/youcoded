@@ -1,23 +1,10 @@
 // @vitest-environment jsdom
-// Voice prompting — the small card above the mic (T9).
-//
-// Nothing rendered this component before this file, and the card is where every
-// word the user reads about voice lives. What these pin, in plain terms:
-//
-//  - The first-tap card says what it was signed off saying: what dictation
-//    does, that the voice never leaves this computer, WHICH LANGUAGES it
-//    understands, and that the download is "about 500 MB" — the sentence, not a
-//    number computed from the archive, which drifts every time the engine pin
-//    moves.
-//  - While the download is being expanded the card keeps talking ("Almost
-//    ready…") with a bar that moves without claiming to measure anything. Before
-//    this branch existed the card vanished for that whole minute and the app
-//    looked either finished or stuck.
-//  - A failed download keeps the offer card, shows the computer's own reason,
-//    and offers Retry — not the "Voice stopped" card, which is about a
-//    microphone that was working and died.
-//  - No microphone, and a refused microphone, each say exactly what happened and
-//    give one Check again.
+// Voice prompting: the card above the mic. These pin:
+//  - The first-tap card's wording: the voice never leaves this computer, the languages, and "about 500 MB"
+//    (a fixed sentence; a number computed from the archive drifts when the engine pin moves).
+//  - While the download unpacks, the card stays ("Almost ready…") with a bar that claims no measure.
+//  - A failed download keeps the offer card with the computer's reason and Retry, not "Voice stopped".
+//  - No microphone and refused microphone each say what happened and offer Check again.
 import '@testing-library/jest-dom/vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -145,10 +132,8 @@ describe('VoiceButton card — the microphone will not open (R11, R12, R20, R21)
     expect(h.onRecheck).toHaveBeenCalledTimes(1);
   });
 
-  // WHY: the error card's only button is Dismiss. When the microphone is unavailable AND
-  // something also errored, showing that card took away the Check again — the one
-  // affordance that lets the user come back after plugging a microphone in. The more
-  // useful of the two truths wins. Found reviewing T9, 2026-09-05.
+  // The error card only offers Dismiss: an unavailable microphone must win over it, or the way back after
+  // plugging one in is lost.
   it('an unavailable microphone keeps its Try again even when an error is also set', () => {
     const h = renderCard({
       readiness: { state: 'unavailable', reason: NO_DEVICE },
@@ -220,10 +205,8 @@ describe('VoiceButton card — a download that failed (R3-6, R12)', () => {
 });
 
 describe('the ring size the deck approved (R14)', () => {
-  // Guard for whole-branch review F11. "Ring 2 to 9 px" is a number Destin chose
-  // on a review deck — round 2 showed 2 to 12 and he asked for the biggest a tad
-  // smaller — and nothing checked it. A source pin, because the ring is an inline
-  // style computed per level event and jsdom paints nothing.
+  // The ring size (2 to 9 px) is a chosen number. A source pin, because it is an inline style computed per
+  // level event and jsdom paints nothing.
   const source = readFileSync(
     join(__dirname, 'VoiceButton.tsx'), 'utf8',
   );

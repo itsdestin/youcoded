@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// The Browser panel, its header button and its place in the right slot: what a
-// person sees per state, and that the live picture only streams while the panel
-// is showing (performance rule 2: hidden means idle).
+// The Browser panel, header button and right slot: what each state shows, and the live picture streams
+// only while the panel shows (hidden means idle).
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
@@ -316,8 +315,7 @@ describe('Browser panel', () => {
     openBrowserPane('s1');
     render(<BrowserPanel sessionId="s1" />);
     expect(screen.queryByRole('button', { name: 'More browser actions' })).toBeNull();
-    // The open button shows the assistant's OWN browser, never the person's
-    // default browser (Destin, 2026-10-22: it opened his Chrome profile instead).
+    // The open button shows the assistant's own browser, never the person's default browser.
     expect(screen.queryByRole('button', { name: 'Open in your own browser' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Open the browser in its own window' })).toBeInTheDocument();
     expect(openExternal).not.toHaveBeenCalled();

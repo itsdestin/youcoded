@@ -14,9 +14,8 @@ import { appendVersion, writeSidecar } from '../../src/main/artifacts/artifact-s
 import { SIDECAR_SCHEMA_VERSION } from '../../src/shared/artifacts/types';
 import { listSessionFiles, readArtifactText, checkArtifactExistence } from '../../src/main/artifacts/read-service';
 
-// A resumed Claude Code conversation runs under a NEW desktop session id, so
-// its files list used to hold only what the new turns touched. Versions now
-// carry the conversation id too, and the list matches either.
+// A resumed Claude Code conversation has a new desktop session id, so versions also carry the conversation
+// id and the list matches either.
 describe('listSessionFiles', () => {
   let projectRoot: string;
   beforeEach(() => {
@@ -46,7 +45,7 @@ describe('listSessionFiles', () => {
     expect(r.artifacts.map((a) => a.path)).toEqual(['after.md']);
   });
 
-  // Destin's iPhone, 2026-12-11: Session files was empty on a chat that was shown but not continued.
+  // Session files must fill for a chat that is shown but not continued.
   it('lists a conversation\'s files for a chat that is not open, asked by its tab name', async () => {
     await write('colors.txt', 'desk-1', 'claude-X');
     await write('unrelated.md', 'desk-3', 'claude-Y');
@@ -55,15 +54,12 @@ describe('listSessionFiles', () => {
   });
 });
 
-// A record the agent wrote through `../` that was not repaired. It used to read
-// "no longer on disk" whether or not the file was there; each refusal now says
-// what actually happened.
+// Each refusal of an unrepaired `../` record says what happened, not "no longer on disk".
 describe('reading a ../ record', () => {
   let parent: string;
   let projectRoot: string;
   beforeEach(async () => {
-    // Under the (sandboxed) home folder: only a project strictly below home can
-    // vouch for a `../` record (review 2026-09-23, F1).
+    // Under the sandboxed home: only a project strictly below home can vouch for a `../` record.
     parent = mkdtempSync(join(homedir(), 'rs-dotdot-'));
     projectRoot = join(parent, 'proj');
     mkdirSync(join(projectRoot, '.youcoded'), { recursive: true });

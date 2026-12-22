@@ -64,7 +64,7 @@ describe('the microphone menu', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  // Review 2026-12-13, MUST 1: one microphone user at a time.
+  // One microphone user at a time.
   it('while voice typing is listening, Attach a recording is greyed out and does nothing', () => {
     const m = mic({ phase: 'listening' });
     fireEvent.contextMenu(m.button);

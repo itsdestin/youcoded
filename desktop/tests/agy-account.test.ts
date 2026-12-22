@@ -176,7 +176,7 @@ describe('what a failed sign-in says', () => {
   it("agy's real cancelled answer", () => {
     expect(accountFailureSentence(recorded('signin-cancel.jsonl'))).toBe('The sign-in was cancelled.');
   });
-  // Observed 2026-12-16 on agy 1.5.32: this answer came 300 s after an unanswered page opened.
+  // agy answers this about 300 s after an unanswered page opens (1.5.32).
   it('a page nobody answered is said as a timeout', () => {
     expect(accountFailureSentence(new AcpRpcError(-32603, 'Sign-in timed out. Try again.'))).toBe('The sign-in timed out.');
   });
@@ -554,8 +554,8 @@ describe('what the app last knew, kept between runs', () => {
     expect(next.made).toHaveLength(0); // the answer came from the file
   });
 
-  // WHY (task 20 re-review, New 1): nothing asks Antigravity at launch, so a screen reading the status first got "unknown" and hid Antigravity
-  // from someone who uses it. The status now also says what was true last time, read from our own file; it still starts nothing.
+  // Nothing asks Antigravity at launch, so the status also carries what was true last time (from our own
+  // file), or screens would hide it from someone who uses it. It still starts nothing.
   it('the status says it was signed in last time while nothing has been seen this run, and starts nothing to say so', async () => {
     const f = file();
     fs.writeFileSync(f, JSON.stringify({ state: 'ready' }));

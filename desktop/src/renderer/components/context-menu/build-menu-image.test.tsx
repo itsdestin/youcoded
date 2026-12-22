@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Card #143 a (deck C-2): the picture right-click menu — the four items Destin chose, and what each one hands over.
+// The picture right-click menu: its four items, and what each hands over.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { buildContextMenu } from './build-menu';
 

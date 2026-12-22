@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Q-1 (review deck 2026-11-01): "Always allow" on a joined-up command remembers each safe part on its own.
+// "Always allow" on a joined-up command remembers each safe part on its own.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';

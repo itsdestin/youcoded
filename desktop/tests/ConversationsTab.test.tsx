@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
-// Projects → Conversations draws one chunk of cards, grows as you scroll, and
-// does not redraw cards when the tag registry answers.
-//
-// It used to draw every conversation (838 for a real project) on every visit,
-// then draw them all again when the tag list arrived. Row renders are counted
-// from INSIDE each card — SessionCardMeta is wrapped to count, the same probe
-// status-bar-memo.test.tsx uses — because a Profiler around a memo'd row fires
-// whenever the parent re-creates the element, bail-out or not.
+// Projects → Conversations draws one chunk of cards, grows on scroll, and does not redraw cards when the
+// tag registry answers. Renders are counted inside each card (SessionCardMeta wrapped): a Profiler around
+// a memo'd row fires even on bail-out.
 import { render, act } from '@testing-library/react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 

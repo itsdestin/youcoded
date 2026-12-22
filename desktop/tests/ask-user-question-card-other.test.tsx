@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
-/**
- * Ledger G-2 (docs/archive/investigations/2026-08-26-native-tools-vs-other-harnesses.md):
- * the AskUserQuestion card offers an "Other" row and a text box per question.
- *   - Other picked → the box is the answer ("Explain…"), required for Submit,
- *     and its text is sent IN PLACE of a label.
- *   - a listed option picked → the box is an optional note ("Add a note…"),
- *     sent as `notes[question]` (and Claude Code's `annotations` shape).
- */
+// AskUserQuestion's "Other" row and per-question box: with Other, the box is the required answer sent in
+// place of a label; with a listed option, it is an optional note sent as `notes[question]`.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';

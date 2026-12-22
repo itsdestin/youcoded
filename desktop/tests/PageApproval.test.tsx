@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// The approval screen is where a person decides what a page may reach, so the
-// two things pinned here are the two ways it could quietly lie: an address that
-// reads as somebody else's website (design review 1, finding 6), and an Allow
-// that failed while the screen said nothing (finding 11 — on a computer with no
-// keychain the secrets store refuses by design and NO approval is recorded).
+// The page approval screen must not quietly lie: an address that reads as somebody else's site, or an
+// Allow that failed silently (with no keychain the secrets store refuses and nothing is recorded).
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -50,8 +47,7 @@ describe('the approval screen', () => {
     expect(document.querySelector('[data-device-extra]')).toBeNull();
   });
 
-  // WHY (final review; guide "Status and notices"): a short error under a field is the shared
-  // FieldError — grey words in the small red-tinted box — never a plain grey line of its own.
+  // A short field error is the shared FieldError, never a plain grey line.
   it('shows a bad device address as the shared field error under the address box', () => {
     const { container } = render(<FieldError as="div" size="2xs">x</FieldError>);
     const shared = (container.firstChild as HTMLElement).className;
@@ -89,8 +85,7 @@ describe('the approval screen', () => {
   });
 });
 
-// Page start session (spec 2026-10-14, §4): the card's line for a page that may
-// open a new conversation says what happens and that nothing is sent first.
+// A page that may open a new conversation: the card says what happens and that nothing is sent first.
 describe('a page that may open a new conversation', () => {
   it('says it opens a new-conversation window, and that nothing is sent before you choose', () => {
     render(<PageApproval page={page([{ id: 'start-session', kind: 'session', approved: false }])} onNotNow={() => {}} />);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Freeze hunt 2026-10-22, item 4: a big finished document is drawn a slice per frame, ending identical.
+// A big finished document is drawn a slice per frame and ends identical.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
@@ -9,9 +9,8 @@ import { PROGRESSIVE_BATCH_CHARS, PROGRESSIVE_FIRST_CHARS, PROGRESSIVE_MIN_CHARS
 import { MARKDOWN_STREAM_CORPUS } from '../../../tests/helpers/markdown-stream-corpus';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from '../../../tests/helpers/cpu-budget';
 
-// WHY CPU budget, not wall time (2026-11-18): every test here is pure CPU work (whole big documents drawn and compared,
-// no timers or I/O). The 30 s wall limit (and a 120 s one on the heaviest test) measured the machine: at load 58-149
-// they failed while passing alone in seconds. cpu-budget.ts says why; a wide wall limit stays only against a hang.
+// CPU budget, not wall time: these tests are pure CPU work and fail a wall limit on a loaded machine
+// (see cpu-budget.ts). The wide wall limit only catches hangs.
 vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
 budgetCpuPerTest();
 
@@ -123,7 +122,7 @@ describe('the file viewer', () => {
     expect(r.container.innerHTML).toContain('Some prose line');
   });
 
-  // Review 2026-10-22, item 1: leaving Edit remounts the document, which refills in slices.
+  // Leaving Edit remounts the document, which refills in slices.
   it('after Edit and Cancel the refill is marked loading again, and clears when it finishes', () => {
     const doc = big('Some prose line for the viewer.\n', PROGRESSIVE_MIN_CHARS + 5000);
     const el = (editing: boolean) => <MarkdownView path="big.md" content={doc} editing={editing} draft={doc} projectRoot="/p" {...({} as any)} />;
@@ -140,7 +139,7 @@ describe('the file viewer', () => {
     expect(root()!.hasAttribute('data-doc-loading')).toBe(false);
   });
 
-  // Review 2026-10-22, item 2: the assistant edits the open file. The page must not collapse to a first slice.
+  // The assistant edits the open file: the page must not collapse to a first slice.
   it('a changed text for a file already on screen is drawn whole at once, so the page keeps its height', () => {
     const line = 'Some prose line for the viewer.\n\n';
     const v1 = big(line, PROGRESSIVE_MIN_CHARS + 5000);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Recordings (card 267 task 10, review 2026-12-13 MUST 3): the band has Cancel beside Stop, and Escape cancels; a cancelled recording saves nothing.
+// The recording band has Cancel beside Stop, Escape cancels, and a cancelled recording saves nothing.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';

@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
-// Owner report 2026-12-20: "this whole scroll menu/dropdown is very buggy and laggy" (read-aloud voice settings). Causes found in Select.tsx:
-//  1. every scroll event on the page, INCLUDING the list's own scrolling, re-measured the trigger (a layout read) and stored a fresh rect object (a redraw of every row), per frame;
-//  2. hovering a row moved the highlight, and every highlight change called scrollIntoView, so hovering near an edge made the list jump under the mouse;
-//  3. the effect that opens the list on the selected row depended on the `options` array, which callers rebuild on every render: any redraw of the card reset the highlight and re-measured;
-//  4. every row redrew on every hover (150 voices = 150 rows per mouse move);
-//  5. no overscroll containment: wheeling past the end of the list scrolled the Settings panel behind it.
-// This file counts those. Numbers are printed so the fix can be compared with the "before" run.
+// Counts the work that made long dropdown lists laggy (Select.tsx): re-measuring the trigger on every
+// scroll event, hover calling scrollIntoView, the open effect resetting on a new `options` array, every row
+// redrawing on hover, and scroll chaining to the panel behind. Counts are printed.
 import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, fireEvent, cleanup, act } from '@testing-library/react';

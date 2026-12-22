@@ -179,8 +179,7 @@ describe('the message box runs an Antigravity command chosen in the drawer', () 
     expect(ask(S)).toBe(true);
     expect(ask('other')).toBe(false);
   });
-  // WHY (2026-12-17): Build new theme goes through runSettingsCommand to this message box; the "wasn't sent" toast must come only when no box
-  // took it, never alongside a real send.
+  // Build new theme goes through this message box: the "wasn't sent" toast shows only when no box took it.
   it('Build new theme in an Antigravity chat is sent by its box with no toast, and toasts once the box is gone', async () => {
     const send = vi.fn().mockResolvedValue({ status: 'sent' });
     mountBox('antigravity', send);

@@ -53,11 +53,8 @@ describe('useSessionAttention', () => {
   });
 
   it('flips to red + awaitingApproval when a password request lands on a running Bash call', () => {
-    // Bug (Destin, real-machine dogfood): the session read as still working
-    // while the password card waited — nothing marked it as needing input.
-    // PASSWORD_REQUEST flips the tool's status to 'awaiting-approval'
-    // (chat-reducer.ts), the SAME field this hook already reads generically
-    // for a permission ask — no password-specific branch needed here.
+    // PASSWORD_REQUEST flips the tool to 'awaiting-approval', which the hook reads as for a permission ask:
+    // the session must show as needing input, not working.
     const { result } = renderHook(useHarness, { wrapper: Providers });
     act(() => { result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's1' }); });
     act(() => {
@@ -109,9 +106,8 @@ describe('useSessionAttention', () => {
     expect(result.current.attention).not.toBe(before);   // gray → green
   });
 
-  // Every store notification (each streamed word, in any tab) runs the
-  // snapshot. It used to recompute every session, walking each one's whole
-  // tool history for helper asks, only to find nothing changed.
+  // Every store notification (each streamed word, any tab) runs the snapshot; it must not walk tool
+  // histories of sessions whose inputs did not change.
   it('does not re-walk any session whose colour inputs a notification left alone', () => {
     const { result } = renderHook(() => ({ ...useHarness(), store: useChatStore() }), { wrapper: Providers });
     act(() => { result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's1' }); });

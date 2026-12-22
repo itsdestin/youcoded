@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-//
-// Someone whose only plan is Antigravity: the launch check lets them in, the welcome screen offers Antigravity beside the other ways in
-// (in the settings card's own states), and their new-chat forms open on it. The computer half of "what we last knew" is in agy-account.test.ts.
+// Someone whose only plan is Antigravity gets past the launch check, is offered it on the welcome screen
+// and has new-chat forms open on it.
 import React from 'react';
 import { rmSync } from 'fs';
 import { join } from 'path';
@@ -192,8 +191,8 @@ describe('the welcome screen', () => {
     await plans();
     await screen.findByText('Install Antigravity');
     antigravity.status.mockResolvedValue({ state: 'signed-out' });
-    // WHY repeated until heard: the button is drawn a moment before the screen starts listening for the window coming back, and on a busy machine
-    // a single early signal was lost (2026-12-21). It listens only while Antigravity is missing, so the repeats stop by themselves.
+    // Repeated until heard: the button draws a moment before the focus listener is added, and a single early
+    // event was lost. The screen listens only while Antigravity is missing.
     const before = antigravity.status.mock.calls.length;
     await waitFor(() => { act(() => { window.dispatchEvent(new Event('focus')); }); expect(antigravity.status.mock.calls.length).toBeGreaterThan(before); });
     expect(await screen.findByText('Log in with Google Antigravity')).toBeTruthy();

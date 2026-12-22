@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// WHY: Destin, 2026-12-10: "the swipe out back to chat also needs to work from settings/projects/pages etc."
+// Swipe back to chat also works from Settings, Projects, Pages and the other places.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderHook, cleanup } from '@testing-library/react';
 import { usePhonePlaceSwipe } from './phone-place-nav';
@@ -98,8 +98,7 @@ describe('swipe a phone screen away to the left, back to the chat (usePhonePlace
     expect(nav).not.toHaveBeenCalled();
   });
 
-  // Destin, 2026-12-14, build 28: "swipe to close still isnt working from games or marketplace. everything in the drawer
-  // should support the same swipe to close back to chat".
+  // Everything opened from the drawer supports the same swipe to close back to chat.
   it('works on Marketplace and Library, which are plain fixed pages marked data-swipe-away', () => {
     renderHook(() => usePhonePlaceSwipe(true));
     const { row } = screen('fixed inset-0 phone-page'); // not a .screen-view

@@ -1,4 +1,4 @@
-// Q-6 (review deck 2026-11-01): "Always allow" on a download remembers ONE website, read from a parsed address.
+// "Always allow" on a download remembers ONE website, read from a parsed address.
 import { describe, it, expect } from 'vitest';
 import { downloadHostVerdict, strictHostOf } from '../src/shared/download-host';
 import { bashGrantOptions } from '../src/shared/bash-grant-shapes';

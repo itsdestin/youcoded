@@ -102,10 +102,8 @@ describe('applyGitTreatment', () => {
   });
 });
 
-// 2026-08-15 OOM incident: the APPEND_VERSION handler ran ensureProject +
-// applyGitTreatment once per tracked tool call, and a replayed conversation
-// delivers ~1,000 of those at once — a thousand index rewrites queued on a
-// 3-second mkdir lock. The coalesced twins answer a burst with one real call.
+// The handler runs ensureProject + applyGitTreatment per tracked tool call, ~1,000 at once on replay; the
+// coalesced versions answer a burst with one real call.
 describe('ensureProjectCoalesced / applyGitTreatmentCoalesced', () => {
   let claudeDir: string;
   let projectRoot: string;

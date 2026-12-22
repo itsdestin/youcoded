@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-// Redesign backlog row 10 — Destin on the project switcher: "the checkmarks and such are odd
-// here, and there's no way to delete some projects currently", then "want to change how the
-// file/chat numbers are displayed. and how sync appears. should probably be a status like the
-// working/inactive/etc chips in session swithcer. and a remove icon somewhere."
-// These pin the shipped draft: sync is a named pill (not a bare dot), the project you are in
-// is a "Current" pill (no check mark), every row — synced ones too — has a visible Remove, and
-// a project whose folder is gone says so.
+// The project switcher: sync is a named pill, the current project a "Current" pill, every row has a
+// visible Remove, and a missing folder says so.
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ProjectSwitcher } from '../src/renderer/components/project-view/ProjectSwitcher';

@@ -206,8 +206,8 @@ describe('AgyHost steering', () => {
     expect(r.events.filter((e) => e.type === 'session-error')).toEqual([]);
   });
 
-  // WHY (Destin, after-walkthrough Q-midreply 2026-12-18, "after"): a message sent while a reply is arriving sits after that reply, the place
-  // agy's own record gives it (phase0 s10: user, the whole list, the steer, "Understood. PINEAPPLE"), so the chat reads the same live and reopened.
+  // A message sent mid-reply sits after that reply, where agy's own record puts it, so the chat reads the
+  // same live and reopened.
   const lines = (r: Rig) => r.events.filter((e) => e.type === 'user-message' || e.type === 'assistant-text')
     .map((e) => e.type === 'user-message' ? `you:${(e.data as { text: string }).text}` : `reply:${(e.data as { partId?: string }).partId}`)
     .filter((l, i, all) => l !== all[i - 1]); // one row per run of the same part

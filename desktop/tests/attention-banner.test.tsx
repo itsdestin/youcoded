@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// attention-banner.test.tsx
-// Covers the provider-config "Open settings" affordance: the error bubble shows
-// a jump-to-Model-Providers button ONLY when the provider error is a
-// configuration problem (message contains "Settings → Providers", the phrase
-// emitted by main/providers/provider-registry.ts) AND a handler is wired.
+// "Open settings" shows only for a provider configuration error (message contains "Settings → Providers",
+// from provider-registry.ts) with a handler wired.
 
 import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL } from '../src/shared/chatgpt-types';
 import { OPENROUTER_CREDITS_URL } from '../src/shared/provider-types';
@@ -148,9 +145,7 @@ describe('AttentionBanner — the stuck line', () => {
     expect(container.querySelector('button')).toBeNull();
   });
 
-  // The component tests above prove nothing if ChatView never hands the
-  // session's provider to the banner. Moved to ast-grep (Plan B, 2026-09-16):
-  // rule chatview-passes-provider-to-attentionbanner.
+  // ChatView passing the provider to the banner is pinned by ast-grep chatview-passes-provider-to-attentionbanner.
 });
 
 describe('AttentionBanner — the stalled card', () => {
@@ -190,16 +185,14 @@ describe('AttentionBanner — the stalled card', () => {
   });
 });
 
-// Connection trust (2026-09-18): a session-error can carry an errorCode, and
-// the code — not the sentence — picks the card's button.
+// A session-error's errorCode, not its sentence, picks the card's button.
 describe('AttentionBanner — errorCode picks the action', () => {
   afterEach(() => cleanup());
   const button = (c: HTMLElement, label: string) =>
     Array.from(c.querySelectorAll('button')).find((b) => b.textContent?.trim() === label) ?? null;
 
-  // Card #236 (round 2 Q-chat-button "match Claude"): the fix itself is on the card now,
-  // where "Open settings" used to send people to find it.
-  // A computer (it can open the browser); a phone visiting it is asked to sign in there instead.
+  // The sign-in fix is on the card itself. A computer can open the browser; a phone visiting is told to sign
+  // in there.
   beforeEach(() => { (window as any).claude = { ...(window as any).claude, capabilities: { openExternal: true } }; });
   afterEach(() => { if ((window as any).claude) delete (window as any).claude.capabilities; });
   it.each(['chatgpt-signin-expired', 'chatgpt-signin-required'])(

@@ -3,11 +3,8 @@
 // What a launch does with a buddy the user left on.
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 
-// jsdom in this suite ships NO localStorage — `window.localStorage` is undefined
-// (the gap the retired tests/app-resume-session-listener.test.ts ran into), and on
-// Node 26 the bare `localStorage` global is the runtime's own, disabled unless
-// --localstorage-file is passed. The launch path reads and writes it, so the
-// test supplies a real one.
+// The launch path uses localStorage, which this jsdom lacks (and Node 26's global is disabled), so supply
+// one.
 const store = new Map<string, string>();
 const localStorageShim = {
   getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
@@ -50,11 +47,7 @@ async function loadApp(search = '') {
   return import('../src/renderer/App');
 }
 
-// The FIRST import of App.tsx transforms the whole renderer: measured 18.4 s
-// alone on 2026-09-23 (32 cores, load average 77 from parallel suites), and past
-// the suite's 30 s test budget inside a full run at that load. It is a one-time
-// cost, so it is paid here under its own budget; each test's loadApp re-imports
-// from the warm transform cache (~120 ms, same measurement).
+// The first import of App.tsx transforms the whole renderer, so it is paid here under its own budget.
 const APP_FIRST_IMPORT_BUDGET_MS = 120_000;
 beforeAll(async () => { await import('../src/renderer/App'); }, APP_FIRST_IMPORT_BUDGET_MS);
 

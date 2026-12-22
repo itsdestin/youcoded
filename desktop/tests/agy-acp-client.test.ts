@@ -323,7 +323,7 @@ describe('AgyAcpClient close', () => {
 
   it('kills a wedged agy that ignores its closed pipe, and its tool child with it, and still resolves', async () => {
     const { client, grandchild, child, dir } = await wedged({ AGY_FAKE_IGNORE_STDIN_END: '1' });
-    // WHY try/finally: a failed expectation used to skip close(), leaving the wedged fake (and its endless grandchild) running for good.
+    // try/finally: a failed expectation must not leave the wedged fake and its grandchild running.
     try {
       expect(alive(child) && alive(grandchild)).toBe(true);
       await client.close();

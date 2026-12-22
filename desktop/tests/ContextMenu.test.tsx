@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// The right-click menu stays open while something ELSE on the page scrolls
-// (the chat following a streaming reply), and closes when what was
-// right-clicked moves.
+// The right-click menu stays open while something else scrolls (a streaming chat) and closes when what
+// was right-clicked moves.
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { ContextMenu } from '../src/renderer/components/context-menu/ContextMenu';

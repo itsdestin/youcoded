@@ -22,8 +22,7 @@ describe('buddy preload zoom', () => {
     expect(boot(`?mode=buddy-${role}`)).toHaveBeenCalledExactlyOnceWith(1);
     expect(boot(`?mode=buddy-${role}`)).toHaveBeenCalledExactlyOnceWith(1);
   });
-  // buddy-overlay is listed on purpose: it was a real mode until 2026-09-16 and
-  // must now be treated like any other unknown string.
+  // buddy-overlay is no longer a mode, so it is any other string.
   it.each(['', '?mode=workbench', '?mode=buddy-unknown', '?mode=buddy-overlay', '?other=buddy-mascot'])('leaves ordinary app zoom untouched (%s)', (search) => {
     expect(boot(search)).not.toHaveBeenCalled();
   });

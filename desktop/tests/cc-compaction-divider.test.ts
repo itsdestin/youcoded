@@ -1,6 +1,5 @@
-// Claude Code's own compactions leave a divider: typed or automatic, as they happen and after the chat is reopened.
-// WHY the real line shapes: both faults were about what Claude Code WRITES. An automatic compaction has no /compact beside it,
-// and since 2026-12 a typed one records the command after its summary; the app looked only for a command before it.
+// Claude Code's compactions leave a divider, live and after reopening. Real line shapes: an automatic one
+// has no /compact beside it, and a typed one records the command AFTER its summary.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

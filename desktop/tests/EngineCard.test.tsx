@@ -1,13 +1,7 @@
 // @vitest-environment jsdom
-// EngineCard — the engine update route, the hardware fact line, a rejected switch.
-// Pins the ONLY route an already-installed engine has to a newer pinned build.
-//
-// WHY this test exists: bumping ENGINE_VERSION upgrades nobody on
-// its own. EngineAcquisition.installed() falls back to any complete install it
-// finds, so an existing b-number keeps serving forever, and the "Install" button
-// is hidden the moment ANY engine is present. A user whose model needs a newer
-// llama.cpp (qwen4exp did) had no way to get one from the UI. If this test goes
-// red, a pin bump has silently become a no-op again.
+// EngineCard: the engine update route, the hardware fact line, a rejected switch.
+// The only way an installed engine gets a newer pinned build: bumping ENGINE_VERSION upgrades nobody,
+// since installed() accepts any complete install and "Install" is hidden once any engine exists.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import EngineCard from '../src/renderer/components/EngineCard';
@@ -139,11 +133,8 @@ describe('EngineCard — the live hardware fact line', () => {
   });
 });
 
-// The refusal sentences main writes for a rejected engine switch are the whole
-// point of the device check (design §A4) — and Electron wraps every rejected
-// invoke as `Error invoking remote method '<channel>': Error: <the real
-// message>`. A non-developer cannot read past that prefix, so it must never
-// reach the card.
+// Electron wraps a rejected invoke as `Error invoking remote method '<channel>': Error: …`; that prefix
+// must never reach the card.
 describe('EngineCard — what a rejected switch actually reads like', () => {
   beforeEach(() => { vi.restoreAllMocks(); });
   afterEach(() => { cleanup(); });
@@ -172,8 +163,7 @@ describe('EngineCard — what a rejected switch actually reads like', () => {
     };
     const { getByText, queryByText } = render(<EngineCard showDetails />);
     await flush();
-    // ROCm is an OPTIONAL build as of 2026-09-06 and sits inside Advanced, which
-    // is shut by default — so the row has to be opened before it can be clicked.
+    // ROCm is an optional build inside Advanced, which is shut by default.
     await waitFor(() => expect(getByText('Advanced')).toBeTruthy());
     await act(async () => { fireEvent.click(getByText('Advanced')); });
     await waitFor(() => expect(getByText('Switch')).toBeTruthy());

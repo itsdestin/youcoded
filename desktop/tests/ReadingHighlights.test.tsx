@@ -1,13 +1,7 @@
 // @vitest-environment jsdom
-// F3 (T7 review): clicking a SENT Ask Your Assistant summary chip ("N
-// comments · file") stopped opening the comment panel once compose-ref.ts's
-// wire format changed — a decoded summary chip carries no `commentId`, so the
-// jump listener's existing `ref.commentId` branch never matched it. The fix
-// recognises the summary chip's shape and opens the panel focused on the
-// first still-open comment, WITHOUT the wire text needing to carry any ids.
-// `detail.handled` must be set ONLY when this listener actually opened
-// something, so a summary chip whose file is genuinely closed still falls
-// through to `jumpToRef`'s own `openFile` path (compose-ref.ts).
+// Clicking a sent "N comments · file" summary chip (it carries no commentId) opens the panel on the first
+// open comment. `detail.handled` is set only when this listener opened something, so a closed file still
+// falls through to jumpToRef's openFile.
 import '@testing-library/jest-dom/vitest';
 import { createRef } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, it, expect, vi } from 'vitest';
@@ -82,39 +76,16 @@ describe('a decoded summary-chip reference opens the comment panel on click', ()
   });
 });
 
-// Code review 2026-09-27, desktop F3 (renderer-lists.md): CommentsMargin.tsx's
-// own header comment claimed comment counts are "small (a handful per file)"
-// to justify skipping renderer-lists.md's 1,000-item stress pin, and
-// ReadingHighlights shares the exact same anchoring hook (useQuoteMarks) and
-// therefore the same per-mark listener-attachment cost — this is that pin's
-// twin for THIS component. See CommentsMargin.tsx's header for the measured
-// numbers (this hook's cost, not this component's own render, dominates
-// either way) and `CommentsMargin.test.tsx`'s matching describe block for the
-// real-fixture (elden-ring, 315 cell comments) case.
-// This test's own wall-clock budget (test-suite-hygiene.md's "budgets are measured, not guessed" — a named
-// constant, not the 30s suite default). It mounts 1,000 real comments three times over (a warm-up and two
-// measured mounts) — about a second alone, but tens of seconds inside `verify.sh --full`'s concurrent load
-// (2026-09-28: 26 s). The assertion no longer reads a clock (see the WHY inside); this only stops vitest's
-// default timeout from firing on a slow machine.
+// The twin of CommentsMargin.test.tsx's render-cost pin: both share useQuoteMarks, whose per-mark cost
+// dominates. The wall-clock budget only stops the default timeout firing on a loaded machine; the
+// assertion reads no clock.
 const STRESS_TEST_BUDGET_MS = 90_000;
 
 describe('ReadingHighlights — render cost at a realistic high comment count', () => {
   it('mounts against 1,000 comments in one pass, with cost growing in line with the count', () => {
-    // WHY counted work, not time (2026-09-30, one-core R3-4): this pin measured CPU time as a 1,000-vs-100
-    // ratio and failed again under `verify.sh --full` (76.7x against a 70x bound, when it reads 32-35x idle
-    // and passes eight-at-a-time under 64 busy loops). Process CPU time includes the JS engine's own
-    // helper threads, whose spinning inflates with machine load for the allocation-heavy 1,000-comment
-    // case and not for the small one — no bound on a time ratio survives that (the bound had already been
-    // raised, and best-of-3 widened to best-of-5). So the guard now counts the work itself: how many
-    // document text nodes the highlight pass visits. That count does not change with load. The pass reads
-    // the document's text ONCE and resolves every comment against it, so 1,000 comments visit about
-    // ten times the nodes of 100; anchoring that rewalked the
-    // document per comment would visit about a hundred times as many — well clear of the line. (Measured
-    // 2026-09-30: 207 vs 2,008 visits, 9.7x. Before wrapSegments started its walk at the quote instead
-    // of the top of the document, 15,157 vs 1,501,508, 99x — a real quadratic that the time ratio hid.)
-    //
-    // WHY 100 vs 1,000 (10x): the wider the gap, the further apart "in line with the count" (~10x) and
-    // "quadratic" (~100x) sit.
+    // Counts document text nodes visited, not time: the engine's helper threads inflate CPU time with load.
+    // The pass reads the text once, so 1,000 comments visit about 10x the nodes of 100; rewalking the document
+    // per comment would be about 100x.
     const mountWith = (path: string, count: number) => {
       // One <p> per quote — see CommentsMargin.test.tsx's own note on why a
       // rendered document is many block elements, not one flat text blob.

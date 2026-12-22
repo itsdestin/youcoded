@@ -114,10 +114,8 @@ it('explicit refresh still resets an uninstalled active theme', async () => {
   expect(persist).toHaveBeenCalledWith({ theme: 'youcoded' });
 });
 
-// Perf B11 (2026-09-24): a Look-slider drag (Fine-tune glass, roundness) calls
-// setLookOverrides every tick, and each disk write blocks the main process. The
-// screen and peer windows update per tick; the disk write is a trailing throttle
-// that never loses the final value.
+// A Look-slider drag calls setLookOverrides every tick and each disk write blocks main: screens update per
+// tick, the write is a trailing throttle that keeps the final value.
 const lookWrites = () => persist.mock.calls.filter(([p]) => 'lookOverrides' in p).map(([p]) => p.lookOverrides);
 const blur = (v: number) => ({ glass: 'custom' as const, glassCustom: { 'panels-blur': v } });
 it('a Look-slider drag updates live per tick but writes to disk at most once per throttle window, ending on the last value', async () => {
@@ -174,8 +172,8 @@ it('a newer Look edit from a peer window cancels our older pending write', async
     expect(main.result.current.lookOverrides.chromeStyle).toBe('float');
   } finally { vi.useRealTimers(); }
 });
-// "Show theme background behind pages" (owner, 2026-10-05): ONE global switch, default ON, kept in the appearance file like
-// Reduced effects, and mirrored on <html> (data-pages-solid = OFF) so open pages and Office follow it live.
+// "Show theme background behind pages": one global switch, default ON, in the appearance file, mirrored on
+// <html> (data-pages-solid = off) so open pages and Office follow live.
 it('pages see-through: default on, persisted to appearance, mirrored on <html>, and a peer window\'s change applies live', async () => {
   const main = mount(); await flush();
   expect(main.result.current.pagesSeeThrough).toBe(true);
@@ -237,9 +235,7 @@ it('a reconnect that finds the theme really gone shows the default here but stil
   expect(persist).not.toHaveBeenCalled();
 });
 
-// Final review F47 (Destin picked it on final-review#Q-6, "load lazily"): the YouCoded pair's
-// glass buddy drawings become data: URLs only when something reads them, not at import in
-// every window. Each pose still reads as a plain, stable string.
+// The YouCoded pair's glass buddy data: URLs are built on first read, not at import in every window.
 it('builds each built-in mascot pose on first read, once, as a plain string property', () => {
   const encode = vi.spyOn(globalThis, 'encodeURIComponent');
   // No provider: the context's default value carries the built-in themes.

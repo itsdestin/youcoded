@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The real App with one Antigravity chat open: the plan's limits on the status bar and on the usage card, for the group the chat's model is in.
+// The real App with one Antigravity chat: limits on the status bar and usage card for the model's group.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -48,7 +48,7 @@ async function mount() {
 }
 const family = (box: { side: (e: any) => void }, name: string) => act(() => box.side({ sessionId: AGY_ID, update: { kind: 'config', family: { id: name, name }, levels: [] } }));
 const chip = (label: string) => screen.queryByText(label)?.closest('button')?.textContent ?? null;
-// WHY typed, not the chip: the chip opens Cloud providers now (Destin, 19 Dec; tests/agy-usage-account-card.test.tsx); /usage still posts the card.
+// Typed: the chip opens Cloud providers, but /usage still posts the card.
 const typeUsage = () => {
   const input = screen.getByPlaceholderText('Message your assistant...');
   fireEvent.change(input, { target: { value: '/usage' } });

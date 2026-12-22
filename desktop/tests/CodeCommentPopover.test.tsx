@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// CHANGE (Destin, testing the dev instance): code files now show the SAME
-// small floating "Add comment" box markdown/text files do, instead of
-// force-opening the whole Comments panel — see CodeCommentPopover.tsx's own
-// WHY and ActiveArtifactView.tsx's old call site. This pins the new
-// contract: a fresh draft on a code file renders the popover (not a panel),
-// and typing into it persists the note.
+// Code files show the same small "Add comment" box as markdown, not the Comments panel: a fresh draft
+// renders the popover and typing persists the note.
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
@@ -16,10 +12,7 @@ import { addComment, commentsForPath, __resetDocCommentsStoreForTest } from '../
 const PATH = 'src/example.ts';
 
 beforeAll(() => {
-  // jsdom never lays out real geometry — visibleEditorFor's own
-  // `getClientRects().length > 0` check (same precedent as
-  // use-code-comment-anchors.test.tsx) and CM6's `coordsAtPos`, which needs
-  // real layout to answer, both need a stand-in under jsdom.
+  // jsdom has no layout: visibleEditorFor needs client rects, and CM6's coordsAtPos a result.
   Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
   vi.spyOn(EditorView.prototype, 'coordsAtPos').mockReturnValue({ left: 10, right: 10, top: 20, bottom: 30 } as any);
 });

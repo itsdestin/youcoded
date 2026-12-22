@@ -5,11 +5,8 @@ import '@testing-library/jest-dom/vitest';
 import UpdatePanel from '../src/renderer/components/UpdatePanel';
 import { resetAutoInstallStoreForTests } from '../src/renderer/components/BetaChannelToggle';
 
-// The StatusBar version pill popup.
-//
-// Covers the two display modes (update available vs up-to-date), the forceRefresh
-// flag passed to the changelog IPC, the filter-with-fallback logic when the
-// changelog lags a release, error fallback to Open on GitHub, and close behavior.
+// The StatusBar version pill popup: update-available and up-to-date modes, the forceRefresh flag,
+// changelog fallback, error fallback to GitHub, and closing.
 describe('UpdatePanel — the version pill popup', () => {
   // WHY: createPortal renders into document.body — cleanup after each test prevents
   // DOM accumulation that causes "multiple elements found" errors in subsequent tests.
@@ -302,26 +299,14 @@ describe('UpdatePanel — the version pill popup', () => {
   });
 });
 
-/**
- * The update button names the step that actually failed.
- *
- * Error inventory 2026-09-10, false message 17: a failed DOWNLOAD read "Launch failed"
- * with the button disabled. The panel read the error code as the text before the first
- * colon — but on desktop a rejected invoke arrives as
- * "Error invoking remote method 'update:download': network-failed: …", so the "code"
- * was "Error invoking remote method 'update", matched nothing, and every download
- * failure fell into the can't-retry branch, labelled as a launch that never happened.
- * A plain network blip — the one failure a second try usually fixes — lost its Retry.
- */
+/** The update button names the step that failed. A rejected invoke arrives wrapped ("Error invoking remote
+ *  method 'update:download': …"), so the error code is not the text before the first colon, and a network
+ *  failure must keep its Retry. */
 describe('UpdatePanel — the update button after a failure', () => {
   const STATUS = { current: '1.1.1', latest: '1.1.2', update_available: true, download_url: 'https://example.com/YouCoded-1.1.2-setup.exe' };
 
-  // The exact shape Electron gives a handler's thrown UpdateInstallError
-  // (update-installer.ts: `super(detail ? \`${code}: ${detail}\` : code)`).
-  // Electron replies with the thrown error's toString(), and UpdateInstallError sets `name`,
-  // so the real text carries "UpdateInstallError: " after the wrapper. The first version of
-  // this fixture left that out and passed a fix that never read a code (code review
-  // 2026-09-11, F2/F3).
+  // The shape Electron gives a thrown UpdateInstallError (`code: detail`): the wrapper is followed by the
+  // error's name, and a fixture without it passes code that reads no code.
   const wrapped = (code: string, detail: string) =>
     new Error(`Error invoking remote method 'update:download': UpdateInstallError: ${code}: ${detail}`);
 
@@ -365,7 +350,7 @@ describe('UpdatePanel — the update button after a failure', () => {
       (window as any).claude.update.download = vi.fn().mockRejectedValue(wrapped('busy', 'another download is already active'));
       await clickUpdate();
 
-      // The sentence names the download; no Try again — a retry that cannot help (code review F3).
+      // Names the download, with no Try again for a failure a retry cannot help.
       expect(await screen.findByText("The update didn't download.")).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
       expect(screen.getByRole('button', { name: 'Open in browser instead' })).toBeInTheDocument();
@@ -564,7 +549,7 @@ describe('UpdatePanel — the update button after a failure', () => {
   });
 });
 
-// Code review F5 / F7 / design note (#183).
+// What it promises, and how a failed Restart is worded.
 describe('UpdatePanel — what it promises and how a failed Restart is worded', () => {
   const READY = { current: '1.1.1', latest: '1.1.2', update_available: true, download_url: 'http://x', downloaded: true } as Record<string, unknown> as never;
   const INSTALLS = 'Downloaded. Installs by itself the next time you quit YouCoded.';
