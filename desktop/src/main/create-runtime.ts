@@ -337,6 +337,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     { acceptedHistory, continuationIdentityFor: (binding) => providerRegistry.continuationIdentity(binding) },
     // Thinking facts; the chat-title helper below reads the same lookup.
     (binding) => reasoningFactsFor(binding),
+    () => stepGuardSettings.readSpendPause(),
   );
 
   // Admin-password card wiring and teardown; it always settles the capability session creation awaits.
