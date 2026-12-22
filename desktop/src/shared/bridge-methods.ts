@@ -293,6 +293,12 @@ export function bridgeMethods(wire: BridgeWire) {
       open: (req: Req<'browser:open'>) => call('browser:open', req),
       selection: (sessionId: string) => call('browser:selection', { sessionId }),
     },
+    // Computer alerts (Settings → Notifications). Screens offer them only when capabilities.systemAlerts.
+    alerts: {
+      get: () => call('alerts:get'),
+      set: (patch: Req<'alerts:set'>) => call('alerts:set', patch),
+      test: () => call('alerts:test'),
+    },
     performance: {
       get: (): Promise<PerformanceConfigSnapshot> => call('performance:get-config'),
       set: (preferPowerSaving: boolean): Promise<{ ok: true }> => call('performance:set-config', { preferPowerSaving }),
