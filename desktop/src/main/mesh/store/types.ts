@@ -23,14 +23,10 @@ export interface StoreOptions {
   chunkBytes?: number;
   /** One append call may carry at most this many bytes (L8). */
   maxAppendBytes?: number;
-  /** One extra may be at most this many bytes (L9). */
-  maxExtraBytes?: number;
   /** Cap on parked control entries per chat (M3). */
   maxParkedControl?: number;
   /** Bytes of the rolling integrity scrub run when a version is first loaded; 0 turns it off (H3). */
   scrubOnOpenBytes?: number;
-  /** Total bytes of extras kept; a put past it is refused with `limit` (N11). Default 4 GiB. */
-  maxExtrasBytes?: number;
   /** From a `store-locked-stale?` error's `evidence.breakLockToken`: take over exactly that lock (N9). */
   breakLockToken?: string | null;
   replyEnd?: ReplyEndOptions;

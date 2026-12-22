@@ -15,7 +15,7 @@ const walk = (d: string, out: string[] = []): string[] => { for (const e of fs.r
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 describe('every file the store writes is in the inventory', () => {
-  it('a folder that has seen every operation (fork, heal, rebuild, quarantine, retire, control, extras) holds only inventoried names', async () => {
+  it('a folder that has seen every operation (fork, heal, rebuild, quarantine, retire, control) holds only inventoried names', async () => {
     const t = await tmpRoot('inventory-');
     try {
       const vhex = V(1).toString('hex');
@@ -29,7 +29,6 @@ describe('every file the store writes is in the inventory', () => {
       await s.scrubStep(V(1));
       const e1 = Buffer.from('e1'); const e2 = Buffer.from('e2');
       await s.appendControl({ id: sha(e1), chat: CHAT, seen: [], body: e1 });
-      await s.putExtra(sha(Buffer.from('x')), Buffer.from('x'));
       // heal a rotted body line from a resend
       const body0 = path.join(t.dir, 'versions', vhex, 'body-0000000000000000.bin');
       const b = fs.readFileSync(body0); b[20] ^= 0x40; fs.writeFileSync(body0, b);
@@ -75,7 +74,7 @@ describe('every inventory row answers the five questions of the class (review 4)
 
 describe('every call that can destroy bytes says why it is safe', () => {
   const dir = path.dirname(fileURLToPath(new URL(import.meta.url)));
-  const files = ['store.ts', 'recovery.ts', 'control.ts', 'extras.ts', 'checkpoint.ts', 'lock.ts', 'sidefile.ts', 'fsio.ts', 'versionfiles.ts'];
+  const files = ['store.ts', 'recovery.ts', 'control.ts', 'checkpoint.ts', 'lock.ts', 'sidefile.ts', 'fsio.ts', 'versionfiles.ts'];
   // unlink, truncate, rename, rm, an atomic overwrite, a hard link, or a write that lands inside existing bytes
   const DESTRUCTIVE = /\.unlink\(|\.truncate\(|\.rename\(|\brm\(|\brmSync\(|\bwriteFileAtomic\(|fsp\.link\(|\bwriteSide\(|\bwriteSideFor\(|\bwriteCheckpoint\(|\bf\.write\(slotBytes|\bcf\.write\(want|\bcf\.write\(data/;
   const TAG = /DESTRUCTIVE-OK\((hint|scratch|kept-copy-first|verified-record|rollback-own-bytes|explicit-request|lock|door)\)/;

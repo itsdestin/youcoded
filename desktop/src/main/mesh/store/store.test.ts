@@ -395,21 +395,6 @@ describe('set-asides and forks', () => {
   });
 });
 
-describe('extras', () => {
-  it('stores by content hash, refuses mismatches and bad hashes', async () => {
-    const s = await openWith(t.dir);
-    const bytes = Buffer.from('synthetic extra bytes');
-    const hash = createHash('sha256').update(bytes).digest('hex');
-    expect(await s.hasExtra(hash)).toBe(false);
-    expect(await s.putExtra(hash, bytes)).toBe('stored');
-    expect(await s.putExtra(hash, bytes)).toBe('present');
-    expect(await s.hasExtra(hash)).toBe(true);
-    expect((await s.readExtra(hash))!.equals(bytes)).toBe(true);
-    expect(await s.readExtra('00'.repeat(32))).toBeNull();
-    await expect(s.putExtra('00'.repeat(32), bytes)).rejects.toBeInstanceOf(StoreError);
-    await expect(s.hasExtra('../../etc/passwd')).rejects.toBeInstanceOf(StoreError);
-  });
-});
 
 describe('control log storage', () => {
   // an entry's id is the SHA-256 of its body (the store refuses anything else)

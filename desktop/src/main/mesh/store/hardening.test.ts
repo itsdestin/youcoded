@@ -546,7 +546,7 @@ describe('L2/L4/L5/L6/L8/L9', () => {
     let thrown = false; let p: Promise<unknown> | undefined;
     try { p = s.append(V(1), 0, 0, [Buffer.from('no newline')]); } catch { thrown = true; }
     expect(thrown).toBe(false); await rejects(p!, 'bad-line');
-    for (const f of [() => s.putExtra('00'.repeat(32), Buffer.from('x')), () => s.hasExtra('../x'), () => s.forkVersion(V(1), -1, V(2)), () => s.forkVersion(V(1), 0, Buffer.alloc(0))]) {
+    for (const f of [() => s.forkVersion(V(1), -1, V(2)), () => s.forkVersion(V(1), 0, Buffer.alloc(0))]) {
       let sync = false; let q: Promise<unknown> | undefined;
       try { q = f(); } catch { sync = true; }
       expect(sync).toBe(false); await expect(q).rejects.toBeInstanceOf(StoreError);
@@ -570,12 +570,6 @@ describe('L2/L4/L5/L6/L8/L9', () => {
     await s.close();
   });
 
-  it('L9: extras above the size cap are refused', async () => {
-    const s = await openWith(t.dir, V(1), { maxExtraBytes: 10 });
-    const b = Buffer.alloc(50, 1);
-    await rejects(s.putExtra(createHash('sha256').update(b).digest('hex'), b), 'limit');
-    await s.close();
-  });
 });
 
 describe('L3/L8 adapter', () => {
@@ -611,16 +605,15 @@ describe('L3/L8 adapter', () => {
   });
 });
 
-describe('durability of acknowledged results under power loss (new directories, forks, extras, control)', () => {
+describe('durability of acknowledged results under power loss (new directories, forks, control)', () => {
   it('every acknowledged result is still there after a power cut at any later operation', async () => {
-    const L = rows(12); const body = Buffer.from('extra'); const eh = createHash('sha256').update(body).digest('hex');
+    const L = rows(12);
     const idOf = (b: Buffer) => createHash('sha256').update(b).digest('hex');
     const c1b = Buffer.from('c1'); const c2b = Buffer.from('c2');
     const run = async (s: ChatStore, p: Record<string, boolean>) => {
       await s.registerVersion(V(1), { chatId: CHAT, runtime: 'claude-code' }); p.reg = true;
       expect(await s.append(V(1), 0, 0, L.slice(0, 5))).toBe('ok'); p.five = true;
       expect((await s.forkVersion(V(1), 3, V(2))).lines).toBe(3); p.tail = true;
-      await s.putExtra(eh, body); p.extra = true;
       expect(await s.appendControl({ id: idOf(c1b), chat: CHAT, seen: [], body: c1b })).toBe('ok'); p.c1 = true;
       expect(await s.appendControl({ id: idOf(c2b), chat: CHAT, seen: [idOf(Buffer.from('later'))], body: c2b })).toBe('parked'); p.c2 = true;
     };
@@ -640,7 +633,6 @@ describe('durability of acknowledged results under power loss (new directories, 
           if (p.five) expect(h.lines, where).toBeGreaterThanOrEqual(3);
           if (p.tail) expect((await s2.head(V(2))).lines, where).toBe(3);
         }
-        if (p.extra) expect(await s2.hasExtra(eh), where).toBe(true);
         if (p.c1) expect((await s2.controlLog(CHAT)).map((e: any) => e.id), where).toEqual([idOf(c1b)]);
         if (p.c2) expect((await (s2 as any).control.parked(CHAT)).map((e: any) => e.id), where).toEqual([idOf(c2b)]);
         await s2.close();

@@ -90,19 +90,6 @@ describe('F2 the control log has an independent record', () => {
     expect(dmg.length).toBeGreaterThan(0);                       // the entry that was acknowledged is gone from this log: reported
     await s.close(); await t.cleanup();
   });
-  it('a deleted extra is reported (typed), never indistinguishable from one never stored', async () => {
-    const t = await tmpRoot('r4e-'); const root = t.dir;
-    let s = await ChatStore.open(root, opts);
-    const b = Buffer.from('extra-bytes-' + 'e'.repeat(40)); const h = sha(b);
-    await s.putExtra(h, b); await s.close();
-    fs.rmSync(path.join(root, 'extras', h.slice(0, 2), h));
-    s = await ChatStore.open(root, opts);
-    await expect(s.readExtra(h)).rejects.toMatchObject({ code: 'corrupt' });
-    expect(await s.readExtra(sha(Buffer.from('never stored')))).toBeNull();
-    await s.putExtra(h, b);                                      // a peer's copy repairs it
-    expect((await s.readExtra(h))!.equals(b)).toBe(true);
-    await s.close(); await t.cleanup();
-  });
 });
 
 describe('F3 a missing, short or truncated body chunk hides only the lines it held', () => {

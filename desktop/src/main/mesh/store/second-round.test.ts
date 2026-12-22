@@ -246,40 +246,6 @@ describe('N4/N7/N8: one bad version, byte or stamp never takes a healthy version
 });
 
 // ---------------------------------------------------------------------------------------------- N6
-describe('N6: extras are verified on read and a rotted one can be replaced', () => {
-  const bytes = Buffer.from('extra bytes for the rot test ' + 'x'.repeat(100));
-  const hash = createHash('sha256').update(bytes).digest('hex');
-  const file = (root: string) => path.join(root, 'extras', hash.slice(0, 2), hash);
-  it('readExtra of a rotted extra is a typed corrupt once, the bad file is kept in extras-bad/, and a correct re-put is stored', async () => {
-    const s = await openWith(t.dir);
-    expect(await s.putExtra(hash, bytes)).toBe('stored');
-    expect((await s.readExtra(hash))!.equals(bytes)).toBe(true);
-    const bad = flipAt(file(t.dir), 7);
-    await rejects(s.readExtra(hash), 'corrupt');
-    expect(fs.readFileSync(path.join(t.dir, 'extras-bad', `${hash}-1`)).equals(bad)).toBe(true);
-    expect(await s.readExtra(hash)).toBeNull(); expect(await s.hasExtra(hash)).toBe(false);
-    expect(await s.putExtra(hash, bytes)).toBe('stored');
-    expect((await s.readExtra(hash))!.equals(bytes)).toBe(true);
-    await s.close();
-  });
-  it('putExtra over a rotted extra (never read in between) replaces it instead of answering "present"', async () => {
-    const s = await openWith(t.dir);
-    await s.putExtra(hash, bytes); flipAt(file(t.dir), 3);
-    expect(await s.putExtra(hash, bytes)).toBe('stored');
-    expect(fs.readFileSync(file(t.dir)).equals(bytes)).toBe(true);
-    expect(await s.putExtra(hash, bytes)).toBe('present');
-    await s.close();
-  });
-  it('N11: a total cap on extras refuses loudly', async () => {
-    const s = await openWith(t.dir, V(1), { maxExtrasBytes: 150 });
-    await s.putExtra(hash, bytes);
-    const b2 = Buffer.from('y'.repeat(100));
-    await rejects(s.putExtra(createHash('sha256').update(b2).digest('hex'), b2), 'limit');
-    await s.close();
-  });
-});
-
-// ---------------------------------------------------------------------------------------------- N9 / N14
 describe('N9/N14: the lock never locks the user out', () => {
   const lockPath = () => path.join(t.dir, 'LOCK');
   const bootId = () => (process.platform === 'linux' ? fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() : null);

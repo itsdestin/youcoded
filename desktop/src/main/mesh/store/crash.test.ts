@@ -223,24 +223,6 @@ describe('kill at every disk operation', () => {
       },
     });
   }, HANG_ONLY_TIMEOUT_MS);
-
-  it('putExtra: absent or complete, never half', async () => {
-    const bytes = Buffer.from('synthetic extra body');
-    const hash = createHash('sha256').update(bytes).digest('hex');
-    const r = await sweep({
-      name: 'extra',
-      setup: (root) => plainSetup(root),
-      run: async (s) => { await s.putExtra(hash, bytes); },
-      check: async (root) => {
-        const s = await ChatStore.open(root);
-        const got = await s.readExtra(hash);
-        if (got) expect(got.equals(bytes)).toBe(true);
-        expect(await s.putExtra(hash, bytes)).toMatch(/stored|present/);
-        expect((await s.readExtra(hash))!.equals(bytes)).toBe(true);
-        await s.close();
-      },
-    });
-  }, HANG_ONLY_TIMEOUT_MS);
 });
 
 // ------------------------------------------------------------------------------------------------ second-round sweeps
@@ -325,7 +307,6 @@ describe('a full disk at every space-allocating operation (N5)', () => {
       await s.registerVersion(V(1), { chatId: CHAT, runtime: 'claude-code' });
       let at = 0;
       for (const n of [4, 5, 5, conv.length - 14]) { await s.append(V(1), 0, at, conv.slice(at, at + n)); at += n; p.acked = at; }
-      await s.putExtra(createHash('sha256').update('x').digest('hex'), Buffer.from('x'));
       await s.appendControl({ id: createHash('sha256').update('c').digest('hex'), chat: CHAT, seen: [], body: Buffer.from('c') });
     };
     // count the space-allocating operations of one clean run
