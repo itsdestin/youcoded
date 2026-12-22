@@ -159,6 +159,15 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
     });
     return () => { off?.(); };
   }, []);
+  // And after the model runner installs: the local provider is not ready until then (setup installs it in the background).
+  const runnerInstalled = useRef(false);
+  useEffect(() => {
+    const off = window.claude?.engine?.onStatusChanged?.((s: { installed?: boolean }) => {
+      if (s?.installed && !runnerInstalled.current) setDownloaded((n) => n + 1);
+      runnerInstalled.current = !!s?.installed;
+    });
+    return () => { off?.(); };
+  }, []);
   useEffect(() => {
     if (!nativeSupported || runtime !== 'native' || !active) return;
     let cancelled = false;
