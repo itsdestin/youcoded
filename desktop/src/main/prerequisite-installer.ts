@@ -29,14 +29,20 @@ export function shouldUseShell(cmd: string, platform: NodeJS.Platform): boolean 
   return platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
 }
 
-function runCommand(
+/** cmd.exe splits an unquoted path at its spaces, so a shelled command is quoted. */
+export function commandForExec(cmd: string, platform: NodeJS.Platform): { file: string; shell: boolean } {
+  const shell = shouldUseShell(cmd, platform);
+  return { file: shell ? `"${cmd}"` : cmd, shell };
+}
+
+export function runCommand(
   cmd: string,
   args: string[] = [],
   opts: ExecFileOptions = {},
 ): Promise<{ stdout: string; stderr: string }> {
-  const needsShell = shouldUseShell(cmd, process.platform);
+  const { file, shell } = commandForExec(cmd, process.platform);
   // We never pass `encoding: 'buffer'`, so stdout/stderr are strings.
-  return execFileAsync(cmd, args, { ...opts, shell: needsShell }) as Promise<{
+  return execFileAsync(file, args, { ...opts, shell }) as Promise<{
     stdout: string;
     stderr: string;
   }>;
