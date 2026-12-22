@@ -12,12 +12,18 @@ describe('claudeRefusal', () => {
 
   it('installs it when missing, and carries on', async () => {
     const install = vi.fn(async () => ({ success: true }));
-    expect(await claudeRefusal(() => false, install)).toBeNull();
+    expect(await claudeRefusal(() => false, install, async () => true)).toBeNull();
     expect(install).toHaveBeenCalledTimes(1);
   });
 
+  it('says there is no internet instead of trying to install', async () => {
+    const install = vi.fn(async () => ({ success: true }));
+    expect(await claudeRefusal(() => false, install, async () => false)).toContain("no internet connection");
+    expect(install).not.toHaveBeenCalled();
+  });
+
   it('gives one plain sentence when that fails, never the installer\'s command', async () => {
-    const answer = await claudeRefusal(() => false, async () => ({ success: false, error: 'Command failed: bash -c curl' }));
+    const answer = await claudeRefusal(() => false, async () => ({ success: false, error: 'Command failed: bash -c curl' }), async () => true);
     expect(answer).toBe("Claude Code couldn't be installed. Install it from Settings to see why.");
   });
 });

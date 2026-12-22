@@ -8,6 +8,7 @@ import https from 'https';
 import { log } from './logger';
 import { withoutInheritedSession } from './inherited-session-env';
 import { sha256Hex } from './file-digest';
+import { checkInternet } from './network-check';
 
 // Strips ANSI escapes so the login URL regex survives the CLI's styled PTY output.
 function stripAnsi(s: string): string {
@@ -315,8 +316,11 @@ function claudeCommandPresent(): boolean {
 }
 
 /** For a chat about to start: installs Claude Code if it is missing. null, else the sentence to show. */
-export async function claudeRefusal(present: () => boolean = claudeCommandPresent, install: typeof installClaude = installClaude): Promise<string | null> {
-  if (present() || (await install()).success) return null;
+export async function claudeRefusal(present: () => boolean = claudeCommandPresent, install: typeof installClaude = installClaude, online: () => Promise<boolean> = checkInternet): Promise<string | null> {
+  if (present()) return null;
+  // Said first: offline, the reason is not something Settings would explain any better.
+  if (!(await online())) return "Claude Code isn't installed and there's no internet connection. Connect, then try again.";
+  if ((await install()).success) return null;
   return "Claude Code couldn't be installed. Install it from Settings to see why.";
 }
 
