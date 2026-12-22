@@ -56,6 +56,7 @@ import { meshHost, notifyHostMeta } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
 import { reportFailure } from '../report-failure';
 import { log } from '../logger';
+import { SEND_REFUSALS } from '../../shared/send-refusal';
 import { answerAfterStoppedRefusal } from '../claude-stopped-refusal';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
@@ -492,6 +493,11 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({
     name: IPC.TERMINAL_REPAINT, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
     handler: ({ sessionId }, ctx) => { ops().requestTerminalRepaint(sessionId, ctx.sender?.id); },
+  }),
+  // WHY a channel: the window's console never reaches desktop.log. Only a known reason is written, never message text.
+  defineChannel({
+    name: IPC.NOTE_SEND_REFUSED, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
+    handler: ({ sessionId, reason }) => { if ((SEND_REFUSALS as readonly string[]).includes(reason)) log('INFO', 'Send', 'Send refused', { sessionId: String(sessionId).slice(0, 64), reason }); },
   }),
   // One device at a time answers a menu by verified navigation — the SAME lock the computer's windows use.
   defineChannel({ name: IPC.SESSION_MENU_LOCK, kind: 'handle', handler: ({ sessionId, holder, action }) => menuAnswerLock.handle(sessionId, holder, action) }),

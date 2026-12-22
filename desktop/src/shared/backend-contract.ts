@@ -125,6 +125,8 @@ export const IPC = {
   TERMINAL_READY: 'session:terminal-ready',
   // Fire-and-forget, renderer -> main: this terminal finished parsing N characters of output. Drives PTY flow control (pty-worker.js).
   TERMINAL_ACK: 'session:terminal-ack',
+  // Fire-and-forget: a send from the message box was refused (shared/send-refusal.ts). A reason, never the message.
+  NOTE_SEND_REFUSED: 'session:note-send-refused',
   // Fire-and-forget, renderer -> main: a hidden window's backlog was cut; ask the program to repaint (worker size nudge).
   TERMINAL_REPAINT: 'session:terminal-repaint',
   // Main -> Renderer
@@ -1173,6 +1175,7 @@ interface SessionBridge {
    *  Fire-and-forget. A desktop window sends it to main; a remote client / the phone app drops it (only the
    *  desktop's own window may brake a program, so a slow phone can never stall it). */
   ackOutput(sessionId: string, chars: number): void;
+  noteSendRefused(sessionId: string, reason: import('./send-refusal').SendRefusal): void;
   /** Ask the program to repaint once after a hidden window's backlog was cut. Desktop window only; a no-op for remote clients. */
   requestRepaint(sessionId: string): void;
   respondToPermission(requestId: string, decision: object): Promise<boolean>;

@@ -2393,6 +2393,7 @@ export function installShim(): void {
       // A phone or browser paired to the desktop must never brake the program (a slow phone would stall the
       // desktop), and the phone app's own PTY runtime has no worker to brake. The host also ignores the
       // message, so this sends nothing at all.
+      noteSendRefused: (_sessionId: string, _reason: string) => {},
       ackOutput: (_sessionId: string, _chars: number) => {},
       // Same reason: only the desktop's own window may nudge the PTY size (a phone must not resize the desktop's terminal).
       requestRepaint: (_sessionId: string) => {},

@@ -78,6 +78,7 @@ const IPC = {
   SKILLS_INSTALL_MANY: 'skills:install-many',
   TERMINAL_READY: 'session:terminal-ready',
   TERMINAL_ACK: 'session:terminal-ack',
+  NOTE_SEND_REFUSED: 'session:note-send-refused',
   TERMINAL_REPAINT: 'session:terminal-repaint',
   SESSION_CREATED: 'session:created',
   SESSION_DESTROYED: 'session:destroyed',
@@ -1200,6 +1201,8 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.send(IPC.TERMINAL_READY, { sessionId }),
     // Flow control: "this terminal finished drawing `chars` characters" — lets main lift the brake on a
     // flooding program. Fire-and-forget; only a window the session routes to is believed (terminal-output-router.ts).
+    noteSendRefused: (sessionId: string, reason: string) =>
+      ipcRenderer.send(IPC.NOTE_SEND_REFUSED, { sessionId, reason }),
     ackOutput: (sessionId: string, chars: number) =>
       ipcRenderer.send(IPC.TERMINAL_ACK, { sessionId, chars }),
     // A hidden window's backlog was cut: ask the program to repaint once (main arbitrates the size nudge).

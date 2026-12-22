@@ -38,6 +38,7 @@ export interface SessionChannelTypes {
   // Terminal flow control (desktop window only; a phone's copy is refused silently, so a slow phone can never brake the desktop's program).
   'session:terminal-ack': { request: { sessionId: string; chars: number }; response: void };
   'session:terminal-repaint': { request: { sessionId: string }; response: void };
+  'session:note-send-refused': { request: { sessionId: string; reason: string }; response: void };
   'models:available': { request: { sessionId: string }; response: import('../main/ipc/peer-actions').HostModels };
   'mode:set': { request: { sessionId: string; setting: 'fast' | 'effort'; value: string }; response: { status: 'done' } | { status: 'refused'; reason: string; message: string } };
   'mode:cycle': { request: { sessionId: string }; response: { status: 'done' } | { status: 'refused'; reason: string; message: string } };

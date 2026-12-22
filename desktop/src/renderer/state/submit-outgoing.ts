@@ -24,6 +24,7 @@ import { SEND_HELD_BACK, movingSentence, CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANS
 import { announce } from '../utils/announce';
 import { onLateDelivered } from './watch-state';
 import { noteNotSent, clearNotSent } from './watch-not-sent';
+import { noteSendRefused } from './send-refusal-log';
 
 /** The gap between attached-file paths sent to Claude Code: longer than Ink's 500 ms paste window, so each path is its own paste (verified on a 4-image send). */
 const FILE_GAP_MS = 600;
@@ -180,6 +181,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // WHY the tab's state when the reply arrives is NOT consulted (review 2): a send made on a live tab whose answer is "unavailable" or never comes may well have been recorded; that the tab has ended since says nothing
     // about it, and calling it "back in the box" while the chat holds it would show the words twice. An unknown outcome keeps its own notice and the older "refill an empty box" recovery.
     const definite = error instanceof QueueSendNotice && (error.moving || !error.strip);
+    if (definite) noteSendRefused(error.moving ? 'chat-moving' : 'host-refused', o.sessionId);
     if (definite) { putWordsBack({ sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: o.paths }); if (request) clearPendingQueueSend(o.sessionId, request); }
     else window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail: { sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: [...o.paths] } }));
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
