@@ -98,6 +98,8 @@ export interface InputBarHandle {
 interface Props {
   sessionId: string;
   disabled?: boolean;
+  /** The hint a switched-off box shows. */
+  disabledReason?: string;
   /** Keep the draft editable while refusing every submit path during a freshness check. */
   sendBlocked?: boolean;
   minimal?: boolean;
@@ -163,7 +165,7 @@ function fileNameFromPath(p: string): string {
 
 const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
 
-const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
+const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, disabledReason = 'Waiting for approval...', sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
   const startup = useNativeStartup(provider === 'native' ? sessionId : null);
   const sendBlocked = externalSendBlocked || nativeStartupBlocked(startup);
   const draftAuthority = useRef(createQueueDraft(sessionId));
@@ -1265,7 +1267,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             onBlur={releaseSpaceHold}
             onPaste={handlePaste}
             // Never names the model or provider (utils/assistant-name.ts).
-            placeholder={disabled ? 'Waiting for approval...' : voiceListening ? (voiceStyle.feedback === 'placeholder' ? '' : 'Listening…') : 'Message your assistant...'}
+            placeholder={disabled ? disabledReason : voiceListening ? (voiceStyle.feedback === 'placeholder' ? '' : 'Listening…') : 'Message your assistant...'}
             disabled={disabled}
             // Text color is transparent so the mirror div behind it shows
             // through (with animated keyword spans). caret-color keeps the
