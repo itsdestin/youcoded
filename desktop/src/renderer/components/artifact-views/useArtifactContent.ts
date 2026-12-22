@@ -5,6 +5,7 @@ import type { ArtifactContentInfo, ArtifactContentState } from './ActiveArtifact
 import { rendersFromBytesOnly } from './RendererRegistry';
 // Error codes → words, shared with the tapped-path note.
 import { describeReadError } from './read-error-copy';
+import { plainMessage } from '../../utils/ipc-error';
 
 export interface UseArtifactContentResult {
   content: string | null;
@@ -100,7 +101,7 @@ export function useArtifactContent(
     }).catch((e: any) => {
       // A rejected invoke is a read failure, not a deletion.
       if (!cancelled && deliveryScope.active) {
-        setContentState({ phase: 'error', message: describeReadError(e?.message ?? e) });
+        setContentState({ phase: 'error', message: describeReadError(plainMessage(e, 'unknown error')) });
       }
     });
     return () => { cancelled = true; };

@@ -352,8 +352,20 @@ export async function readArtifactText(
     fullPath = resolved;
   }
 
+  // What the system refuses or cannot find is an answer, not a thrown system message.
+  const refusedBySystem = (e: any) => {
+    if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') return { ok: true as const, ...trusted, artifact: artifact ?? null, content: null, orphan: true };
+    if (e?.code === 'EACCES' || e?.code === 'EPERM') return { ok: false as const, error: 'permission-denied' };
+    throw e;
+  };
+
   // All judged on the RESOLVED path.
-  const readAuth = await authorizeArtifactRead(projectRoot, fullPath, !artifact || artifact.kind === 'internal');
+  let readAuth: Awaited<ReturnType<typeof authorizeArtifactRead>>;
+  try {
+    readAuth = await authorizeArtifactRead(projectRoot, fullPath, !artifact || artifact.kind === 'internal');
+  } catch (e: any) {
+    return refusedBySystem(e);
+  }
   if (!readAuth.ok) {
     if ('orphan' in readAuth) return { ok: true, ...trusted, artifact: artifact ?? null, content: null, orphan: true };
     return { ok: false, error: readAuth.error };
@@ -365,8 +377,7 @@ export async function readArtifactText(
   try {
     opened = await openRegularFile(realPath);
   } catch (e: any) {
-    if (e.code !== 'ENOENT') throw e;
-    return { ok: true, ...trusted, artifact: artifact ?? null, content: null, orphan: true };
+    return refusedBySystem(e);
   }
   if (!opened) return { ok: false, error: 'not-a-file', ...trusted };
   const { fh, st } = opened;
