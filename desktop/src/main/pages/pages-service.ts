@@ -197,7 +197,7 @@ class PagesService {
     const info = await this.store.connectionsOf(pageId);
     const pageKey = await this.store.approvalKeyFor(pageId);
     if (!store || !info || !pageKey) return null;
-    const records = await this.approvalsInForce(id, pageKey).catch(() => ({} as Record<string, PageApproval>));
+    const records = await this.approvalsInForce(pageId, pageKey).catch(() => ({} as Record<string, PageApproval>));
     const lines: FileLine[] = info.connections.flatMap((c) => (c.kind === 'files' && records[c.id]?.fingerprint === fingerprint(c)
       ? [{ id: c.id, level: c.level, access: c.access, ...(c.types ? { types: c.types } : {}) }] : []));
     const { folders, remembered } = await store.filesFor(pageKey);
