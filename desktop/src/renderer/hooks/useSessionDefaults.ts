@@ -45,24 +45,28 @@ export function useEditableSessionDefaults(settingsOpen: boolean) {
   const answered = useRef(false);
   const markLoaded = useCallback(() => { if (!answered.current) { answered.current = true; setLoaded(true); } }, []);
   // A value shown ahead of the file must be replaced by whatever the file says next, so it counts as "shown" here too.
-  const setDefaults = useCallback((next: SessionDefaults) => {
+  const show = useCallback((next: SessionDefaults) => {
     shownJson.current = JSON.stringify(next);
     setShown(next);
   }, []);
+  // WHY counted: a read asked before a change can answer after it, with the value from before the change.
+  const changes = useRef(0);
+  const setDefaults = useCallback((next: SessionDefaults) => { changes.current++; show(next); }, [show]);
   // A failed read keeps what is shown: an unknown answer is not "no defaults".
   const load = useCallback(() => {
     const read = window.claude?.defaults?.get?.();
     if (!read) { markLoaded(); return; }
+    const asked = changes.current;
     read.then((defs: any) => {
       // Only a real change is stored. WHY: this runs on every window focus, and a fresh
       // object with the same values would redraw the whole app on each switch back to it.
       // The file is a few small JSON fields, so comparing their JSON is exact and cheap.
-      if (!defs) return;
+      if (!defs || asked !== changes.current) return;
       const json = JSON.stringify(defs);
       if (json === shownJson.current) return;
-      setDefaults(defs);
+      show(defs);
     }).catch(() => {}).finally(markLoaded);
-  }, [setDefaults, markLoaded]);
+  }, [show, markLoaded]);
   useEffect(() => { load(); }, [settingsOpen, load]);
   useOnRemoteReconnect(load);
   useEffect(() => {
