@@ -78,13 +78,14 @@ export async function repeatedPromptsOf(file: string): Promise<number> {
  */
 export async function lastReplyLine(store: ChatStore, version: Buffer, from: number, to: number, runtime: 'claude-code' | 'native' = 'claude-code'): Promise<number | null | 'evicted'> {
   if (runtime !== 'claude-code' || to <= from) return null;   // (a native turn's end is confirmed by its own line)
-  let last: number | null = null;
-  for (let a = from; a < to; a += 512) {
-    const batch = await store.read(version, 0, a, Math.min(to, a + 512));
+  // WHY from the END backwards: the last reply is almost always within a few lines of `to`; reading forwards went through the whole chat first (about a second for 60 MB)
+  for (let b = to; b > from; b -= 512) {
+    const a = Math.max(from, b - 512);
+    const batch = await store.read(version, 0, a, b);
     if (batch === 'evicted') return 'evicted';
-    for (let i = 0; i < batch.length; i++) if (analyseLine(runtime, batch[i]).endLooking) last = a + i;
+    for (let i = batch.length - 1; i >= 0; i--) if (analyseLine(runtime, batch[i]).endLooking) return a + i;
   }
-  return last;
+  return null;
 }
 
 /**
