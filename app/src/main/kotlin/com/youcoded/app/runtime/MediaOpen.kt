@@ -3,12 +3,8 @@ package com.youcoded.app.runtime
 import java.io.File
 
 /**
- * Which made file the phone may hand to its own viewer (card 267 task 11).
- *
- * WHY a check on the phone as well as in the backend: the backend already resolves the file from its own list of made files and never takes a
- * path from the page, but the sharing door (FileProvider) is the one place a file leaves the app's private folder, so it only ever opens a picture,
- * sound or video that sits in a folder the media tools write to (a project's "Generated Media", or Pictures/YouCoded for a chat with no project).
- * Pure Kotlin on purpose: unit-tested without a phone.
+ * Which made file may go to the phone's viewer. Checked here too because FileProvider is the one way
+ * out of the private folder: only media in the folders the media tools write to. No Android, for tests.
  */
 object MediaOpen {
     sealed class Decision {
@@ -41,11 +37,7 @@ object MediaOpen {
         return Decision.Allowed(file, mime)
     }
 
-    /**
-     * A private copy for the viewer to read: cache/mediaopen/<random>.<ext>. WHY a copy (review 2026-12-13): the check above and the read by the viewer
-     * are separate moments; a file swapped in between would be handed out unchecked. The viewer only ever gets this copy, and the provider shares only
-     * that folder. Earlier copies are deleted on each call, so nothing lingers in the cache.
-     */
+    /** The viewer gets a fresh copy, so a file swapped after the check is never shared; old copies are deleted. */
     fun copyForViewer(allowed: Decision.Allowed, cacheDir: File, token: String): File {
         val dir = File(cacheDir, "mediaopen").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }

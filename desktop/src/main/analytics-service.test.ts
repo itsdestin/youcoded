@@ -279,8 +279,8 @@ describe("analytics-service setup milestones and the opt-out notice", () => {
     const svc = await importFresh();
     await svc.runAnalyticsOnLaunch(); // fresh install: first_open goes out
     await vi.waitFor(() => expect(to("/app/milestone")).toHaveLength(1));
-    // WHY only a milestone request takes `release`: any other request (a heartbeat) answered at once used to overwrite
-    // it, so release() finished the wrong request and the held milestone never settled (15 s timeout on GitHub, 2026-12-21).
+    // Only a milestone request takes `release`: a heartbeat answered at once must not overwrite it,
+    // or the held milestone never settles.
     globalThis.fetch = vi.fn((url: string) => new Promise((resolve) => {
       const done = () => resolve(new Response("{}", { status: 200 }));
       if (String(url).endsWith("/app/milestone")) release = done; else done();
@@ -345,10 +345,8 @@ describe("analytics-service daily heartbeat while open", () => {
     vi.setSystemTime(new Date(Date.UTC(2026, 8, 16, 20, 0, 0)));
     const svc = await importFresh();
     const beats = () => to("/app/heartbeat").length;
-    // WHY wait for the next wake-up to exist before moving the fake clock: after a heartbeat is sent, the run
-    // still does real file work (the setup-milestone flush) and only then schedules its next wake-up. On a slow
-    // Windows runner the clock used to jump ahead first, so the wake-up was set from 23:00 and midnight was
-    // never reached (nightly 2026-11-25: "expected 1 to be 2").
+    // Wait for the next wake-up to be scheduled before moving the fake clock: after a heartbeat the run does real
+    // file work first, and on a slow runner the clock would jump ahead and midnight never be reached.
     const nextWakeUpSet = () => vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
 
     svc.startDailyHeartbeat();

@@ -2,9 +2,8 @@ import { describe, it, expect } from 'vitest';
 import path from 'path';
 import { readSource } from './helpers/guard-scope';
 
-// Pins the Auto-Title reminder's message block in hook-scripts/title-update.sh.
-// Android clean rebuild (2026-10-14): the phone runs the desktop backend and installs these same
-// hook scripts, so there is no second copy to keep identical; only the branch structure is pinned.
+// Pins the Auto-Title reminder's branch structure in hook-scripts/title-update.sh (desktop and phone
+// install the same script).
 
 const desktopCopy = path.resolve(__dirname, '..', 'hook-scripts', 'title-update.sh');
 

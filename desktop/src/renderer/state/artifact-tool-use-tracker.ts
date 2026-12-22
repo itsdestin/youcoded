@@ -3,70 +3,46 @@ import { resolveTrackedPath } from '../../shared/artifacts/resolve-tracked-path'
 import type { TranscriptEvent } from '../../shared/types';
 
 /**
- * The artifact tracker: turns Write/Edit/MultiEdit/Read tool-use transcript
- * events into `appendVersion` calls so the file shows up in the Session Drawer,
- * then refreshes that session's drawer list from the sidecar. It also listens
- * for `tool-result` events to record SendUserFile deliveries — see the
- * "delivered" handling below.
+ * Turns Write/Edit/MultiEdit/Read tool-use events into `appendVersion` calls and refreshes
+ * that session's drawer list; `tool-result` events record SendUserFile deliveries.
  *
- * Extracted from App.tsx (2026-08-15) so it can be pinned by a test. It has no
- * React in it: App.tsx builds one with `createArtifactToolUseTracker(deps)`,
- * feeds it every transcript event, and disposes it on unmount.
- *
- * WHY the refresh is debounced per session, not fired per event: the tracker
- * cannot tell replayed history from live events — opening an old conversation
- * delivers every tool call it ever made through this same handler in one burst
- * (~1,000 for a long session). One `listSession` per event was ~1,000 full
- * reads of a multi-MB sidecar in the main process, on top of the appends; the
- * drawer only needs the state after the burst settles. Appends themselves are
- * coalesced on the main-process side (artifact-store.ts appendVersion queue).
+ * The refresh is debounced per session: opening an old conversation replays every tool
+ * call in one burst, and one listSession per event reads a multi-MB sidecar each time.
  */
 
-export interface TrackerAppendArgs {
+interface TrackerAppendArgs {
   path: string;
   kind: 'internal' | 'external';
   absolutePath: string | null;
   type: 'create' | 'edit' | 'read' | 'delivered';
   author: 'agent';
-  /** Transcript tool_use id — appendVersion's replay-dedupe key. */
   toolUseId?: string;
 }
 
 export interface ArtifactToolUseTrackerDeps {
-  /** Sessions as the renderer currently knows them (id + cwd are all we read). */
   getSessions: () => ReadonlyArray<{ id: string; cwd?: string }> | undefined;
-  /** The drawer's current artifact list for a session (read-dedupe source). */
   getSessionArtifacts: (sessionId: string) => ReadonlyArray<{ kind: string; path?: string; absolutePath?: string | null }>;
   appendVersion: (projectRoot: string, sessionId: string, args: TrackerAppendArgs) => Promise<unknown>;
   listSession: (sessionId: string, projectRoot: string) => Promise<{ ok?: boolean; artifacts?: unknown[] } | undefined>;
-  /** Receives the refreshed list for a session. */
   onSessionArtifacts: (sessionId: string, artifacts: unknown[]) => void;
-  /** Trailing debounce for the per-session refresh. */
   refreshDelayMs?: number;
   log?: (message: string, error: unknown) => void;
 }
 
 export interface ArtifactToolUseTracker {
-  // WHY a TranscriptEvent, not `unknown` (M5): App feeds it the live event stream, so the
-  // field reads below are compiler-checked per event type. The `?.` guards stay for a
-  // malformed wire event.
   handle: (event: TranscriptEvent) => void;
   dispose: () => void;
 }
 
 const DEFAULT_REFRESH_DELAY_MS = 250;
 const TRACKED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'Read', 'SendUserFile'];
-// SendUserFile calls wait for their RESULT: the tool fails on a missing path,
-// and recording at call time would create a "delivered" artifact of a file
-// that does not exist (the renderer cannot check disk). Bounded so a session
-// that dies between call and result cannot grow it forever.
+// SendUserFile is recorded on its RESULT: it fails on a missing path, which the renderer
+// cannot check. Capped so sessions dying mid-call cannot grow it.
 const PENDING_DELIVERIES_CAP = 200;
 
 export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): ArtifactToolUseTracker {
   const refreshDelayMs = deps.refreshDelayMs ?? DEFAULT_REFRESH_DELAY_MS;
   const log = deps.log ?? ((m, e) => console.error(m, e));
-  // One pending refresh per session, keyed by sessionId; re-armed on every
-  // settled append so the drawer refreshes once after the burst.
   const pendingRefresh = new Map<string, { timer: ReturnType<typeof setTimeout>; projectRoot: string }>();
   let disposed = false;
 
@@ -85,13 +61,11 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
     const pending = pendingDeliveries.get(toolUseId);
     if (!pending) return;
     pendingDeliveries.delete(toolUseId);
-    if (isError) return;                                   // nothing was sent — nothing to record
+    if (isError) return;
     const session = deps.getSessions()?.find?.((s) => s.id === pending.sessionId);
     const projectRoot: string = session?.cwd ?? '';
     if (!projectRoot) return;
-    // One append per file, all sharing the call's toolUseId: main's replay
-    // dedupe is per artifact record, so a 4-file call yields 4 records and a
-    // replayed transcript adds nothing.
+    // One append per file sharing the toolUseId: main dedupes replays per artifact record.
     const appends = pending.files.map((file) => {
       const resolved = resolveTrackedPath(file, projectRoot);
       const args: TrackerAppendArgs = {
@@ -114,10 +88,8 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
       Promise.resolve(deps.listSession(sessionId, projectRoot))
         .then((res) => {
           if (disposed) return;
-          // WHY: the append + list round trip can finish after the tab closed.
-          // Loading it then would re-create the list App just freed
-          // (SESSION_REMOVED) for a tab that no longer exists. A resumed
-          // conversation that reuses the id is back in the list, so it loads.
+          // The tab may have closed meanwhile; loading would re-create the list
+          // SESSION_REMOVED just freed.
           if (!deps.getSessions()?.some?.((s) => s.id === sessionId)) return;
           if (res && res.ok && Array.isArray(res.artifacts)) deps.onSessionArtifacts(sessionId, res.artifacts);
         })
@@ -139,23 +111,17 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
     const targetPath = (typeof input.file_path === 'string' && input.file_path) || (typeof input.path === 'string' && input.path) || '';
     if (!targetPath) return;
 
-    // Reads are tracked for DOCUMENTS only (plans, notes, mockups, images) so
-    // the tool card becomes openable — code/config reads would flood the
-    // drawer and aren't what the artifact viewer is for. Writes/Edits track
-    // everything (they're genuine changes Claude made).
+    // Reads are tracked for documents only; code and config reads would flood the drawer.
     if (isRead && categorizeArtifact(targetPath) !== 'document') return;
 
-    // Resolve cwd by looking up the session — transcript events don't carry cwd.
+    // Transcript events don't carry cwd.
     const session = deps.getSessions()?.find?.((s) => s.id === event.sessionId);
     const projectRoot: string = session?.cwd ?? '';
     if (!projectRoot) return;
     const sessionId = event.sessionId;
 
-    // Dedup reads: only the FIRST read of a doc this session appends a 'read'
-    // version. Skip if the file is already a known session artifact (already
-    // written/edited/read this session) so repeated reads don't stack version
-    // noise or bump lastModified on a real artifact. (Replays of the SAME
-    // tool call are deduped by toolUseId inside appendVersion.)
+    // Only the first read of a doc appends a 'read' version, so repeats don't stack or
+    // bump lastModified on a real artifact.
     if (isRead) {
       const known = deps.getSessionArtifacts(sessionId) ?? [];
       const tnorm = targetPath.replace(/\\/g, '/');
@@ -167,18 +133,10 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
       if (already) return;
     }
 
-    // Determine internal vs external. The Session Drawer shows BOTH (a
-    // session's activity log includes anything Claude touched); Project View
-    // filters externals out unless they're in manualIncludes.
-    //
-    // resolveTrackedPath also REMAPS cross-device paths: a resumed conversation
-    // replays a transcript whose absolute paths were recorded on ANOTHER device
-    // (Windows `C:\…\<project>\file` resumed on Linux). Without the remap those
-    // synced files mis-filed as external → showed "deleted" in the artifact
-    // viewer even though the file is right there under the local root.
+    // resolveTrackedPath decides internal vs external and remaps paths recorded on another
+    // device (a resumed conversation), which would otherwise show as "deleted".
     const resolved = resolveTrackedPath(targetPath, projectRoot);
 
-    // Read → 'read' (viewed, not modified); Write → 'create'; Edit/MultiEdit → 'edit'.
     const versionType: 'create' | 'edit' | 'read' =
       isRead ? 'read' : toolName === 'Write' ? 'create' : 'edit';
 

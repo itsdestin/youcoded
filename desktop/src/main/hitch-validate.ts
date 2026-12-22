@@ -1,9 +1,5 @@
-// Validation of what a renderer sends the hitch recorder (see hitch-recorder.ts header).
-// WHY a strict re-build instead of a filter: the batch crosses a trust boundary. A compromised
-// renderer must not be able to write arbitrary data, long text or a flood into the file, so
-// nothing from the wire is copied through — every output field is rebuilt from a known list,
-// numbers are range-checked, every string is an enum or a tight pattern (free text is dropped, not trimmed)
-// and anything unexpected is dropped on the floor.
+// Validation of what a renderer sends the hitch recorder. The batch crosses a trust boundary: nothing is copied
+// through. Every field is rebuilt, numbers range-checked, strings an enum or tight pattern (free text is dropped).
 
 /** No frame or interaction lasts longer than this: a longer one spans a suspend/resume and is rejected, not recorded. */
 const MAX_MS = 120_000;
@@ -12,8 +8,7 @@ export const MAX_ENTRIES_PER_BATCH = 100;
 const INVOKER_TYPES = new Set(['classic-script', 'module-script', 'event-listener', 'user-callback', 'resolve-promise', 'reject-promise']);
 const FN_RE = /^[A-Za-z_$][\w$.]{0,59}$/;
 const SRC_RE = /^[\w.-]{1,60}\.(js|mjs)$/;
-// WHY a shape, not a character set (integration re-check 2026-10-05): the window already reduces an invoker to url / TAG.onevent / a short
-// API name ("Window.requestAnimationFrame"); main re-enforces exactly that, so a charset-clean free string (a token, a one-word draft) is "other".
+// A shape, not a character set: url / TAG.onevent / short API name, so a token or one-word draft reads as "other".
 const IV_RE = /^(?:url|other|[A-Za-z][A-Za-z0-9-]{0,19}\.on[a-z]{1,20}|[A-Za-z]{1,30}(?:[.:][A-Za-z]{1,30})?)$/;
 const EVENT_TYPES = new Set(['keydown', 'pointerdown', 'pointerup', 'click', 'input']);
 const TARGETS = new Set(['composer', 'terminal', 'chat', 'text-input', 'other']);
@@ -27,10 +22,8 @@ type CleanEntry =
   | { k: 'frame'; t: number; d: number; b: number; sl: number; rd: number; inp: boolean; sc: CleanScript[]; ctx: CleanCtx }
   | { k: 'task'; t: number; d: number; ctx: CleanCtx }
   | { k: 'event'; t: number; type: string; d: number; delay: number; proc: number; pres: number; tgt: string; ctx: CleanCtx };
-// SWITCH MARKS (2026-10-05): one line per session switch. Kept in its OWN array (batch.sw), not in `entries`, because a switch has
-// no duration of its own to rate-limit by and has its own, more generous, per-minute cap (see hitch-recorder.ts). EVERY string is an
-// enum from this file; there is no free-text slot, so no session id/name/path can reach the line — the window uses the session id
-// only to find the pane in memory and never sends it.
+// One line per session switch, in its own array (batch.sw) with its own per-minute cap. Every string is an enum:
+// no session id, name or path can reach the file.
 const SWITCH_CAUSES = ['pill', 'menu', 'key', 'drawer', 'auto', 'other'] as const;
 const SWITCH_VIEWS = new Set(['chat', 'terminal']);
 const SWITCH_KINDS = new Set(['claude', 'native', 'shell', 'antigravity']);

@@ -1,13 +1,7 @@
 #!/usr/bin/env node
-// first-draw-scroll-probe — prints the numbers behind the "first-draw-stability" journey
-// (desktop/tests/journeys/first-draw-stability.json, which runs in scripts/verify.sh and FAILS on a jump).
-// Use this when you want the figures, against a running UI Workbench, with a longer conversation:
-//
-//   bash scripts/run-workbench.sh <worktree>          # note the port it prints
-//   node desktop/scripts/first-draw-scroll-probe.mjs http://127.0.0.1:<port> [--turns 60]
-//
-// It evaluates the SAME in-page script as the journey (tests/journeys/first-draw-stability.check.js) through
-// scripts/ui-probe.mjs. Exit 1 when a bound fails.
+// Prints the numbers behind the first-draw-stability journey (tests/journeys/), against a running
+// Workbench: node scripts/first-draw-scroll-probe.mjs http://127.0.0.1:<port> [--turns 60]
+// Exit 1 when a bound fails.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

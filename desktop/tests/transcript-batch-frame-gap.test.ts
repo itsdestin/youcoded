@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 //
-// How many times a second a streaming reply redraws the chat must not depend on the display's refresh rate.
-// Perf fix 5 (2026-10-04): the batcher flushed once per animation frame, so a 180 Hz screen redrew ~150x a second
-// for ~150 words a second (the perf rig with its frame limit lifted: 146 redraws/s, main thread 86% busy, against
-// 60/s and ~45% at 60 Hz). The batcher now waits at least MIN_FLUSH_GAP_MS between frame-driven flushes.
-// These tests drive the REAL batcher with a hand-made display: frames at k/Hz seconds, words arriving at 150/s.
+// A streaming reply's redraw rate must not follow the display's refresh rate, so the batcher
+// waits MIN_FLUSH_GAP_MS between frame-driven flushes. Drives the real batcher on a
+// hand-made display.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { installTranscriptBatcher, type TranscriptBatcher } from '../src/renderer/state/transcript-batch';
 import type { ChatAction } from '../src/renderer/state/chat-types';
@@ -24,9 +22,8 @@ afterEach(() => { window.requestAnimationFrame = realRaf; window.cancelAnimation
 const word = (n: number): ChatAction => ({ type: 'TRANSCRIPT_ASSISTANT_TEXT', sessionId: 's1', uuid: `u${n}`, text: `w${n} `, timestamp: n, partId: 'p1' } as ChatAction);
 
 /**
- * Run `seconds` of a screen at `hz` with `perSec` words arriving evenly. `jitter` shifts every frame timestamp by up to
- * +-jitter ms (a fixed pseudo-random sequence). `switchAt` (seconds) changes the refresh rate to `hz2` from then on.
- * Returns the frame time of every flush (ms) and the number of words pushed.
+ * A screen at `hz` for `seconds` with words arriving evenly; `jitter` shifts frame times,
+ * `switchAt` changes to `hz2`. Returns flush times and words pushed.
  */
 function runScreen(batcher: TranscriptBatcher, flushAt: number[], hz: number, perSec: number, seconds: number, opts: { jitter?: number; stopWordsAt?: number; switchAt?: number; hz2?: number } = {}) {
   let pushed = 0, seed = 12345, t = 0;

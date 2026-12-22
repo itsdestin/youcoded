@@ -1,9 +1,4 @@
-// zip-commands.ts — `zip` and `unzip` for the iPhone's built-in shell.
-//
-// WHY (2026-12-07, card #89, "closer desktop/android parity"): the built-in shell had tar and gzip but no zip, and a
-// zip is what people are actually sent (and what Word, Excel and PowerPoint files are inside). JSZip is already one
-// of the app's own dependencies and is plain JavaScript, so nothing new is shipped. Files are read and written
-// through the shell's own file layer, so the same folders and the same credential rule apply as to every command.
+// zip and unzip with the already-shipped JSZip, through the shell's file layer.
 import JSZip from 'jszip';
 import { defineCommand } from 'just-bash';
 

@@ -1,7 +1,5 @@
-// Which model an inactive chat is continued on (state/past-chat-reader.ts, pastResumeModel).
-// Destin, 2026-12-11: "i dont like that it asks me for a model when i try to send a message/resume a session. the
-// model should already be selected, as i can see the right model in the chip" and "i should be able to change which
-// model i resume with before actually sending a message".
+// Which model an inactive chat is continued on (pastResumeModel): it is already selected from what the
+// chip shows, and can be changed before sending.
 import { describe, it, expect } from 'vitest';
 import { pastPickFits, pastResumeModel } from '../src/renderer/state/past-chat-reader';
 
@@ -27,9 +25,8 @@ describe('the model an inactive chat continues on', () => {
   });
 });
 
-// Review fix after the merge with master (task 40): a family picked on an unopened Antigravity chat's chip used to be
-// accepted and then dropped. It now rides to the resume as an 'antigravity' binding (never the Claude-alias slot,
-// which the Resume list fills with a Claude model even for an Antigravity row).
+// A family picked on an unopened Antigravity chat's chip rides to the resume as an 'antigravity'
+// binding, never the Claude-alias slot (the Resume list fills that with a Claude model).
 describe('an inactive Antigravity chat', () => {
   it('continues on the family picked on the chip', () => {
     expect(pastResumeModel('antigravity', { runtime: 'antigravity', modelId: 'gemini-3-pro' }, null))

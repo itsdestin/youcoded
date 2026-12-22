@@ -1,8 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { runGuardedDiscard } from '../../src/renderer/components/git/discard-guard';
 
-// Pins the 2026-07-22 stale-banner bug: a discard result that lands after the
-// review closed (token bumped) must never write into the reopened view.
+// A discard result landing after the review closed (token bumped) must never write into the reopened view.
 describe('runGuardedDiscard', () => {
   it('surfaces the real error verbatim while the attempt is current', async () => {
     const setError = vi.fn();

@@ -3,10 +3,7 @@ import { getCase, allCaseIds } from '../src/main/harness/eval/cases';
 import { BATTERY_PROMPT } from '../src/main/harness/eval/battery';
 import { WRAP_UP_PROMPT } from '../src/main/harness/eval/run-case';
 
-/** The four cases the claude-md-guidance plan runs. Named here rather than
- *  derived from allCaseIds() so that DELETING one is a test failure — a plan
- *  file naming a case that no longer exists fails at validation, but a plan
- *  file that silently lost a case would just run a smaller matrix. */
+/** The guidance plan's four cases, named rather than derived from allCaseIds() so DELETING one fails here. */
 const GUIDANCE_CASES = ['config-investigation', 'options-proposal', 'port-bump', 'code-explanation'];
 
 describe('case registry', () => {
@@ -43,9 +40,8 @@ describe('case registry', () => {
   });
 
   it('gives every guidance case a wrap-up prompt that is NOT the battery review request', () => {
-    // The battery's wrap-up literally says "write your review of the harness".
-    // Sent at the end of "explain this file", it asks for a deliverable nobody
-    // wanted — and the answer that comes back is what gets graded and paid for.
+    // The battery's "review the harness" wrap-up after "explain this file" would ask for, and grade, an
+    // unwanted deliverable.
     for (const id of GUIDANCE_CASES) {
       const body = getCase(id);
       expect(body.wrapUpPrompt.trim(), `${id} wrap-up`).not.toBe('');
@@ -82,12 +78,8 @@ describe('case registry', () => {
   });
 
   it('asks every guidance rubric question in a form with something to quote either way', () => {
-    // judge.ts DISCARDS a grade whose quote is not found verbatim in the answer,
-    // rather than scoring it low. So a question with no quotable negative comes
-    // back as no grade at all — a blank cell that reads as "nothing found".
-    // Every ask must therefore name what to quote in both directions, and say
-    // which end of the scale is good (a bare "unexplained-jargon: 4" is
-    // unreadable without it).
+    // judge.ts DISCARDS a grade whose quote is not verbatim in the answer, so every ask must name what to
+    // quote in both directions and which end of the scale is good.
     for (const id of GUIDANCE_CASES) {
       const body = getCase(id);
       expect(body.rubric.length, `${id} rubric`).toBeGreaterThanOrEqual(5);
@@ -102,27 +94,15 @@ describe('case registry', () => {
   });
 
   it('shares the same four prose questions across all four guidance cases', () => {
-    // The experiment compares three versions of one block of writing guidance.
-    // If the shared questions drifted apart per case, the arms would no longer
-    // be comparable across cases, which is most of what the plan is for.
+    // Shared questions must not drift per case, or the arms stop being comparable.
     const shared = ['plain-language', 'unexplained-jargon', 'padding', 'evidence-not-assertion'];
     for (const id of GUIDANCE_CASES) {
       expect(getCase(id).rubric.slice(0, 4).map((item) => item.id), `${id} shared rubric`).toEqual(shared);
     }
   });
 
-  // Registry-wide guards, not battery-specific ones: a case added later gets
-  // them for free. A check that reports a verdict about the MODEL on a run the
-  // model never got to take part in is the `notes/pristine.md` failure shape —
-  // a grade for something that never happened — and it must be caught at the
-  // case level, not only in assertions.ts's own tests.
-  //
-  // WHY these runs carry a `user-message` event: `session.send()` emits one
-  // synchronously before the provider is ever called (harness-session.ts
-  // beginTurn) and run-case.ts pushes every event into `events`, so `events: []`
-  // — what this test used to pass — is a shape `runCase` cannot produce. The old
-  // version was green against an impossible input while the real one (below)
-  // reported `failed`.
+  // Registry-wide, so later cases get it: a check must not grade a run the model never took part in. The runs
+  // carry a `user-message` because send() emits one before calling the provider; `events: []` cannot happen.
   const baseRun = {
     label: 'none', modelId: 'none', review: '', toolCalls: 0, asks: 0,
     stepGates: 0, fixtureRoot: '', outcome: 'no-review' as const,

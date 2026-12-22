@@ -1,24 +1,6 @@
-// Page data, for the assistant (finance dashboard, 2026-10-05).
-//
-// Lets a Claude Code session read and change a YouCoded Page's saved data —
-// "my Earnest balance is $14,200", "add eggs to my grocery page" — through a
-// small dependency-free MCP server, the same way SendUserLink (claude-code-mcp.ts)
-// and the document-comment tools (claude-code-doc-comments-mcp.ts) are given to
-// a session. Decided on the finance questions deck: any page, and the change is
-// "just a normal tool" — the update tool is NOT pre-approved, so Claude Code
-// asks with its ordinary permission card; the two read tools are.
-//
-// Where pages are: the Personal space's Pages/ and, for a session opened in a
-// project, that project's Pages/. Both are baked into this session's config by
-// main, never taken from a tool argument, so a call cannot reach another folder.
-//
-// How a change lands: data.json is written with the SAME mkdir-lock + atomic
-// rename the app uses (cas-write.ts mutateFileUnderLock), so the app and this
-// process never interleave a write. The app's Pages watcher then sees the file
-// change and hands the new data to an open page (youcoded.onData), which
-// redraws in place.
-//
-// Desktop only: Pages do not run on Android yet.
+// A dependency-free MCP server that lets Claude Code read and change a YouCoded Page's saved data. The update
+// tool is deliberately NOT pre-approved. The Pages folders come from this session's config, never a tool
+// argument. Writes use the same lock as the app (cas-write.ts). Desktop only.
 import type { ToolServerConfig } from './agy/tool-files';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,7 +18,7 @@ var fsp = fs.promises;
 var path = require('path');
 
 var PROTOCOL_FALLBACK = '2025-06-18';
-var MAX_BYTES = 1000000;           // pages-types.ts MAX_PAGE_DATA_BYTES
+var MAX_BYTES = 5000000;           // pages-types.ts MAX_PAGE_DATA_BYTES
 var LONG_TEXT = 600;               // longer strings are summarised when read (logos, pictures)
 var LOCK_RETRY_MS = 10, LOCK_MAX_WAIT_MS = 3000, LOCK_STALE_MS = 30000; // cas-write.ts
 var ROOTS = [];
@@ -272,13 +254,14 @@ function callTool(id, params) {
       if (!p) return text(id, 'No page called "' + String(a.page) + '". Use ListPages to see them.', true);
       var target = path.join(p.dir, 'data.json'), said = [], problem = null;
       return mutateUnderLock(target, function (onDisk) {
-        var env = null; try { env = onDisk ? JSON.parse(onDisk) : null; } catch (e) { env = null; }
+        var env = null; try { env = onDisk ? JSON.parse(onDisk) : null; } catch (e) { problem = 'its saved data file is damaged'; return null; }
+        if (env !== null && !(typeof env === 'object' && 'data' in env)) { problem = 'its saved data file is in a format this version does not know'; return null; }
         // One change failing leaves the file exactly as it was: all of them, or none.
         var data = JSON.parse(JSON.stringify(env && typeof env === 'object' && 'data' in env && env.data !== null ? env.data : {}));
         try { a.changes.forEach(function (c) { said.push(apply(data, c)); }); }
         catch (e) { problem = messageOf(e); return null; }
         var body = JSON.stringify({ savedAt: new Date().toISOString(), data: data });
-        if (Buffer.byteLength(body, 'utf8') > MAX_BYTES) { problem = 'that would make the page keep more than 1 MB'; return null; }
+        if (Buffer.byteLength(body, 'utf8') > MAX_BYTES) { problem = 'that would make the page keep more than 5 MB'; return null; }
         return body;
       }).then(function (r) {
         if (problem) return text(id, 'Nothing was changed on ' + p.name + ': ' + problem + '.', true);
@@ -326,8 +309,7 @@ process.stdout.on('error', function () { process.exit(0); });
 
 const PAGES_MCP_DIR = 'claude-code-pages-mcp';
 
-// WHY a provider set by the pages service rather than an import of the sync service: session-manager would then
-// load the whole sync stack (and its child-process helpers) just to learn one folder path.
+// A provider, not an import: session-manager would otherwise load the whole sync stack for one folder path.
 let personalPagesProvider: () => string | null = () => null;
 export function setPersonalPagesRoot(fn: () => string | null): void { personalPagesProvider = fn; }
 /** The Personal space's Pages/ folder, or null before sync spaces are set up. */
@@ -335,16 +317,10 @@ export function personalPagesRoot(): string | null { try { return personalPagesP
 
 export interface PagesMcpDeployment { serverPath: string; configPath: string; /** What the config file holds. */ servers: Record<string, ToolServerConfig>; allowedTools: string[] }
 
-/** Configs from an earlier run of the app are swept once per process; a crash
- *  would otherwise leave one behind per session. */
+/** Sweep once per process: a crash leaves a config behind per session. */
 let sweptThisProcess = false;
 
-/**
- * Write the server (shared) and this session's config (its own file, because
- * the Pages folders it may touch differ per project) under `baseDir`.
- * `roots` are absolute Pages/ folders: the Personal space's first, then the
- * session's project's, when it has one. Returns null when there are none.
- */
+/** One config per session (the folders differ). `roots`: the Personal Pages/ folder first, then the project's. */
 export function deployClaudeCodePagesMcp(baseDir: string, nodePath: string, roots: string[]): PagesMcpDeployment | null {
   const clean = [...new Set(roots.filter((r) => typeof r === 'string' && path.isAbsolute(r)))];
   if (!clean.length) return null;

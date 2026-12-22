@@ -1,6 +1,5 @@
-// The app's version is typed in ONE place: desktop/package.json (Destin, 2026-12-14: "i'd just like to stop having to
-// write/maintain the version number in different places"). Everything else reads it, or is stamped from the release tag.
-// This pins the readers so a second hand-typed copy cannot quietly come back.
+// The app's version is typed in ONE place, desktop/package.json; everything else reads it or is stamped from
+// the release tag.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -39,8 +38,8 @@ describe('the app version lives only in desktop/package.json', () => {
   });
 
   it('the workbench shows the real version, not a copy of it', () => {
-    const shim = read('desktop', 'src', 'renderer', 'dev', 'workbench', 'mock-shim.ts');
-    expect(shim).toContain("import { APP_VERSION } from '../../app-version'");
+    const shim = read('desktop', 'src', 'renderer', 'dev', 'workbench', 'mock', 'files.ts');
+    expect(shim).toContain("import { APP_VERSION } from '../../../app-version'");
     expect(shim).not.toContain('"version": "1.3.0"');
   });
 });

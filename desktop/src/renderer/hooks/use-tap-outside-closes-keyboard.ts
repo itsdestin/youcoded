@@ -1,12 +1,9 @@
-// On the iPhone, a tap on the conversation puts the keyboard away.
-// WHY: the app removes iOS's own "Done" bar above the keyboard (AppWebView.hideInputAccessoryBar) and iOS never closes
-// a keyboard because of a tap on a plain area, so there was no visible way to put it away. Android has its own hide key.
+// iPhone: a tap on the conversation closes the keyboard (the app removes iOS's "Done" bar, so there was no other way).
 import { useEffect, type RefObject } from 'react';
 import { phoneOs } from '../android-page';
 import { isTypingTarget } from '../utils/is-typing-target';
 
-/** True when a tap on `target` should close the keyboard that `active` holds open. A tap on a control (button, link,
- *  field, anything pressable) or while text is being selected is left alone: Send must not lose the keyboard. */
+/** A tap on a control, or during a text selection, keeps it: Send must not lose the keyboard. */
 export function shouldDismissKeyboard(target: Element | null, active: Element | null, selectionCollapsed: boolean): boolean {
   if (!target || !active || !isTypingTarget(active)) return false;
   if (!selectionCollapsed) return false;
@@ -17,7 +14,7 @@ export function shouldDismissKeyboard(target: Element | null, active: Element | 
 export function useTapOutsideClosesKeyboard(ref: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     if (phoneOs() !== 'ios') return;
-    // WHY on document, not on the element: the conversation may not be drawn yet when this effect runs.
+    // On document: the conversation may not be drawn yet.
     const onClick = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) return;
       const active = document.activeElement;

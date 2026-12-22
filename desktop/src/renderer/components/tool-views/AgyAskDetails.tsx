@@ -1,28 +1,23 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { SectionLabel } from '../ui';
 import type { ToolCallState } from '../../../shared/types';
 
-/** An Antigravity approval waiting for an answer. Its request ids carry the prefix (main/agy/acp-translator.ts permissionRequest). */
+/** Its request ids carry the prefix (main/agy/acp-translator.ts). */
 export function isAgyAsk(tool: ToolCallState): boolean {
   return tool.status === 'awaiting-approval' && !!tool.requestId?.startsWith('agy:');
 }
 
-/**
- * Is a sub-agent asking? Antigravity puts the sub-agent's conversation id in front of the call id (recorded: h-sub, "<id>:call_1").
- * WHY read from the id: it is there on every such ask, also when nothing else tells which sub-agent it belongs to.
- */
+/** A sub-agent ask: its conversation id prefixes the call id. */
 export function isAgyHelperAsk(tool: ToolCallState): boolean {
   return isAgyAsk(tool) && /^[0-9a-f][0-9a-f-]{7,}:/i.test(tool.toolUseId);
 }
 
-// More lines than the box can show at any width: then the count is worth saying.
 const BOX_LINES = 9;
 
 function Whole({ text, what }: { text: string; what: string }) {
   const box = useRef<HTMLPreElement>(null);
   const [overflows, setOverflows] = useState(false);
-  // WHY measured and not counted: how much fits depends on the width, and on a narrow phone a short command already wraps past the box.
-  // Before paint, so the line under the box does not push the buttons down after they are on screen; then only when the box changes size.
+  // Measured, since fit depends on width; before paint so buttons do not move.
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -36,7 +31,7 @@ function Whole({ text, what }: { text: string; what: string }) {
   const more = !overflows ? '' : lines > BOX_LINES ? `${lines} lines. Scroll to see all of it.` : `Long ${what}. Scroll to see all of it.`;
   return (
     <div>
-      {/* The frame keeps its fill and edge whole; only the text fades where there is more (as ToolBody's ErrorBlock). */}
+      {/* Only the text fades. */}
       <div className="bg-canvas border border-edge rounded-sm overflow-hidden">
         <pre ref={box} className="scroll-mask-y text-xs font-mono px-2 py-1 overflow-auto max-h-48 whitespace-pre-wrap break-all text-fg" tabIndex={more ? 0 : undefined}>{text}</pre>
       </div>
@@ -46,10 +41,9 @@ function Whole({ text, what }: { text: string; what: string }) {
 }
 
 /**
- * What an Antigravity approval must show whether or not the card is open: the command itself (the header shows Antigravity's summary of
- * it), a web address in full, that a command leaves Antigravity's sandbox, that a write may replace a file, and every argument the card has no place for (`otherArguments`, main/agy/tool-shapes.ts). Once answered,
- * only the last three remain, in the opened card.
- * WHY no command box once `opened`: the card's own view then shows the same command, whole and with a copy button.
+ * What an approval must show even with the card closed: the command, full address, leaving the
+ * sandbox, replacing a file, and arguments the card has no place for. No command box once
+ * `opened`: the card's own view has it.
  */
 export function AgyAskDetails({ tool, opened }: { tool: ToolCallState; opened: boolean }) {
   const asking = isAgyAsk(tool);
@@ -58,15 +52,13 @@ export function AgyAskDetails({ tool, opened }: { tool: ToolCallState; opened: b
     : tool.toolName === 'Bash' && typeof command === 'string' ? (opened ? null : <Whole text={command} what="command" />)
     : tool.toolName === 'WebFetch' && typeof url === 'string' ? <Whole text={url} what="address" />
     : null;
-  // Not for a connected server's tool: there the name could be one of its own arguments, and the opened card lists them all anyway.
+  // A connected server's tool can have an argument with that name.
   const listed = !tool.toolName.startsWith('mcp__') && others && typeof others === 'object' ? { ...others } as Record<string, unknown> : {};
-  // WHY a sentence of its own: the card otherwise looks the same as the one for the command's first try, inside the sandbox.
+  // Else it looks like the first, sandboxed try.
   const unboxed = tool.toolName === 'Bash' && listed.BypassSandbox === true;
   if (unboxed) delete listed.BypassSandbox;
-  // The one argument that changes what an approved write does to a file that is already there.
   const replaces = tool.toolName === 'Write' && listed.Overwrite === true;
   if (replaces) delete listed.Overwrite;
-  // WHY these two in words: they are agy's own (recorded 1.6.0) and say plainly what the step does; listed raw they read as code.
   const appends = tool.toolName === 'Write' && listed.Append === true;
   if (appends) delete listed.Append;
   const site = tool.toolName === 'WebSearch' && typeof listed.domain === 'string' && listed.domain.trim() ? listed.domain.trim() : '';

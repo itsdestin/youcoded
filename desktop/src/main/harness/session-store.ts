@@ -1,20 +1,10 @@
-// Native session persistence (Phase 0 spec §3): line 1 = header, lines 2+ =
-// transcript events. Streaming deltas are coalesced per partId before hitting
-// disk (one event per part — identical reducer state on replay, ~50x smaller
-// files). 'session-error' IS persisted (only its user-facing fields — see append)
-// so a reopened chat whose last turn failed can show the same error note; the
-// renderer drops it as soon as anything newer follows (chat-reducer HISTORY_PAGE_LOADED).
-// The streaming-watchdog heartbeats (stall warning + clear — a text-less, partId-less
-// assistant-thinking) stay display-only: a replayed stall countdown on a long-since
-// completed turn is meaningless.
+// Native session persistence: line 1 = header, lines 2+ = transcript events. Streaming deltas are
+// coalesced per partId before disk. 'session-error' is persisted (user-facing fields only, see
+// append); stall heartbeats stay display-only.
 import { looseData, type TranscriptEvent, type EventOf } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
-// WHY nativeStoreSlug (NOT the CC mirror): the slug is the FROZEN app-private
-// rule (slug-encoding.ts) — deliberately NOT CC's; changing it orphans
-// existing native transcripts. It disagrees with ccProjectSlug on a cwd like
-// 'c:\Users\d\proj' (see session-store.test.ts's slug-divergence pin).
-// conversations/service.ts's localJsonlPath mirrors this same convention for
-// native paths.
+// nativeStoreSlug is the frozen app-private rule, not Claude Code's: changing it orphans existing
+// transcripts. conversations/service.ts localJsonlPath mirrors it.
 import { nativeStoreSlug } from '../slug-encoding';
 import { NativeHome } from '../native-home';
 import { shortenPathTokens, stripLeadingAttachmentPaths } from '../conversations/naming-core';
@@ -29,10 +19,9 @@ export interface NativeSessionHeader {
   cwd: string;
   createdAt: number;
   title?: string;
-  /** Optional creation-time snapshot for ordinary root sessions. */
+  /** Creation-time snapshot for ordinary root sessions. */
   stepGuard?: number;
-  // Specialists (spec 2026-08-11 §1): children are ordinary sessions marked
-  // by parentage; additive so v1 files need no migration.
+  // Specialists are ordinary sessions marked by parentage (additive, no migration).
   parentSessionId?: string;
   sessionKind?: 'root' | 'specialist';
   agentType?: string;
@@ -44,23 +33,15 @@ export interface NativeSessionListEntry extends NativeSessionHeader {
   slug: string;
 }
 
-// The two streaming-delta event types that arrive as per-token fragments and
-// get merged by partId in the chat reducer — so they can be merged the same
-// way on disk without changing what a replay produces.
+// Delta types merged by partId, which replays identically.
 const COALESCED_TYPES = new Set(['assistant-text', 'assistant-thinking']);
-/** The two coalescible event shapes. A guard (not just the Set) so the coalescing
- *  branch below can read/append `data.text` and `data.partId` with the compiler's
- *  blessing. The Set stays the single source of truth for WHICH types. */
+// The Set is the source of truth; the guard only types the branch.
 type CoalescedEvent = EventOf<'assistant-text' | 'assistant-thinking'>;
-/** The buffered CLONE of a part's first delta ({...} on both levels so later
- *  caller-side mutation can't reach into what we'll persist). The inner spread is
- *  SHALLOW — safe because delta data is text+partId only; revisit if a coalesced
- *  delta ever gains a nested field. Generic so the clone keeps the event's own
- *  type (a spread of a union otherwise loses which `data` goes with which `type`). */
+// Buffered clone of the first delta so caller mutation cannot reach it. The inner spread is shallow,
+// safe only while delta data is text + partId.
 function withFirstReference<E extends CoalescedEvent>(event: E): E {
   return { ...event, data: { ...event.data,
-    // WHY: persist the first UUID and every later range so a reopened
-    // checkpoint can prove a tail endpoint in this coalesced part.
+    // First uuid plus later ranges, so a reopened checkpoint can prove a tail endpoint.
     ...(event.uuid ? { deltaReferences: [{ eventUuid: event.uuid, start: 0,
       end: String(event.data?.text ?? '').length }] } : {}),
   } };
@@ -69,8 +50,7 @@ function isCoalesced(event: TranscriptEvent): event is CoalescedEvent {
   return COALESCED_TYPES.has(event.type);
 }
 
-// Resume Browser fallback title length — native sessions have no CC
-// auto-title hook, so the first user message stands in.
+// Native sessions have no auto-title hook.
 const DERIVED_TITLE_MAX = 60;
 
 export interface PersistedEventReference {
@@ -82,10 +62,8 @@ export interface PersistedEventReference {
   end: number;
 }
 
-/** Verify that every UUID/offset survived coalescing in the persisted anchor.
- * Missing metadata is an older transcript, NOT evidence for a later delta. */
-// WHY the loose view (M5): `event` came off DISK, so `deltaReferences` is
-// UNTRUSTED — only checked by the loop below, never assumed to be a DeltaRef[].
+// Missing witness metadata means an older transcript, not evidence for a later delta.
+// `deltaReferences` came off disk and is untrusted.
 export function validatedDeltaReferences(event: TranscriptEvent): Array<{ eventUuid: string; start: number; end: number }> | null {
   const data = looseData(event);
   const candidates: unknown = data.deltaReferences;
@@ -105,7 +83,6 @@ export function validatedDeltaReferences(event: TranscriptEvent): Array<{ eventU
   return end === length ? candidates : null;
 }
 
-/** map() with at most `limit` promises in flight; results in input order. */
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
@@ -119,60 +96,39 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
   return out;
 }
 
-/** Newest activity first — mtime moves on every append, which is exactly
- *  "last active" for a single-writer JSONL file. Shared by list/listAsync. */
+// mtime moves on every append, so it is "last active".
 function sortNewestFirst(rows: NativeSessionListEntry[]): NativeSessionListEntry[] {
   rows.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return rows;
 }
 
-/** Longest error message kept on disk (characters, ellipsis included). */
+/** Cap on saved error text, ellipsis included. */
 const SAVED_ERROR_TEXT_MAX = 2000;
 
 export class SessionStore {
-  // One open (still-streaming) part per session, buffered until flushed by a
-  // different partId, a non-delta event, or a turn boundary. The slug is
-  // captured alongside the event because flush happens on a LATER append call
-  // and must write to the same file the part started in.
-  //
-  // KNOWN LIMITATION (deliberate, do not fix here): a part still buffered at
-  // process exit is lost unless a turn-boundary event flushed it first.
-  // HarnessSession always ends turns with turn-complete / user-interrupt /
-  // session-error — all three flush the open part — so in practice parts flush every
-  // turn, and a hard crash mid-stream loses at most the one in-flight part.
+  // One open streaming part per session. A part still buffered at process exit is lost; every turn
+  // ends with a boundary event that flushes it.
   private open = new Map<string, { slug: string; event: CoalescedEvent }>();
-  // Successful append authority, kept separately from the buffered public event.
-  // Later deltas map to byte ranges under the first event UUID that reaches disk.
+  // Only successful appends; later deltas map to byte ranges under the first uuid on disk.
   private references = new Map<string, Map<string, PersistedEventReference>>();
   private failed = new Set<string>();
 
   constructor(private home: NativeHome) {}
 
-  /** Absolute path of this session's JSONL — the file a private continuation
-   *  manifest names, digests and re-reads. Derived here (not by the caller) so
-   *  the slug encoding stays in this file's hands. */
+  // Derived here so slug encoding stays in this file.
   transcriptPath(sessionId: string, cwd: string): string {
     return this.home.sessionFilePath(nativeStoreSlug(cwd), sessionId);
   }
 
   /**
-   * Re-register references for events THIS process never appended (resume).
-   *
-   * WHY: `references` is in-memory, so after a restart a resumed session's
-   * accepted uuids — whether they came from a restored manifest or from the
-   * rebuild fallback — resolve to nothing, and every later publication would
-   * fail with `unknown-reference`. Rebuilding them from the persisted lines is
-   * exact: a line on disk IS the anchor, and a coalesced part's persisted text
-   * now carries validated delta witnesses; legacy lines lacking them retain
-   * only the anchor's whole-part reference.
-   * Never overwrites a live reference — this process's own appends win.
-   * Takes the already-read events so a resume reads the JSONL exactly once.
+   * Rebuild `references` from persisted lines on resume, else every later publish fails with
+   * `unknown-reference`. Legacy lines lack delta witnesses and keep only the whole-part reference.
+   * Never overwrites this process's own appends.
    */
   hydrateReferences(sessionId: string, events: TranscriptEvent[]): void {
     const refs = this.referenceMap(sessionId);
     for (const event of events) {
       if (!event.uuid || refs.has(event.uuid)) continue;
-      // Loose view: these events were read off disk, so any field may be absent.
       const data = looseData(event);
       const partId = data.partId;
       const coalesced = COALESCED_TYPES.has(event.type) && partId != null;
@@ -184,7 +140,7 @@ export class SessionStore {
           });
           continue;
         }
-        // Corrupt witness metadata is not the same as a pre-witness transcript.
+        // Corrupt witness metadata is not a pre-witness transcript.
         if (data.deltaReferences !== undefined) continue;
       }
       refs.set(event.uuid, {
@@ -196,28 +152,17 @@ export class SessionStore {
     }
   }
 
-  /** Write the session header as line 1 of a fresh session file. */
   async create(header: NativeSessionHeader): Promise<void> {
     await this.home.appendSessionLine(nativeStoreSlug(header.cwd), header.sessionId, header);
   }
 
-  /**
-   * Persist one transcript event, coalescing streaming deltas.
-   * Takes cwd (not slug) because callers naturally hold the session's cwd —
-   * the slug is derived here so the CC-compatible encoding stays in one place.
-   */
+  // Takes cwd, not slug: the slug is derived here.
   async append(cwd: string, event: TranscriptEvent): Promise<void> {
-    // WHY persisted (2026-12-21): this used to be display-only, so a chat that
-    // ended in a provider error reopened looking cut off, with no explanation.
-    // It is a turn boundary too: the generic path below flushes the open part
-    // first, so the partial assistant text the user saw live is saved before it.
-    // WHY a whitelist rebuild: the line on disk carries ONLY what the error note
-    // already shows (message, code, kind, spend) — never any other field the
-    // event might gain (headers, request bodies, keys).
+    // Persisted so a reopened chat shows why it ended. A turn boundary, so the open part is flushed
+    // first. Whitelisted fields only: never headers, request bodies or keys.
     if (event.type === 'session-error') {
       const { text, errorCode, errorKind, usage } = event.data ?? ({} as typeof event.data);
-      // WHY a cap: a provider can answer with a huge body; the red note never needs it all
-      // and it must not bloat the saved chat. Cut with an ellipsis so the cut is visible.
+      // A provider body can be huge.
       const capped = typeof text === 'string' && text.length > SAVED_ERROR_TEXT_MAX
         ? text.slice(0, SAVED_ERROR_TEXT_MAX - 1) + '…' : text;
       event = {
@@ -231,22 +176,13 @@ export class SessionStore {
       };
     }
 
-    // Manual stall Retry: the attempt that wrote these parts is being abandoned
-    // and its text is being erased on screen. Discard a matching open buffer
-    // WITHOUT writing its text, but persist the tombstone so an already-flushed
-    // part is excluded on restart. This runs before the heartbeat filter below.
-    //
-    // A previous part may already have flushed when the stream changed parts
-    // or called a tool. The tombstone is append-only too: replay removes those
-    // retired parts without rewriting the transcript's earlier lines.
+    // Manual stall Retry: drop a matching open buffer unwritten, and persist the tombstone so parts
+    // already flushed are excluded on replay, or the discarded answer returns.
     if (event.type === 'assistant-thinking' && event.data?.dropPart) {
       const open = this.open.get(event.sessionId);
       if (open && event.data.dropPart.partIds.includes(String(open.event.data?.partId))) {
         this.open.delete(event.sessionId);
       }
-      // WHY: an earlier part can already be on disk if a second part opened.
-      // The retry tombstone must survive restart, or the discarded answer
-      // re-enters both the visible transcript and the portable model tail.
       await this.home.appendSessionLine(nativeStoreSlug(cwd), event.sessionId, event);
       if (event.uuid) this.referenceMap(event.sessionId).set(event.uuid, {
         eventUuid: event.uuid, anchorUuid: event.uuid, type: event.type,
@@ -255,27 +191,19 @@ export class SessionStore {
       return;
     }
 
-    // Streaming-watchdog heartbeats (the stall warning and its clear) are
-    // transient UI signals — an assistant-thinking with NO text and NO partId.
-    // Display-only: never persisted (a replayed stall countdown on a long-since
-    // completed turn is meaningless), and — unlike session-error — NOT a turn
-    // boundary, so it must NOT flush the open streaming part. (Reasoning deltas
-    // always carry text + partId, so they never match here.)
+    // Stall heartbeats (no text, no partId) are never persisted and are not a turn boundary.
     if (event.type === 'assistant-thinking' && !event.data?.text && !event.data?.partId) {
       return;
     }
 
     const slug = nativeStoreSlug(cwd);
-    // Loose view of the payload: callers also hand this store events that are not
-    // coalescible, and a malformed one may lack `data` (hence the `?.`s below).
+    // A malformed event may lack `data`.
     const partId = looseData(event).partId;
 
     if (isCoalesced(event) && partId) {
       const open = this.open.get(event.sessionId);
       if (open && open.event.type === event.type && open.event.data?.partId === partId) {
-        // Same still-streaming part: concatenate into the buffered CLONE.
-        // The clone (made below when the part opened) is what makes this safe
-        // — we never mutate an object the caller still owns.
+        // We append into our own clone, never the caller's object.
         const start = String(open.event.data.text ?? '').length;
         const delta = String(event.data?.text ?? '');
         open.event.data.text = String(open.event.data.text ?? '') + delta;
@@ -284,20 +212,13 @@ export class SessionStore {
             eventUuid: event.uuid, anchorUuid: open.event.uuid, type: event.type,
             partId: String(partId), start, end: start + delta.length,
           });
-          // WHY: the original delta UUID would otherwise vanish when this
-          // buffer flushes. Keep only positional witnesses, never repeated text.
+          // Keep positional witnesses so later delta uuids survive the flush.
           open.event.data.deltaReferences?.push({ eventUuid: event.uuid, start, end: start + delta.length });
         }
         return;
       }
-      // A different part started: the previous one is complete — flush it,
-      // then buffer a CLONE of this event ({...} on both levels so later
-      // caller-side mutation can't reach into what we'll persist). The inner
-      // spread is a SHALLOW clone — safe because delta data is text+partId
-      // only; revisit if a coalesced delta ever gains a nested field.
-      // slug is captured on the entry so flush writes to the file this part
-      // opened in (cwd is header-fixed per session, so it never actually
-      // differs, but pinning it keeps flush self-contained).
+      // New part: flush the old, buffer a clone (shallow, see withFirstReference). The slug is kept
+      // so flush writes to the same file.
       await this.flush(event.sessionId);
       this.open.set(event.sessionId, {
         slug,
@@ -313,12 +234,8 @@ export class SessionStore {
       return;
     }
 
-    // Any non-delta event is a part boundary: flush the open part first so
-    // on-disk ordering matches the order the reducer saw events live. That
-    // guarantee holds under SERIALIZED appends only — callers must await each
-    // append before firing the next for a session (the host serializes per
-    // session); un-awaited overlapping appends could interleave the underlying
-    // file writes and scramble on-disk order.
+    // Flush before any non-delta so disk order matches live order. Holds only if callers await
+    // each append (the host serializes per session).
     await this.flush(event.sessionId);
     try {
       await this.home.appendSessionLine(slug, event.sessionId, event);
@@ -332,10 +249,7 @@ export class SessionStore {
     }
   }
 
-  /**
-   * Explicit continuation barrier: flush an open referenced part, then return
-   * only references whose underlying append completed successfully.
-   */
+  // Continuation barrier: flush, then return only references whose append succeeded.
   async flushReferences(sessionId: string, eventUuids: string[]): Promise<
     { ok: true; references: PersistedEventReference[] } | { ok: false; reason: 'persistence-failed' | 'unknown-reference' }
   > {
@@ -353,120 +267,82 @@ export class SessionStore {
     return refs;
   }
 
-  /** Write the buffered open part (if any) and clear it. */
   private async flush(sessionId: string): Promise<void> {
     const open = this.open.get(sessionId);
     if (!open) return;
-    // Delete BEFORE the async write so a re-entrant append during the await
-    // can't double-flush the same part.
+    // Delete before the await so a re-entrant append cannot double-flush.
     this.open.delete(sessionId);
     try {
       await this.home.appendSessionLine(open.slug, sessionId, open.event);
     } catch (error) {
-      // WHY: a brief disk/lock error used to throw the streamed text away for
-      // good while the save barrier still said "all saved". Put the part back
-      // (unless a newer part has since opened) so a later flush retries it,
-      // and mark the session failed so nothing claims the history is saved.
-      // A retry that half-wrote a line is harmless: reads dedup by uuid.
+      // Put the part back so a later flush retries, and mark the session failed so nothing claims
+      // it is saved. A half-written retry is harmless: reads dedup by uuid.
       if (!this.open.has(sessionId)) this.open.set(sessionId, open);
       this.failed.add(sessionId);
       throw error;
     }
   }
 
-  /**
-   * Host is destroying ONE session mid-stream (graceful teardown, not a crash):
-   * persist its in-flight part so the partial text the user saw live survives,
-   * and — since flush() deletes the map entry — drop the buffered reference so
-   * the open map can't leak. Must NOT silently discard the part.
-   */
+  // One session destroyed mid-stream: the partial text the user saw must be saved.
   async dispose(sessionId: string): Promise<void> {
     try { await this.flush(sessionId); }
     finally {
-      // WHY: the host has drained its append chain; closed-session UUID ranges
-      // and failure flags have no remaining reader. Resume hydrates from disk.
+      // The host has drained its appends; resume hydrates from disk.
       this.references.delete(sessionId);
       this.failed.delete(sessionId);
-      // WHY: flush() puts a part back after a failed write so a later flush can
-      // retry. A destroyed session has no later flush, so a failed final write
-      // must not leave its part in the map (it would make quit-time flushAll
-      // throw and skip other sessions' parts).
+      // No later flush will retry, and a left-over part would make quit-time flushAll throw and skip
+      // other sessions.
       this.open.delete(sessionId);
     }
   }
 
-  /**
-   * App-shutdown path: flush every session's open part before quit so nothing
-   * in-flight is lost. Snapshot the key set first — flush() mutates the map.
-   */
+  // Shutdown. Snapshot keys first: flush() mutates the map.
   async flushAll(): Promise<void> {
     for (const id of [...this.open.keys()]) {
       await this.flush(id);
     }
   }
 
-  /**
-   * Does a persisted native session file exist for this id, in any project?
-   * Deliberately a readdir-only check (listSessionFiles stats names; it does NOT
-   * read file contents like list() does) so callers on user-initiated paths —
-   * flagging/noting a session — can ask "is this id native?" without paying a
-   * 256KB head-read per session. Used by the phantom-record gate in ipc-handlers.
-   */
+  // readdir only, so user-initiated paths can ask "is this id native?" without reading files.
   has(sessionId: string): boolean {
     return this.home.listSessionFiles().some((f) => f.sessionId === sessionId);
   }
 
-  /** Line 1 of the session file, validated as a v1 header for this session. */
+  // Line 1, validated as a v1 header for this session.
   readHeader(sessionId: string, cwd: string): NativeSessionHeader | null {
-    // An UNREADABLE file (readSessionLines throws for anything but ENOENT) is
-    // still null here on purpose: every caller already answers null honestly —
-    // resume refuses with "its saved data could not be read", a specialist
-    // resume says its transcript could not be read, a title falls back to the
-    // id. None of them may treat it as a NEW, empty session.
+    // An unreadable file is null too; no caller may treat it as a new, empty session.
     let lines: unknown[];
     try { lines = this.home.readSessionLines(nativeStoreSlug(cwd), sessionId); } catch { return null; }
     return this.validateHeader(lines[0], sessionId);
   }
 
-  /** readHeader off the main thread, riding out a brief lock (readSessionLinesAsync
-   *  retries transient errors). WHY (2026-09-27 review): resume read the header
-   *  synchronously FIRST, so a momentary lock refused the resume before any retry. */
+  // Async with retries, so a momentary lock does not refuse a resume.
   async readHeaderAsync(sessionId: string, cwd: string): Promise<NativeSessionHeader | null> {
     let lines: unknown[];
     try { lines = await this.home.readSessionLinesAsync(nativeStoreSlug(cwd), sessionId); } catch { return null; }
     return this.validateHeader(lines[0], sessionId);
   }
 
-  /**
-   * Lines 2+ of the session file. Dedups by uuid on read — the chat reducer
-   * does NOT dedup native events, so a torn write or a future double-append
-   * must never produce duplicate reducer entries on replay.
-   * THROWS when the file exists but cannot be read (NativeHome.readSessionLines):
-   * "no events" and "could not read the events" must never look alike.
-   */
+  // Lines 2+, deduped by uuid (the reducer does not). Throws when the file cannot be read:
+  // "no events" and "unreadable" must never look alike.
   readEvents(sessionId: string, cwd: string): TranscriptEvent[] {
     return this.eventsFromLines(this.home.readSessionLines(nativeStoreSlug(cwd), sessionId));
   }
 
-  /** readEvents with the file read off the main thread (2026-09-16 C2); same dedup. */
+  // readEvents off the main thread.
   async readEventsAsync(sessionId: string, cwd: string): Promise<TranscriptEvent[]> {
     return this.eventsFromLines(await this.home.readSessionLinesAsync(nativeStoreSlug(cwd), sessionId));
   }
 
-  /** Lines 2+ of a session file as typed events, deduped by uuid — see readEvents. */
   private eventsFromLines(lines: unknown[]): TranscriptEvent[] {
     const seen = new Set<string>();
     const out: TranscriptEvent[] = [];
     for (const line of lines.slice(1)) {
-      // WHY the cast: `line` is an UNTRUSTED disk shape; it is only checked to be an object
-      // with a string `type` below, and every payload read of it uses a default (M5).
+      // Untrusted disk shape.
       const e = line as TranscriptEvent;
-      // Skip anything that isn't a typed event (e.g. a stray header written
-      // by a buggy future writer, or junk that happens to parse as JSON).
+      // Skip stray headers or junk.
       if (!e || typeof e !== 'object' || typeof e.type !== 'string') continue;
-      // Only dedup when a uuid is present — events without one can't be told
-      // apart, and dropping ALL uuid-less events after the first would eat
-      // legitimate lines.
+      // Events without a uuid cannot be told apart, so keep them all.
       if (e.uuid) {
         if (seen.has(e.uuid)) continue;
         seen.add(e.uuid);
@@ -476,52 +352,22 @@ export class SessionStore {
     return out;
   }
 
-  /**
-   * Every persisted session with header metadata, newest first (Resume Browser).
-   * `options.includeChildren` (default false) controls whether specialist
-   * child sessions are included: by default they're hidden from the Resume
-   * Browser (a child is a normal session file marked by parentage, spec
-   * 2026-08-11 §1), so callers must opt in with `{ includeChildren: true }`
-   * to see them.
-   * WHY bounded head-read (mirrors CC's Resume Browser, 256KB head): we need
-   * only the header (line 1) and the first user-message (near the top), so a
-   * full read is wasteful — and worse, a file exceeding Node's string cap
-   * makes a full read throw, which reads back as [] and would silently drop
-   * the session from the list. The tradeoff: a derived title is unavailable if
-   * the first user-message somehow sits past 256KB of transcript, which no real
-   * session does. readEvents (replay) still reads all lines — it genuinely
-   * needs them.
-   */
-  list(options?: { includeChildren?: boolean }): NativeSessionListEntry[] {
-    const includeChildren = options?.includeChildren ?? false;
-    const out: NativeSessionListEntry[] = [];
-    for (const file of this.home.listSessionFiles()) {
-      const entry = this.listEntry(file, this.home.readSessionHead(file.slug, file.sessionId), includeChildren);
-      if (entry) out.push(entry);
-    }
-    return sortNewestFirst(out);
-  }
-
-  /** list() with every read off the main thread (2026-09-16 C6) — the form
-   *  the Resume Browser and the remote list use. Same rows, same order. */
+  /** Every listable native session, newest first. */
   async listAsync(options?: { includeChildren?: boolean }): Promise<NativeSessionListEntry[]> {
     const includeChildren = options?.includeChildren ?? false;
     const files = await this.home.listSessionFilesAsync();
     const cache = this.listCache();
     const keyOf = (f: { slug: string; sessionId: string }) => `${f.slug}/${f.sessionId}`;
-    // WHY bounded (review, 2026-09-16): opening every session file at once could
-    // exhaust file descriptors on a long-used install, and an open failure
-    // reads back as "not a native session" — rows would vanish from Resume
-    // with no error. Sixteen at a time keeps the read parallel and safe.
+    // Bounded: exhausting file descriptors would read as "not a native session" and drop rows.
     const rows = await mapLimit(files, 16, async (file) => {
       const stat = { size: file.sizeBytes, mtimeMs: file.mtimeMs };
       const hit = await cache.get(keyOf(file), stat);
       if (hit) return hit;
       const lines = await this.home.readSessionHeadAsync(file.slug, file.sessionId);
-      // Worked out WITH children so one remembered answer serves both kinds of caller.
+      // Computed with children so one cache entry serves both kinds of caller.
       const entry = this.listEntry(file, lines, true);
       const row = { entry, child: !!entry && (entry.sessionKind === 'specialist' || !!entry.parentSessionId) };
-      // An empty read is "could not read right now", not an answer — never remember it.
+      // An empty read is "could not read", never remembered.
       if (lines.length > 0) cache.set(keyOf(file), stat, row);
       return row;
     });
@@ -531,46 +377,34 @@ export class SessionStore {
     return sortNewestFirst(out);
   }
 
-  // WHY remembered across restarts (2026-09-26): this list is read before every
-  // Resume open and re-parsed ~1,000 file heads each time (measured 0.8–2 s). A
-  // file with the same size and modified time gives the same row. Lives in the
-  // app-private home (never synced). See scan-cache.ts.
+  // Persisted across restarts (app-private, never synced): same size and mtime give the same row.
   private scanCache: ScanCache<{ entry: NativeSessionListEntry | null; child: boolean }> | null = null;
   private listCache() {
     this.scanCache ??= createScanCache(path.join(this.home.root, 'cache', 'native-session-list.json'), 1);
     return this.scanCache;
   }
 
-  /** The name the Resume Browser shows for one session: its header title, else
-   *  its opening words. The resume-time title re-apply (native-resume-title.ts)
-   *  falls back to this so the header pill says what the row the user clicked
-   *  said, instead of 'Resuming…'. undefined when the file has neither. */
+  // Header title, else opening words; native-resume-title.ts falls back to this.
   async openingTitle(sessionId: string, cwd: string): Promise<string | undefined> {
     const slug = nativeStoreSlug(cwd);
     const lines = await this.home.readSessionHeadAsync(slug, sessionId);
     return this.listEntry({ slug, sessionId, mtimeMs: 0, sizeBytes: 0 }, lines, true)?.title;
   }
 
-  /** One Resume row from a session file's bounded head, or null when the file
-   *  is not a listable native session. Shared by list() and listAsync(). */
+  // Built from the file's bounded head; null = not a listable native session.
   private listEntry(file: { slug: string; sessionId: string; mtimeMs: number; sizeBytes: number }, lines: unknown[], includeChildren: boolean): NativeSessionListEntry | null {
     const header = this.validateHeader(lines[0], file.sessionId);
     if (!header) return null; // torn/foreign file — not a native session we can resume
-    // Specialists (spec 2026-08-11 §1): a specialist child is a normal
-    // session file, hidden from the default list unless asked for. Guard on
-    // BOTH fields — a future writer setting only one must not leak a child.
+    // Specialist children are hidden by default. Check both fields so a partial writer cannot leak one.
     if (!includeChildren && (header.sessionKind === 'specialist' || header.parentSessionId)) return null;
-    // Title precedence: explicit header title, else derive from
-    // the FIRST user-message event — native sessions have no CC auto-title
-    // hook, so the opening prompt is the best available label.
+    // No auto-title hook, so the first user message is the label.
     let title = header.title;
     if (!title) {
       for (const line of lines.slice(1)) {
-        // Untrusted disk shape (see eventsFromLines); `data?.text != null` below is the check.
+        // Untrusted disk shape.
         const e = line as TranscriptEvent;
         if (e && typeof e === 'object' && e.type === 'user-message' && e.data?.text != null) {
-          // Keep the Resume Browser's raw opening excerpt and cap; only make
-          // path tokens readable, without rewriting the persisted user text.
+          // Shorten path tokens for display without rewriting the persisted text.
           title = shortenPathTokens(stripLeadingAttachmentPaths(String(e.data.text))).slice(0, DERIVED_TITLE_MAX);
           break;
         }
@@ -585,13 +419,12 @@ export class SessionStore {
     };
   }
 
-  /** A line only counts as a header if it's v1 AND names this exact session. */
+  // v1 and this exact session.
   private validateHeader(line: unknown, sessionId: string): NativeSessionHeader | null {
     if (!line || typeof line !== 'object') return null;
     const h = line as NativeSessionHeader;
     if (h.v !== 1 || h.sessionId !== sessionId) return null;
-    // WHY normalize additive fields at the persistence boundary: a malformed
-    // hand-edited header must resume as the legacy no-guard behavior.
+    // A malformed hand-edited header resumes as no-guard.
     if (h.stepGuard !== undefined && !(Number.isSafeInteger(h.stepGuard) && h.stepGuard > 0)) {
       const { stepGuard: _invalid, ...safe } = h;
       return safe;

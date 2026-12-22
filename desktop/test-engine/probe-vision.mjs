@@ -1,17 +1,7 @@
 #!/usr/bin/env node
-// Probe: the vision folder layout (design §E2). A model that ships an
-// `mmproj-*.gguf` is downloaded into a FOLDER of its own —
-// `<cacheDir>/<id>/<id>.gguf` + `<cacheDir>/<id>/mmproj-*.gguf` — because that
-// is the ONLY layout in which llama-server pairs the two. This asserts the two
-// things the app then depends on:
-//   1. GET /models lists the folder's model with input_modalities including
-//      'image' (i.e. the child really is spawned with --mmproj), and
-//   2. it answers an actual image round-trip.
-// Downloads a REAL tiny vision model (SmolVLM-256M, ~0.4GB for both files) once
-// into test-engine/cache/, then boots the pinned llama-server against it.
-// Re-run on engine pin bumps: if a bump breaks the pairing, every vision model
-// in the app silently becomes text-only with no error anywhere.
-// usage: node probe-vision.mjs --binary <llama-server> [--port 9975]
+// Probe: a model folder with an mmproj is paired (image input) and answers an image. If this breaks,
+// vision models silently become text-only. Downloads ~0.4GB once. Re-run on engine bumps.
+//   node probe-vision.mjs --binary <llama-server> [--port 9975]
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
@@ -26,9 +16,7 @@ const cacheDir = path.join(here, 'cache');
 
 const REPO = 'ggml-org/SmolVLM-256M-Instruct-GGUF';
 const MODEL_FILE = 'SmolVLM-256M-Instruct-Q8_0.gguf';
-// The projector our own findVisionFile() would pick out of this repo: the
-// preference order is mmproj-F16, then BF16, then the first mmproj file, and
-// this repo publishes an f16 and a Q8_0 one.
+// The projector findVisionFile() would pick: mmproj-F16, BF16, then the first.
 const MMPROJ_FILE = 'mmproj-SmolVLM-256M-Instruct-f16.gguf';
 // The folder IS the model id — llama-server names a model in a subdirectory
 // after the folder, not after the file inside it. cache-scan.ts relies on that.
@@ -45,9 +33,7 @@ for (const file of [MODEL_FILE, MMPROJ_FILE]) {
   fs.writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
 }
 
-// The spawn MUST mirror engine-supervisor.ts — crucially `--models-dir`, which
-// is what discovers the folder. See probe-download.mjs for why LLAMA_CACHE is
-// not the flag that matters.
+// --models-dir is what discovers the folder.
 const child = spawn(binary, ['--host', '127.0.0.1', '--port', String(PORT), '--no-webui', '--jinja',
   '--models-dir', cacheDir, '--models-max', '2', '-c', '4096'],
   { env: { ...process.env, LLAMA_CACHE: cacheDir }, stdio: ['ignore', 'inherit', 'inherit'] });
@@ -87,8 +73,6 @@ const reply = out.choices?.[0]?.message?.content ?? '';
 child.kill();
 console.log('image reply:', JSON.stringify(reply));
 if (chat.status !== 200) fail(`image round-trip returned HTTP ${chat.status}: ${JSON.stringify(out).slice(0, 300)}`);
-// The point of the round-trip is that the PIXELS reached the model — listing
-// 'image' only proves the flag was passed. A model that saw nothing answers
-// with something other than the colour it was shown.
+// A correct colour proves the pixels reached the model, not just the flag.
 if (!/red/i.test(reply)) fail(`the model was shown a solid red image and answered ${JSON.stringify(reply)} — the projector is loaded but the pixels are not reaching it`);
 console.log(`PASS: '${MODEL_ID}' is served from its folder, reports image input, and answered the image`);

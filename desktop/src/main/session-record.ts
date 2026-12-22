@@ -1,30 +1,14 @@
-// session-record.ts — the computer's own record of each session (one-core R5-1, seam S5).
-//
-// WHY (2026-10-01 one-core R5-1): main used to forward every session event to the windows and
-// phones and keep nothing, so what a screen "knew" about a session (is it working, is a
-// question waiting, what came after event N) lived only in whichever window's chat reducer had
-// seen the events. This is the one copy the computer keeps. R5-1 made it; R5-2 (this file's
-// tail and terminal stream, session-open.ts) fills every screen from it: a phone, a torn-off
-// window and a reconnecting phone all ask `session:open` and get a page, this record's recent
-// past, and what is still waiting. R5-3 will filter delivery by it.
+// The computer's own record of each session, which every screen is filled from (session-open.ts).
 //
 // Per session:
-//   - an EPOCH: random, new when the record is created, never bumped by /clear or /compact
-//     (transcript:shrink is itself a numbered event, so a client inside the ring range replays
-//     it and a client outside the range gets a fresh page instead);
-//   - a numbered event RING: at most RING_MAX_EVENTS events or RING_MAX_BYTES, whichever is
-//     reached first. It only has to cover a reconnect gap; history comes from the page;
-//   - a TAIL: the same recent transcript events with a streaming answer's per-word deltas merged into
-//     one entry per part, so a screen that opens mid-answer gets the whole answer so far (the part of
-//     it still only in memory) however long the answer is. Used to FILL a screen; the ring is used to
-//     RESUME one;
+//   - an EPOCH: random, new when the record is created, never bumped by /clear or /compact;
+//   - a numbered event RING, bounded by count and bytes: only covers a reconnect gap (RESUMES a screen);
+//   - a TAIL: recent transcript events with a streaming part's deltas merged (FILLS a screen);
 //   - OPEN ASKS, kept OUTSIDE the ring so trimming can never lose a waiting question;
 //   - LIVE FACTS: working, attention, how many asks wait, mode, model, queue;
-//   - the TERMINAL STREAM: the session's output bytes with their own epoch and offset, so a phone's
-//     terminal resumes exactly where it left off (moved here from RemoteServer.ptyBuffers).
+//   - the TERMINAL STREAM: output bytes with their own epoch and offset, so a phone's terminal resumes.
 //
-// Electron-free on purpose: tests/create-runtime.test.ts proves nothing reachable from
-// create-runtime imports Electron, and the record is built there.
+// Electron-free on purpose: create-runtime builds it (pinned by tests/create-runtime.test.ts).
 import { randomBytes } from 'crypto';
 import type { SessionSummary } from '../shared/session-summary-types';
 import type { SessionLive } from '../shared/session-live-types';
@@ -45,9 +29,9 @@ export const RING_MAX_BYTES = 2 * 1024 * 1024;
 /** The fill tail's bounds: merged entries are few, so the byte bound is what matters. */
 export const TAIL_MAX_ENTRIES = 4000;
 const TAIL_MAX_BYTES = 2 * 1024 * 1024;
-/** The `session:live` kinds the fill tail keeps (sync-fix3): the dividers, which exist nowhere on disk. */
+/** The `session:live` kinds the fill tail keeps: the dividers, which exist nowhere on disk. */
 const TAIL_LIVE_KINDS = new Set(['model-switch', 'model-switch-retract', 'clear', 'stop-confirmed']);
-/** The terminal stream, in UTF-16 units (JavaScript string length): the same 4M the old per-session buffer held. */
+/** The terminal stream, in UTF-16 units (JavaScript string length). */
 export const PTY_STREAM_UNITS = 4 * 1024 * 1024;
 /** While the newest terminal chunk is this small, append INTO it instead of pushing another entry (one-keystroke chunks). */
 const PTY_CHUNK_COALESCE_BELOW = 4096;
@@ -57,9 +41,9 @@ const OPEN_PROMPTS_MAX = 20;
 const OPEN_ASKS_MAX = 200;
 /** Recently seen event uuids, so a replayed event does not start a turn twice (the renderer's seenUuids). */
 const SEEN_UUIDS_MAX = 512;
-/** Send ids a session's record remembers (the lost-send check, R5-4b). Past this the oldest are let go, and an id not found can no longer be called "not received". */
+/** Send ids remembered for the lost-send check. Past this the oldest are let go, and an id not found can no longer be called "not received". */
 const SENDS_MAX = 500;
-/** Workflows whose latest progress a session's record keeps for a late screen (deck C-6: two at once is rare). */
+/** Workflows whose latest progress a session's record keeps for a late screen. */
 const WORKFLOWS_KEPT = 8;
 /** The `agy:side-update` kinds that stay true until the next one: a screen that opens later is handed the last of each (a command list, a context size,
  *  the model). The others are one moment's news (a note in the chat). `config` first: once it names a mode, the older `mode` message says nothing. */
@@ -70,30 +54,22 @@ const TOMBSTONES_MAX = 256;
 /** The session-scoped pushes `publish` carries. tests/session-publish-coverage.test.ts pins that
  *  every one of these is sent through publish (or is listed in SPLIT_DELIVERY below with its reason). */
 export const SESSION_SCOPED_PUSHES = [
-  'transcript:event', 'transcript:shrink', 'hook:event', 'specialists:event',
+  'transcript:event', 'hook:event', 'specialists:event',
   'native:shell-event', 'native:session-context', 'native:permission-mode', 'native:model-state',
   'agy:side-update', 'session:meta-changed',
-  // One-core R5-4a: the shared lines and live facts (queue, model, dividers, compaction spinner, prompt cards), and the permission mode a
-  // Claude Code session's host now reads from its terminal.
+  // Shared lines and live facts, and the mode read off a Claude Code session's terminal.
   'session:live', 'session:permission-mode',
 ] as const;
 
-/** Session-scoped pushes whose DELIVERY is not a `publish` call, with the reason each is not. (Claude Code's hook relay used to be
- *  here, delivered by main.ts to the windows and by RemoteServer to the phones; R5-2 publishes it from main.ts.) */
+/** Session-scoped pushes whose DELIVERY is not a `publish` call, with the reason each is not. */
 export const SPLIT_DELIVERY: Record<string, string> = {
   // Terminal bytes are not events: they are numbered by their own stream position (notePty), relayed to every phone by RemoteServer.
   'pty:output': 'bytes, not events: appended to the record\'s terminal stream and relayed by RemoteServer, each chunk with its epoch and offset',
 };
 
 /**
- * A cheap size for the ring's byte bound, WITHOUT serialising the event.
- * WHY (R5-1 review): note() used to JSON.stringify every published event. RemoteServer.broadcast deliberately skips its
- * own stringify when no phone is connected, so that was a new per-event cost, tens of ms for a multi-MB tool result.
- * A string's .length is O(1), so this walks the object counting string lengths plus a small per-key/per-node overhead,
- * and gives up after SIZE_WALK_NODES nodes (the rest is charged at the average so far). It tracks JSON length closely.
- * The unit is UTF-16 code units: V8 holds a string at 1 or 2 bytes per unit, so the held memory is between 1x and 2x
- * this number (about 2x for non-Latin text) and the on-the-wire UTF-8 size can be up to 1.5x for it. The 2 MB bound is
- * therefore "2 M units", a memory ceiling of about 2-4 MB per session, not exact bytes.
+ * A cheap size for the ring's byte bound. WHY not JSON.stringify: too slow per event (tens of ms for a multi-MB tool result).
+ * Counts string lengths (UTF-16 units, so held memory is 1-2x this), capped at SIZE_WALK_NODES nodes.
  */
 const SIZE_WALK_NODES = 2000;
 export function estimateSize(payload: unknown): number {
@@ -134,7 +110,7 @@ export interface SessionFacts {
   turnUserUuid?: string;
   /** What the events themselves say: ok, stuck (stall warning), stalled, error. */
   attention: string;
-  /** The last state a window relayed, or the computer's own "stuck" reading when it said one (R5-4b: the stuck check runs in main, which is the only writer of it). */
+  /** The last state a window relayed, or the computer's own "stuck" reading (only main writes that one). */
   reportedAttention: string | null;
   /** Asks waiting for an answer, including password asks (counted, never stored). */
   awaitingCount: number;
@@ -145,15 +121,13 @@ export interface SessionFacts {
   permissionMode: string | null;
   /** The model of the last assistant message. */
   model: string | null;
-  /** Native sessions: the bound model's residency, from the last model-state push. WHY the whole payload (sync-fix3): a screen that opens later
-   *  is handed it by liveFill, and the Reload / loading bar needs the size and load progress as well as the state. */
+  /** Native sessions: the bound model's residency. Whole payload kept: a late screen's Reload / loading bar needs size and progress too. */
   modelState: { state: string; modelId: string | null; sizeBytes: number | null; loadedBytes: number | null; loadExpectedMs?: number | null } | null;
   /** Native sessions: ids of messages waiting behind the running turn (text is never copied here). */
   queued: string[];
   /**
-   * The uuid of the newest message the PERSON typed (media Full Auto gate, card 267 §4). WHY a second fact beside turnUserUuid: Stop
-   * confirmation reads turnUserUuid, which an injected notice legitimately sets (it opens a turn); "a new message from him exists"
-   * must ignore notices. Live only: a record starts without one; nothing replays old events through the record today.
+   * The uuid of the newest message the PERSON typed (media Full Auto gate). Separate from turnUserUuid because an injected
+   * notice sets that one (it opens a turn) and must not count here. Live only: a record starts without one.
    */
   humanUserUuid?: string;
 }
@@ -181,9 +155,8 @@ interface OpenAsk {
 /** One entry of the fill tail: a recent push, with a streaming part's deltas merged. */
 interface TailEntry { type: string; payload: unknown; bytes: number; /** true once `payload` is this file's own clone (safe to grow). */ owned: boolean }
 
-/** The terminal's output as a window onto a monotonic stream (moved here from RemoteServer.ptyBuffers, remote access batch 2 design §7):
- *  `epoch` names the stream (random per record, so a restart or a recreated session gets a new one); `base` is how many
- *  units were trimmed off the head, so a chunk's stream position is `base + length` when appended. */
+/** The terminal's output as a window onto a monotonic stream: `base` is how many units were trimmed off the head,
+ *  so a chunk's stream position is `base + length` when appended. */
 interface PtyStream { chunks: string[]; length: number; base: number }
 
 /** Decides blue and the chime (main/reply-attention.ts); the record only tells it what is running and asks for the answer. */
@@ -196,10 +169,10 @@ export interface ReplyJudge {
   forget(sessionId: string): void;
 }
 
-/** A Claude Code command or watcher stops keeping the light green after this long. WHY the native reminder's own number (deck row
- *  p-cc5): Claude Code has no "still running" reminder, and a preview server would hold it for ever. */
+/** A Claude Code command or watcher stops keeping the light green after this long (the native reminder's number).
+ *  Claude Code has no "still running" reminder, so a preview server would otherwise hold it for ever. */
 const COMMAND_HOLD_MS = LONG_RUN_NOTICE_MS[0];
-/** Longest wait, after a Claude Code reply ends, for its own list of running work (normally well under a second; deck row p-ccwait). */
+/** Longest wait, after a Claude Code reply ends, for its own list of running work (normally well under a second). */
 const STOP_LIST_WAIT_MS = 6_000;
 /** Claude Code answers a finished background task with a turn no message announces. It counts as working for this
  *  long after the notice, in case no answer comes... */
@@ -214,7 +187,7 @@ const UNREADABLE_AFTER_MS = 2_000;
 /** The answer while a turn runs. One shared object: this is asked on every streamed word. */
 const WORKING_FACTS: ReplyFacts = { working: true, held: false, settling: false, readable: false };
 
-/** What decides whether a finished turn is really finished (card #232). */
+/** What decides whether a finished turn is really finished. */
 interface ReplyWork {
   /** When this record began: the idle time of a conversation with no messages yet counts from here. */
   beganAt: number;
@@ -237,8 +210,8 @@ interface ReplyWork {
   /** A finished background task was reported; the next activity belongs to a turn it started. */
   woken: boolean;
   wakeUntil?: number;
-  /** A reply ended that has not been announced yet. WHY it is needed: a notice about a finished task keeps the light green for a moment, and
-   *  when no answer follows, that moment ending is not a new reply (it lit a conversation already read, and chimed). */
+  /** A reply ended that has not been announced yet. A finished-task notice keeps the light green briefly; without this,
+   *  that moment ending with no answer would count as a new reply and chime. */
   fresh: boolean;
   /** The reply that just ended failed, and that has not been passed on yet. */
   failed: boolean;
@@ -271,23 +244,22 @@ interface Rec {
   asks: Map<string, OpenAsk>;
   /** Password asks: only their ids are kept, never the command (hook buffer rule, remote-server.ts). */
   passwordAsks: Set<string>;
-  /** Cards for a question Claude Code is asking in its terminal, still open (one-core R5-4a). Outside the ring, like asks. */
+  /** Cards for a question Claude Code is asking in its terminal, still open. Outside the ring, like asks. */
   prompts: Map<string, OpenPrompt>;
   /** When each open card was raised (main's clock), so activity that is older than a card cannot dismiss it. */
   promptAt: Map<string, number>;
-  /** The mode the host last read off a Claude Code session's terminal (R5-4a); null until it has seen one. */
+  /** The mode the host last read off a Claude Code session's terminal; null until it has seen one. */
   terminalMode: string | null;
-  /** A compaction is in progress: the spinner a screen that opens now must draw (R5-4a; restores what a phone lost in R5-2). */
+  /** A compaction is in progress: the spinner a screen that opens now must draw. */
   compacting: { id: string; startedAt?: number } | null;
-  /** Tool calls of the running turn that have started and not finished (the reducer's `running` tools; one-core R5-4b: the stuck check is off while one runs). */
+  /** Tool calls of the running turn that have started and not finished; the stuck check is off while one runs. */
   runningTools: Map<string, string>;
   /** Claude Code has run a hook for this session: its startup dialogs are behind it (the screens' "initialized" gate). */
   started: boolean;
-  /** The computer's own "may be stuck" reading for this turn (R5-4b), as last published; the summary and a late screen read it. */
+  /** The computer's own "may be stuck" reading for this turn, as last published. */
   stuck: boolean;
-  /** What holds the keyboard of this session's terminal, as the computer last read it off the screen (null = Claude Code's message box). `inputBlockSeen`
-   *  is false until the first reading: a screen that opens later is told the current value either way once there has been one, so a stale "blocked"
-   *  on a screen that missed the "free" event is cleared. */
+  /** What holds the keyboard of this session's terminal (null = Claude Code's message box). Once `inputBlockSeen`, a late screen is
+   *  told the value even when null, so a screen that missed the "free" event drops its stale "blocked". */
   inputBlock: InputBlock | null;
   inputBlockSeen: boolean;
   /** Since when a pop-up nobody could read holds the terminal; null = none. */
@@ -301,19 +273,19 @@ interface Rec {
   mediaAsk: MediaAskFact | null;
   /** The videos being made for this conversation (a session-live `media-jobs`), replayed to a late screen like mediaAsk. */
   mediaJobs: MediaJobFact[];
-  /** The `permission_mode` the newest hook event carried (Claude Code's own word), or null. Read beside the scraped mode by the media Full Auto gate. */
+  /** The `permission_mode` of the newest hook event, or null. The media Full Auto gate reads it beside the scraped mode. */
   hookPermissionMode: string | null;
   /** The latest progress of each workflow this session ran (session-live `workflow`), newest last, at most WORKFLOWS_KEPT. */
   workflows?: Map<string, unknown>;
   /** What runs in the background now (session-live `running-work`): a chat opened later must not start out saying "finished". */
   runningWork?: unknown;
   queueSnapshot?: import('../shared/session-live-types').SessionLiveBody & {kind:'queue'};
-  /** The "Started with …" record as last published (native:session-context). WHY: a Claude Code session has no host to ask, so a fill
-   *  (whose SESSION_FILL_RESET clears the screen's copy) could only get it back from here — without this the banner vanished on open. */
+  /** The "Started with …" record as last published. A fill clears the screen's copy and a Claude Code session has no host
+   *  to ask, so it must be replayed from here or the banner vanishes on open. */
   sessionContext?: unknown;
   /** The last word of each lasting fact an Antigravity chat reports (its side updates), by kind: see AGY_LASTING. */
   agySide: Map<string, Record<string, unknown>>;
-  /** A native model reached 'loaded' at some point. WHY (sync-fix3 review): the screen's Reload button needs it, and a screen that opens late never saw that state. */
+  /** A native model reached 'loaded' at some point: the Reload button needs it, and a late screen never saw that state. */
   modelEverLoaded: boolean;
   facts: Omit<SessionFacts, 'awaitingCount' | 'queued'>;
   /** Highest host timestamp a progress/terminal event has fenced (mirrors the reducer's usageProgressAt). */
@@ -323,7 +295,7 @@ interface Rec {
   summaryKey: string;
   /** `screenNeedKey` as of the last announcement. */
   needKey: string;
-  /** Ids of the sends the computer received for this session, oldest first (R5-4b). */
+  /** Ids of the sends the computer received for this session, oldest first. */
   sends: Set<string>;
   /** Direct control may be queued or its reply lost; absence of acceptance is not non-receipt. */
   uncertainSends: Set<string>;
@@ -356,15 +328,12 @@ export class SessionRecords {
   setLiveSource(source: LiveFactsSource | null): void { this.liveSource = source; }
 
   /**
-   * Tell `listener` the moment a session's SUMMARY (what a dot is drawn from) changes: a turn starts or ends, an ask opens or closes, the
-   * attention state flips, the first message arrives, a session begins or ends. WHY (one-core R5-3): the summary used to ride a 10 s
-   * timer, which is far too slow for a dot a phone now draws from it alone; the attention sound would also play ten seconds late.
-   * It fires on a CHANGE, not on every event (a streamed answer is thousands of events and no summary changes), so it is cheap.
+   * Tell `listener` the moment a session's SUMMARY (what a dot and its sound are drawn from) changes.
+   * Fires on a change, not per event.
    */
   onSummaryChange(listener: ((sessionId: string) => void) | null): void { this.summaryListener = listener; }
 
-  // WHY a second, additive listener (Android background notifications, 2026-11-01): onSummaryChange is a single slot that ipc-handlers owns
-  // for the dots push; the phone's background-status notifier needs the same "a session changed" signal without displacing it.
+  // Additive listeners: onSummaryChange is a single slot ipc-handlers owns, and the phone's background notifier must not displace it.
   private extraSummaryListeners = new Set<(sessionId: string) => void>();
   addSummaryListener(listener: (sessionId: string) => void): () => void {
     this.extraSummaryListeners.add(listener);
@@ -416,7 +385,7 @@ export class SessionRecords {
     const rec = this.records.get(sessionId);
     if (!rec || !Number.isFinite(at) || at <= (rec.reply.lastMessageAt ?? 0)) return;
     rec.reply.lastMessageAt = at;
-    this.fireSummary(sessionId); // WHY always: the time is not in the change key, and "1m Idle" on a three-day-old chat must not wait for another event
+    this.fireSummary(sessionId); // always: the time is not in the change key, and the "Idle" age must update now
   }
 
   private messageAt(rec: Rec, timestamp: unknown): number {
@@ -454,9 +423,8 @@ export class SessionRecords {
     };
   }
 
-  /** Approvals and passwords that wait. WHY not a helper's whose hook closed after the turn: the chat shows that card as over, so red would have
-   *  nothing to answer. It stays in `asks` because its menu may still own the message box (holdsMessageBox); if one is drawn, it is read off
-   *  the screen like any other. */
+  /** Approvals and passwords that wait. Not a helper's whose hook closed after the turn: the chat shows that card as over.
+   *  It stays in `asks` because its menu may still own the message box (holdsMessageBox). */
   private askCount(rec: Rec): number {
     let n = rec.passwordAsks.size;
     for (const a of rec.asks.values()) if (!(a.fromAgent && a.expired && !rec.facts.working)) n++;
@@ -468,7 +436,7 @@ export class SessionRecords {
     return rec.prompts.size + (rec.browserAsk ? 1 : 0) + (mediaAskWaits(rec.mediaAsk) ? 1 : 0) + (rec.nativeStartup?.phase === 'failed' ? 1 : 0);
   }
 
-  /** `cardCount` plus the assistant's "Needs your answer", which halts only once nothing of its own still runs (deck e2-R-5). */
+  /** `cardCount` plus the assistant's "Needs your answer", which halts only once nothing of its own still runs. */
   private haltedCount(rec: Rec): number { return this.cardCount(rec) + (rec.reply.answer === 'raised' && !rec.facts.working ? 1 : 0); }
 
   private mayNeedYou(rec: Rec): boolean {
@@ -480,7 +448,7 @@ export class SessionRecords {
     if (rec.reply.answer !== 'asked' || rec.facts.working) return;
     if (!this.judge?.isHolding(sessionId)) {
       rec.reply.answer = 'raised'; rec.alerts++;
-      // WHY saved as an unseen note as well: red lives in memory only, and a question nobody had seen was gone after a restart. Silent: the alert is its sound.
+      // Also saved as an unseen note: red is memory only, so a restart would lose the question. Silent: the alert is its sound.
       this.judge?.notified(sessionId, NEEDS_ANSWER_LABEL, true);
       return;
     }
@@ -493,8 +461,7 @@ export class SessionRecords {
   private summaryKeyOf(sessionId: string, rec: Rec): string {
     const f = rec.facts;
     const reported = f.reportedAttention && f.reportedAttention !== 'ok' ? f.reportedAttention : null;
-    // The queue length is read through the live source (it is not an event), so a change to it is only seen when something asks; it is in the key
-    // so that when a push IS built it counts. (The permission mode and model left the summary in sync-fix3: no screen read them.)
+    // The queue length is not an event (read through the live source); it is in the key so it counts whenever a push is built.
     const live = this.safeLive(sessionId);
     const unseen = this.judge?.unseenOf(sessionId);
     return `${f.working ? 1 : 0}|${this.askCount(rec)}|${this.haltedCount(rec)}|${rec.alerts}|${this.mayNeedYou(rec) ? 1 : 0}|${reported ?? this.attentionOf(rec)}|${f.hasHistory ? 1 : 0}|${rec.started ? 1 : 0}|${live?.queued?.length ?? 0}|${this.judge?.isHolding(sessionId) && !f.working ? 1 : 0}|${unseen ? `${unseen.kind}:${unseen.label ?? ''}` : ''}`;
@@ -509,7 +476,7 @@ export class SessionRecords {
 
   /** After anything that may have moved a summary field: announce it if it did. */
   private announceIfChanged(sessionId: string, rec: Rec): void {
-    // WHY first (card #232): the judge may mark this very reply unseen, and the light must go green → blue in ONE push, with no grey between.
+    // Judge first: it may mark this very reply unseen, and the light must go green → blue in ONE push.
     if (this.judge) {
       if (rec.reply.answerOver) { rec.reply.answerOver = false; this.judge.answered(sessionId); }
       const facts = this.replyFacts(rec);
@@ -528,8 +495,7 @@ export class SessionRecords {
       rec.summaryKey = key;
       this.fireSummary(sessionId);
     }
-    // The screen-reading module (main/session-screens.ts) wants to know when what it reads FOR changes: a turn began or ended, a tool started or
-    // finished, an ask opened or closed, Claude Code started. Same cheap string compare, so a streamed answer (thousands of events, no change) costs nothing.
+    // Tell session-screens.ts when what it reads FOR changes (same cheap string compare).
     if (this.needListener) {
       const need = this.screenNeedKey(rec);
       if (need !== rec.needKey) {
@@ -543,13 +509,9 @@ export class SessionRecords {
     return `${rec.facts.working ? 1 : 0}|${rec.runningTools.size > 0 ? 1 : 0}|${this.liveAskCount(rec)}|${rec.started ? 1 : 0}|${rec.prompts.size}|${rec.asks.size > 0 ? 1 : 0}|${this.holdsMessageBox(rec) ? 1 : 0}`;
   }
 
-  /** A question of the conversation's OWN is open (live or kept), or a password ask: Claude Code's menu for it may own the
-   *  message box, so nothing automated may type.
-   *  A helper agent's question is let through ONLY while the app's hook still holds it (not kept) AND no turn runs (card #278):
-   *  measured on CLI 2.1.327, Claude Code draws no menu for a background helper's ask while a hook holds it, so the box stays
-   *  live and the person typed straight into it. A KEPT helper ask (hook closed) is drawn over the box at once, and during a
-   *  turn the helper may be a foreground one (not measured) — both still hold, so the safety never rests on the screen
-   *  reading alone in the instant before a newly drawn menu is parsed (review of #278). */
+  /** Claude Code's menu for an open ask may own the message box, so nothing automated may type. A helper's ask is let through
+   *  only while the hook holds it and no turn runs: Claude Code (2.1.327) then draws no menu for a background helper.
+   *  Kept or mid-turn helper asks still hold, so safety never rests on the screen reading alone. */
   private holdsMessageBox(rec: Rec): boolean {
     if (rec.passwordAsks.size > 0) return true;
     for (const a of rec.asks.values()) if (!a.fromAgent || a.expired || rec.facts.working) return true;
@@ -564,18 +526,9 @@ export class SessionRecords {
   }
 
   /**
-   * What the computer reads a session's screen FOR (one-core R5-4b), as plain facts:
-   *  - `working`: a turn is in flight (the reducer's isThinking);
-   *  - `toolRunning`: a tool call of this turn has started and not finished;
-   *  - `asking`: an ask is waiting on the person (permission or password);
-   *  - `started`: Claude Code has run a hook, so its startup dialogs are over;
-   *  - `cards`: prompt cards open;
-   *  - `permissionCard`: a permission/question/plan ask is open for this turn, LIVE OR KEPT (Claude Code closed its hook but its menu may still wait). A
-   *    pop-up nobody named gets a generic card only when this is false: the menu on screen belongs to the permission card (master's popups rule).
-   *  - `holdsMessageBox`: a question of the conversation's own (live or kept) or a password ask is open; a helper agent's counts only once kept or
-   *    while a turn runs (holdsMessageBox — why). The queue
-   *    reads this, not `asking`/`permissionCard` (card #278: a background helper's question held every queued message until the next turn ended).
-   * The stuck check runs only while `working && !toolRunning && !asking` — the same gate the renderer's hook used.
+   * What the computer reads a session's screen FOR. The stuck check runs only while `working && !toolRunning && !asking`.
+   * `permissionCard` (live or kept) stops a generic pop-up card: that menu belongs to the permission card.
+   * The queue reads `holdsMessageBox`, not `asking`: a background helper's question must not hold queued messages.
    */
   screenNeed(sessionId: string): { working: boolean; toolRunning: boolean; asking: boolean; started: boolean; cards: number; permissionCard: boolean; holdsMessageBox: boolean } | null {
     const rec = this.records.get(sessionId);
@@ -653,8 +606,7 @@ export class SessionRecords {
     this.noteTail(rec, type, payload, bytes);
     rec.ring.push({ seq, type, at, bytes, payload });
     rec.ringBytes += bytes;
-    // Drop the oldest until both bounds hold. WHY shift in a loop and not slice: the ring is trimmed one
-    // event at a time in steady state, so this is O(1) amortised (the old hook buffer's splice note).
+    // Drop the oldest until both bounds hold.
     let drop = 0;
     while (drop < rec.ring.length && (rec.ring.length - drop > this.maxEvents || rec.ringBytes > this.maxBytes)) {
       rec.ringBytes -= rec.ring[drop].bytes;
@@ -665,20 +617,14 @@ export class SessionRecords {
   }
 
   /**
-   * Keep a transcript push in the fill tail, merging a streaming part's deltas into ONE entry.
-   * WHY (R5-2): a native answer streams as thousands of tiny deltas, and only the part that has FINISHED is on disk
-   * (session-store.ts flushes a part when the next one starts), so the text of the part still streaming exists only
-   * in memory. A screen that opens mid-answer gets the page from disk plus this tail; the ring alone could not hold
-   * a long answer (2,000 events), while the merged entry is one string. The merged entry keeps the FIRST delta's
-   * uuid, which is also the uuid the disk's coalesced copy of that part carries, so the page's copy of a part the
-   * tail already holds is skipped by the reducer's uuid check instead of drawn twice.
+   * Keep a transcript push in the fill tail, merging a streaming part's deltas into ONE entry (the ring cannot hold a long
+   * answer, and the part still streaming is not on disk). The entry keeps the FIRST delta's uuid, the same one the disk
+   * copy carries, so the reducer's uuid check skips the page's copy instead of drawing it twice.
    */
   private noteTail(rec: Rec, type: string, payload: unknown, bytes: number): void {
-    // WHY the three divider kinds ride the tail too (sync-fix3): "Model switched to Opus" and "Conversation cleared" are not on disk, so a page
-    // fill (a late phone, a reload, a second window) would never draw them; they sit in the tail in order with the messages they fell between.
-    // The screen draws them once: their ids are deterministic and the reducer drops a marker whose id it already holds (HISTORY_PAGE_LOADED too).
+    // Dividers are not on disk, so they ride the tail in order. Their ids are deterministic, so a screen draws each once.
     const dividerLive = type === 'session:live' && TAIL_LIVE_KINDS.has(String(asObject(payload).kind));
-    if (type !== 'transcript:event' && type !== 'transcript:shrink' && !dividerLive) return;
+    if (type !== 'transcript:event' && !dividerLive) return;
     const e = asObject(payload);
     const d = asObject(e.data);
     const last = rec.tail[rec.tail.length - 1];
@@ -717,34 +663,27 @@ export class SessionRecords {
   }
 
   /**
-   * The conversation's transcript FILE changed under the session (a Claude Code /clear or an in-session /resume rotates onto a new file):
-   * everything before is no longer part of what a screen shows, so the fill tail starts over. WHY (R5-2 review): a Claude Code /clear is
-   * a screen-local action, not an event the record sees, so without this a screen that opened afterwards replayed the pre-clear
-   * messages from the tail and then the new file's page. The ring is untouched (a screen that is already filled is cleared by its own
-   * /clear, and a resume still replays only what it missed).
+   * The transcript FILE changed under the session (/clear or /resume): the fill tail starts over, or a late screen would
+   * replay pre-clear messages (the record sees no /clear event). The ring is untouched.
    */
   startNewTranscript(sessionId: string): void {
     const rec = this.records.get(sessionId);
     if (!rec) return;
-    // WHY the exception (sync-fix3): the "Conversation cleared" divider is drawn at the moment of the clear, and the transcript file rotates
-    // around the same moment in either order. A divider that is the very last thing in the tail IS this clear's: keep it, so a screen that
-    // opens later still sees where the conversation was cleared. (Anything older belonged to the conversation being dropped.)
+    // The "cleared" divider and the file rotation arrive in either order: a divider at the very end of the tail is this clear's, so keep it.
     const lastEntry = rec.tail[rec.tail.length - 1];
     const keep = lastEntry && lastEntry.type === 'session:live' && asObject(lastEntry.payload).kind === 'clear' ? [lastEntry] : [];
     rec.tail = keep;
     rec.tailBytes = keep.reduce((n, t) => n + t.bytes, 0);
   }
 
-  /** The recent transcript, merged, in order: what a screen that opens now applies first, as live events (R5-2). */
+  /** The recent transcript, merged, in order: what a screen that opens now applies first, as live events. */
   fillTail(sessionId: string): Array<{ type: string; payload: unknown }> {
     return (this.records.get(sessionId)?.tail ?? []).map((t) => ({ type: t.type, payload: t.payload }));
   }
 
   /**
-   * Append terminal output to the session's stream and answer where it sits: the stream's `epoch` and the chunk's
-   * `offset` (the position of its first unit), which ride the live push so a phone can say how far it has drawn.
-   * Perf: a list of chunks, not one big string, so an append costs O(chunk) instead of O(whole buffer) (the old
-   * RemoteServer.ptyBuffers note: re-copying ~4 MB on every chunk once a busy session filled the cap).
+   * Append terminal output and answer the stream's `epoch` and the chunk's `offset`, so a phone can say how far it has drawn.
+   * A list of chunks, not one string: an append must not re-copy the whole buffer.
    */
   notePty(sessionId: string, data: string): { epoch: string; offset: number } | null {
     if (!this.open(sessionId)) return null;
@@ -799,10 +738,7 @@ export class SessionRecords {
     return { epoch: rec.epoch, offset: from, data: parts.join(''), reset };
   }
 
-  /**
-   * The computer received a message for this session that carried this id (R5-4b): a native session's host accepted it, or a Claude Code session's
-   * terminal write was accepted. Answers a phone that lost the connection mid-send and asks "did you get it?" (sendOutcomes).
-   */
+  /** A message with this id was accepted (by the native host, or the terminal write): see sendOutcomes. */
   noteSend(sessionId: string, sendId: unknown): void {
     if (!isSendId(sendId)) return;
     const rec = this.records.get(sessionId);
@@ -816,7 +752,7 @@ export class SessionRecords {
     }
   }
 
-  /** WHY: a direct send may have entered Claude even when its acknowledgment never arrives. */
+  /** A direct send may have entered Claude even when its acknowledgment never arrives. */
   noteSendPending(sessionId: string, sendId: unknown): boolean {
     if (!isSendId(sendId)) return false;
     const rec = this.records.get(sessionId);
@@ -858,11 +794,7 @@ export class SessionRecords {
     this.announceIfChanged(sessionId, rec);
   }
 
-  /**
-   * The conversation already has messages on disk (a resume, or a screen that opened it and read a non-empty page). WHY (one-core R5-3
-   * review): `hasHistory` otherwise counts only events seen live, so a conversation resumed from disk read "no history" on a phone (gray)
-   * while the computer's own chat, which loaded the page, showed it unseen (blue).
-   */
+  /** The conversation already has messages on disk. Without this `hasHistory` counts only live events, and a resumed chat shows gray. */
   noteHistory(sessionId: string): void {
     const rec = this.records.get(sessionId);
     if (!rec || rec.facts.hasHistory) return;
@@ -877,9 +809,8 @@ export class SessionRecords {
   events(sessionId: string): readonly RecordedEvent[] { return this.records.get(sessionId)?.ring ?? []; }
 
   /**
-   * Can a client that last saw `{epoch, seq}` simply be sent what it missed? (R5-2 uses this; the rule is
-   * here so it is tested beside the ring.) Same epoch and the next event still held: send the events after
-   * seq. A different epoch, a seq older than the ring reaches, or a seq from the future: a fresh page.
+   * Can a client that last saw `{epoch, seq}` be sent only what it missed? Otherwise (other epoch, a gap, a future seq):
+   * a fresh page.
    */
   resume(sessionId: string, have: { epoch?: string; seq?: number } | null | undefined): ResumeDecision | null {
     const rec = this.records.get(sessionId);
@@ -892,8 +823,7 @@ export class SessionRecords {
     // Everything after have.seq must still be held: have.seq + 1 >= oldest. (An oversize event leaves a gap.)
     if (oldest === undefined || have.seq + 1 < oldest) return { resume: 'page', ...base };
     const events = rec.ring.filter((e) => e.seq > have.seq!);
-    // WHY the count, not only the first number (R5-2, found by the reconnect gate test): an event too large to hold is numbered but not kept, so
-    // a hole can sit in the MIDDLE of what is held. Everything after have.seq must be there, which is exactly headSeq - have.seq events.
+    // Check the count too: an oversize event is numbered but not kept, so a hole can sit in the MIDDLE.
     if (events[0]?.seq !== have.seq + 1 || events.length !== rec.headSeq - have.seq) return { resume: 'page', ...base };
     return { resume: 'events', ...base, events };
   }
@@ -925,16 +855,16 @@ export class SessionRecords {
     return !!pending && (operationId === undefined || pending.id === operationId);
   }
 
-  /** The cards open now, with when each was raised: what the host checks against the terminal and against later activity. */
   /** The Browser card open for this conversation, or null (session-live.ts publishes only a change). */
   browserAskOf(sessionId: string): BrowserPrompt | null { return this.records.get(sessionId)?.browserAsk ?? null; }
   mediaAskOf(sessionId: string): MediaAskFact | null { return this.records.get(sessionId)?.mediaAsk ?? null; }
   mediaJobsOf(sessionId: string): MediaJobFact[] { return this.records.get(sessionId)?.mediaJobs ?? []; }
-  /** The tool NAME of a call this chat's transcript shows started without a result yet, else undefined. The media relay's check (task 5):
-   *  WHY the name and not just "open": any open call's id (a Bash call's) must not be usable to claim a media call. */
+  /** The tool NAME of a started, unfinished call, else undefined. The name, not just "open": another tool's call id
+   *  (a Bash call's) must not be usable to claim a media call. */
   toolNameOf(sessionId: string, toolUseId: string): string | undefined { return this.records.get(sessionId)?.runningTools.get(toolUseId); }
   hookPermissionModeOf(sessionId: string): string | null { return this.records.get(sessionId)?.hookPermissionMode ?? null; }
 
+  /** The cards open now, with when each was raised: checked against the terminal and against later activity. */
   openPrompts(sessionId: string): Array<{ promptId: string; title: string; at: number }> {
     const rec = this.records.get(sessionId);
     return rec ? [...rec.prompts.values()].map((p) => ({ promptId: p.promptId, title: p.title, at: rec.promptAt.get(p.promptId) ?? 0 })) : [];
@@ -944,11 +874,8 @@ export class SessionRecords {
   hasPrompt(sessionId: string, promptId: string): boolean { return !!this.records.get(sessionId)?.prompts.has(promptId); }
 
   /**
-   * The live facts a screen that opens NOW must be handed, as the events it would have received (R5-4a): the compaction spinner, the open
-   * prompt cards and the model label. The queue and a native session's mode are read from the host (session-open.ts). A screen that only
-   * missed some events is sent the ring instead, which carries the same facts as events.
-   * WHY here and not in the ring: a fill's `before` is the transcript's recent past; none of these are transcript lines, and the ring
-   * is trimmed, so a spinner raised an hour ago would be gone from it while still true.
+   * The live facts a screen that opens NOW must be handed, as the events it would have received.
+   * Kept here because the ring is trimmed: a spinner raised long ago would be gone from it while still true.
    */
   liveFill(sessionId: string): Array<{ type: string; payload: unknown }> {
     const rec = this.records.get(sessionId);
@@ -956,15 +883,12 @@ export class SessionRecords {
     const out: Array<{ type: string; payload: unknown }> = [];
     if (rec.sessionContext) out.push({ type: 'native:session-context', payload: { sessionId, context: rec.sessionContext } });
     if (rec.facts.model) out.push({ type: 'session:live', payload: { sessionId, kind: 'model', model: rec.facts.model } });
-    // Antigravity says its model, level, mode, context size and commands only when they change; a window or phone that opens later needs the last word (WHY the mode
-    // matters most: without it the screen could not show that this chat is in Auto). It never becomes `permissionMode`: see agy-model-types.ts.
+    // Antigravity says these only when they change. Its mode never becomes `permissionMode`: see agy-model-types.ts.
     for (const kind of AGY_LASTING) { const update = rec.agySide.get(kind); if (update) out.push({ type: 'agy:side-update', payload: { sessionId, update } }); }
     if (rec.nativeStartup) out.push({ type: 'session:live', payload: { sessionId, kind: 'native-startup', state: rec.nativeStartup } });
     if (rec.terminalMode) out.push({ type: 'session:permission-mode', payload: { sessionId, mode: rec.terminalMode } });
-    // A native session's local-model state (sync-fix3): the host pushes it only when it CHANGES, so a screen that opens later (a phone, a second
-    // window, a reload) would never see a sleeping or loading model and so no Reload / loading bar. Same payload shape as the live push.
-    // A model that was loaded and has since gone to sleep must still read as "was loaded" on the late screen: that is what turns the bar from a permanent
-    // "loading" into the Reload button. The screen latches it the first time it sees 'loaded', so a 'loaded' push comes first (sync-fix3 review).
+    // The host pushes model state only on change, so replay it. A screen latches "was loaded" from a 'loaded' push, so send one
+    // first for a model that has since slept: that shows Reload instead of a permanent "loading".
     if (rec.facts.modelState) {
       const ms = rec.facts.modelState;
       if (rec.modelEverLoaded && ms.state !== 'loaded') out.push({ type: 'native:model-state', payload: { sessionId, ...ms, state: 'loaded', loadedBytes: null } });
@@ -972,17 +896,11 @@ export class SessionRecords {
     }
     for (const p of rec.prompts.values()) out.push({ type: 'session:live', payload: p });
     if (rec.compacting) out.push({ type: 'session:live', payload: { sessionId, kind: 'compact-start', ...rec.compacting } });
-    // A screen that opens while the computer thinks the turn may be stuck is told so (a phone opened after the banner would have shown none).
     if (rec.stuck) out.push({ type: 'session:live', payload: { sessionId, kind: 'attention', state: 'stuck' } });
-    // What holds the keyboard now (a phone opened while a "Switch model?" confirmation is up must refuse a send; one opened after it closed must not).
     if (rec.queueSnapshot) out.push({type:'session:live',payload:{sessionId,...rec.queueSnapshot}});
-    // A Browser card still waiting: a phone that opens the conversation now must see it (card #205).
     if (rec.browserAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'browser-ask', prompt: rec.browserAsk } });
-    // The media money card still waiting: a phone or window that opens now must draw it (card 267 §4).
     if (rec.mediaAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-ask', ask: rec.mediaAsk } });
-    // The videos being made: a window that opens now must draw their job cards (card 267 task 7).
     if (rec.mediaJobs.length) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-jobs', jobs: rec.mediaJobs } });
-    // Each workflow's latest progress: a screen opened mid-run draws its steps at once (deck cc-workflows-messaging A-4).
     for (const [toolUseId, progress] of rec.workflows ?? []) out.push({ type: 'session:live', payload: { sessionId, kind: 'workflow', toolUseId, progress } });
     if (rec.runningWork) out.push({ type: 'session:live', payload: { sessionId, kind: 'running-work', work: rec.runningWork } });
     if (rec.inputBlockSeen) out.push({ type: 'session:live', payload: { sessionId, kind: 'input-block', block: rec.inputBlock } });
@@ -997,8 +915,7 @@ export class SessionRecords {
     return {
       ...rec.facts,
       permissionMode: host?.permissionMode ?? rec.facts.permissionMode,
-      // The media money card is among the halting cards (cardCount): phones and the background notice read this number.
-      // It is NOT in liveAskCount: that one steers the reading of Claude Code's terminal menus, and this card never draws one there.
+      // Includes the media money card (cardCount). liveAskCount leaves it out: that steers terminal-menu reading, and this card draws none.
       awaitingCount: this.askCount(rec) + this.haltedCount(rec),
       queued: host?.queued ?? [],
     };
@@ -1044,10 +961,8 @@ export class SessionRecords {
   }
 
   // --- folding events into live facts ---------------------------------------------------------
-  // WHY a fold here at all: R5-3 will draw the session strip's dots from a summary instead of from every
-  // session's own events, so the record must reach the same answer the renderer's chat reducer reaches.
-  // tests/session-record-shadow.test.ts runs both over scripted sessions and compares. Each rule below names
-  // the reducer case it mirrors. What is deliberately NOT mirrored is listed in that test's header.
+  // The dots are drawn from this summary, so each rule must reach the same answer as the renderer's chat reducer.
+  // Pinned by tests/session-record-shadow.test.ts, whose header lists what is deliberately not mirrored.
 
   private endTurn(rec: Rec, terminalTimestamp?: number): void {
     // chat-reducer endTurn(): turn over, attention back to ok, orphaned asks failed.
@@ -1057,7 +972,7 @@ export class SessionRecords {
     // "May be stuck" cannot outlive its turn, whoever said it (the computer's reading, or a window's relay of it).
     rec.stuck = false;
     if (rec.facts.reportedAttention === 'stuck') rec.facts.reportedAttention = null;
-    // WHY not a helper's (card #232): it runs on after the turn that hired it, and still waits for its answer. A kept one is over with the turn.
+    // A helper's live ask survives: it runs on after the turn that hired it. A kept one is over with the turn.
     for (const [id, a] of rec.asks) if (!a.fromAgent || a.expired) rec.asks.delete(id);
     rec.passwordAsks.clear();
     if (typeof terminalTimestamp === 'number') rec.progressAt = Math.max(rec.progressAt, terminalTimestamp);
@@ -1116,7 +1031,7 @@ export class SessionRecords {
       this.foldHook(rec, asObject(payload));
       return;
     }
-    // A Claude Code session's mode, read from its terminal by the host (R5-4a): the same fact a native host pushes as native:permission-mode.
+    // A Claude Code session's mode, read from its terminal: the same fact as native:permission-mode.
     if (type === 'session:permission-mode') {
       const mode = asObject(payload).mode;
       if (typeof mode === 'string') { f.permissionMode = mode; rec.terminalMode = mode; }
@@ -1137,9 +1052,6 @@ export class SessionRecords {
       return;
     }
     if (type === 'session:live') { this.foldLive(rec, asObject(payload) as Record<string, any>); return; }
-    // WHY: /clear, file rotation and stale rewrites also shrink transcripts.
-    // With no operation identity a shrink cannot finish the currently pending work.
-    if (type === 'transcript:shrink') return;
     if (type !== 'transcript:event') return;
 
     const ev = asObject(payload);
@@ -1147,17 +1059,13 @@ export class SessionRecords {
     const stamped = !!d.parentAgentToolUseId;
     switch (ev.type) {
       case 'user-message':
-        // WHY attachedFiles counts as a message: a picture sent with no words is text '' plus its files (claude-queue-wire.ts),
-        // and it starts a turn like any other message — skipping it left the conversation reading "not working" while Claude replied.
+        // A picture sent with no words is text '' plus its files, and still starts a turn.
         if ((!d.text && !(Array.isArray(d.attachedFiles) && d.attachedFiles.length)) || stamped || !this.firstTime(rec, ev.uuid)) return;
         f.hasHistory = true;
         if (d.slashCommand) return; // a slash command starts no turn (reducer)
-        // WHY before the turn facts and separate from turnUserUuid: see SessionFacts.humanUserUuid.
-        // WHY no replay guard: nothing replays old transcript events through this record (the watcher starts at the end of the file, the native host
-        // emits only new ones), so an unwired `beginReplay` switch was removed as dead. If a replay path is ever added, gate it here.
+        // See SessionFacts.humanUserUuid. Nothing replays old events through here; a replay path would have to gate this.
         if (isHumanUserMessage(ev)) f.humanUserUuid = ev.uuid;
-        // WHY not for a notice the app itself sent (`injected`): nobody wrote it, so it is neither the last message nor a new reply —
-        // a command started for the person's own question must still hold the light while the assistant answers a notice.
+        // An `injected` notice is not the person's message: commands started for their question must keep holding the light.
         this.startTurn(rec, d.injected ? undefined : this.messageAt(rec, ev.timestamp));
         f.working = true;
         f.turnUserUuid = typeof ev.uuid === 'string' ? ev.uuid : undefined;
@@ -1192,7 +1100,7 @@ export class SessionRecords {
         if (typeof ev.timestamp === 'number' && ev.timestamp > rec.progressAt) rec.progressAt = ev.timestamp;
         if (d.stalled && f.attention !== 'stalled') {
           rec.alerts++; // parked on Retry or Stop: a card like any other
-          if (rec.facts.reportedAttention === 'stuck') rec.facts.reportedAttention = null; // WHY: a window's "may be stuck" would keep it amber and silent
+          if (rec.facts.reportedAttention === 'stuck') rec.facts.reportedAttention = null; // else a window's "may be stuck" keeps it amber and silent
         }
         f.attention = d.stalled ? 'stalled' : d.stallWarning ? 'stuck' : 'ok';
         return;
@@ -1203,12 +1111,12 @@ export class SessionRecords {
         this.noteActivity(rec);
         f.hasHistory = true;
         f.attention = 'ok';
-        // A started tool is "running" until its result lands (the reducer's tool status), which switches the stuck check off (R5-4b).
+        // A started tool is "running" until its result lands, which switches the stuck check off.
         if (typeof d.toolUseId === 'string' && d.toolUseId) {
           if (ev.type === 'tool-use') this.noteNotify(rec, ev, d);
           if (ev.type === 'tool-use') { if (rec.runningTools.size < OPEN_ASKS_MAX) rec.runningTools.set(d.toolUseId, typeof d.toolName === 'string' ? d.toolName : ''); }
           else {
-            // WHY: it asked again on a card, and that card was answered. Red "Needs your answer" after that would be waiting for nothing.
+            // It asked again on a card and that was answered: no red "Needs your answer" afterwards.
             if (rec.runningTools.get(d.toolUseId) === 'AskUserQuestion' && !d.isError) this.endAnswer(rec.reply);
             rec.runningTools.delete(d.toolUseId);
             const task = d.backgroundTaskId ?? d.resumedTaskId;
@@ -1235,7 +1143,7 @@ export class SessionRecords {
         if (!f.working) { rec.reply.stopRead = false; rec.reply.wakeUntil = this.now() + WAKE_QUIET_MS; }
         return;
       case 'user-interrupt':
-        // WHY: replay of an old marker must not end the next user turn.
+        // A replayed old marker must not end the next user turn.
         if (stamped || !this.firstTime(rec, ev.uuid)) return;
         // Stop ends Antigravity's helpers with the turn; a command it left running stays (and has its five minutes).
         for (const [id, t] of rec.reply.ownTasks ?? []) if (!t.command) rec.reply.ownTasks!.delete(id);
@@ -1249,7 +1157,7 @@ export class SessionRecords {
         this.endTurn(rec);
         return;
       case 'session-error':
-        rec.reply.ownTasks?.clear(); // WHY: a process that failed sends no end notices, and a helper would hold the light green for ever
+        rec.reply.ownTasks?.clear(); // a failed process sends no end notices: a helper would hold the light green for ever
         rec.asks.clear();
         this.endAnswer(rec.reply); // it failed, which is what the light says now
         this.endTurn(rec, ev.timestamp);
@@ -1261,7 +1169,7 @@ export class SessionRecords {
         return;
       // The compaction's own line ends the spinner (the "Compacted" note is drawn from it).
       case 'compact-summary':
-        // WHY: an old/automatic/legacy summary is still a durable boundary, but cannot identify a newer manual spinner.
+        // Only the matching operation ends the spinner: an older or automatic summary cannot identify a newer manual one.
         if (rec.compacting && d.operationId === rec.compacting.id) rec.compacting = null;
         return;
       default:
@@ -1288,8 +1196,7 @@ export class SessionRecords {
 
   private foldAgySide(rec: Rec, update: Record<string, any>): void {
     if (update.kind === 'message-undelivered') {
-      // WHY: agy turned the message down after its line was published. The screens that are open took it back; a screen that opens later
-      // is filled from this tail, and must not show as sent something the assistant never got.
+      // agy turned the message down after publishing it: drop it from the tail so a late screen does not show it as sent.
       rec.tail = rec.tail.filter((t) => {
         const e = asObject(t.payload);
         const gone = t.type === 'transcript:event' && e.type === 'user-message' && e.uuid === update.uuid;
@@ -1299,12 +1206,12 @@ export class SessionRecords {
       return;
     }
     if (!(AGY_LASTING as readonly string[]).includes(update.kind)) return;
-    // WHY merged for `usage`: agy may send only one of its two numbers, and the screen keeps the other (agy-side-store.ts).
+    // `usage` is merged: agy may send only one of its two numbers (agy-side-store.ts keeps the other).
     const known = Object.fromEntries(Object.entries(update).filter(([, v]) => v !== undefined));
     rec.agySide.set(update.kind, update.kind === 'usage' ? { ...rec.agySide.get('usage'), ...known } : update);
   }
 
-  /** The shared lines and live facts (R5-4a). Only what a screen that opens LATER still needs is kept; a divider is just a numbered event. */
+  /** Only what a screen that opens LATER still needs is kept; a divider is just a numbered event. */
   private foldLive(rec: Rec, live: Record<string, any>): void {
     switch (live.kind) {
       case 'queue':
@@ -1386,9 +1293,7 @@ export class SessionRecords {
     switch (ev.type) {
       case 'PermissionRequest':
         if (rec.asks.size >= OPEN_ASKS_MAX && !rec.asks.has(id)) return;
-        // WHY fromAgent (card #278): Claude Code stamps `agent_id` on a hook only when it fires inside a helper agent
-        // (cc-dependencies.md). A background helper's question does not take the conversation's message box, so the queue
-        // must not wait on it; screenNeed reports it apart from the conversation's own questions.
+        // Claude Code stamps `agent_id` only on hooks fired inside a helper agent (cc-dependencies.md): see holdsMessageBox.
         if (!rec.asks.has(id)) rec.alerts++;
         rec.asks.set(id, { event: ev, expired: false, fromAgent: (typeof asObject(ev.payload).agent_id === 'string' && asObject(ev.payload).agent_id !== '') || !!asObject(ev.payload).specialist });
         rec.facts.attention = 'ok'; // the reducer's PERMISSION_REQUEST writes ok

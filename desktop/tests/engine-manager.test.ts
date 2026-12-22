@@ -1,17 +1,14 @@
-// EngineManager — the main-process owner of the local engine: install and
-// auto-update, backends and devices, downloads, the context window it reports.
-// Its sibling tests/engine-manager-router.test.ts drives the manager against a
-// faked llama-server spawn; this file uses the real child_process, so the two
-// cannot share a file (a file-wide vi.mock would replace spawn here too).
+// EngineManager with the real child_process (install/update, backends, devices, downloads, context window).
+// engine-manager-router.test.ts mocks spawn file-wide, hence the split.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { NativeHome } from '../src/main/native-home';
 import {
-  EngineManager, selectInstallAsset, backendDeviceRefusal, isDeviceClassLoadError,
-  smallestCompleteModel, routerErrorText, clampContextWindow, resolveEffectiveContext,
+  EngineManager, selectInstallAsset, resolveEffectiveContext,
 } from '../src/main/engine/engine-manager';
+import { backendDeviceRefusal, isDeviceClassLoadError, smallestCompleteModel, routerErrorText } from '../src/main/engine/backend-switch-rules';
 import { EngineAcquisition, EngineInstallDeferred } from '../src/main/engine/engine-acquisition';
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import { updateEngineConfig, readEngineConfig, updateModelSettings } from '../src/main/engine/engine-config';
@@ -19,11 +16,7 @@ import { presetFilePath } from '../src/main/engine/model-presets';
 import { T, buildGguf } from './helpers/gguf-fixture';
 import { ModelFolderIndex } from '../src/main/engine/model-folders';
 
-// The ROCm prerequisite reading decides whether a faster-engine row is 'ready'
-// or 'needs-prereqs', and the real one asks THIS machine — so whether the
-// row-state gate below is exercised at all would otherwise depend on whether
-// the developer happens to have AMD's libraries installed. Both states have to
-// be drivable for that gate to be under test.
+// The real ROCm prerequisite reading asks THIS machine; both row states must be drivable.
 const prereqState = vi.hoisted(() => ({ satisfied: true }));
 vi.mock('../src/main/engine/rocm-prereqs', () => ({
   checkRocmPrereqs: () => ({
@@ -33,13 +26,8 @@ vi.mock('../src/main/engine/rocm-prereqs', () => ({
   }),
 }));
 
-// §E3's manifest backfill starts a Hugging Face lookup for every COMPLETE model
-// on disk that has no manifest — and this file plants a dozen of them. Its real
-// lookups fetch raw.githubusercontent.com and huggingface.co, which would make
-// this suite depend on the network and take 45s per model when offline. Only
-// the DEFAULT lookups are replaced: the real ManifestBackfill still runs, so
-// the wiring under test here is the shipping one. Its own behaviour is pinned
-// in tests/manifest-backfill.test.ts, which injects lookups instead.
+// The manifest backfill would look up Hugging Face for every manifest-less model (network, 45s each offline).
+// Only the DEFAULT lookups are replaced; manifest-backfill.test.ts covers its behaviour.
 vi.mock('../src/main/models/manifest-backfill', async (importActual) => ({
   ...(await importActual<typeof import('../src/main/models/manifest-backfill')>()),
   defaultBackfillLookups: () => ({
@@ -49,52 +37,6 @@ vi.mock('../src/main/models/manifest-backfill', async (importActual) => ({
     now: () => 0,
   }),
 }));
-
-describe('clampContextWindow', () => {
-  it('uses the min of loaded and trained max', () => {
-    expect(clampContextWindow(32_768, 131_072)).toBe(32_768);
-    expect(clampContextWindow(131_072, 32_768)).toBe(32_768);
-  });
-  it('falls back to loaded when trained is unknown, and to a conservative default when both unknown', () => {
-    expect(clampContextWindow(16_384, null)).toBe(16_384);
-    expect(clampContextWindow(null, null)).toBe(32_768);
-  });
-});
-
-// REGRESSION: the real context window silently halved in llama-server ROUTER mode.
-//
-// Found dogfooding. Plan C's headline claim is that a local model's
-// window is READ and enforced, never guessed — but in `--models-dir` router mode
-// (the default) /props answers `{model_path: "none", n_ctx: 0}` whenever no model
-// is currently resident. clampContextWindow drops any value <= 0, so it fell
-// through to a hardcoded 32_768 while the server was actually serving -c 64000.
-//
-// Consequences were worse than "conservative": a ROADMAP.md read that fits
-// comfortably in 64k overflowed the phantom 32k budget, the context trimmer
-// emptied the window, and the turn died with "messages must not be empty".
-describe('clampContextWindow', () => {
-  it('ignores a zero/absent live reading rather than treating it as a real window', () => {
-    // This is what router-mode /props reports with nothing loaded.
-    expect(clampContextWindow(0, null)).toBe(32_768);
-    expect(clampContextWindow(null, null)).toBe(32_768);
-  });
-
-  it('takes the configured -c when it is passed in place of a dead live reading', () => {
-    // effectiveContextWindow now feeds `loaded ?? configured`, so a router-mode
-    // zero resolves to the number this app actually spawned the server with.
-    expect(clampContextWindow(64_000, null)).toBe(64_000);
-  });
-
-  it('a live reading still WINS over a larger configured value', () => {
-    // The server can clamp our -c down to what the model or VRAM allowed; the
-    // observed number must beat the requested one, never the other way around.
-    expect(clampContextWindow(8_192, 64_000)).toBe(8_192);
-  });
-
-  it('clamps to the trained maximum when that is the smaller of the two', () => {
-    expect(clampContextWindow(262_144, 32_768)).toBe(32_768);
-  });
-});
 
 describe('the failure this unblocks', () => {
   it('64k is enough for the ROADMAP-sized read that died at a phantom 32k', () => {
@@ -111,42 +53,33 @@ describe('the failure this unblocks', () => {
 });
 
 // ---------------------------------------------------------------------------
-// THE SEAM. The first version of this fix used `loaded ?? configured`, which
-// does NOT fall back on 0 — and router-mode /props reports a literal
-// `"n_ctx": 0`. So the fallback was inert in exactly the case it was written
-// for, while the tests above passed, because they exercised clampContextWindow
-// with the values I ASSUMED reached it rather than the expression that computed
-// them. Caught only by checking the live engine against a 128k session
-// (Destin, 2026-07-26).
+// Router-mode /props reports a literal `"n_ctx": 0`, so `loaded ?? configured` does NOT fall back. These
+// drive the expression that computes the value, not an assumed one.
 // ---------------------------------------------------------------------------
 describe('resolveEffectiveContext — what /props actually sends', () => {
   it('falls back on a literal 0 — the exact router-mode reading', () => {
     // {"model_path":"none","n_ctx":0} with -c 128000 configured.
-    expect(resolveEffectiveContext(0, 128_000, null)).toBe(128_000);
+    expect(resolveEffectiveContext(0, 128_000)).toBe(128_000);
   });
 
   it('falls back on null/undefined too', () => {
-    expect(resolveEffectiveContext(null, 128_000, null)).toBe(128_000);
-    expect(resolveEffectiveContext(undefined, 128_000, null)).toBe(128_000);
+    expect(resolveEffectiveContext(null, 128_000)).toBe(128_000);
+    expect(resolveEffectiveContext(undefined, 128_000)).toBe(128_000);
   });
 
   it('treats a negative or non-numeric reading as unknown, not as a window', () => {
-    expect(resolveEffectiveContext(-1, 64_000, null)).toBe(64_000);
-    expect(resolveEffectiveContext('64000', 64_000, null)).toBe(64_000);
-    expect(resolveEffectiveContext(NaN, 64_000, null)).toBe(64_000);
+    expect(resolveEffectiveContext(-1, 64_000)).toBe(64_000);
+    expect(resolveEffectiveContext('64000', 64_000)).toBe(64_000);
+    expect(resolveEffectiveContext(NaN, 64_000)).toBe(64_000);
   });
 
   it('a REAL live reading still wins over the configured value', () => {
     // The server clamped our -c down for VRAM: believe the server.
-    expect(resolveEffectiveContext(8_192, 128_000, null)).toBe(8_192);
-  });
-
-  it('still clamps to the trained maximum when that is smallest', () => {
-    expect(resolveEffectiveContext(128_000, 128_000, 32_768)).toBe(32_768);
+    expect(resolveEffectiveContext(8_192, 128_000)).toBe(8_192);
   });
 
   it('with nothing known at all, the conservative default stands', () => {
-    expect(resolveEffectiveContext(0, null, null)).toBe(32_768);
+    expect(resolveEffectiveContext(0, null)).toBe(32_768);
   });
 });
 
@@ -215,12 +148,7 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it('reads the heads from the FIRST part of a model downloaded in parts', async () => {
-      // PINS a case that already worked (checked 2026-12-13, card #358): the lab
-      // suspected a model split into -00001-of-00002 parts in the app's OWN download
-      // folder lost MTP, but the id is the part-1 file name, so it was found. Part 1
-      // carries the description (and the heads); the followers hold weights only,
-      // so reading any other part would find nothing. The case that really broke
-      // is the next test (a folder named differently from its file).
+      // A split model's description and heads are in part 1 only (followers hold weights).
       const cacheDir = path.join(root, 'cache');
       fs.mkdirSync(cacheDir, { recursive: true });
       fs.writeFileSync(path.join(cacheDir, 'qwen-split-UD-Q4_K_XL-00001-of-00002.gguf'), buildGguf([
@@ -242,10 +170,8 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it('finds the heads of a model that sits in a folder whose name is not its file name', async () => {
-      // The router names a folder's model by the FOLDER (cache-scan.ts), so the id
-      // is `my-qwen4` while the weights are `<file>-00001-of-00002.gguf` inside it.
-      // Rebuilding `<folder>/<id>.gguf` pointed at a file that is not there, and
-      // the catch swallowed it: MTP silently off. The path now comes from the scan.
+      // The router names a folder's model by the FOLDER, so the path must come from the scan, not be rebuilt
+      // as `<folder>/<id>.gguf`, or MTP goes silently off.
       const cacheDir = path.join(root, 'cache');
       const folder = path.join(cacheDir, 'my-qwen4');
       fs.mkdirSync(folder, { recursive: true });
@@ -291,11 +217,8 @@ describe('EngineManager — on a temp home', () => {
 
   describe.skipIf(process.platform === 'win32')('EngineManager — the device-list backfill reaches the UI', () => {
     it('emits status-changed once acquisition fills in a pre-feature marker', async () => {
-      // status() is pull-only. An engine installed before the device list existed
-      // gets it filled in by a background probe, so without this push the user
-      // keeps seeing the wrong "runs on" line until some unrelated engine event
-      // happens to refetch. Guards the third EngineAcquisition constructor
-      // argument, which knip cannot see is unwired.
+      // status() is pull-only; without this push an older install keeps showing the wrong "runs on" line.
+      // Also guards the third EngineAcquisition constructor argument.
       const dir = path.join(userData, 'engine', `${ENGINE_VERSION}-cpu`);
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'llama-server'),
@@ -305,13 +228,8 @@ describe('EngineManager — on a temp home', () => {
         JSON.stringify({ version: ENGINE_VERSION, backend: 'cpu', binaryRelPath: 'llama-server' }));
 
       const mgr = new EngineManager(home, userData, 9999, {
-        // The graphics-chip probe pushes 'status-changed' on its own tick as
-        // well, and a test that cannot tell the two pushes apart certifies
-        // nothing: MEASURED 2026-09-05, this assertion stayed green with the
-        // marker push deleted from BOTH ends (acquisition's onMarkerUpdated call
-        // and the manager's wiring of it). Parking the chip probe on a promise
-        // that never settles leaves the device-list backfill as the only thing
-        // in the process that can emit — so a push here IS the backfill's.
+        // The chip probe pushes 'status-changed' too; parking it on a never-settling promise means a push here
+        // IS the backfill's.
         probeChip: () => new Promise(() => { /* never settles */ }),
       });
       let changed = 0;
@@ -336,21 +254,13 @@ describe('EngineManager — on a temp home', () => {
     });
   });
 
-  // The graphics-chip probe runs OFF the first status() call, so `backendOptions`
-  // arrives on a 'status-changed' push rather than in the answer that triggered
-  // it. That push is the only delivery there is — if it can be missed, the card
-  // waits forever for a second status that never comes. Everything that CAN
-  // change during a run is recomputed on every status() instead of cached.
-  // (2026-09-05 local-engine upgrades §A3.)
+  // The chip probe runs OFF the first status() call, so `backendOptions` arrives by 'status-changed' push: if
+  // that push can be missed, the card waits for ever.
   describe('EngineManager — the deferred chip probe and the live device line', () => {
     const settled = () => new Promise((r) => setTimeout(r, 0));
     const AMD_CHIP = { vendor: 'amd' as const, gfxTarget: 'gfx1151' };
-    // WHY: these cases assert an AMD machine is OFFERED ROCm, but EngineManager
-    // reads process.platform/arch straight from the runner (currentBackendOptions
-    // → backendOptions), and backendOptions correctly offers Apple nothing. Left
-    // to the real machine the expectations only hold on linux/win32 x64, so the
-    // macOS leg went red the moment this landed. Same pin, and the same reason,
-    // as the 'faster engine row' block below.
+    // WHY: these assert an AMD machine is offered ROCm, but EngineManager reads the runner's
+    // process.platform/arch, so they are pinned.
     const realPlatform = process.platform;
     const realArch = process.arch;
     beforeEach(() => {
@@ -410,11 +320,8 @@ describe('EngineManager — on a temp home', () => {
       expect(mgr.status().backendOptions).toEqual([]);
     });
 
-    // Both halves of this feature push independently: the chip probe (T3) and the
-    // lazy device backfill (T2), which fills in a marker written before devices
-    // were recorded. A user upgrading from an older install gets BOTH, and the
-    // card must end up with the chip AND the device name. This is the case the
-    // two tests above deliberately exclude so their counts stay meaningful.
+    // An older install gets BOTH pushes (chip probe and device backfill); the card must end with chip and
+    // device name.
     it('an older install with no device list gets both pushes, and ends up complete', async () => {
       plantInstall('vulkan'); // no `devices` key — every install made before T2
       const mgr = new EngineManager(home, userData, 9999, { probeChip: async () => AMD_CHIP });
@@ -440,10 +347,7 @@ describe('EngineManager — on a temp home', () => {
       expect(calls).toBe(1);
     });
 
-    // The path every new user walks: the Local Models panel is where the Install
-    // button lives, so the panel — and the first status() — happens BEFORE there
-    // is any engine. An answer computed then and cached would say "Processor
-    // only" forever on a machine that is using its graphics chip.
+    // The panel reads status() BEFORE any engine exists; a cached answer would say "Processor only" for ever.
     it('the device name appears on the FIRST status after an install, not the next app run', async () => {
       const mgr = new EngineManager(home, userData, 9999, { probeChip: async () => AMD_CHIP });
       // Nothing installed yet: not known, which is NOT the same as "no GPU".
@@ -555,9 +459,7 @@ describe('EngineManager — on a temp home', () => {
       await home.mutateJson('config.json', () => ({ v: 1, engine: { cacheDir } }));
       const mgr = new EngineManager(home, userData, 9999);
       const models = await mgr.installedModels();
-      // sizeBytes is summed across the set's published parts. The row also
-      // carries the download state (2026-08-27): both parts are present, so this
-      // one is complete, and a complete row needs no manifest fields.
+      // sizeBytes is summed across parts; a complete row needs no manifest fields.
       expect(models).toEqual([{
         id: 'M-UD-Q4_K_XL-00001-of-00002', sizeBytes: 5,
         quant: 'UD-Q4_K_XL', quantDescription: expect.stringMatching(/unsloth/i),
@@ -612,6 +514,8 @@ describe('EngineManager — on a temp home', () => {
           return [{ id: 'M-Q4_K_M', state: polls < 3 ? 'loaded' : 'unloaded' }];
         },
         refreshModels: async () => {},
+        unloadModel: async () => {},
+        authedFetch: async () => ({ ok: true, status: 200 }),
       };
       (mgr as any).refreshModels = async () => {};
       await mgr.deleteModel('M-Q4_K_M');
@@ -637,8 +541,7 @@ describe('EngineManager — on a temp home', () => {
     const manifest = (repo: string, files: string[], totalSizeBytes: number) => JSON.stringify({
       v: 1, repo, quant: 'UD-Q4_K_XL', files, totalSizeBytes, sha256ByFile: {}, startedAt: 1,
     });
-    /** A manifest for a download that FINISHED — the state every completed
-     *  download is left in since 2026-09-05. */
+    /** A manifest for a download that FINISHED (kept after completion). */
     const doneManifest = (repo: string, files: string[], totalSizeBytes: number) => JSON.stringify({
       v: 1, repo, quant: 'UD-Q4_K_XL', files, totalSizeBytes, sha256ByFile: {},
       startedAt: 1, completedAt: 2,
@@ -686,10 +589,8 @@ describe('EngineManager — on a temp home', () => {
       expect(fs.existsSync(path.join(cacheDir, 'Junk-Q4_K_M.gguf.download.json'))).toBe(false);
     });
 
-    // Was: 'removes a stale manifest left beside a COMPLETE set'. The manifest now
-    // OUTLIVES the download — it is the only record of the repo a finished model
-    // came from — so a complete set keeps it, and completedAt (not presence) is
-    // what says the download is over.
+    // The manifest OUTLIVES the download (the only record of the source repo); completedAt, not presence, says
+    // it is over.
     it('KEEPS a finished manifest beside a complete set, and never calls it unfinished', async () => {
       fs.writeFileSync(path.join(cacheDir, 'Whole-Q4_K_M.gguf'), Buffer.alloc(50));
       fs.writeFileSync(path.join(cacheDir, 'Whole-Q4_K_M.gguf.download.json'),
@@ -739,13 +640,10 @@ describe('EngineManager — on a temp home', () => {
       expect(fs.existsSync(path.join(cacheDir, 'Gone-Q4_K_M.gguf.download.json'))).toBe(false);
     });
 
-    // ── The three vision states (design §E2) ─────────────────────────────────
-    // 'ready'     — the projector is on disk beside the weights, so the engine
-    //               loads this model with --mmproj and it can look at images.
-    // 'available' — the repo HAS a projector this copy does not: the download's
-    //               second leg failed, or the app died between the two. Same row,
-    //               same fix ("Add vision"), so the same state.
-    // 'none'      — this model family has no projector at all.
+    // ── The three vision states ──
+    // 'ready'     — projector beside the weights (loads with --mmproj)
+    // 'available' — the repo has a projector this copy lacks (second leg failed, or the app died between)
+    // 'none'      — no projector for this family
     const visionFolder = (id: string, opts: { projector: boolean }) => {
       const folder = path.join(cacheDir, id);
       fs.mkdirSync(folder, { recursive: true });
@@ -785,7 +683,7 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it("vision 'available': the manifest names a projector that is not on disk", async () => {
-      // Both the failed-second-leg case and the crash-recovery case (R1-11).
+      // Both the failed-second-leg and crash-recovery cases.
       visionFolder('V-Q4_K_M', { projector: false });
       const rows = await manager.installedModels();
       expect(rows).toHaveLength(1);
@@ -845,10 +743,8 @@ describe('EngineManager — on a temp home', () => {
 
       const rows = await manager.installedModels();
 
-      // ONE model, whole, with its repo and its Add-vision link — not two broken
-      // halves. Before this healing existed the folder row was read as "a record
-      // of nothing" and REMOVED, which left an empty folder that made every later
-      // Add-vision attempt fail at mkdir for ever.
+      // ONE whole model with its repo and Add-vision link. Removing the folder row instead leaves an empty
+      // folder that makes every later Add vision fail at mkdir.
       expect(rows.map((r) => [r.id, r.status, r.repo, r.vision]))
         .toEqual([['Half-UD-Q4_K_XL', 'complete', 'unsloth/Half-GGUF', 'available']]);
       expect(fs.existsSync(path.join(cacheDir, 'Half-UD-Q4_K_XL.gguf.download.json'))).toBe(true);
@@ -861,8 +757,7 @@ describe('EngineManager — on a temp home', () => {
   // T19 — the engine card's "last reply N read / M write per second" fact.
   // ---------------------------------------------------------------------------
   describe('EngineManager — the last reply\'s speed', () => {
-    /** The exact reading b10665 reported for a real streamed reply, 2026-09-05
-     *  (pasted from the capture in prefill-progress.test.ts). */
+    /** b10665's exact reading for a real streamed reply. */
     const REAL_READING = { promptPerSecond: 84.05715886803026, generatePerSecond: 37.821109441135555 };
 
     it('is ABSENT until a reply has actually been measured — never a zero', () => {
@@ -877,11 +772,8 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it('status() reports the supervisor\'s loaded-model total, not a fixed absence', () => {
-      // Deliberately white-box: getting a REAL supervisor into a running state
-      // means spawning llama-server, which this suite cannot do. Standing a stub
-      // in its place is what makes this test bite — asserting only that the field
-      // is `undefined` on a stopped engine passes just as happily when the field
-      // is not wired into status() at all (measured: that mutation stayed green).
+      // Deliberately white-box (spawning llama-server is not possible here). Asserting only `undefined` on a
+      // stopped engine would pass with the field unwired.
       plantInstall();
       const mgr = new EngineManager(home, userData, 9999);
       (mgr as any).supervisor = { status: () => 'running', presetInForce: () => true, presetProblem: () => null, loadedModelsBytes: () => 9_527_502_048 };
@@ -892,10 +784,7 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it('T23: reports per-model settings for a RUNNING engine only, never a starting one', () => {
-      // A supervisor that is still coming up has not written its preset yet, so
-      // `presetInForce()` is false — the value left over from the PREVIOUS run.
-      // Reported during 'starting', the card would show a stale answer, and the
-      // one moment the user is most likely to be looking at it is a restart.
+      // A starting supervisor has not written its preset, so the value would be the PREVIOUS run's.
       plantInstall();
       const mgr = new EngineManager(home, userData, 9999);
       (mgr as any).supervisor = { status: () => 'starting', presetInForce: () => false, presetProblem: () => null, loadedModelsBytes: () => undefined };
@@ -905,15 +794,13 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it('T23: "waiting for a reply" means the ENGINE IS BUSY, not merely that a change is queued', () => {
-      // `configApplyPending` goes true the moment a change is queued, including a
-      // restart on a machine with nothing running at all — where it lands a poll
-      // interval later. Read as "a reply is holding this up", the card would tell
-      // most users to wait for a reply nobody is reading.
+      // `configApplyPending` is true as soon as a change is queued, even with nothing running; the card must
+      // not say a reply is holding it up.
       plantInstall();
       const mgr = new EngineManager(home, userData, 9999);
       const sup: any = { status: () => 'running', presetInForce: () => true, presetProblem: () => null, loadedModelsBytes: () => undefined, busy: () => false };
       (mgr as any).supervisor = sup;
-      (mgr as any).applyWaiter = Promise.resolve();
+      (mgr as any).settingsApply.waiter = Promise.resolve();
       expect(mgr.status().configApplyPending).toBe(true);
       expect(mgr.status().configApplyWaitingForReply).toBe(false);
       sup.busy = () => true;
@@ -952,29 +839,17 @@ describe('EngineManager — on a temp home', () => {
     });
   });
 
-  // setBackend: the checks that stand between "Switch to ROCm" and a user whose
-  // local models silently stop working (design §A4, task T4).
+  // setBackend: a downloaded build (hundreds of MB) can be valid and still not run on THIS chip, so prove it
+  // or put the machine back and say why in the engine's words.
   //
-  // The download here is 204 MB (Linux ROCm) to 612 MB (Windows CUDA), and the
-  // build can be perfectly valid and still be unable to run on THIS chip. So the
-  // rule is: prove it, or put the machine back exactly as it was and say why in
-  // the engine's own words.
-  //
-  // Every message below is asserted with toBe, not a substring match. Three of
-  // these failures differ only in their sentence — "the binary would not start",
-  // "your chip is not one this build has code for" and "the model is broken" —
-  // so a substring assertion would stay green under precisely the mix-up these
-  // tests exist to catch.
+  // Messages are asserted with toBe: the failures differ only in their sentence.
   // ---------------------------------------------------------------------------
   describe('EngineManager.setBackend — the device check, the real load, and what gets thrown away', () => {
     const ROCM_DIR = () => path.join(userData, 'engine', `${ENGINE_VERSION}-rocm`);
     const realPlatform = process.platform;
     const realArch = process.arch;
 
-    // Pinned to linux/x64 so the suite runs the same everywhere: that is a
-    // platform the pin ships a ROCm asset for (engine-pin.ts), and without this
-    // the whole thing would skip on a macOS or arm64 runner — i.e. exactly where
-    // a regression would go unnoticed.
+    // Pinned to linux/x64 (a platform with a ROCm asset), or macOS/arm64 runners would skip the suite.
     beforeEach(() => {
       Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
       Object.defineProperty(process, 'arch', { value: 'x64', configurable: true });
@@ -1075,11 +950,8 @@ describe('EngineManager — on a temp home', () => {
       );
     });
 
-    // The reason `devicesError` exists (T2 handoff). A missing ROCm library and a
-    // machine with no supported chip BOTH leave the device list empty, and they
-    // ask the user for completely different things. Reading the list first would
-    // tell someone who only needs to install a package that their graphics card
-    // is unsupported.
+    // A missing ROCm library and an unsupported chip both leave the device list empty but need different
+    // actions, so `devicesError` is read first.
     it('a binary that will not START gets its own sentence, quoting the loader — never the "no graphics chip" one', async () => {
       plantInstall('vulkan');
       const mgr = new EngineManager(home, userData, 9999);
@@ -1171,20 +1043,15 @@ describe('EngineManager — on a temp home', () => {
 
       expect(await refusalOf(mgr.setBackend('rocm'))).toContain('found no graphics chip it can use');
       expect(fs.existsSync(path.join(ROCM_DIR(), '.complete'))).toBe(true);
-      // …and, because the directory survives, WHICH ENGINE IS NOW CURRENT is the
-      // assertion that matters. Without the config pin below, installed() falls
-      // through to raw readdir order — where `b10665-rocm` sorts before
-      // `b10665-vulkan` — and the refused build becomes the engine every model
-      // loads on, under a message reading "Nothing was changed".
+      // The directory survives, so the config pin matters: by readdir order `b10665-rocm` sorts before
+      // `b10665-vulkan` and the refused build would become current.
       expect(readEngineConfig(home).backend).toBe('vulkan');
       expect(mgr.status().backend).toBe('vulkan');
     });
 
     it('a refusal whose directory could NOT be deleted still leaves the old engine current', async () => {
-      // discard() is documented to return false when a caller may still hold the
-      // binary open — the Windows case right after verifyBoot ran that very exe.
-      // Its return value is not actionable, so the config pin is what has to
-      // survive it.
+      // discard() returns false when the binary may still be open (Windows right after verifyBoot); the config
+      // pin must hold anyway.
       plantInstall('vulkan');
       const mgr = new EngineManager(home, userData, 9999);
       stubDownload(mgr, { devices: SOFTWARE_ONLY });
@@ -1198,11 +1065,8 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it('the engine the user is running is pinned BEFORE the download, not after the refusal', async () => {
-      // The third route to a surviving directory is a quit or a crash between the
-      // install and the config write — a window this task widened from "boot a
-      // server" to "download up to 612 MB, boot, and load a whole model". Nothing
-      // runs on that path to clean up, so the pin has to be on disk before the
-      // first byte moves.
+      // A quit or crash during download-boot-load runs no cleanup, so the pin is on disk before the first byte
+      // moves.
       plantInstall('vulkan');
       const mgr = new EngineManager(home, userData, 9999);
       let backendAtDownload: string | null = null;
@@ -1234,10 +1098,7 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it('the device check does NOT stop the engine the user is running', async () => {
-      // Nothing has touched the supervisor at this point: it is still the old,
-      // working engine, possibly mid-reply, and stop() has no in-flight guard.
-      // Tearing it down here would kill a streaming answer and unload the
-      // resident model, under a message saying nothing changed.
+      // The old engine may be mid-reply and stop() has no in-flight guard.
       plantInstall('vulkan');
       const mgr = new EngineManager(home, userData, 9999);
       const stop = vi.fn(async () => {});
@@ -1417,10 +1278,7 @@ describe('EngineManager — on a temp home', () => {
       plantInstall('vulkan');
       await plantModel();
       const calls: string[] = [];
-      // The config must still be untouched at the LAST check — that is what
-      // "written only after every check passes" means, and a write placed one
-      // line too early leaves a user switched to a build that then failed its
-      // load. Sampled inside the two checks themselves, not before them.
+      // Sampled inside the two checks: the config must still be untouched at the LAST one.
       let backendAtBoot: string | null = null;
       let backendAtLoad: string | null = null;
       const fetchImpl = (async (url: any) => {
@@ -1495,21 +1353,16 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it("catches every vendor's spelling of a device error, not just CUDA's", () => {
-      // ggml stamps each checked GPU failure with its backend's name, and that
-      // name is not always 'CUDA' — T2's own device ids are the in-repo proof
-      // (`ROCm0`, not `CUDA0`; the same upstream rename). Listing only CUDA's
-      // spelling would let a real ROCm failure through as a model problem, keep
-      // the switch, and blame the user's file — on this machine's backend.
+      // ggml stamps GPU errors with the backend's name (`ROCm`, not only `CUDA`), or a ROCm failure is blamed
+      // on the model file.
       expect(isDeviceClassLoadError('ROCm error: hipErrorNoDevice')).toBe(true);
       expect(isDeviceClassLoadError('HIP error: hipErrorInvalidDevice')).toBe(true);
       expect(isDeviceClassLoadError('CUDA error: an illegal memory access was encountered')).toBe(true);
     });
 
     it('never blames the hardware for running out of memory, whatever prefix it wears', () => {
-      // ggml_cuda_error() prints `CUDA error: <msg>` for EVERY checked failure,
-      // out of memory included. Treating that as "found no graphics chip it can
-      // use" deletes a perfectly good build and states a cause we never
-      // established — which the error-message standard forbids outright.
+      // ggml prints `CUDA error:` for out of memory too, which must not count as "no usable graphics chip"
+      // (it would delete a good build).
       for (const oom of [
         'CUDA error: out of memory',
         'ROCm error: out of memory',
@@ -1774,9 +1627,8 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it('a poll between the folder refresh and the send does not make the settings file look current (final review)', async () => {
-      // A drive plugged in while the engine runs: the 4 s check lists its model, then the supervisor's model poll reads
-      // config (every 10 s), then the user sends. The poll used to note "models.ini is current" without writing it, so the
-      // send skipped the rewrite and the router answered "model not found".
+      // A drive plugged in while running: the supervisor's model poll must not mark models.ini current without
+      // writing it, or the send skips the rewrite and the router answers "model not found".
       const mgr = await mk();
       put('Old-Q4_K_M.gguf');
       await mgr.addModelFolder(drive);
@@ -1851,7 +1703,7 @@ describe('EngineManager — on a temp home', () => {
       expect(c[1].modelCount).toBe(2);
     });
 
-    // ---- Card #333 round 3: a model the engine cannot load -------------------------------------------------
+    // ---- A model the engine cannot load ----
     const QWEN4_LOG = [
       "[45273] 0.00.056.041 I srv    load_model: loading model '/x/Qwen4.gguf'",
       "[45273] 0.00.406.873 E llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'",
@@ -1935,15 +1787,9 @@ describe('EngineManager — on a temp home', () => {
 
 });
 
-// Launch auto-update of the local engine, and the two disk operations that make
-// it safe to run unattended.
-//
-// The hazard being guarded: EngineAcquisition.install() marks a directory
-// complete and renames it into place BEFORE anything runs the binary, and
-// installed() prefers the pinned version over every other. So an engine that
-// downloads and unpacks cleanly but will not START on this machine shadows a
-// working older install. Pressing Install and reading the error was survivable;
-// doing it silently at every launch is not.
+// Launch auto-update of the local engine. EngineAcquisition.install() marks a directory complete BEFORE the
+// binary runs, and installed() prefers the pinned version, so an engine that unpacks but will not START would
+// shadow a working older one.
 describe('launch auto-update', () => {
   let root: string;
   let userData: string;
@@ -2161,11 +2007,8 @@ describe('launch auto-update', () => {
 
   describe('EngineManager.install — what may be discarded', () => {
     it('keeps a pre-existing install of the pinned version when a re-install fails to boot', async () => {
-      // acquisition.install() is idempotent, so pressing Install on the engine you
-      // are already running still reaches verifyBoot. A transient failure there must
-      // not delete a build that has been working.
-      // Plant every backend install() might reach on any platform, so acquisition
-      // .install() short-circuits on its idempotent path and nothing is downloaded.
+      // install() is idempotent, so a transient boot failure there must not delete a working build. Every
+      // backend is planted so nothing downloads.
       const dir = plant(ENGINE_VERSION, 'cpu');
       plant(ENGINE_VERSION, 'vulkan');
       plant(ENGINE_VERSION, 'metal');

@@ -82,8 +82,7 @@ describe('version comparison', () => {
     expect(compareVersions('1.10.0', '1.9.9')).toBe(1); // numeric, not lexical
   });
 
-  // 2026-09-11: the suffix used to be dropped, so 1.3.0 == 1.3.0-beta.77 and the
-  // gate refused the full release to everyone on a beta.
+  // The pre-release suffix counts, or 1.3.0 is refused to everyone on a beta.
   it('puts a pre-release below its own release, and orders betas by number', () => {
     expect(compareVersions('1.3.0', '1.3.0-beta.77')).toBe(1);
     expect(compareVersions('1.3.0-beta.77', '1.3.0')).toBe(-1);

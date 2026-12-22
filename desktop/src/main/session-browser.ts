@@ -1,13 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { PastSession, HistoryMessage, SessionFlagName } from '../shared/types';
+import { PastSession, SessionFlagName } from '../shared/types';
 import { isPlaceholderModelId } from '../shared/model-ids';
-// ccProjectSlug drive-normalizes before slugifying, so a store originalPath with
-// a lowercase Windows drive still maps to CC's uppercase-drive project dir.
-// nativeStoreSlug is the FROZEN app-private rule for native rows (deliberately
-// NOT ccProjectSlug — see harness/session-store.ts's slug-divergence comment).
-// Both live on slug-encoding.ts; ipc-handlers.ts imports from there too.
+// nativeStoreSlug is the FROZEN rule for native rows, deliberately NOT ccProjectSlug.
 import { ccProjectSlug, nativeStoreSlug, CC_SLUG_MAX } from './slug-encoding';
 import { AGY_LANE_DIR, type AgyStoreEntry } from './agy/store';
 import type { NativeSessionListEntry } from './harness/session-store';
@@ -22,17 +18,13 @@ const CLAUDE_DIR = path.join(os.homedir(), '.claude');
 const PROJECTS_DIR = path.join(CLAUDE_DIR, 'projects');
 const TOPICS_DIR = path.join(CLAUDE_DIR, 'topics');
 const CONVERSATION_INDEX_PATH = path.join(CLAUDE_DIR, 'conversation-index.json');
-// Mirrors NativeHome's sessionFilePath() convention (~/.youcoded/sessions/
-// <slug>/<id>.jsonl) — captured at module load like CLAUDE_DIR above, which is
-// why tests reset modules + re-stub os.homedir() before each listPastSessions
-// call (see session-browser.test.ts).
+// Mirrors NativeHome.sessionFilePath(). Captured at module load, so tests reset modules.
 const NATIVE_SESSIONS_DIR = path.join(os.homedir(), '.youcoded', 'sessions');
 
-// WHY: fs.existsSync blocks the main thread; access() answers the same question off it.
+// Not existsSync: it blocks the main thread.
 const exists = (p: string) => fs.promises.access(p).then(() => true, () => false);
 
-/** The on-disk path for a native session's transcript on THIS device — the
- *  probe listPastSessions uses to decide notSyncedYet for a native row. */
+/** A native transcript's path on this device. */
 function nativeJsonlPath(cwd: string, sessionId: string): string {
   return path.join(NATIVE_SESSIONS_DIR, nativeStoreSlug(cwd), `${sessionId}.jsonl`);
 }
@@ -42,20 +34,8 @@ function agyJsonlPath(cwd: string, sessionId: string): string {
   return path.join(os.homedir(), '.youcoded', AGY_LANE_DIR, nativeStoreSlug(cwd), `${sessionId}.jsonl`);
 }
 
-/** Read per-session metadata from conversation-index.json: the user-set flag
- *  map AND the topic (display name). Lifts v1 legacy `complete` into the flags
- *  shape so older entries still show up.
- *
- *  As of Plan 2c the conversation index is FROZEN (read-only) — the Conversation
- *  Store is now the durable, cross-device name/flag store. This read path stays
- *  purely for residual legacy-only rows that predate the store: it holds whatever
- *  topics/flags were written before the index was frozen. The `topics/topic-<id>`
- *  files are the *ephemeral* store — pruned by the auto-title hook and never
- *  synced. The Resume Browser reads the topic file first and falls back to this
- *  frozen index here when the file is gone (see readTopic), then the store
- *  overlay in listPastSessions wins over both for store-backed rows. */
-// WHY (perf/main-thread-async-reads, Task 2): this ran on fs.readFileSync,
-// blocking main once per browse. listPastSessions already awaits it below.
+/** Flags and topics from conversation-index.json. The index is FROZEN (read-only), kept for rows that
+ *  predate the Conversation Store, which wins over it. */
 async function readIndexMeta(): Promise<{
   flags: Record<string, Record<string, boolean>>;
   topics: Record<string, string>;
@@ -82,9 +62,7 @@ async function readIndexMeta(): Promise<{
   return { flags, topics };
 }
 
-// Pure: turn a store record's flag map + note into the PastSession-facing shape.
-// Reserved flags stay booleans; `tag:<id>` keys become the tags[] list; unknown
-// flags (including retired `helpful`) are ignored. Exported for unit testing.
+// `tag:<id>` flags become tags[]; unknown flags are ignored.
 export function extractStoreMeta(rec: { flags: Record<string, { value: boolean }>; note?: string }): {
   flags: Partial<Record<SessionFlagName, boolean>>;
   tags: string[];
@@ -100,9 +78,7 @@ export function extractStoreMeta(rec: { flags: Record<string, { value: boolean }
   return { flags, tags, ...(rec.note ? { note: rec.note } : {}) };
 }
 
-// Exported so remote-server.ts can validate client-supplied session ids with
-// the SAME guard loadHistory enforces below — a second hand-copied regex
-// could silently drift.
+// Security: the one guard for any path built from a client-supplied session id.
 export const SAFE_ID_RE = /^[a-zA-Z0-9_-]+$/;
 
 /** Retry an async operation up to `attempts` times with a short delay between tries. */
@@ -118,32 +94,10 @@ async function withRetry<T>(fn: () => Promise<T>, attempts: number = 3, delayMs:
   throw new Error('unreachable');
 }
 
-/**
- * Resolves a project slug back to a real filesystem path via an inversion
- * chain, each option evidence-stronger than the naive split:
- *   1. R1 — the recorded cwd from the slug dir's own transcripts. Exact, not
- *      inferential, and the ONLY option that still works above CC_SLUG_MAX
- *      (a capped slug's suffix is a hash of the ORIGINAL path, not more of
- *      the path itself, so nothing filesystem-side can recover it).
- *   2. forwardResolveSlug — walk the filesystem forward, re-slugging real
- *      child directories and comparing, instead of guessing where the
- *      original separators were.
- *   3. walkSlugParts — legacy longest-first split, kept last so folders that
- *      already resolved correctly keep resolving identically.
- */
-// WHY (perf/main-thread-async-reads, Task 2): resolveSlugToPath and its three
-// helpers below ran on fs.*Sync — called ONCE PER PROJECT SLUG on every
-// Resume Browser open, so a big ~/.claude/projects tree froze the main
-// thread for the whole scan. listPastSessions's one call site now awaits.
-// WHY remember R1 per slug directory (2026-09-26): r1CwdForDir's exhaustive
-// tier reads EVERY transcript in the directory in full when no first-line cwd
-// re-slugs to the directory name — e.g. a folder named "PAF 574 - Diversity,
-// Ethics, & Public Change" on a real history: ~6 MB read and parsed on every
-// Resume open, ~0.5 s of a settled open. The answer only depends on which
-// transcripts the directory holds, so it is kept (on disk, across restarts)
-// until the directory's modified time changes — i.e. a transcript is added or
-// removed. Only the R1 answer (including "none") is kept; the filesystem
-// fallbacks below still run live, since they depend on folders elsewhere.
+// Slug to path, strongest evidence first: the cwd recorded in the transcripts (the only option above
+// CC_SLUG_MAX), then forwardResolveSlug, then walkSlugParts.
+// The recorded-cwd answer can mean reading every transcript in full, so it is cached until the slug
+// folder's mtime changes. The filesystem fallbacks always run live.
 type R1Answer = { cwd: string | null };
 let r1Answers: ScanCache<R1Answer> = createScanCache(path.join(os.homedir(), '.youcoded', 'cache', 'slug-r1.json'), 1);
 async function r1CwdForSlug(slug: string): Promise<string | null> {
@@ -183,26 +137,13 @@ async function resolveSlugToPath(slug: string): Promise<string> {
 }
 
 /**
- * Recursively resolves slug dash-segments against the filesystem, preferring the
- * LONGEST leading segment that exists as a directory.
- *
- * WHY longest-first: a slug can't distinguish a path separator from a hyphen
- * that's part of a folder's own name — `C--Users-desti-youcoded-dev` could mean
- * `…\desti\youcoded-dev` OR `…\desti\youcoded\dev`. The old walk tried the
- * SHORTEST segment first, so whenever a sibling `youcoded` directory also existed
- * it greedily descended into `…\youcoded\dev` (which doesn't exist) instead of
- * the real `…\youcoded-dev`. resolveSlugToPath then returned a nonexistent path,
- * and resume fell back to $HOME (sessions "resumed from the home directory").
- * Trying the longest existing segment first picks the real hyphenated folder.
- * Exported for unit testing. Fix 2026-07-12 (two-device dogfood).
+ * Resolves slug segments, trying the LONGEST existing folder first: a hyphen may be part of a name,
+ * and shortest-first descends into a shorter sibling, resuming in $HOME.
  */
 export async function walkSlugParts(base: string, parts: string[]): Promise<string> {
   for (let len = parts.length; len >= 1; len--) {
     const segment = parts.slice(0, len).join('-');
     const candidate = path.join(base, segment);
-    // WHY: a single stat() replaces the existsSync+statSync pair — one fewer
-    // disk round trip, and the "not there" case (ENOENT) is indistinguishable
-    // from "not a directory" for this walk's purposes, so both collapse to null.
     const st = await fs.promises.stat(candidate).catch(() => null);
     const isDir = !!st && st.isDirectory();
     if (isDir) {
@@ -213,14 +154,8 @@ export async function walkSlugParts(base: string, parts: string[]): Promise<stri
   return path.join(base, parts.join('-'));
 }
 
-/** Option 2: FORWARD re-slug of on-disk candidates. Splitting a
- *  slug cannot recover ','/'&'/' ' (all collapse to '-'); slugging real child
- *  dirs forward and prefix-matching can. Longest-encoding-first WITH
- *  BACKTRACKING — a per-level match can dead-end levels down (siblings `a`
- *  vs `a-b`, the 57be5e14 shape), so unwind and try the next candidate.
- *  DECLINES (null) on a capped slug: past 200 chars the slug carries ZERO
- *  path information, and "search every descendant and hash each" is not a
- *  confirmation step. Capped slugs are option 1's (recorded cwd) or nothing. */
+/** Slugs real child folders forward and matches (this recovers ',', '&', ' '), longest first with
+ *  backtracking. Null on a capped slug: it carries no more path information. */
 export async function forwardResolveSlug(
   slug: string,
   rootsOverride?: { posixRoot?: string; winRoot?: string },
@@ -236,8 +171,7 @@ export async function forwardResolveSlug(
   } else return null;
   const found = await walkForward(base, rest);
   if (!found) return null;
-  // Terminal confirmation: the WHOLE candidate must re-slug to the WHOLE slug
-  // (lowercased — Windows folder-case drift tolerance, same as buildSlugToName).
+  // The whole candidate must re-slug to the whole slug (case-blind for Windows).
   return ccProjectSlug(found).toLowerCase() === slug.toLowerCase() ? found : null;
 }
 
@@ -258,18 +192,11 @@ async function walkForward(dir: string, rest: string): Promise<string | null> {
   return null;
 }
 
-/** Resolve a session's display name. The auto-title hook writes
- *  `topics/topic-<id>`, but those files are pruned (30-day) and never sync
- *  across devices — so when the file is missing, or still holds the pre-title
- *  "New Session" placeholder, fall back to the conversation index, which keeps
- *  the name longer and is synced. Without this fallback the Resume Browser
- *  showed "Untitled" for every session whose topic file had been pruned. */
+/** Topic files are pruned and never sync, so fall back to the conversation index. */
 async function readTopic(sessionId: string, indexTopics: Record<string, string>): Promise<string> {
   try {
     const content = (await fs.promises.readFile(path.join(TOPICS_DIR, `topic-${sessionId}`), 'utf8')).trim();
-    // 'Untitled' in a file is a placeholder too (older clients synced such
-    // files) — treating it as a real name would bypass the index fallback
-    // AND the transcript-derived title, so reject it like 'New Session'.
+    // 'Untitled' is a placeholder too: as a name it would block both fallbacks.
     if (content && content !== 'New Session' && content !== 'Untitled') return content;
   } catch { /* topic file pruned or never written — fall through to the index */ }
   const indexed = indexTopics[sessionId];
@@ -288,26 +215,11 @@ export interface SessionTranscriptMeta {
   /** Timestamp (ms) of the last parseable transcript line, or null. */
   lastTimestampMs: number | null;
   /**
-   * `message.model` from the last assistant line in the tail chunk that names a
-   * REAL model — CC's `<synthetic>` placeholder lines are skipped — or null.
-   *
-   * This is how a CLAUDE CODE conversation gets a lastUsedModel at all. The
-   * native side records one at bind time (conversations/service.ts
-   * noteModelUsed), but CC has no binding to resolve — the model only exists as
-   * a field on each assistant message in the transcript. Null when the tail
-   * chunk holds no assistant line with a model, which a long run of tool
-   * results can cause; the chunk is deliberately NOT grown to chase it, because
-   * this runs once per transcript on every browse. Measured 2026-08-26 over 755
-   * local transcripts: 39 hold no real model in the 64KB tail, and quadrupling
-   * the read to 256KB recovers only 2 of them — not worth 4x the IO per browse.
+   * The last REAL model in the tail chunk (placeholders skipped), or null; the only source of a Claude
+   * Code conversation's lastUsedModel. The chunk is deliberately not grown: rarely helps, 4x the IO.
    */
   lastModelId: string | null;
-  /**
-   * `gitBranch` from the last transcript line that records one, or null. Claude Code stamps the branch its
-   * working folder was on onto every user/assistant line, so the tail chunk that is already read for the
-   * timestamp and model answers this too — no extra IO. Null for a transcript with none (native sessions,
-   * very old files), never a guess. Added 2026-10-16 for a page's chat list ("which branch is this chat on").
-   */
+  /** The last `gitBranch` in the tail, or null (native and very old transcripts). */
   gitBranch: string | null;
 }
 
@@ -318,24 +230,13 @@ function cleanTitle(text: string): string | null {
   if (collapsed.length <= FALLBACK_TITLE_MAX) return collapsed;
   const cut = collapsed.slice(0, FALLBACK_TITLE_MAX);
   const lastSpace = cut.lastIndexOf(' ');
-  // Trim back to the last word boundary, but only when that leaves a
-  // reasonable stub (>20 chars) — otherwise a long first word would shrink
-  // the title to almost nothing, so we hard-cut mid-word instead.
+  // Cut at a word boundary only if that leaves more than 20 chars.
   return (lastSpace > 20 ? cut.slice(0, lastSpace) : cut) + '…';
 }
 
 /**
- * Derive display metadata straight from the transcript JSONL.
- *
- * WHY: the topic/index naming pipeline has gaps (the auto-title hook only
- * fires on PostToolUse, so chat-only sessions are never titled; titles also
- * depend on the in-session model complying), and file mtimes are clobbered
- * by sync restores. The transcript content itself is the only source of
- * truth that survives both. See docs/PITFALLS.md → Resume Browser.
- *
- * CC-coupled: relies on the transcript JSONL line shape (`type`, `isMeta`,
- * `promptId`, `timestamp`, `message.content`) — same contract the
- * transcript-watcher parses. See youcoded/docs/cc-dependencies.md.
+ * Display metadata from the transcript itself: topic files miss chat-only sessions, and sync restores
+ * clobber mtimes. CC-coupled to the JSONL line shape (docs/cc-dependencies.md).
  */
 export async function readSessionTranscriptMeta(jsonlPath: string, wantTitle: boolean): Promise<SessionTranscriptMeta> {
   let fh: fs.promises.FileHandle | null = null;
@@ -351,15 +252,9 @@ export async function readSessionTranscriptMeta(jsonlPath: string, wantTitle: bo
     if (tailLen > 0) {
       const tailBuf = Buffer.alloc(tailLen);
       await fh.read(tailBuf, 0, tailLen, size - tailLen);
-      // First "line" of the chunk is usually a partial JSON line — the
-      // backwards scan just skips anything that doesn't parse.
+      // The first line is usually partial; unparseable lines are skipped.
       const tailLines = tailBuf.toString('utf8').split('\n');
-      // Both values come from the SAME backwards pass over the SAME buffer, so
-      // reading the model costs no extra IO — the tail was already being read
-      // for the timestamp. The loop now runs until BOTH are found (or the chunk
-      // is exhausted) instead of breaking on the first timestamp: the last line
-      // is usually a tool result, and the assistant line carrying the model can
-      // be several entries further back.
+      // Scan until all are found: the last line is usually a tool result, without a model.
       for (let i = tailLines.length - 1; i >= 0; i--) {
         if (lastTimestampMs !== null && lastModelId !== null && gitBranch !== null) break;
         const line = tailLines[i];
@@ -370,22 +265,12 @@ export async function readSessionTranscriptMeta(jsonlPath: string, wantTitle: bo
           const ts = Date.parse(parsed.timestamp);
           if (!Number.isNaN(ts)) lastTimestampMs = ts;
         }
-        // CC-coupled (docs/cc-dependencies.md): `gitBranch` is a plain string on transcript lines. An empty string
-        // (a folder with no git) is "none", and a very long value is not a branch name.
+        // CC-coupled (docs/cc-dependencies.md). Empty = no git.
         if (gitBranch === null && typeof parsed.gitBranch === 'string' && parsed.gitBranch && parsed.gitBranch.length <= 200) {
           gitBranch = parsed.gitBranch;
         }
-        // Fix: skip Claude Code's own placeholder ids. CC stamps
-        // `"model": "<synthetic>"` on assistant lines IT generated rather than
-        // a model — "You've hit your session limit", "You're out of usage
-        // credits", "Please run /login · API Error: 401". Those are almost
-        // always the LAST assistant lines in a transcript, so taking the first
-        // one found labelled a 308-turn Opus session `<synthetic>`. Any
-        // `<...>`-wrapped id is treated the same way: CC brackets its
-        // placeholders, and a real model id never has that shape. The scan
-        // keeps walking backwards for a real id and settles for null if the
-        // chunk holds none — the pre-existing "no model recorded" case, which
-        // renders no chip rather than a wrong one.
+        // CC stamps `<synthetic>` on lines it generated (limit and login notices), usually the
+        // last ones: skip placeholders, or settle for null (no chip).
         if (lastModelId === null && parsed.type === 'assistant'
             && typeof parsed.message?.model === 'string'
             && !isPlaceholderModelId(parsed.message.model)) {
@@ -404,8 +289,7 @@ export async function readSessionTranscriptMeta(jsonlPath: string, wantTitle: bo
         if (!line.trim() || line.includes('\x00')) continue;
         let parsed: any;
         try { parsed = JSON.parse(line); } catch { continue; }
-        // Same "real conversational prompt" gate as loadHistory: user-type,
-        // has promptId, not meta.
+        // A real conversational prompt: user-type, has promptId, not meta.
         if (parsed.type !== 'user' || parsed.isMeta || !parsed.promptId || !parsed.message) continue;
         const c = parsed.message.content;
         const text = typeof c === 'string'
@@ -413,10 +297,7 @@ export async function readSessionTranscriptMeta(jsonlPath: string, wantTitle: bo
           : Array.isArray(c)
             ? c.filter((b: any) => b.type === 'text').map((b: any) => b.text).join(' ')
             : '';
-        // Skip injected wrappers (<command-name>…, <local-command-stdout>…,
-        // <system-reminder>…) — they're plumbing, not what the user said.
-        // Deliberately lossy: a real prompt that starts with '<' (pasted
-        // HTML/XML) is also skipped, and the scan moves to the next prompt.
+        // Skip injected wrappers. Deliberately lossy: a real prompt starting with '<' is skipped too.
         if (!text.trim() || text.trim().startsWith('<')) continue;
         fallbackTitle = cleanTitle(text);
         if (fallbackTitle) break;
@@ -431,31 +312,14 @@ export async function readSessionTranscriptMeta(jsonlPath: string, wantTitle: bo
   }
 }
 
-// WHY (render-cost consolidation 2026-09-18): opening Projects ran the whole
-// transcript scan twice (conversation list + hero counts) and Resume/buddy ran
-// it again — each time a 64 KB tail read + parse per transcript. A transcript
-// whose size and mtime are unchanged yields the same answer, so remember it.
-// Only THIS read is cached: titles, flags, tags and the store overlay are
-// still read fresh on every scan, so nothing here needs invalidating.
-// Bounded by the number of transcripts on disk; entries for files a scan no
-// longer sees are dropped by pruneTranscriptMetaCache.
-//
-// The entry holds the PROMISE, not the answer: Projects open starts two scans
-// at the same moment (conversation list + hero counts), and with an
-// answer-cache both would find it empty and both read every transcript — the
-// exact double read this exists to remove. Sharing the in-flight promise makes
-// the second scan wait for the first one's read.
-// A failed read (all nulls — readSessionTranscriptMeta never throws) is NOT
-// kept: a transient EBUSY/sync-restore race would otherwise pin "Untitled" and
-// a wrong date on that conversation until the file next changed.
+// Transcript reads cached by size+mtime; titles, flags and the store overlay are read fresh.
+// The entry holds the PROMISE so two scans started together share one read. A failed read (all
+// nulls) is never kept, or a transient EBUSY would pin "Untitled".
 type MetaEntry = { size: number; mtimeMs: number; wantTitle: boolean; meta: Promise<SessionTranscriptMeta> };
 const metaCache = new Map<string, MetaEntry>();
 
-// WHY a disk layer too (2026-09-26): the in-memory cache above dies with the
-// process, so the first Resume open after every launch re-read all ~1,100
-// transcripts (the open people notice). Same size + modified time = same answer.
-// Only real Claude Code transcripts under ~/.claude/projects are remembered —
-// never a test's temp tree. See scan-cache.ts.
+// A disk layer (scan-cache.ts) so the first Resume open after launch does not re-read everything.
+// Only real transcripts under ~/.claude/projects.
 type DiskMeta = { wantTitle: boolean; meta: SessionTranscriptMeta };
 let diskMeta: ScanCache<DiskMeta> = createScanCache(path.join(os.homedir(), '.youcoded', 'cache', 'transcript-meta.json'), 2);
 const isRealTranscript = (p: string) => p.startsWith(PROJECTS_DIR + path.sep);
@@ -465,7 +329,6 @@ async function readMetaThroughDisk(jsonlPath: string, stat: { size: number; mtim
   const d = await diskMeta.get(jsonlPath, stat);
   if (d && (d.wantTitle || !wantTitle)) return d.meta;
   const meta = await readSessionTranscriptMeta(jsonlPath, wantTitle);
-  // Same rule as the memory layer: a failed read (all nulls) is never kept.
   if (!failedMeta(meta)) diskMeta.set(jsonlPath, stat, { wantTitle, meta });
   return meta;
 }
@@ -501,31 +364,18 @@ export function __clearTranscriptMetaCacheForTests() {
 }
 
 /**
- * Scans all project directories for JSONL transcript files.
- * Returns sessions sorted by last modified (most recent first).
- * Excludes sessions that are currently active (matching activeSessionIds).
- * Uses async I/O with Promise.all for parallelism.
- *
- * `nativeEntries` is NativeSessionHost.list()'s output — passed in
- * rather than read from disk here so NativeSessionHost stays the one source of
- * truth for what native sessions exist. Native rows join the SAME store-overlay
- * enrichment pass CC rows get below (title/flags/tags/note/device precedence,
- * lastUsedModel), instead of being bare-concatenated by the caller afterward
- * (the pre-Task-5 shape, which meant a native session's tags/note/flags never
- * showed up in the Resume Browser even after Task 4 started persisting them).
+ * Past sessions, most recent first, excluding live ones. `nativeEntries` comes from NativeSessionHost
+ * (the source of truth for native sessions) and gets the same store overlay as CC rows.
  */
 export async function listPastSessions(
   activeSessionIds?: Set<string>,
   nativeEntries?: (NativeSessionListEntry & { provider: 'native' })[],
-  // Injectable ONLY so subagent-exclusion.test.ts can point the scan at a temp
-  // tree. Production callers pass nothing and get the real projects folder.
+  // Injectable only for tests.
   projectsDir: string = PROJECTS_DIR,
-  // Antigravity chats from AgyStore.list(): rows come from OUR lane so they list offline, even with no store record yet.
+  // From AgyStore.list(), so they list even with no store record yet.
   agyEntries?: AgyStoreEntry[],
 ): Promise<PastSession[]> {
-  // WHY the marks: the first Resume open after launch can sit on a spinner for
-  // a long time on a big history; these split its time into the transcript
-  // scan and the store pass so the perf rig can say which part is slow.
+  // Perf marks split the transcript scan from the store pass.
   const scanId = ++browseScanSeq;
   perfMark('bg:browse:start', { scanId });
   let slugs: string[];
@@ -541,24 +391,16 @@ export async function listPastSessions(
     );
     slugs = statResults.filter((s): s is string => s !== null);
   } catch (err) {
-    // A missing/unreadable projects dir is NORMAL on a fresh secondary device
-    // (store synced, but no local CC transcripts written here yet). Degrade to
-    // an empty legacy scan and fall through to the store union below — remote
-    // conversations must still appear so they're visible "everywhere". (Phase 2a)
-    // WHY not logged when the folder simply is not there (2026-12-04, iPhone log): an iPhone never has one (no
-    // Claude Code there), so every launch wrote a seven-line error for a normal state and buried real lines.
+    // A missing projects dir is NORMAL (new device, iPhone): not logged, and the store union below
+    // still lists synced conversations.
     if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') console.warn('[session-browser] Failed to read projects directory:', err);
     slugs = [];
   }
 
-  // Join flag + topic metadata from the synced conversation index
   const indexMeta = await readIndexMeta();
 
   const allSessions: PastSession[] = [];
-  // WHY: readSessionTranscriptMetaCached's cache is keyed on absolute path and
-  // never invalidated on its own — a scan must tell it which paths it
-  // saw this pass so pruneTranscriptMetaCache can drop entries for transcripts
-  // that no longer exist, instead of growing forever.
+  // For pruning the meta cache.
   const seenPaths = new Set<string>();
 
   for (const slug of slugs) {
@@ -571,12 +413,7 @@ export async function listPastSessions(
       continue;
     }
 
-    // Fix (final review, IMPORTANT 3): resolve once per slug DIRECTORY, not
-    // once per file inside it. resolveSlugToPath can fall through to R1's
-    // tier-2 whole-file scan (transcript-cwd.ts), which reads every
-    // top-level transcript in the dir — invoking it per-file inside
-    // files.map turned that into an N×N full-file-read multiplier on
-    // foreign-heavy directories, on the Resume Browser's hot path.
+    // Once per directory, never per file: it may read every transcript in full (N×N).
     const projectPath = await resolveSlugToPath(slug);
 
     const sessionPromises = files.map(async (file) => {
@@ -588,13 +425,7 @@ export async function listPastSessions(
         if (stat.size < 500) return null;
         const topicName = await readTopic(sessionId, indexMeta.topics);
 
-        // Transcript-derived metadata: content timestamp beats file mtime
-        // (sync restores clobber mtimes), and the first user message names
-        // sessions the title pipeline missed. readSessionTranscriptMeta returns
-        // nulls on any failure, so this can only improve on the defaults.
-        // Cached: Project View opens two scans at once and
-        // Resume/buddy scan again — an unchanged transcript's answer is shared
-        // instead of re-read every time.
+        // Content timestamp beats mtime, which sync restores clobber.
         const full = path.join(slugDir, file);
         seenPaths.add(full);
         const meta = await readSessionTranscriptMetaCached(full, stat, topicName === 'Untitled');
@@ -602,9 +433,7 @@ export async function listPastSessions(
           ? topicName
           : (meta.fallbackTitle ?? 'Untitled');
 
-        // Filter a stale legacy `helpful` (retired in Task 8) so it never reaches
-        // the renderer. Collapse an empty result back to undefined to preserve the
-        // "only attach flags when present" behavior below (an empty {} is truthy).
+        // Drop unknown legacy flags; empty becomes undefined ({} is truthy).
         const rawFlags = indexMeta.flags[sessionId];
         const filtered = rawFlags
           ? Object.fromEntries(Object.entries(rawFlags).filter(([k]) => k === 'complete' || k === 'priority'))
@@ -619,15 +448,8 @@ export async function listPastSessions(
           size: stat.size,
           ...(meta.gitBranch ? { branch: meta.gitBranch } : {}),
           ...(joinedFlags ? { flags: joinedFlags } : {}),
-          // Model chip on the Resume Browser card. providerType is the literal
-          // 'claude-code' rather than one of the native provider types, which
-          // matters: ModelPicker's resume prefill matches providerType+modelId
-          // against the LOCAL native catalog, and this must never match there.
-          // A CC session resumes on an alias, not on a provider binding.
-          //
-          // The store overlay below runs AFTER this and re-assigns
-          // lastUsedModel when the record has one, so a synced record still
-          // wins — this only fills the gap the store leaves for CC rows.
+          // Model chip. 'claude-code' must never match the native catalog in ModelPicker's resume
+          // prefill. A store record below overrides this.
           ...(meta.lastModelId
             ? { lastUsedModel: { modelId: meta.lastModelId, providerType: 'claude-code', providerLabel: 'Claude Code' } }
             : {}),
@@ -642,16 +464,11 @@ export async function listPastSessions(
     allSessions.push(...results.filter((s): s is PastSession => s !== null));
   }
 
-  // Only prune against a real production scan of PROJECTS_DIR — a test scan of
-  // a temp tree (subagent-exclusion.test.ts, this file's own cache tests) must
-  // never wipe cache entries a concurrent production scan is relying on.
+  // A test scan of a temp tree must not prune the real cache.
   if (projectsDir === PROJECTS_DIR) { pruneTranscriptMetaCache(seenPaths); r1Answers.prune(new Set(slugs)); }
   perfMark('bg:browse:transcripts-done', { scanId, transcripts: seenPaths.size });
 
-  // Deduplicate: aggregation symlinks/copies place project-specific .jsonl
-  // files into the home slug for unified browsing. When the same sessionId
-  // appears in both the home slug and a project slug, keep the project slug
-  // entry so resume uses the correct working directory.
+  // A transcript can also be linked into the home slug: keep the project entry, for the right cwd.
   const deduped = new Map<string, PastSession>();
   for (const s of allSessions) {
     const existing = deduped.get(s.sessionId);
@@ -660,32 +477,19 @@ export async function listPastSessions(
     }
   }
 
-  // Task 5: fold native rows into the SAME index, BEFORE the store-union pass
-  // below, so that pass's per-record enrichment (title/flags/tags/note/device
-  // precedence) applies to native rows exactly the way it applies to CC rows —
-  // one enrichment pass, not a second bolted-on copy. Native ids are
-  // NativeSessionHost-minted UUIDs, a disjoint generator from CC's, so they
-  // never collide with a legacy sessionId already in `deduped`. Live native
-  // sessions are excluded the same way CC ones are (Bug 1 parity, 2026-07-13):
-  // every live session gains a store record within seconds, and listing one
-  // here too would offer resume on a transcript its own writer is still
-  // appending to.
+  // Native rows join BEFORE the store union so it enriches them too. Live ones are excluded:
+  // resuming would open a second writer on the transcript.
   for (const entry of nativeEntries ?? []) {
     if (activeSessionIds?.has(entry.sessionId)) continue;
     deduped.set(entry.sessionId, {
       sessionId: entry.sessionId,
-      // Native sessions have no CC auto-title hook, so NativeSessionHost
-      // already derived a title from the first user message when the header
-      // itself had none; fall back to 'Untitled' when even that is absent.
       name: entry.title ?? 'Untitled',
       projectSlug: entry.slug,
       projectPath: entry.cwd,
       lastModified: entry.mtimeMs,
       size: entry.sizeBytes,
       provider: 'native',
-      // Stored (raw) harness id from the header — drives the Resume Browser's
-      // preset label. Not legacy-mapped here (a 'chat' header shows as
-      // Assistant via the label's fallback), which is fine for a display badge.
+      // Raw header id, for the preset label only.
       harnessId: entry.harnessId,
     });
   }
@@ -705,70 +509,29 @@ export async function listPastSessions(
 
   const result = Array.from(deduped.values());
 
-  // Store union (Phase 2a): the Conversation Store is the canonical record;
-  // legacy transcript scanning stays as the fallback until Plan 2c deletes it.
-  // Store rows WIN on display metadata (title/lastActive/flags/device) so a
-  // conversation named on another device reads right here; legacy rows WIN on
-  // projectSlug/projectPath because resume needs the LOCAL slug, which the store
-  // doesn't know for a conversation that never ran on this device. A store
-  // record with no local transcript becomes a NEW row (visible everywhere)
-  // flagged missingProject (folder not on this device) or notSyncedYet
-  // (folder here, transcript not materialized yet) — resume disabled either way.
-  // `deduped` is already keyed by sessionId, so it doubles as the merge index;
-  // mutating a legacy value mutates the same object already in `result`.
-  //
-  // Task 5: this pass now reads BOTH provider buckets (`claude` AND `native`)
-  // instead of just `claude` — native records are real Conversation Store
-  // entries as of Task 4, so leaving them out here would mean a native
-  // session's tags/note/flags never actually reached the Resume Browser even
-  // though they're durably persisted and readable via session:get-meta.
+  // Store union. Store rows win on display metadata; local rows win on slug/path, which resume
+  // needs. A store record with no local transcript becomes a new, non-resumable row
+  // (missingProject or notSyncedYet). Mutating a `deduped` value mutates `result`.
   try {
     const { getConversationStore, buildLocalProjectResolver } = await import('./conversations/service');
     const store = getConversationStore();
     if (store) {
       const records = [...await store.list('claude'), ...await store.list('native'), ...await store.list('antigravity')];
-      // Resolve a store record's project the SAME way the materialize sweep does
-      // (originalPath → managed-by-name → saved-by-basename). Built ONCE per
-      // browse. Load-bearing for CROSS-DEVICE / CROSS-OS resume: a session made
-      // on another machine carries that machine's originalPath (e.g. a Linux
-      // /home/destin/foo), which doesn't exist here — the old code then handed
-      // resume that foreign path as the cwd, `claude --resume` launched into a
-      // nonexistent dir (silently downgraded to $HOME → wrong slug), and the
-      // session spawned blank and exited. Resolving to THIS device's copy of the
-      // folder makes resume launch in the right cwd where the transcript
-      // materialized. Fix 2026-07-12 (two-device dogfood). Provider-agnostic —
-      // it only reads projectName/originalPath, common to both buckets.
+      // Same resolution as the materialize sweep. Another device's originalPath does not exist here:
+      // resuming into it falls back to $HOME and a blank session.
       const resolveLocal = buildLocalProjectResolver();
       for (const rec of records) {
-        // LIVE sessions are excluded for the same reason the legacy scan
-        // excludes them: every live session gains a store record within
-        // seconds (live intake upserts on transcript events), and offering
-        // resume on one would spawn a SECOND `claude --resume` (or a second
-        // native turn loop) against the transcript the live session is
-        // actively appending to.
+        // Live sessions excluded: resume would start a second writer.
         if (activeSessionIds?.has(rec.id)) continue;
-        // WHY three explicit lanes: each provider's transcript lives in its own folder with its own slug rule; nothing defaults to Claude's.
+        // Each provider has its own folder and slug rule; nothing defaults to Claude's.
         const isNative = rec.provider === 'native';
         const isAgy = rec.provider === 'antigravity';
         const laneSlug = (cwd: string) => (isNative || isAgy ? nativeStoreSlug(cwd) : ccProjectSlug(cwd));
         const laneExists = (cwd: string) => exists(isAgy ? agyJsonlPath(cwd, rec.id) : isNative ? nativeJsonlPath(cwd, rec.id) : path.join(PROJECTS_DIR, ccProjectSlug(cwd), `${rec.id}.jsonl`));
         const legacy = deduped.get(rec.id);
-        // Store flags are { value, updatedAt }; extractStoreMeta keeps the ON
-        // reserved flags, turns `tag:<id>` keys into tags[], and passes the note.
         const { flags, tags, note } = extractStoreMeta(rec);
         if (legacy) {
-          // Overlay store metadata onto the local row. TITLE PRECEDENCE for a
-          // STORE-BACKED row (Plan 2c — store is authoritative for titles):
-          //   1. record.title (the store)  ← FIRST, wins whenever it's a real name
-          //   2. legacy.name (topic file > frozen index > transcript-derived > 'Untitled')
-          // i.e. the store title wins outright; the topic/index/derived chain is
-          // only a fallback when the store has no real title. A literal 'Untitled'
-          // store title is a PLACEHOLDER, not a name — older clients synced such
-          // topic files (see docs/PITFALLS.md → Resume Browser) — so it must never
-          // clobber a real derived name; it falls through to legacy.name instead.
-          // (Legacy, non-store rows below keep the pure topic>index>derived chain.
-          // For a native row, "legacy.name" is nativeEntries' title/'Untitled'
-          // fallback — same precedence, same reasoning.)
+          // The store title wins, unless it is the placeholder 'Untitled'.
           legacy.name = rec.title && rec.title !== 'Untitled' ? rec.title : legacy.name;
           legacy.lastModified = Math.max(legacy.lastModified, Date.parse(rec.lastActive) || 0);
           if (Object.keys(flags).length) legacy.flags = flags;
@@ -779,17 +542,8 @@ export async function listPastSessions(
           if (Number.isFinite(createdMs)) legacy.created = createdMs;
           legacy.provider = rec.provider;
           if (rec.lastUsedModel) legacy.lastUsedModel = rec.lastUsedModel;
-          // Prefer the store's UNAMBIGUOUS project resolution for the resume cwd.
-          // The legacy projectPath came from resolveSlugToPath, a filesystem walk
-          // that can misfire when a folder's name contains hyphens AND a shorter
-          // sibling dir exists (e.g. 'youcoded-dev' vs a stray 'youcoded' → the
-          // walk yielded a nonexistent '…\youcoded\dev' and resume fell back to
-          // $HOME). The store knows the exact projectName, so resolveLocal maps
-          // it by basename with no ambiguity. Only override when that folder
-          // actually holds THIS transcript, so we never point resume elsewhere.
-          // Native uses nativeStoreSlug + ~/.youcoded/sessions (its own frozen
-          // slug convention, deliberately diverging from ccProjectSlug — see
-          // harness/session-store.ts).
+          // Prefer the store's project resolution (exact name) over the slug walk, only when that
+          // folder holds this transcript.
           const storeLocal = await resolveLocal(rec);
           if (isNative || isAgy) {
             if (storeLocal && await laneExists(storeLocal)) {
@@ -801,18 +555,11 @@ export async function listPastSessions(
             legacy.projectSlug = ccProjectSlug(storeLocal);
           }
         } else if (isAgy && !await laneExists(rec.originalPath)) {
-          // WHY no row: an Antigravity chat is never copied between computers, so without its file here it belongs to another one and could
-          // never be opened. WHY asked of the file, not of the list of local chats: Project View calls this without that list.
+          // Antigravity chats are never copied, so without the file it can never open. Ask the file:
+          // Project View calls this without the local list.
           continue;
         } else {
-          // Store-only conversation: resolve its project locally. Resume needs
-          // BOTH the project folder AND a materialized transcript on this
-          // device — a store-only row has no locally-scanned transcript by
-          // construction, so check the JSONL explicitly; resuming (CC's
-          // `--resume`, or the native host's persisted-session resume) on a
-          // missing transcript just errors out. The probe path is
-          // provider-specific: ~/.claude/projects for CC, ~/.youcoded/sessions
-          // for native (see nativeJsonlPath).
+          // Store-only: resume needs both the folder and the transcript here.
           const localPath = await resolveLocal(rec);
           const transcriptHere = localPath
             ? await laneExists(localPath)
@@ -831,8 +578,6 @@ export async function listPastSessions(
             ...(Number.isFinite(Date.parse(rec.createdAt)) ? { created: Date.parse(rec.createdAt) } : {}),
             provider: rec.provider,
             ...(rec.lastUsedModel ? { lastUsedModel: rec.lastUsedModel } : {}),
-            // Two distinct resume-blocked sub-cases so the renderer can word
-            // the note accurately: folder absent vs. transcript not synced yet.
             ...(localPath ? {} : { missingProject: true }),
             ...(localPath && !transcriptHere ? { notSyncedYet: true } : {}),
           });
@@ -844,75 +589,4 @@ export async function listPastSessions(
   result.sort((a, b) => b.lastModified - a.lastModified);
   perfMark('bg:browse:done', { scanId, rows: result.length });
   return result;
-}
-
-/**
- * Loads the last N conversational messages from a session's JSONL file.
- * "Conversational" = user prompts (with promptId, not meta) and assistant
- * end_turn responses (text content only, no tool calls).
- *
- * Uses async I/O with single-pass deduplication (Map overwrite pattern)
- * and null-byte line filtering.
- */
-export async function loadHistory(
-  sessionId: string,
-  projectSlug: string,
-  count: number = 10,
-  all: boolean = false,
-): Promise<HistoryMessage[]> {
-  if (!SAFE_ID_RE.test(projectSlug) || !SAFE_ID_RE.test(sessionId)) return [];
-  const jsonlPath = path.join(PROJECTS_DIR, projectSlug, `${sessionId}.jsonl`);
-
-  let content: string;
-  try {
-    content = await fs.promises.readFile(jsonlPath, 'utf8');
-  } catch {
-    return [];
-  }
-
-  // Filter null-byte corrupted lines (NTFS pre-allocation gaps from process kills)
-  const lines = content.trim().split('\n').filter(line =>
-    line.trim() && !line.includes('\x00')
-  );
-
-  // Single-pass: overwrite Map by UUID (last occurrence wins for dedup)
-  const lastParsedByUuid = new Map<string, any>();
-  for (const line of lines) {
-    try {
-      const parsed = JSON.parse(line);
-      if (parsed.uuid && (parsed.type === 'user' || parsed.type === 'assistant')) {
-        lastParsedByUuid.set(parsed.uuid, parsed);
-      }
-    } catch {}
-  }
-
-  // Extract conversational messages from deduplicated set (preserves insertion order)
-  const messages: HistoryMessage[] = [];
-  for (const parsed of lastParsedByUuid.values()) {
-    const message = parsed.message;
-    if (!message) continue;
-
-    if (parsed.type === 'user') {
-      if (parsed.isMeta) continue;
-      if (!parsed.promptId) continue;
-      const c = message.content;
-      const text = typeof c === 'string'
-        ? c
-        : Array.isArray(c)
-          ? c.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n')
-          : '';
-      if (!text.trim()) continue;
-      messages.push({ role: 'user', content: text.trim(), timestamp: parsed.timestamp || 0 });
-    } else if (parsed.type === 'assistant' && message.stop_reason === 'end_turn') {
-      const c = message.content;
-      const texts = Array.isArray(c)
-        ? c.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n')
-        : typeof c === 'string' ? c : '';
-      if (!texts.trim()) continue;
-      messages.push({ role: 'assistant', content: texts.trim(), timestamp: parsed.timestamp || 0 });
-    }
-  }
-
-  if (all) return messages;
-  return messages.slice(-count);
 }

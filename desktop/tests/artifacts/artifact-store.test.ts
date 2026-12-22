@@ -11,11 +11,7 @@ import sampleJson from '../../../shared-fixtures/artifacts/sample-sidecar.json';
 // can't satisfy ProjectSidecar's literal unions even though the runtime shape matches.
 const sample = sampleJson as unknown as ProjectSidecar;
 
-// The 60-iteration concurrency loop below does real fs work (mkdtemp, fsync,
-// rename, rm x60) and takes ~1.3s locally — under vitest's default 5000ms
-// testTimeout, but only ~4x headroom, and fs work is exactly what inflates
-// under a loaded parallel pool. Bounding the file explicitly keeps this PR from
-// trading one load-dependent budget for another.
+// The concurrency loops do real fs work (~1.3 s alone) that inflates under a loaded pool.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 describe('readSidecar', () => {
@@ -130,31 +126,16 @@ describe('appendVersion', () => {
     expect(sidecar.artifacts).toHaveLength(3);
   });
 
-  // ROADMAP L696: the CREATION sibling of the same-millisecond ABA race below.
-  // The update path has been CAS-guarded since PR #198, but the create path
-  // was not: two writers that both found NO sidecar each built a fresh
-  // page-one and the second silently overwrote the first, both reporting
-  // committed: true. Window is narrow (it needs the first-ever two artifact
-  // writes in a project to land together) but the loss is invisible and
-  // permanent, so this loops.
+  // Two concurrent FIRST-EVER writes (no sidecar yet) must not overwrite each other: the loss would be
+  // silent and permanent.
   it('two concurrent FIRST-EVER writes lose no record (ROADMAP L696)', async () => {
-    // THREE iterations, not the 60 its ABA sibling below needs. That one races a
-    // millisecond-resolution timestamp and only loses a record when both writes
-    // land in the same tick; this one is deterministic — both callers await
-    // readSidecar before either writes, so every iteration reproduces it
-    // (verified: it fails on iteration 1 with the guard removed). The extra
-    // iterations bought nothing and cost real filesystem churn — mkdtemp, two
-    // lock-guarded fsync'd writes and a recursive delete apiece — in a suite
-    // that runs in parallel with the FSEvents watcher tests that go red on the
-    // macOS CI leg under exactly that kind of load
-    // (docs/archive/investigations/2026-09-01-sync-engine-debounce-macos-flake.md).
+    // Three iterations are enough: both callers read before either writes, so it reproduces every time (unlike
+    // the timestamp race below). More only adds fs load that flakes the macOS watcher tests.
     for (let i = 0; i < 3; i++) {
       const root = mkdtempSync(join(tmpdir(), 'as-create-race-'));
       try {
-        // No sidecar exists yet: both calls read null and both build page-one.
-        // appendVersionsDirect, not appendVersion — the latter coalesces
-        // same-process callers into one batch, so it cannot reach this race.
-        // A second YouCoded instance on the same project still can.
+        // appendVersionsDirect: appendVersion coalesces same-process callers and cannot reach this race, but a
+        // second YouCoded instance can.
         const [a, b] = await Promise.all([
           appendVersionsDirect(root, sample.projectId, sample.name, [{
             path: 'a.md', kind: 'internal', absolutePath: null,
@@ -176,10 +157,8 @@ describe('appendVersion', () => {
   });
 
   it('a corrupt sidecar is still replaced, not refused (ROADMAP L696)', async () => {
-    // The other half of splitting `null`: corruption recovery deliberately
-    // overwrites what is on disk, so it must NOT be caught by the new
-    // must-not-exist rule. Without CAS_REPLACE_ANY this write is refused and
-    // the user is stuck with a broken sidecar forever.
+    // Corruption recovery deliberately overwrites what is there, so the must-not-exist rule must not refuse it
+    // (CAS_REPLACE_ANY).
     const root = mkdtempSync(join(tmpdir(), 'as-corrupt-'));
     try {
       mkdirSync(join(root, '.youcoded'), { recursive: true });
@@ -196,15 +175,9 @@ describe('appendVersion', () => {
     }
   });
 
-  // Pins the same-millisecond CAS ABA fix. The single-shot case above only
-  // caught it ~1 run in 3 (it needs both writes inside one millisecond), which
-  // read as a flaky test for months; at 60 iterations the old code loses a
-  // record essentially every run. If this ever goes red again, a writer is
-  // producing an updatedAt that does NOT advance past the value it read.
-  // Uses appendVersionsDirect, NOT appendVersion: since 2026-08-15 appendVersion
-  // coalesces same-process callers into one batch, so two concurrent calls no
-  // longer race the CAS at all — the direct path is what a SECOND process
-  // (another YouCoded instance on the same project) still exercises.
+  // Same-millisecond CAS ABA: needs both writes inside one millisecond, hence 60 iterations. A failure means
+  // a writer's updatedAt does not advance past what it read. appendVersionsDirect: the path a second process
+  // takes (appendVersion coalesces).
   it('concurrent appends never lose a record (same-millisecond CAS)', async () => {
     for (let i = 0; i < 60; i++) {
       const root = mkdtempSync(join(tmpdir(), 'as-aba-'));
@@ -229,11 +202,8 @@ describe('appendVersion', () => {
     }
   });
 
-  // 2026-08-15 — "YouCoded dies 16–21 s after opening one big session". The
-  // tracker fires appendVersion once per replayed tool call (~1,000 for a long
-  // session) and every call used to parse + hold + rewrite the whole sidecar
-  // concurrently until the main process OOM'd. Callers inside one process now
-  // coalesce into a per-project batch: one read and one write per drain.
+  // The tracker calls appendVersion once per replayed tool call (~1,000 in a long session); callers in one
+  // process coalesce into one read and write per drain, or main runs out of memory.
   describe('burst coalescing', () => {
     afterEach(() => { vi.restoreAllMocks(); });
 
@@ -276,10 +246,7 @@ describe('appendVersion', () => {
     });
   });
 
-  // Replay dedupe: re-opening a conversation replays every tool call it ever
-  // made through the tracker. Without this every open appended the same edits
-  // again — 14k versions / 4.4 MB in youcoded-dev by 2026-08-15. toolUseId is
-  // the stable identity of one tool call across replays.
+  // Re-opening a conversation replays every tool call, so appends dedupe on (sessionId, toolUseId).
   describe('replay dedupe by (sessionId, toolUseId)', () => {
     const base = {
       path: 'docs/plan.md', kind: 'internal' as const, absolutePath: null,
@@ -392,8 +359,7 @@ describe('appendVersion — read semantics + artifact id', () => {
   });
 
   it("a 'delivered' version does NOT bump lastModified on an existing record", async () => {
-    // Handing the user an old file is not a modification — it must not jump
-    // to the top of "recently modified" (spec 2026-08-25 §4.2).
+    // Delivering an old file is not a modification: it must not jump to "recently modified".
     await appendVersion(projectRoot, 'p1', 'proj', {
       path: 'a.md', kind: 'internal', absolutePath: null,
       sessionId: 's', type: 'edit', author: 'agent',
@@ -529,27 +495,16 @@ describe('runSidecarMigration', () => {
       path: 'flappy-bird/play.html', kind: 'internal', absolutePath: null,
     });
 
-    // Both calls share this test's projectRoot AND this test's module instance,
-    // so the first call's `migrationChecked.add(projectRoot)` is still warm here
-    // — this second call short-circuits on the MEMO, before readSidecar ever
-    // runs. That's cheap and worth pinning (repeat calls in one process should
-    // not re-scan), but it proves nothing about the production run-once gate
-    // (`reclassified === 0` from the pure migration). See the next test for that.
+    // Same process and root: the memo short-circuits before readSidecar. This pins only that repeat calls do
+    // not re-scan; the next test covers the real run-once gate.
     const second = await runSidecarMigration(projectRoot);
     expect(second).toMatchObject({ migrated: false, reclassified: 0 });
     const unchanged = await readSidecar(projectRoot) as ProjectSidecar;
     expect(unchanged.updatedAt).toBe(after.updatedAt);   // it did not rewrite
   });
 
-  // The test above cannot reach the real gate: same process + same projectRoot
-  // means the memo is always warm on the second call. This test forces a COLD
-  // memo — via vi.resetModules() + a dynamic re-import, which re-evaluates
-  // artifact-store.ts and so constructs a brand new, empty `migrationChecked`
-  // Set — and re-runs the migration against the already-repaired sidecar on
-  // disk. If this ever regresses to relying on the memo, a peer device that
-  // wrote a fresh relative-external record after this process's memo was
-  // populated would never get it repaired; if it regresses to re-writing
-  // unconditionally, every LIST_SESSION call would rewrite the sidecar.
+  // A cold memo (vi.resetModules) against an already-repaired sidecar must not rewrite it: relying on the
+  // memo would miss a peer's new record, rewriting always would rewrite on every LIST_SESSION.
   it('declines to rewrite an already-repaired sidecar even with a cold memo', async () => {
     await writeSidecar(projectRoot, null, legacy() as any);
     await runSidecarMigration(projectRoot);
@@ -574,24 +529,8 @@ describe('runSidecarMigration', () => {
     expect(readdirSync(join(projectRoot, '.youcoded')).filter((f) => f.includes('.bak'))).toHaveLength(0);
   });
 
-  // Pins the FIXED backup name (not one file per attempt). The second
-  // migration call in the old version of this test was a memo short-circuit —
-  // it never reached the copyFile/EEXIST branch a second time — so it proved
-  // nothing beyond what one call already does; calling once is honest about
-  // what's being checked.
-  //
-  // This test also pins the backup's CONTENT, not just its name. The backup
-  // exists so a maintainer can recover a sidecar if the repair turns out
-  // wrong for a record nobody anticipated — a file merely existing at the
-  // right name proves nothing about whether it's actually restorable. So we
-  // capture the sidecar's raw bytes BEFORE migration runs, then assert the
-  // backup holds exactly those pre-migration bytes (byte for byte — if the
-  // copy read from the wrong source, ran too late, or wrote empty/truncated
-  // output, this catches it). We also assert the live sidecar's bytes CHANGED
-  // from that snapshot; without that check, a migration that silently did
-  // nothing at all would still make the backup content match trivially
-  // (backup == pre-migration == post-migration, all identical), so the
-  // byte-equality assertion above would pass for the wrong reason.
+  // The backup has a fixed name and holds the exact pre-migration bytes, so it can restore. The live bytes
+  // must differ from them, or a migration that did nothing would pass.
   it('backs the sidecar up under a fixed name before rewriting it', async () => {
     await writeSidecar(projectRoot, null, legacy() as any);
     const sidecarPath = join(projectRoot, '.youcoded/artifacts.json');
@@ -608,13 +547,7 @@ describe('runSidecarMigration', () => {
     expect(readFileSync(sidecarPath, 'utf8')).not.toBe(preMigrationBytes);
   });
 
-  // The backup is the only way back from a bad migration, so it must protect
-  // the OLDEST copy — a retry (or a second window racing the same repair)
-  // must never clobber it with already-half-migrated state. Pre-creating the
-  // backup file with a sentinel and asserting the sentinel survives is what
-  // actually exercises the COPYFILE_EXCL + swallowed-EEXIST branch; without
-  // COPYFILE_EXCL (a plain copyFile) this test fails because the sentinel
-  // gets overwritten.
+  // The backup protects the OLDEST copy (COPYFILE_EXCL): a retry or second window must not clobber it.
   it('never overwrites an existing backup', async () => {
     await writeSidecar(projectRoot, null, legacy() as any);
     const backupPath = join(projectRoot, '.youcoded/artifacts.json.pre-migration.bak');
@@ -625,16 +558,8 @@ describe('runSidecarMigration', () => {
     expect(readFileSync(backupPath, 'utf8')).toBe('SENTINEL-PRE-EXISTING-BACKUP');
   });
 
-  // Finding 1 (final review): runSidecarMigration is called from THREE
-  // handlers that were read-only before this branch (LIST_SESSION,
-  // LIST_PROJECT, LIST_ALL_FILES). fs.copyFile's EEXIST-only swallow and
-  // writeSidecar's CAS write can both throw unexpected errors (ENOSPC, EROFS,
-  // EACCES, Windows EPERM from AV). Before the fix, that rejection propagated
-  // straight out of this function into those handlers; FilesTab.tsx's
-  // `listAllFiles(...).then(...)` has no `.catch`, so the Files tab's loading
-  // state would never clear. This pins the fail-closed contract: never throw,
-  // report NOTHING migrated, and don't retry the doomed work on every
-  // subsequent call in this process.
+  // runSidecarMigration runs inside read handlers (LIST_SESSION, LIST_PROJECT, LIST_ALL_FILES) and the Files
+  // tab has no .catch: it never throws (ENOSPC, EPERM …), reports nothing migrated, and does not retry.
   it('resolves to the NOTHING result — never throws — when the backup copy fails unexpectedly', async () => {
     await writeSidecar(projectRoot, null, legacy() as any);
 
@@ -666,12 +591,8 @@ describe('renameArtifact — guards against a relative absolutePath', () => {
   });
   afterEach(() => rmSync(projectRoot, { recursive: true, force: true }));
 
-  // This is the same escape write-authorization's four sites already close,
-  // now closed at the fifth: a RELATIVE absolutePath (the pre-fix classifier
-  // bug, or a record deliberately left external because its real path escapes
-  // the project root with `..`) must never reach fs.access/fs.rename, which
-  // would resolve it against the PROCESS cwd — a real filesystem mutation
-  // outside the project, not just a stale read.
+  // A RELATIVE absolutePath must never reach fs.access/fs.rename, which resolve it against the process cwd:
+  // a real write outside the project.
   it('refuses to rename an external record whose absolutePath is a relative string', async () => {
     const { artifactId } = await appendVersion(projectRoot, 'p1', 'proj', {
       path: 'play.html', kind: 'external', absolutePath: 'flappy-bird/play.html',
@@ -715,9 +636,7 @@ describe('renameArtifact — guards against a relative absolutePath', () => {
   });
 });
 
-// 2026-08-27 OOM fix — see tests/artifacts/sidecar-cache.test.ts for the read
-// side. This pins the write side: the CAS check must not unpack the on-disk
-// file to read its one timestamp.
+// The CAS check reads the on-disk timestamp without parsing the file (see sidecar-cache.test.ts).
 describe('writeSidecar — CAS check reads the timestamp without parsing the file', () => {
   let projectRoot: string;
   beforeEach(() => {
@@ -742,16 +661,14 @@ describe('writeSidecar — CAS check reads the timestamp without parsing the fil
   });
 });
 
-// Files the agent wrote through `../` (Destin, 2026-09-23, option A): repaired
-// only inside a project folder and outside the deny list; everything else is
-// left untouched, still refused.
+// Files written through `../` are repaired only inside a project folder and outside the deny list; the rest
+// stay refused.
 describe('repairRelativeExternals', () => {
   let parent: string;
   let projectRoot: string;
   let sibling: string;
   beforeEach(() => {
-    // `parent` stands in for the home folder: only folders strictly below home
-    // can vouch for a `../` record (review 2026-09-23, F1).
+    // `parent` stands in for home: only folders strictly below it can vouch for a `../` record.
     parent = mkdtempSync(join(tmpdir(), 'as-dotdot-'));
     projectRoot = join(parent, 'proj');
     sibling = join(parent, 'notes');
@@ -795,8 +712,8 @@ describe('repairRelativeExternals', () => {
   });
 
   it('re-runs the repair when the saved-folder list changes, not only once per launch', async () => {
-    // Re-review: the "repair done" memo is keyed on the saved-folder list, so a
-    // folder saved as a project mid-session makes its `../` files repairable.
+    // The "repair done" memo is keyed on the saved-folder list, so saving a folder mid-session repairs its
+    // `../` files.
     await writeSidecar(projectRoot, null, sidecarOf(rec('a', '../notes/plan.md')));
     let saved: string[] = [];
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -824,9 +741,8 @@ describe('repairRelativeExternals', () => {
   });
 });
 
-// 2026-10-22 freeze hunt: appends reuse the shared parsed copy instead of re-parsing a 27 MB file per
-// cycle, and write compact JSON. These pin that the reuse never hides an outside change, never edits
-// what readers hold, and that the bytes on disk still parse to exactly the same data.
+// Appends reuse the shared parsed copy and write compact JSON: the reuse must not hide outside changes or
+// edit what readers hold, and the bytes must parse to the same data.
 describe('appendVersion — shared parsed copy + compact file', () => {
   let projectRoot: string;
   const input = (p: string, extra: object = {}) => ({

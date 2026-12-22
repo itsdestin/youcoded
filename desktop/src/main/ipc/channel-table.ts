@@ -1,21 +1,9 @@
 // channel-table.ts — the ONE table of app features that both doors serve.
 //
-// WHY (2026-09-29 one-core R2): every feature used to be written twice — an ipcMain handler in
-// ipc-handlers.ts for the desktop's own windows, and a `case` in remote-server.ts for a phone —
-// and the two drifted (a phone answering differently, or not at all). The table holds each
-// feature ONCE: a name, a handler that takes one payload object, and the policy a phone is
-// held to. The desktop door registers every entry with Electron; the phone door looks a
-// message up here BEFORE its old switch. R2 ships the mechanism EMPTY: with zero entries neither
-// door does anything new. R3 moves real channels in, one family at a time.
-//
-// The entry shape (ChannelDef) lives in shared/backend-contract.ts next to the channel names; a
-// family's entries are written with defineChannel (channel-def.ts) in main/ipc/<family>.ts.
-//
-// WHY (2026-09-30 one-core R3-1): the table now holds its first six families (tags, folders,
-// defaults, modes, analytics, settings). To move a family: add its request/response rows to
-// ChannelTypes, write main/ipc/<family>.ts, list it below, then delete its ipcMain.handle blocks
-// in ipc-handlers.ts and its `case`s in remote-server.ts. Never leave a case behind: the table
-// answers first on the phone, so a leftover case is dead code that looks alive.
+// Each feature once: a name, a handler taking one payload, and the phone policy. The desktop
+// door registers every entry with Electron; the phone door looks here before its own switch.
+// Entries live in main/ipc/<family>.ts (defineChannel); never leave a matching `case` in
+// remote-server.ts, since the table answers first.
 import { TABLE_ERROR_FLAG, type ChannelCtx } from '../../shared/backend-contract';
 import type { RemoteNativeRuntime } from '../create-runtime';
 import type { DesktopServices, MainChannelCtx, MainChannelDef } from './channel-def';
@@ -168,20 +156,16 @@ export function registerDesktopChannels(
   for (const def of CHANNEL_TABLE) {
     if (seen.has(def.name)) throw new Error(`channel table lists ${def.name} twice`);
     seen.add(def.name);
-    // WHY (2026-09-30 one-core R3-7): a phone-only entry (file:upload) is never registered on the computer.
     if (def.remoteOnly) continue;
-    // afterReply: setImmediate runs after the microtask that sends the invoke's answer, so a callback registered by the
-    // handler runs once the answer is out (session:open lets the held pushes through then).
+    // afterReply: setImmediate runs after the invoke's answer is sent (session:open relies on it).
     const ctxFor = (event: any): MainChannelCtx => ({ door: 'desktop', runtime: getRuntime(), windowId: event?.sender?.id, sender: event?.sender, broadcast, desktop: getDesktop?.(), afterReply: (fn) => { setImmediate(fn); } });
     if (def.kind === 'handle') {
       ipc.handle(def.name, (event, payload) => def.handler(payload, ctxFor(event)));
     } else if (def.kind === 'on') {
       ipc.on(def.name, (event, payload) => {
         // An ipcMain.on listener that throws would surface as an uncaught main-process exception.
-        // WHY the handler is called directly, not through Promise.resolve().then (2026-09-30 one-core
-        // R3-4): keystrokes and terminal resizes are `on` channels and arrive at typing speed; the extra
-        // promise and microtask hop per message is overhead they never had, and it let a message queue
-        // behind other microtasks. A synchronous throw and a rejected promise are both caught here.
+        // Called directly, not via Promise.resolve(): keystrokes come through here and the
+        // extra microtask hop costs and reorders.
         const warn = (error: unknown) => console.warn(`[channel-table] ${def.name} failed:`, error instanceof Error ? error.message : error);
         try {
           const result = def.handler(payload, ctxFor(event));
@@ -197,21 +181,15 @@ export function registerDesktopChannels(
 /** What the phone door should send back for one message. `reply: false` = send nothing. */
 type RemoteOutcome = { reply: false } | { reply: true; payload: unknown };
 
-/** Runs one table entry for a phone. The single place a phone's policy is applied, so a family
- *  moved into the table cannot forget it: desktop-only and phone-refused channels answer their
- *  declared refusal without the handler ever running. */
+/** The single place a phone's policy is applied: refused channels never run their handler. */
 export async function serveRemoteChannel(
   def: MainChannelDef, payload: unknown, ctx: MainChannelCtx,
-  /** WHY `owner` (2026-10-14, Android clean rebuild P1): the Android app's own page, signed in to the backend running
-   *  on the same phone (remote-server.ts local mode), is that backend's owner, not a visitor. It gets what a window
-   *  gets: `desktopOnly` ("this device's own", e.g. first-run sign-in) and phone refusals (`remoteAllowed:false`)
-   *  do not refuse it, and neither do folder gates or the over-the-network size caps. Electron calls inside such a
-   *  handler reach the headless stand-in (headless/electron-headless.ts). Reply/error shaping still applies,
-   *  because the page reading the answer is the same shim a phone browser runs. */
+  /** `owner`: the Android app's own page on this phone (local mode) gets what a window gets:
+   *  no refusals, gates or size caps. Reply/error shaping still applies. */
   opts: { owner?: boolean } = {},
 ): Promise<RemoteOutcome> {
   const owner = opts.owner === true;
-  if (((def.desktopOnly || def.remoteAllowed === false) && !owner) || def.kind === 'push') {
+  if ((def.desktopOnly || def.remoteAllowed === false) && !owner) {
     const refusal = def.refusal ?? { kind: 'unsupported' as const };
     if (refusal.kind === 'silent') return { reply: false };
     if (refusal.kind === 'reply') return { reply: true, payload: refusal.payload };
@@ -226,8 +204,7 @@ export async function serveRemoteChannel(
     }
     return { reply: false };
   }
-  // WHY the guard runs inside the try (2026-09-30 one-core R3-7): the file gates look folders up on disk and
-  // can throw; that must answer like the handler throwing, never leave the phone's request hanging.
+  // The guard is inside the try: a throwing gate must still answer the phone.
   try {
     if (def.remoteGuard && !owner) {
       const refused = await def.remoteGuard(payload, ctx);
@@ -237,14 +214,9 @@ export async function serveRemoteChannel(
     const result = await def.handler(phonePayload, ctx);
     return { reply: true, payload: def.remoteReply ? def.remoteReply(result, phonePayload) : result };
   } catch (error) {
-    // A phone has no rejected-invoke channel, so a throw becomes what the entry declares
-    // (remoteOnError: the soft answer its caller expects), else {ok:false,error} carrying
-    // TABLE_ERROR_FLAG, which the phone's page turns back into a rejection for ANY channel.
-    // WHY log the soft path (2026-09-30 one-core R3-2): remoteOnError hides the failure from the
-    // caller by design; without a line here a failing folder read was undiagnosable.
-    // WHY String(error) for a non-Error throw (2026-09-30 one-core R3-7, R3-6 review): the old phone cases
-    // sent String(err); the table's generic sentence hid a library's thrown string. Checked: no handler
-    // throws a string that carries a secret (non-Error throws here are codes or short sentences).
+    // A phone has no rejected-invoke: answer remoteOnError, else {ok:false} with
+    // TABLE_ERROR_FLAG (the page turns it into a rejection). The soft path is logged, as it
+    // hides the failure from the caller.
     const message = error instanceof Error ? error.message : String(error);
     if (def.remoteOnError) {
       console.warn(`[channel-table] ${def.name} failed (phone got its soft answer):`, message);

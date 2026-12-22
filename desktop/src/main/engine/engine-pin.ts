@@ -1,18 +1,6 @@
-// The ONE place the llama.cpp engine version is pinned. Bumping
-// ENGINE_VERSION is a PR that MUST re-run the test-engine/ probes and re-verify
-// docs/engine-dependencies.md — the same discipline as a Claude Code bump.
-// Regenerate the tables: node scripts/generate-engine-pin.mjs <tag> --binary <path>
-// binaryRelPath (path of llama-server inside each archive) is pinned per
-// archive family and enforced by engine-acquisition's post-unpack existence
-// check — a layout change upstream fails loudly, never installs a broken dir.
-// Empirically verified for b10665 (2026-08-27, re-checked 2026-09-05): Windows
-// .zip archives are FLAT (llama-server.exe + sibling DLLs at the archive root —
-// upstream's release job injects the whole CPU toolset into every Windows
-// backend zip); macOS/Linux .tar.gz archives nest everything under a single
-// `llama-<tag>/` directory (binary at `llama-<tag>/llama-server` alongside its
-// .so/.dylib). The tar path is therefore VERSION-DEPENDENT — the generator
-// templates the tag in, so a bump regenerates it. Do NOT revert to
-// `build/bin/llama-server` (a stale guess).
+// The ONE pin of the llama.cpp version. A bump MUST re-run the test-engine/ probes and re-verify
+// docs/engine-dependencies.md. Tables: node scripts/generate-engine-pin.mjs <tag> --binary <path>
+// Windows zips are flat; macOS/Linux tarballs nest under `llama-<tag>/` (not `build/bin/`).
 import type { EngineBackend } from '../../shared/engine-types';
 
 export const ENGINE_VERSION = 'b13146';
@@ -24,26 +12,11 @@ export interface EngineAsset {
   assetName: string;      // exact GitHub release asset filename
   sha256: string;         // from the release API's asset digest
   binaryRelPath: string;  // path of llama-server inside the unpacked archive
-  // A SECOND archive that must be unpacked next to the engine for it to start
-  // at all. The Windows CUDA zips ship ggml-cuda.dll but not the CUDA runtime,
-  // so on a PC without the toolkit on PATH the engine dies at load; upstream
-  // publishes that runtime as its own `cudart-…` asset.
-  //
-  // The two ROCm rows are unset for TWO DIFFERENT reasons, and the Linux one is
-  // not "it ships everything it needs". The Windows ROCm zip genuinely is
-  // self-contained — it bundles amdhip64_7.dll. The LINUX tarball is NOT:
-  // listing b10665's 62 entries on 2026-09-05 found libggml-hip.so but no
-  // libamdhip64, hipblas, rocblas or amd_comgr at all. It has no runtime row
-  // because upstream publishes none to point at; the HIP and BLAS libraries
-  // have to already be on the machine, which is why Linux ROCm needs the
-  // system-prerequisite check in rocm-prereqs.ts (design §A3) and Windows
-  // does not.
+  // A second archive unpacked beside the engine: Windows CUDA zips lack the CUDA runtime.
+  // Linux ROCm lacks HIP/BLAS too but upstream publishes none, hence rocm-prereqs.ts.
   runtime?: { assetName: string; sha256: string };
-  // The AMD compute targets this ROCm build was COMPILED for, straight out of
-  // upstream's release workflow at the tag. A chip outside this list has no
-  // kernels in the archive and dies at the first token, so gpu-detector's
-  // gfxTarget is checked against it before ROCm is ever offered. Unset on every
-  // non-ROCm row. Re-check it on every engine bump — the list changes.
+  // AMD targets this ROCm build was compiled for (upstream release workflow); other chips die
+  // at the first token. Re-check on every bump.
   gfxTargets?: string[];
 }
 
@@ -62,28 +35,9 @@ export const ENGINE_ASSETS: EngineAsset[] = [
   { platform: 'linux', arch: 'arm64', backend: 'cpu', assetName: 'llama-b13146-bin-ubuntu-arm64.tar.gz', sha256: 'e3548c865b0e9f6d74b62b5c171909a1cfeeb06d9d304c771c6ec10d82122b9b', binaryRelPath: 'llama-b13146/llama-server' },
 ];
 
-// The pinned binary's own CLI alias table, generated from `llama-server --help`
-// (289 entries for b13146). llama-server accepts three spellings of most
-// options — short (`-c`), long (`--ctx-size`) and environment
-// (`LLAMA_ARG_CTX_SIZE`) — and its models preset file accepts all three too, so
-// a caller that reasons about option NAMES (writing the preset, or refusing to
-// let a user override a reserved one) has to collapse them to one name first.
-// Read it as `ARG_ALIASES[key] ?? key`: only the alternate spellings are
-// listed, and a canonical name maps to itself by absence.
-//
-// A negated spelling keeps its own `no-` name (`nkvo` → `no-kv-offload`,
-// `no-webui` → `no-ui`) rather than folding into the positive. Folding them
-// would rewrite a user's `--no-mmap` into `mmap` and silently do the opposite
-// of what they asked; a caller that wants one bucket for both strips the
-// leading `no-` itself.
-// PROTOTYPE-LESS ON PURPOSE. Read as `ARG_ALIASES[key] ?? key`, a plain object
-// literal would answer `constructor`, `toString`, `valueOf`, `hasOwnProperty`
-// and `__proto__` with an inherited FUNCTION — not nullish, so the `?? key`
-// fallback never fires. A user typing `--valueOf 1` into Advanced settings
-// would then get a Function as their "canonical" option name, sail past a
-// string denylist, and be stringified into the preset file, where any
-// unrecognised key makes llama-server exit 1 at startup — with nothing on
-// screen tracing "the engine won't start" back to what they typed.
+// Alias table generated from `llama-server --help`. The preset file accepts short, long and env
+// spellings; read as `ARG_ALIASES[key] ?? key`. `no-` names are kept: folding would invert them.
+// Prototype-less on purpose: `constructor` or `valueOf` must not resolve to a function.
 export const ARG_ALIASES: Record<string, string> = Object.assign(Object.create(null), {
   C: 'cpu-mask', Cb: 'cpu-mask-batch', Cbd: 'cpu-mask-batch-draft', Cd: 'cpu-mask-draft',
   Cr: 'cpu-range', Crb: 'cpu-range-batch', Crd: 'cpu-range-draft', HF_TOKEN: 'hf-token',
@@ -226,10 +180,7 @@ export function assetUrl(a: EngineAsset): string {
   return `https://github.com/ggml-org/llama.cpp/releases/download/${ENGINE_VERSION}/${a.assetName}`;
 }
 
-/** Spec §3.1 defaults: Metal on macOS; Vulkan on Windows/Linux (CPU is the
- *  automatic fallback when the Vulkan build fails to boot — engine-manager).
- *  CUDA and ROCm are never a default: both need vendor drivers on the machine
- *  that Vulkan does not, so they are an opt-in switch (design §A3). */
+/** CUDA and ROCm are never a default: they need vendor drivers. CPU is the fallback. */
 export function defaultBackend(platform: NodeJS.Platform | string): EngineBackend {
   return platform === 'darwin' ? 'metal' : 'vulkan';
 }

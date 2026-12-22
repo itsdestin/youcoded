@@ -1,12 +1,10 @@
-// The device profile in a page's manifest (spec 2026-10-04) and the check on
-// every page-written socket message: profile cleaning, the fingerprint, the
-// deny list, and the one-shot exchange refusing a denied message.
+// The device profile in a page's manifest and the check on every page-written socket message:
+// cleaning, fingerprint, deny list, and the one-shot exchange refusing a denied message.
 import { describe, it, expect } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import type { AddressInfo } from 'node:net';
 import { fingerprint, parseConnections } from '../src/main/pages/page-connections';
 import { checkOutgoingSocketMessage, performPageSocket, type PageSocketContext } from '../src/main/pages/page-socket';
-import { HOME_ASSISTANT_PAGE_JSON } from '../src/renderer/dev/workbench/fixtures/home-assistant-page';
 import type { PageConnection, PageFetchRequest } from '../src/shared/pages-types';
 
 const HELLO = '{"type":"auth","access_token":"{{key}}"}';
@@ -15,7 +13,7 @@ const VIDEO = { targetPrefix: 'camera.', send: SEND, answer: 'event.answer', can
 type Dev = Extract<PageConnection, { kind: 'device' }>;
 
 function device(over: Record<string, unknown> = {}): Dev {
-  const [c] = parseConnections([{ id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full', socketHello: HELLO, ...over }]);
+  const [c] = parseConnections([{ id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full', socketHello: HELLO, ...over }]);
   return c as Dev;
 }
 
@@ -31,7 +29,7 @@ describe('profile cleaning', () => {
 
   it('refuses the whole connection when a login reply type is present but not valid', () => {
     // A dropped socketAuthFailed meant a wrong key was never recognised and logins were retried for ten minutes.
-    const raw = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full', socketHello: HELLO };
+    const raw = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full', socketHello: HELLO };
     for (const bad of [5, 'x'.repeat(65), '', 'has space', null]) {
       expect(parseConnections([{ ...raw, socketReady: bad }]), `socketReady ${String(bad).slice(0, 8)}`).toEqual([]);
       expect(parseConnections([{ ...raw, socketAuthFailed: bad }]), `socketAuthFailed ${String(bad).slice(0, 8)}`).toEqual([]);
@@ -47,7 +45,7 @@ describe('profile cleaning', () => {
 
   it('refuses the whole connection when the deny list is not wholly valid', () => {
     // The card lists exactly what main enforces, so a half-kept list is never allowed.
-    const bad = (socketDeny: unknown) => parseConnections([{ id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full', socketDeny }]);
+    const bad = (socketDeny: unknown) => parseConnections([{ id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full', socketDeny }]);
     expect(bad([1, 'has space'])).toEqual([]);
     expect(bad(['ok/', 'has space'])).toEqual([]);
     expect(bad(['a'.repeat(65)])).toEqual([]);
@@ -142,14 +140,6 @@ describe('checkOutgoingSocketMessage', () => {
       expect(refused(m(t)), t).toBe(false);
     }
   });
-
-  it('the shipped Home page connection carries its profile and denies nothing extra', () => {
-    const c = parseConnections(HOME_ASSISTANT_PAGE_JSON.connections)[0] as Dev;
-    expect(c.socketReady).toBe('auth_ok');
-    expect(c.socketAuthFailed).toBe('auth_invalid');
-    expect(c.videoProfile?.targetPrefix).toBe('camera.');
-    expect(c.socketDeny).toBeUndefined();
-  });
 });
 
 describe('the one-shot exchange refuses a denied message', () => {
@@ -168,7 +158,7 @@ describe('the one-shot exchange refuses a denied message', () => {
       lookup: async () => { throw new Error('no DNS'); },
       connect: (url, headers) => new WebSocket(`ws://127.0.0.1:${port}`, { headers }),
     };
-    const req: PageFetchRequest = { url: 'http://192.168.4.54:8123/api/websocket', socket: { send, until: send.length + 2 } };
+    const req: PageFetchRequest = { url: 'http://192.168.0.50:8123/api/websocket', socket: { send, until: send.length + 2 } };
     const result = await performPageSocket(req, ctx);
     await new Promise<void>((r) => wss.close(() => r()));
     return { result, connections, got };

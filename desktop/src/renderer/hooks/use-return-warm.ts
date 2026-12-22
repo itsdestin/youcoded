@@ -1,18 +1,6 @@
-// Coming back to a local chat after a break: load its model and read the chat again in the background.
-//
-// WHY (review deck Q-6, Destin 2026-11-12: "read again when you return"): after 15 idle minutes the
-// engine unloads a local model to free memory, and everything it had read for this chat goes with it.
-// Nothing read it again, so the next message waited the full one to three minutes on a laptop chip —
-// and coming back after a break is how most people use a chat. Clicking back into the chat, or
-// starting to type in it, now asks main to load the model and re-read this chat (models:load with the
-// chat's id → EngineManager.loadModel + NativeSessionHost.prewarmLocal), so the reply is quick again by
-// the time the message is sent. The loading bar already on screen shows it happening.
-//
-// Cost Destin accepted with this choice: the chip works for a minute or more each time you come back.
-//
-// Asked ONCE per sleep: the request is not repeated until the model has been resident again. Hidden
-// means idle (rule performance.md 2): the listeners exist only while this chat is visible AND its
-// model is unloaded, which is rarely.
+// Coming back to a local chat whose model was unloaded (15 idle minutes): clicking in or
+// typing asks main to load it and re-read the chat, so the reply is not minutes slower.
+// Asked once per sleep; listens only while visible and unloaded.
 import { useEffect, useRef, type RefObject } from 'react';
 import type { EngineModelState } from '../../shared/engine-types';
 
@@ -22,10 +10,9 @@ export interface ReturnWarmInput {
   visible: boolean;
   modelId: string | null | undefined;
   modelState: EngineModelState | null;
-  /** The model has been loaded during this chat — so "not loaded" means it went to sleep, not that
-   *  the chat is brand new (a new chat is warmed by main as it opens). */
+  /** It was loaded before, so "not loaded" means asleep, not new. */
   everResident: boolean;
-  /** A reply is running: the turn itself loads the model. */
+  /** A running reply loads the model itself. */
   isThinking: boolean;
   load: (modelId: string, sessionId: string) => void;
 }
@@ -34,7 +21,7 @@ export function useReturnWarm(input: ReturnWarmInput): void {
   const { rootRef, sessionId, visible, modelId, modelState, everResident, isThinking, load } = input;
   const away = visible && !!modelId && everResident && !isThinking
     && (modelState === 'sleeping' || modelState === 'unloaded');
-  // Which sleep was already answered. Cleared when the model is resident again.
+  // The sleep already answered.
   const asked = useRef(false);
   const wasVisible = useRef(visible);
   const shownAt = useRef(0);
@@ -46,8 +33,7 @@ export function useReturnWarm(input: ReturnWarmInput): void {
   }, [modelState]);
 
   useEffect(() => {
-    // WHY a short window and not only the exact switch: a hidden chat's state is paused and catches up
-    // a moment after it is shown (useChatState), so "asleep" can arrive just after "visible".
+    // A window, not the exact switch: a hidden chat's state catches up just after it is shown.
     if (visible && !wasVisible.current) shownAt.current = Date.now();
     wasVisible.current = visible;
     const cameIntoView = visible && Date.now() - shownAt.current < 2_000;

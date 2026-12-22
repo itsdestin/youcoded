@@ -1,13 +1,6 @@
 // update-installer.ts — In-app download-and-launch lifecycle for YouCoded updates.
-// Spec: docs/archive/specs/2026-04-22-in-app-update-installer-design.md
+// URL validation, download, cache cleanup/lookup and per-platform installer launch.
 // Shared types: desktop/src/shared/update-install-types.ts
-//
-// Responsibilities (added incrementally across tasks):
-//   Task 2: URL validation + filename derivation (this file currently)
-//   Task 3: startDownload / cancelDownload / progress throttling
-//   Task 4: cleanupStaleDownloads
-//   Task 5: launchInstaller (platform branches)
-//   Task 6: getCachedDownload
 
 import fs from 'fs';
 import path from 'path';
@@ -17,14 +10,8 @@ import { spawn as nodeSpawn, type SpawnOptions } from 'child_process';
 import { StringDecoder } from 'string_decoder';
 import type { UpdateInstallProgressEvent, UpdateInstallErrorCode, UpdateDownloadResult, UpdateProgressEvent, UpdateLaunchResult, UpdateCachedDownload } from '../shared/update-install-types';
 
-// Domains we'll accept release-asset downloads from. GitHub Releases redirects
-// the download URL from github.com to a CDN host; both need to be allowed. A
-// malicious metadata response that tried to point us elsewhere (an
-// attacker-controlled CDN) would be rejected here.
-// 2026-09-10: GitHub moved release-asset downloads to
-// release-assets.githubusercontent.com, which was NOT on this list — so the
-// in-app Update button had been failing 'url-rejected' for everyone. Added
-// alongside the older objects.githubusercontent.com (still used for some assets).
+// The only hosts release assets may download from. GitHub redirects to either CDN host; if GitHub moves
+// again, downloads fail 'url-rejected'.
 const ALLOWED_HOSTS = new Set([
   'github.com',
   'objects.githubusercontent.com',
@@ -54,8 +41,7 @@ const ALLOWED_EXTENSIONS_BY_PLATFORM: Record<string, readonly string[]> = {
 };
 
 export class UpdateInstallError extends Error {
-  // WHY httpStatus (#183 T2): the install-time brake must tell "the signed file is gone" (404 on the
-  // final hop) from a rate limit or an outage; the message text alone is not something to parse.
+  // httpStatus lets the install brake tell a removed signed file (404) from an outage.
   constructor(public readonly code: UpdateInstallErrorCode, detail?: string, public readonly httpStatus?: number) {
     super(detail ? `${code}: ${detail}` : code);
     this.name = 'UpdateInstallError';
@@ -101,17 +87,14 @@ export function deriveDownloadFilename(url: string, platform: NodeJS.Platform): 
   return rawName;
 }
 
-// ─── Task 3: Download engine ─────────────────────────────────────────────────
+// ─── Download engine ─────────────────────────────────────────────────────────
 
-// Throttle limits: emit a progress event only when at least one of these
-// boundaries is crossed. Keeps IPC traffic reasonable for a ~150 MB download
-// (roughly 20 events) without losing the final 100% tick.
+// A progress event is sent only when one of these is crossed (plus the final 100%).
 const PROGRESS_THROTTLE_MS = 250;
 const PROGRESS_PERCENT_STEP = 5;
 const MAX_REDIRECTS = 5;
 
-// WHY: a connection that goes silent (wifi drop, VPN switch, sleep/resume) never fires 'end' or
-// 'error', so without a deadline the download would hang forever and block all later updates.
+// A silent connection fires neither 'end' nor 'error', and would block all later updates.
 const DEFAULT_STALL_TIMEOUT_MS = 60_000;
 
 type HttpsGet = (url: string, cb: (res: any) => void) => any;
@@ -186,8 +169,7 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
     if (active?.jobId === job.jobId) active = null;
   }
 
-  // WHY: (re)start the silence countdown; any progress resets it. If it ever runs out, give up
-  // with the normal network-failed error so the existing "Try again" flow takes over.
+  // Restart the silence countdown; on expiry fail as network-failed so "Try again" applies.
   function armStallTimer(job: ActiveJob) {
     if (job.stallTimer) clearTimeout(job.stallTimer);
     job.stallTimer = setTimeout(() => {
@@ -247,9 +229,7 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
       });
     }
     if (active) {
-      // Different URL while another download is running — reject fast with 'busy'.
-      // (Not 'url-rejected': this is an internal concurrency issue, not a URL-validation
-      // failure. The IPC layer should cancel before issuing a new startDownload.)
+      // A different URL while one is running: 'busy', not 'url-rejected'.
       return Promise.reject(new UpdateInstallError('busy', 'another download is already active'));
     }
 
@@ -364,8 +344,7 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
     return active?.jobId ?? null;
   }
 
-  /** WHY (#183 T2): closing the popup no longer cancels, so a reopened popup asks what the running job
-   *  has reached. -1 = size unknown, the same sentinel the progress events use. */
+  /** For a reopened popup (closing it does not cancel). -1 = size unknown. */
   function getActiveProgress(): { jobId: string; percent: number } | null {
     if (!active) return null;
     const percent = active.bytesTotal > 0 ? Math.floor((active.bytesReceived / active.bytesTotal) * 100) : -1;
@@ -375,21 +354,16 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
   return { startDownload, cancelDownload, getActiveJobId, getActiveProgress };
 }
 
-// ─── Task 4: Stale-download cleanup + cache lookup ──────────────────────────
+// ─── Stale-download cleanup + cache lookup ──────────────────────────────────
 
 const STALE_DOWNLOAD_AGE_MS = 24 * 3600 * 1000;
 
-/** Files in the cache that are not installers: the auto-update bookkeeping. WHY never swept by age:
- *  `pending.json` can be days old while its download is still the one waiting for a restart. */
+/** Auto-update bookkeeping, never swept by age: `pending.json` can wait days for a restart. */
 export const RESERVED_CACHE_FILES: ReadonlySet<string> = new Set(['pending.json', 'attempt.json']);
 
 /**
- * Swept after the first successful release check (moved off startup, #183 T2). Removes abandoned
- * .partial files unconditionally and any non-partial download older than 24h (likely already
- * installed) — EXCEPT names in `keep` (the pending download and the current latest's file) and the
- * reserved bookkeeping files. WHY keep: with background downloads, a finished download can sit for
- * days waiting for the next quit; the age rule used to delete it out from under the install.
- * Async (performance rule 1). A missing folder is simply nothing to sweep.
+ * Removes .partial files and downloads older than 24h, except `keep` (a finished download can wait days
+ * for the next quit) and the reserved files.
  */
 export async function cleanupStaleDownloads(cacheDir: string, keep: ReadonlySet<string> = new Set()): Promise<void> {
   let entries: string[];
@@ -413,41 +387,15 @@ export async function cleanupStaleDownloads(cacheDir: string, keep: ReadonlySet<
 }
 
 /**
- * Looks for an already-downloaded installer matching `expectedVersion` for the
- * current platform. Used when the user reopens the update popup and a prior
- * download completed — skips the re-download.
- *
- * Heuristic: the downloaded filename (set by electron-builder release naming)
- * always contains the version string, flanked by `-` or `_` separators.
- * We require the version to appear as a BOUNDED token (not a raw substring),
- * so `1.2.3` does not accidentally match `YouCoded-Setup-1.2.30.exe`, and `2.0`
- * does not match `1.2.0.exe`.
- *
- * Covers the release names set in electron-builder.yml (nsis/dmg artifactName):
- *   Windows: YouCoded-Installer-{version}.exe
- *   macOS:   YouCoded-Installer-{version}-{arm64|x64}.dmg
- *   Linux:   YouCoded-{version}.AppImage | youcoded_{version}_amd64.deb
- *
- * WHY the Windows/macOS names carry a dash before the version: releases up to
- * 1.3.0-beta.76 used electron-builder's default "YouCoded Setup 1.2.4.exe", which
- * GitHub publishes as "YouCoded.Setup.1.2.4.exe" — a DOT before the version, so
- * this regex never matched a real Windows download and every reopen of the
- * update popup downloaded the installer again. tests/installer-artifact-names
- * pins the dash in the config.
+ * Matches the version as a bounded token in electron-builder.yml's artifact names (`1.2.3` not `1.2.30`).
+ * The version needs `-`/`_` before it, not a dot: tests/installer-artifact-names pins the config.
  */
 function buildVersionRegex(expectedVersion: string): RegExp {
   const escaped = expectedVersion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // Must be preceded by `-` or `_` (or string start) and followed by `.`, `-`,
-  // `_`, or end-of-string. Prevents `1.2.3` matching `1.2.30` or `2.0` matching
-  // `1.2.0`.
-  // WHY the extra (?!-tag.N) guard: without it, looking for 1.3.0 also matched a
-  // leftover 'YouCoded-Installer-1.3.0-beta.77.exe' (a pre-release of that version),
-  // which is not in the signed manifest and got treated as the cached download.
-  // '-arm64'/'-x64' still pass because they are not followed by '.<digit>'.
+  // (?!-tag.N) stops 1.3.0 matching a leftover 1.3.0-beta.77; '-arm64'/'-x64' still pass.
   return new RegExp(`(?:^|[_-])${escaped}(?=[_.\\-]|$)(?!-[A-Za-z][\\w]*\\.\\d)`);
 }
 
-// WHY async (#183 T2): it now runs on the background download path and on every popup open.
 export async function findCachedDownload(
   cacheDir: string,
   expectedVersion: string,
@@ -469,16 +417,13 @@ export async function findCachedDownload(
   return null;
 }
 
-// ─── Task 5: Platform-specific launcher ─────────────────────────────────────
+// ─── Platform-specific launcher ─────────────────────────────────────────────
 
-// Quick-exit window: on macOS we spawn `open -W`, which stays alive until the
-// mounted DMG is ejected — for a healthy DMG that could be an hour. We only
-// listen for a FAST failure: if the child exits non-zero within this window
-// we treat it as a bad DMG; beyond it, we assume success and return quitPending.
+// macOS `open -W` stays alive until the DMG is ejected, so only a non-zero exit within this window
+// counts as a bad DMG.
 const QUICK_EXIT_WINDOW_MS = 2000;
 
-// A package install is seconds of work, but the password dialog in front of it
-// is a person. Ten minutes is "they walked away", not "it hung".
+// Long because a person is at the password dialog.
 const PRIVILEGED_INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
 
 interface NativePackageSpec {
@@ -489,9 +434,7 @@ interface NativePackageSpec {
   manual: (filePath: string) => string;
 }
 
-/** WHY each command takes the FILE, not a package name: this installs the exact
- *  build the app just downloaded and verified against the signed manifest, not
- *  whatever a distro repository happens to carry. */
+/** Each command takes the FILE: install the verified build, not a repository's. */
 const NATIVE_PACKAGE_SPECS: readonly NativePackageSpec[] = [
   {
     suffix: '.pacman',
@@ -551,8 +494,7 @@ export function makeLaunchInstaller(deps: LaunchInstallerDeps) {
   const spawnFn = deps.spawn ?? (nodeSpawn as any);
   let busy = false;
 
-  // WHY keep the slot through timeout and quitPending: neither means the package manager
-  // is safely retryable. A second window/job must never run a parallel package command.
+  // The slot stays held after timeout and quitPending: never run two package commands.
   async function guardedLaunch(input: LaunchInstallerInput): Promise<UpdateLaunchResult> {
     if (busy) return { success: false, error: 'busy' };
     busy = true;
@@ -629,8 +571,7 @@ export function makeLaunchInstaller(deps: LaunchInstallerDeps) {
         } catch {
           return { success: false, error: 'spawn-failed' };
         }
-        // WHY notify before relaunch: this is a confirmed Linux restart, not an
-        // external installer handoff like Windows/macOS.
+        // Notify first: a confirmed restart, not an external installer handoff.
         deps.onInstallProgress?.({ jobId: input.jobId, phase: 'restarting', output: '' });
         deps.appRelaunch();
         return { success: true, quitPending: true };
@@ -649,15 +590,8 @@ export function makeLaunchInstaller(deps: LaunchInstallerDeps) {
     return null;
   }
 
-  /**
-   * Install a .pacman / .deb / .rpm over the running install.
-   *
-   * WHY pkexec and not sudo: replacing files under /opt needs root, and pkexec
-   * raises the desktop's own password dialog (the one KDE and GNOME already use
-   * for system updates) instead of needing a terminal. With no polkit agent
-   * running there is nothing to type a password into, so we hand back the exact
-   * command rather than failing — the download is already on disk either way.
-   */
+  /** Installs a .pacman/.deb/.rpm with pkexec (the desktop's password dialog, no terminal). With no polkit
+   *  agent, hand back the command to type. */
   async function installNativePackage(
     spec: NativePackageSpec,
     input: LaunchInstallerInput,
@@ -689,8 +623,7 @@ export function makeLaunchInstaller(deps: LaunchInstallerDeps) {
       };
       const append = (text: string) => {
         if (!text || finished) return;
-        // WHY byte-bound and UTF-8 aligned: a noisy package script must not grow either
-        // memory or IPC payloads, nor split the first character into replacement glyphs.
+        // Bounded by bytes and cut on a UTF-8 boundary, for noisy package scripts.
         const bytes = Buffer.from(output + text);
         let start = Math.max(0, bytes.length - 8192);
         while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++;
@@ -698,8 +631,7 @@ export function makeLaunchInstaller(deps: LaunchInstallerDeps) {
         dirty = true;
         flushTimer ??= setTimeout(flush, PROGRESS_THROTTLE_MS);
       };
-      // WHY state per pipe: escape sequences and UTF-8 characters can span chunks.
-      // Only a tiny parser state is retained, never an unbounded unfinished OSC string.
+      // Parser state per pipe, as escapes and characters span chunks; never buffer an unfinished OSC.
       function reader() {
         const decoder = new StringDecoder('utf8');
         let state: 'text' | 'escape' | 'csi' | 'osc' | 'osc-escape' = 'text';
@@ -727,8 +659,7 @@ export function makeLaunchInstaller(deps: LaunchInstallerDeps) {
         stdout.end(); stderr.end();
         flush();
         if (error && !output) {
-          // A spawn diagnostic is not evidence that installation started. Preserve it
-          // in the result, but never manufacture an installing progress event for it.
+          // Keep a spawn error in the result, but send no 'installing' progress for it.
           stderr.data(Buffer.from(error.message));
           dirty = false;
           flush();
@@ -744,8 +675,7 @@ export function makeLaunchInstaller(deps: LaunchInstallerDeps) {
         if (timedOut) {
           if (!result.success) busy = false;
           deps.onLateInstallResult?.(result);
-          // WHY terminal push: the timeout already resolved the invoke. Only actual
-          // child completion makes a retry/manual command safe and clears unknown UI.
+          // The timeout already resolved; only real completion makes a retry or manual command safe.
           if (!result.success) deps.onInstallProgress?.({ jobId, phase: 'failed', output, error: result.error, command: result.command });
         } else resolve(result);
       };
@@ -759,7 +689,7 @@ export function makeLaunchInstaller(deps: LaunchInstallerDeps) {
       }
       child.stdout?.on('data', stdout.data);
       child.stderr?.on('data', stderr.data);
-      // WHY close, not exit: the final stderr/stdout data can arrive after exit.
+      // 'close', not 'exit': output can arrive after exit.
       child.once('close', (code: number | null) => done(code));
       child.once('error', (error: Error) => {
         // A spawn failure has no live process. Other errors do not prove it stopped.
@@ -774,13 +704,7 @@ export function makeLaunchInstaller(deps: LaunchInstallerDeps) {
     });
   }
 
-  /**
-   * Spawns `cmd` with `args` detached. When `requireQuickExitOk` is true (macOS
-   * `open -W`), a 2-second window listens for an early non-zero exit that signals
-   * a broken DMG. On Windows the child is unref'd immediately after spawn.
-   *
-   * A `settled` flag prevents double-resolve from overlapping error/exit/timer events.
-   */
+  /** Spawns detached; with `requireQuickExitOk` (macOS) an early non-zero exit means a broken DMG. */
   function spawnDetached(
     cmd: string,
     args: string[],

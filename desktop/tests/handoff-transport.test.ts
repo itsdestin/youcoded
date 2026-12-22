@@ -7,7 +7,7 @@ function fixture() {
     begin: vi.fn(() => ({ id: 'attempt', status: 'waiting' })),
     status: vi.fn(() => ({ id: 'attempt', status: 'incomplete' })),
     wait: vi.fn(async () => ({ id: 'attempt', status: 'incomplete' })),
-    setCreateParams: vi.fn(), retry: vi.fn(async () => ({ id: 'attempt', status: 'incomplete' })),
+    retry: vi.fn(async () => ({ id: 'attempt', status: 'incomplete' })),
     savedCopy: vi.fn(async () => ({ id: 'attempt', status: 'incomplete' })),
     cancel: vi.fn(() => ({ id: 'attempt', status: 'cancelled' })), cancelOwner: vi.fn(),
     force: vi.fn(async () => ({ id: 'attempt', status: 'incomplete' })),

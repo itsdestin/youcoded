@@ -1,16 +1,7 @@
 // @vitest-environment jsdom
-//
-// Settings → Buddy floater, in each of the four states the desktop can report
-// (docs/archive/design/2026-09-04-linux-buddy-helper/ §4's table).
-//
-// WHAT THIS FILE IS REALLY GUARDING. The buddy works today on Windows, macOS,
-// Linux X11, and on Wayland sessions whose windows are really XWayland ones. For
-// all of those the app moves its own windows and no helper is wanted — and the
-// popup must look EXACTLY as it looked before any of this existed. An earlier
-// draft keyed the whole helper UI off one flag, which on Linux X11 is false for
-// the unrelated reason that KWin is not running Wayland: every KDE X11 user
-// would have opened this popup to find "Not yet supported on this desktop" and a
-// dead switch, instead of the buddy they have been using all along.
+// Settings → Buddy floater in each helper state. Where the app moves its own windows (needed: false) the
+// popup looks as if helpers did not exist; keying on `supported` alone would tell X11 users their working
+// buddy is unsupported.
 //
 // | needed | supported | installed | what the user sees                        |
 // |--------|-----------|-----------|-------------------------------------------|
@@ -21,9 +12,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { BuddyButton } from '../src/renderer/components/SettingsPanel';
+import BuddyButton from '../src/renderer/components/BuddySettings';
 
-// jsdom in this suite ships no localStorage (same gap buddy-linux-migration.test.ts
+// jsdom in this suite ships no localStorage (same gap buddy-boot.test.ts
 // documents), and the buddy switch persists through it.
 const store = new Map<string, string>();
 const localStorageShim = {
@@ -47,14 +38,8 @@ type ShowResult = { ok: boolean; reason?: string };
 const NO_HELPER_WANTED: Helper = { needed: false, supported: false, installed: false };
 /** Row 2 — added on Wayland, now logged into X11. Still in KDE's settings. */
 const LEFTOVER_HELPER: Helper = { needed: false, supported: false, installed: true };
-/**
- * Row 1 again, and the shape that was MISSING — the one probe Round 7 exists
- * for. A KDE Plasma 6 Wayland desktop where Electron is quietly running through
- * XWayland: KWin says Wayland, so `supported` is TRUE, but the app can move its
- * own windows, so `needed` is false. Every other row-1 fixture happens to carry
- * supported:false, which meant the `needed &&` half of the consent gate could
- * have been deleted with every test still green (B5 review, F4).
- */
+/** KDE Wayland with Electron under XWayland: `supported` true but `needed` false. Without this fixture the
+ *  `needed &&` half of the gate could be deleted with every test green. */
 const XWAYLAND: Helper = { needed: false, supported: true, installed: false };
 /** Row 3 — GNOME, wlroots, Plasma 5. */
 const UNSUPPORTED: Helper = { needed: true, supported: false, installed: false };
@@ -138,10 +123,7 @@ describe('row 1 — no helper is needed here', () => {
   });
 
   it('reads Off, not "not yet supported", on the settings row', async () => {
-    // The collapsed row is what a user sees WITHOUT opening the popup. On Linux
-    // X11 the desktop answers supported:false — for the unrelated reason that
-    // KWin is not Wayland — and reading that alone put "Not yet supported on
-    // this desktop" in front of users whose buddy works.
+    // The collapsed row must not read `supported` alone (false on X11 for an unrelated reason).
     fakeClaude(NO_HELPER_WANTED);
     render(<BuddyButton />);
 
@@ -171,8 +153,7 @@ describe('row 2 — no helper needed, but one is still installed', () => {
     localStorage.setItem('youcoded-buddy-enabled', '1');
     await openPopup();
 
-    // WHY waited for (found by verify.sh under load, 2026-11-18): the helper's state arrives from an async
-    // check after the popup opens; on a busy machine the button was not drawn yet when this clicked it.
+    // Waited for: the helper state arrives from an async check after the popup opens.
     await waitFor(() => expect(removeButton()).toBeInTheDocument());
     fireEvent.click(removeButton()!);
 
@@ -188,10 +169,7 @@ describe('row 3 — a helper is needed and cannot work here', () => {
     fakeClaude(UNSUPPORTED);
     await openPopup();
 
-    // Twice over: the collapsed settings row reads it too, which is how a user
-    // sees it without opening anything.
-    // WHY: the popup heading appears before the async helper-status response;
-    // wait for the actual unsupported state, not just the popup shell.
+    // The collapsed row shows it too. The heading appears before the async status, so wait for the state.
     await waitFor(() => expect(screen.getAllByText(UNSUPPORTED_ROW)).toHaveLength(2));
     expect(screen.getByText(/other desktops do not let apps place their own windows/))
       .toBeInTheDocument();

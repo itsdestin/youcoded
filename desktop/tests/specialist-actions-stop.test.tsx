@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-// B9 (2026-10-22 audit): the popup's Stop flipped back to "Stop" as soon as the
-// request returned, before the run record said it had stopped — so the button
-// invited a second click on a helper that was already winding down.
+// Stop must stay disabled-looking until the run record says it stopped, not flip back when the request returns.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
-import React from 'react';
 import { SpecialistActions } from '../src/renderer/components/specialists/SpecialistActions';
 import type { SpecialistRunView } from '../src/shared/types';
 

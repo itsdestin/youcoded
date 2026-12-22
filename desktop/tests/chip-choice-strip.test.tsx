@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// Card #143 c (Destin picked "strip above box"): a quick chip tapped over typed words asks Replace / Add to end instead of
-// silently overwriting; an empty box fills as it always did.
+// A quick chip tapped over typed words asks Replace / Add to end; an empty box fills directly.
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -96,7 +95,6 @@ describe('quick chip over typed words', () => {
     expect(box.value).toBe('Draft a reply to Maya');
   });
 
-  // Review 2026-11-13 ---------------------------------------------------------------------------------------------------------
   it('the strip is not counted as a popup, so Enter still reaches the message box and chat cards; a real popup still is', async () => {
     const { box, chip } = await composer();
     typeWords(box, 'Draft a reply to Maya');

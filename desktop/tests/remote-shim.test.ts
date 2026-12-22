@@ -1,7 +1,5 @@
-// The remote shim (src/renderer/remote-shim.ts) — the browser/phone side of the remote bridge:
-// what it sends, queues and re-asks, and what it tells the page. Run in node with a fake
-// WebSocket. Sibling files: remote-shim-connection (signing in, noticing a dead socket),
-// remote-shim-refusals and remote-shim-files (both need jsdom).
+// The browser/phone side of the remote bridge: what it sends, queues and re-asks, and what it tells the
+// page. Node with a fake WebSocket. See also remote-shim-connection, -refusals and -files.
 import { describe, expect, it, beforeEach, afterEach, vi, beforeAll, afterAll } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import {
@@ -11,11 +9,8 @@ import {
 } from '../src/renderer/remote-shim';
 import { readSource } from './helpers/guard-scope';
 
-// WHY each section starts with isolateGlobals(): every section below was its own file, so each
-// began with a clean global object and a fresh module graph. The sections install fakes on
-// globalThis (WebSocket, window, location, localStorage, document…) and not all of them remove
-// every one; putting the globals back after each section, and dropping the loaded shim, keeps
-// one section's fakes from leaking into the next.
+// Each section starts with isolateGlobals(): they install fakes on globalThis and do not all remove
+// them, so globals are restored and the loaded shim dropped after each.
 const ISOLATED_GLOBALS = ['WebSocket', 'window', 'location', 'localStorage', 'document', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'claude'];
 function isolateGlobals() {
   let saved: [string, PropertyDescriptor | undefined][] = [];
@@ -32,22 +27,17 @@ function isolateGlobals() {
 describe('remote-shim — host administration', () => {
   isolateGlobals();
 
-  // Two, not three: `remote:disconnect-client` is no longer answered here at all. It kept a
-  // refusing case so an un-upgraded client would be told no, but a shim only turns `{ok:false}`
-  // into an error for channels in its own REJECT_ON_NOT_OK, and none lists that one — so the
-  // refusal read as success. `default:` answers `{unsupported:true}`, which every shim rejects.
+  // `remote:disconnect-client` is not listed: the server has no case for it, so `default:` answers
+  // `{unsupported:true}`, which every shim rejects.
   const ADMIN = ['remote:set-password', 'remote:set-config'];
 
-  // WHY no source reads here any more (Plan B, 2026-09-16): that the server keeps a refusing
-  // case for each admin channel, never compares client.ip to 127.0.0.1, still answers
-  // remote:get-config, and that SettingsPanel's Unpair button carries disabled={hostOnly} are
-  // the ast-grep rules remote-admin-case-refuses and unpair-button-disabled-on-remote.
+  // The server-side half (a refusing case per admin channel, no client.ip localhost check, get-config
+  // answered, Unpair disabled) is ast-grep rules remote-admin-case-refuses and
+  // unpair-button-disabled-on-remote.
   describe('host administration does not travel over the remote socket', () => {
     it('the refusal reaches the caller as a failure, not as a success', () => {
-      // Without this the phone showed the password field's success tick for a change the
-      // host refused — a false success on the surface where it matters most.
-      // The two device channels joined this list after a review found the same false success
-      // on Unpair: the row vanished from the list while the device kept full access.
+      // Without the entry a host refusal reads as success: a password tick, or an Unpair that removes the row
+      // while the device keeps access.
       for (const channel of [...ADMIN, 'remote:devices:rename', 'remote:devices:unpair']) {
         expect(REJECT_ON_NOT_OK.has(channel)).toBe(true);
         expect(responseOutcome(channel, { ok: false, error: 'x' })).toBe('failure');
@@ -96,7 +86,7 @@ describe('remote-shim — message kinds', () => {
     it('typing and handoff attempts are user actions, never queued', () => {
       for (const c of ['session:input', 'native:retry', 'native:interrupt', 'ui:action',
         'handoff:begin', 'handoff:status', 'handoff:wait', 'handoff:retry',
-        'handoff:saved-copy', 'handoff:force', 'handoff:cancel', 'handoff:create-params']) {
+        'handoff:saved-copy', 'handoff:force', 'handoff:cancel']) {
         expect(MESSAGE_KIND[c]).toBe('user-action');
       }
       // The refusal path: send() returns false for a user action rather than queueing it.
@@ -230,12 +220,9 @@ describe('remote-shim — send queue', () => {
     });
 
     it('drops a queued message whose caller was already told it failed', async () => {
-      // The queue exists so a FIRST connect works: mount-time reads fire before auth and
-      // would otherwise be lost. But it was replaying EVERYTHING, including requests that
-      // had timed out thirty seconds earlier and told the user they failed — so an action
-      // you were told did not happen could happen minutes later, once the phone reconnected.
-      // Only the CLOCK is faked, not timers: the shim's own connect timeout is a real
-      // setTimeout, and fast-forwarding it would close the socket before the flush.
+      // The queue exists for mount-time reads before auth, but must not replay requests that already timed out
+      // and told the user they failed. Only the CLOCK is faked: fast-forwarding the shim's connect timer would
+      // close the socket before the flush.
       vi.useFakeTimers({ toFake: ['Date'] });
       try {
         shim.connect('pw', false);
@@ -270,19 +257,14 @@ describe('remote-shim — send queue', () => {
     });
 
     it('clears the queue on host change so messages do not leak across hosts', async () => {
-      // Cold-start race: messages enqueue while authenticating to a remote.
-      // If that remote auth fails and we fall back to the local bridge, the
-      // queued messages must NOT flush to the local bridge — they were
-      // bound for the failed remote.
+      // Messages queued while authenticating to a remote must NOT flush to the local bridge if that auth
+      // fails: they were bound for the remote.
       shim.installShim();
 
       // Initiate connect to a remote directly. connectToHost calls disconnect()
       // first (no-op since no prior ws), then sets targetUrl and connects.
       const remoteConnect = shim.connectToHost('100.64.1.100', 9900, 'remote-pw');
-      // Let the async checkTailscaleIfNeeded + dynamic import('./platform')
-      // microtasks resolve so the new WS instance is created. The dynamic
-      // import() needs more than one microtask to settle on first invocation
-      // — wait until a FakeWebSocket actually gets constructed.
+      // The first dynamic import() takes more than one microtask, so wait until a FakeWebSocket is built.
       while (FakeWebSocket.instances.length === 0) {
         await new Promise(r => setTimeout(r, 0));
       }
@@ -292,10 +274,7 @@ describe('remote-shim — send queue', () => {
       // state transitions to 'authenticating'.
       const remoteWs = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
       remoteWs.open();  // ws.onopen → sends auth message, sets state to 'authenticating'
-      // Now in authenticating state — fire some application sends. These
-      // get queued because send() requires connectionState === 'connected'.
-      // Catch the resulting invoke promises to avoid unhandled rejections
-      // when pending.clear() triggers on the next host switch (or test end).
+      // Authenticating: these sends queue. Catch the promises to avoid unhandled rejections.
       (window as any).claude.skills.list().catch(() => {});
       (window as any).claude.skills.list().catch(() => {});
 
@@ -320,10 +299,7 @@ describe('remote-shim — send queue', () => {
       fallbackWs.receive({ type: 'auth:ok', token: 'local-tok', platform: 'browser' });
       await new Promise(r => setTimeout(r, 0));
 
-      // After auth:ok, flushSendQueue ran. The fallback WS should have ONLY
-      // the auth message — the two pre-fallback application messages must
-      // NOT have been flushed to it (they were bound for the failed remote).
-      // (The session list is the fallback page's own request sent with its sign-in, not one of the remote's.)
+      // The fallback socket got ONLY the auth message and its own sign-in session list, not the queued ones.
       const fallbackTypes = fallbackWs.sent.map(s => JSON.parse(s).type);
       expect(fallbackTypes).toEqual(['auth', 'session:list']);
       expect(fallbackTypes).not.toContain('skills:list');
@@ -334,11 +310,8 @@ describe('remote-shim — send queue', () => {
       shim.connect('pw', false);
       const ws = FakeWebSocket.instances[0];
       shim.installShim();
-      // Each invoke() call assigns a sequential id. The counter is now prefixed with the
-      // device and the connection generation, because `msg-N` alone came from a per-page-load
-      // counter: two devices, or one device after a reload, produced the same ids and the
-      // host could answer "did this run?" about somebody else's request. The FIFO behaviour
-      // under test is unchanged — the surviving 256 are the LAST 256 enqueued.
+      // Request ids are prefixed with device and connection generation (ids alone collide across devices and
+      // reloads). The surviving 256 are the LAST 256 enqueued.
       for (let i = 0; i < 300; i++) (window as any).claude.skills.list();
       expect(ws.sent).toEqual([]);
       ws.open();
@@ -358,18 +331,8 @@ describe('remote-shim — send queue', () => {
   });
 });
 
-describe('remote-shim — loadHistory arguments', () => {
+describe('remote-shim — session start size', () => {
   isolateGlobals();
-
-  // Regression test for the loadHistory argument-order parity bug (PR #300 review):
-  // the shim declared (sessionId, count, all, projectSlug) while preload.ts and
-  // every renderer caller (App.tsx, ChatView.tsx, useIpc.ts) use
-  // (sessionId, projectSlug, count, all). On remote browsers and Android the
-  // project slug string landed in `count` and 10 landed in `all` (truthy), so
-  // session-browser's `if (all) return messages` shipped the ENTIRE transcript
-  // over the WebSocket on every initial history load. This test drives the shim
-  // with the canonical caller order and asserts each field lands in the right
-  // payload slot on the wire.
 
   class FakeWebSocket {
     static instances: FakeWebSocket[] = [];
@@ -397,71 +360,6 @@ describe('remote-shim — loadHistory arguments', () => {
     receive(msg: any) { this.onmessage?.({ data: JSON.stringify(msg) }); }
   }
 
-  describe('remote-shim loadHistory argument order', () => {
-    let shim: typeof import('../src/renderer/remote-shim');
-    let ws: FakeWebSocket;
-
-    beforeEach(async () => {
-      const { vi } = await import('vitest');
-      vi.resetModules();
-      FakeWebSocket.instances = [];
-      (globalThis as any).WebSocket = FakeWebSocket;
-      (globalThis as any).window = globalThis;
-      (globalThis as any).location = { protocol: 'ws:', host: 'localhost', search: '' };
-      (globalThis as any).localStorage = {
-        _s: {} as Record<string, string>,
-        getItem(k: string) { return this._s[k] ?? null; },
-        setItem(k: string, v: string) { this._s[k] = v; },
-        removeItem(k: string) { delete this._s[k]; },
-      };
-      shim = await import('../src/renderer/remote-shim');
-      const connectPromise = shim.connect('pw', false);
-      ws = FakeWebSocket.instances[0];
-      ws.open();
-      ws.receive({ type: 'auth:ok', token: 'tok', platform: 'browser' });
-      await connectPromise;
-      shim.installShim();
-    });
-
-    afterEach(() => { delete (globalThis as any).WebSocket; });
-
-    it('initial-load call (App.tsx order) places every field in its own payload slot', async () => {
-      // Canonical caller order — identical to App.tsx's initial history load and
-      // to preload.ts's signature: (sessionId, projectSlug, count, all).
-      const p = (window as any).claude.session.loadHistory('abc-123', 'my-project', 10, false);
-      const msg = JSON.parse(ws.sent[ws.sent.length - 1]);
-      expect(msg.type).toBe('session:history');
-      expect(msg.payload).toEqual({
-        sessionId: 'abc-123',
-        projectSlug: 'my-project',
-        count: 10,
-        all: false,
-      });
-      ws.receive({ type: 'session:history:response', id: msg.id, payload: [] });
-      await expect(p).resolves.toEqual([]);
-    });
-
-    it('expand-all call (ChatView order) sends all:true and a numeric count', async () => {
-      // ChatView's "See previous messages" passes (id, slug, 0, true). The shim
-      // mirrors preload's `count || 10` / `all || false` defaults so the wire
-      // always carries real number/boolean types (Android's optInt/optBoolean
-      // and the server's slice(-count) both require them).
-      const p = (window as any).claude.session.loadHistory('abc-123', 'my-project', 0, true);
-      const msg = JSON.parse(ws.sent[ws.sent.length - 1]);
-      expect(msg.type).toBe('session:history');
-      expect(msg.payload).toEqual({
-        sessionId: 'abc-123',
-        projectSlug: 'my-project',
-        count: 10, // 0 || 10 — parity with preload's default; ignored when all=true
-        all: true,
-      });
-      ws.receive({ type: 'session:history:response', id: msg.id, payload: [] });
-      await expect(p).resolves.toEqual([]);
-    });
-  });
-
-  // A new session's program starts at the size this screen's terminals last had (terminal-hidden-size.ts
-  // programSizeGuess): starting at 80×24 and being resized a moment later printed Claude Code's banner line twice.
   describe('remote-shim session start size', () => {
     let ws: FakeWebSocket;
     const lastCreate = () => JSON.parse(ws.sent.filter(m => JSON.parse(m).type === 'session:create').pop()!).payload;
@@ -517,13 +415,9 @@ describe('remote-shim — loadHistory arguments', () => {
   });
 });
 
-// Remote access batch 2, T2 review finding 1: the device that answers a permission
-// must not show "Answered on the computer" on its own answer. For a NATIVE ask the host
-// announces the resolution before it replies to the answer, so the resolution reaches
-// the answering phone first; the shim knows which answers it has in flight and keeps
-// that one resolution from the page. (A Claude Code ask replies first — the relay
-// announces on a microtask — and the card is already answered when the resolution
-// lands, so the reducer ignores it.) Every other device still gets it.
+// The device answering a permission must not show "Answered on the computer". For a NATIVE ask the host
+// announces resolution before replying, so the shim withholds that one resolution from the page. Every
+// other device still gets it.
 describe('remote-shim — permission answers in flight', () => {
   isolateGlobals();
 
@@ -590,10 +484,8 @@ describe('remote-shim — permission answers in flight', () => {
   });
 });
 
-// Remote access batch 2, design §1 C and §7 (T2): the shim keeps terminal
-// frames that arrive before the terminal is mounted, in order and bounded, and
-// reports how much of each session's terminal it has drawn so a reconnect sends
-// only what is missing.
+// Terminal frames that arrive before the terminal mounts are kept in order and bounded, and the shim
+// reports how much it has drawn so a reconnect sends only what is missing.
 describe('remote-shim — terminal backlog', () => {
   isolateGlobals();
 
@@ -734,8 +626,8 @@ describe('remote-shim — terminal backlog', () => {
       expect(seen).toEqual(['<RESET>', 'screen so far', ' + live']);
     });
 
-    // THE TERMINAL BEFORE THE CHAT (one-core sync-fix2). Destin: "terminal view doesn't work until loading finishes". The terminal used to ride the same answer as the
-    // chat page and every live frame was dropped until that answer landed. Now a small `ptyOnly` ask is answered first.
+    // The terminal must not wait for the chat page: a small `ptyOnly` ask is answered first and live frames
+    // pass.
     it('draws the terminal from the early ptyOnly answer and lets live frames through BEFORE the chat open has answered; the open then does not redraw it', async () => {
       const seen: string[] = [];
       (window as any).claude.on.ptyResetForSession('s1', () => seen.push('<RESET>'));
@@ -1122,8 +1014,8 @@ describe('remote-shim — conversation status', () => {
     });
   });
 
-  // WHY (2026-10-14, Android clean rebuild): the Android app's own bridge is the desktop backend itself, so a
-  // conversation there is filled and watched exactly as from a computer (the old Kotlin runtime refused both).
+  // The Android app's own bridge is the desktop backend, so a conversation is filled and watched as from a
+  // computer.
   describe('watching on the Android app\'s own bridge', () => {
     it('sends session:open and session:unwatch to the phone\'s own backend', async () => {
       vi.resetModules();
@@ -1147,9 +1039,8 @@ describe('remote-shim — conversation status', () => {
     });
   });
 
-  // WHY (2026-11-09, card #213 final review): the phone app's page moved from file:// to an https address (security
-  // audit A2) while the "stay android after connecting" fix still tested for file:. Every test faked a file: page, so
-  // nothing failed — and the phone would have gone back to the computer's screens (phone test finding 6).
+  // The phone app's page is https, not file:, and "stay android after connecting" must not test for file:
+  // (faked file: pages would hide that).
   describe('the Android app on its https page address', () => {
     it('is still the Android app after it connects to its own backend', async () => {
       vi.resetModules();
@@ -1173,7 +1064,7 @@ describe('remote-shim — conversation status', () => {
     });
   });
 
-  // Destin, 2026-10-15: "this conversation may be out of date" banners for conversations running on the phone.
+  // A conversation running on the phone has no computer copy, so it is never "out of date".
   describe('remote:conversation-status on the Android app\'s own backend', () => {
     it('never says a conversation may be out of date: there is no computer copy, and no fill round reports', async () => {
       vi.resetModules();
@@ -1200,11 +1091,7 @@ describe('remote-shim — conversation status', () => {
   });
 });
 
-// Destin, 2026-09-11, phone test of remote access batches 2/3: "the themes also aren't
-// matching again? dev is on meadow mist and remote chose golden daybreak". Reloading the
-// phone fixed it: a phone read the computer's theme once, at page load, and never heard a
-// change after that — the shim's appearance.onSync/broadcast were no-ops and the host sent
-// no appearance:sync to remote clients. These pin both directions.
+// A phone must follow theme changes after page load, both directions.
 describe('remote-shim — appearance sync', () => {
   isolateGlobals();
 

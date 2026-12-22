@@ -1,12 +1,5 @@
-// How a user-invoked skill APPEARS.
-//
-// Destin, 2026-07-28, on the first working /theme-builder: "this ui is terrible.
-// it shouldn't just show the full text of the skill file as a user message."
-// theme-builder's SKILL.md is ~26,000 characters, and /skill-name was routed
-// through send(), so the whole file rendered as one chat bubble.
-//
-// The split this pins: the model's HISTORY gets the instructions, the TIMELINE
-// gets a compact card. Both halves have to hold, including across a resume.
+// How a user-invoked skill appears: the model's HISTORY gets the instructions (SKILL.md can be huge), the
+// TIMELINE gets a compact card, including across a resume.
 import { describe, it, expect } from 'vitest';
 import { HarnessSession } from '../src/main/harness/harness-session';
 import type { TranscriptEvent } from '../src/shared/types';
@@ -28,8 +21,7 @@ async function invoke(args?: string, cut?: boolean) {
 }
 
 describe('user-invoked skill — repeat guard', () => {
-  // The body is now in history, so the model's own Skill call for the same
-  // skill must get "already loaded" rather than a second copy (2026-09-23).
+  // The body is in history, so the model's own Skill call for it must get "already loaded".
   it('marks the skill as loaded for the Skill tool', async () => {
     const { session } = await invoke();
     expect((session as any).servedSkills.has('p:theme-builder')).toBe(true);
@@ -86,13 +78,8 @@ describe('user-invoked skill — resume', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Framing. The instructions alone read as a document the model was handed, and
-// it replies "Understood, I have loaded the theme-builder skill. This skill
-// guides a multi-phase workflow…" — a whole turn spent describing what it was
-// about to do (Destin, 2026-07-28). The wording IS the mechanism, so it is a
-// pure function and these assert on it directly.
-// ---------------------------------------------------------------------------
+// ── Framing: instructions alone read as a document, and the model spends a turn saying it loaded them. The
+// wording IS the mechanism, so it is asserted directly. ──
 import { frameSkillInvocation } from '../src/main/harness/skills/skill-invocation';
 
 describe('frameSkillInvocation', () => {

@@ -34,21 +34,9 @@ const SIZE: Record<BuddyRole, { width: number; height: number }> = {
 
 // ─── The caption channel ─────────────────────────────────────────────────────
 
-/**
- * The caption channel — how the buddy moves on native-Wayland Linux.
- *
- * WHAT IS BEING PROTECTED, in plain terms: on a Wayland Linux desktop an app is
- * not allowed to move its own windows, and the request fails silently. So the
- * app renames the window instead ("YC:mascot@480,900") and a helper running
- * inside the desktop reads the name and moves it. This suite pins two things:
- *
- *  1. Every single way the buddy can be moved goes through the ONE method that
- *     makes that choice — proved mechanically, by reading the source, because a
- *     behaviour test can only cover the paths it thinks to drive.
- *  2. That method chooses correctly: rename on Wayland-with-helper, and the
- *     ordinary move everywhere else, so Windows, macOS and Linux/X11 behave
- *     exactly as they do today.
- */
+/** The caption channel: on native Wayland an app cannot move its own windows, so it renames them
+ *  ("YC:mascot@480,900") and a desktop helper moves them. Pins that every move goes through the ONE method
+ *  that chooses (read from source), and that it renames only on Wayland-with-helper. */
 
 type FakeWin = ReturnType<typeof fakeWin>;
 
@@ -186,13 +174,8 @@ function harness(opts: {
   };
 }
 
-/**
- * Drive the buddy through every way he can be moved. Deliberately one long
- * sequence rather than nine isolated cases: the manager is a state machine, and
- * several of these moves only happen from a state the previous one leaves it in
- * (the button bar cannot be repositioned before it has been created, the
- * shove-to-put-away only fires while the chat is open, and so on).
- */
+/** Every way the buddy moves, as one sequence: several moves only happen from a state the previous one
+ *  leaves. */
 function exerciseEveryMove(h: Harness): void {
   vi.useFakeTimers();
   try {
@@ -216,29 +199,15 @@ describe('the caption channel', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
   describe('every write and every window creation goes through one place', () => {
-    // THE mechanical guarantee. A behaviour test can only cover the paths it
-    // thought to drive; this covers the file. If a future change adds a tenth
-    // way to move the buddy and calls setPosition directly, the Wayland buddy
-    // silently stops moving on that path — and this fails instead.
-    //
-    // Plan B (2026-09-16): the two "no window-moving API is called outside
-    // place()" / "setTitle is called in exactly one place" cases moved to
-    // ast-grep rule buddy-window-move-only-in-place. The two below stay as
-    // text reads — an ast-grep rule reports violations, not a required COUNT
-    // of legitimate calls, so "a write path silently deleted" (their failure
-    // mode) isn't expressible that way.
+    // A new move path calling setPosition directly would silently stop the Wayland buddy. "No move API outside
+    // place()" and "setTitle in one place" are ast-grep buddy-window-move-only-in-place; the counts below stay
+    // text reads because a rule cannot require a number.
     const SRC = readSource(join(__dirname, '../src/main/buddy-window-manager.ts'));
     const lines = SRC.split('\n');
 
     it('every one of the thirteen write sites and three creation sites is still there', () => {
-      // The ast-grep rule buddy-window-move-only-in-place proves nothing moves
-      // the buddy EXCEPT through place(). It cannot notice a write path being DELETED — and a deleted one is
-      // invisible to the behaviour tests too, because other paths keep the same
-      // totals non-zero (the bar, for instance, is also renamed by glideGroup
-      // and by showBar's else-branch). Counting the call sites makes a deletion
-      // loud. Design §3 fixes these numbers: nine setPosition writes, three
-      // constructor placements. The tenth write is applyChatSize's (the chat's two sizes, buddy rebuild);
-      // the last three are screenChanged's regroup after the screen turns.
+      // Counts the place() calls, so a DELETED write path is loud: behaviour tests miss it because other paths
+      // keep totals non-zero.
       const calls = (re: RegExp): number =>
         lines.filter((l) => re.test(l) && !l.trimStart().startsWith('//')).length;
       expect(calls(/this\.place\(/)).toBe(13);
@@ -480,9 +449,7 @@ describe('the caption channel', () => {
     });
 
     it('the real WorkAreaResolver fits the shape this manager asks for', () => {
-      // Compile-time proof that the two halves of this feature agree. If B1's
-      // resolver ever changes shape, this stops compiling instead of failing at
-      // runtime on Destin's desktop.
+      // Compile-time proof that the resolver matches what the manager expects.
       const resolver: BuddyWorkAreaSource = new WorkAreaResolver();
       expect(typeof resolver.refresh).toBe('function');
     });
@@ -491,11 +458,8 @@ describe('the caption channel', () => {
 
 describe('a bad coordinate cannot park the buddy in the corner', () => {
   it('place() refuses a non-finite coordinate instead of writing 0,0', () => {
-    // main.ts forwards the renderer's drag payload unvalidated, and
-    // clampToWorkArea propagates NaN through Math.min/max rather than absorbing
-    // it. 0 is the CORNER of the screen, not a neutral value — and place()
-    // writes this.pos, so substituting one would corrupt the app's own idea of
-    // where the buddy is, permanently, with no error anywhere.
+    // main.ts forwards the drag payload unvalidated and clampToWorkArea propagates NaN. Refuse it: 0 is a
+    // screen corner, and place() writes this.pos, corrupting the buddy's position for good.
     const h = harness({ caption: true });
     h.manager.show();
     h.manager.moveMascot(700, 500);
@@ -504,21 +468,15 @@ describe('a bad coordinate cannot park the buddy in the corner', () => {
     h.manager.moveMascot(Number.NaN, Number.NaN);
     const captions = h.captionsFor('mascot');
     expect(captions.length).toBeGreaterThan(0);
-    // Every caption the buddy was ever given is a legal one, and none of them
-    // is the substituted corner. If place() had written 0,0 instead of
-    // refusing, this.pos would be corrupt from here on and rectOf would report
-    // the corner for the rest of the session.
+    // Every caption is legal and none is the substituted corner.
     for (const c of captions) expect(parseCaption(c), c).not.toBeNull();
     expect(captions.some((c) => /NaN|Infinity/.test(c))).toBe(false);
     expect(captions.filter((c) => c === 'YC:mascot@0,0')).toHaveLength(0);
   });
 
   it('the writer can never emit a caption either reader would refuse', () => {
-    // The helper's own comment claims the six-digit bound is enforced by the
-    // writer. Until it was, buildCaption could emit YC:mascot@1234567,0 — which
-    // BOTH readers reject, and a rejected caption is indistinguishable from no
-    // caption, so the buddy freezes at his last good position with nothing
-    // logged. Clamping makes the divergence impossible by construction.
+    // Both caption readers reject more than six digits, and a rejected caption freezes the buddy silently, so
+    // the writer clamps.
     const extremes = [0, -1, 999999, -999999, 1000000, -1000000, 1234567, 1e21, -1e21, 0.4, -0.6];
     for (const role of ['mascot', 'chat', 'bar'] as const) {
       for (const x of extremes) {
@@ -535,12 +493,8 @@ describe('a bad coordinate cannot park the buddy in the corner', () => {
 
 describe('persistence on the platforms where the move event still fires', () => {
   it('saves a move the app did not initiate when the caption channel is off', () => {
-    // KDE X11 lets Meta+drag move any window, and these windows are not
-    // movable:false. Under the old code that move was saved, because
-    // persistence read the real bounds from the move event. place() only knows
-    // what the app ASKED for, so dropping the listener outright would have made
-    // an X11 user's Meta-drag stop being remembered — on a platform where the
-    // buddy works today.
+    // KDE X11 Meta+drag moves these windows, and place() only knows what the app asked for: the 'move'
+    // listener must still remember it.
     vi.useFakeTimers();
     try {
       const h = harness({ caption: false });
@@ -566,34 +520,11 @@ describe('persistence on the platforms where the move event still fires', () => 
 
 // ─── Dragging, in window-local coordinates ───────────────────────────────────
 
-/**
- * Dragging the buddy, in the coordinates the renderer can actually see.
- *
- * WHAT IS BEING PROTECTED, in plain terms. To drag the buddy the app has to
- * know where the user's finger is. A web page can ask for that two ways:
- * where the finger is INSIDE this window, or where it is ON THE SCREEN. The
- * second one is a lie on a Wayland Linux desktop — the page is told its window
- * sits at 0,0 forever, no matter where the desktop has actually put it (probe
- * Round 8: three real moves to 500,300 / 900,600 / 200,150, and the page read
- * 0 every time).
- *
- * So the app used to be told the finger had moved backwards by exactly the
- * distance the window had just travelled forwards. Every frame undid the one
- * before it and the buddy bounced between two points as fast as the pointer
- * fired — "the buddy flickers all over the screen when dragging" (Destin,
- * 2026-09-04). This suite drives a real drag through a model of the desktop
- * and pins that it tracks the finger instead.
- */
+/** Dragging in window-local coordinates: on Wayland the page is told its window sits at 0,0 forever, so a
+ *  screen-position drag undoes itself every frame and the buddy bounces between two points. */
 describe('dragging in window-local coordinates', () => {
-  /**
-   * A buddy window plus the piece of desktop that moves it.
-   *
-   * `caption: true` models Wayland-with-the-helper — native placement does NOTHING
-   * (which is what really happens, silently) and renaming the window is what
-   * moves it. `caption: false` models Windows/macOS/X11, where native placement works.
-   * Either way `at` is the window's TRUE position, which is the thing the
-   * renderer is not allowed to know.
-   */
+  /** A buddy window plus the desktop that moves it. `caption: true` is Wayland-with-helper (native placement
+   *  silently does nothing; renaming moves it). `at` is the true position, which the renderer must not know. */
   function fakeWin(role: BuddyRole, x: number, y: number, caption: boolean) {
     const at = { x, y };
     return {
@@ -636,14 +567,8 @@ describe('dragging in window-local coordinates', () => {
     return { manager, mascot: () => wins.mascot!.at };
   }
 
-  /**
-   * One drag, driven the way the desktop really drives it.
-   *
-   * The finger walks a straight line. On every frame we work out what the WINDOW
-   * would report — the finger's position minus wherever the window currently is,
-   * because that is the only coordinate a window ever gets honestly — and hand
-   * the app how far that has strayed from the pixel the finger grabbed.
-   */
+  /** One drag driven as the desktop does: each frame the window reports finger minus its own position, and
+   *  the app gets how far that strayed from the grabbed pixel. */
   function drag(h: ReturnType<typeof harness>, grab: { x: number; y: number }, path: Array<{ x: number; y: number }>) {
     const seen: Array<{ x: number; y: number }> = [];
     for (const finger of path) {
@@ -737,38 +662,15 @@ describe('clampToWorkArea', () => {
 
 // ─── Where the buddy's position comes from ────────────────────────────────────
 
-/**
- * Where the buddy's numbers come from.
- *
- * TWO THINGS CAN GO WRONG HERE, and both are invisible on the machine that
- * writes the code, because both only misbehave on a Wayland Linux desktop:
- *
- *  1. ASKING THE WINDOW WHERE IT IS. On Wayland the window answers with the
- *     position it was BORN at, forever, however many times it has really moved.
- *     Code that asks would animate a snap from the wrong corner, open the chat
- *     where the buddy used to be, and save the wrong position on exit. The app
- *     has to remember instead, which is what rectOf() does.
- *
- *  2. ASKING ELECTRON HOW MUCH OF THE SCREEN IS USABLE. On Wayland Electron
- *     hands back the WHOLE screen, taskbar included — measured 2026-09-04, it
- *     said 1707x1067 while the desktop had reserved 52px at the bottom. Code
- *     that trusts it puts the buddy on top of the taskbar, covering the clock,
- *     with nothing in the app able to notice.
- *
- * These are source-text checks rather than behaviour checks on purpose: the
- * failure being guarded against is a future change quietly adding a tenth read
- * on a path no test drives. A behaviour test only covers what it thought to try;
- * reading the file covers the file.
- */
+/** Where the buddy's position and screen area come from. On Wayland a window reports the position it was
+ *  born at forever (so the app remembers it: rectOf()), and Electron reports the whole screen, taskbar
+ *  included. Source checks, to catch a new read on a path no test drives. */
 
 describe('where the buddy’s position comes from', () => {
   const MANAGER = 'src/main/buddy-window-manager.ts';
 
   function read(rel: string): string[] {
-    // Split on \r?\n, not '\n': a Windows checkout has CRLF endings, so splitting
-    // on '\n' alone leaves a trailing '\r' on every line and any exact comparison
-    // below (`l === '  }'`) silently never matches. That failed only on the
-    // Windows runner, and only as "expected -1 to be greater than 246".
+    // Split on \r?\n: with CRLF checkouts exact line comparisons would never match.
     return readFileSync(join(__dirname, '..', rel), 'utf8').split(/\r?\n/);
   }
 
@@ -791,11 +693,8 @@ describe('where the buddy’s position comes from', () => {
     expect(rectOfStart).toBeGreaterThan(-1);
     expect(rectOfEnd).toBeGreaterThan(rectOfStart);
 
-    // ONE sanctioned exception, marked in the source. The 'move' listener reads
-    // the window's REAL bounds on purpose: it only exists off the caption path,
-    // where that event fires and the answer is truthful, and it is what keeps a
-    // Meta+drag on KDE X11 being remembered. Marking it rather than widening the
-    // rule keeps the invariant exact — anything else is still a failure.
+    // ONE marked exception: the 'move' listener reads real bounds, only off the caption path, where they are
+    // true (it keeps a KDE X11 Meta+drag remembered).
     const sanctioned = hits.filter(({ line }) => line.includes('sanctioned-real-bounds'));
     expect(sanctioned, 'the sanctioned-real-bounds marker should appear exactly once').toHaveLength(1);
 
@@ -827,16 +726,12 @@ describe('where the buddy’s position comes from', () => {
       'if (!source) return display.workArea; // sanctioned-raw-work-area',
     ]);
   });
-  // Until 2026-09-16 a second buddy implementation (a one-window overlay) was
-  // exempt from this scan because it was written, kept and never chosen. It has
-  // been deleted, so buddy-window-manager.ts is the ONLY file that positions a
-  // buddy and this scan's scope is the whole story.
+  // buddy-window-manager.ts is the only file that positions a buddy, so this scan is the whole story.
 });
 
 // ─── Taskbar-icon style ──────────────────────────────────────────────────────
 
-// Destin 2026-10-02: the buddy can live as a taskbar / menu-bar icon instead of
-// the floating mascot. Same chat and button row; no mascot window at all.
+// Taskbar-icon style: the same chat and button row, no mascot window.
 describe('taskbar-icon style', () => {
   it('shows an icon and no mascot, and the icon opens the chat by it', () => {
     const tray = trayFake({ x: 1800, y: 1050, width: 24, height: 24 });

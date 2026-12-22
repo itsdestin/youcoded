@@ -2,9 +2,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { OpenRouterImageModels, makerIds, listMakers, estimate, ceilingUsd, computeOpenAiCost, computeGoogleCost, DEFAULT_MAKER_ID, getMaker, PRICE_TABLES } from '../src/main/media/catalog';
 
-// Shapes copied from the live public API (checked 2026-12-13): /models entries carry `pricing.image`,
-// which is the price per INPUT picture (seedream-5-0-pro: 0.003); the per-OUTPUT-picture price lives in
-// /api/v1/images/models/<id>/endpoints under pricing[] {billable:'output_image', cost_usd, variant?}.
+// Shapes from the live API: /models `pricing.image` is the price per INPUT picture; the per-OUTPUT price is in
+// /api/v1/images/models/<id>/endpoints, pricing[] {billable:'output_image', cost_usd, variant?}.
 const orBody = {
   data: [
     { id: 'google/gemini-nano-banana-2.1', architecture: { output_modalities: ['image', 'text'] }, pricing: { image_output: '0.00003' } },

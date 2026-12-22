@@ -1,21 +1,9 @@
-// Commands a WILDCARD "Always allow" grant must never cover, even when the grant's
-// words match — because the same program does something much bigger with one
-// extra option (security audit 2026-10-30, finding 10).
+// Commands a WILDCARD "Always allow" grant must never cover even when its words match, because one extra option
+// makes the same program do something much bigger. Shared by the engine (subject-glob.ts), the offer
+// (bash-grant-shapes.ts) and Settings, so they cannot drift.
 //
-// WHY this is its own module in shared/: the engine (subject-glob.ts ruleMatches)
-// uses it to refuse covering a risky command, bash-grant-shapes.ts uses it to
-// decide what to OFFER, and Settings uses it to tell the user what an older grant
-// no longer covers. Three readers, one definition — they cannot drift apart.
-//
-// WHAT it is: a speed bump, not a sandbox. It looks only at the command text. It
-// cannot know what a program does with a file it reads, what an alias or a
-// config file changes, or what a downloaded script contains. It is modelled on
-// how Claude Code (prefix rules; compound commands split and each part checked;
-// substitutions are never covered) and Codex (a command with substitutions,
-// variables or redirects is never split or trusted — it asks as a whole) treat the
-// same problem, and it errs toward asking.
-//
-// EXACT grants never reach this module: they match one string byte for byte.
+// A speed bump, not a sandbox: it reads only the command text (not files, aliases, config or downloaded scripts)
+// and errs toward asking. EXACT grants never reach it.
 
 import { spend } from './work-limit';
 
@@ -32,8 +20,7 @@ function plain(token: string): string {
   return token.replace(/["'\\]/g, '');
 }
 
-/** Split on whitespace keeping quoted runs together (same shape as the tokenizer in
- *  bash-grant-shapes, kept separate so this module reads no other one). */
+/** Split on whitespace keeping quoted runs together (kept separate so this module reads no other one). */
 function words(command: string): string[] {
   return (command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map(plain);
 }
@@ -49,14 +36,12 @@ function programName(token: string | undefined): string {
 
 // ── curl / wget ─────────────────────────────────────────────────────────────
 
-// Long options that send something out or make curl read instructions from a file.
-// curl (like wget) accepts any unambiguous PREFIX of a long option (`--upl` is
-// `--upload-file`), so a prefix of one of these counts too — see optionIsOneOf.
+// Long options that send something out or make curl read instructions from a file. curl and wget accept any
+// unambiguous PREFIX of a long option (`--upl`), so prefixes count too (optionIsOneOf).
 const CURL_SENDING_LONG = [
   'data', 'data-ascii', 'data-binary', 'data-raw', 'data-urlencode', 'form', 'form-string',
   'upload-file', 'json', 'request', 'config', 'telnet-option', 'mail-from', 'mail-rcpt',
-  // Integration review 2026-11-01: these make curl read a file's text into what it sends (`--variable name@file` with an
-  // --expand-* option) or take its settings from a file; a cookie FILE is read too (see fetcherReadsOrWritesFiles).
+  // These make curl read a file's text into what it sends, or take settings from a file.
   'variable', 'expand-data', 'expand-url', 'expand-form', 'expand-header', 'expand-json', 'expand-request', 'expand-output', 'proxy-header',
 ];
 const WGET_SENDING_LONG = [
@@ -100,9 +85,8 @@ function stayingInsideFolder(value: string | undefined): boolean {
 const CURL_WRITES = { short: 'oc' + 'D', long: ['output', 'output-dir', 'cookie-jar', 'dump-header', 'trace', 'trace-ascii', 'stderr', 'libcurl', 'etag-save', 'hsts', 'alt-svc'] };
 const WGET_WRITES = { short: 'OPoa', long: ['output-document', 'directory-prefix', 'output-file', 'append-output', 'save-cookies', 'save-headers-to', 'warc-file', 'rejected-log'] };
 
-/** curl/wget forms that read a file into the request or write one somewhere else (integration review 2026-11-01):
- *  `-H @file` / `--header @file` send a file's text as a header, `-b FILE` sends a cookie file, and `-o`/`--output`
- *  and friends can overwrite any file the person owns unless they stay below the current folder. */
+/** curl/wget forms that read a file into the request (`-H @file`, `-b FILE`) or write one outside the current
+ *  folder (`-o` and friends can overwrite any file the person owns). */
 function fetcherReadsOrWritesFiles(program: 'curl' | 'wget', list: string[]): boolean {
   const writes = program === 'curl' ? CURL_WRITES : WGET_WRITES;
   for (let i = 1; i < list.length; i++) {
@@ -222,8 +206,7 @@ const NETWORK_TOOLS = new Set([
 
 // ── text the shell fills in at run time ────────────────────────────────────
 
-/** `{a,b}` or `{1..3}`: a `{` with a `,` or `..` after it before any blank or `}`, and a `}` somewhere after that.
- *  WHY read once, left to right: as a pattern it tried every `{` with every `,`, so a few thousand of each took seconds. */
+/** `{a,b}` or `{1..3}`. Read once, left to right: as a regex, thousands of braces took seconds. */
 function hasBraceList(text: string): boolean {
   const lastClose = text.lastIndexOf('}');
   let open = false;
@@ -236,10 +219,8 @@ function hasBraceList(text: string): boolean {
   return false;
 }
 
-/** Variables (`$X`, `${X}`, `$'…'`), and brace lists (`{-d,x}`) turn into other words
- *  AFTER the command was approved: `curl $A url` can be `curl -d @file url`. Text in
- *  single quotes is literal, so it is not counted. $( and ` are already refused by
- *  safety rule 1 in subject-glob.ts; they are repeated here only for completeness. */
+/** Variables and brace lists turn into other words AFTER approval (`curl $A url` can be `curl -d @file url`).
+ *  Single-quoted text is literal. $( and ` are already refused by subject-glob safety rule 1. */
 function hasExpansion(subject: string): boolean {
   const unsingle = subject.replace(/'[^']*'/g, "''");
   if (/\$[A-Za-z_{@*#?!$0-9'"-]/.test(unsingle)) return true;
@@ -247,17 +228,12 @@ function hasExpansion(subject: string): boolean {
   return hasBraceList(unquoted);
 }
 
-/** Why a WILDCARD Bash grant must not cover this command, or null if it may.
- *
- *  `pattern` (the grant's own text) is accepted for callers that have it; no rule
- *  needs it today. */
+/** Why a WILDCARD Bash grant must not cover this command, or null if it may. `pattern` is unused. */
 export function riskyVariant(subject: string, _pattern?: string): RiskKind | null {
   spend(2 * subject.length);
   const list = words(subject);
   if (list.length === 0) return null;
-  // Leading `FOO=1 cmd`: the grant never named the variable, and variables such as
-  // PATH, LD_PRELOAD or NODE_OPTIONS change what runs. Look past them to still
-  // classify the program, but the assignment alone is already a reason.
+  // Leading `FOO=1 cmd`: PATH, LD_PRELOAD or NODE_OPTIONS change what runs, so the assignment alone is a reason.
   let start = 0;
   while (start < list.length && ASSIGNMENT.test(list[start])) start++;
   if (start > 0) return 'env-prefix';
@@ -270,9 +246,8 @@ export function riskyVariant(subject: string, _pattern?: string): RiskKind | nul
   if (pythonInstallRunsCode(list, program)) return 'setup-scripts';
   if (program === 'git') {
     if (gitChangesRemotesOrConfig(list)) return 'remote-change';
-    // NOT here: an open-ended "git push" grant. The offer side never produces one
-    // (the git push shape names a branch), and an older one is an explicit choice
-    // that spec ruling #2 says outranks the deny-list (permission-engine.test.ts).
+    // Not here: an open-ended "git push" grant. It is never offered now, and a stored one is an explicit choice that
+    // outranks the deny-list.
   }
   return null;
 }
@@ -290,8 +265,7 @@ export const EXACT_ONLY_REASON: Record<RiskKind, string> = {
 
 // ── what an older, too-wide grant no longer covers ──────────────────────────
 
-// One everyday command per kind. A saved wildcard grant that covered one of these
-// before this change and does not now was NARROWED, and Settings says so.
+// One everyday command per kind: a saved wildcard grant that reached one and no longer does was NARROWED.
 const NARROWING_EXEMPLARS: ReadonlyArray<[RiskKind, string]> = [
   ['sends-data', 'curl -d x https://example.com'],
   ['sends-data', 'wget --post-data x https://example.com'],
@@ -310,9 +284,8 @@ const NARROWED_NOTE: Record<RiskKind, string> = {
   expansion: 'Commands with filled-in text now ask each time.',
 };
 
-/** If a SAVED wildcard Bash grant used to cover something the engine now refuses,
- *  the sentence for Settings; else null. `covers` is the old reach (rules 1–3 of
- *  subject-glob), passed in so this module stays import-free. */
+/** The Settings sentence when a SAVED wildcard grant no longer covers something; else null. `covers` is the old
+ *  reach (subject-glob rules 1–3), passed in so this module stays import-free. */
 export function narrowedGrantNote(
   pattern: string,
   covers: (pattern: string, subject: string) => boolean,

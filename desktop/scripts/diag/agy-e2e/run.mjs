@@ -1,12 +1,7 @@
 #!/usr/bin/env node
-// Run real Antigravity chats through YouCoded's real backend and keep what was said and what would be drawn.
-//
-//   npm run build:main
-//   node scripts/diag/agy-e2e/run.mjs --agy <path to the real agy> --home <private home> --out <folder> [--stop-at 85] coding web …
-//
-// SPENDS the signed-in account's Antigravity limit. It never signs in or out, never uses the real home, and ends if ~/.gemini appears.
-// Per scenario, in <out>/<name>/: acp/*.jsonl (what agy and the app said to each other), pushes.jsonl (what a screen received),
-// chat.txt (what it would draw), notes.json.
+// Real Antigravity chats through the real backend (build:main first):
+//   node scripts/diag/agy-e2e/run.mjs --agy <agy> --home <private home> --out <dir> [--stop-at 85] <scenarios>
+// SPENDS the account's limit. Never signs in or out; stops if ~/.gemini appears.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

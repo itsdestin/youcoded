@@ -1,7 +1,4 @@
-// friends-data.test.ts
-// Unit tests for the pure friends-list helpers (mergeFriends / statusLabel).
-// These have no React or IPC dependencies — they take plain data + an injected
-// `nowMs` so the coarsening ladder is deterministic (no wall-clock coupling).
+// Pure friends-list helpers (mergeFriends / statusLabel); `nowMs` is injected.
 
 import { describe, it, expect } from 'vitest';
 import { mergeFriends, statusLabel, type FriendRowData } from '../src/renderer/components/game/friends-data';

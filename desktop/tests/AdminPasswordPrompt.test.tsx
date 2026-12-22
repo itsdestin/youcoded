@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-// desktop/tests/AdminPasswordPrompt.test.tsx
-//
-// Two review findings on the admin password card:
-//   - UX review 2, U1: pressing Enter in the field did nothing — Confirm
-//     visibly reacted (cleared the field) but Enter never reached submit().
-//   - Code review, F4: the field-clearing effect keyed on `ask.triesLeft`
-//     alone, so a brand-new ask (different requestId) carrying the SAME
-//     triesLeft as the one just resolved left the typed password and the
-//     show/hide toggle state in place instead of resetting.
+// The admin password card: Enter submits, and a new ask (new requestId) resets the field and show/hide
+// even when triesLeft is the same.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

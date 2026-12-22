@@ -2,28 +2,12 @@ import { readFileSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 
-/**
- * The buddy window's NAME is load-bearing, and two things could clobber it.
- *
- * On a Wayland Linux desktop the app cannot move its own windows. What it does
- * instead is rename the window — "YC:mascot@480,900" — and a helper running
- * inside the desktop reads the name and moves the window there. That makes the
- * window's name a live control channel rather than decoration, and two ordinary,
- * innocent-looking things would break it:
- *
- *  1. THE PAGE SETTING ITS OWN TITLE. A web page's <title> becomes the window's
- *     name when the page loads. index.html says "YouCoded", so a fraction of a
- *     second after the buddy appears his coordinates would be overwritten with
- *     the word "YouCoded" — and he would sit there, unmovable, for the rest of
- *     the session. This repo has already shipped that exact bug once
- *     (in the since-deleted one-window buddy overlay, found live on 2026-07-23).
- *
- *  2. BLOCKING THE PAGE'S TITLE *AFTER* SETTING OUR OWN. The order matters:
- *     register the block first and our name can never be clobbered; do it the
- *     other way round and the page's title lands in the gap.
- */
+/** The buddy window's NAME is a control channel: on Wayland the app renames it ("YC:mascot@480,900") and a
+ *  desktop helper moves it. So the page's <title> must not overwrite it, and the title block must be
+ *  registered BEFORE we set our own name. */
 
 const MAIN = 'src/main/main.ts';
+const WINDOW = 'src/main/app-window.ts'; // where every window is built
 const RENDERER = 'src/renderer';
 
 function src(rel: string): string {
@@ -65,7 +49,7 @@ describe('the buddy window’s name', () => {
   });
 
   describe('every buddy window blocks the page from renaming it', () => {
-    const text = src(MAIN);
+    const text = src(WINDOW);
     const lines = text.split('\n');
 
     it('the guard covers buddy windows, and no longer excludes them', () => {
@@ -99,7 +83,7 @@ describe('the buddy window’s name', () => {
     });
 
     it('the caption reaches the constructor from the window manager', () => {
-      expect(text).toContain(
+      expect(src(MAIN)).toContain(
         'createBuddyWindow: (variant, { x, y, title }) => createAppWindow({ x, y, buddy: variant, buddyTitle: title }),',
       );
     });

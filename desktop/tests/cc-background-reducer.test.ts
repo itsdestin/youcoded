@@ -1,7 +1,5 @@
-// Claude Code background work through the reducer — the 2026-10-22 status audit
-// (A2 A5 A7 A8 C1 C2 C4 C5, D1) plus the per-session background-COMMAND list the
-// upcoming "Background" chip reads. Line shapes are real (trimmed): see
-// cc-background-tasks.test.ts for the parser half.
+// Claude Code background work through the reducer, plus the per-session background-command list. Line shapes
+// are real (the parser half is cc-background-tasks.test.ts).
 import { describe, it, expect } from 'vitest';
 import { parseTranscriptLine } from '../src/main/transcript-watcher';
 import { chatReducer } from '../src/renderer/state/chat-reducer';

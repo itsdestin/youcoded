@@ -1,14 +1,8 @@
 import { pathToFileURL } from 'url';
 
 /**
- * Whether a window may navigate to `url`: the app's own index.html (any query or
- * hash), or the dev server.
- *
- * WHY (2026-09-10 security review): will-navigate used to allow ANY file:// URL,
- * so a link in a previewed document, or an HTML file dropped on the window, could
- * load some other local page into a window that carries the preload — and hand
- * that page window.claude. Nothing in the renderer navigates the page itself;
- * main loads index.html with loadFile, which does not raise will-navigate.
+ * Whether a window may navigate to `url`: the app's own index.html (any query or hash), or the
+ * dev server. Security: never widen to other file:// URLs, since the window carries the preload.
  */
 export function isAppPageUrl(url: string, indexHtmlPath: string, devServerUrl: string): boolean {
   if (url === devServerUrl || url.startsWith(`${devServerUrl}/`) || url.startsWith(`${devServerUrl}?`)) return true;

@@ -3,22 +3,8 @@ import os from 'os';
 import path from 'path';
 
 /**
- * Legacy Cleanup — youcoded-core toolkit deprecation.
- *
- * Prior to the 2026-04 deprecation, the app cloned the youcoded-core repo
- * to ~/.claude/plugins/youcoded-core/ via prerequisite-installer.cloneToolkit()
- * and relied on the HookReconciler to register its hooks into settings.json.
- *
- * Post-deprecation, the surviving hooks ship bundled
- * inside the app. Users who upgraded from a prior version still have the
- * legacy clone on disk with its stale hook entries pointing at it. This
- * module removes that directory on app launch. The subsequent reconcileHooks()
- * call's pruneDeadPluginHooks() pass then strips the orphaned settings.json
- * entries automatically.
- *
- * Non-fatal on error (permission issues, mount issues, etc.) — the caller
- * logs but never throws. Worst case, the legacy dir sits there and its old
- * hooks keep firing until the next successful cleanup attempt.
+ * Removes the old youcoded-core clone at launch (its hooks now ship in the app); reconcileHooks()
+ * then prunes its settings.json entries. Non-fatal: a failure just retries next launch.
  */
 
 export interface LegacyCleanupResult {

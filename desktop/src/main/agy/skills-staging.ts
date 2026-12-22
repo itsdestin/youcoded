@@ -1,6 +1,5 @@
-// The scratch copy AgySkillsSync makes of a plugin whose layout `agy plugin import claude` cannot see.
-// Everything here exists so that a hostile or odd plugin name, or a hostile plugin folder, can never make us delete or read
-// outside our own scratch folder.
+// The scratch copy of a plugin `agy plugin import claude` cannot see. A hostile plugin name or folder must never make us delete
+// or read outside our scratch folder.
 import fs from 'node:fs';
 import path from 'node:path';
 import { formatMbWhole } from '../../shared/format-bytes';
@@ -15,17 +14,13 @@ const STAGING_DIR = 'agy-import-staging';
 const isStrictlyInside = (root: string, target: string): boolean => path.resolve(root) !== path.resolve(target) && isInside(root, target);
 
 export interface Stage {
-  /** The unguessable folder that is created and later removed as a whole. */
+  /** Unguessable; removed as a whole. */
   holder: string;
-  /** `<holder>/<plugin name>`: the folder agy imports. The name is the last path part because agy reads it from there. */
+  /** agy reads the plugin name from the last path part. */
   dir: string;
 }
 
-/**
- * Make a fresh scratch folder for one plugin. WHY mkdtemp: the folder name is random and the mode 0700, so nothing derived from
- * a plugin name (or planted by another local process) decides what we later delete. WHY the name is checked here and not only
- * at the caller: this is the one place that creates a path from it.
- */
+/** mkdtemp, so nothing from a plugin name decides what is later deleted. The name is checked here, where the path is made. */
 export async function createStage(youcodedDir: string, pluginName: string): Promise<Stage> {
   if (!SAFE_PLUGIN_NAME.test(pluginName)) throw new Error(`the plugin name "${pluginName.slice(0, 40)}" is not a safe folder name`);
   const root = path.join(youcodedDir, STAGING_DIR);
@@ -36,14 +31,14 @@ export async function createStage(youcodedDir: string, pluginName: string): Prom
   return { holder, dir };
 }
 
-/** Remove a stage holder. Refuses (and removes nothing) unless it is strictly inside the staging root. Never rejects. */
+/** Refuses anything not strictly inside the staging root. Never rejects. */
 export async function removeStage(youcodedDir: string, holder: string): Promise<void> {
   const root = path.join(youcodedDir, STAGING_DIR);
   if (!isStrictlyInside(root, holder)) return; // WHY: a path that is the root itself, or above it, must never reach rm -r
   await fs.promises.rm(holder, { recursive: true, force: true }).catch(() => { /* benign: a leftover scratch copy is swept next time */ });
 }
 
-/** Sweep scratch folders an earlier run (or a crash) left behind. Only direct children of the staging root, never the root. */
+/** Removes scratch folders a crash left. */
 export async function sweepStaging(youcodedDir: string): Promise<void> {
   const root = path.join(youcodedDir, STAGING_DIR);
   let names: string[];
@@ -56,17 +51,13 @@ const MAX_STAGE_BYTES = 64_000_000; // the real messaging plugin is 24 MB
 const MAX_STAGE_ENTRIES = 20_000;
 const SKIPPED_NAMES = new Set(['.git', 'node_modules', 'tests']);
 
-/** Thrown when a plugin is too big to stage; the message is plain words for the "did not come across" list. */
+/** The message is shown in the "did not come across" list. */
 export class StageLimitError extends Error {}
 
 interface CopyBudget { bytes: number; entries: number; skippedLinks: number; visited: Set<string>; realRoot: string }
 
-/**
- * Copy `src` (a plugin folder) to `dst`, following symlinks ONLY when their real target is inside the plugin itself.
- * WHY not fs.cp(dereference:true): it follows a link to ~/.ssh and would copy it into staging, from where agy imports it
- * into ~/.gemini. WHY follow in-plugin links at all: agy refuses a link that points outside the folder it is importing.
- * Returns how many links were left out. Throws StageLimitError past the size or entry caps.
- */
+/** Follows symlinks only when the real target is inside the plugin: else ~/.ssh could be copied and imported into ~/.gemini.
+ *  Returns the links left out; throws StageLimitError past the caps. */
 export async function copyPluginSafely(src: string, dst: string): Promise<{ skippedLinks: number }> {
   const realRoot = await fs.promises.realpath(src);
   const budget: CopyBudget = { bytes: 0, entries: 0, skippedLinks: 0, visited: new Set([realRoot]), realRoot };
@@ -85,7 +76,7 @@ async function copyDir(src: string, dst: string, b: CopyBudget): Promise<void> {
     const lst = await fs.promises.lstat(from);
     if (lst.isSymbolicLink()) {
       try { real = await fs.promises.realpath(from); } catch { b.skippedLinks++; continue; /* benign: a dangling link has nothing to copy */ }
-      // WHY the test on the REAL path: `..` tricks and chains of links all resolve to where the data truly is.
+      // Tested on the real path.
       if (!isInside(b.realRoot, real)) { b.skippedLinks++; continue; }
     }
     const st = lst.isSymbolicLink() ? await fs.promises.stat(real) : lst;

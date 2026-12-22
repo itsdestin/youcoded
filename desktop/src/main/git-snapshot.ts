@@ -1,26 +1,11 @@
-// git-snapshot.ts — the handful of `git` commands the plugin installer runs, without the git program.
-//
-// WHY (2026-11-25, iPhone app, card #89): every marketplace install — the built-in plugins (Themes, Pages, the
-// publisher, chat search) and anything a person adds — is fetched with `git` (plugin-installer.ts). iOS forbids an
-// app from starting any program, so on an iPhone there is no git, and without this nothing from the marketplace
-// could ever be installed there. GitHub serves any commit or branch of a public repository as one archive
-// (codeload.github.com/<owner>/<repo>/tar.gz/<ref>), and that is all the installer ever needs from git: "the files
-// of this repository at this commit". This answers the installer's exact command lines from such archives, so
-// plugin-installer.ts keeps ONE code path (it calls `runGit`, which comes here where no program can run).
-//
-// It is NOT git: no history, no objects, no local changes. A folder it fills holds a snapshot of one commit and a
-// small record of which commit that is (`.youcoded-snapshot.json`), which is what answers `rev-parse`.
-//
-// What stands in for git's own integrity check: the archive is requested BY COMMIT ID over TLS from GitHub, and the
-// commit id GitHub writes into the archive itself is compared with the one asked for. That trusts GitHub's servers
-// to hand out the right commit where git verifies every object's hash itself — acceptable for the same public
-// repositories the app already fetches its catalog from, and stated here so nobody assumes more.
-//
-// Symbolic links in an archive are never created (the installer's own rule, security audit SC-10, and an iPhone
-// has nowhere for them to usefully point).
+// Answers the plugin installer's `git` command lines from GitHub commit archives, for where no program
+// can run (iOS), so plugin-installer.ts keeps one code path.
+// Not git: a folder holds one commit's snapshot plus `.youcoded-snapshot.json` (answers `rev-parse`);
+// integrity is TLS plus the archive's commit id. Symbolic links are never created.
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
+import { fetchWithIdleLimit } from './fetch-idle';
 
 export interface GitResult { ok: boolean; output: string }
 
@@ -34,7 +19,7 @@ const MAX_ARCHIVE_BYTES = 200 * 1024 * 1024;
 interface SnapshotRecord { url: string; commit: string; ref: string }
 
 const defaultFetcher: ArchiveFetcher = async (url) => {
-  const res = await fetch(url, { redirect: 'follow' });
+  const res = await fetchWithIdleLimit(url, { redirect: 'follow' });
   if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${url}`);
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length > MAX_ARCHIVE_BYTES) throw new Error('The download is larger than this app accepts.');

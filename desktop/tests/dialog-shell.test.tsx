@@ -8,19 +8,9 @@ import '@testing-library/jest-dom/vitest';
 import { Dialog, DIALOG_WIDTHS, DIALOG_MAX_HEIGHTS } from '../src/renderer/components/ui/Dialog';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 
-// Guard for D1 — the one dialog shell.
-//
-// This is a RENDER test, unlike the other authority tests, because the defect it
-// exists to stop is structural rather than textual. SettingsPopup (the shell this
-// replaces) set maxHeight on the panel but left the panel a plain block, so every
-// caller had to remember `className="flex flex-col"` and wrap its own scroll-fade
-// body. TWO OF ITS SEVEN CALLERS FORGOT -- Sound and Session Defaults -- and the
-// symptom is a dialog that silently clips its content with no way to scroll to the
-// bottom. Destin hit it in the Sound popup on 2026-07-26.
-//
-// A shell that 2/7 of its own callers can hold wrong is not a shell. The whole
-// point of Dialog is that the scroll body is not the caller's job, so that is
-// what these assertions pin: you cannot get a Dialog whose body does not scroll.
+// Guard for the one dialog shell. A RENDER test because the defect is structural: if callers must add the
+// scroll body themselves, some forget and the dialog silently clips. You cannot get a Dialog whose body does
+// not scroll.
 
 afterEach(cleanup);
 
@@ -102,46 +92,26 @@ describe('Dialog shell', () => {
     expect(panel().querySelector('.dialog-scroll')).toBeNull();
   });
 
-  it('keeps the review Today pane on the original full-width title and painted fade', () => {
-    // WHY: once the shared Dialog changes, the pre-approval comparison still
-    // needs to show the unchanged old popup rather than two identical panes.
-    const demo = readSource(join(__dirname, '..', 'src', 'renderer', 'dev', 'workbench', 'mockups', 'PopupTaperDemo.css'));
-    expect(demo).toMatch(/\[data-variant='today'\]\) \[role='dialog'\] > \.dialog-header\s*\{[^}]*border-bottom:\s*1px solid var\(--edge\)/);
-    expect(demo).toMatch(/\[data-variant='today'\]\) \[role='dialog'\] > \.dialog-header::after\s*\{[^}]*display:\s*none/);
-    expect(demo).toMatch(/\[data-variant='today'\]\) \[role='dialog'\] > \.dialog-header h2\s*\{[^}]*font-size:\s*0\.875rem;[^}]*font-weight:\s*700/);
-    expect(demo).toMatch(/\[data-variant='today'\]\) \[role='dialog'\] > \.dialog-scroll\s*\{[^}]*mask-image:\s*none/);
-    expect(demo).toMatch(/\[data-variant='today'\]\) \[role='dialog'\] > \.dialog-scroll::before,[\s\S]*?\.dialog-scroll::after\s*\{[^}]*display:\s*block/);
-  });
-
   it('widths are named for what drives them, not t-shirt sizes', () => {
-    // The names carry the derivation: a dialog is one of three CONTENT kinds,
-    // and each kind's width falls out of reading measure or a control floor.
-    // The previous sm/md/lg/xl ladder was fitted to the old values instead,
-    // which is how `lg` ended up at 560px -- a width nothing had ever used.
+    // A dialog is one of three CONTENT kinds; each width comes from reading measure or a control floor.
     expect(Object.keys(DIALOG_WIDTHS).sort()).toEqual(['document', 'panel', 'prompt', 'wide']);
     expect(DIALOG_WIDTHS).toEqual({
       prompt: 'min(340px, 88vw)',    // two action buttons side by side: 322px floor
       panel: 'min(420px, 88vw)',     // 59ch at text-2xs, 51ch beside a control
       document: 'min(600px, 88vw)',  // 67ch at text-sm — long-form measure
-      // Assistant settings (2026-09-05): a 176px page list beside a page that
-      // keeps `document` width. 92vw, not 88: a workspace, not a card.
+      // 92vw, not 88: a workspace, not a card.
       wide: 'min(820px, 92vw)',
     });
   });
 
   it('every size holds the same proportion, not the same pixel height', () => {
-    // Height is never a share of the viewport (80vh was ~700px on a laptop and
-    // ~1730px on a 4K display -- a different object per monitor), and never one
-    // flat number either: a flat cap gives a 340px prompt a 2.0x aspect and a
-    // 600px document 1.13x, so it is least right where dialogs are narrowest.
+    // Height is neither a share of the viewport (different per monitor) nor one flat number (wrong aspect
+    // for narrow dialogs).
     const RATIO = 1.4;
     for (const size of Object.keys(DIALOG_WIDTHS) as (keyof typeof DIALOG_WIDTHS)[]) {
       const w = Number(DIALOG_WIDTHS[size].match(/(\d+)px/)![1]);
       const h = Number(DIALOG_MAX_HEIGHTS[size].match(/(\d+)px/)![1]);
-      // `wide` is the one landscape dialog (a page list beside a page): 1.4x of
-      // 820 is taller than any laptop screen, so the viewport clamp would win
-      // everywhere and the number would be fiction. It is capped BELOW its
-      // width instead — see DIALOG_MAX_HEIGHTS.
+      // `wide` is landscape: 1.4x of 820 exceeds any laptop screen, so it is capped BELOW its width.
       if (size === 'wide') expect(h, 'wide: landscape, capped below its width').toBeLessThan(w);
       else expect(h, `${size}: cap should be ${RATIO}x its ${w}px width`).toBe(Math.round(w * RATIO));
       // Always a constant scrim margin, never a viewport fraction.
@@ -150,13 +120,8 @@ describe('Dialog shell', () => {
     }
   });
 
-  // jsdom's CSSOM re-serializes math functions on the way in — since jsdom 30,
-  // `min(476px, calc(100vh - 6rem))` reads back as `min(476px, -6rem + 100vh)`
-  // (jsdom 29 echoed the source text). Comparing the panel's style to the raw
-  // constant therefore pins jsdom's spelling, not the Dialog's behaviour. So:
-  // round-trip the constant through the SAME CSSOM and compare against that.
-  // The non-empty check keeps this honest — if a future jsdom silently drops
-  // the value (jsdom 29 did exactly that for `height`), '' === '' must not pass.
+  // jsdom re-serializes math functions, so round-trip the constant through the same CSSOM before comparing.
+  // The non-empty check stops '' === '' passing if jsdom drops the value.
   function cssSerialized(prop: 'height' | 'maxHeight', value: string): string {
     const probe = document.createElement('div');
     probe.style[prop] = value;
@@ -171,28 +136,18 @@ describe('Dialog shell', () => {
   });
 
   it('fill holds the full height for dialogs hosting sub-views', () => {
-    // Appearance and Remote access swap between an index and a detail view and
-    // would otherwise resize under the cursor. "Always maximum" is the honest
-    // version of the invented pixel height they used to set.
+    // Sub-view dialogs would otherwise resize under the cursor.
     render(<Dialog open onClose={() => {}} title="X" fill>body</Dialog>);
     expect(panel().style.height).toBe(cssSerialized('height', DIALOG_MAX_HEIGHTS.panel));
   });
 });
 
-// ── The adoption guard ──────────────────────────────────────────────────────
-//
-// WHY no source-text cases here any more (Plan B, 2026-09-16): "nothing in scope
-// hand-rolls the shell" and "every exempted file still exists and still
-// hand-rolls" are now the ast-grep rules no-hand-rolled-dialog-shell and
-// no-hand-rolled-dialog-shell-exemption-still-applies (youcoded-dev
-// scripts/ast-grep/rules/), which carry the scope and the NOT_DIALOGS
-// exemptions this file used to hold.
+// ── The adoption guard ──
+// The source-text half is the ast-grep rules no-hand-rolled-dialog-shell and
+// no-hand-rolled-dialog-shell-exemption-still-applies (youcoded-dev scripts/ast-grep/rules/).
 
-// Escape closes a Dialog — the shell's job, not each caller's. Ten dialogs never
-// registered (2026-09-26): Escape did nothing (quit warning, first-time warnings), or
-// closed the panel UNDER the dialog and left the dialog up (Donate, Assistant settings,
-// Create a page), or closed two layers at once (Manage tags). A sweep of every shoot
-// screen found none left after this.
+// Escape closing the top Dialog is the shell's job: without it, Escape does nothing, closes the panel UNDER
+// the dialog, or closes two layers at once.
 describe('Dialog — Escape', () => {
   it('closes the dialog, and only the top one', async () => {
     const { EscCloseProvider } = await import('../src/renderer/hooks/use-esc-close');
@@ -224,10 +179,8 @@ describe('Dialog — Escape', () => {
   });
 });
 
-// A popup opened over another popup on the same layer must put its scrim (the blur and dim)
-// ABOVE the first popup's panel (final-review#CT-8, Destin: "these popups are stacking with no
-// blur"). Both used to share the same two numbers, so the first panel (61) sat above the second
-// scrim (60) and stayed sharp.
+// A popup over another popup on the same layer must put its scrim ABOVE the first popup's panel, or the panel
+// stays sharp.
 const z = (el: Element | null | undefined) => Number((el as HTMLElement | null)?.style.zIndex ?? NaN);
 
 describe('a popup over a popup', () => {

@@ -1,16 +1,5 @@
-// What the context gauge is allowed to measure.
-//
-// Destin, 2026-07-28, on a live local session: "the 'prompt' with claude.md alone
-// said it was 7000 tokens, so why would context only be 300/whatever?" The pill
-// read `367 / 128.0k`. Two separate defects produced that number:
-//
-//   1. the provider was never asked for token counts (see provider-registry.test),
-//      so inputTokens was 0 on every turn ever recorded, and
-//   2. the gauge summed in+out ACROSS STEPS of a single turn — a quantity that
-//      both re-counts the whole history once per step AND resets each turn, so it
-//      could never answer "how full is the window?".
-//
-// This file pins (2): turn-complete must carry the OCCUPANCY of the window.
+// The context gauge measures the window's OCCUPANCY, which turn-complete must carry: never in+out summed across a
+// turn's steps, which re-counts history and resets each turn.
 import { describe, it, expect } from 'vitest';
 import { HarnessSession } from '../src/main/harness/harness-session';
 import type { TranscriptEvent } from '../src/shared/types';
@@ -84,14 +73,8 @@ describe('turn-complete usage — occupancy vs turn total', () => {
     expect(usage.contextUsedTokens).toBeGreaterThan(0);   // the system prompt alone is not free
   });
 
-  // Fix (Task 7 review): the session.contextUsedTokens ACCESSOR used to return
-  // its raw internal field, which the write site (harness-session.ts ~:1412)
-  // only ever sets when a step reports real usage — so for a usage-silent
-  // provider it stayed null forever, even though the turn-complete payload
-  // above already falls back to an estimate. That silently disabled any
-  // headroom-cap consumer (e.g. a specialist's report cap) for exactly the
-  // local-model case the estimate fallback exists for. Pin that the accessor
-  // and the emitted payload agree.
+  // The contextUsedTokens accessor must fall back to the estimate like the emitted payload, or a usage-silent provider
+  // leaves headroom-cap consumers disabled.
   it('the contextUsedTokens accessor falls back like the emit site, and the two agree', async () => {
     const model = scriptedModel([stream(...textChunks('a', 'hi'), finishChunk('stop', 0, 0))]);
     const session = new HarnessSession(makeOpts({}), async () => model as any);
@@ -109,10 +92,7 @@ describe('turn-complete usage — occupancy vs turn total', () => {
     expect(session.contextUsedTokens).toBe(usage.contextUsedTokens);
   });
 
-  // The estimate is the ANSWER (not merely a budget) in two places: the fallback
-  // above, and the occupancy left behind by a history rewrite. Tool schemas ride
-  // every request, so leaving them out understated both — always optimistically,
-  // and worst on the small local models that have the least room.
+  // Tool schemas ride every request, so the estimate counts them.
   it('the estimate counts the tool schemas, not just the system prompt and history', async () => {
     const model = scriptedModel([stream(...textChunks('a', 'hi'), finishChunk('stop', 0, 0))]);
     const bare = new HarnessSession(makeOpts({ tools: [] }), async () => model as any);
@@ -126,16 +106,10 @@ describe('turn-complete usage — occupancy vs turn total', () => {
   });
 });
 
-// A history rewrite that runs OUTSIDE a turn — the /compact button, /clear — gets
-// no fresh reading from the provider, so before 2026-09-16 the last measured
-// occupancy simply stood. The status bar kept showing the pre-compaction window
-// until the user happened to send another message; after /clear it could sit at
-// "3% remaining" over an empty conversation (Destin, 2026-09-16).
+// A rewrite outside a turn (/compact, /clear) gets no new provider reading, so occupancy must be re-based or the old
+// figure stands.
 describe('occupancy after a history rewrite outside a turn', () => {
-  /** A session plus the events it emits. Each test then plants a MEASURED
-   *  reading directly, because what is under test is how a rewrite re-bases an
-   *  existing measurement — driving a real turn just to obtain one would make
-   *  the anchor an artifact of the scripted model's token counts. */
+    /** Each test plants a MEASURED reading directly: what is under test is how a rewrite re-bases it. */
   function seeded(over: Parameters<typeof makeSession>[0] = {}) {
     const events: any[] = [];
     const session = makeSession({ ...over, onEvent: (e) => events.push(e) });
@@ -157,11 +131,7 @@ describe('occupancy after a history rewrite outside a turn', () => {
     const ev = events.find((e) => e.type === 'compact-summary');
     expect(ev).toBeDefined();
     expect(ev.data.contextUsedBefore).toBe(20_000);
-    // Re-based, not re-estimated: the measurement is kept and only the ESTIMATED
-    // size of what was removed is subtracted. ~8,000 tokens of bulk history went
-    // into the summary, so the result must land well below the before and well
-    // above zero — a fresh chars/4 estimate of the whole window would instead
-    // return a number unrelated to the 20,000 that was actually measured.
+    // Re-based, not re-estimated: only the estimate of what was removed is subtracted from the measurement.
     expect(ev.data.contextUsedAfter).toBeLessThan(20_000);
     expect(ev.data.contextUsedAfter).toBeGreaterThan(0);
     // And the session's own accessor agrees with what it told the UI.
@@ -183,13 +153,7 @@ describe('occupancy after a history rewrite outside a turn', () => {
     expect(session.contextUsedTokens).toBe(ev.data.contextUsedAfter);
   });
 
-  // Review finding, 2026-09-16. `_contextUsedTokens` MEANS "a measured
-  // prompt-token count": its other writer is guarded on `lastInputTokens > 0`,
-  // so a usage-silent provider never sets it. Latching an estimate here would
-  // make it permanent and, since this method can only subtract, monotonically
-  // shrinking — and `planCompaction` reads it through the turn loop, only
-  // re-estimating when handed 0. A frozen sub-trigger number would stop
-  // compaction firing for the rest of the session.
+  // `_contextUsedTokens` means MEASURED. Latching an estimate would only shrink from there and stop compaction firing.
   it('leaves an UNMEASURED session unmeasured — a rewrite must not latch an estimate', () => {
     const { session } = seeded({ contextLength: 40_000, seedBulkHistoryTokens: 8000 });
     expect((session as any)._contextUsedTokens).toBeNull();      // nothing measured yet
@@ -210,10 +174,7 @@ describe('occupancy after a history rewrite outside a turn', () => {
   });
 
   it('never reports a negative window, however badly the estimator overshoots', async () => {
-    // A session whose measured reading is far SMALLER than its estimated history
-    // (a provider reporting a heavily cached prompt, say). The subtraction must
-    // clamp rather than produce a negative occupancy — which would render as a
-    // window more than 100% free.
+    // Measured far smaller than estimated (cached prompt): clamp, never negative.
     const { session } = seeded({ contextLength: 40_000, seedBulkHistoryTokens: 8000 });
     (session as any)._contextUsedTokens = 10;
     expect(session.clearHistory()).toEqual({ ok: true });

@@ -1,14 +1,7 @@
-// The main process's handle on the Browser worker (browser-host.ts).
-//
-// A thin proxy: it forks the worker on first use, numbers each request, turns
-// an abort into a `cancel` message, and re-emits the worker's state/frame
-// events. It holds NO browser logic and no policy (one owner: the worker).
-//
-// Crash handling (design review 2 #7): if the worker dies, every pending
-// request resolves with a plain error and the next request forks a new one.
-// Respawns are capped (3 per 5 minutes) so a worker that dies on start can't
-// loop; the voice worker's respawn bug (voice-handlers.ts) leaked 1.14 GB per
-// loop, so the old process is always killed before a new one starts.
+// Main's handle on the Browser worker (browser-host.ts): forks it on first use, numbers requests, turns
+// an abort into `cancel`, re-emits its events. No browser logic or policy here.
+// A dead worker fails pending requests and the next one forks again, at most 3 per 5 minutes; the old
+// process is always killed first (a respawn loop leaks its memory).
 import { EventEmitter } from 'events';
 import type { BrowserSessionState, FrameEvent } from './browser-service';
 import type { BrowserCommand, MainToWorker, WorkerToMain } from './browser-protocol';
@@ -23,16 +16,13 @@ export interface WorkerHandle {
 }
 
 export interface BrowserClientOptions {
-  /** The conversation's permission mode as the app last read it (native 'ask' | 'auto-edit' | 'full-auto'; Claude Code 'normal' | 'bypass' | …).
-   *  WHY here: the worker has no session records; the form-submit ask must know whether the person chose Full Auto. */
+  /** The conversation's permission mode as main last read it; the worker needs it for form asks. */
   modeOf?: (sessionId: string) => string | null | undefined;
   fork: () => WorkerHandle;
   log?: (level: 'INFO' | 'WARN' | 'ERROR', msg: string, data?: Record<string, unknown>) => void;
 }
 
-// WHY a late-bound lookup (kept here, not in browser-electron.ts, so tests and headless code never import electron):
-// the client is created on first use, but the session records the mode is read from are built by create-runtime.ts.
-// Same pattern as setOutsideCommentsModeLookup.
+// Late-bound: the client exists before the session records do, and tests must not import electron.
 let modeLookup: (sessionId: string) => string | null | undefined = () => null;
 export function setBrowserModeLookup(lookup: (sessionId: string) => string | null | undefined): void { modeLookup = lookup; }
 export function browserModeOf(sessionId: string): string | null | undefined { return modeLookup(sessionId); }
@@ -102,8 +92,7 @@ export class BrowserClient extends EventEmitter {
   }
 
   private request<T>(build: (id: number) => MainToWorker, signal?: AbortSignal): Promise<T> {
-    // WHY: a cancel sent before its call is lost by the worker, and must not
-    // start a worker merely to cancel work that was never dispatched.
+    // A cancel sent before its call would be lost, and must not start a worker.
     if (signal?.aborted) return Promise.reject(new Error('Browser call cancelled; not started.'));
     let w: WorkerHandle;
     try { w = this.ensure(); } catch (e) { return Promise.reject(e); }

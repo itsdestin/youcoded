@@ -1,9 +1,5 @@
-// The words (and shape) of the three notices about the saved backup settings (backup fixes 2026-11-18, B-2).
-// WHY shared: the app's main process writes them into the warning list, and the practice workbench draws the same
-// ones for pictures; one definition keeps the pictures honest about the real wording.
-//
-// Wording follows docs/error-message-standards.md: nothing claims a cause we did not verify. "Couldn't be read" is
-// exactly what was observed; nothing here says why.
+// The words and shape of the three notices about the saved backup settings. Shared so main and the workbench show the same
+// wording. Nothing claims a cause we did not verify.
 export type ConfigNoticeKind = 'restored' | 'salvaged' | 'damaged' | 'write-failed';
 
 export interface ConfigNotice {
@@ -24,7 +20,7 @@ export function configNotice(kind: ConfigNoticeKind, backups = 0): ConfigNotice 
     };
   }
   if (kind === 'salvaged') {
-    // WHY "no earlier copy was readable", not "was saved": the copy may exist and be unreadable too — only what was observed is claimed.
+    // "No earlier copy was readable", not "was saved": a copy may exist and be unreadable.
     return {
       code: 'CONFIG_SALVAGED', level: 'warn', dismissible: true,
       title: 'Please check your backups',

@@ -1,5 +1,4 @@
-// The media relay's main-process lifecycle (card 267 task 5), the sibling of assistant-browser/browser-main.ts: start the socket in the
-// background, deploy the script and config once per app run, re-create the socket if something deletes it, stop at quit.
+// The media relay's lifecycle: start in the background, deploy once per run, re-create a deleted socket, stop at quit.
 import { app } from 'electron';
 import { log } from '../logger';
 import { getMediaSupport } from './service';
@@ -13,14 +12,14 @@ interface Records { toolNameOf(sessionId: string, toolUseId: string): string | u
 
 let relay: MediaRelayServer | null = null;
 
-/** Startup, in the background: a Claude Code session that starts first simply goes without the media tool (logged). */
+/** A session that starts first goes without the tool. */
 export function startMediaRelay(sessions: Sessions, records: Records): void {
   void startRelay(sessions, records).catch((e) => log('WARN', 'Media', 'relay did not start — Claude Code sessions start without media tools', { error: String(e) }));
 }
 
 async function startRelay(sessions: Sessions, records: Records): Promise<void> {
   const server = new MediaRelayServer({
-    // WHY late-bound: the runner is installed by registerIpcHandlers; until then a call is told to try again rather than throwing.
+    // Late-bound: the runner is installed by registerIpcHandlers.
     run: async (req) => getMediaSupport()?.runner.run(req) ?? { text: 'Making pictures is not ready yet. Try again in a moment.', isError: true },
     isClaudeSession: (id) => sessions.getSession(id)?.provider === 'claude', // WHY: same test as the Browser relay
     toolNameOf: (id, toolUseId) => records.toolNameOf(id, toolUseId),

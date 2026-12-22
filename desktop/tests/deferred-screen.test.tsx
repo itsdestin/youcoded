@@ -72,7 +72,7 @@ describe('a deferred screen that crashes or fails to load', () => {
     warn.mockRestore();
   });
 
-  // 2026-12-19 review: a pre-loaded screen that was never opened used to cover the app with its crash notice.
+  // A pre-loaded, never-opened screen must not cover the app with its crash notice.
   it('a crash in a screen that is mounted but closed draws nothing, and opening it tries again', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     let crash = true;

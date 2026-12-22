@@ -1,5 +1,5 @@
-// The band above the message box while a recording is made (card 267 task 10): the same band voice typing uses, worded "Recording", with Cancel beside Stop;
-// after Stop it says it is saving.
+// The band above the message box while a recording is made: the same band voice typing uses, worded "Recording",
+// with Cancel beside Stop; after Stop it says it is saving.
 import { useEffect } from 'react';
 import { StatusStrip } from '../components/ui/StatusStrip';
 import { Button } from '../components/ui/Button';
@@ -9,7 +9,7 @@ import type { RecorderPhase } from './useRecorder';
 
 export function RecordingStrip({ rec }: { rec: { phase: RecorderPhase; level: number; seconds: number; micSilent: boolean; stop: () => Promise<void>; cancel: () => void } }) {
   const recording = rec.phase === 'recording';
-  // WHY Escape cancels (review 2026-12-13): the band is the only thing on screen that knows a microphone is open, and Escape is how every other open thing is dismissed.
+  // Escape cancels: the band is the only thing showing a microphone is open, and Escape dismisses everything else.
   useEffect(() => {
     if (!recording) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') rec.cancel(); };

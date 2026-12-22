@@ -33,9 +33,7 @@ describe('widgetUnavailableReason', () => {
   // The delegation shape spec §5 names: a free local parent whose specialist ran
   // on a metered model with no published rate.
   const freeParentMeteredChild = { runtime: 'native' as const, hasPricedWork: false, anyUnpriced: true, runsLocally: true, planWindows: false };
-  // A native session signed in with ChatGPT: the runtime is still 'native' (it
-  // never spawns Claude Code), but it has its OWN rolling 5h/7d windows from the
-  // ChatGPT plan, fed into the bar as real numbers (StatusBar.tsx's `planWindows`).
+  // A ChatGPT-plan session: runtime 'native', but with its own real 5h/7d windows.
   const chatgpt = { runtime: 'native' as const, hasPricedWork: true, anyUnpriced: false, runsLocally: false, planWindows: true };
 
   it('explains the subscription chips', () => {
@@ -43,10 +41,7 @@ describe('widgetUnavailableReason', () => {
     expect(widgetUnavailableReason('usage-7d', native)).toBe('Claude Code sessions only');
   });
 
-  // The bug this covers: a ChatGPT-plan session's 5h/7d chips draw real numbers
-  // on the bar (StatusBar.tsx `show()` already special-cases `planWindows`),
-  // but the Customize menu used to judge the row on `runtime` alone and called
-  // it "Claude Code sessions only" — false for the very session showing it.
+  // The Customize menu must not judge the plan chips on `runtime` alone.
   it('leaves the subscription chips switchable for a ChatGPT-plan session', () => {
     expect(widgetUnavailableReason('usage-5h', chatgpt)).toBeNull();
     expect(widgetUnavailableReason('usage-7d', chatgpt)).toBeNull();
@@ -69,17 +64,13 @@ describe('widgetUnavailableReason', () => {
       .toBe("Models on your own machine don't cost anything to run");
   });
 
-  // Task 20, defect B. Metered work really ran here (an unpriced specialist
-  // under a free local parent), so the "costs nothing to run" sentence would be
-  // false — and spec §5 names this delegation shape as the one that must never
-  // be hidden.
+  // Metered work ran (an unpriced specialist under a free local parent), so "costs nothing"
+  // would be false.
   it('never claims a session is free to run when metered work also ran', () => {
     expect(widgetUnavailableReason('session-cost', freeParentMeteredChild)).toBeNull();
   });
 
-  // A fresh session on a perfectly ordinary metered model used to be told
-  // "No published price for this model", which is false: nothing has been
-  // priced because nothing has run. A reason must be true or absent (spec §4).
+  // A reason must be true or absent: nothing is priced because nothing has run.
   it('explains nothing about cost before anything has run', () => {
     expect(widgetUnavailableReason('session-cost', fresh)).toBeNull();
   });

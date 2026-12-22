@@ -1,28 +1,10 @@
 #!/usr/bin/env node
-// check-send-drift.mjs — can the app still SEND a chat message to this Claude Code?
-//
-// WHY (2026-11-18): Claude Code 2.1.326 (out 2026-11-16) started capping its message box at a few lines and labelling
-// the edges "↑ N more". The app's "is it safe to press Enter?" reader took the long draft for a pop-up, so every long
-// message in a new chat sat "Paused" — sending, the core of the app, broke for every user overnight and nothing noticed
-// (the daily pop-up and startup checks never send a message; test-claude-queue-transport.mjs sends one but answers
-// "safe" itself, at 120×40). This check sends real messages exactly the way the app does — the production queue
-// runtime (main/claude-queue-runtime.ts, entered through the same `action` the chat box's send calls), the Claude Code
-// plugin, the real worker and the REAL screen reader (main/session-screens.ts) watching the real terminal — into a fresh
-// chat for each case, and passes only when Claude Code records the EXACT message text in its conversation, once.
-//
-// Cases: a terminal size (the computer's hidden 80×24, a normal window, a phone-width one) × a message length (short to
-// over Claude Code's 10,000-character shortening) × both renderers (classic, and fullscreen with YouCoded's status line —
-// Destin's own setup). Plus: a message sent while a permission menu is open must WAIT and go through once it closes; a
-// message sent while Claude Code is still writing a reply must go through, once.
-//
-// COST: free. Claude Code talks to a local stand-in API (fake-anthropic.mjs); no account, no network.
-//
-// Usage (from youcoded/desktop, after `npm run build:main`):
-//   node test-conpty/check-send-drift.mjs                 # the `claude` on PATH
-//   node test-conpty/check-send-drift.mjs --latest        # npm's latest @anthropic-ai/claude-code (the daily CI run)
-//   node test-conpty/check-send-drift.mjs --claude <bin>  # a specific binary (e.g. an older version, to bisect)
-//   --only <substring>   run matching cases only        --jobs <n>   cases at once (default 3)
-// Exit 0 = every case sent; 2 = the check crashed; 1 = at least one did not (each failure prints the screen Claude Code was showing).
+// Can the app still SEND a message to this Claude Code? The other checks never send one. Uses the
+// real queue, plugin, worker and screen reader in a fresh chat per case (sizes x lengths x renderers,
+// plus sends during a permission menu and a reply); passes when Claude Code records the exact text once.
+// Free (fake-anthropic.mjs). After `npm run build:main`:
+//   node test-conpty/check-send-drift.mjs [--latest | --claude <bin>] [--only <text>] [--jobs 3]
+// Exit 0 all sent; 1 some did not (screens printed); 2 crashed.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fork } from 'node:child_process';
@@ -50,7 +32,7 @@ const { Terminal } = require('@xterm/headless');
 
 const YOUCODED_STATUSLINE = fs.readFileSync(path.join(desktop, 'hook-scripts', 'statusline.sh'), 'utf8');
 const SIZES = [{ cols: 80, rows: 24 }, { cols: 120, rows: 40 }, { cols: 45, rows: 30 }];
-// 600: with the old reader, 300 still fit the stand-in status line's box at 80×24 and 600 did not (seen red 2026-11-18).
+// 600 characters: long enough to overflow the box at 80×24.
 const LENGTHS = [20, 300, 600, 1500, 12000];
 const CASES = [
   ...['classic', 'fullscreen'].flatMap((renderer) => SIZES.flatMap((size) => LENGTHS.map((length) => ({
@@ -150,9 +132,7 @@ async function runCase(c, cli) {
     const prepared = await bridge.prepare(SID);
     const env = { ...isolatedEnv({ home, configDir }), ANTHROPIC_BASE_URL: api.url, ANTHROPIC_AUTH_TOKEN: 'local-stand-in', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
     worker = fork(path.join(desktop, 'src', 'main', 'pty-worker.js'), [], { cwd: project, env, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
-    // WHY the connected check and the error listener (PR #770 run 44420491517): output still arriving as the
-    // worker exits made this ack write to a closed channel; the unhandled EPIPE crashed the whole check instead of
-    // letting the `exit` path below report what happened.
+    // Output can arrive as the worker exits; an unhandled EPIPE would crash the whole check.
     worker.on('message', (m) => { if (m.type === 'data') { screens.noteOutput(SID, m.data); mirror.write(m.data); if (worker.connected) worker.send({ type: 'ack', n: m.data.length }); } });
     worker.on('error', () => { /* a write after exit; the exit handler below records the outcome */ });
     worker.on('exit', (code, signal) => { exit = { code, signal }; });
@@ -241,7 +221,6 @@ async function main() {
   process.exit(failed.length ? 1 : 0);
 }
 
-// WHY exit 2 on a crash (2026-11-19, Destin: alerts must tell a broken CHECK apart from a broken Claude Code): an
-// uncaught error would exit 1, the code for "users are affected", and send the wrong phone alert.
+// Exit 2 on a crash: 1 means "users affected" and would send the wrong alert.
 const crashed = (e) => { console.error(e); process.exit(2); };
 await main().catch(crashed);

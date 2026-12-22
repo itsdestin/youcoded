@@ -1,6 +1,4 @@
-// desktop/src/main/dev-tools.ts
 // Pure logic + IPC handler bodies for the Settings → Development feature.
-// See docs/archive/specs/2026-04-21-development-settings-design.md.
 
 import type { DevIssueKind, SessionInfo } from '../shared/types';
 import * as fs from 'fs';
@@ -8,19 +6,14 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFile, spawn } from 'child_process';
 import * as https from 'https';
-// WHY: app.getVersion() is only available in the main process. Used by
-// submitIssue to embed the accurate YouCoded version in the issue body
-// instead of relying on navigator.userAgent from the renderer (Fix 2).
 import { app } from 'electron';
 import { getShell } from './harness/tools/bash';
 import { hostOs } from './headless/host-bridge';
-import { backendDeviceNoun } from './device-noun'; // WHY: the phone runs this backend too, so "this computer" must say "phone" there
+import { backendDeviceNoun } from './device-noun';
 
 const GH_TOKEN_RE = /gh[opsu]_[A-Za-z0-9]{20,}/g;
 const ANTHROPIC_KEY_RE = /sk-ant-[A-Za-z0-9_-]{20,}/g;
-// WHY more shapes (security hardening 2026-10-30, secrets audit F8): a bug report is posted as a
-// public GitHub issue, and the old list covered only GitHub and Anthropic keys. Each of these is a
-// prefix + a long unguessable body, so a false positive on ordinary text is very unlikely. Order
+// Reports are posted publicly. Prefix + long body keeps false positives unlikely. Order
 // matters: the specific shapes run before the generic `sk-` one.
 const SECRET_SHAPES: Array<[RegExp, string]> = [
   [/github_pat_[A-Za-z0-9_]{20,}/g, '[REDACTED-GH-TOKEN]'],
@@ -35,19 +28,9 @@ const SECRET_SHAPES: Array<[RegExp, string]> = [
   [/(Bearer\s+)[A-Za-z0-9._~+\/=-]{16,}/gi, '$1[REDACTED-TOKEN]'],
 ];
 
-// WHY (Fix, v1.2.4 — cross-platform robustness): every subprocess in this file
-// was spawned by bare command name (`git`, `gh`, `claude`, `bash`). Two Windows
-// hazards: (1) Electron snapshots a stripped PATH at launch, so a bare name may
-// not resolve; (2) a Claude Code installed via npm is a `.cmd` shim, and Node's
-// CVE-2024-27980 mitigation (18.20.2+ / 20.12.2+ / 21.7.1+) refuses to spawn
-// `.cmd`/`.bat` via spawn/execFile unless `shell: true` is set — the failure
-// surfaces as an opaque `spawn EINVAL`. resolveCmd() resolves the command to an
-// absolute path (via the optional `which` dep) and reports whether the resolved
-// extension needs `shell: true`. Mirrors `runCommand` in prerequisite-installer.ts.
-// On macOS/Linux it only does the path resolution. `shell: true` is returned
-// solely for a `.cmd`/`.bat` target; among these call sites the only such
-// target is an npm-installed `claude`, and every `claude` invocation here passes
-// static args only — so the relaxed shell quoting carries no injection risk.
+// On Windows a bare command name may not be on Electron's PATH, and Node spawns a `.cmd`/`.bat`
+// (npm-installed `claude`) only with `shell: true`, else `spawn EINVAL`. With a shell,
+// pass static args only. Mirrors `runCommand` in prerequisite-installer.ts.
 let whichSync: ((cmd: string) => string) | null = null;
 try { whichSync = require('which').sync; } catch { /* optional dep — fall back to bare name */ }
 
@@ -61,10 +44,8 @@ function resolveCmd(cmd: string): { command: string; shell: boolean } {
 }
 
 /**
- * Apply minimal, high-confidence redaction to a log excerpt before it
- * leaves the main process. Only long, prefixed key shapes are scrubbed (a
- * false positive on ordinary text erodes user trust); the editable preview in
- * the renderer is still the final safety net.
+ * High-confidence redaction only, since a false positive erodes trust; the editable
+ * preview is the final safety net.
  */
 export function redactLog(text: string, homeDir: string): string {
   let out = text;
@@ -73,7 +54,7 @@ export function redactLog(text: string, homeDir: string): string {
     const escaped = homeDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     out = out.replace(new RegExp(escaped, 'g'), '~');
   }
-  // Same home folder spelled with forward slashes (Windows paths often appear both ways in logs).
+  // Windows paths also appear in logs with forward slashes.
   if (homeDir && homeDir.includes('\\')) {
     const fwd = homeDir.replace(/\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     out = out.replace(new RegExp(fwd, 'gi'), '~');
@@ -94,12 +75,7 @@ export interface BuildIssueBodyArgs {
   os: string;
 }
 
-/**
- * Assemble the markdown body that ships in the GitHub issue.
- * Bugs include a collapsible log block; features do not.
- * Whatever the caller passes for `log` is what ships — the renderer is
- * responsible for showing the user a preview and letting them edit.
- */
+/** The issue body. `log` ships as passed: the renderer must preview it for editing. */
 export function buildIssueBody(args: BuildIssueBodyArgs): string {
   const header = [
     args.summary.trim(),
@@ -127,18 +103,6 @@ export function buildIssueBody(args: BuildIssueBodyArgs): string {
   ].join('\n');
 }
 
-/**
- * Truncate a log to the last N lines, prepending an omission marker.
- * Used in the URL-prefill fallback path where the full log can't fit
- * under the ~8KB GitHub URL cap.
- */
-export function smartTruncateLog(text: string, keepLines: number): string {
-  const lines = text.split('\n');
-  if (lines.length <= keepLines) return text;
-  const omitted = lines.length - keepLines;
-  return `… (${omitted} earlier lines omitted)\n${lines.slice(-keepLines).join('\n')}`;
-}
-
 const URL_CAP_BYTES = 7500; // leave headroom under GitHub's ~8KB practical cap
 const REPO_ISSUES_BASE = 'https://github.com/itsdestin/youcoded/issues/new';
 
@@ -148,12 +112,7 @@ export interface BuildPrefillUrlArgs {
   label: 'bug' | 'enhancement';
 }
 
-/**
- * Construct the GitHub "new issue" URL with prefilled title/body/label.
- * If the encoded URL would exceed our cap, hard-truncate the body and
- * append a `[truncated]` marker so the user can paste a follow-up
- * comment on the issue once they've created it in their browser.
- */
+/** Prefilled "new issue" URL. Over the cap, the body is cut and marked `[truncated]`. */
 export function buildPrefillUrl(args: BuildPrefillUrlArgs): string {
   const build = (body: string) => {
     const params = new URLSearchParams({
@@ -167,16 +126,13 @@ export function buildPrefillUrl(args: BuildPrefillUrlArgs): string {
   let url = build(args.body);
   if (url.length <= URL_CAP_BYTES) return url;
 
-  // Binary-style shrink: chop the tail until under the cap.
   let body = args.body;
   while (url.length > URL_CAP_BYTES && body.length > 100) {
     body = body.slice(0, Math.floor(body.length * 0.8));
     url = build(`${body}\n\n[truncated]`);
   }
 
-  // Title can be the dominant contributor when very long. After body
-  // shrink, do one more pass that hard-caps the title length so the
-  // returned URL always respects URL_CAP_BYTES.
+  // A very long title can still exceed the cap.
   if (url.length > URL_CAP_BYTES) {
     const safeTitle = args.title.length > 200
       ? `${args.title.slice(0, 200)}…`
@@ -192,34 +148,8 @@ export function buildPrefillUrl(args: BuildPrefillUrlArgs): string {
   return url;
 }
 
-/**
- * Decide whether an existing directory at the target path is the
- * youcoded-dev workspace, a different git repo we shouldn't touch, or
- * not a git repo at all. Caller already ran `git -C <path> remote
- * get-url origin` and passes the trimmed stdout (or '' on error).
- */
-export function classifyExistingWorkspace(
-  remoteUrl: string,
-): 'workspace' | 'wrong-remote' | 'not-git' {
-  if (!remoteUrl.trim()) return 'not-git';
-  // Match itsdestin/youcoded-dev across https/git@/with-or-without .git/trailing-slash.
-  return /[/:]itsdestin\/youcoded-dev(\.git)?\/?$/.test(remoteUrl.trim())
-    ? 'workspace'
-    : 'wrong-remote';
-}
-
-// ---------------------------------------------------------------------------
-// gatherDiagnostics — environment snapshot for bug reports
-// ---------------------------------------------------------------------------
-//
-// The plain log tail tells us what the app DID; this block tells us about the
-// environment the app ran in. Mac plugin/integration installs typically fail
-// for one of: git missing, claude missing, ~/.claude perms wrong, marketplace
-// cache corrupt, or network blocked. Each probe below is best-effort and
-// timeout-bounded — one failure must not block the whole report.
-//
-// Output is human-readable text, not JSON, so a non-technical user can
-// review the editable preview before submitting and recognize what's there.
+// gatherDiagnostics: environment snapshot for bug reports. Probes are best-effort and timeout-bounded;
+// output is plain text so the user can review it before submitting.
 
 interface DiagProbe {
   ok: boolean;
@@ -234,8 +164,7 @@ function execProbe(cmd: string, args: string[]): Promise<DiagProbe> {
     execFile(command, args, { timeout: PROBE_TIMEOUT_MS, maxBuffer: 256 * 1024, shell }, (err, stdout, stderr) => {
       if (err) {
         const msg = String(stderr || err.message || '').split('\n')[0].trim();
-        // WHY redact BEFORE cutting to 120 chars: a long home folder (macOS temp/user paths) pushes a
-        // token across the cut, leaving a fragment too short for the final scrub to recognise.
+        // Redact BEFORE cutting: a token split by the cut is too short for the final scrub.
         resolve({ ok: false, text: `${cmd}: not found / failed (${redactLog(msg, os.homedir()).slice(0, 120)})` });
       } else {
         resolve({ ok: true, text: String(stdout).split('\n')[0].trim() });
@@ -302,10 +231,6 @@ interface DiagSnapshot {
   probes: Record<string, DiagProbe>;
 }
 
-/**
- * Format a snapshot as a readable text block. Pure — testable without
- * spinning up subprocesses.
- */
 export function formatDiagnosticsBlock(snap: DiagSnapshot): string {
   const lines: string[] = [
     '=== YouCoded Diagnostics ===',
@@ -323,18 +248,9 @@ export function formatDiagnosticsBlock(snap: DiagSnapshot): string {
   return lines.join('\n');
 }
 
-/**
- * Gather an environment snapshot used by the bug-report flow. Captures
- * the most common failure points for plugin/integration install on Mac
- * and Linux: git/claude on PATH, ~/.claude perms, marketplace cache
- * health, and reachability of the GitHub raw + git endpoints. All
- * probes are timeout-bounded; redaction (home dir → ~, GH/Anthropic
- * tokens) is applied to the final text.
- */
+/** Probes the usual causes of failed plugin installs; the result is redacted. */
 export async function gatherDiagnostics(): Promise<string> {
   const home = os.homedir();
-  // Run independent probes in parallel — total wall-clock stays ≤ ~6s
-  // even on a slow network because each individual probe times out at 5s.
   const [git, claude, claudeAuth, claudeDir, pluginCache, integrationsFile, marketplaceCache, networkRaw, networkGit] =
     await Promise.all([
       execProbe('git', ['--version']),
@@ -358,15 +274,10 @@ export async function gatherDiagnostics(): Promise<string> {
     electronVersion: process.versions.electron || 'n/a',
     probes: {
       'git': git,
-      // Which shell the native harness resolved. A silent PowerShell fallback
-      // (no Git Bash found) degrades every local/OpenRouter session — no cwd
-      // persistence, bash-shaped commands fed to PowerShell — and was
-      // previously invisible in bug reports.
+      // A silent PowerShell fallback (no Git Bash) degrades every native session.
       'harness shell': (() => {
         try {
           const s = getShell();
-          // ok:false for PowerShell — it IS a degraded state worth flagging in
-          // a report, not merely informational.
           return { ok: s.label.startsWith('bash'), text: `${s.label} (${s.cmd})` };
         } catch (err: any) {
           return { ok: false, text: `detection failed: ${err?.message ?? String(err)}` };
@@ -386,14 +297,7 @@ export async function gatherDiagnostics(): Promise<string> {
   return redactLog(formatDiagnosticsBlock(snap), home);
 }
 
-// ---------------------------------------------------------------------------
-// T6: readLogTail
-// ---------------------------------------------------------------------------
-
-/**
- * Read the last N lines of ~/.claude/desktop.log, with redaction
- * applied. Returns '' if the log doesn't exist yet (fresh install).
- */
+/** Redacted last N lines of ~/.claude/desktop.log; '' if there is no log yet. */
 export async function readLogTail(maxLines: number): Promise<string> {
   const home = os.homedir();
   const logPath = path.join(home, '.claude', 'desktop.log');
@@ -410,7 +314,7 @@ export async function readLogTail(maxLines: number): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------
-// T7: summarizeIssue (shells out to claude -p)
+// summarizeIssue (shells out to claude -p)
 // ---------------------------------------------------------------------------
 
 export interface SummarizeArgs {
@@ -423,34 +327,16 @@ export interface SummaryResult {
   title: string;
   summary: string;
   flagged_strings: string[];
-  /** False when nothing rewrote the text — the fields above are the user's own
-   *  words, unchanged. The caller MUST say so rather than present them as a
-   *  result (design review F17). */
+  /** False: the fields are the user's own words, and the caller MUST say so. */
   assisted?: boolean;
-  /** Why it did not run, when it did not. Only ever the reason we actually have. */
+  /** Why it did not run. Only ever the reason we actually have. */
   unavailable?: string;
 }
 
 /**
- * Ask claude -p to produce a structured summary of the user's bug
- * report or feature request. The prompt is piped via stdin rather than
- * passed as a positional CLI arg — this avoids Windows shell-escaping
- * hazards and the ~32KB arg-length cap when the user's description or
- * log excerpt is large. On any failure (CLI missing, not authenticated,
- * JSON parse error) we degrade gracefully to a fallback envelope built
- * from the user's description — submission still works.
- */
-/**
- * WHY this reports whether it ran (design review F17, and Destin 2026-09-10 on
- * native sessions): it used to `catch { return fallbackSummary(...) }`, and the
- * fallback is the user's OWN text with the title sliced off the front. So when
- * nothing was available to ask — no Claude Code CLI on the machine, which is the
- * normal state for someone using YouCoded's own assistant — pressing "improve this
- * with the assistant" handed back what the user already wrote and said it had
- * worked. A button that silently does nothing is the defect this feature exists to
- * remove, and it was in the feature's own screen.
- *
- * `assisted: false` means the text is unchanged and the caller must say so.
+ * Ask `claude -p` to summarise a report. The prompt goes via stdin (Windows escaping and the
+ * ~32KB arg cap). Any failure returns the user's own text with `assisted: false`; no Claude Code
+ * CLI is a normal state.
  */
 export async function summarizeIssue(args: SummarizeArgs): Promise<SummaryResult> {
   const prompt = buildSummarizerPrompt(args);
@@ -467,19 +353,12 @@ export async function summarizeIssue(args: SummarizeArgs): Promise<SummaryResult
         if (code === 0) resolve(out);
         else reject(new Error(`claude -p exited with code ${code}: ${err.slice(0, 500)}`));
       });
-      // WHY: if claude is missing or dies before reading, writing to its stdin
-      // fails later with an EPIPE 'error' event on the stream itself. With no
-      // listener Node treats that as an uncaught exception and kills the app;
-      // routing it to reject() lands in the existing fallback below instead.
+      // If claude dies before reading, stdin emits EPIPE; unhandled, it kills the app.
       child.stdin.on('error', reject);
-      // Write prompt to stdin; stdin.end() signals EOF so claude -p
-      // starts processing once stdin closes.
       child.stdin.write(prompt);
       child.stdin.end();
     });
-    // NOT `{...parseSummary(), assisted: true}`: parseSummary falls back to the
-    // user's own text when the reply will not parse, and spreading true over that
-    // would restore the exact lie this change removes. It sets the flag itself.
+    // parseSummary sets `assisted` itself: an unparseable reply must stay false.
     return parseSummary(stdout, args.description);
   } catch (e: any) {
     return {
@@ -536,8 +415,6 @@ function parseSummary(stdout: string, fallbackText: string): SummaryResult {
 }
 
 function fallbackSummary(description: string): SummaryResult {
-  // Deliberately the user's own words: there is nothing better to say, and
-  // inventing a summary would be worse. `assisted` is what tells the caller so.
   return {
     title: description.slice(0, 80),
     summary: description,
@@ -547,41 +424,26 @@ function fallbackSummary(description: string): SummaryResult {
 }
 
 // ---------------------------------------------------------------------------
-// T8: submitIssue (gh primary, URL fallback)
+// submitIssue (GitHub REST, URL fallback)
 // ---------------------------------------------------------------------------
 
 export interface SubmitArgs {
   kind: 'bug' | 'feature';
   title: string;
-  /** Optional: AI help is a separate choice, so a ticket can be sent without one (R12). */
+  /** Optional: a ticket can be sent without AI help. */
   summary?: string;
   description: string;
   log?: string;   // optional; bug-only
   label: 'bug' | 'enhancement';
-  /**
-   * The attachment route (R13/R14). GitHub uploads a file the moment it is attached,
-   * so that ticket has to be finished in the browser — creating it here first would
-   * file it before the user attached anything. Signed in or not, this returns the
-   * prefilled URL and creates nothing.
-   */
+  /** For attachments: create nothing, return the prefilled URL, so the ticket is not
+   *  filed before the user attaches files in the browser. */
   browserOnly?: boolean;
 }
 
 /**
- * WHY three outcomes and not two (audit E-02/E-07, contract R23): every failure
- * used to return the same `{ ok:false, fallbackUrl }`, and the catch swallowed the
- * reason entirely. So "you are not signed in to GitHub" — an ordinary, expected
- * branch — was indistinguishable from "GitHub refused this" and from "the network
- * is down", and the screen answered all three by opening a browser tab and saying
- * "Opening GitHub in your browser…". A failure dressed as a normal outcome.
- *
- *  - sent            the issue exists; the url is the user's copy of it
- *  - needs-browser   NOT an error: no credential, so the ticket is finished in the
- *                    browser. `truncated` says whether the prefilled URL had to drop
- *                    part of the body to fit GitHub's cap, so the screen can disclose
- *                    it rather than silently lose the evidence.
- *  - failed          a real failure, with the reason the operation gave. The draft is
- *                    kept and the user can retry.
+ * Three outcomes, so a failure is never shown as a normal one: sent; needsBrowser (no
+ * credential, not an error; `truncated` = the URL dropped part of the body, disclose it);
+ * or a real failure with the reason given.
  */
 export type SubmitResult =
   | { ok: true; url: string }
@@ -589,34 +451,22 @@ export type SubmitResult =
   | { ok: false; error: string; fallbackUrl: string };
 
 /**
- * Submit a GitHub issue via the shared github-client (REST — app token or gh
- * token, Phase 3 2026-07-22, no gh CLI required), otherwise fall back to a
- * prefilled browser URL. The fallback path lets the user review and submit
- * in their browser themselves, and stays the guaranteed exit for machines
- * with no GitHub credential at all.
- *
- * WHY: Body is assembled here (main process) using the canonical
- * buildIssueBody helper so the Environment line contains the real
- * app version and OS string rather than navigator.userAgent from the
- * renderer (Fix 2 — code review feedback).
+ * Submit via github-client (REST, app or gh token), else a prefilled browser URL. The body
+ * is built here so the environment line has the real app version and OS.
  */
 export async function submitIssue(args: SubmitArgs): Promise<SubmitResult> {
-  // Build body in the main process where app.getVersion() and os info are available.
   const body = buildIssueBody({
     kind: args.kind,
-    // No AI summary is the normal case now (R12), not a missing field.
     summary: args.summary ?? '',
     description: args.description,
     log: args.log ?? '',
     version: app.getVersion(),
-    // WHY asked, not fixed: the phones run this same backend, and every phone report used to say "desktop".
+    // Asked, not fixed: phones run this backend too.
     platform: hostOs() ?? 'desktop',
     os: `${os.platform()} ${os.release()}`,
   });
   const fallbackUrl = buildPrefillUrl({ title: args.title, body, label: args.label });
-  // The prefill drops body when the URL would exceed GitHub's cap; buildPrefillUrl
-  // marks what it cut. Report it so the screen can say so (E-07) — the full draft
-  // is still in the renderer either way.
+  // buildPrefillUrl marks what it cut; report it so the screen can say so.
   const truncated = fallbackUrl.includes('%5Btruncated%5D') || fallbackUrl.includes('[truncated]');
 
   if (args.browserOnly) return { ok: false, needsBrowser: true, fallbackUrl, truncated };
@@ -634,8 +484,7 @@ export async function submitIssue(args: SubmitArgs): Promise<SubmitResult> {
   if (!client || !token) return { ok: false, needsBrowser: true, fallbackUrl, truncated };
 
   try {
-    // Labels must exist on itsdestin/youcoded (ipc-bridge rule) — the REST
-    // create applies them in the same call the old `gh issue create` did.
+    // These labels must already exist on itsdestin/youcoded.
     const res = await client.api('POST', '/repos/itsdestin/youcoded/issues', {
       title: args.title,
       body,
@@ -644,16 +493,11 @@ export async function submitIssue(args: SubmitArgs): Promise<SubmitResult> {
     if (res.status === 201 && res.json?.html_url) {
       return { ok: true, url: String(res.json.html_url) };
     }
-    // WHY 401/403 is the browser route and not an error (UX review U3): a tester
-    // was told "GitHub did not create the ticket (401): Bad credentials" — about
-    // credentials they had never set up. A rejected or expired token means the same
-    // thing to the user as having none: finish it in the browser. Reporting it as a
-    // failure blames them for a state they cannot see and hides the way forward.
+    // A rejected or expired token means the same to the user as none: finish in the browser.
     if (res.status === 401 || res.status === 403) {
       return { ok: false, needsBrowser: true, fallbackUrl, truncated };
     }
-    // Any other refusal is real. Say what GitHub said; never guess why
-    // (docs/error-message-standards.md).
+    // Say what GitHub said; never guess why.
     const detail = String(res.json?.message || '').trim();
     return {
       ok: false,
@@ -667,92 +511,7 @@ export async function submitIssue(args: SubmitArgs): Promise<SubmitResult> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// T9: installWorkspace (clone/update + progress streaming)
-// ---------------------------------------------------------------------------
-
 const WORKSPACE_REPO = 'https://github.com/itsdestin/youcoded-dev';
-
-export interface InstallResult {
-  path: string;
-  alreadyInstalled: boolean;
-}
-
-let installInFlight = false;
-
-/** Test helper — DO NOT call from production code. */
-export function _resetInstallGuard(): void {
-  if (process.env.NODE_ENV !== 'test') {
-    throw new Error('_resetInstallGuard is a test-only helper');
-  }
-  installInFlight = false;
-}
-
-/**
- * Clone-or-update the youcoded-dev workspace at ~/youcoded-dev, then
- * run setup.sh to fetch all sub-repos. Streams progress lines through
- * the supplied callback (which the IPC layer forwards as
- * `dev:install-progress` events to the renderer).
- *
- * Throws if a clone is already in flight (concurrency guard).
- * Throws with a stable message if the target dir exists with a wrong
- * remote — caller maps the message to UI text.
- */
-export async function installWorkspace(
-  onProgress: (line: string) => void,
-): Promise<InstallResult> {
-  if (installInFlight) {
-    throw new Error('Install already in progress');
-  }
-  installInFlight = true;
-  try {
-    const targetPath = path.join(os.homedir(), 'youcoded-dev');
-    const exists = fs.existsSync(targetPath);
-
-    let alreadyInstalled = false;
-
-    if (exists) {
-      const remote = await getGitRemote(targetPath).catch(() => '');
-      const status = classifyExistingWorkspace(remote);
-      if (status === 'wrong-remote' || status === 'not-git') {
-        throw new Error(
-          `${targetPath} already exists but isn't the YouCoded dev workspace. ` +
-            `Move or rename it and try again.`,
-        );
-      }
-      // status === 'workspace' — update path
-      alreadyInstalled = true;
-      onProgress('Found existing workspace, pulling latest…');
-      await runStreamed('git', ['-C', targetPath, 'pull', '--ff-only'], onProgress);
-    } else {
-      onProgress('Cloning workspace…');
-      await runStreamed(
-        'git',
-        ['clone', '--depth', '50', WORKSPACE_REPO, targetPath],
-        onProgress,
-      );
-    }
-
-    onProgress('Cloning sub-repos (this may take a minute)…');
-    await runStreamed('bash', ['setup.sh'], onProgress, { cwd: targetPath });
-
-    return { path: targetPath, alreadyInstalled };
-  } finally {
-    installInFlight = false;
-  }
-}
-
-async function getGitRemote(repoPath: string): Promise<string> {
-  const { command, shell } = resolveCmd('git');
-  return new Promise((resolve, reject) => {
-    execFile(
-      command,
-      ['-C', repoPath, 'remote', 'get-url', 'origin'],
-      { timeout: 5_000, shell },
-      (err, out) => (err ? reject(err) : resolve(String(out || '').trim())),
-    );
-  });
-}
 
 function runStreamed(
   cmd: string,
@@ -780,14 +539,8 @@ function splitLines(s: string): string[] {
 }
 
 // --- dev:open-session-in logic ---
-// Extracted here (rather than inline in ipc-handlers.ts) so it can be unit-
-// tested without importing the full Electron IPC handler registration chain.
-//
-// Reads saved defaults (skipPermissions, model) from the defaults JSON file,
-// merges with safe fallbacks, then calls sessionManager.createSession.
 
-/** Minimal interface for the sessionManager dependency — avoids importing the
- *  full SessionManager class (which transitively pulls in Electron). */
+/** A minimal interface: importing SessionManager pulls in Electron. */
 export interface CreateSessionDeps {
   defaultsPrefPath: string;
   sessionManager: {
@@ -802,22 +555,15 @@ export interface CreateSessionDeps {
   homedir: () => string;
 }
 
-/** Safe fallback values when the defaults file is absent or unreadable. */
 const DEV_SESSION_DEFAULTS = { skipPermissions: false, model: 'sonnet' };
 
-/**
- * Creates a Development session in the given directory, inheriting
- * skipPermissions and model from the user's saved defaults file.
- * Exported for unit testing independent of IPC registration.
- */
+/** A Development session in `cwd`, with the user's saved skipPermissions and model. */
 export function openDevSessionIn(
   args: { cwd: string; initialInput?: string },
   deps: CreateSessionDeps,
 ): SessionInfo {
   let saved: Record<string, any> = {};
   try {
-    // Apply DEV_SESSION_DEFAULTS spread so any future-added defaults fields
-    // always have a safe fallback, matching the pattern in 'defaults:get'.
     saved = JSON.parse(fs.readFileSync(deps.defaultsPrefPath, 'utf-8'));
   } catch {
     // File absent or unreadable — fall back to DEV_SESSION_DEFAULTS below.
@@ -834,24 +580,10 @@ export function openDevSessionIn(
   });
 }
 
-// --- Managed development workspace (contract R9/R10) -------------------------
-//
-// Deliberately NOT installWorkspace() above. That one clones into a fixed
-// ~/youcoded-dev, PULLS into it when it recognises the remote, and throws when it
-// does not — all three ruled out by R9 ("an existing development folder is left
-// untouched and the screen explains the new project is separate").
-//
-// WHERE it goes, and why not under Projects/: `sync-spaces/managed-roots.ts`
-// turns EVERY directory under ~/YouCoded/Projects into a synced space, and the
-// transport stages with `git add -A` (git-transport.ts). This workspace is ~1GB
-// with five nested .git directories, so putting it there would silently push a
-// gigabyte of source to the user's backup — while the approved screen says nothing
-// about backup at all. ~/YouCoded/Development is inside the app's own folder (so it
-// reads as app-managed) and outside both sync roots, so nothing is uploaded.
-//
-// State lives HERE, in main, not in the dialog: the screen tells the user "you can
-// close this — setup keeps going". That is only true if closing the dialog cannot
-// cancel it and reopening can ask where it got to.
+// --- Managed development workspace ------------------------------------------
+// Setup makes its own copy and never writes into a folder it did not create.
+// It must stay outside ~/YouCoded/Projects: everything there is synced, and this is ~1GB.
+// State lives in main so closing the dialog cannot cancel setup.
 
 export type WorkspaceSetupStatus = {
   state: 'idle' | 'running' | 'ready' | 'failed';
@@ -863,10 +595,7 @@ let setupStatusState: WorkspaceSetupStatus = { state: 'idle' };
 let setupInFlight: Promise<{ ok: true; path: string } | { ok: false; error: string }> | null = null;
 
 export async function workspaceSetupStatus(): Promise<WorkspaceSetupStatus> {
-  // WHY it looks on disk when nothing is in memory (submit-ticket-3#ST3-Q1): the "ready"
-  // answer used to live only in this variable, so every app restart forgot it and the next
-  // "Let your assistant try to fix it" / Contribute downloaded YouCoded's code AGAIN — into
-  // a new folder each time (-2, -3 …), about 1 GB apiece. A finished copy on disk is ready.
+  // Memory is lost on restart; a finished copy on disk is ready, or it is downloaded again.
   if (setupStatusState.state !== 'idle') return setupStatusState;
   const found = await findManagedWorkspace();
   return found ? { state: 'ready', path: found } : setupStatusState;
@@ -877,17 +606,9 @@ const workspaceRoot = () => path.join(os.homedir(), 'YouCoded', 'Development');
 const workspaceCandidate = (root: string, n: number) => path.join(root, n === 0 ? WORKSPACE_BASE : `${WORKSPACE_BASE}-${n + 1}`);
 
 /**
- * A copy this setup FINISHED: the workspace's own git folder and setup script, and EVERY
- * repository setup.sh clones — read from the copy's own inventory (scripts/workspace-repos.json,
- * the list setup.sh itself walks), each with its git folder. A half-made copy (a crash mid-clone,
- * or the app killed while setup.sh was still cloning) is missing one, and a folder the user made
- * by hand has no git folder or inventory, so neither is ever picked up as ours — R9: a folder
- * that is already there is never written into.
- * WHY the whole inventory (final review F36): the check used to need only the app's repository,
- * which setup.sh clones FIRST, so a copy killed partway through setup.sh was reused and a session
- * then worked inside a workspace with repositories missing. Not a new "finished" marker file:
- * copies made by earlier builds have none, and treating them as unfinished would download the
- * code (about 1 GB) again.
+ * A FINISHED copy has .git, setup.sh and every repository in its own
+ * scripts/workspace-repos.json: a half-made copy is missing one. No marker file, since older
+ * copies have none and would be downloaded again.
  */
 async function isFinishedWorkspace(dir: string): Promise<boolean> {
   try {
@@ -901,11 +622,7 @@ async function isFinishedWorkspace(dir: string): Promise<boolean> {
   } catch { return false; }
 }
 
-/**
- * The first finished copy under ~/YouCoded/Development, in the order setup names them
- * (youcoded-workspace, -2, -3 …), or null. Reads only; never moves, deletes or edits a
- * copy. Async, so a click never waits on the disk (performance rule 1).
- */
+/** The first finished copy in setup's naming order, or null. Read-only. */
 async function findManagedWorkspace(root: string = workspaceRoot()): Promise<string | null> {
   for (let n = 0; n < 100; n++) {
     const candidate = workspaceCandidate(root, n);
@@ -914,13 +631,7 @@ async function findManagedWorkspace(root: string = workspaceRoot()): Promise<str
   return null;
 }
 
-/**
- * WHY this exists (code review C12): the status was never cleared, so after one
- * failure every later open of the Contribute screen showed that same old failure and
- * the "Set up development workspace" button became unreachable for the rest of the
- * session. A 'ready' state outlived the folder the same way. The screen clears it
- * when the user acknowledges the outcome.
- */
+/** The screen clears an acknowledged outcome, or a stale failure or 'ready' would stick. */
 export function clearWorkspaceSetupStatus(): void {
   if (setupInFlight) return;   // never lose sight of a run still going
   setupStatusState = { state: 'idle' };
@@ -939,17 +650,12 @@ function freeWorkspacePath(): string {
 export function setupManagedWorkspace(
   registerFolder: (absPath: string) => void,
 ): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
-  // A second press joins the first run rather than starting a rival clone or
-  // failing with "already exists" (design review F16).
+  // A second press joins the first run.
   if (setupInFlight) return setupInFlight;
   setupInFlight = (async () => {
     setupStatusState = { state: 'running' };
     let target = '';
-    // WHY the output is kept (code review C10): both steps used to stream into a
-    // no-op, so a failure surfaced as "git exited with code 128" — the ONE number
-    // that says nothing — while git's actual sentence ("could not resolve host",
-    // "Permission denied") was captured and thrown away. The tail is what the user
-    // is shown, so keep the last lines and nothing more.
+    // An exit code says nothing; keep the output tail to show the user.
     const output: string[] = [];
     const keep = (line: string) => { output.push(line); if (output.length > 40) output.shift(); };
     const withOutput = (e: unknown) => {
@@ -958,9 +664,7 @@ export function setupManagedWorkspace(
       return tail ? `${base} — ${tail}` : base;
     };
     try {
-      // WHY reuse first (submit-ticket-3#ST3-Q1, the repeat download): a finished copy
-      // from an earlier run — even before a restart — is used as it is. Not registered
-      // again: the user may have taken it off their project list on purpose.
+      // Reuse a finished copy. Not registered again: the user may have removed it on purpose.
       const existing = await findManagedWorkspace();
       if (existing) {
         setupStatusState = { state: 'ready', path: existing };
@@ -974,14 +678,9 @@ export function setupManagedWorkspace(
       setupStatusState = { state: 'ready', path: target };
       return { ok: true as const, path: target };
     } catch (e: unknown) {
-      // The reason is the one the failing step gave. Never a guessed cause
-      // (docs/error-message-standards.md).
       const error = withOutput(e);
-      // WHY the partial tree goes (code review C11): a half-finished clone used to
-      // stay on disk, so the next attempt walked past it to a NEW name and the user
-      // silently accumulated broken copies — up to 100 of them. The screen tells them
-      // "nothing was left behind, so trying again starts cleanly"; this is what makes
-      // that true. Only ever the folder THIS run created.
+      // Remove the partial tree (the screen says nothing was left behind). Only ever
+      // the folder THIS run created.
       if (target) {
         try { fs.rmSync(target, { recursive: true, force: true }); }
         catch { /* a tree we cannot remove is not worth failing the report over */ }

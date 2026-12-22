@@ -27,10 +27,8 @@ describe('useOneShotWindow', () => {
   });
 
   it('is open in the FIRST COMMITTED render after the change — no flash frame', () => {
-    // The first version set `open` from useEffect, which runs after the browser
-    // has painted the new state once: one frame of the incoming conversation
-    // fully visible, THEN a fade-in from invisible. A layout effect sees only
-    // committed renders, so this is the sequence the browser can paint.
+    // `open` must not be set in useEffect (a visible frame, then the fade from invisible).
+    // Recording committed renders shows what the browser can paint.
     const committed: boolean[] = [];
     const { rerender } = renderHook(({ k }) => {
       const open = useOneShotWindow(k);
@@ -62,10 +60,7 @@ describe('useOneShotWindow', () => {
   });
 
   it('the default window outlasts the stylesheet\'s --dur-switch, whatever it is', () => {
-    // THE 63% BUG (2026-09-18): the default was a literal 240 written for a 240ms
-    // switch; the switch became 380ms and ChatView, the one caller of the
-    // default, pulled `.switch-arrival` off mid-air. The default now follows the
-    // token, so a future vocabulary change cannot reopen the gap.
+    // The default window follows the --dur-switch token: a literal cut the switch off mid-air.
     resetDefaultMotionWindowForTests();
     document.documentElement.style.setProperty('--dur-switch', '700ms');
     try {
@@ -90,10 +85,7 @@ describe('useOneShotWindow', () => {
   });
 
   it('opens in BOTH directions — one-way callers AND the result', () => {
-    // ChatView must animate a pane arriving and NOT one leaving. The hook does
-    // not know about directions; the call site says which one it wants by
-    // ANDing in the state it cares about. This test pins that pattern, because
-    // it is the whole reason one hook can serve both call sites.
+    // ChatView animates a pane arriving, not leaving, by ANDing its own state at the call site.
     const { result, rerender } = renderHook(
       ({ a }) => useOneShotWindow(a) && a,
       { initialProps: { a: true } },

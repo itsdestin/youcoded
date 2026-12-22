@@ -1,11 +1,7 @@
 // remote-local.ts — the socket door's local mode, used by the Android app's own backend.
 //
-// WHY (2026-10-14, Android clean rebuild P1): the Android app runs this backend headless
-// (headless/headless-boot.ts) and its WebView is the only screen. In local mode the door listens on
-// 127.0.0.1 only, needs no Tailscale or password, and signs in exactly one kind of client: one presenting
-// the token the app generated for this run. That client is the backend's OWNER, so the channel table
-// treats it like a window (serveRemoteChannel's `owner`), and the window-door services a handler may
-// reach for point at the sockets instead.
+// The Android app runs this backend headless; its WebView is the only screen. Local mode listens on 127.0.0.1
+// and signs in only a client with this run's token, which the channel table treats as the OWNER.
 import { timingSafeEqual } from 'crypto';
 import type { DesktopServices } from './ipc/channel-def';
 

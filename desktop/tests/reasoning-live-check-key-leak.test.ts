@@ -6,18 +6,11 @@ import { spawnSync } from 'child_process';
 import { fixtureCatalog, ensureBuilt } from './helpers/reasoning-live-fixtures';
 
 /**
- * KEY GUARD for the paid reasoning check (test-engine/reasoning-live-check.mjs + its worker).
- *
- * The mechanism (key by file, config over stdin, allowlisted worker environment) is the evaluator's, and
- * harness-eval-key-leak.test.ts proves it with a negative control. THIS file proves the NEW script really uses it:
- *  1. it refuses to start with OPENROUTER_API_KEY in its environment, and says nothing of the key;
- *  2. its worker refuses an argv config and a config with no key;
- *  3. END TO END, in the script's own dry run: the scripted model runs a real Bash tool call inside a real HarnessSession
- *     that greps /proc/<orchestrator>, /proc/<worker> (environ, cmdline, `ps eww`) for a canary key. A control process
- *     that really holds the canary in its environment MUST be seen leaking, or the probe proves nothing (the same
- *     negative-control rule as the evaluator's detector).
- *  4. the canary never reaches the printed output or the JSON report.
- */
+* KEY GUARD for the paid reasoning check (test-engine/reasoning-live-check.mjs + worker): it refuses
+* OPENROUTER_API_KEY in its environment, its worker refuses an argv or keyless config, and in a dry run
+* a real Bash call greps /proc for a canary key. A control process that really holds the canary MUST be
+* seen leaking or the probe proves nothing, and the canary never reaches the output or report.
+*/
 const DESKTOP = path.resolve(__dirname, '..');
 const CLI = path.join(DESKTOP, 'test-engine/reasoning-live-check.mjs');
 const WORKER = path.join(DESKTOP, 'test-engine/reasoning-live-check-worker.mjs');

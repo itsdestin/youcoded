@@ -1,8 +1,5 @@
-// Pins the pure finder behind the bottom-of-chat cards, the floater strip and
-// the red session dot (their wiring is not rendered here). Before 2026-09-16 those only
-// looked at the main assistant's own tools in the active turn, so a helper's
-// request — often in a background hire's card several turns up — told the user
-// nothing (the "still pending on their screen" phantom approval).
+// The pure finder behind the bottom-of-chat cards, the floater strip and the red dot: a helper's request may
+// sit in a background hire's card several turns up.
 import { describe, it, expect } from 'vitest';
 import { helperAsksOf, hasHelperAsk } from '../src/renderer/utils/specialist-cards';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
@@ -68,8 +65,8 @@ describe('helperAsksOf', () => {
   });
 });
 
-// Before 2026-12-16 only `Task` cards (our own engine's) were looked at, so a Claude Code helper's request reached its `Agent` card and
-// nothing else: no card at the bottom, no red dot. The payload below is the one captured live (docs/cc-dependencies.md, 2026-11-18, CLI 2.1.327).
+// Claude Code helpers' requests arrive on an `Agent` card, not `Task`. Payload captured live
+// (docs/cc-dependencies.md, CLI 2.1.327).
 describe('a Claude Code helper\'s request', () => {
   const S = 's1';
   const event = (type: string, data: Record<string, unknown>) => ({ type, sessionId: S, uuid: `${type}-${JSON.stringify(data).length}`, timestamp: 1, data }) as unknown as TranscriptEvent;

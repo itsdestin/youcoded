@@ -1,19 +1,8 @@
 // ios-fetch.ts — `fetch` for the iPhone app's backend, built on Node's own http/https modules.
 //
-// WHY this exists (2026-11-25, iPhone app, card #89): the iPhone app runs this backend on the Node build that exists
-// for iOS (nodejs-mobile, Node 18). Apple forbids apps from generating machine code at runtime, so that Node runs
-// with V8's JIT switched off — and with the JIT off, V8 has no WebAssembly at all. Node 18's built-in `fetch`
-// (undici) parses HTTP with a WebAssembly parser, so every built-in fetch on the phone fails with
-// "WebAssembly is not defined". Every provider call, sign-in and download in the backend goes through `fetch`.
-//
-// Node's http/https modules use the C parser and work without WebAssembly, so this is `fetch` rebuilt on them. It
-// returns the platform's own `Response`/`Headers` objects (those classes construct fine without WebAssembly), with a
-// real web ReadableStream body, so streaming replies (server-sent events read through `response.body.getReader()`)
-// behave exactly as with the built-in.
-//
-// Scope: what the backend uses — methods, headers, string/bytes/URLSearchParams/FormData/Blob/stream bodies,
-// AbortSignal, redirects (follow/manual/error), gzip/deflate/brotli. No cookies, no cache, no CORS (a server-side
-// fetch has none of those either).
+// iOS Node runs without V8's JIT, hence without WebAssembly, so built-in `fetch` (undici) always fails there.
+// This is `fetch` on http/https, returning real Response/Headers with a web stream body.
+// Scope: what the backend uses; no cookies, cache or CORS.
 import http from 'http';
 import https from 'https';
 import zlib from 'zlib';

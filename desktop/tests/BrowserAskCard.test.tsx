@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // The Browser's ask card in the chat: one card for both session kinds, with the
 // buttons each kind of ask offers and the answer each sends back.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -51,9 +50,7 @@ describe('Browser ask card', () => {
   });
 
   it('every permission ask is drawn BY ToolCard inside the chat\'s frosted ask bubble (reuse, not a look-alike)', () => {
-    // Destin, 2026-11-02, rejecting two look-alikes: "we should reuse the existing style. why is it
-    // transparent instead of frosted?" The bubble is the same wrapper ChatView puts tool asks in, and
-    // the card is ToolCard's own (data-tool-use-id is ToolCard's root attribute).
+    // The ask reuses the existing look: ChatView's tool-ask bubble and ToolCard's own card.
     for (const kind of ['site', 'form', 'final', 'local'] as const) {
       show({ kind, id: 'p9', host: 'x.example', allowAlways: true, message: 'Question?' });
       const card = document.querySelector('[data-tool-use-id="browser-ask-p9"]');

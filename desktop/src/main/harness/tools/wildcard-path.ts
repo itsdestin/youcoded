@@ -1,12 +1,12 @@
 // What a wildcard in a command could stand for, among the files the floors protect.
 //
-// WHY (2026-12-16): `rm ~/.youcoded/permissions.json` asked, `rm ~/.youcode?/permissions.json` did not, because the floors compared the
-// text as typed. This gives back the plain paths such a word could turn into, and each floor runs its OWN plain check on them. So there
-// is still one answer to "is this file protected", and a wildcard is judged exactly like the path it could name.
+// `rm ~/.youcode?/permissions.json` must ask like the plain path does. This returns
+// the plain paths a wildcard word could name, and each floor runs its OWN check on
+// them, so there is one answer to "is this protected".
 //
-// WHAT COUNTS: a wildcard says something about the name it could match: a typed dot (`.e*`), or letters (`*.pem`, `id_*`). `cat *` or
-// `src/*` names nothing, so it is not read as naming every secret there is. It is not looked up on disk, for the same reason the plain
-// check is not: the answer must not change between the question and the run.
+// A wildcard counts only if it says something (a typed dot or letters): `cat *`
+// names nothing. Not looked up on disk, so the answer cannot change between the
+// question and the run.
 import { namePiecesMatch, readPieces, type NamePiece } from '../../../shared/wildcard-match';
 import * as path from 'node:path';
 import { expandHome, fromHere, knownFolder, type Word } from '../../../shared/shell-words';
@@ -133,8 +133,7 @@ export function wildcardPaths(word: Word, base: string | null, home: string, pla
   return [...found];
 }
 
-/** These places and every folder on the way to one: `cd ~/.claud?` protects nothing yet, but the next relative name may. */
-/** Worked out once per check, not once per `cd`. */
+/** These places and every folder on the way to one (`cd ~/.claud?`). Computed once per check. */
 export const onTheWayTo = (places: readonly Place[]): Place[] =>
   [...new Map(places.flatMap((place) => place.map((_, i) => [place.slice(0, i + 1).join('/'), place.slice(0, i + 1)] as const))).values()];
 

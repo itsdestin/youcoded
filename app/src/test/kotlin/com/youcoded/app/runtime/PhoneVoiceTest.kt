@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Read aloud's phone voice (card 267 task 9): which sentence a spoken-utterance report means, when a reading is over, and long sentences. */
+/** Which sentence a report means, when a reading is over, and long sentences. */
 class PhoneVoiceTest {
     @Test fun `an utterance id carries the reading, its generation, the sentence and the part`() {
         assertEquals("r_ab12:4:3:0", PhoneVoiceIds.make("r_ab12", 4, 3, 0))

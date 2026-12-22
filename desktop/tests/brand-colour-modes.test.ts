@@ -3,23 +3,9 @@ import { readdirSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { readSource } from './helpers/guard-scope';
 
-/**
- * Provider brand colours must be readable on EVERY theme, including ones that
- * do not exist yet.
- *
- * WHY THIS EXISTS. The --brand-* colours were originally written only inside the
- * four [data-theme="<slug>"] blocks. Those blocks match the four built-in slugs
- * and nothing else, so every community theme silently inherited the :root
- * (light) set no matter how dark it was. Measured 2026-08-31, before the fix:
- * all seven published community themes failed 4.5:1 on the model chip, and the
- * three dark ones sat at 2.25-2.38:1 — dark green on near-black. Nothing caught
- * it, because scripts/audit-theme-contrast.mjs audits foreground/background
- * token pairs and has no idea brand colours exist.
- *
- * The fix keys the colours off `data-theme-mode`, which theme-engine sets from
- * the manifest's required `dark` boolean. This test pins the three things that
- * fix depends on, so re-introducing a slug-only brand colour fails here.
- */
+/** Provider brand colours must be readable on every theme, including community ones: they key off
+ *  `data-theme-mode` (from the manifest's `dark`), never built-in theme slugs, which leave community themes
+ *  on the :root light set. The contrast audit script does not know brand colours. */
 
 const stylesDir = resolve(__dirname, '..', 'src', 'renderer', 'styles');
 const globalsCss = readSource(join(stylesDir, 'globals.css'));
@@ -86,37 +72,14 @@ describe('provider brand colours', () => {
   });
 });
 
-// The published community themes are the population that actually broke.
-// Audited when the sibling checkout is present; skipped (not failed) when it is
-// not, the same contract as scripts/audit-theme-contrast.mjs.
-//
-// WHAT THE MODE FIX DID AND DID NOT DO — measured 2026-08-31, all 11 brands x 7
-// published themes = 70 combinations:
-//
-//   before   55 of 70 unreadable
-//   after    25 of 70 unreadable
-//
-// The 30 it repaired are ALL of the dark themes: they were being served the
-// light set, which is the bug this fix is about, and they now sit at 5.65:1 or
-// better. The 25 that remain are the four LIGHT community themes, which were
-// never mis-served — they already got the light set. Those values were tuned
-// against the built-in Light theme's #EAEAEA panel, and a pale tinted panel
-// (kuromi-dreamer's #D4C5E6) is simply a different background. Fixing them means
-// either darkening the light set, which would restyle the built-in Light and
-// Creme themes, or deriving the colour against the live panel at runtime.
-// Neither was in scope here. Tracked in ROADMAP.md.
+// The published community themes, checked when the sibling checkout is present. Dark themes pass on the
+// fixed sets; some LIGHT community themes (pale tinted panels) do not, because the light set is tuned to
+// the built-in Light panel.
 const themesRoot = resolve(__dirname, '..', '..', '..', 'wecoded-themes', 'themes');
 
-/** NOTE (2026-11-13, card #135 / C-8): this measures the FIXED sets. The gap below is closed at runtime
- *  — theme-engine's computeBrandTokens darkens each colour per theme (tests/brand-colour-adjust.test.ts
- *  proves every published theme clears 4.5:1 after that). The list stays so the fixed sets cannot regress.
- *  Brand/theme combinations still under 4.5:1 — BY NAME, not a count. The residue
- *  may shrink, never grow unnoticed. WHY a list (2026-09-24): this was a ceiling of
- *  25, and Morning Rounds (published 2026-09-22) added two combinations the day it
- *  landed; a count cannot say whether a new theme brought them or an old combination
- *  regressed, and it would have to be raised by hand for every light theme. A named
- *  list answers both. Morning Rounds' two are listed as the same light-set gap as
- *  the rest (the ROADMAP item, not a new defect). */
+/** Measures the FIXED sets; theme-engine's computeBrandTokens darkens per theme at runtime
+ *  (tests/brand-colour-adjust.test.ts). Combinations still under 4.5:1 are listed by name, so the residue
+ *  cannot grow or swap unnoticed. */
 const KNOWN_LIGHT_THEME_GAP = new Set([
   ...['claude', 'openai', 'kimi', 'meta', 'mistral', 'perplexity'].map((b) => `cotton-candy-sky --brand-${b}`),
   ...['claude', 'openai', 'google', 'qwen', 'kimi', 'deepseek', 'meta', 'mistral', 'perplexity'].map((b) => `kuromi-dreamer --brand-${b}`),

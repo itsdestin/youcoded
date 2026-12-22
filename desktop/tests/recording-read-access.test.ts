@@ -1,5 +1,5 @@
-// Recordings (card 267 task 10, owner 2026-12-19): a recording lives in the app's own per-chat folder, outside every project, so the sent card must still be able to
-// read it back (after a restart, on the computer and on a paired phone within its caps) — and that must not become a way to read other files in the app's folder.
+// A recording lives in the app's own per-chat folder, outside every project: the sent card must read it
+// back (after restart, and on a paired phone within caps) without opening other files in that folder.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
 import * as os from 'os';
@@ -41,7 +41,7 @@ describe('reading a recording back from the app\'s own folder', () => {
     await fs.symlink(secret, link);
     expect(((await readArtifactBytes(link)) as any).ok).toBe(false);
   });
-  // Review 2026-12-19: ~/.youcoded may itself be a link (a home on another disk).
+  // ~/.youcoded may itself be a link (a home on another disk).
   it('still reads when ~/.youcoded is a link to another place', async () => {
     const { readArtifactBytes } = await import('../src/main/artifacts/read-service');
     const real = path.join(root, 'elsewhere', 'ycd');

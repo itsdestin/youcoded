@@ -22,25 +22,23 @@ export function createConversationQueueActions(o: Options) {
   ack: async (sid,token) => { const r=await action(sid,{kind:'ack',token}); if(r.status!=='done')throw Error('Edit acknowledgement unconfirmed'); },
   cancel: async (sid,token) => { const r=await action(sid,{kind:'cancel',token}); if(r.status!=='done')throw Error('Edit cancellation unconfirmed'); },
  }, composer: { snapshot:()=>o.composer()?.queueDraftSnapshot(), fillIfCurrent:(before,text,files)=>o.composer()?.fillQueuedDraftIfCurrent(before,text,files)??false } });
- // WHY (review A5): the computer's own text ("Stale send epoch…", "Edit acknowledgement unconfirmed") is for the console; the person
- // sees one plain sentence, in the strip of the chat the queued message belongs to (not whichever chat is open when the answer lands).
- // WHY the native branches use it too (review F4): the same failure must read the same way in both kinds of chat, and show in the chat the message belongs to.
+ // The computer's error text goes to the console; the person sees one plain sentence in
+ // the chat the queued message belongs to, not whichever chat is open.
  const failure = (sid: string, e: unknown) => { console.warn('[queue-action] not confirmed:', e); raiseNotice(sid,'warn','queue-action-unconfirmed',QUEUE_ACTION_UNSURE); };
- // WHY no Antigravity arm: its waiting rows are renderer-local with no Cancel / Edit / Send now (ChatView withholds the three callbacks), so nothing here is reached for it;
- // main/ipc/queue.ts also answers 'unavailable' for any provider whose caps say supportsQueue false.
+ // Antigravity never reaches here: its waiting rows have no Cancel / Edit / Send now.
  return {
   cancel: async (sid: string,id: string) => {
    if(o.provider(sid)==='native'){const ok=await window.claude.native.queueRemove(sid,id);o.dispatch({type:'QUEUED_MESSAGE_REMOVED',sessionId:sid,queueId:id});if(!ok)failure(sid,'native queueRemove: already sending');return;}
    try{const kind=o.session(sid)?.queuedMessages.find(q=>q.queueId===id)?.status==='uncertain'?'dismiss':'remove';const r=await action(sid,{kind,itemId:id});if(r.status!=='done')throw Error('message'in r?r.message:'Queue removal was not confirmed.');
-    // WHY (2026-10-22): a dismissed unconfirmed message's words go back into THIS screen's message box (the listener fills only an empty one), so nothing is lost and resending is the person's own choice.
+    // A dismissed unconfirmed message goes back into this screen's empty message box.
     if(r.restore){const detail:{sessionId:string;text:string;paths:string[];restored?:boolean}={sessionId:sid,text:r.restore.text,paths:[...r.restore.attachments]};window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail}));
-     // The box already held a draft (it is never overwritten): keep the words reachable instead of losing them silently.
+     // The box holds a draft (never overwritten): keep the words reachable.
      if(!detail.restored&&r.restore.text.trim()){void navigator.clipboard?.writeText(r.restore.text).catch(()=>{});o.toast('Your message box wasn\'t empty, so the dismissed message was copied to the clipboard.');}}}catch(e){failure(sid,e);}
   },
   edit: async (sid: string,id: string,text: string) => {
    if(o.provider(sid)==='native'){
     if(o.composer()?.hasDraft()){o.toast('Finish or clear your current draft first.');return;}
-    // WHY (card #62 fault c): the strip's text has the file paths joined in front of the words; split them back so the box gets the words and the files return as chips. A message with no files fills exactly as before.
+    // The strip's text has file paths joined in front: split them so files return as chips.
     const draft=nativeQueuedDraft(text,o.session(sid)?.queuedMessages.find(q=>q.queueId===id)?.attachments);
     const ok=await window.claude.native.queueRemove(sid,id);o.dispatch({type:'QUEUED_MESSAGE_REMOVED',sessionId:sid,queueId:id});if(!ok){o.toast('Already sending — too late to edit.');return;}
     if(draft.paths.length)o.composer()?.fillDraft(draft.text,draft.paths);else o.composer()?.fillDraft(text);return;

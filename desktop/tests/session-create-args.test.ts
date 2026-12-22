@@ -1,9 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildSessionCreateArgs } from '../src/shared/session-create-args';
 
-// The four native/claude conditionals every `session.create` caller used to
-// hand-write. Each bullet below was a real defect in the buddy floater's copy
-// before 2026-09-10, so these are regressions-in-waiting, not documentation.
+// The native/claude conditionals of every `session.create` caller, in one place.
 
 describe('buildSessionCreateArgs', () => {
   it('a claude session carries its alias and its skip-permissions flag', () => {

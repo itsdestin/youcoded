@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// A native session gets no terminal (xterm + WebGL context) until its terminal
-// view is first selected; a Claude Code or shell session gets one at once
-// (2026-09-16 audit W15).
+// A native session gets no terminal (xterm + WebGL context) until its terminal view is first selected.
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';

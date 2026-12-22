@@ -1,6 +1,5 @@
-// phone-abilities.test.ts — the phone abilities Destin approved on 2026-09-30 / 2026-09-11 (one-core R6-1).
-// Each one was a refusal; each test shows the refusal is GONE (the handler runs for a phone). tests/phone-open-set.test.ts pins that
-// nothing ELSE opened. The instruction-file read gets the most care: it reads a file off the computer, so the phone deny list applies.
+// Phone abilities that are open to a phone (the handler runs for it); tests/phone-open-set.test.ts pins
+// that nothing ELSE is. The instruction-file read reads off the computer, so the phone deny list applies.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -49,7 +48,7 @@ describe('the theme marketplace from a phone: browse, install, remove, update an
     expect(out.payload).toEqual({ prUrl: 'https://x/pr/1', prNumber: 1 });
     expect(t.publishTheme).toHaveBeenCalledTimes(1);
     expect(t.publishTheme.mock.calls[0]).toEqual(['golden']);
-    // The state read the Publish sheet needs (already open for review, published, ready) answers too, so the phone shows what the computer shows.
+    // The Publish sheet's state read answers too, so the phone shows what the computer shows.
     expect(await phone('theme-marketplace:resolve-publish-state', { slug: 'golden' })).toEqual({ reply: true, payload: { kind: 'draft' } });
   });
   it('the real provider refuses every slug that is not a plain name, and a theme that is not already on the computer, for a publish from a phone', async () => {
@@ -90,31 +89,24 @@ describe('skills:update from a phone', () => {
   });
 });
 
-describe('rate, vote, comment, report and the install count from a phone, as the owner', () => {
-  it('the write channels reach the owner\'s signed-in client; config, cache and the file viewer stay refused', async () => {
+describe('vote, comment and the install count from a phone, as the owner', () => {
+  it('the write channels reach the owner\'s signed-in client; config and the file viewer stay refused', async () => {
     const client: any = {
-      postRating: vi.fn(async () => ({ ok: true })), deleteRating: vi.fn(async () => ({ ok: true })),
       setThumb: vi.fn(async () => ({ vote: 1, thumbs_up: 3, thumbs_down: 0, extra: 'dropped' })), getThumb: vi.fn(async () => ({ vote: 0, thumbs_up: 3, thumbs_down: 0 })),
       postComment: vi.fn(async () => ({ id: 'c1', hidden: false, leak: 'x' })), toggleThemeLike: vi.fn(async () => ({ liked: true })),
-      postReport: vi.fn(async () => ({ ok: true })), postInstall: vi.fn(async () => ({ ok: true })),
+      postInstall: vi.fn(async () => ({ ok: true })),
     };
     bindAccountDeps({ store: {} as any, client, installedSkillSource: null });
-    expect(await phone('marketplace:rate', { pluginId: 'p', rating: 5 })).toMatchObject({ reply: true });
-    expect(client.postRating).toHaveBeenCalledWith({ pluginId: 'p', rating: 5 });
-    await phone('marketplace:rate:delete', { pluginId: 'p' });
-    expect(client.deleteRating).toHaveBeenCalledWith('p');
     expect(await phone('marketplace:thumb', { plugin_id: 'p', value: 1 })).toMatchObject({ reply: true });
     expect(await phone('marketplace:thumb:get', { plugin_id: 'p' })).toMatchObject({ reply: true });
     expect(await phone('marketplace:comment', { plugin_id: 'p', body: 'nice' })).toMatchObject({ reply: true });
     expect(client.postComment).toHaveBeenCalled();
     await phone('marketplace:theme:like', { themeId: 't' });
     expect(client.toggleThemeLike).toHaveBeenCalledWith('t');
-    // R6-3: the Report button and the install count (the old refusals are gone)
-    expect(await phone('marketplace:report', { rating_user_id: 'u', rating_plugin_id: 'p', reason: 'spam' })).toMatchObject({ reply: true });
-    expect(client.postReport).toHaveBeenCalledWith({ rating_user_id: 'u', rating_plugin_id: 'p', reason: 'spam' });
+    // The install count
     expect(await phone('marketplace:install', { pluginId: 'p' })).toMatchObject({ reply: true });
     expect(client.postInstall).toHaveBeenCalledWith('p');
-    for (const name of ['marketplace:invalidate-cache', 'marketplace:read-component']) {
+    for (const name of ['marketplace:read-component']) {
       expect(await phone(name, {}), name).toEqual(refusalOf(name));
     }
   });
@@ -245,7 +237,7 @@ describe('the instruction-file read for a phone (answer 9), under the R3-SEC pho
     it('only a regular file up to 1 MB: a named pipe and an oversize file are refused', async () => {
       const big = tmp(); mkSkill(big, 'mine', 'x'.repeat(1024 * 1024 + 1));
       expect(((await ask('skill', ctxFor({ s1: big }), 's1', 'mine')) as any).payload).toEqual({ error: 'too-large' });
-      // A named pipe: the computer's skill scan no longer opens it (it used to hang here), and the phone's own read refuses it.
+      // A named pipe: the skill scan must not open it (it would hang), and the phone's read refuses it.
       if (process.platform !== 'win32') {
         const pdir = tmp(); const psd = mkSkill(pdir);
         fs.rmSync(path.join(psd, 'SKILL.md'));
@@ -342,7 +334,7 @@ describe('native sessions from a phone: remote access is identical to the deskto
   });
   it('only that one capability changed in the handshake', () => {
     const c: any = authOkMessage({ deviceId: 'd' }).capabilities;
-    expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: false, themePictures: false, themeRigs: false, terminalScreenRead: false, buddy: false, projectWrites: false, contentSearch: false, sessionRecord: true, nativeSessions: true });
+    expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: false, themePictures: false, themeRigs: false, buddy: false, projectWrites: false, contentSearch: false, sessionRecord: true, nativeSessions: true });
   });
 });
 

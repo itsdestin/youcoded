@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// media-phone-policy.test.ts — who may do what with made media, on each kind of screen (card 267 task 11, technical design §11, the "allow" column).
-// Three screens: the computer's own window, the Android app on its own phone backend, and a paired phone / remote browser. Every row is pinned twice: the
-// channel the backend refuses or serves, and the button the screen shows or hides (so a refused call is never a dead button).
+// Who may do what with made media: the computer's window, the Android app, a paired phone / browser. Each row is pinned
+// twice (channel refused or served; button hidden or shown), so a refused call is never a dead button.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { CHANNEL_TABLE } from '../src/main/ipc/channel-table';
 import { serveRemoteChannel } from '../src/main/ipc/channel-table';

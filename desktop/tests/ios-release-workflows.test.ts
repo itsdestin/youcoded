@@ -1,7 +1,6 @@
 /* eslint-disable no-template-curly-in-string -- WHY: assertions check literal GitHub Actions expressions, not JavaScript interpolation. */
-// How the iPhone app is built and handed out (docs/ios-runtime.md, "Signing, TestFlight and the two copies").
-// WHY pinned: until 2026-12-16 all of it started from pushes to one working branch, so it would have gone silently dead
-// the day that branch was deleted, and the test iPhone's hardware ID was printed in public build logs.
+// How the iPhone app is built and handed out (docs/ios-runtime.md, "Signing, TestFlight and the two copies"): triggers
+// must not hang on a deletable branch, and device identifiers stay out of public logs.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -35,7 +34,7 @@ describe('iPhone builds', () => {
   });
 
   it('test builds sign with their own key holder; only releases reach the publishing key', () => {
-    // A work branch's test build must never reach the key that uploads to TestFlight (Destin, 2026-12-21).
+    // A work branch's test build must never reach the TestFlight upload key.
     expect(workflow('ios-cable').jobs.build.environment).toBe('ios-test-builds');
     expect(workflow('ios-testflight').jobs.upload.environment).toBe('macos-signing');
     expect(text('ios-cable')).not.toMatch(/environment:\s*macos-signing/);
@@ -52,7 +51,7 @@ describe('iPhone builds', () => {
     expect(workflow('ios-cable').jobs.build.env).not.toHaveProperty('IOS_TEST_DEVICE_UDID');
   });
 
-  // GPL source offer (legal review 2026-12-21, item 1): every build uploaded to TestFlight gets its source published.
+  // GPL source offer: every TestFlight build gets its source published.
   it('every TestFlight build gets a source release, and a source failure can never stop the upload', () => {
     const w = workflow('ios-testflight');
     const src = w.jobs.source;
@@ -81,7 +80,6 @@ describe('iPhone builds', () => {
     expect(readSource(join(root, 'desktop', 'src', 'renderer', 'components', 'AboutPopup.tsx'))).toContain('iosSourceUrl(version, build)');
   });
 
-  // Fresh-review fixes, 2026-12-21.
   it('the source release stays a draft until its files are on it, and the image must be readable', () => {
     const src = workflow('ios-testflight').jobs.source;
     const runs = src.steps.map((s: any) => s.run ?? '').join('\n');

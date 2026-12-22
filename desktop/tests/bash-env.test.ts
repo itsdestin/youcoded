@@ -1,16 +1,6 @@
-// bash-env.test.ts — admin-password design §2.3/§11 task 5: the Bash tool's
-// own half of the sudo wiring — SUDO_ASKPASS/YOUCODED_ASKPASS_SOCKET/
-// YOUCODED_ASKPASS_RUNTIME applied AFTER shellEnv/persistent_env, never
-// persisted, and the NODE_OPTIONS-class drop. No real askpass server or
-// sudo runs here — just env-var plumbing through a real `bash -c`.
-//
-// Review fix (task 5 review, T5-1/T5-2): `ADMIN_ENV.SUDO_ASKPASS` used to be
-// hand-written to a value pointing at `askpass.cjs` — the exact wrong value
-// the real wiring shipped with (SUDO_ASKPASS must be the executable wrapper
-// `youcoded-askpass`, never the non-executable `askpass.cjs` it eventually
-// execs into). Built from the REAL production resolver
-// (`ipc-handlers.ts`'s `resolveAskpassPaths`) instead, so this fixture can
-// never silently diverge from what the app actually wires again.
+// The Bash tool's sudo wiring: SUDO_ASKPASS and the askpass variables applied after shellEnv and
+// persistent_env, never persisted. Only env plumbing through a real `bash -c`. ADMIN_ENV comes from the
+// real resolveAskpassPaths, so it cannot drift (SUDO_ASKPASS must be the wrapper, not askpass.cjs).
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -19,13 +9,8 @@ import { BashTool } from '../src/main/harness/tools/bash';
 import { settleAdminCapability, resetAdminCapabilityForTests } from '../src/main/harness/admin-capability';
 import type { ToolContext } from '../src/main/harness/tools/types';
 
-// `ipc-handlers.ts` imports `./main`, which runs module-scope side effects
-// (`installCrashDiagnostics(app)`, an `app.on(...)` call) the instant it is
-// imported — a resolver-only `{isPackaged, getAppPath}` stub throws before
-// `resolveAskpassPaths` is even reachable (observed: passes run alone,
-// fails when other files' fuller electron mocks share this worker's module
-// registry first). Same comprehensive shape `tearoff-handoff.test.ts` and
-// `admin-password-wiring.test.ts` already need for the same reason.
+// ipc-handlers.ts imports ./main, whose module-scope side effects need a full electron mock even when this
+// file runs alone.
 vi.mock('electron', () => {
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindowMock.getAllWindows = vi.fn(() => []);
@@ -183,10 +168,7 @@ describe('Bash env — the sudo askpass variables', () => {
   });
 
   it('a command CAN still override the vars for its own process — the app is simply never asked', async () => {
-    // `export` (not a prefix assignment) so the SAME shell's own expansion
-    // of $SUDO_ASKPASS below sees the new value — a prefix assignment
-    // (`VAR=x cmd "$VAR"`) is expanded by the shell BEFORE it applies to
-    // cmd's own environment, which would test bash semantics, not this code.
+    // `export`, not a prefix assignment, or the shell expands $SUDO_ASKPASS before applying it.
     const ctx = makeCtx({ adminPasswordEnv: ADMIN_ENV });
     const r = await BashTool.execute({ command: 'export SUDO_ASKPASS=/its/own/helper\necho "$SUDO_ASKPASS"' }, ctx);
     expect(r.text).toContain('/its/own/helper');
@@ -207,11 +189,8 @@ describe('Bash env — the sudo askpass variables', () => {
     expect(started[0].env.YOUCODED_ASKPASS_SOCKET).toBe(ADMIN_ENV.YOUCODED_ASKPASS_SOCKET);
   });
 
-  // F2 (code review): a plain foreground admin command never touches
-  // ShellRegistry at all — `ctx.shells.clearAccepted` is the one signal that
-  // tells the per-session ShellRegistry this toolCallId's "accepted" mark
-  // (if any) is done, so `acceptedToolCallIds` does not leak one entry per
-  // approved sudo for the life of the session.
+  // A plain foreground admin command never enters ShellRegistry, so clearAccepted is what stops
+  // acceptedToolCallIds leaking.
   it('calls ctx.shells.clearAccepted with this call\'s toolCallId when a foreground command exits normally', async () => {
     const clearAccepted = vi.fn();
     const ctx = makeCtx({ toolCallId: 'call-123', shells: { clearAccepted } as any });
@@ -229,9 +208,7 @@ describe('Bash env — the sudo askpass variables', () => {
   });
 });
 
-// F1 (code review), redesigned 2026-09-26: which of the three settled
-// AdminCapability sentences shows must say the true thing for THIS machine
-// instead of unconditionally claiming sudo works with a password.
+// The description says the true thing about sudo for this machine's AdminCapability.
 describe('Bash description — reflects the settled AdminCapability (F1)', () => {
   beforeEach(() => {
     resetAdminCapabilityForTests(); // settleAdminCapability is idempotent-once — reset before EVERY settle below
@@ -277,24 +254,13 @@ describe('Bash description — reflects the settled AdminCapability (F1)', () =>
   });
 
   it('defaults to the no-password-only sentence when read before anything ever settled', () => {
-    // resetAdminCapabilityForTests() above leaves capability unsettled —
-    // matches getSettledAdminCapability()'s own documented fallback, which
-    // should be unreachable in production (session creation gates on
-    // adminCapabilityReady()) but must still be the conservative answer.
+    // Unsettled capability gives the conservative answer.
     const d = BashTool.description;
     expect(d).toContain('`sudo` only works here when the command needs no password (NOPASSWD)');
   });
 
-  // Task 3 (Destin, 2026-09-26): resuming a conversation in a fresh app
-  // process — possibly on a DIFFERENT machine — must get THAT machine's
-  // answer, never anything stored with the conversation. There is no
-  // per-session cache to defeat here (BashTool.description is a plain
-  // getter reading admin-capability.ts's one module-level value, and
-  // harness-session.ts's buildAiTools() re-reads `.description` fresh on
-  // EVERY turn — grep confirms no conversation/session store field ever
-  // holds an AdminCapability or description string); this test pins that
-  // by proving the SAME BashTool object carries zero memory of a PRIOR
-  // machine's settle once a fresh process's own settle lands.
+  // Resuming on another machine gets THAT machine's answer: BashTool.description is a live getter and no
+  // session stores it.
   it('resume on another machine: a fresh process\'s settled capability wins over any prior machine\'s answer', () => {
     settleAdminCapability('card'); // "process A" — e.g. the machine the conversation started on
     expect(BashTool.description).toContain('the user types their admin password in a card');

@@ -1,9 +1,6 @@
-// Tests for the catch-up RECONCILER (Phase 2a design §1, Task 4). Sessions run
-// OUTSIDE the app (bare `claude` in a terminal) never fire the live transcript-
-// event path, so on startup + a slow periodic tick we scan ~/.claude/projects
-// and upsert records for whatever we find. REAL temp dirs (fs.mkdtempSync) — no
-// fs mocking — because the whole point is real transcript reads + the real store
-// (locked read-modify-write on disk). Fixture style mirrors session-browser.test.ts.
+// The catch-up RECONCILER: sessions run outside the app never fire the live transcript path, so a startup and
+// periodic scan of ~/.claude/projects upserts records. REAL temp dirs: the point is real reads and the real
+// store (locked read-modify-write).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -23,9 +20,8 @@ function jsonlLine(obj: Record<string, unknown>): string {
 }
 
 /**
- * Write a realistic minimal transcript (meta + user prompt + long assistant
- * reply, >500 bytes) into <projectsDir>/<slug>/<sid>.jsonl. Returns the path so
- * a test can clobber its mtime (the load-bearing mtime-vs-content assertion).
+ * Write a minimal realistic transcript (>500 bytes) into <projectsDir>/<slug>/<sid>.jsonl and return the path,
+ * so a test can clobber its mtime.
  */
 function writeTranscript(projectsDir: string, slug: string, sid: string, opts: {
   firstUserText?: string;
@@ -241,11 +237,8 @@ describe('reconcile — per-file isolation', () => {
 });
 
 describe('reconcile — exact projectKey from known folders', () => {
-  // The whole-branch review's Finding 1: the slug-last-segment truncation
-  // ('...-youcoded-dev' → 'dev') disagrees with the live path's basename(cwd)
-  // key ('youcoded-dev'), producing an orphan duplicate space transcript and a
-  // cross-device materialize gap. When this device KNOWS the folder, the exact
-  // basename is recovered from its slug.
+  // Truncating the slug to its last segment ('…-youcoded-dev' → 'dev') disagrees with the live path's
+  // basename(cwd) key and creates an orphan duplicate, so a known folder recovers the exact basename.
 
   it('recovers the exact folder name (not the truncation) for a known hyphenated folder', async () => {
     // A realistic hyphenated project path; slug is derived the same way CC would
@@ -297,14 +290,9 @@ describe('reconcile — exact projectKey from known folders', () => {
 });
 
 describe('reconcile — foreign-slug symlinks (legacy machinery) are skipped', () => {
-  // Found by the single-machine dev smoke test on a real ~/.claude/projects: the
-  // LEGACY sync / resume-browser machinery symlinks a session's real transcript
-  // into the HOME-dir project slug ('C--Users-desti/<id>.jsonl' ->
-  // '../C--Users-desti-<proj>/<id>.jsonl'; 687 such symlinks observed, all in the
-  // home slug). Following them tagged EVERY linked conversation with the home
-  // basename ('desti') and bucketed all transcripts together. The reconciler must
-  // detect the symlink (via lstat, which does NOT follow) and skip it, processing
-  // the REAL transcript in its true cwd slug instead. NOT a Claude Code behavior.
+  // Legacy sync symlinks a transcript into the HOME-dir slug; following it would bucket every linked
+  // conversation under the home basename. Detect with lstat and process the real file in its own slug.
+  // Not a Claude Code behavior.
 
   // Windows file symlinks need Developer Mode / admin; skip these tests where the
   // OS forbids symlink creation (they run on CI/POSIX and on dev machines with it
@@ -359,10 +347,8 @@ describe('reconcile — foreign-slug symlinks (legacy machinery) are skipped', (
   });
 });
 
-// Perf (2026-09-23): the scan runs at startup and every 30 minutes over EVERY
-// transcript ever written, on the main process. It must not block the main
-// thread with synchronous fs calls, and an unchanged transcript must not be
-// tail-read again — while the results stay exactly what they were.
+// The scan covers every transcript on the main process, so it must not use synchronous fs calls or tail-read
+// an unchanged transcript again.
 describe('reconcile — main-thread cost', () => {
   it('makes no synchronous fs call while scanning', async () => {
     writeTranscript(projectsDir, 'C--proj-alpha', SID_A);

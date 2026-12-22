@@ -1,9 +1,6 @@
-// Pins scripts/verify-mac-signature.sh — the CI check that stops an unsigned Mac app
-// from shipping (six weeks of unopenable builds went out with every check green before
-// it existed, 2026-07-23 → 2026-09-03). Runs on any OS: `codesign` and `PlistBuddy`
-// are replaced by tiny stand-in scripts via the CODESIGN / PLISTBUDDY env hooks, so
-// what is under test is the script's own logic — which cases it rejects, and that
-// every rejection carries a readable reason instead of a bare non-zero exit.
+// Pins scripts/verify-mac-signature.sh, the CI check that stops an unsigned Mac app
+// shipping. `codesign` and `PlistBuddy` are stand-ins via CODESIGN / PLISTBUDDY, so every
+// rejection and its readable reason are tested on any OS.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawnSync } from 'child_process';
 import fs from 'fs';

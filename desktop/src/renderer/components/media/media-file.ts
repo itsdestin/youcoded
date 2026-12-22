@@ -1,12 +1,9 @@
-// Loading a made file by media id (card #267, design §8): media:info (name, maker, cost, size) then media:read (the bytes).
+// Loading a made file by media id: media:info (name, maker, cost, size) then media:read (the bytes).
 //
-// WHY a cache keyed by chat + media id: the chat list unmounts rows that scroll away; without it every scroll back would re-read a multi-megabyte
-// picture through the bridge.
-// WHY object addresses (blob:) and not data: addresses (R5): a data address is the picture as base64 TEXT (a third bigger than the file) and lives
-// as long as anything holds it; a blob is the bytes once, and is let go (revoked) when its entry is evicted. An entry still on screen is never evicted.
-// WHY a synchronous "resolved" map beside the promise cache (R4 / performance rule 12): a promise can only be read a frame late. A row that scrolls
-// back in starts from the resolved value, so it paints the picture itself on its first frame and the chat does not jump. And the size is reported as
-// soon as media:info answers, so even a first load reserves the right height before the bytes arrive.
+// Cached by chat + media id: rows that scroll away unmount, and re-reading a multi-megabyte picture is costly.
+// blob: addresses, not data: (a third bigger and alive as long as anything holds it), revoked on eviction;
+// an entry on screen is never evicted. A synchronous "resolved" map beside the promise cache lets a row that
+// scrolls back paint on its first frame, and the size is reported once media:info answers (performance rule 12).
 import { useEffect, useState } from 'react';
 import type { MediaInfoResult, MediaReadResult } from '../../../shared/media-types';
 import { wavPeaks } from './media-audio';
@@ -24,7 +21,7 @@ interface LoadedMedia {
 /** `size` is the picture's own width/height once media:info has answered, so the placeholder can already have the right shape. */
 export type MediaLoad = { state: 'loading'; size?: { width: number; height: number } } | { state: 'gone' } | { state: 'ready'; media: LoadedMedia };
 
-/** WHY a cap on audio: a sound is decoded for its wave and held as a blob; the largest speech either maker can send (4,000 characters) is about 15 MB, so 20 MB is generous, and anything bigger is named instead of loaded. */
+/** The largest speech a maker sends is about 15 MB; anything over this is named instead of loaded. */
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const CACHE_MAX = 12;
 /** Beyond this the oldest unused pictures are let go even if there are fewer than CACHE_MAX of them. */
@@ -37,10 +34,10 @@ const bridge = () => (window as any).claude?.media as { info: (s: string, m: str
 const keyOf = (sessionId: string, mediaId: string) => `${sessionId}:${mediaId}`;
 
 function blobUrl(mime: string, data: { bytes?: Uint8Array; base64?: string }): { url: string; bytes: number; peaks?: number[] } {
-  // WHY bytes first: the desktop door hands them over ready; base64 is only the phone / remote-browser door (see MediaReadResult).
-  // WHY Uint8Array.from over the decoded string and not an index loop: the engine runs it natively, and a few megabytes of audio no longer hold the page for a visible moment.
+  // Bytes first: the desktop hands them over ready; base64 is the phone/browser door. Uint8Array.from, not an
+  // index loop: native, so a few MB do not stall the page.
   const arr: Uint8Array<ArrayBuffer> = (data.bytes as Uint8Array<ArrayBuffer> | undefined) ?? Uint8Array.from(atob(data.base64 ?? ''), (c) => c.charCodeAt(0));
-  // WHY here: the bytes are in hand now and nowhere else; a sound's wave costs one pass over them and is kept with the entry (nothing re-reads the audio later).
+  // A sound's wave is read now, while the bytes are in hand, and kept with the entry.
   const peaks = mime.startsWith('audio/') ? wavPeaks(arr) ?? undefined : undefined;
   return { url: URL.createObjectURL(new Blob([arr], { type: mime })), bytes: arr.length, ...(peaks ? { peaks } : {}) };
 }
@@ -88,8 +85,7 @@ function entryFor(sessionId: string, mediaId: string): Entry {
       fresh.resolved = r;
       // A failed load must not be remembered: the next mount asks again.
       if (r.state === 'gone' && cache.get(key) === fresh) cache.delete(key);
-      // WHY not a video still being made: its answer changes the moment it finishes, and a remembered "making" would hold the card on the
-      // progress line after the file exists.
+      // Not a video still being made: a remembered "making" would hold the progress line after the file exists.
       if (r.state === 'ready' && r.media.info.jobState === 'making' && cache.get(key) === fresh) cache.delete(key);
       evict(); // its bytes now count toward the limit
       return r;
@@ -114,7 +110,7 @@ export function useMediaFile(sessionId: string, mediaId: string): MediaLoad {
   useEffect(() => {
     let live = true;
     const e = entryFor(sessionId, mediaId);
-    e.refs++; // WHY before evict(): the file about to be shown must never be the one let go
+    e.refs++; // before evict(): the file about to be shown must never be the one let go
     evict();
     const sized = (i: Info) => { if (live && i.width && i.height) setValue((v) => (v.state === 'loading' ? { state: 'loading', size: { width: i.width!, height: i.height! } } : v)); };
     if (e.resolved) setValue(e.resolved);

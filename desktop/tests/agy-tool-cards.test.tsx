@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// What a person reads on an Antigravity card, above all before they approve one. Recordings of real agy 1.5.32 go through the real
-// translator, the real permission publisher, the chat reducer and the real ToolCard. Shapes marked "not recorded" are from the tool's
-// name and agy's own program text only.
+// What a person reads on an Antigravity card before approving: recordings of real agy 1.5.32 through the
+// real translator, publisher, reducer and ToolCard. "Not recorded" shapes come from agy's program text.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toolShape } from '../src/main/agy/acp-translator';

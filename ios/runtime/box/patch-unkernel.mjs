@@ -1,15 +1,5 @@
-// patch-unkernel.mjs <folder holding the engine's web.mjs>
-//
-// The unkernel engine starts its helper threads (one per extra processor, one per WASI program, and its optional
-// kernel thread) from scripts it carries as text and turns into "blob:" addresses. WHY this rewrites them into
-// real files beside web.mjs: on an iPhone, a page served from the app's own address scheme cannot start a thread
-// from a blob address. Seen on Destin's iPhone, 2026-12-12, engine 0.3.0-261211, four processors asked:
-//   "CPU 1: Error: CPU 1's worker failed to start (its script did not load, or threw before it ran)"
-// and the kernel ended at once, so Claude Code did not start. The same was true of our own probe thread
-// (shared-probe.js is a real file for this reason).
-//
-// Run by ios/build-resources.sh after the engine is copied. It fails loudly if the engine's shape changed, so a
-// version bump cannot silently bring the fault back.
+// patch-unkernel.mjs <dir with web.mjs>: the engine starts threads from blob: URLs, which an iPhone
+// app's page cannot, so write them as real files. Fails loudly if the engine's shape changes.
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';

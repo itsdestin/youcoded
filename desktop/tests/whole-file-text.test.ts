@@ -1,12 +1,8 @@
 /**
- * A ratchet on base64 conversions in the app (engine, page and shared code): every one is listed, with a reason, in
- * tests/whole-file-text.allowlist.json, and the list only shrinks.
- *
- * WHY (2026-12-21, owner report: the Files pane froze with many pictures; sweep card #378 found the same shape in 18
- * places): turning a whole file into base64 text, or back, runs on the one thread that serves every window (the engine)
- * or draws the page, so a large file freezes the app. The fix each time was to send bytes: Electron's bridge carries a
- * Uint8Array as is, and a worker can decode off the page's thread. This catches the shape when new code adds it.
- * Matched on the TypeScript syntax tree (comments and strings never count). The workbench's fake backend is exempt.
+ * A shrink-only ratchet on base64 conversions (allowlist: whole-file-text.allowlist.json):
+ * converting a whole file runs on the thread that serves every window or draws the page, so a
+ * large file freezes the app; send bytes instead. Matched on the syntax tree; the workbench
+ * fake is exempt.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';

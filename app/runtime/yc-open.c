@@ -1,9 +1,5 @@
-// yc-open.c — `xdg-open <url>` for the Android app: asks the app to open a web link in the phone's browser.
-//
-// WHY (2026-10-14, Android clean rebuild): Claude Code's sign-in (`claude auth login`) and other tools open
-// links with xdg-open, which Android does not have. This tiny program is installed as usr/bin/xdg-open and
-// sends {"method":"openExternal","params":{"url":…}} over the app's host socket (YOUCODED_HOST_SOCKET,
-// the same line the backend uses — HostSocketServer.kt), then exits 0 when the app says it opened it.
+// usr/bin/xdg-open for Android: sends openExternal over the host socket (HostSocketServer.kt) and
+// exits 0 when the app says it opened the link.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

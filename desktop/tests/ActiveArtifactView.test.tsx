@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// ActiveArtifactView — the file pane's viewer and editor: what may be edited and
-// saved, how a read's phases (loading / ready / missing / error) render through
-// useArtifactContent, and the conflict check that guards every save. Each section
-// keeps its own window.claude bridge fake and hooks, so they stay inside it.
+// The file pane's viewer and editor: what may be edited and saved, the read phases, and the conflict check.
+// Each section keeps its own window.claude fake and hooks.
 import React from 'react';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from 'vitest';
 import { render, act, fireEvent, cleanup, renderHook, waitFor, within } from '@testing-library/react';
@@ -44,14 +42,11 @@ vi.mock('../src/renderer/state/ArtifactContext', async (original) => ({
   useArtifactSelectorOptional: () => commentLayout.expanded,
 }));
 
-// Pins the D4-unlock safety behavior of ActiveArtifactView (plan step 4):
-// 1. THE §2.2 EMPTY-FILE GUARANTEE — while content is null (fetch transient /
-//    orphan / binary) a save must be hard-blocked: both hosts setContent(null)
-//    before the get resolves, and a save in that window would truncate the
-//    file to an empty draft. This is the highest-risk regression in the
-//    workstream; if this test starts failing, do not ship.
-// 2. The renderer's D5 mirror hides editability for denied paths.
-// 3. dirty only when edit mode holds real divergence from resolved content.
+// Safety rules for editing:
+// 1. While content is null (read pending, orphan, binary) a save is hard-blocked, or it truncates the
+//    file to an empty draft. If this fails, do not ship.
+// 2. Denied paths are not editable.
+// 3. Dirty only when edit mode really diverges from resolved content.
 // 4. The concurrency token from startEdit's refresh rides into the save.
 describe('edit and save guards', () => {
   const save = vi.fn();
@@ -118,9 +113,7 @@ describe('edit and save guards', () => {
       expect(big.ref.current!.isEditable).toBe(false);
     });
 
-    // Found in Workbench review 2026-08-25: a file served as a PREFIX still
-    // offered Edit, directly under a banner saying "Read-only". Saving would have
-    // written the 2 MB prefix over the whole 8.4 MB file.
+    // A file served as a PREFIX offers no Edit: saving would write the prefix over the whole file.
     it('a file served as a prefix offers no Edit and refuses to save', async () => {
       const { ref } = mountView({
         artifact: { id: 'a9', kind: 'internal', path: 'logs/server.log' } as any,
@@ -187,10 +180,7 @@ describe('edit and save guards', () => {
     });
 
     it('stashes a dirty draft on unmount and restores it on remount (unguarded-discard safety net)', async () => {
-      // Any layout change that unmounts the drawer (games panel, terminal
-      // toggle, Project View, pill click) must degrade to draft-survives — the
-      // review found three such paths in one pass, so the net, not the
-      // enumeration, is what gets pinned.
+      // Any layout change that unmounts the drawer must keep the draft: pin the safety net, not each path.
       const first = mountView();
       await act(async () => { first.ref.current!.startEdit(); });
       await waitFor(() => expect(get).toHaveBeenCalled());
@@ -248,9 +238,7 @@ describe('edit and save guards', () => {
       expect(utils.getByText(/could not be re-read/i)).toBeTruthy();
     });
 
-    // Typing in the editor used to unsubscribe and resubscribe the on-disk watcher
-    // on every keystroke. It now subscribes once per file — and an external change
-    // that lands after typing still compares against the LATEST draft.
+    // One watcher subscription per file, not per keystroke; a later external change compares with the latest draft.
     it('keeps one change-watcher subscription while typing, and still flags an external change against the latest draft', async () => {
       let subscribes = 0;
       const onChanged = (window as any).claude.artifacts.onChanged;
@@ -280,11 +268,7 @@ describe('edit and save guards', () => {
       await waitFor(() => expect(utils.getByText(/changed on disk while you were editing/i)).toBeTruthy());
     });
 
-    // WHY: the conflict banner's "View diff" wraps UnifiedDiff in its own scroll
-    // box (overflow-auto max-h-[40%]) — it must pass `fill` so that box stays the
-    // ONLY scroller. A 20-line draft vs a one-line disk version produces >15 diff
-    // rows, enough for UnifiedDiff's own 15-line cap + "Show … more lines" button
-    // to appear if `fill` regressed away.
+    // The conflict banner's diff box is the only scroller, so UnifiedDiff gets `fill` (no "Show more" button).
     it('the conflict diff has no "Show more lines" button — the banner box is the only scroller', async () => {
       save.mockResolvedValue({ ok: false, error: 'conflict' });
       get.mockResolvedValue({ ok: true, content: 'disk version', orphan: false, mtimeMs: 99 });
@@ -297,10 +281,8 @@ describe('edit and save guards', () => {
     });
   });
 
-  // Content and the FACTS about content must travel together. Every editability
-  // guard reads contentInfo; the watcher can swap the pane's text underneath it.
-  // If the size does not ride along, a file that grew past the cap while open
-  // keeps its Edit button and saving writes the prefix over the whole file.
+  // Content and its facts must travel together: edit guards read contentInfo, and a file that grew past the
+  // cap with a stale size keeps Edit, and saving writes the prefix over the whole file.
   describe('content updates always carry their metadata', () => {
     it('hands the whole read to onDiskRead when the file grows past the cap while open', async () => {
       const onDiskRead = vi.fn();
@@ -321,9 +303,7 @@ describe('edit and save guards', () => {
       view.utils.unmount();
     });
 
-    // The watcher's `disk !== content` guard used to wrap the metadata update
-    // too, so an append past the cap left the visible prefix byte-identical and
-    // the size stale — the exact shape that fails OPEN.
+    // Metadata updates even when the visible prefix is unchanged, or an append past the cap leaves size stale.
     it('updates metadata even when the visible text is unchanged', async () => {
       const onDiskRead = vi.fn();
       const view = mountView({ content: 'same', contentInfo: { sizeBytes: 100 }, onDiskRead });
@@ -337,7 +317,7 @@ describe('edit and save guards', () => {
       view.utils.unmount();
     });
 
-    // Card #134 round 4: "Load the whole file" that fails says so in the toast; one that works says nothing.
+    // A failed "Load the whole file" toasts; a good one says nothing.
     it('Load the whole file: a refused or rejected read toasts "Couldn\'t load the whole file."; a good one does not', async () => {
       const got: string[] = [];
       const on = (e: Event) => got.push((e as CustomEvent).detail.message);
@@ -392,18 +372,11 @@ describe('edit and save guards', () => {
   });
 });
 
-// Pins the artifact-pane read lifecycle (the "no longer on disk" flash fix).
-// content === null used to be ONE signal meaning both "read in flight" and
-// "file is gone", so EVERY artifact open flashed the alarming missing-file
-// message until the read resolved. useArtifactContent + ArtifactContentState
-// now keep loading / ready / missing / error apart. Pinned here:
-//   1. While the read is pending: NO missing-file message — a quiet
-//      loading placeholder instead.
-//   2. A read that resolves orphan:true (the handler's genuine not-found
-//      signal) shows "This file is no longer on disk."
-//   3. A read that resolves with content shows the content.
-//   4. A read ERROR is surfaced as the real error with Retry — never mapped
-//      to "no longer on disk" (a permissions failure is not a deleted file).
+// Read lifecycle (content === null alone cannot tell in-flight from gone):
+//   1. Pending: a quiet loading placeholder, no missing-file message.
+//   2. orphan:true shows "This file is no longer on disk."
+//   3. Content shows.
+//   4. A read error shows as itself with Retry, never as "no longer on disk".
 describe('read lifecycle through useArtifactContent', () => {
   const get = vi.fn();
   const save = vi.fn();
@@ -784,8 +757,7 @@ describe('read lifecycle through useArtifactContent', () => {
     });
 
     it('hands an image recorded through ../ to the viewer at the location the host judged', async () => {
-      // The record still holds `../notes/shot.png`; reading that by path would
-      // resolve against the app's own folder (F3, review 2026-09-23).
+      // A record like `../notes/shot.png` must not be read by that path: it resolves against the app's own folder.
       const readBinary = vi.fn(() => new Promise(() => {}));
       (window as any).claude.artifacts.readBinary = readBinary;
       const shot = { id: 'img', kind: 'external', path: 'shot.png', absolutePath: '../notes/shot.png' } as any;
@@ -800,7 +772,7 @@ describe('read lifecycle through useArtifactContent', () => {
     });
 
     it('offers a phone Download of a too-large ../ file at the location the host judged', async () => {
-      // Re-review C5: the Download used the record's relative location.
+      // Download must not use the record's relative location.
       setConnectionMode('remote');
       try {
         const download = vi.fn().mockResolvedValue({ ok: true });
@@ -910,10 +882,8 @@ describe('read lifecycle through useArtifactContent', () => {
     });
 
     it('routes a text-extension file that sniffed BINARY to BinaryFallback, not a blank text viewer', async () => {
-      // PR #303 follow-up bug: a .md (or .ts, …) containing NUL bytes resolves
-      // with content:null + binary:true. The pane routed by EXTENSION to
-      // MarkdownView/CodeEditorView, which rendered an empty pane from the null
-      // content — a quiet blank instead of an honest "can't preview".
+      // A .md or .ts with NUL bytes reads as content:null + binary:true; routing by extension would leave a
+      // blank pane instead of "can't preview".
       const utils = render(<Host artifact={mdArtifact} />);
       await settle(() => pending[0].resolve({
         ok: true, content: null, orphan: false, binary: true, sizeBytes: 128,
@@ -925,10 +895,7 @@ describe('read lifecycle through useArtifactContent', () => {
     });
 
     it('routes a sniffed-binary .html to BinaryFallback, not a perpetual "Loading…"', async () => {
-      // Review gap on the same bug class: HtmlView also renders from the text
-      // content prop (srcDoc) and with content:null shows "Loading…" FOREVER —
-      // an unresolvable claim, worse than blank. Fallback + "Open in default
-      // app" (→ browser) is the honest treatment.
+      // HtmlView renders from the text content too and would show "Loading…" forever; show the fallback.
       const utils = render(<Host artifact={{ id: 'a4', kind: 'internal', path: 'page.html' } as any} />);
       await settle(() => pending[0].resolve({
         ok: true, content: null, orphan: false, binary: true, sizeBytes: 128,
@@ -938,10 +905,7 @@ describe('read lifecycle through useArtifactContent', () => {
     });
 
     it('a real binary-viewer extension (.png) routes to its viewer with no text read at all', async () => {
-      // Control for the test above: files whose registered viewer already handles
-      // bytes (Image/Pdf/…) must NOT land in the fallback. Since 2026-08-25 they
-      // also never request text — the hook settles synchronously into
-      // binary:true/ready, so there is no pending read to resolve here.
+      // Control: files whose viewer handles bytes must not land in the fallback; they never request text.
       const utils = render(<Host artifact={{ id: 'a3', kind: 'internal', path: 'shot.png' } as any} />);
       await settle(() => {});
       expect(pending).toHaveLength(0);
@@ -952,10 +916,8 @@ describe('read lifecycle through useArtifactContent', () => {
     });
 
     it('recovers from missing when the file reappears on disk (watcher refetch → onContentChange)', async () => {
-      // PR #303 review regression: ActiveArtifactView's onChanged effect hands
-      // refetched bytes back via onContentChange WITHOUT re-running the hook's
-      // read — the phase must reconcile to ready, not stay stuck on "missing"
-      // until reselect. Pre-tri-state this auto-recovered.
+      // onChanged hands bytes back through onContentChange without re-running the hook's read: the phase must
+      // still reconcile to ready, not stay "missing".
       const utils = render(<Host artifact={mdArtifact} />);
       await settle(() => pending[0].resolve({ ok: true, content: null, orphan: true }));
       expect(utils.getByText(MISSING_MSG)).toBeTruthy();
@@ -972,10 +934,7 @@ describe('read lifecycle through useArtifactContent', () => {
     });
   });
 
-  // ── Byte-only routing: images/PDFs/Office docs never take the text path ──
-  // THE REPORTED BUG (2026-08-25): a 2.3 MB PNG was refused by the TEXT editor's
-  // 2 MB cap, even though images are governed by the 50 MB byte ceiling and never
-  // use the text at all.
+  // Images, PDFs and Office docs never take the text path, whose 2 MB cap is not theirs (50 MB bytes).
   describe('byte-only files never take the text path', () => {
     it('does not call artifacts.get for a png', async () => {
       const { result } = renderHook(() => useArtifactContent('/proj', 'a1', 'shot.png'));
@@ -1032,11 +991,8 @@ describe('read lifecycle through useArtifactContent', () => {
     });
   });
 
-  // ── Partial-view metadata must survive the trip from response to banner ──
-  // Caught in Workbench review 2026-08-25: useArtifactContent copied the get()
-  // response into contentInfo field by field and silently dropped `truncated`,
-  // so the banner never rendered for ANY over-cap file. Nothing failed; the
-  // notice was simply absent.
+  // useArtifactContent must carry truncated and sizeBytes into contentInfo, or the partial-view banner
+  // silently never renders.
   describe('over-cap text reaches the partial-view banner', () => {
     it('carries truncated and sizeBytes from the response into contentInfo', async () => {
       const { result } = renderHook(() => useArtifactContent('/proj', 'a9', 'server.log'));
@@ -1072,23 +1028,9 @@ describe('read lifecycle through useArtifactContent', () => {
   });
 });
 
-/**
- * A save never writes blind over a file that may have changed.
- *
- * The "this file changed on disk" check
- * rides on a modification-time token, and the ONLY place a first edit gets that token is
- * the artifacts:get that startEdit fires. If that read failed (or had not landed yet),
- * the editor opened anyway with no token, the save sent no `baseMtimeMs`, and main's
- * write-authorization skips the conflict check when none arrives — so another writer's
- * newer version was silently overwritten while the user saw a normal, successful save.
- *
- * Now a save with no token reads the file first: unchanged since the editor loaded it →
- * save WITH that read's token; changed → the existing conflict banner; unreadable →
- * refuse, and say the check could not be made.
- *
- * Same harness as the "edit and save guards" section above, which pins the token when
- * startEdit's read DOES work.
- */
+// A save never writes blind over a changed file. The conflict check needs the mtime token from startEdit's
+// read; main skips the check when none arrives. So a save with no token reads first: unchanged → save with
+// that token; changed → conflict banner; unreadable → refuse.
 describe('first save without a conflict token', () => {
   const save = vi.fn();
   const get = vi.fn();
@@ -1154,7 +1096,7 @@ describe('first save without a conflict token', () => {
       expect(utils.getByText(/changed on disk while you were editing/i)).toBeTruthy();
     });
 
-    // Card #134 round 4: a save that REJECTS used to do nothing (editor open, no banner).
+    // A save that rejects shows the banner.
     it('a save that rejects shows the Save failed banner with the real reason, keeps the editor open and the draft', async () => {
       get.mockResolvedValue({ ok: true, content: 'hello', orphan: false, mtimeMs: 77 });
       save.mockRejectedValue(new Error('EACCES: permission denied'));
@@ -1182,17 +1124,8 @@ describe('first save without a conflict token', () => {
   });
 });
 
-/**
- * CHANGE (Destin, testing the dev instance): a fresh code-file comment used
- * to force a switch into the whole Comments panel (the old bug fix this
- * block used to pin — selecting text, right-clicking "Add comment", typing
- * a note only worked once ActiveArtifactView auto-flipped commentsMode).
- * Code now matches markdown/text files exactly: the draft gets the SAME
- * small floating box (CodeCommentPopover, anchored through CM6's own
- * `coordsAtPos`) right over the selection, in Reading mode, with no mode
- * switch at all — see CodeCommentPopover.tsx and ActiveArtifactView.tsx's
- * own WHY at the old effect's former call site.
- */
+// A new code-file comment opens the small floating box over the selection (CodeCommentPopover, placed by
+// CM6 coordsAtPos), with no switch to the Comments panel, like markdown files.
 describe('shrinking the comments panel', () => {
   afterEach(() => {
     commentLayout.narrow = false;
@@ -1236,10 +1169,7 @@ describe('code files show the small popover for a fresh draft, not the panel', (
   const PATH = 'total.py';
 
   beforeAll(() => {
-    // jsdom never lays out real geometry — CodeCommentPopover's own
-    // `visibleEditorFor` needs `getClientRects().length > 0` (same
-    // precedent as use-code-comment-anchors.test.tsx), and CM6's
-    // `coordsAtPos` needs real layout to answer at all.
+    // jsdom has no layout: CodeCommentPopover's visibleEditorFor needs client rects, and coordsAtPos a result.
     Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
     vi.spyOn(EditorView.prototype, 'coordsAtPos').mockReturnValue({ left: 10, right: 10, top: 20, bottom: 30 } as any);
   });

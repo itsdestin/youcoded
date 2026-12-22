@@ -1,30 +1,12 @@
-// Test-only helper for pinning implementation-review F2 (the decompression-
-// bomb guard, docs/archive/specs/2026-09-26-doc-comments-build-design.md
-// §3.2/§4.3, `desktop/src/main/doc-comments/zip-size-guard.ts`).
-//
-// Builds a REAL, tiny, valid zip archive and then patches one entry's
-// CENTRAL DIRECTORY record to declare a huge uncompressed size — a
-// "decompression bomb" shape — without changing its actual (tiny) compressed
-// bytes. This never allocates or compresses anything close to the fake
-// declared size: only a 4-byte integer field in the archive's own metadata
-// is overwritten. `zip-size-guard.ts`'s own comment confirms (and this file
-// relies on) that JSZip's `loadAsync` reads an entry's `uncompressedSize`
-// from exactly this central-directory field (`readCentralPart`,
-// `node_modules/jszip/lib/zipEntry.js`) — the local file header's own copy
-// of the field is never consulted for that value, so patching only the
-// central directory is sufficient to fool a caller doing the same central-
-// directory-based check this fixture is built to exercise.
+// Test helper for the decompression-bomb guard (zip-size-guard.ts). Builds a real tiny zip and patches one
+// entry's CENTRAL DIRECTORY uncompressed size to a huge value: JSZip reads that field from the central
+// directory only, so nothing close to the declared size is ever allocated.
 import JSZip from 'jszip';
 import { Readable } from 'stream';
 
 const CENTRAL_DIR_SIGNATURE = 0x02014b50; // 'PK\x01\x02', little-endian
 
-/**
- * Builds a zip containing `files` (name -> text content), then rewrites
- * `targetEntryName`'s declared uncompressed size (in the zip's central
- * directory only) to `fakeUncompressedSize` — a number far larger than the
- * entry's real, tiny content.
- */
+/** A zip of `files` whose `targetEntryName` declares `fakeUncompressedSize` in the central directory. */
 export async function buildDeclaredOversizeZip(
   files: Record<string, string>,
   targetEntryName: string,
@@ -70,10 +52,7 @@ function patchCentralDirectoryUncompressedSize(buf: Buffer, targetEntryName: str
   return patched;
 }
 
-/** A Node Readable of `totalBytes` zero bytes, generated on demand in small
- *  chunks — building `buildRealZipBomb`'s fixture below never holds the
- *  whole (multi-hundred-MB) uncompressed content in memory at once, only
- *  ever one chunk. */
+/** A Readable of `totalBytes` zeros in small chunks, so the content is never held whole. */
 function zerosStream(totalBytes: number): Readable {
   const CHUNK = 64 * 1024;
   let sent = 0;
@@ -91,35 +70,14 @@ function zerosStream(totalBytes: number): Readable {
 }
 
 /**
- * Builds a REAL zip bomb: `bombEntryName` genuinely decompresses to
- * `realUncompressedBytes` of zero bytes (DEFLATE compresses that to almost
- * nothing, and `zerosStream` never holds it all in memory at once either),
- * plus any other plain-text `otherFiles`. The bomb entry's DECLARED
- * uncompressed size (central directory only, same mechanism
- * `buildDeclaredOversizeZip` above relies on) is then patched DOWN to a
- * handful of bytes — far SMALLER than its real content — specifically so
- * `checkNamedEntriesWithinCeiling`/`checkTotalWithinCeiling`'s own
- * declared-size-only check would wave it straight through. Without this
- * patch, JSZip's own `generateAsync` would report the entry's TRUE (and
- * therefore already-over-ceiling) size in the declared metadata, and the
- * pre-existing declared-size check alone would already catch it — which
- * would make a test built from this fixture prove nothing new. Used to pin
- * F3 (implementation review): `decompressBounded`'s own byte-counting
- * decompression-time backstop, the ONLY check left standing once the
- * declared size is a lie.
+ * A REAL zip bomb (`bombEntryName` inflates to `realUncompressedBytes` zeros) with its DECLARED size patched
+ * DOWN, so the declared-size check passes it and only `decompressBounded`'s byte counting can catch it.
  */
 const LOCAL_FILE_SIGNATURE = 0x04034b50; // 'PK\x03\x04', little-endian
 
 /**
- * Builds a real, valid zip containing `files`, then scrambles
- * `targetEntryName`'s own LOCAL FILE compressed data bytes (never the central
- * directory — that stays honest, so any declared-size check still passes) —
- * a genuinely corrupted DEFLATE stream, not a lie about size. Used to pin
- * code review 2026-09-27 (F2): `decompressBounded`'s stream `'error'` event
- * must map to the reading module's own "this archive doesn't look valid"
- * code, never `'archive-too-large'` (which zip-size-guard.test.ts's own fake-
- * stream test already pins at the lower level; this proves the SAME mapping
- * holds through a real JSZip-decompressed entry, not just a mocked stream).
+ * A valid zip with `targetEntryName`'s compressed bytes scrambled (central directory left honest): a corrupt
+ * DEFLATE stream, which must report as an invalid archive, never `'archive-too-large'`.
  */
 export async function buildCorruptedEntryZip(
   files: Record<string, string>,
@@ -131,13 +89,7 @@ export async function buildCorruptedEntryZip(
   return corruptLocalFileData(buf, targetEntryName);
 }
 
-/**
- * Same corruption as `buildCorruptedEntryZip`, applied directly to an
- * already-built (or real, on-disk) archive's bytes — lets a test corrupt one
- * named part of a REAL fixture file (which already has realistic wiring: a
- * persons.xml, a matching workbook, real sheets) rather than hand-assembling
- * a synthetic one from scratch just to exercise this one failure mode.
- */
+/** The same corruption applied to an existing archive's bytes, to damage one part of a REAL fixture. */
 export function corruptLocalFileData(buf: Buffer, targetEntryName: string): Buffer {
   const patched = Buffer.from(buf);
   const targetNameUtf8 = Buffer.from(targetEntryName, 'utf8');

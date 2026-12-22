@@ -1,7 +1,5 @@
-// A 600-word rule can blow a small model's window (program §4 item 5). Injected
-// content is therefore bounded by the profile, and when it is cut the model is
-// TOLD it was cut — silently truncated instructions are worse than none, because
-// the model follows half a procedure believing it has the whole thing.
+// Injected content is bounded by the profile, and a cut is TOLD to the model: silently truncated instructions are
+// followed as if whole.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -50,10 +48,7 @@ describe('fitInjection', () => {
     expect(r.text.startsWith('FIRST-LINE')).toBe(true);
   });
 
-  // 2026-09-10. The old notice said "Ask for the rest if you need it" — naming no
-  // file and no one to ask. On a small model the Skill tool is not attached, so
-  // /name is the ONLY route into a skill: without a path, a cut skill was lost
-  // rather than deferred, and the notice was advice nobody could act on.
+  // A small model has no Skill tool, so without the path a cut skill is lost.
   it('names the file to read, so a cut is recoverable rather than a dead end', () => {
     const r = fitInjection('x'.repeat(40_000), 1_000, '.claude/skills/journal/SKILL.md');
     expect(r.text).toContain('.claude/skills/journal/SKILL.md');
@@ -92,17 +87,8 @@ describe('fitInjection', () => {
 });
 
 // ── The project-instruction budget ──────────────────────────────────────────
-// Until 2026-08-10 `prompt-assembly.ts` cut project instructions with a bare
-// `.slice(0, 20_000)`: a CHARACTER count in a subsystem where every other budget
-// counts TOKENS, applied identically to a frontier model and an 8k local one,
-// cutting at a byte offset, and saying nothing.
-//
-// The replacement does NOT simply cut the bottom half off. A model that cannot
-// see a section cannot know to go read it, so the OUTLINE is the floor: every
-// heading survives at every budget. What scales is how much body text sits under
-// those headings — full text from the top while there is room, then heading-plus-
-// first-lines for the rest. The model always knows the file's full shape and can
-// Read the parts it needs.
+// Counted in tokens, and the outline is the floor: every heading survives at every budget (a model cannot Read a
+// section it cannot see), and body text is what scales.
 describe('project-instruction budget', () => {
   let dir: string;
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instr-budget-')); });

@@ -1,7 +1,6 @@
-// The Read aloud choice of THIS device (card 267, read-aloud tiers: "saved per device").
-//  - the computer and the Android app are the owner of their own backend: the choice lives in its media-prefs.json (window.claude.media);
-//  - a phone/tablet/other browser connected to a computer is NOT the owner (the backend refuses it the media settings, and the file is the computer's),
-//    so its choice lives in that browser's own localStorage. Two devices on one computer can therefore read differently.
+// The Read aloud choice of THIS device. The computer and the Android app own their backend, so it lives in
+// media-prefs.json. A browser connected to a computer is refused media settings, so its choice stays in its
+// own localStorage (two devices on one computer can read differently).
 import type { ReadAloudSettings } from '../../../shared/tts-types';
 import { SPEED_DEFAULT, clampSpeed, parseBasicByLang, parseBasicVoice, parseTier } from '../../../shared/tts-types';
 import { getCapabilities } from '../../platform';
@@ -13,10 +12,10 @@ function readLocal(): ReadAloudSettings {
   try {
     const j = JSON.parse(localStorage.getItem(KEY) ?? 'null');
     return {
-      mode: parseTier(j?.mode), // WHY: a copy saved while Kokoro existed says 'builtin'; that voice is gone, so it reads as the basic voice
+      mode: parseTier(j?.mode), // a saved 'builtin' voice no longer exists; it reads as the basic voice
       makerId: null, voice: null, // the cloud service and voice are the computer's (shown by status), never edited from here
       deviceVoice: typeof j?.deviceVoice === 'string' ? j.deviceVoice : null,
-      basicVoice: parseBasicVoice(j?.basicVoice), // WHY: old eSpeak names read as the default voice
+      basicVoice: parseBasicVoice(j?.basicVoice), // old eSpeak names read as the default voice
       basicByLang: parseBasicByLang(j?.basicByLang),
       speed: clampSpeed(j?.speed),
     };

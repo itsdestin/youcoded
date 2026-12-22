@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // Signing in to Antigravity from the app: the chat's card, the start that failed, the notice, and the Settings card.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';

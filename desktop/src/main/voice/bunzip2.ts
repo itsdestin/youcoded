@@ -1,23 +1,15 @@
-// A bzip2 reader written in this program, so a voice published only as a .tar.bz2 can be installed on every computer.
-//
-// WHY it exists (card 267, read-aloud tiers): the basic voice (KittenTTS) is published as one .tar.bz2 and nowhere else in a form the speech engine
-// takes. voice-assets.ts deliberately ships no bzip2 program (Linux `tar` shells out to one most computers lack), so the app un-bzip2s in-process,
-// exactly as it already un-gzips and un-tars the speech runtime. Decoding is the format described in the bzip2 sources (Huffman, move-to-front,
-// run lengths, an inverse Burrows-Wheeler transform, then the first run-length pass).
-//
-// WHY it is a generator that yields to the event loop between blocks: this runs in the app's main process (performance rule 1: main never blocks).
-// One block is up to 900 kB of output, a few tens of milliseconds; `await setImmediate` between blocks keeps every window responsive while 150 MB unpack.
-// WHY the checks: every block's CRC and the whole stream's CRC are verified, so a decoder bug or a damaged file fails loudly instead of installing
-// a voice that cannot speak (the archive is also pinned by sha256 before it gets here).
+// In-process bzip2 reader: the basic voice ships only as .tar.bz2 and many
+// computers have no bzip2 program. Yields between blocks so the main process
+// never blocks. Block and stream CRCs are checked.
 import { promises as fsp } from 'fs';
 
 const BLOCK_MAGIC_HI = 0x314159, BLOCK_MAGIC_LO = 0x265359;
 const END_MAGIC_HI = 0x177245, END_MAGIC_LO = 0x385090;
-/** A compressed block cannot be longer than this (900 kB of input that does not compress, plus its tables). */
+/** More compressed bytes than any block can have. */
 const MAX_BLOCK_BYTES = 1_200_000;
 const READ_CHUNK = 4 * 1024 * 1024;
 
-// The CRC bzip2 uses is the MSB-first CRC-32 (polynomial 0x04C11DB7), not the zip one.
+// MSB-first CRC-32 (0x04C11DB7), not the zip one.
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let i = 0; i < 256; i++) {
@@ -30,13 +22,13 @@ const CRC_TABLE = (() => {
 
 class Bits {
   private buf: Buffer = Buffer.alloc(0);
-  private pos = 0;      // next byte
-  private bitBuf = 0;   // up to 32 pending bits
+  private pos = 0; // next byte
+  private bitBuf = 0; // up to 32 pending bits
   private bitCount = 0;
   private eof = false;
   constructor(private readonly fh: fsp.FileHandle) {}
 
-  /** Make sure the next `n` bytes are in memory (or the file has ended). Only called between blocks, so reads stay in big slices. */
+  /** Read ahead `n` bytes; only between blocks, so reads stay big. */
   async ensure(n: number): Promise<void> {
     while (!this.eof && this.buf.length - this.pos < n) {
       const chunk = Buffer.allocUnsafe(READ_CHUNK);
@@ -46,9 +38,8 @@ class Bits {
       this.pos = 0;
     }
   }
-  /** True when no bytes (and no whole pending byte) remain. */
   atEnd(): boolean { return this.eof && this.pos >= this.buf.length && this.bitCount < 8; }
-  /** Throw away the bits left in the current byte (a stream ends on a byte). */
+  /** A stream ends on a byte. */
   alignToByte(): void { this.bitBuf = 0; this.bitCount = 0; }
 
   bits(n: number): number {
@@ -57,12 +48,11 @@ class Bits {
       this.bitBuf = ((this.bitBuf << 8) | this.buf[this.pos++]) >>> 0;
       this.bitCount += 8;
       if (this.bitCount > 24) {
-        // 32-bit buffer: only reached when n <= 24 leaves room; keep the value in range by taking what is asked now.
         break;
       }
     }
     if (this.bitCount < n) {
-      // a 25..32 bit ask: take two parts
+      // 25..32 bits: take two parts.
       const hi = this.bits(n - 16);
       return (hi * 65536) + this.bits(16);
     }
@@ -94,18 +84,17 @@ function makeTable(lengths: Uint8Array, alphaSize: number): HuffTable {
   }
   for (let i = minLen + 1; i <= maxLen; i++) base[i] = ((limit[i - 1] + 1) << 1) - count[i];
   base[minLen] = 0 - count[minLen];
-  // WHY base uses count[i]: the same arrangement as the reference decoder, so `perm[code - base[len]]` is the symbol.
+  // count[i] as in the reference decoder: perm[code - base[len]] is the symbol.
   return { limit, base, perm, minLen, maxLen };
 }
 
-/** One block's text after the inverse transform and the first run-length pass. */
-/** One decoded block and its CRC (already checked against the file's own, so the caller never recomputes it). */
+/** One decoded block, CRC already checked. */
 interface Block { data: Buffer; crc: number }
 function decodeBlock(bits: Bits, level: number): Block {
   const blockCrc = bits.bits(32);
   if (bits.bit()) throw new Error('This voice file uses a bzip2 option (randomised blocks) the app does not read.');
   const origPtr = bits.bits(24);
-  // Which byte values occur at all: a 16-bit map of 16-value groups, then a 16-bit map inside each used group.
+  // 16-bit map of used 16-value groups, then a map per group.
   const inUse16 = bits.bits(16);
   const seqToUnseq: number[] = [];
   for (let i = 0; i < 16; i++) {
@@ -145,7 +134,7 @@ function decodeBlock(bits: Bits, level: number): Block {
     tables.push(makeTable(lens, alphaSize));
   }
 
-  // Symbols: Huffman, in groups of 50 each with its own table; move-to-front; runs of the same byte as RUNA/RUNB digits.
+  // Huffman (a table per 50 symbols), move-to-front, RUNA/RUNB runs.
   const blockMax = level * 100000;
   const tt = new Uint32Array(blockMax);
   const unz = new Int32Array(256);
@@ -174,7 +163,7 @@ function decodeBlock(bits: Bits, level: number): Block {
   };
   for (;;) {
     const sym = next();
-    if (sym <= 1) { // RUNA (0) or RUNB (1): a digit of the length of a run of the front byte
+    if (sym <= 1) { // RUNA/RUNB: a digit of the front byte's run length
       runLen += runWeight << sym;
       runWeight <<= 1;
       if (runLen > blockMax) throw new Error('A block of the voice file is malformed (the download is damaged).');
@@ -199,14 +188,13 @@ function decodeBlock(bits: Bits, level: number): Block {
   }
   if (origPtr >= n && n > 0) throw new Error('A block of the voice file is malformed (the download is damaged).');
 
-  // Inverse Burrows-Wheeler: tt's low byte holds the last column; the high 24 bits get the "next" pointers.
+  // Inverse BWT: tt's low byte is the last column, high 24 bits the next pointer.
   const cf = new Int32Array(256);
   let sum = 0;
   for (let i = 0; i < 256; i++) { cf[i] = sum; sum += unz[i]; }
   for (let i = 0; i < n; i++) { const b = tt[i] & 0xff; tt[cf[b]++] |= i << 8; }
 
-  // Walk the chain and undo the first run-length pass (4 equal bytes are followed by a count of further copies).
-  // WHY sized to need, grown on demand: the worst case (every byte a 255-long run) is ~58 MB per block, but real data is a few hundred KB over `n`.
+  // Undo the first RLE pass. Grown on demand: worst case ~58 MB per block.
   let out = Buffer.allocUnsafe(n + 1024);
   const OUT_CAP = 64 * 1024 * 1024;
   let o = 0, crc = 0xffffffff;
@@ -233,7 +221,7 @@ function decodeBlock(bits: Bits, level: number): Block {
   return { data: out.subarray(0, o), crc: blockCrc };
 }
 
-/** Decompress a .bz2 file, a block at a time. One or several concatenated streams. */
+/** Decompress .bz2 (possibly concatenated streams), a block at a time. */
 export async function* bunzip2File(file: string): AsyncGenerator<Buffer> {
   const fh = await fsp.open(file, 'r');
   try {
@@ -243,7 +231,7 @@ export async function* bunzip2File(file: string): AsyncGenerator<Buffer> {
       await bits.ensure(MAX_BLOCK_BYTES);
       if (streams > 0 && bits.atEnd()) return;
       if (bits.bits(8) !== 0x42 || bits.bits(8) !== 0x5a || bits.bits(8) !== 0x68) {
-        if (streams > 0) return; // trailing bytes after the last stream are ignored, as bzip2 does
+        if (streams > 0) return; // trailing bytes are ignored, as bzip2 does
         throw new Error('This is not a bzip2 file.');
       }
       const level = bits.bits(8) - 0x30;
@@ -254,10 +242,9 @@ export async function* bunzip2File(file: string): AsyncGenerator<Buffer> {
         const hi = bits.bits(24), lo = bits.bits(24);
         if (hi === BLOCK_MAGIC_HI && lo === BLOCK_MAGIC_LO) {
           const block = decodeBlock(bits, level);
-          // The block's own CRC was checked inside (once); fold it into the stream's.
           combined = (((combined << 1) | (combined >>> 31)) ^ block.crc) >>> 0;
           yield block.data;
-          // WHY: lets every window and the rest of the app run between two blocks.
+          // Let windows run between blocks.
           await new Promise<void>((r) => setImmediate(r));
         } else if (hi === END_MAGIC_HI && lo === END_MAGIC_LO) {
           const total = bits.bits(32);

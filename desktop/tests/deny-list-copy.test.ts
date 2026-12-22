@@ -1,7 +1,5 @@
-// Pins the full-auto safety-stop copy (spec 2026-08-12, M5 2b): every
-// DESTRUCTIVE_DENY_LIST family maps to its header + consequence clause, and
-// anything unclassifiable degrades to the generic pair rather than inventing
-// a consequence.
+// Full-auto safety-stop copy: every DESTRUCTIVE_DENY_LIST family maps to its header and consequence, and
+// anything unclassifiable gets the generic pair rather than an invented consequence.
 import { describe, it, expect } from 'vitest';
 import { floorAskNote, fullAutoStopCopy } from '../src/renderer/components/permissions/deny-list-copy';
 

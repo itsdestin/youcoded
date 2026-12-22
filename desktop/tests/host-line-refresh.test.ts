@@ -1,5 +1,4 @@
-// After a pause the backend tests its line to the app by asking anything (iPhone, 2026-12-04): host-bridge.ts
-// refreshHostLine. Any answer, even a refusal, proves the line; silence replaces it.
+// refreshHostLine (host-bridge.ts): after a pause, any answer, even a refusal, proves the line; silence replaces it.
 import net from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

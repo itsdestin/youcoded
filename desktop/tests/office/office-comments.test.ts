@@ -1,7 +1,6 @@
-// Comments on a document open in Office go through its editor (main/office/office-comments.ts):
-// main asks the window that opened the document, only that window's answer counts, and a change
-// its editor cannot take yet is kept — made once the editor is ready, or written to the file once
-// the document closes. A read is never kept: it reads the file.
+// Comments on a document open in Office go through its editor: only the window that opened it may
+// answer, and a change the editor cannot take yet is kept (applied when ready, or written to the file
+// on close). A read is never kept; it reads the file.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { createOfficeComments, OFFICE_COMMENTS_ANSWER, OFFICE_COMMENTS_CHANGED, OFFICE_COMMENTS_REQUEST } from '../../src/main/office/office-comments';

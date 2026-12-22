@@ -1,15 +1,6 @@
 // @vitest-environment jsdom
-// This repo defaults vitest to the 'node' environment per-file — jsdom is
-// opt-in via this docblock (must be line 1), or `document`/`window` don't exist.
-//
-// WHY no title/close assertions live here: the pane used to draw its own
-// title/close header (the "two X's" bug — SessionDrawer already draws a top
-// bar with a close button, and the pane drew a second one directly beneath
-// it). It no longer takes `onClose` props or renders a close control — the
-// drawer's top bar owns both now, same slot a file's name/close use. Those
-// assertions live at the drawer level: tests/SessionDrawer.test.tsx.
-// This suite covers what's still the pane's own job: loading/paging/error
-// states and the read-only/lane caption line.
+// Line 1 opts into jsdom. The pane draws no title or close control (SessionDrawer's top bar owns both;
+// see SessionDrawer.test.tsx); this covers loading, paging, errors and the caption line.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react';
 import SessionPreviewPane from '../src/renderer/components/SessionPreviewPane';
@@ -18,18 +9,8 @@ import type { TranscriptEvent } from '../src/shared/types';
 import { ev } from './helpers/transcript-events';
 import { FOLD_IDLE_MS } from '../src/renderer/hooks/use-entry-folding';
 
-// jsdom has no IntersectionObserver, and scrolling up to the top is what loads
-// an older page. This stand-in records what is observed so a test can say
-// "the reader reached the top" — the one signal the pane pages on.
-//
-// WHY it tracks `observed` elements (2026-09-18, task 6): the pane now always
-// builds a SECOND IntersectionObserver too — the fold hook's, unconditionally
-// enabled since no find bar ever reaches a preview pane. It shares this same
-// global stub. `reachTop()` used to fire its synthetic, target-less
-// `isIntersecting: true` entry at every live observer; fed to the fold hook's
-// callback (which reads `entry.target`) that throws. Track what each fake
-// observer is actually watching so callers can single out the one instance
-// that observed the history sentinel — the one signal this file means.
+// jsdom has no IntersectionObserver; this stand-in records what each instance observes, so a test can fire
+// only the history sentinel's and not the fold hook's (whose callback throws on a target-less entry).
 let observers: { cb: IntersectionObserverCallback; disconnected: boolean; observed: Element[] }[] = [];
 class FakeIO {
   private rec: { cb: IntersectionObserverCallback; disconnected: boolean; observed: Element[] };
@@ -209,20 +190,12 @@ describe('SessionPreviewPane', () => {
   });
 });
 
-// A single-page, single-observer fixture: `hasMore: false` (cursor `null`)
-// means the history-sentinel effect never observes anything, so the only
-// IntersectionObserver constructed for these tests is the fold hook's — a
-// test can grab it by construction order without disambiguating two.
-// 30 turns * (1 user bubble + 1 assistant-turn bubble) = 60 timeline entries,
-// matching the task brief's "first page has 60 entries" fixture.
+// `hasMore: false` means the sentinel observes nothing, so the only observer is the fold hook's. 30 turns
+// make 60 timeline entries.
 const bigPage = (id: string, turns: number) =>
   page(id, Array.from({ length: turns }, (_, i) => i + 1), null);
 
-// A minimal IntersectionObserver stub that (unlike the module-level FakeIO
-// above, shared with the history-sentinel tests) exposes its callback and
-// observed elements directly — the same shape use-entry-folding.test.ts uses
-// to drive the hook itself, needed here to fire a REAL fold rather than only
-// asserting the attribute that lets folding find an entry.
+// An IntersectionObserver stub exposing callback and elements, to fire a REAL fold.
 class FoldIO {
   static instances: FoldIO[] = [];
   cb: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void;
@@ -267,10 +240,7 @@ describe('PreviewTimeline folding', () => {
     const target = entryEls[0];
     const kept = entryEls[1];
     const targetText = target.textContent;
-    // jsdom measures every element at 0; the hook REFUSES to fold a 0-height
-    // entry (a 0px spacer would collapse the scroll height under the reader
-    // mid-read), so a real fold needs a stubbed, non-zero offsetHeight —
-    // exactly as use-entry-folding.test.ts's own `entry()` helper does.
+    // The hook refuses to fold a 0-height entry and jsdom measures 0, so offsetHeight is stubbed.
     Object.defineProperty(target, 'offsetHeight', { get: () => 240, configurable: true });
 
     vi.useFakeTimers();
@@ -291,11 +261,8 @@ describe('PreviewTimeline folding', () => {
   });
 });
 
-// The room a host reserves under a card it floats over the pane (the Resume
-// browser's conversation card). jsdom lays nothing out, so the scroller's
-// visible height, content height and scroll position are driven by hand; the
-// reserved padding counts toward the scroll height as real padding would, and
-// scrollTop is clamped to what can scroll, as a browser clamps it.
+// Room reserved under a card floating over the pane. jsdom lays nothing out, so height and scroll are
+// driven by hand, padding counting toward scroll height and scrollTop clamped as a browser does.
 describe('SessionPreviewPane room under a floating card', () => {
   const layout = { natural: 300, client: 600 };
   const CARD = 64;
@@ -364,9 +331,7 @@ describe('SessionPreviewPane room under a floating card', () => {
     resized();
     expect(el.hasAttribute('data-top-reserved')).toBe(false);
     expect(el.scrollTop).toBe(50);             // held at the newest message
-    // Grows back to just past the content: it fits, the room returns. The room makes the
-    // pane scroll by up to the card's height, and keeping the bottom distance used to
-    // scroll it all the way down, the caption and first message under the card.
+    // Grows back to just past the content: the room returns without scrolling to the bottom.
     layout.client = 310;
     resized();
     expect(el.hasAttribute('data-top-reserved')).toBe(true);

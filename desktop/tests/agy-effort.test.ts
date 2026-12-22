@@ -6,8 +6,8 @@ import { AgyAcpClient } from '../src/main/agy/acp-client';
 import { AgyHost, type AgyHostOptions, type AgyChatUpdate } from '../src/main/agy/host';
 import { FAKE_AGY } from './helpers/agy-acp-harness';
 
-// Family and thinking level are TWO config options (measured against the real agy, 2026-12-14). The fake runs with AGY_FAKE_CONFIG=1: it
-// answers session/set_config_option itself with agy's per-family level lists. Waits are on events/vi.waitFor, never sleeps.
+// Family and thinking level are TWO agy config options. AGY_FAKE_CONFIG=1 makes the fake answer
+// set_config_option with per-family levels. Waits are on events, never sleeps.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-effort-'));
 let n = 0;
 const hosts: AgyHost[] = [];
@@ -100,8 +100,8 @@ describe('AgyHost family and effort', () => {
     }
   });
 
-  // Re-review RR2-2 (task 40): after agy refuses the chosen family on a reopen, the chat goes on with agy's own family: a later
-  // reopen in the same run (a process restart) does not send the refused family again, and new turns are stamped with agy's.
+  // After agy refuses the family on a reopen, a later reopen must not send it again, and turns are stamped
+  // with agy's.
   it('a family refused on resume is given up for the one agy reports', async () => {
     const r = rig({ modelId: 'gemini-9-nope', effort: 'low' }, true);
     await r.host.resume('S');

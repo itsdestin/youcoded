@@ -1,14 +1,10 @@
-// workflow-stop-driver.ts — stop one running Claude Code workflow the way a person would: open /workflows, press x on it, close.
-//
-// WHY (Destin, 2026-12-08, deck cc-workflows-messaging A-6, C-2, C-3): Claude Code offers no other way to stop a workflow, so
-// the card's Stop button drives its own screen. Nothing is typed blind (same discipline as state/ink-menu-driver.ts):
-//   • it starts only when Claude Code's message box is on screen and EMPTY (text there would be sent with the command);
-//   • "/workflows" goes first and Enter only once the box shows exactly that, as its own write (pty-io.md);
-//   • x is pressed only on the run named on the card: on its own page (one run) or on its row of the list (several), the
-//     cursor moved one arrow at a time, each move seen on screen first;
-//   • Esc is pressed only while that screen is still showing, so it can never interrupt Claude's reply.
-// Measured on Claude Code 2.1.340 (rig: test-conpty fake API): x stops at once with no question of its own; the run's page
-// says "· stopped", its list row turns ✘. Layout in docs/cc-dependencies.md → Workflows.
+// Stops one running Claude Code workflow as a person would (open /workflows, press x, close), there being no other way.
+// Nothing is typed blind (as in state/ink-menu-driver.ts):
+//   • starts only when the message box is on screen and EMPTY;
+//   • types "/workflows" and sends Enter only once the box shows exactly that, as its own write (pty-io.md);
+//   • presses x only on the run named on the card, moving one arrow at a time and seeing each move;
+//   • presses Esc only while that screen shows, so it never interrupts Claude.
+// Layout: docs/cc-dependencies.md → Workflows.
 
 import { messageBoxText } from './cc-input-focus';
 
@@ -98,11 +94,8 @@ async function giveUp(io: WorkflowStopIO, reason: WorkflowStopFailure): Promise<
   return { ok: false, reason };
 }
 
-/**
- * WHY (review of 2026-12-09): when "/workflows" was typed but never sent, it must not stay in the person's message box, where
- * their next message would go out behind it. Waits a little for a late echo, then erases it, but only when the box holds
- * exactly the command: text the person typed meanwhile is theirs and is left alone.
- */
+/** A typed but unsent "/workflows" must not stay in the message box. Waits for a late echo, then erases it only if the box
+ *  holds exactly the command. */
 async function takeBackCommand(io: WorkflowStopIO): Promise<void> {
   if (!(await waitFor(io, WORKFLOW_STOP_TIMING.reactMs, (s) => messageBoxText(s) === COMMAND))) return;
   io.write(BACKSPACE.repeat(COMMAND.length));

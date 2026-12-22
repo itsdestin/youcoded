@@ -64,10 +64,7 @@ describe('ContextPopup — main view', () => {
 
   it('calls onClose when the X button is clicked', () => {
     const { onClose } = renderPopup();
-    // Each dialog's ✕ still has a DISTINCT accessible name (change 76), but the
-    // string is now derived by the shell rather than passed per popup: <Dialog>
-    // labels it "Close {title}". Was "Close context panel" when this component
-    // hand-rolled its own header.
+    // <Dialog> labels its ✕ "Close {title}".
     fireEvent.click(screen.getByLabelText('Close Context'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -173,10 +170,7 @@ describe('ContextPopup — info view', () => {
     expect(screen.queryByText('Session management')).toBeNull();
   });
 
-  // K12 moved the explainer's header onto <Dialog>, so Back and Close are the
-  // SHELL's controls now and carry its accessible names — "Back" rather than
-  // the explainer's old "Back to settings", and "Close About Context" rather
-  // than a bare "Close". Same behavior, different owner.
+  // Back and Close are <Dialog>'s own controls and carry its accessible names.
   it('returns to the main view when Back is clicked', () => {
     renderPopup();
     fireEvent.click(screen.getByLabelText('What is this?'));

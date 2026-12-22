@@ -1,9 +1,6 @@
-// Every floating notice the app can raise, with its real words, for the waiting-notice review deck (2026-11-23).
-// WHY a list here: most of these fire only after a failure deep in the code, so no click reaches them; ToastPractice raises each
-// through the app's own announce() so the real notice draws it. Photo-only build only (index.tsx). Never ships.
-// Words copied from the code on 2026-11-23 (catalogue in docs/archive/design/2026-11-22-waiting-notice/notices.json).
-// strip: where the notice now lives (the chat's own strip, raised through showChatNotice) with its tone, when it leaves and its buttons;
-// null/absent: still a floating notice (untilClosed: stays until closed).
+// Every floating notice the app can raise, with words copied from the code (they can drift). Most fire only
+// after a deep failure, so ToastPractice raises each through announce(). Photo-only build.
+// strip: the notice lives in the chat's own strip (showChatNotice); absent: floating (untilClosed stays).
 export interface PracticeNotice {
   id: string; text: string; button: string | null;
   strip?: { tone: 'warn' | 'error'; leave: 'resolved' | 'next-action'; buttons: string[] } | null;

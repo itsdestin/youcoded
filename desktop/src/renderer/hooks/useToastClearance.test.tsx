@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 import { act } from '@testing-library/react';
 import { describe, it, expect } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
@@ -23,7 +23,7 @@ describe('toast clearance', () => {
     expect(document.documentElement.style.getPropertyValue(TOAST_CLEARANCE_VAR)).toBe('');
     Element.prototype.getBoundingClientRect = orig;
   });
-  // Review 2026-11-13: a hidden or zero-size bar must never push the notice off the screen.
+  // A hidden or zero-size bar must never push the notice off the screen.
   const withBar = (rect: Partial<DOMRect>, attrs: Record<string, string> = {}, style = '') => {
     Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true });
     const orig = Element.prototype.getBoundingClientRect;

@@ -252,14 +252,8 @@ final class RootViewController: UIViewController {
         // Sign-in pages open INSIDE the app, so the app is still in front (and its backend still running) when the
         // sign-in sends the browser back to the phone's own address, and so "bringToFront" can close the page.
         if SignInLinks.isSignInLink(url) {
-            // WHY Apple's sign-in sheet (ASWebAuthenticationSession) and not a plain in-app browser page
-            // (SFSafariViewController, used until 2026-12-03): the plain page starts with no logins at all, so
-            // somebody already signed in to OpenRouter in Safari was treated as a stranger and sent to
-            // OpenRouter's sign-UP page, where "Continue with Google" failed for the owner on a real iPhone while
-            // the same sign-in worked in Safari. This sheet shares Safari's logins. iOS asks once per sign-in
-            // whether the app may use that site to sign in; that question is Apple's and cannot be removed.
-            // No callback scheme: these sign-ins come back to the phone's own loopback address, which loads
-            // inside the sheet, and the backend then says "bringToFront", which closes it.
+            // ASWebAuthenticationSession shares Safari's logins, which SFSafariViewController does not (OpenRouter
+            // then shows sign-up). No callback scheme: sign-in returns to loopback and "bringToFront" closes it.
             signInSession?.cancel()
             let session = ASWebAuthenticationSession(url: url, callbackURLScheme: nil) { [weak self] _, _ in
                 // Runs when the person taps Cancel or the sheet is closed by "bringToFront".
@@ -326,11 +320,8 @@ final class RootViewController: UIViewController {
     @objc private func didBecomeActive() {
         endBackgroundTask()
         Notifier.shared.cancelNeeds()
-        // iOS may have closed the app's own listening sockets while it was suspended (see HostSocketServer and the
-        // backend's reviveLocalListener): reopen this side, tell the backend the app is visible (which makes it check
-        // its side), and a few seconds later make sure the page can actually reach it.
-        // Each step below leaves a line in the log (2026-12-04: the first "paused for too long" screen on a real
-        // iPhone came with a log that said nothing about this moment, so its cause could not be told).
+        // iOS may have closed listening sockets while suspended: reopen, tell the backend we are visible, and
+        // check the page can reach it. Each step logs.
         BackendRunner.shared.note("app back on screen")
         hostSocket.reopenIfNeeded { BackendRunner.shared.note("the app's own door: \($0)") }
         tellForeground()
@@ -402,14 +393,8 @@ final class RootViewController: UIViewController {
         sendImeOffset(max(0, pageBottom - keyboardTop), rest: rest)
     }
 
-    // WHY (Destin, 2026-12-11: "the overall scaling on iphone is also just a smidge small ... scale it a bit better
-    // for various devices so buttons are more tappable and text more legible"): the page was drawn one page-unit to
-    // one screen point, so its desktop-sized text and buttons came out smaller than iPhone apps'. The whole page is
-    // now drawn 10% larger, but never so large that the page is left narrower than 360 units (the width of a
-    // common Android phone, which the phone layout is built for): a small iPhone gets a little less than 10%.
-    // iPads keep 100%: they have the room and use the wide layout.
-    // The first try with the page's width alone (build 36) left the page not fitting the screen. What works, measured and pictured on Destin's iPhone over the
-    // cable on 2026-12-11: the page's width AND its scale set together (applyPageZoom).
+    // Pages draw 10% larger on iPhone, never narrower than 360 units; iPads stay at 100%. Width and scale
+    // must be set together (applyPageZoom).
     private static let phoneZoom: CGFloat = 1.10
     private static let narrowestPage: CGFloat = 360
     private var pageZoom: CGFloat = 1
@@ -419,10 +404,7 @@ final class RootViewController: UIViewController {
         applyPageZoom()
     }
 
-    // WHY the page's own width and scale, not WKWebView.pageZoom: this is how the phone scales any web page, and it
-    // is the way that was seen working on a real phone, glass included. (pageZoom shipped once, in build 34; the
-    // see-through drawer blamed on it then was a different fault, so whether pageZoom harms glass is NOT known.)
-    // Called again after every page load: a reloaded page starts at 100%.
+    // Set the page's width and scale, not WKWebView.pageZoom. Again after every load.
     private func applyPageZoom() {
         guard traitCollection.userInterfaceIdiom == .phone, let webView, webView.bounds.width > 0 else { return }
         let width = webView.bounds.width
@@ -723,17 +705,15 @@ extension RootViewController: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
         reloadPage()
     }
 
-    /// Load the page again. WHY the cap and the failure handlers below (2026-12-19 iPhone lifecycle fix): a reload that failed
-    /// (nothing answered yet) left a white page with no message and no retry, and a page that died every time it loaded would
-    /// have reloaded forever. Three reloads in a minute is the limit; then the person is told, in the same screen as other failures.
+    /// Reload, capped at three a minute, with failure handlers: otherwise a failed reload leaves a white
+    /// page and a dying one reloads forever.
     private func reloadPage() {
         guard case .ready(let port, let token) = BackendRunner.shared.state, failedView == nil else { return }
         let now = Date()
         reloadTimes = reloadTimes.filter { now.timeIntervalSince($0) < 60 } + [now]
         if reloadTimes.count > 3 {
-            // WHY a Try again (2026-12-19 review): the backend can still be waking up when the page fails to load, which hit the
-            // cap within seconds and left a screen whose only way out was to force-quit the app. Try again clears the count,
-            // lifts the cover and loads the page once more; a page that really keeps dying lands back here after three more.
+            // Try again clears the count: the backend may only have been slow to wake, and force-quit would be
+            // the only way out.
             show(failure: "The page keeps stopping. Try again, or close YouCoded and open it again; your conversations are saved.",
                  retry: { [weak self] in
                      guard let self else { return }
@@ -793,10 +773,8 @@ extension UIColor {
 }
 
 extension RootViewController: UIGestureRecognizerDelegate {
-    /// WHY the edge swipe only begins when there is something for Back to close (Destin, 2026-12-10: "its missing a
-    /// lot of my open swipes. open slightly then bounces back closed"): once this gesture is recognised iOS takes the
-    /// touch away from the page. In a plain chat there is nothing to go back from, and a rightward swipe is the page's
-    /// own (it pulls the session menu open), so a swipe that happened to start near the left edge was cut off.
+    /// Begin the edge swipe only when Back has something to close: once recognised, iOS takes the touch,
+    /// and the page's own rightward swipe is cut off.
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer is UIScreenEdgePanGestureRecognizer else { return true }
         return !backStackEmpty

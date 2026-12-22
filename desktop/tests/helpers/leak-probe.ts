@@ -1,9 +1,5 @@
-// leak-probe.ts — measure what a closed chat leaves behind (R-4 phase 0).
-//
-// WHY: the cleanup plan said "about 100 per-chat lists, not proven which leak". This reads the size of every Map, Set and
-// array held directly on the real owner objects, so a test can open and close many chats and compare before/after.
-// It reads instance fields (including private ones) — closures inside factory functions are invisible to it, which is why
-// those owners (terminal-output-router, cc-outside-comments) are covered by their own tests instead.
+// Measures what a closed chat leaves behind: the size of every Map, Set and array held directly on the real owner
+// objects (private fields too). Closures inside factory functions are invisible; those owners have their own tests.
 export type Sizes = Record<string, number>;
 
 /** Sizes of every Map / Set / array held directly on `obj`, keyed `<label>.<field>`. */
@@ -34,11 +30,8 @@ export function activeResources(): Record<string, number> {
 }
 
 /**
- * Waits until no kind of timer or handle is above `before`, and returns what is still above it (empty = nothing left).
- * WHY not vi.waitFor: it runs a timer of its own while it waits, and this counts timers. Unless the very first look was
- * clean, it then saw one timer too many for ever (Windows CI, 2026-12-19: "leftover Timeout: expected 2 … 1", nothing
- * leaked). setImmediate lets the file work still in flight finish without adding a timer; it is left out of the count
- * because it runs once and is gone, so it cannot leak.
+ * Waits until no kind of timer or handle is above `before`, and returns what still is (empty = nothing left).
+ * Not vi.waitFor: it runs a timer of its own, which this would count. setImmediate runs once, so it is left out.
  */
 export async function settledResources(before: Record<string, number>, budgetMs = 15_000): Promise<Record<string, number>> {
   const giveUpAt = Date.now() + budgetMs;

@@ -1,9 +1,5 @@
-// OpenRouter pictures via the Images API.
-// WHY /images and not chat completions (a deviation from design §2, flagged in the task report):
-// OpenRouter's docs now say image-only models (FLUX, Seedream) are served ONLY by POST /api/v1/images
-// and chat completions fails for them; /images also covers Gemini/GPT image models, takes edit inputs
-// as `input_references`, and returns real dollars in `usage.cost`.
-// Docs: https://openrouter.ai/docs/guides/overview/multimodal/image-generation
+// OpenRouter pictures via /api/v1/images: image-only models fail on chat completions. Returns dollars in `usage.cost`.
+// openrouter.ai/docs/guides/overview/multimodal/image-generation
 import { MediaProviderError } from '../errors';
 import type { PictureRequest, PictureResult } from '../types';
 import { describeFailure, failureStatus, fromBase64, sendOnce, toPicture, tryJson, unknownError, unreadable } from './common';
@@ -13,7 +9,7 @@ const OPENROUTER_BILLING_URL = 'https://openrouter.ai/settings/credits';
 
 export async function makePicture(req: PictureRequest): Promise<PictureResult> {
   const body: Record<string, unknown> = {
-    // WHY resolution '1K': the catalog's price is the 1K tier's, so ask for the tier we priced.
+    // 1K is the priced tier.
     model: req.model, prompt: req.prompt, aspect_ratio: req.aspect, resolution: '1K', n: 1, response_format: 'b64_json',
   };
   if (req.inputImage) {
@@ -32,8 +28,7 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
   const failed = failureStatus(status, parsed, !!bytes0);
   if (failed !== null) {
     const detail = describeFailure(failed, text, parsed, req.key);
-    // Only what OpenRouter clearly states is mapped. A 402 means different things; its own
-    // metadata.limit_source says which (https://openrouter.ai/docs/api-reference/errors).
+    // Map only what is clearly stated; a 402's metadata.limit_source says which kind.
     if (failed === 402) {
       const source = parsed?.error?.metadata?.limit_source;
       if (source === 'openrouter_credits') throw new MediaProviderError('out-of-credit', 'OpenRouter is out of credit.', detail, OPENROUTER_BILLING_URL);
@@ -41,7 +36,7 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
       throw unknownError(failed, text, parsed, req.key);
     }
     if (failed === 429) throw new MediaProviderError('busy', 'OpenRouter is busy right now.', detail);
-    // OpenRouter's moderation failure lists `metadata.reasons`; that is its own statement of a refusal.
+    // `metadata.reasons` is OpenRouter's own statement of a refusal.
     if (Array.isArray(parsed?.error?.metadata?.reasons)) throw new MediaProviderError('refused', 'The request was refused.', detail);
     throw unknownError(failed, text, parsed, req.key);
   }

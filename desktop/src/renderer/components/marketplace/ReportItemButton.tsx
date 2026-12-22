@@ -1,18 +1,13 @@
-// ReportItemButton.tsx — the flag on a marketplace item's page: report the item, or hide everything its maker lists.
-//
-// WHY (deck iphone-app-store Q-5 "with-report", Destin 2026-12-12): Apple asks every app that shows other people's
-// content for a way to report that content and to block the person behind it. Reviews already had a flag
-// (ReportReviewButton.tsx, whose dialog this one follows); the items themselves had none. Reporting needs an account
-// (the Worker's POST /reports/item, like review reports); hiding a maker does not (hidden-makers.ts, this device only).
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+// The flag on a marketplace item's page: report it, or hide everything its maker lists (app
+// store rule). Reporting needs an account; hiding is local (hidden-makers.ts).
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Dialog, FieldError, SettingRow, Textarea } from '../ui';
 import { useAccount } from '../../state/account-context';
 import { REPORT_REASON_MAX } from '../../state/marketplace-constants';
 import { hideMaker } from '../../state/hidden-makers';
 
-// WHY drawn as pole + waving flag (stroke, like the share and star beside it): the path first copied from
-// ReportReviewButton fills to a bare triangle, which read as a "play" button on the iPhone (build 15 capture).
-export function FlagIcon({ size = 16 }: { size?: number }) {
+// Pole and flag: a filled pennant read as "play".
+function FlagIcon({ size = 16 }: { size?: number }) {
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
       <path d="M5 21V4" />
@@ -25,12 +20,11 @@ type Phase = { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent' } | { kind:
 
 export interface ReportItemButtonProps {
   kind: 'plugin' | 'theme';
-  /** The catalog id (plugins) or slug (themes): what the Worker files the report under. */
+  /** Plugin id or theme slug. */
   itemId: string;
   name: string;
-  /** The listed maker; the hide choice is offered only when there is one, and never for YouCoded's own items. */
+  /** Hide is not offered for YouCoded's own items. */
   author?: string;
-  /** Closes the page this flag sits on. Called when a hide takes effect, because that page's item is about to vanish. */
   onHidden?: () => void;
 }
 
@@ -56,17 +50,13 @@ function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: Rep
   useEffect(() => () => { gone.current = true; if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
 
   const sending = phase.kind === 'sending';
-  // WHY the hide waits for the dialog to close (fresh review F2): hiding at once removed this item from the
-  // marketplace lists while its own page was still open, so the page swapped to "not found" under the dialog and
-  // the confirmation was never seen. Now the confirmation shows first; on close the item's page closes too
-  // (onHidden), then the maker is hidden, in the same update, so the person lands back on the list.
+  // Hide only after the confirmation closes: hiding at once removed the item under the dialog.
   const hidePending = useRef(false);
   const finish = useCallback(() => {
     onClose();
     if (hidePending.current && author) { hidePending.current = false; onHidden?.(); hideMaker(author); }
   }, [onClose, onHidden, author]);
   const close = useCallback(() => { if (!sending) finish(); }, [sending, finish]);
-  // The confirmation stays a moment so it is read, then the dialog closes by itself.
   const closeSoon = useCallback(() => { closeTimer.current = setTimeout(() => { if (!gone.current) finish(); }, 2000); }, [finish]);
 
   const send = useCallback(async () => {
@@ -78,7 +68,7 @@ function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: Rep
     } catch { res = undefined; }
     if (gone.current) return;
     if (res?.ok) { setPhase({ kind: 'sent' }); closeSoon(); return; }
-    // Never invent a cause: the only failure with a known meaning is the hourly limit.
+    // Only the hourly limit has a known meaning.
     setPhase({ kind: 'error', message: res?.status === 429 ? "You've sent a lot of reports this hour. Try again later." : "Couldn't send the report. Try again." });
   }, [sending, kind, itemId, reason, closeSoon]);
 
@@ -91,16 +81,12 @@ function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: Rep
 
   const offerHide = !!author && author.trim().toLowerCase() !== 'youcoded';
   const what = kind === 'theme' ? 'theme' : 'skill';
-  // WHY two choices first (Destin picked "Two choices" on the report-designs deck, 2026-12-13, after calling the
-  // single form "super clunky"): Report and Hide are two plain rows like Settings; Report opens its own short page.
-  // With no maker to hide there is only one choice, so the dialog opens on the report page itself.
+  // With no maker to hide, open straight on the report page.
   const [page, setPage] = useState<'choose' | 'report'>(offerHide ? 'choose' : 'report');
   const done = phase.kind === 'sent' || phase.kind === 'hidden';
 
   return (
-    // WHY the shared Dialog, not a Scrim + OverlayPanel drawn in place: this flag sits inside the item page's own
-    // frosted panel, and on the iPhone a panel drawn inside it got that panel's frost laid OVER its text (build 15
-    // capture: the whole dialog blurred). Dialog draws at the top of the page, like every other popup.
+    // Dialog draws at the top of the page; drawn inside the item's frosted panel it blurs on iPhone.
     <Dialog
       open
       onClose={close}
@@ -124,8 +110,6 @@ function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: Rep
             description="Stop seeing their items on this device" onClick={hide} />
         </div>
       ) : !signedIn ? (
-        // WHY one button instead of a greyed-out form: signed out, the old dialog showed a disabled box and disabled
-        // buttons with a note under them, the part Destin marked clunky. Signing in is the only thing to do here.
         <div className="flex flex-col gap-3">
           <p className="text-xs text-fg-dim">Reports go to the YouCoded team, who review every one. Sign in so they can follow up.</p>
           <Button variant="primary" size="lg" className="w-full" onClick={() => void startSignIn()} disabled={signInPending}>

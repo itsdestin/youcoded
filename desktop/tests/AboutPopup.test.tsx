@@ -6,8 +6,7 @@ import AboutPopup from '../src/renderer/components/AboutPopup';
 import { noteAgyNotice, resetAgyNotice } from '../src/renderer/state/agy-notice';
 import { agyNoticeWords } from '../src/shared/agy-notice';
 
-// WHY: the selected one-line header must not silently lose version/build data; the
-// version lives in the body's last card, under Licenses (Destin, nothing-bare#NB-2).
+// The one-line header must not lose version/build: the version lives in the body's last card.
 afterEach(cleanup);
 
 // WHY: desktop and Android share this popup; exercise the actual click handlers
@@ -37,7 +36,6 @@ it('shows the version in the body\'s last card, not under the About title', () =
   expect(body.textContent!.indexOf('1.3.1')).toBeGreaterThan(body.textContent!.indexOf('Licenses'));
 });
 
-// Destin's N1: a failed save of the usage-stats switch is said inside the popup and the switch goes back.
 it('says so, with Try again, when saving the usage stats setting fails, and the switch goes back', async () => {
   const setOptIn = vi.fn().mockRejectedValueOnce(new Error('settings file locked')).mockResolvedValue(undefined);
   (window as any).claude = { analytics: { getOptIn: vi.fn().mockResolvedValue(true), setOptIn } };
@@ -65,7 +63,6 @@ it('after two quick clicks that both fail, the switch shows the saved value, not
   expect(screen.getByRole('switch', { name })).toHaveAttribute('aria-checked', 'true');
 });
 
-// Card #134 round 4: a failed READ of the setting used to leave the row missing with no word.
 it('says so with Try again when the usage stats setting cannot be read, and the switch appears once it can', async () => {
   const getOptIn = vi.fn().mockRejectedValueOnce(new Error('no answer')).mockResolvedValue(true);
   (window as any).claude = { analytics: { getOptIn, setOptIn: vi.fn() } };
@@ -83,7 +80,7 @@ it('shows no read notice when the setting reads fine', async () => {
   expect(screen.queryByText(/Couldn't/)).toBeNull();
 });
 
-// Card #134 round 4: over remote, analytics:get-opt-in is not allowed — the row stays hidden, as before, with no failure box.
+// Over remote, analytics:get-opt-in is not allowed: the row stays hidden with no failure box.
 it('shows no failure box when the setting read is "unsupported here" (remote), and the row stays hidden', async () => {
   const unsupported = Object.assign(new Error('remote-unsupported: analytics:get-opt-in'), { code: 'REMOTE_UNSUPPORTED' });
   const getOptIn = vi.fn().mockRejectedValue(unsupported);

@@ -1,5 +1,4 @@
-// Streams a download to disk. WHY (performance rule 1): a video can be tens of megabytes; buffering it in
-// the main process would stall everything, so bytes go socket -> file in chunks and no sync fs is used.
+// Streams a download to disk: a video is too big to buffer in the main process.
 import fs from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
 import { Readable } from 'node:stream';
@@ -15,17 +14,13 @@ const hostAllowed = (host: string, allowed: readonly string[]): boolean =>
 
 const fail = (message: string, detail: string, key: string) => new MediaProviderError('unknown', message, redact(detail, key));
 
-/** GET `url` and write the body to `dest`.
- *  - Redirects are followed by hand (max 3 hops), each to https on an allowed host. WHY: the key rides on this
- *    request, and a redirect could carry it to a stranger. `headers` (which hold the key) go ONLY to the first
- *    host; a hop to another allowed host (a CDN) is sent bare.
- *  - Writes `dest.part` and renames when complete, so a dropped or stopped download never looks finished.
- *  - A zero-byte body, or one that is not video/*, is refused: it is an error page, not a video. */
+/** Security: redirects are followed by hand (3, https, allowed hosts) and `headers` (the key) go only to the first host. Writes
+ *  `dest.part` then renames; an empty or non-video body is refused. */
 export async function downloadToFile(
   fetchImpl: typeof fetch, url: string, headers: Record<string, string>, dest: string, key: string,
   signal: AbortSignal | undefined, allowedHosts: readonly string[],
 ): Promise<{ bytes: number }> {
-  // Nothing was sent, so sent:false (the paid call happened long ago; this is a free GET).
+  // A free GET: sent:false.
   if (signal?.aborted) throw new MediaAbortError(false);
   let current = url; const firstHost = new URL(url).hostname;
   let res: Response | undefined;
@@ -60,7 +55,7 @@ export async function downloadToFile(
     throw fail('The download was not a video.', `HTTP ${r.status}; content-type: ${type || 'none'}`, key);
   }
   const part = `${dest}.part`;
-  // WHY remove first: a stale .part from a crashed earlier run must never be mixed with, or mistaken for, this one.
+  // A stale .part must not be mistaken for this one.
   await rm(part, { force: true });
   let bytes = 0;
   try {

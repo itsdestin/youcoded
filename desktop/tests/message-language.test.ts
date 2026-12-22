@@ -1,4 +1,4 @@
-// Which language a message is in (card 267, owner 2026-12-22: automatic). A wrong answer offers a download in the wrong language, so "not sure" (null) must win when it is close.
+// Which language a message is in. A wrong answer offers the wrong download, so "not sure" (null) wins when close.
 import { describe, it, expect } from 'vitest';
 import { messageLanguage } from '../src/renderer/components/read-aloud/message-language';
 import { sentencesOf } from '../src/renderer/components/read-aloud/speakable';

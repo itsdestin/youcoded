@@ -1,14 +1,5 @@
-// desktop/tests/flappy-fairness.test.ts
-//
-// The leaderboard's fairness guarantees, checked from OUTSIDE the engine —
-// these assert the OUTCOME (same seed, same score) rather than the mechanism
-// (a fixed-timestep bank), so they still hold if the engine is rewritten.
-//
-// WHY they are worth their own file: a Flappy score is ranked against your
-// friends' scores. If a 240 Hz monitor scored higher than a 60 Hz one, or a
-// pipe could bank points every frame it sat behind the bird, the board would
-// be measuring hardware and bugs instead of skill — and nobody would be able
-// to tell from looking at it.
+// Leaderboard fairness, asserted on OUTCOMES (same seed, same score): scores are ranked against friends, so
+// refresh rate or repeat-counted pipes must not change them.
 import { describe, it, expect } from 'vitest';
 import { createFlappyState, flap, step, type FlappyState } from '../src/renderer/components/game/flappy-engine';
 

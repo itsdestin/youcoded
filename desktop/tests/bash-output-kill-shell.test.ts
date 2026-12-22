@@ -9,12 +9,8 @@ import { KillShellTool } from '../src/main/harness/tools/kill-shell';
 import { ShellRegistry, shellListLines } from '../src/main/harness/shell-registry';
 import type { ToolContext } from '../src/main/harness/tools/types';
 
-// Per-process. Background shell logs land in
-// `os.tmpdir()/youcoded-harness-bash-output/<sessionId>/bash-<ms>-<shellId>.txt`
-// — a fixed path outside the vitest HOME sandbox, and `shellId` restarts at 1 in
-// every process, so two concurrent runs could mint the SAME filename within one
-// millisecond and write over each other. Same class as the shared spill dir
-// fixed in harness-tools-core.test.ts (2026-08-28).
+// Per-process: shell logs go to a fixed path outside the sandbox and shellId restarts at 1, so concurrent
+// runs could collide.
 const TEST_SESSION_ID = `bo-test-${process.pid}`;
 
 
@@ -59,10 +55,7 @@ describe('schemas', () => {
 
 describe.skipIf(!posix)('BashOutput', () => {
   it('id mode: header + new output since the last look; then the "nothing new" sentence', async () => {
-    // WHY a gate file, not `sleep 0.5`: the command must stay "still running, nothing new" for
-    // exactly as long as the first two looks take. A fixed half second let "two" arrive between
-    // the looks on a slow machine (macOS CI, 2026-11-05: the second look returned the
-    // first-look text). The test now releases "two" itself, after both looks.
+    // A gate file, not sleep: "two" is released only after both looks.
     const gate = path.join(dir, 'release-two');
     const run = start(`echo one; while [ ! -e '${gate}' ]; do sleep 0.05; done; echo two`);
     await waitFor(() => reg.tailText(run, 5).includes('one'));
@@ -130,9 +123,7 @@ describe.skipIf(!posix)('KillShell', () => {
   });
 });
 
-// Card #220 (a): a command from BEFORE an app restart. The registry knows it only as a
-// "restored" record; the model's tools used to say "No background command sh-x ... none"
-// about it — false for a finished one (it existed, with a real outcome) and for one still alive.
+// A command from before an app restart is a "restored" record; the tools must not say it never existed.
 describe.skipIf(!posix)('commands restored after a restart', () => {
   const rec = (over: Record<string, unknown>) => ({
     shellId: 'sh-old1', toolUseId: 'tu-old', command: 'npm run dev', cwd: '/tmp', status: 'exited', exitCode: 3,

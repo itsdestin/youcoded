@@ -1,19 +1,8 @@
-// src/renderer/components/ProviderIcon.tsx
-//
-// The 12 company marks that go with provider-brand.ts's brand colours. Split
-// out of StatusBar.tsx (where it was a private function) so every surface that
-// names a model — the picker, the Resume Browser cards, the loading strip, the
-// Settings provider rows — draws the SAME mark rather than each growing its own
-// glyph. Nothing about the drawing changed in the move.
-//
-// Size is a prop rather than the old hardcoded 11px: the status bar wants 11 to
-// match its text, list rows want 13 to match theirs. The default keeps the
-// chip's original number, so StatusBar's own call sites are unchanged.
+// The company marks that go with provider-brand.ts's colours, shared so every
+// surface draws the same one.
 import type { ProviderIconKey } from './provider-brand';
 
-// Provider brand icon for the model chip. Uses the official Simple Icons
-// brand paths on a standard 24×24 viewBox, rendered at 11×11 so they match
-// the text height and line weight of the status bar precisely.
+// Simple Icons brand paths on a 24×24 viewBox.
 export function ProviderIcon({ icon, className = '', size = 11 }: { icon: ProviderIconKey; className?: string; size?: number }) {
   switch (icon) {
     case 'openai':
@@ -48,9 +37,8 @@ export function ProviderIcon({ icon, className = '', size = 11 }: { icon: Provid
         </svg>
       );
     case 'antigravity':
-      // Antigravity's arch mark. Source: the outline path of Google's own favicon, https://antigravity.google/favicon.svg (fetched 2026-12-14),
-      // drawn in ONE colour (currentColor, set by the caller from --brand-antigravity) instead of the site's blurred multicolour gradient.
-      // WHY mono: the gradient is ten blur filters per copy (a row per family, plus the chip) and fixed colours that do not follow the theme.
+      // Antigravity's arch, from Google's favicon outline, in one colour: the
+      // original gradient is ten blur filters per copy and ignores the theme.
       return (
         <svg className={className} width={size} height={size} viewBox="13 14.5 85 85" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" data-provider-icon="antigravity">
           <path d="M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z" />

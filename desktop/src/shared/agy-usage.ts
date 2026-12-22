@@ -1,6 +1,6 @@
-// The Antigravity plan's limits, as `agy usage --json` reports them, in the shape the status bar and the usage card already draw.
-// WHY groups: Antigravity has no single 5-hour and weekly limit. Each GROUP of models has its own pair ("Gemini Models", "Claude and
-// GPT models"), so which numbers are right depends on the model the chat is on. Keep free of Node/Electron imports (main + renderer).
+// The Antigravity plan's limits, as `agy usage --json` reports them, in the shape the status bar and usage card draw.
+// WHY groups: each group of models has its own 5-hour and weekly pair, so which numbers are right depends on the chat's model.
+// Keep free of Node/Electron imports (main + renderer).
 import { formatDayLong, formatTime12 } from './time-format';
 
 /** `utilization` = percent USED, 0-100 (the app's convention), or null when Antigravity named the limit without a number; `resets_at` = '' when Antigravity gave no reset time (an untouched limit). */
@@ -27,9 +27,8 @@ export function pruneAgyUsage(usage: AgyUsage | null, now: number): AgyUsage | n
 }
 
 /**
- * The sentence for a used-up limit, or null when neither window is used up right now. Worded like ChatGPT's card (chatgpt-types.ts).
- * WHY the weekly window first: when both are gone, the 5-hour reset would not help; the weekly one is the real wait.
- * WHY a window past its reset is skipped: the saved reading is then out of date and no longer proves anything.
+ * The sentence for a used-up limit, or null when neither window is used up. Worded like ChatGPT's card (chatgpt-types.ts).
+ * Weekly first: when both are gone, the 5-hour reset would not help. A window past its reset is skipped (stale reading).
  */
 export function agyLimitMessage(group: AgyUsageGroup | null, now: number): string | null {
   if (!group) return null;

@@ -157,6 +157,78 @@ describe('instance-owned Claude queue runtime', () => {
   expect(f.noteSend).toHaveBeenCalledWith('s', 'one'); expect(f.publish).toHaveBeenCalledWith('s', expect.objectContaining({ kind: 'queue', queue: [expect.objectContaining({ content: 'display', sendEpoch: p.sendEpoch })] }));
   await f.runtime.close();
  });
+ it('lets the chat send again after a Clear that was never confirmed, without sending the old message', async () => {
+  const f=await fixture();const identity=await f.runtime.action('s',{kind:'identity'});if(identity.status!=='identity')throw Error('identity');
+  const send=(sendId:string)=>f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId,originalText:sendId,attachments:[],displayContent:sendId}});
+  await send('old');
+  f.bridge.executeQueueClear.mockResolvedValue({status:'unknown'} as any);
+  expect((await f.runtime.action('s',{kind:'clear'})).status).toBe('unknown');
+  await send('new');
+  const shown=f.publish.mock.lastCall![1].queue;
+  expect(shown.map((q: any) => [q.content, q.paused])).toEqual([['old', true], ['new', false]]);
+  expect((await f.runtime.action('s',{kind:'send-now',itemId:shown[0].queueId})).status).toBe('done');
+  expect((await f.runtime.action('s',{kind:'clear'})).status).toBe('unknown'); // can be asked again
+  await f.runtime.close();
+ });
+ // The clear hook can still be rebinding the queue when the unconfirmed answer arrives, at any point of the rebind.
+ it.each([0,1,2,3,5,8,12,20,40,-1,-2,-4])('keeps accepting sends when the clear hook is still running as Clear comes back unconfirmed (delay %i)', async (delay) => {
+  const f=await fixture();const identity=await f.runtime.action('s',{kind:'identity'});if(identity.status!=='identity')throw Error('identity');
+  let hook: Promise<unknown> = Promise.resolve();
+  f.bridge.executeQueueClear.mockImplementation(async()=>{
+   hook=f.runtime.identityChanged('s','clear','new');hook.catch(()=>{});
+   for(let i=0;i<delay;i++)await Promise.resolve();
+   if(delay<0)await new Promise(r=>setTimeout(r,-delay));
+   return {status:'unknown'} as any;
+  });
+  await f.runtime.action('s',{kind:'clear'});
+  await hook;
+  const after=await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'x',originalText:'x',attachments:[],displayContent:'x'}});
+  expect(after).toMatchObject({status:'queued'});
+  await f.runtime.close();
+ });
+ it.each(['startup','resume'].flatMap(source=>[0,12,-1].map(delay=>[source,delay] as const)))('moves to the new conversation when a %s hook lands during an unconfirmed Clear (delay %i)', async (source,delay) => {
+  const f=await fixture();const identity=await f.runtime.action('s',{kind:'identity'});if(identity.status!=='identity')throw Error('identity');
+  let hook: Promise<unknown> = Promise.resolve();
+  f.bridge.executeQueueClear.mockImplementation(async()=>{
+   hook=f.runtime.identityChanged('s',source,'new');hook.catch(()=>{});
+   for(let i=0;i<delay;i++)await Promise.resolve();
+   if(delay<0)await new Promise(r=>setTimeout(r,-delay));
+   return {status:'unknown'} as any;
+  });
+  await f.runtime.action('s',{kind:'clear'});
+  await hook;
+  const after=await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'x',originalText:'x',attachments:[],displayContent:'x'}});
+  expect(after).toMatchObject({status:'queued'});
+  await f.runtime.close();
+ });
+ it('links again after a write failed while the chat was being linked', async () => {
+  const failed=vi.spyOn(ClaudeQueue.prototype,'abandonClear').mockRejectedValueOnce(Error('disk full'));
+  try {
+   const f=await fixture();f.safe();const identity=await f.runtime.action('s',{kind:'identity'});if(identity.status!=='identity')throw Error('identity');
+   await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'x',originalText:'x',attachments:[],displayContent:'x'}});
+   const transport=f.bridge.attachQueueTransport.mock.lastCall![0] as ClaudeQueueTransport;
+   await transport.poll('s','inc');
+   void transport.offer('s','inc',{boundaryId:'idle',boundarySeq:1,conversationId:'conversation',turnId:null,kind:'idle',expiresAt:Date.now()+15000});
+   expect((await transport.poll('s','inc')).kind).toBe('stage'); // the message is really delivered, not only listed
+   await f.runtime.close();
+  } finally { failed.mockRestore(); }
+ });
+ it('after a restart, drops a half-done Clear and an edit held by a chat that is gone', async () => {
+  const f=await fixture();const identity=await f.runtime.action('s',{kind:'identity'});if(identity.status!=='identity')throw Error('identity');
+  await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'kept',originalText:'kept',attachments:[],displayContent:'kept'}});
+  const item=f.publish.mock.lastCall![1].queue[0].queueId;
+  await f.runtime.action('s',{kind:'checkout',itemId:item,token:{checkoutId:'edit',sessionId:'s',draftRevision:0,sendEpoch:identity.identity.sendEpoch}});
+  f.bridge.executeQueueClear.mockImplementation(()=>new Promise(()=>{}));
+  void f.runtime.action('s',{kind:'clear'}); // still in flight when the app quits
+  await vi.waitFor(()=>expect(f.bridge.executeQueueClear).toHaveBeenCalled());
+  const bridge=Object.assign(new EventEmitter(),{attachQueueTransport:vi.fn(),setQueueInitializer:vi.fn(),isReady:()=>true});
+  const publish=vi.fn();
+  const next=new ClaudeQueueRuntime({userDataRoot:()=>f.root,bridge:bridge as any,manager:f.manager as any,inputSafe:()=>false,working:()=>false,publish,noteSend:vi.fn()});
+  bridge.emit('native-ready','s2','inc-2');bridge.emit('state','s2',{claudeSessionId:'conversation',turnId:null});
+  await vi.waitFor(()=>expect(publish.mock.lastCall?.[1].queue).toEqual([expect.objectContaining({content:'kept',editing:false,paused:true})]));
+  expect((await next.action('s2',{kind:'send-now',itemId:item})).status).toBe('done');
+  await next.close();
+ });
  it('awaits exact native cleanup before one Clear and accepts the authoritative identity hook before its receipt', async () => {
   const f=await fixture();f.safe();const identity=await f.runtime.action('s',{kind:'identity'});if(identity.status!=='identity')throw Error('identity');
   await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'pending',originalText:'retain me',attachments:[],displayContent:'retain me'}});

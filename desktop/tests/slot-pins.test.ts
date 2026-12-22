@@ -1,8 +1,5 @@
-// Which engine slot each local chat keeps (engine/slot-pins.ts).
-//
-// WHY: measured with three local chats open, the engine's own choice put the
-// model-loading request on one chat's warmed slot and that chat's next message
-// on another's, re-reading 22,225 tokens (193 s) instead of ~11.
+// Which engine slot each local chat keeps: left to the engine, model loading lands on one chat's warmed slot
+// and that chat re-reads its whole prompt.
 import { describe, it, expect } from 'vitest';
 import { SlotPins, slotField } from '../src/main/engine/slot-pins';
 
@@ -54,9 +51,7 @@ describe('SlotPins', () => {
   });
 });
 
-// WHY (2026-11-12, review deck Q-8): a helper agent has its own session id and
-// used to count as a chat, so one chat that started two helpers pushed the
-// user's other chats off their slots.
+// A helper agent has its own session id and must not push the user's chats off their slots.
 describe('SlotPins — helper agents never take a chat\'s slot', () => {
   it('a helper uses a free slot when there is one', () => {
     const p = new SlotPins();

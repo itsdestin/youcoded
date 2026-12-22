@@ -1,35 +1,19 @@
-// picture-actions.ts — the right-click menu on a picture in a chat: "Copy image" and "Save image as…" (card #143 a, deck C-2).
-//
-// WHY the computer fetches the bytes itself instead of the window: a picture from a website is drawn from another origin,
-// and the window cannot read another origin's pixels, so copying it from the window fails for exactly the pictures people most
-// want to copy. The person has already chosen to load it (a website picture waits behind a Show button, MarkdownContent ChatImage).
-//
-// WHY every rule below (security review of session/round3-chat, 2026-11-13): the picture's ADDRESS is chat content, so it can be
-// written by whatever the assistant read. Therefore:
-//  - the fetch goes through the app's one guarded path (net-guard: public hosts only, every redirect hop re-checked, http(s) only),
-//    never a bare fetch — so an address like http://169.254.169.254/ or a redirect to the home network is refused;
-//  - the size cap is enforced WHILE the body streams, with a timeout, not after it is all in memory;
-//  - Save writes only pictures: the reply must say image/* AND its first bytes must be a real picture format, and the suggested
-//    file name takes its ending from that detected format, never from the address (so no "setup.exe");
-//  - file: addresses are not accepted at all. WHY: no picture in a chat is a file: address today (the markdown layer does not pass
-//    them and attachments are drawn only in the message box), the main process cannot tell which file addresses the app itself
-//    offered, and accepting any would let a crafted address copy an arbitrary file to a place the person picks. Refusing is the
-//    only version that is both safe and checkable.
+// "Copy image" / "Save image as…" for a chat picture. Main fetches the bytes because the window cannot read
+// another origin's pixels. The address is untrusted chat content: fetch only through net-guard (http/https,
+// public hosts), cap while streaming, accept only real picture bytes, and never accept file: addresses.
 import fs from 'fs';
 import path from 'path';
 import { clipboard, ClipboardItem, dialog, nativeImage, type BrowserWindow } from 'electron';
 import { imageToPng } from './png-encode';
 import { guardedFetch, readBytesCapped } from './harness/tools/net-guard';
 
-/** A picture larger than this is refused rather than held in memory (no chat picture is near it). */
 const MAX_PICTURE_BYTES = 50 * 1024 * 1024;
-/** The whole fetch, redirects included, gets this long. A body that never ends is cut here. */
+/** For the whole fetch, redirects and body included. */
 const PICTURE_TIMEOUT_MS = 30_000;
 
 export interface PictureResult { ok: boolean; canceled?: boolean; reason?: string }
 
-/** The picture formats Save will write, found from the FIRST BYTES, never from the name or the declared type. SVG is left out on
- *  purpose: it can carry script and the clipboard path cannot draw it. */
+/** Judged from the FIRST BYTES, never the name or declared type. SVG is left out on purpose (it can script). */
 export function sniffPictureType(b: Uint8Array): { type: string; ext: string } | null {
   const at = (i: number, ...v: number[]) => v.every((x, k) => b[i + k] === x);
   if (b.length >= 8 && at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return { type: 'image/png', ext: '.png' };
@@ -41,13 +25,12 @@ export function sniffPictureType(b: Uint8Array): { type: string; ext: string } |
   return null;
 }
 
-/** A file name taken from the address, with letters, digits and a few safe marks only and NO ending: the ending comes from the picture. */
+/** A safe name from the address with NO ending: the ending comes from the picture's bytes. */
 function stemFromAddress(url: URL): string {
   let name = '';
   try { name = decodeURIComponent(path.posix.basename(url.pathname)); } catch { name = path.posix.basename(url.pathname); }
   name = name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9 _-]/g, '_').replace(/^[._ ]+/, '').slice(0, 80);
-  // WHY (review): Windows cannot save a file named CON, PRN, AUX, NUL, COM1-9 or LPT1-9 (with or without an ending), so those are
-  // prefixed and the person still gets a usable suggestion.
+  // Windows cannot save these device names, even with an ending.
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name)) name = `picture-${name}`;
   return name || 'picture';
 }
@@ -61,14 +44,14 @@ async function loadPicture(src: string, timeoutMs: number): Promise<{ bytes: Buf
     timeoutMs,
     headers: { accept: 'image/*' },
   });
-  // WHY the body is cancelled on every early return: an unread body keeps its connection open until the timeout.
+  // Cancel on every early return: an unread body holds its connection until the timeout.
   const drop = async () => { await res.body?.cancel().catch(() => {}); };
   if (!res.ok) { await drop(); return { ok: false, reason: 'fetch-failed' }; }
   const declaredType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   if (!declaredType.startsWith('image/')) { await drop(); return { ok: false, reason: 'not-a-picture' }; }
   const declaredLength = Number(res.headers.get('content-length') ?? 0);
   if (declaredLength > MAX_PICTURE_BYTES) { await drop(); return { ok: false, reason: 'too-large' }; }
-  // The cap is enforced as the body arrives, so a missing or lying length cannot fill memory.
+  // Capped as it arrives: the declared length may be missing or wrong.
   const { bytes, truncated } = await readBytesCapped(res, MAX_PICTURE_BYTES);
   if (truncated) return { ok: false, reason: 'too-large' };
   const kind = sniffPictureType(bytes);
@@ -77,7 +60,6 @@ async function loadPicture(src: string, timeoutMs: number): Promise<{ bytes: Buf
 }
 
 export async function runPictureAction(action: unknown, src: unknown, window: BrowserWindow | null, timeoutMs = PICTURE_TIMEOUT_MS): Promise<PictureResult> {
-  // The payload comes over IPC: check its shape before anything else.
   if ((action !== 'copy' && action !== 'save') || typeof src !== 'string' || src.length === 0 || src.length > 4096) return { ok: false, reason: 'bad-request' };
   try {
     const pic = await loadPicture(src, timeoutMs);
@@ -85,22 +67,19 @@ export async function runPictureAction(action: unknown, src: unknown, window: Br
     if (action === 'copy') {
       const img = nativeImage.createFromBuffer(pic.bytes);
       if (img.isEmpty()) return { ok: false, reason: 'not-a-picture' };
-      // WHY not toPNG(): it compresses on the engine's thread (card #378). WHY a PNG is redrawn too: the bytes come from a
-      // website, and only a picture we drew ourselves goes onto the clipboard.
+      // Not toPNG(), which blocks. Only a picture we drew ourselves goes onto the clipboard.
       const png = await imageToPng(img);
-      // WHY write([ClipboardItem]) and not writeImage: Electron 44 removed the synchronous clipboard calls (see shell.ts CLIPBOARD_SAVE_IMAGE).
       await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]);
       return { ok: true };
     }
-    // Save: the person picks the place; the file keeps the picture's own bytes (no re-encoding), named from the DETECTED type.
+    // Save keeps the picture's own bytes.
     const opts = { defaultPath: `${pic.stem}${pic.kind.ext}` };
     const chosen = window ? await dialog.showSaveDialog(window, opts) : await dialog.showSaveDialog(opts);
     if (chosen.canceled || !chosen.filePath) return { ok: true, canceled: true };
     await fs.promises.writeFile(chosen.filePath, pic.bytes);
     return { ok: true };
   } catch {
-    // No cause is guessed (docs/error-message-standards.md): the renderer says only that it could not. A refused address, an
-    // unreachable site, a timeout and an oversize body all land here or above and read the same to the person.
+    // No cause is guessed: the renderer says only that it could not.
     return { ok: false, reason: 'failed' };
   }
 }

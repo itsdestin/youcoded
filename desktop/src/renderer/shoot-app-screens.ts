@@ -1,9 +1,5 @@
-// The screens whose "open" switch lives in App.tsx, registered for `shoot` in one
-// place (shoot-mode.tsx explains the mechanism; dev/workbench/screens lists them).
-//
-// WHY a separate file: App.tsx is the app's largest file and has a line budget.
-// One call there hands over the setters it already owns; every name lives here.
-// Like every useScreenOpen, each call is a no-op outside the photo-only build.
+// The screens whose "open" switch lives in App.tsx, registered for `shoot` (shoot-mode.tsx) here because App.tsx has a
+// line budget. No-ops outside the photo-only build.
 import { openBrowserPane } from './state/browser-store';
 import type { Dispatch, SetStateAction } from 'react';
 import { useScreenOpen } from './shoot-mode';
@@ -38,33 +34,24 @@ export type AppScreenSetters = {
   openPagesView: () => void;
   openPagesLibrary: () => void;
   createPage: () => void;
-  /** Settings' "Build new theme with Claude" with no chat open: the new-chat window with the theme builder waiting. */
+  /** "Build new theme with Claude" with no chat open. */
   themeNewChat: () => void;
   openWelcomeForm: () => void;
   showTakeover: (phase: 'confirm' | 'force' | 'undeliverable' | 'claim-denied') => void;
-  // Opens the pre-resume model picker the same way a real resume of a native
-  // session with no binding yet does (handleResumeSession's native branch).
+  // The pre-resume model picker, as a native session with no binding gets it.
   showNativeResumeModel: () => void;
-  // Fakes the main process's onCloseRequest push (App.tsx's own real trigger
-  // needs a whole-app quit to race, which a browser tab can't do).
+  // Fakes main's onCloseRequest push.
   setQuitPrompt: Setter<{ requestId: string; sessions: number; reason?: 'update' } | null>;
-  // The four useFirstTimeGate() instances App.tsx owns. Each `gate` shows the
-  // dialog only when its kind was never acknowledged before (localStorage) —
-  // true by default in a fresh photo-only tab, so `() => {}` (never actually
-  // run) is enough to force it open.
+  // The first-time gates: `gate(() => {})` shows the dialog, since a fresh tab has acknowledged nothing.
   gateSkip: (proceed: () => void) => void;
   gateSmallModel: (proceed: () => void) => void;
   gateFullAuto: (proceed: () => void) => void;
   gateAgyAuto: (proceed: () => void) => void;
-  // ThemeShareSheet's / ShareSheet's own slug/id props — same shape as above,
-  // reusing marketplace/detail's and marketplace/theme-detail's fixture items.
   setPublishThemeSlug: Setter<string | null>;
   setShareSkillId: Setter<string | null>;
-  // The buddy's tour (backlog row 18 needed its pictures); which stop it opens
-  // on is handed over through guide-state, so App.tsx carries no extra state.
+  // The buddy tour; its stop is handed over through guide-state.
   setTourOpen: Setter<boolean>;
-  // Waiting-notice T6: the two screens that now carry their own failure notice (R-screen). The resume list's notice and the
-  // move-a-chat screen (a pending handoff in place of the open chat, with its sentence).
+  // The resume list and pending-handoff screens' own failure notices.
   setResumeNotice: Setter<ScreenNoticeData | null>;
   setPendingTab: Setter<PendingTab | null>;
   setHandoffNote: Setter<{ tabId: string; text: string } | null>;
@@ -73,65 +60,56 @@ export type AppScreenSetters = {
 export function useAppScreens(s: AppScreenSetters): void {
   const id = s.sessionId;
   useScreenOpen('settings', () => s.setSettingsOpen(true));
-  // The buddy's tour on one stop: `tour/<stop id>`. WHY (backup-warning-1): the
-  // tour had no picture at all, so a change to one of its stops could not be shown.
+  // The buddy tour on one stop: `tour/<stop id>`.
   useScreenOpen('tour', (stop) => { setTourStart(stop); s.setTourOpen(true); }, GUIDE_STOPS.map((t) => t.id));
-  // Not a screen: the driver selects an entry's practice session through this first.
+  // Not a screen: the driver selects a practice session through this.
   useScreenOpen('_select-session', (id) => { if (id) s.selectSession(id); });
-  // The chat itself: nothing to open, it is where the app starts.
+  // The chat is where the app starts.
   useScreenOpen('chat', () => s.setActiveView('chat'));
-  // The welcome screen shows when there is no session (its entry uses the `empty` scenario).
+  // The welcome screen (its entry uses the `empty` scenario).
   useScreenOpen('welcome', () => {});
   useScreenOpen('welcome/new-session', s.openWelcomeForm);
-  // The drawer in its "/" state: the slash-command search, as typing / opens it.
+  // The drawer in its "/" state.
   useScreenOpen('chat/commands', () => s.openDrawer(true));
-  // Straight to the prompt: the "don't ask again" setting would otherwise close the session.
+  // Straight to the prompt, past "don't ask again".
   useScreenOpen('chat/close-session', () => { if (id) s.setClosePromptFor(id); });
   useScreenOpen('chat/skills', () => s.openDrawer(false));
   useScreenOpen('chat/model-picker', () => s.setModelPickerOpen(true));
   useScreenOpen('chat/preferences', () => s.setPreferencesOpen(true));
-  // `?resumeNotice=failed` (waiting-notice T6): the very words the real resume raises when it fails, drawn inside the list with Try again.
+  // `?resumeNotice=failed`: the real resume failure words, inside the list.
   useScreenOpen('chat/resume', () => {
     const which = new URLSearchParams(location.search).get('resumeNotice');
     if (which === 'failed') s.setResumeNotice({ text: "Couldn't resume this conversation.", tone: 'error', retry: () => {} });
     else if (which === 'unavailable') s.setResumeNotice({ text: LIVE_HANDOFF_UNAVAILABLE, tone: 'warn' });
     s.setResumeRequested(true);
   });
-  // The screen for moving a chat here, in its "failed" state, optionally with the take-over sentence (`?handoffNote=1`).
-  // WHY a fixture tab with the open chat's id: App swaps the chat for this screen when the pending tab's id matches a chat tab.
+  // Move-a-chat screen, failed state (`?handoffNote=1` adds the take-over sentence). The fixture tab needs the open chat's id.
   useScreenOpen('chat/handoff', () => {
     if (!id) return;
     s.setPendingTab({ tabId: id, conversationId: 'shoot-handoff', provider: 'claude', projectSlug: 'youcoded', name: 'Conversation', cwd: '/home/destin/youcoded-dev/youcoded', phase: 'failed' });
     if (new URLSearchParams(location.search).get('handoffNote') === '1') s.setHandoffNote({ tabId: id, text: HANDOFF_TAKEOVER_FAILED });
   });
-  // Same fixture pattern as chat/takeover just below: a fake session/project id
-  // stands in for a real native resume with no model bound yet.
+  // A fixture stands in for a native resume with no model bound.
   useScreenOpen('chat/resume/pick-model', s.showNativeResumeModel);
   useScreenOpen('chat/open-tasks', () => s.setOpenTasksPopupOpen(true));
   useScreenOpen('chat/terminal', () => s.toggleView('terminal'));
   useScreenOpen('chat/files', () => { if (id) s.openSessionFiles(id); });
-  // The panel is a toggle: only press it when it is closed.
+  // A toggle: press only when closed.
   useScreenOpen('chat/games', () => { if (!s.gamePanelOpen) s.toggleGamePanel(); });
-  // The Browser panel's open flag lives in its own store (state/browser-store.ts).
   useScreenOpen('chat/browser', () => { if (id) openBrowserPane(id); });
   useScreenOpen('projects', s.openProjects);
   useScreenOpen('pages', s.openPagesView);
   useScreenOpen('pages/library', s.openPagesLibrary);
   useScreenOpen('pages/create', s.createPage);
   useScreenOpen('settings/theme-new-chat', s.themeNewChat);
-  // "Open here instead?" when another computer holds a conversation, in each of its phases
-  // (a fixture device name; no real handoff is waiting behind it).
+  // "Open here instead?" in each phase (fixture device name).
   useScreenOpen('chat/takeover', (phase) => { if (phase) s.showTakeover(phase as 'confirm'); }, TAKEOVER_PHASES);
   useScreenOpen('marketplace', () => s.setActiveView('marketplace'));
   useScreenOpen('library', () => s.setActiveView('library'));
-  // The main process's "N sessions are still running" quit confirmation —
-  // faked directly since a browser tab has no whole-app quit to race it with.
-  // `?quitReason=update` (#183): the same prompt raised by Restart to update, in its restart words.
+  // The quit confirmation, faked; `?quitReason=update` gives the Restart-to-update words.
   useScreenOpen('chat/quit-sessions', () => s.setQuitPrompt({ requestId: 'shoot-quit', sessions: 2,
     ...(new URLSearchParams(location.search).get('quitReason') === 'update' ? { reason: 'update' as const } : {}) }));
-  // Each first-run warning, once per kind — `gate(() => {})` shows the dialog
-  // (never runs `proceed`) as long as this kind was never acknowledged, true
-  // by default in a fresh photo-only tab.
+  // Each first-run warning.
   useScreenOpen('chat/first-time-warning', (kind) => {
     if (kind === 'skip-permissions') s.gateSkip(() => {});
     else if (kind === 'full-auto') s.gateFullAuto(() => {});

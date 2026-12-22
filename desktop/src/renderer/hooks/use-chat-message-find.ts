@@ -3,8 +3,7 @@ import type { SessionChatState } from '../state/chat-types';
 import type { ChatFindAdapter } from '../components/ContentFindBar';
 import { ChatMessageFindIndex, extractMessageFindRows, messageBodyBlocks, resolveBodyRanges } from '../components/chat-message-find';
 
-/** Source-backed Find for loaded chat messages. No work on a streamed render:
- * reconciliation happens on query/navigation only, and the cache expires on close. */
+/** Find over loaded chat messages. No work on streamed renders; the cache goes on close. */
 export function useChatMessageFind(
   state: SessionChatState,
   open: boolean,
@@ -28,8 +27,7 @@ export function useChatMessageFind(
     const previous = lastInputs.current;
     lastInputs.current = { timeline: state.timeline, turns: state.assistantTurns };
     if (!open || (previous.timeline === state.timeline && previous.turns === state.assistantTurns)) return;
-    // WHY: a trailing debounce never fires under continuous <80ms streaming.
-    // Throttle from the FIRST changed revision; don't abort an in-flight corpus.
+    // Throttle, not debounce: continuous streaming would starve a trailing debounce.
     if (refreshTimer.current != null) return;
     refreshTimer.current = setTimeout(() => {
       refreshTimer.current = null;
@@ -55,21 +53,19 @@ export function useChatMessageFind(
         return () => { listeners.current.delete(listener); };
       },
       async search(query, signal) {
-        // WHY: opening Find must not parse loaded Markdown before any query.
+        // Opening Find parses nothing until there is a query.
         if (!query) { indexRef.current?.clear(); expected.clear(); return { hits: [], pending: false }; }
         const { timeline, assistantTurns } = stateRef.current;
         const index = indexRef.current!;
         if (timeline.some((entry) => entry.kind === 'assistant-turn' && !assistantTurns.has(entry.turnId)))
           return { hits: [], pending: true };
-        // Yield after short slices; no partial match count escapes. Reuse unchanged
-        // bodies and discard an aborted generation before it can update the cache.
+        // Yield in short slices; no partial count escapes.
         searching.current = true;
         const finish = () => {
           searching.current = false;
           if (refreshOwed.current) {
             refreshOwed.current = false;
-            // After this immutable snapshot publishes, schedule the next source
-            // revision. A task gives React the completed count a paint opportunity.
+            // Refresh after this snapshot paints.
             setTimeout(() => { if (!signal.aborted) emitRefresh(); }, 0);
           }
         };
@@ -77,17 +73,14 @@ export function useChatMessageFind(
         if (!hits || signal.aborted) { finish(); return null; }
         const counts = new Map<string, number>();
         for (const hit of hits) counts.set(hitKey(hit.id, hit.body), (counts.get(hitKey(hit.id, hit.body)) ?? 0) + 1);
-        // A live stream may have advanced while this immutable snapshot was
-        // prepared. Publish its complete count, then refresh to the next revision;
-        // comparing its blocks to newer DOM would fabricate a permanent pending.
+        // The stream moved on: publish this snapshot's count, then refresh (comparing to newer DOM would stay pending).
         const advanced = stateRef.current.timeline !== timeline || stateRef.current.assistantTurns !== assistantTurns;
         const mounted = advanced ? [] : contentRef.current?.querySelectorAll<HTMLElement>('[data-message-find-body]') ?? [];
         let sliceStart = performance.now();
         let checked = 0;
         for (const body of mounted) {
           if (signal.aborted) { finish(); return null; }
-          // A newer revision can commit during a yield; never validate its DOM
-          // against the prior immutable source generation.
+          // Never validate newer DOM against an older snapshot.
           if (stateRef.current.timeline !== timeline || stateRef.current.assistantTurns !== assistantTurns) break;
           const id = body.closest<HTMLElement>('[data-entry-key]')?.dataset.entryKey;
           if (!id) continue;
@@ -95,8 +88,7 @@ export function useChatMessageFind(
           if (!agrees(id, bodyIndex, body)
               || resolveBodyRanges(body, query).length !== (counts.get(hitKey(id, bodyIndex)) ?? 0))
             { finish(); return { hits: [], pending: true }; }
-          // The mounted set is usually tiny but can contain many rows before
-          // idle folding. Its DOM projection must not become the new long task.
+          // Slice the DOM check too.
           if (++checked >= 12 || performance.now() - sliceStart >= 6) {
             await new Promise<void>((done) => setTimeout(done, 0));
             sliceStart = performance.now(); checked = 0;
@@ -117,8 +109,7 @@ export function useChatMessageFind(
         const readBody = () => row.querySelector<HTMLElement>(`[data-message-find-body="${hit.body}"]`);
         let body = readBody();
         if (!body) {
-          // WHY: reveal publishes React state; wait for its DOM commit instead
-          // of guessing how many frames an offscreen row needs to mount.
+          // Wait for reveal's DOM commit.
           body = await new Promise<HTMLElement | null>((done) => {
             const root = contentRef.current;
             if (!root || signal.aborted) { done(null); return; }

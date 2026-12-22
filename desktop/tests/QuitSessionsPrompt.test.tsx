@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Welcome back — the in-app quit warning's dictated copy/layout (design §4,
-// review 2 B-quit). Destin's words and layout are frozen (QuitSessionsPrompt.tsx's
-// own header comment) — this pins the copy and the switch's default/behaviour,
-// never the wording itself.
+// The quit warning: pins the switch's default and behaviour. The wording and layout are frozen (see
+// QuitSessionsPrompt.tsx).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

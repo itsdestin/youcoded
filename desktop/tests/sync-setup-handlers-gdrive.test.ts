@@ -1,6 +1,5 @@
-// Backup fixes 2026-11-18: "Sign in again" repairs the SAME Google Drive connection (item 4), and the phone
-// never runs the install script (item 2). A stand-in `rclone` (and `bash`) on PATH records what is run, so no real
-// Google login, no real rclone configuration and no install is ever touched.
+// "Sign in again" repairs the same Drive connection, and a phone never runs the install
+// script. Stand-in `rclone` and `bash` on PATH: no real login, config or install.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -52,7 +51,7 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-// WHY not on Windows (2026-12-21): the stand-in is a shell script, and Windows starts only a real `rclone.exe`. Nothing here differs by system.
+// Not on Windows: the stand-in is a shell script, and Windows starts only a real `rclone.exe`.
 describe.skipIf(process.platform === 'win32')('authGdrive', () => {
   it('without an existing connection named, a second sign-in still makes a second connection (the "add another account" path)', async () => {
     const r = await authGdrive();

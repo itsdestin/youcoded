@@ -1,21 +1,11 @@
 /**
- * kwin-helper.ts — installs, updates and removes the bundled KWin script that
- * lets the buddy move itself on a Wayland desktop.
+ * Installs, updates and removes the bundled KWin script that lets the buddy move itself on Wayland.
  *
- * On native Wayland an app may not position or raise its own windows, and
- * Electron's setPosition() fails SILENTLY. The fix is a small script that runs
- * inside KWin itself (desktop/assets/kwin-helper/) and moves the window when
- * the app renames it. This file is everything around that script: deciding
- * whether it is needed at all, whether it can work here, putting it on disk,
- * telling KWin to load it, updating it, and taking it away again.
+ * On native Wayland an app may not position its own windows and setPosition() fails SILENTLY, so a script
+ * inside KWin (assets/kwin-helper/) moves the window when the app renames it. This file manages that script.
  *
- * Design: docs/archive/design/2026-09-04-linux-buddy-helper/technical-design.md
- * (revision 7) §1, §4 and §6. Every runtime claim below was measured in
- * docs/archive/prototypes/2026-09-04-buddy-kwin-helper-probe/FINDINGS.md.
- *
- * EVERYTHING THE COMPOSITOR TOUCHES IS INJECTED (KwinHelperIo). The unit tests
- * drive the whole lifecycle — install, update, rollback, orphan sweep — against
- * fakes and a temp directory, so none of it needs a running KDE.
+ * The KWin runtime claims below were measured on a real compositor.
+ * Everything the compositor touches is injected (KwinHelperIo) so tests need no KDE.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -31,22 +21,18 @@ import {
   type KdeCallResult,
   type KdeSession,
 } from './kde-dbus';
+import { atomicWriteSync } from './atomic-write';
 
 export type HelperStatus = {
   /**
-   * The app cannot position its own windows here, so a helper is required at
-   * all. NOT an environment variable and NOT KWin's "Operation Mode": probe
-   * Round 7 measured XDG_SESSION_TYPE, WAYLAND_DISPLAY, DISPLAY,
-   * XDG_CURRENT_DESKTOP and KWin's own Operation Mode as byte-identical
-   * between a native-Wayland run and the same binary forced onto XWayland —
-   * where setPosition genuinely works and no helper is wanted. Only Electron's
-   * own resolved ozone platform flips. false ⇒ no helper UI, EXCEPT the Remove
-   * helper action when `installed` is nonetheless true (§4, second row).
+   * The app cannot position its own windows here. Read from Electron's resolved ozone platform only:
+   * env vars and KWin's "Operation Mode" are identical on XWayland, where setPosition works.
+   * false ⇒ no helper UI, except Remove when `installed` is true.
    */
   needed: boolean;
-  /** A helper can work here: KWin >= 6 AND a Wayland session (§4). */
+  /** A helper can work here: KWin >= 6 AND a Wayland session. */
   supported: boolean;
-  /** isScriptLoaded over DBus — never files-plus-config (§4). */
+  /** isScriptLoaded over DBus, never files-plus-config. */
   installed: boolean;
   /** Why unsupported; for the honest disabled state. */
   reason?: string;
@@ -81,23 +67,17 @@ export type KwinHelperIo = {
 };
 
 // The package name, and the prefix every install of it shares. The full plugin
-// id is `<PLUGIN_ID_BASE>-<token>`: see helperPluginId().
+// id is `<PLUGIN_ID_BASE>-<token>`: see pluginId().
 const PLUGIN_ID_BASE = 'youcodedbuddyhelper';
 
-// What counts as "one of ours" when sweeping for orphans. The un-suffixed form
-// is included on purpose: the design probe installed a package under exactly
-// that id while this feature was being measured, so a developer machine can
-// still be carrying one.
+// "Ours" when sweeping orphans; the un-suffixed form may linger on developer machines.
 const OURS = /^youcodedbuddyhelper(-[a-z0-9]+)?$/;
 
-// KWin reads enabled scripts from ~/.config/kwinrc's [Plugins] group, one
-// `<pluginId>Enabled` key each. Confirmed against a real installed script
-// (tp-edges) on KWin 6.7.3.
+// KWin reads enabled scripts from kwinrc's [Plugins] group, one `<pluginId>Enabled` key each.
 const KWINRC = 'kwinrc';
 const PLUGINS_GROUP = 'Plugins';
 
-// Plasma 6's config writer. Plasma 5 ships kwriteconfig5, which is not a
-// fallback: the helper needs KWin 6's scripting API and would never load there.
+// No kwriteconfig5 fallback: the helper needs KWin 6.
 const KWRITECONFIG = 'kwriteconfig6';
 
 // Same budget kde-dbus.ts uses for its own reads. A wedged compositor must not
@@ -106,15 +86,8 @@ const CALL_TIMEOUT_MS = 4000;
 
 const RECONFIGURE = ['org.kde.KWin', '/KWin', 'org.kde.KWin.reconfigure'];
 
-// How long to wait for KWin to actually START the script after `reconfigure`,
-// and how often to ask. MEASURED 2026-09-04 on KWin 6.7.3 (three consecutive
-// unload+reconfigure cycles): isScriptLoaded answered `false` at 3ms and only
-// flipped to `true` at 199ms, 199ms and 205ms. `reconfigure` returns void the
-// instant KWin accepts it and tells us nothing about the load, so without this
-// wait every install reported success while the script was not running yet —
-// which is exactly what made "Add helper" turn the buddy on and then straight
-// back off with "the helper is not running" (Destin, 2026-09-04). 5s is ~25x
-// the measured figure.
+// `reconfigure` returns before the script starts (~200 ms measured), so wait, or install reports success
+// while the buddy says the helper is not running.
 const LOAD_WAIT_MS = 5000;
 const LOAD_POLL_MS = 50;
 const scriptingCall = (method: string, id: string): string[] => [
@@ -138,11 +111,7 @@ function describeError(err: unknown, fallback: string): string {
 /**
  * A DBus call to a method that returns VOID.
  *
- * WHY this cannot just be kde-dbus.ts's kdeCall: that wrapper treats empty
- * stdout as a failure, which is exactly right for a READ (a read that answered
- * nothing has failed) and exactly wrong here — `reconfigure` returns void, so
- * printing nothing IS the success case. The complaint/error detection is still
- * kde-dbus.ts's, reused rather than copied; only the empty case differs.
+ * Not kde-dbus.ts's kdeCall, which treats empty stdout as failure: for a void method it is success.
  */
 async function kdeVoidCall(args: string[]): Promise<HelperResult> {
   const bin = await qdbusPath();
@@ -171,8 +140,6 @@ function listFiles(dir: string, prefix = ''): string[] {
 export class KwinHelper {
   constructor(private readonly io: KwinHelperIo) {}
 
-  // --- identity ---------------------------------------------------------
-
   private settingsPath(): string {
     return path.join(this.io.userDataDir, 'kwin-helper.json');
   }
@@ -187,23 +154,13 @@ export class KwinHelper {
 
   private writeSettings(next: HelperSettings): void {
     try {
-      fs.mkdirSync(this.io.userDataDir, { recursive: true });
-      fs.writeFileSync(this.settingsPath(), JSON.stringify(next), 'utf8');
+      atomicWriteSync(this.settingsPath(), JSON.stringify(next));
     } catch { /* read-only profile: the token is derived, so it still resolves */ }
   }
 
   /**
-   * The per-install token. Derived from the profile directory, then REMEMBERED.
-   *
-   * WHY it exists: two YouCoded profiles on one machine (the built app and a
-   * dev instance, or a reset profile) would otherwise fight over one KWin
-   * package — each install overwriting the other's files. The token puts each
-   * install in its own package, and cleanOrphans() removes the ones no live
-   * profile owns any more.
-   *
-   * WHY it is remembered rather than only derived: if the profile directory is
-   * ever renamed or moved, a purely derived token would change and this install
-   * would instantly become the orphan of its own package.
+   * Per-install token, so two profiles (built app, dev instance) do not overwrite one KWin package.
+   * Remembered, not only derived: a moved profile folder would otherwise orphan its own package.
    */
   private token(): string {
     const settings = this.readSettings();
@@ -229,10 +186,7 @@ export class KwinHelper {
 
   private bundledMetadata(): { KPlugin?: Record<string, unknown> & { Version?: unknown } } | null {
     try {
-      // readFileSync is asar-aware; fs.cpSync and the recursive copy helpers are
-      // NOT (design §1 / R1-13.1). Everything in this file reads and writes one
-      // file at a time for exactly that reason, so the package works whether or
-      // not it was unpacked out of app.asar.
+      // readFileSync is asar-aware, fs.cpSync is not: this file copies one file at a time.
       const parsed: unknown = JSON.parse(
         fs.readFileSync(path.join(this.io.bundledDir, 'metadata.json'), 'utf8'),
       );
@@ -245,35 +199,17 @@ export class KwinHelper {
     }
   }
 
-  // --- status -----------------------------------------------------------
-
-  /**
-   * Does this session need a helper at all?
-   *
-   * Fail-safe: anything other than a confirmed native-Wayland Electron answers
-   * NO. Getting this wrong in the "yes" direction takes a working buddy away
-   * from a KDE X11 or XWayland user and hides it behind a consent card; getting
-   * it wrong in the "no" direction leaves them exactly where they are today.
-   */
+  /** Anything but confirmed native Wayland answers no: a wrong yes would take a working buddy from X11 users. */
   private isNeeded(): boolean {
     return this.io.platform === 'linux' && this.io.ozonePlatform === 'wayland';
   }
 
-  /**
-   * `kdeAnswered` is separate from `supported` on purpose: KDE can answer
-   * clearly and still be a desktop the helper cannot run on (an X11 session, or
-   * KWin 5). We still need to ask whether OUR script is loaded there — see
-   * status() — because a helper installed on Wayland is still installed after
-   * the user logs into X11.
-   *
-   * Every reason here is read by a person in the buddy's settings, so it says
-   * what happened in plain words and never guesses a cause.
-   */
+  /** `kdeAnswered` is separate from `supported`: on X11 or KWin 5 our script can still be loaded (status()).
+   *  Reasons are shown in buddy settings: plain words, no guessed cause. */
   private async supportGate(): Promise<{ supported: boolean; reason?: string; kdeAnswered: boolean }> {
     const session = await this.io.readKdeSession();
     if (!session) {
-      // Two different failures with two different meanings, so neither message
-      // guesses: either the tool is missing, or KDE did not answer.
+      // Missing tool and unanswered KDE are different failures.
       const bin = await qdbusPath();
       return {
         supported: false,
@@ -292,24 +228,15 @@ export class KwinHelper {
     return { supported: true, kdeAnswered: true };
   }
 
-  /** installed = isScriptLoaded. Files-plus-config would report true when KWin
-   *  has not reconfigured, or when the script threw on load (§4). */
+  /** Files-plus-config would read true when KWin has not reconfigured or the script threw on load. */
   private async isLoaded(): Promise<boolean> {
     const res = await this.io.kdeCall(scriptingCall('isScriptLoaded', this.pluginId()));
     return res.ok && res.stdout.trim() === 'true';
   }
 
-  /**
-   * Poll until KWin reports the script running, or give up.
-   *
-   * Returns true the moment it is loaded. Never throws: a DBus failure mid-wait
-   * is just another "not yet" until the budget runs out.
-   */
+  /** Poll until KWin reports the script running. Never throws: a DBus failure is just "not yet". */
   private async waitForLoad(pluginId: string): Promise<boolean> {
-    // The budget is WALL-CLOCK, not a poll count. Every poll is a DBus call with
-    // its own 4s timeout of its own, so counting polls would let a compositor
-    // that answers slowly hold this for a hundred times the intended budget —
-    // and this runs on the launch path, ahead of the buddy's IPC handlers.
+    // Wall-clock budget, not a poll count: each call can take 4 s, and this runs on the launch path.
     const deadline = this.io.now() + LOAD_WAIT_MS;
     for (;;) {
       const res = await this.io.kdeCall(scriptingCall('isScriptLoaded', pluginId));
@@ -321,8 +248,6 @@ export class KwinHelper {
   }
 
   async status(): Promise<HelperStatus> {
-    // Off Linux there is no KDE to ask and never anything installed, so this is
-    // the one short-circuit that asks the desktop nothing at all.
     if (this.io.platform !== 'linux') {
       return { needed: false, supported: false, installed: false };
     }
@@ -330,20 +255,8 @@ export class KwinHelper {
     const needed = this.isNeeded();
     const gate = await this.supportGate();
 
-    // `installed` is reported TRUTHFULLY even when no helper is needed here
-    // (§4, second row). A user can add the helper on Wayland and then log into
-    // X11, or get an XWayland-backed build after an update: the script is still
-    // installed and still loaded inside KWin, but `needed` is now false. Hiding
-    // the whole helper section there would take away the Remove helper action
-    // and break R10's promise — "you can remove it again any time, from the
-    // buddy's own settings" — leaving hand-editing kwinrc as the only way out.
-    // Ask whenever KDE answered at all — NOT only when the helper is supported
-    // here (B5 review, F3). On a real KDE **X11** session KWin answers, reports
-    // Operation Mode: X11, and `supported` is false — so gating the question on
-    // `supported` forced installed:false and the Remove helper action never
-    // rendered. That is precisely the "installed on Wayland, then logged into
-    // X11" case §4's second row was written for, with hand-editing kwinrc as
-    // the only way out. The script is still there; say so.
+    // Ask whenever KDE answered, not only when supported: a helper installed on Wayland stays loaded after
+    // switching to X11, and Remove must still be offered.
     const installed = gate.kdeAnswered ? await this.isLoaded() : false;
 
     if (!needed) return { needed: false, supported: gate.supported, installed };
@@ -353,14 +266,10 @@ export class KwinHelper {
     return { needed: true, supported: true, installed };
   }
 
-  // --- writing the package ---------------------------------------------
-
   private writeConfigKey(value: 'true' | 'false' | null, pluginId: string): Promise<string> {
     const key = `${pluginId}Enabled`;
     const args = ['--file', KWINRC, '--group', PLUGINS_GROUP, '--key', key];
-    // A REMOVAL deletes the key rather than setting it false: [Plugins] would
-    // otherwise accrue one dead entry per token, forever, every time a profile
-    // is reset (§1).
+    // Removal deletes the key, or [Plugins] gains a dead entry per token.
     return this.io.runBinary(KWRITECONFIG, value === null ? [...args, '--delete'] : [...args, value]);
   }
 
@@ -373,17 +282,8 @@ export class KwinHelper {
       const target = path.join(dest, ...rel.split('/'));
       fs.mkdirSync(path.dirname(target), { recursive: true });
       if (rel === 'metadata.json') {
-        // The shipped metadata carries the un-suffixed id as a placeholder;
-        // KWin keys the package by this value, so it has to become the
-        // per-install one before it lands on disk.
-        // X-YouCoded-Profile is how the orphan sweep tells a DEAD profile from a
-        // LIVE one. Without it the sweep deletes any package that is not this
-        // install's — and a dev instance gets its own userData directory
-        // (main.ts:286, driven by YOUCODED_PROFILE, which run-dev.sh always
-        // exports), so production and every dev instance are permanently each
-        // other's "orphan". Launching a dev instance would unload and delete the
-        // real app's helper mid-session, its buddy would stop moving with no
-        // message, and it would never repair itself.
+        // KWin keys the package by Id, so stamp the per-install one. X-YouCoded-Profile lets the orphan sweep
+        // tell a dead profile from a live one: without it a dev instance deletes the real app's helper.
         const stamped = {
           ...metadata,
           KPlugin: { ...metadata.KPlugin, Id: pluginId },
@@ -397,27 +297,9 @@ export class KwinHelper {
   }
 
   /**
-   * The one sequence both install and update run: copy the files, tell KWin the
-   * script is enabled, UNLOAD it, then reconfigure — and only then record the
-   * version.
-   *
-   * THE ORDER IS A MEASUREMENT, NOT A PREFERENCE (probe Round 4, U1).
-   * Overwriting a loaded script's files and calling `reconfigure` does NOT
-   * reload it: the files change, isScriptLoaded stays true, and KWin goes on
-   * running the copy it parsed at login. `unloadScript` first, then
-   * `reconfigure`, does reload it in the same session. Without the unload the
-   * promise "updates replace the helper quietly" silently degrades to "at your
-   * next login", and a user who updated the app keeps running the previous
-   * helper — possibly one built against an older caption grammar. `unloadScript`
-   * on an id that is not loaded returns false harmlessly (U3), so the fresh
-   * install runs the identical sequence.
-   *
-   * `rollback` is true only for a FRESH install. §1 requires that a failed
-   * install leave nothing behind, because files on disk with installed:false
-   * would be re-copied on every retry. On an UPDATE there is nothing to roll
-   * back TO — the previous package's files are already overwritten — so a
-   * failure there deliberately leaves the half-updated package in place and
-   * relies on the version marker to re-run the whole sequence next launch.
+   * Install and update: copy files, enable, UNLOAD, reconfigure, then record the version.
+   * The unload is required: reconfigure alone keeps running the old parsed script.
+   * `rollback` only for a fresh install; a failed update stays and reruns next launch (no version recorded).
    */
   private async applyPackage(opts: { rollback: boolean }): Promise<HelperResult> {
     const pluginId = this.pluginId();
@@ -432,12 +314,7 @@ export class KwinHelper {
     try {
       this.copyPackage(dest);
     } catch (err) {
-      // Gated on `rollback`, like every other failure path here. On an UPDATE
-      // there is nothing to roll back TO — the previous package's files are
-      // already overwritten — so deleting it would throw away a helper that was
-      // working, and the version marker could not repair it (syncOnLaunch bails
-      // when the package directory is missing). A half-updated package left in
-      // place is what lets the next launch notice and re-run the sequence.
+      // On an update, undo() must keep the package: syncOnLaunch skips a missing directory.
       await undo();
       return { ok: false, error: describeError(err, 'the helper files could not be written') };
     }
@@ -452,49 +329,29 @@ export class KwinHelper {
     const unloaded = await this.io.kdeCall(scriptingCall('unloadScript', pluginId));
     if (!unloaded.ok) {
       await undo();
-      // helperLoadedVersion is deliberately NOT written here. On the update
-      // path that is what makes the next launch re-run the whole sequence
-      // instead of seeing equal versions and leaving the user on a stale
-      // helper that reports itself up to date (R4-F6, crash window 1).
+      // No helperLoadedVersion, so the next launch re-runs instead of trusting a stale helper.
       return { ok: false, error: unloaded.reason };
     }
 
     const reconfigured = await this.io.kdeVoidCall(RECONFIGURE);
     if (!reconfigured.ok) {
       await undo();
-      // Crash window 2: the script is unloaded, so `installed` reads false and
-      // the buddy is gated off. Again no version is recorded, so the next
-      // launch repairs it rather than finding "files present, versions equal,
-      // nothing to do".
+      // Script is now unloaded; with no version recorded the next launch repairs it.
       return { ok: false, error: reconfigured.error };
     }
 
-    // KWin loads the script ASYNCHRONOUSLY: `reconfigure` returns as soon as the
-    // compositor accepts the request, ~200ms before the script is running (see
-    // LOAD_WAIT_MS). Step 3 above unloaded it, so `isScriptLoaded` is false
-    // right now and flipping back to true is unambiguous proof that KWin
-    // re-read the package and started THIS copy — which also closes the gap the
-    // old comment here described, where nothing could tell a reload from the
-    // stale script still running.
+    // Unloaded above, so isScriptLoaded flipping to true proves KWin started THIS copy.
     if (!(await this.waitForLoad(pluginId))) {
-      // Deliberately NOT rolled back: the files are written and the config key
-      // is set, so this is a KWin that has not got to it yet rather than a
-      // failed install, and the next launch's syncOnLaunch repairs it. No
-      // version is recorded, so that repair will re-run the whole sequence.
+      // Not rolled back: KWin may just be slow; with no version recorded, syncOnLaunch retries.
       return { ok: false, error: 'KDE has not started the helper yet.' };
     }
 
-    // ONLY NOW. The marker records WHAT WE DID, not what KWin is running —
-    // nothing can verify the reload actually happened, because isScriptLoaded
-    // is true for the old and the new script alike and no loaded script reports
-    // its version over DBus. That is precisely why the marker must not be the
-    // installed metadata.json, which step 1 has already overwritten.
+    // Only now. No loaded script reports its version over DBus, and the installed metadata.json was already
+    // overwritten, so this separate marker records what we did.
     const version = this.bundledVersion();
     if (version) this.writeSettings({ ...this.readSettings(), helperLoadedVersion: version });
     return { ok: true };
   }
-
-  // --- the public lifecycle ---------------------------------------------
 
   async install(): Promise<HelperResult> {
     const status = await this.status();
@@ -505,26 +362,17 @@ export class KwinHelper {
       return { ok: false, error: status.reason ?? 'The helper is not supported on this desktop.' };
     }
     await this.cleanOrphans();
-    // A package directory that is already there means this is a repair or a
-    // re-enable, not a first install — so a failure must not delete files that
-    // were working before this attempt.
+    // An existing package means repair or re-enable: a failure must not delete working files.
     const fresh = !fs.existsSync(this.packageDir());
     return this.applyPackage({ rollback: fresh });
   }
 
-  /**
-   * Removal, in the order §6 requires. Anything else looks to the user like a
-   * silent failure: delete the files first and KWin keeps running the copy it
-   * already parsed until logout, so the buddy carries on moving after the user
-   * has been told the helper is gone.
-   */
+  /** Unload before deleting: KWin keeps running its parsed copy until logout otherwise. */
   async remove(): Promise<HelperResult> {
     const pluginId = this.pluginId();
 
     const unloaded = await this.io.kdeCall(scriptingCall('unloadScript', pluginId));
-    // Stop here rather than deleting anyway. If the script cannot be unloaded
-    // it is still running, and removing its files would report success while
-    // the buddy kept moving — the one outcome this order exists to prevent.
+    // Still running: deleting would report success while the buddy kept moving.
     if (!unloaded.ok) return { ok: false, error: unloaded.reason };
 
     try {
@@ -542,14 +390,10 @@ export class KwinHelper {
       return { ok: false, error: describeError(err, 'the helper files could not be removed') };
     }
 
-    // Now that the script is unloaded and its files are gone, drop the config
-    // key entirely (§1: never leave a dead [Plugins] entry behind). KWin has
-    // already re-read the config as disabled, so this needs no second
-    // reconfigure and its failure must not fail the removal.
+    // Drop the config key too; KWin already reads it as disabled, so a failure here is cosmetic.
     await this.writeConfigKey(null, pluginId).catch(() => { /* cosmetic */ });
 
-    // Clearing the marker means a later re-install runs the full sequence
-    // rather than believing this version is already loaded.
+    // So a later re-install runs the full sequence.
     const settings = this.readSettings();
     delete settings.helperLoadedVersion;
     this.writeSettings(settings);
@@ -557,25 +401,8 @@ export class KwinHelper {
   }
 
   /**
-   * Removes every YouCoded helper package that is not THIS install's.
-   *
-   * WHY unloadScript comes before deleting the directory (R4-F7): Round 4
-   * measured that deleting a script's files does not stop KWin executing the
-   * copy it already parsed. An orphan is not inert — it still matches our
-   * WM_CLASS and our caption grammar, so N orphans mean N compositor handlers
-   * writing geometry on every drag frame, and an orphan built against an older
-   * caption grammar mis-parses the new one. A fresh or reset profile mints a
-   * new token, which is exactly how orphans appear.
-   */
-  /**
-   * Is this package owned by a profile that STILL EXISTS on disk?
-   *
-   * A package with no recorded profile is sweepable — that is a pre-fix install
-   * or the probe's old un-suffixed package, and nothing is running it. A package
-   * whose profile directory is still there belongs to a sibling install that may
-   * be running RIGHT NOW (production while a dev instance launches, or the other
-   * way round), and taking its helper out from under it is exactly the
-   * live-app-safety failure this check exists to prevent.
+   * Is this package owned by a profile that still exists? Such a sibling install may be running now, so
+   * its helper must be left alone. A package with no recorded profile is sweepable.
    */
   private ownedByLiveProfile(id: string): boolean {
     try {
@@ -586,12 +413,12 @@ export class KwinHelper {
       if (typeof owner !== 'string' || !owner) return false;
       return fs.existsSync(owner);
     } catch {
-      // Unreadable metadata means we cannot vouch for it. Err towards leaving it
-      // alone: a stale package is inert once unloaded, a deleted live one is not.
+      // Unreadable: leave it. A stale package is harmless next to deleting a live one.
       return true;
     }
   }
 
+  /** Removes orphaned helper packages. Unload first: a parsed orphan keeps handling our windows. */
   async cleanOrphans(): Promise<void> {
     const mine = this.pluginId();
     let orphans: string[];
@@ -618,12 +445,8 @@ export class KwinHelper {
   }
 
   /**
-   * Launch-time housekeeping, run before the buddy exists.
-   *
-   * Never installs anything the user has not consented to: the update path is
-   * gated on a package directory already being there. The orphan sweep runs
-   * regardless of whether this session needs a helper, because an orphan left
-   * by another profile keeps running inside the compositor either way.
+   * Launch-time housekeeping. Never installs without consent (updates need an existing package).
+   * The orphan sweep runs even when no helper is needed: orphans keep running in KWin.
    */
   async syncOnLaunch(): Promise<void> {
     if (this.io.platform !== 'linux') return;
@@ -637,30 +460,17 @@ export class KwinHelper {
 
     const res = await this.applyPackage({ rollback: false });
     if (!res.ok) {
-      // Nothing is waiting on this, and there is no honest user-facing message
-      // to show at launch — so report the REAL reason to the log and let the
-      // next launch retry, which is what the unwritten version marker buys.
+      // Log only; the next launch retries.
       console.warn(`[kwin-helper] update to ${bundled} did not complete: ${res.error ?? 'unknown'}`);
     }
   }
 }
 
-// --- the module-level contract (design §1's signatures) -------------------
-
 let instance: KwinHelper | null = null;
-let experimentKwinDisabled = false;
-
-/** Opted-in isolated Luna process only; called before app startup chores. */
-export function setExperimentKwinDisabled(disabled: boolean): void {
-  experimentKwinDisabled = disabled;
-}
 
 function readOzonePlatform(): string {
-  // Electron resolves --ozone-platform itself even though we never pass it;
-  // this is the ONLY in-process signal that separates a native Wayland surface
-  // from an XWayland one (probe Round 7). Read through an optional shape
-  // because the test stub for `electron` carries no commandLine, and an import
-  // must never crash on that.
+  // The only in-process signal separating native Wayland from XWayland. Optional shape: the test stub of
+  // `electron` has no commandLine.
   const cli = (app as { commandLine?: { getSwitchValue?: (name: string) => string } }).commandLine;
   try {
     return typeof cli?.getSwitchValue === 'function' ? cli.getSwitchValue('ozone-platform') : '';
@@ -675,8 +485,7 @@ function helper(): KwinHelper {
     platform: process.platform,
     ozonePlatform: readOzonePlatform(),
     userDataDir: app.getPath('userData'),
-    // Same shape main.ts uses for the tray icon: compiled main lives in
-    // dist/main, and assets/ sits two levels up beside it.
+    // Compiled main is in dist/main; assets/ is two levels up.
     bundledDir: path.join(__dirname, '../../assets/kwin-helper'),
     scriptsDir: path.join(os.homedir(), '.local', 'share', 'kwin', 'scripts'),
     kdeCall,
@@ -689,30 +498,19 @@ function helper(): KwinHelper {
   return instance;
 }
 
-/** youcodedbuddyhelper-<per-install token>. */
-export function helperPluginId(): string {
-  return helper().pluginId();
-}
-
 export function helperStatus(): Promise<HelperStatus> {
-  // WHY: private HOME does not isolate the real session bus. Never even query
-  // the live compositor in the opt-in experiment, including buddy IPC paths.
-  if (experimentKwinDisabled) return Promise.resolve({ needed: false, supported: false, installed: false });
   return helper().status();
 }
 
 export function installHelper(): Promise<HelperResult> {
-  if (experimentKwinDisabled) return Promise.resolve({ ok: false, error: 'KWin helper is disabled in this experiment.' });
   return helper().install();
 }
 
 export function removeHelper(): Promise<HelperResult> {
-  if (experimentKwinDisabled) return Promise.resolve({ ok: false, error: 'KWin helper is disabled in this experiment.' });
   return helper().remove();
 }
 
-/** Orphan sweep + the R11 version check. Runs at launch, before the buddy. */
+/** Orphan sweep and version check. Runs at launch, before the buddy. */
 export function syncHelperOnLaunch(): Promise<void> {
-  if (experimentKwinDisabled) return Promise.resolve();
   return helper().syncOnLaunch();
 }

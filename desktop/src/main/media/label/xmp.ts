@@ -3,12 +3,10 @@ export interface LabelInfo { maker: string; madeAt: string }
 
 export const DIGITAL_SOURCE_TYPE = 'http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia';
 
-/** Thrown by the byte writers when the input is not a file of the claimed kind. */
+/** The input is not a file of the claimed kind. */
 export class LabelError extends Error {}
 
-// WHY ASCII-only: the same packet goes into ID3 (Latin-1 text), RIFF and PNG
-// iTXt. Escaping every non-ASCII character as a numeric reference keeps the
-// bytes valid in all of them, and any XMP reader decodes the references.
+// ASCII only (numeric references), so the same bytes are valid in ID3, RIFF and PNG.
 function esc(s: string): string {
   let out = '';
   for (const ch of s) {
@@ -18,7 +16,7 @@ function esc(s: string): string {
     else if (ch === '>') out += '&gt;';
     else if (ch === '"') out += '&quot;';
     else if (ch === "'") out += '&apos;';
-    // WHY dropped, not referenced: these cannot appear in XML 1.0 even as numeric references.
+    // Not allowed in XML 1.0 even as references.
     else if ((c < 0x20 && c !== 9 && c !== 10 && c !== 13) || c === 0x7f || (c >= 0xd800 && c <= 0xdfff) || c === 0xfffe || c === 0xffff) out += '';
     else if (c > 0x7e || c < 0x20) out += `&#x${c.toString(16).toUpperCase()};`;
     else out += ch;

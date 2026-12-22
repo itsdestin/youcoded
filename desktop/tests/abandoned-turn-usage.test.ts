@@ -1,15 +1,5 @@
-// A turn that never reaches turn-complete still spent real money.
-//
-// `turn-complete` used to be the ONLY event carrying usage, and every abandoned
-// exit — interrupt in the loop, a canceled permission ask, a canceled max-steps
-// ask, a provider error in the catch — returns before it. So a five-step turn
-// that read 300k tokens and wrote 8k before the user pressed Stop contributed
-// ZERO to In/Out/Cached/Cost, for requests the provider had already billed.
-// Pressing Stop is ordinary working style, so the chip drifted arbitrarily low
-// for anyone who does it (fix 2026-09-16).
-//
-// What this file pins is the CONTRACT: the abandoned exits carry the spend of
-// the steps that completed, exactly once, and never a fabricated zero.
+// Usage for a turn that never reaches turn-complete (interrupt, cancelled ask, provider error): the provider
+// already billed it, so abandoned exits carry the completed steps' spend, exactly once, never a made-up zero.
 import { describe, it, expect } from 'vitest';
 import { HarnessSession } from '../src/main/harness/harness-session';
 import { looseData, type TranscriptEvent } from '../src/shared/types';
@@ -75,10 +65,7 @@ describe('an abandoned turn reports what it already spent', () => {
   });
 
   it('reports NO usage key at all when nothing was measured', async () => {
-    // A turn abandoned before any step reported tokens. A zero here would read as
-    // "we checked and this turn was free" — the false zero
-    // docs/error-message-standards.md forbids, and the same asymmetry the status
-    // bar's own gates keep (a native zero hides, a Claude Code zero renders).
+    // Abandoned before any step reported tokens: no zero, which would read as "this turn was free".
     const write = fakeTool('Write');
     const model = scriptedModel([
       stream(toolCallChunk('c1', 'Write', { file_path: 'y.ts' }), finishChunk('tool-calls', 0, 0)),
@@ -96,10 +83,8 @@ describe('an abandoned turn reports what it already spent', () => {
   });
 
   it('a turn that COMPLETES reports its usage exactly once, on turn-complete', async () => {
-    // The guard against the other failure mode: turn-complete's own emit runs
-    // listeners synchronously, and one of them is the host's persistence wire. If
-    // it throws, control lands in send()'s catch — which must NOT bill the same
-    // tokens a second time under a session-error.
+    // If a turn-complete listener (the persistence wire) throws, send()'s catch must not bill the same tokens
+    // again.
     const model = scriptedModel([stream(...textChunks('a', 'hi'), finishChunk('stop', 100, 20))]);
     const session = new HarnessSession(makeOpts({}), async () => model as any);
     const events: TranscriptEvent[] = [];

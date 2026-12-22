@@ -1,5 +1,5 @@
-// A Claude Code chat in the app's own "No folder" folder is not asked "Trust this folder?" (mcp-reconciler.ts,
-// trustAppOwnedFolder). Seen on Destin's iPhone, 2026-12-11: the question named the folder "DC467A9C-8".
+// A Claude Code chat in the app's own "No folder" folder is not asked "Trust this folder?"
+// (mcp-reconciler.ts trustAppOwnedFolder).
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';

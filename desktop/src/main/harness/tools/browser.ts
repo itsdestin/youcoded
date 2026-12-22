@@ -1,20 +1,11 @@
-// The Browser tools for NATIVE sessions — thin adapters. Names, schemas and
-// descriptions come from assistant-browser/browser-tool-specs.ts and the work
-// happens in the Browser's worker (browser-tool-runners.ts), so a native session
-// and a Claude Code session get the same results byte for byte.
-//
-// Conditional (CONDITIONAL_TOOL_NAMES): attached by harness-session.ts's
-// syncBrowserTools only when the host injected `services.browser` (desktop),
-// the session is not a specialist child, and the profile isn't a small model's
-// simplified presentation. No permissionSubject: the Browser asks the person
-// with its own card (one policy engine for both session kinds — design
-// review 1 #1); every Browser tool is in every mode's always-allowed set.
+// The Browser tools for NATIVE sessions: thin adapters, so native and Claude Code
+// sessions get identical results. syncBrowserTools attaches them (desktop only).
+// No permissionSubject: the Browser asks with its own card.
 import { BROWSER_TOOL_NAMES, BROWSER_TOOL_SPECS, type BrowserToolName } from '../../assistant-browser/browser-tool-specs';
 import { defineTool } from './registry';
 import type { NativeTool } from './types';
 
-/** Whatever's left after the Browser's own 24k-character outline cap is the
- *  pipeline's 30k safety net — the outline already says how to continue. */
+/** The pipeline's 30k cap is a safety net over the Browser's 24k outline cap. */
 const MORE_HINT = 'call BrowserSnapshot with the `from` position the result names to read the rest of the page';
 
 function makeTool(name: BrowserToolName): NativeTool {
@@ -39,13 +30,9 @@ function makeTool(name: BrowserToolName): NativeTool {
   });
 }
 
-/** Add or remove the Browser tools on a session's tool map. `wanted` needs all
- *  three gates (harness-session.ts buildAiTools): the host injected
- *  `services.browser` (desktop only), the session isn't a specialist child
- *  (children share the parent's tabs and have a fixed tool list), and the
- *  profile isn't a small model's simplified presentation (the extra Browser schemas
- *  crowd out a weak model's attention). Run per buildAiTools like Skill: a model
- *  swap can flip the profile either way; has()/delete() keep both directions idempotent. */
+/** Add or remove the Browser tools. `wanted` (session-tools.ts build()): the host
+ *  injected `services.browser`, not a specialist child (they share the parent's
+ *  tabs), and not a simplified small-model profile. Idempotent; run per build. */
 export function syncBrowserTools(toolByName: Map<string, NativeTool>, wanted: boolean): void {
   for (const t of browserTools()) {
     if (!wanted) toolByName.delete(t.name);

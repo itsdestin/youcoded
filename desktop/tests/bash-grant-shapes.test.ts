@@ -102,14 +102,14 @@ describe('bashGrantOptions — postcondition 2: an option admits nothing hostile
     'bash -c "ls"', 'sh -c "ls"', 'pwsh -Command Get-Date', "perl -e 'print 1'",
     'find . -name "*.log"', 'xargs -n1 echo', 'npx -y cowsay hi', "awk '{print $1}' f.txt",
     'bun -e "1"', 'deno eval "1"',
-    // Found by the fix's own review (2026-09-10): options that run a command.
+    // Options that run a command.
     'sed -n 1,5p notes.txt', 'tar -xf a.tar', 'rg -n foo src', 'git grep -n foo', 'sort -u f.txt',
     'python -m timeit "1+1"', 'eval ls', 'nohup npm start', 'nice -n 5 make', 'watch -n1 ls',
     'timeout 10 npm test', 'command -v node', 'npm exec vite', 'npm x vite', 'pnpm dlx create-x',
     'bun x cowsay', 'uv run pytest', 'docker run alpine ls', 'sqlite3 x.db .tables',
     'tsx watch src/index.ts', 'powershell ./build.ps1',
   ])('a program that runs code from its arguments gets no wide rung: %s', (cmd) => {
-    // "Any python command" would cover `python -c <anything>` (2026-09-10 review).
+    // "Any python command" would cover `python -c <anything>`.
     expect(wideOf(cmd)).toBeUndefined();
     expect(exactOf(cmd)).toBeDefined();
   });
@@ -169,11 +169,7 @@ describe('bashGrantOptions — git push scopes to one branch', () => {
   });
 
   it('is the ONLY option offered — the exact rung would say the same thing', () => {
-    // The exact rung for a push differs from the branch rung only by options
-    // whose effect the user cannot see (-u, -q). Every difference that would
-    // matter is already excluded from both, so offering two would be asking the
-    // user to choose between two identical sentences — and would let one push be
-    // approved twice as two Settings rows that read the same.
+    // The push rungs differ only by invisible options (-u, -q), so only one is offered.
     expect(bashGrantOptions('git push origin feat/x').map((o) => o.scope)).toEqual(['wide']);
     expect(exactOf('git push origin feat/x')).toBeUndefined();
     // The GENERIC rung is not collapsed: this one is a real choice.

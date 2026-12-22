@@ -4,10 +4,8 @@ import { join } from 'path';
 import { RENDERER, readSource } from './helpers/guard-scope';
 import { applyThemeToDom } from '../src/renderer/themes/theme-engine';
 
-// The 'float' chrome style (styles/float-chrome.css) is a NEW option a theme can
-// select. Destin's requirement for shipping it (2026-09-23): "our changes should
-// only be noticeable if/when a user selects this new minimal chrome style." These
-// tests pin that isolation, and the approved look, from the source.
+// The 'float' chrome style is opt-in: nothing may change unless a theme selects it. Pins that isolation and the
+// look.
 
 const TOKENS = {
   canvas: '#0D1117', panel: '#161B22', inset: '#21262D', well: '#0D1117',
@@ -103,15 +101,13 @@ describe('float chrome never reaches another chrome style', () => {
   });
 
   it('the component hooks are class names and data attributes only', () => {
-    // WHY: these components render for every theme; a hook must not change what
-    // any other chrome style paints.
-    // The chips' edit button is the shared EditPencilButton; QuickChips hands it
-    // the hook as a class, and the button puts it ahead of its own classes.
+    // WHY: these components render for every theme, so a hook must not change what other styles paint.
+    // QuickChips hands the shared EditPencilButton its hook as a class.
     expect(readSource(join(RENDERER, 'components/QuickChips.tsx'))).toContain('className="quick-chip-edit"');
     expect(readSource(join(RENDERER, 'components/EditPencilButton.tsx'))).toContain('className} shrink-0');
     expect(readSource(join(RENDERER, 'components/tags/SessionTagsChip.tsx'))).toContain('className="status-chip flex');
     expect(readSource(join(RENDERER, 'components/HeaderBar.tsx'))).toContain('className="caption-buttons flex bg-inset');
-    expect(readSource(join(RENDERER, 'components/SessionStrip.tsx'))).toContain('data-status={color} className={`session-dot ');
+    expect(readSource(join(RENDERER, 'components/header/session-marks.tsx'))).toContain('data-status={color} className={`session-dot ');
     expect(readSource(join(RENDERER, 'components/ScreenBand.tsx'))).toContain('className="header-controls-left flex');
     expect(readSource(join(RENDERER, 'components/game/GamePanel.tsx'))).toContain('className={`game-panel relative');
     expect(readSource(join(RENDERER, 'components/TerminalView.tsx'))).toContain('className="terminal-wallpaper"');
@@ -131,8 +127,7 @@ describe('the approved float look', () => {
     applyThemeToDom(theme({ 'chrome-style': 'float' }) as any, false);
     const glass = [...document.head.querySelectorAll('style')].map(el => el.textContent ?? '').join('\n');
     expect(glass).toMatch(/\.input-bar-container form,[^{]*\{\s*backdrop-filter: blur\(16px\)/);
-    // WHY: with `form` in the :is() list the list's higher specificity won and
-    // the 16px rule never applied (caught 2026-09-23 in the cleanup's pixel diff).
+    // WHY: with `form` inside :is() the list's higher specificity wins and the 16px rule never applies.
     const small = glass.match(/:is\(([^{]*?)\)[^{]*\{\s*backdrop-filter: blur\(6px\)/)?.[1] ?? '';
     expect(small).not.toBe('');
     expect(small).not.toContain('form');
@@ -151,8 +146,8 @@ describe('the approved float look', () => {
     expect(floatCSS()).not.toMatch(/backdrop-filter:\s*blur/);
   });
 
-  // iPhone: WebKit draws no blur inside a blurred ancestor, so the session menu's frost sits on a ::before there and the
-  // search box inside the menu frosts too (measured on the phone, 2026-12-12). Gated like the rest of the glass.
+  // iPhone WebKit draws no blur inside a blurred ancestor, so the session menu's frost sits on a ::before and
+  // its search box frosts too. Gated like the rest of the glass.
   it('on iPhone moves the session menu frost behind its contents, and drops it under Reduced effects', () => {
     const glass = () => [...document.head.querySelectorAll('style')].map(el => el.textContent ?? '').join('\n');
     applyThemeToDom(theme({ 'chrome-style': 'float' }) as any, false);
@@ -192,7 +187,7 @@ describe('the approved float look', () => {
     expect(readSource(join(RENDERER, 'themes/theme-engine.ts'))).toMatch(/\[data-wallpaper\] \[data-chrome-style='float'\] \.session-menu\.glass-overlay:not\(\.phone-page\) \{\s*background-color: color-mix\(in srgb, var\(--inset\) 24%/);
     // The list's ends fade to clear (a mask), not under a painted panel band —
     // every chrome style (quick-fix batch, LB-5): the list is a .scroll-mask.
-    expect(readSource(join(RENDERER, 'components/SessionStrip.tsx'))).toContain('className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1"');
+    expect(readSource(join(RENDERER, 'components/header/SessionMenuLists.tsx'))).toContain('className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1"');
     expect(readSource(join(RENDERER, 'components/SessionStrip.tsx'))).toContain('className={`session-menu glass-overlay');
     // WHY the fill is restated: Golden Sunbreak's custom_css paints its own gold thumb.
     expect(css).toMatch(/::-webkit-scrollbar-thumb \{\s*background: var\(--scrollbar-thumb\)/);

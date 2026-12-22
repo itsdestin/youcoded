@@ -5,9 +5,8 @@ import type { ChatAction } from '../src/renderer/state/chat-types';
 import type { TranscriptPageRequest, TranscriptPageResult } from '../src/shared/types';
 import type { OpenReply, Push } from '../src/shared/session-open-types';
 
-// The blank-chat bug (2026-09-27): a live conversation showed "Start a conversation" because its one first-page load failed and nothing
-// ever asked again. These pin the ways back. Since one-core R5-2 the first request is `session:open` (its answer carries the page and
-// what only memory holds); the page request is only the retry while the transcript is not found yet.
+// The ways back when a live conversation's first-page load fails (or it shows as blank). The first request is
+// `session:open`; the page request is only the retry while the transcript is not found yet.
 
 const real: TranscriptPageResult = { events: [{ type: 'user-message' } as any], cursor: null, hasMore: false };
 const unresolved: TranscriptPageResult = { events: [], cursor: null, hasMore: false, unresolved: true };
@@ -148,7 +147,7 @@ describe('first-page loader (one fill)', () => {
   });
 
   it('a dropped connection does not use up a conversation\'s loads: it still loads after many drops', async () => {
-    // Four drops in one run used to stop a phone's conversation from ever loading again until the app restarted.
+    // Dropped connections must not exhaust a conversation's loads.
     let n = 0;
     const drops = FIRST_PAGE_MAX_RUNS * 3;
     const r = rig(() => (++n <= drops ? Promise.reject(Object.assign(new Error('dropped'), { outcomeUnknown: true })) as any : real));

@@ -1,12 +1,5 @@
-// /clear as a CONTEXT BARRIER (M3 item 2, Destin's call 2026-07-26).
-//
-// The native session log is append-only with a write-once header, so "clear"
-// cannot erase anything. It appends a `context-clear` marker; rebuildHistory
-// treats that as a barrier, so the model sees nothing before it while the
-// conversation keeps its file, its id, and its full readable scrollback.
-//
-// The tests that matter most are the ones proving the barrier is DURABLE (it
-// survives a rebuild) and that it never destroys the on-disk record.
+// /clear as a CONTEXT BARRIER: the log is append-only, so it appends a `context-clear` marker that rebuildHistory
+// treats as a barrier. These prove the barrier survives a rebuild and never destroys the record.
 import { describe, it, expect } from 'vitest';
 import { rebuildHistory } from '../src/main/harness/history-rebuild';
 import { HarnessSession } from '../src/main/harness/harness-session';
@@ -103,7 +96,7 @@ describe('HarnessSession.clearHistory', () => {
 
   function session() {
     const s = new HarnessSession(OPTS as any, async () => new MockLanguageModelV4({ doStream: async () => ({ stream: new ReadableStream({ start(c) { c.close(); } }) as any }) }) as any);
-    (s as any).history = [
+    (s as any).modelHistory.messages = [
       { role: 'user', content: 'q1' },
       { role: 'assistant', content: 'a1' },
     ];

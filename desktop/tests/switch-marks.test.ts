@@ -16,11 +16,8 @@ const info = (over: Record<string, unknown> = {}) => ({ sessionId: 's1', record:
 
 describe('page -> recorder announcements', () => {
   it('carries the input event\'s own timestamp and the cause, as a JSON string (detail objects do not cross the preload world boundary)', () => {
-    // WHY the clock is pinned: an intent counts only if performance.now() is within 5 s of its
-    // timeStamp, and in a test worker performance.now() is the worker PROCESS's age. A fixed
-    // 1234.5 therefore only passed while the fork was < 6.2 s old — on a loaded machine the fork's
-    // start-up alone ran past that (reproduced: 4 CPU hogs on one core, "c" came back "auto").
-    // Pinning "now" 100 ms after the input keeps the fixed timestamp the test checks for.
+    // Pin the clock: an intent counts only within 5 s of its timeStamp, and performance.now()
+    // in a worker is the process's age.
     const clock = vi.spyOn(performance, 'now').mockReturnValue(1334.5);
     noteSwitchIntent('menu', { timeStamp: 1234.5 });
     announceSwitch(info());
@@ -93,7 +90,8 @@ describe('page -> recorder announcements', () => {
 describe('where the page must say it (pinned by source scan)', () => {
   const src = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
   it('every user-driven path in the session strip names its cause', () => {
-    const s = src('../src/renderer/components/SessionStrip.tsx');
+    const s = src('../src/renderer/components/SessionStrip.tsx') + src('../src/renderer/components/header/use-pill-drag.ts')
+      + src('../src/renderer/components/header/SessionMenuLists.tsx');
     expect(s).toMatch(/onSelectSession\(sessionId, 'pill', e\)/);          // press on a pill
     expect(s).toMatch(/onSelectSession\(id, 'pill', ev\)/);                // click on a pill
     expect(s).toMatch(/onSelectSession\(s\.id, 'menu', e\)/);              // All Sessions menu row (click and Enter/Space)

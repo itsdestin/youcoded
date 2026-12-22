@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 //
-// Pins the first-run guide's three promises (design 2026-09-10, §4–5):
-//   1. only the wizard's hand-off owes a tour — an existing install never sees
-//      it uninvited (deck Q-11, fresh installs only);
-//   2. tips fire once each, at most one per sitting, and only while armed;
-//   3. the tour walks its stops with Next/Back, opens each stop's screen, and
-//      Skip vs Done tell the app apart.
+// Pins the first-run guide (design 2026-09-10 §4–5):
+//   1. only the wizard's hand-off owes a tour; an existing install never sees it uninvited;
+//   2. tips fire once each, at most one per sitting, only while armed;
+//   3. the tour walks its stops, opens each screen, and tells Skip from Done.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';

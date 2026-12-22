@@ -1,6 +1,6 @@
-// Per-session delivery (one-core R5-3): a phone is sent the conversations it WATCHES and the small per-session summary of all of them;
-// a second phone and the computer's own windows are unaffected by one phone's watches. A scripted host: the real registry, the real
-// session records, the real publish and the real RemoteServer.broadcast, with fake sockets that count the bytes they are sent.
+// Per-session delivery: a phone gets the conversations it WATCHES plus a small summary of all; one
+// phone's watches affect neither a second phone nor the computer's windows. Real registry, records,
+// publish and broadcast; fake sockets count bytes.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { WindowRegistry } from '../src/main/window-registry';

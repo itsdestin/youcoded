@@ -1,7 +1,7 @@
 /**
  * Standalone ES module, embedded so Electron asar and the Android backend deploy the same bytes.
- * WHY: all functions receiving $ are top-level and use its literal namespaces; the mods compiler
- * statically discovers capabilities and cannot follow namespace aliases or nested $ helpers.
+ * Keep every function taking $ top-level, using its literal namespaces: the mods compiler finds
+ * capabilities statically and cannot follow aliases or nested $ helpers.
  */
 import { CLAUDE_QUEUE_PLUGIN_SOURCE } from './claude-queue-plugin';
 

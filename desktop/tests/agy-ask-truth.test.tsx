@@ -2,7 +2,6 @@
 // Nothing an Antigravity approval asks for may be hidden from the person answering it. Tool names, keys and values here that are not in
 // a recording are made up on purpose: agy updates weekly, and what matters is what the card does with something it has not met.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toolShape } from '../src/main/agy/acp-translator';
@@ -122,8 +121,7 @@ describe('arguments a card has no place for', () => {
   });
 });
 
-// The owner's dev window (2026-12-18): "Reading a file · README.md" showed an "Also sent" box with {"EndLine": 300, "StartLine": 1}. Fields
-// agy sends that we understand are said in words, on the heading or in the details; only fields we do not know stay listed as they came.
+// agy fields we understand are said in words; only unknown ones stay listed as they came.
 describe('arguments we know, in words', () => {
   it.each([
     [{ StartLine: 1, EndLine: 300 }, 'lines 1-300'],

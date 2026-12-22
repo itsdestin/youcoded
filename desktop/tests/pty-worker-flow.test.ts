@@ -1,13 +1,7 @@
-// PTY output batching + flow control in pty-worker.js (2026-10-04).
-//
-// WHY THIS EXISTS: a program that printed faster than the terminal could draw (a `cat` of a huge file) had
-// its output forwarded instantly and without limit; xterm then silently threw most of it away — including
-// the final lines and the prompt — while the app's main process stalled and the worker's memory grew.
-// The fix is a brake in the worker: it counts characters handed to main that the terminal has not yet
-// confirmed, stops reading the PTY above a high mark (so the program blocks, as on a slow real terminal)
-// and resumes below a low mark. Part 1 drives the real file against a fake PTY with fake timers (exact,
-// fast). Part 2 forks the real worker over a REAL node-pty and a real producer (Linux/macOS), to prove the
-// kernel actually blocks the program and that the final bytes survive.
+// PTY output batching and flow control in pty-worker.js: without a brake, a fast producer makes xterm
+// drop output and stalls main. The worker stops reading above a high mark of unconfirmed characters and
+// resumes below a low mark. Part 1: fake PTY and fake timers. Part 2: a real node-pty and producer, to
+// prove the kernel blocks the program and the final bytes survive.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { fork, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -314,11 +308,8 @@ while (i < lines) {
 }
 fs.writeSync(1, 'DONE-MARKER\\n');
 `;
-// The same flood, but the program stays open after its marker until it is sent a key. WHY (CI
-// 2026-10-20, ubuntu: the last 80 lines lost): once released, the brake re-arms as normal, and if it
-// is on at the moment the program exits, the system may discard the unread remainder — the
-// exit-while-braked limit the two exit cases below are sized for. A test about the brake HOLDING and
-// RELEASING keeps the program alive so it measures only that.
+// Stays open until sent a key: if the brake is on as the program exits, the system may discard the
+// unread remainder, and this test is only about the brake holding and releasing.
 const PRODUCER_STAYS_OPEN = PRODUCER + `
 process.stdin.setRawMode(true);
 // WHY a sentinel (found 2026-10-22, load average ~90): raw mode is entered AFTER the marker goes out. A test that
@@ -343,17 +334,11 @@ for (let i = 0; i < lines; i += 10) {
   Atomics.wait(nap, 0, 0, 10);   // longer than the worker's 4 ms batching, so each piece is its own read
 }
 `;
-// The two "program exits while the brake is on" cases: 150 lines (~6.8 KB) in 450-character pieces.
-// The brake goes on after the 14th piece (HIGH 6000), so ONE piece (~475 characters with the end
-// marker) is left unread when the program exits. WHY so small (measured on CI 2026-10-14): what the
-// operating system keeps of an exited program's unread output differs — Linux 6.17 (GitHub's) kept
-// only ~5 KB, discarding the rest inside the kernel before the worker could read it; the app cannot
-// recover that (macOS: below). A remainder the system
-// keeps tests what is the app's: that the worker reads it out before node-pty closes up.
+// The two exit-while-braked cases: 150 lines in 450-character pieces leave ONE piece unread at exit.
+// Kept small because what the OS keeps of an exited program's unread output varies, and what is ours
+// to test is that the worker reads it before node-pty closes.
 const EXIT_LINES = 150;
-// macOS discards a program's FINAL write when nobody is reading as it exits — any size (CI 2026-10-14:
-// first the last 13 characters, then a whole 475-character piece). Nothing the app does can bring that
-// back, so the two exit-while-braked cases run where the system keeps the remainder (Linux).
+// macOS discards a program's FINAL write when nobody is reading as it exits, so these run on Linux.
 const EXIT_DROPS_FINAL_WRITE = process.platform === 'darwin';
 const expected = (lines: number) => {
   let s = '';
@@ -445,10 +430,8 @@ function attachReal(child: ChildProcess, lines: number, producer = PRODUCER) {
   };
 }
 
-// What the program printed, as the terminal delivered it. WHY the macOS step: under a flood, macOS's
-// terminal driver now and then emits a line ending's return twice ("\r\r\n" — 113 extra characters
-// in 12 MB, at a few block edges, on macOS CI daily since 2026-10-08). That is the kernel's doing,
-// passed through untouched; a lost or duplicated LINE still fails every comparison below.
+// What the terminal delivered. macOS's driver now and then emits "\r\r\n" under flood, so that is
+// normalized; a lost or duplicated LINE still fails.
 const received = (r: { state: { out: string } }) => (process.platform === 'darwin' ? r.state.out.replace(/\r+\n/g, '\r\n') : r.state.out).replace('RAW-READY', '');
 /** Where two long outputs first part, with the characters around it — a failure message, not a check. */
 const firstDifference = (got: string, want: string) => {
@@ -527,9 +510,7 @@ describe.skipIf(!canRun)('pty-worker flow control over a real PTY', () => {
     expect(await r.until(() => r.state.out.includes('RAW-READY'), 60000)).toBe(true); // after the marker, with echo off
     r.child.send({ type: 'input', data: 'q' });
     expect(await r.until(() => r.state.exited, 30000)).toBe(true);
-    // WHY the first-difference message (2026-10-21): this failed once on Linux at load ~90 with ONE
-    // extra character in 12 MB and passed alone; a bare length mismatch could not say whether it was a
-    // doubled "\r" (the macOS kernel quirk normalized in received()) or real duplicated output.
+    // firstDifference tells a doubled "\r" from real duplicated output.
     expect(received(r).length, firstDifference(received(r), expected(lines))).toBe(expected(lines).length);
     expect(received(r)).toBe(expected(lines));
     // Never more than the high mark plus the reads already in flight when the brake went on.
@@ -541,13 +522,10 @@ describe.skipIf(!canRun)('pty-worker flow control over a real PTY', () => {
     const r = startReal(lines, { YOUCODED_PTY_FLOW_HIGH: '200000', YOUCODED_PTY_FLOW_LOW: '50000', YOUCODED_PTY_FLOW_STALL_MS: '600000' }, PRODUCER_STAYS_OPEN);
     kids.push(r);
     r.state.auto = false;
-    // WHY a signal first (final review F55): "more than 100 000 sent" was a fixed 2.5 s guess,
-    // which a busy machine can outrun. Wait for it, then settle so the reads already in flight
-    // when the brake went on have landed before the frozen point is read.
+    // Wait for the signal, then settle so reads in flight at braking land before the frozen point is read.
     expect(await r.until(() => r.state.sent > 100_000, 60000)).toBe(true);
-    // settle (negative assertion): what is in flight lands; the brake then holds the count below the bound.
-    // WHY until it has been still for a second, not one fixed second (2026-12-16): the reads in flight landed after it
-    // (352,840 then 553,321, both far below the bound) in a run the computer's sleep most likely cut through. A brake that does not hold never goes still, and passes the bound.
+    // settle (negative assertion): wait until the count is still for a second, not one fixed second, since
+    // reads in flight can land later. A brake that does not hold never goes still and passes the bound.
     let last = -1; let since = 0;
     expect(await r.until(() => {
       if (r.state.sent !== last) { last = r.state.sent; since = performance.now(); }
@@ -577,8 +555,7 @@ describe.skipIf(!canRun)('pty-worker flow control over a real PTY', () => {
     expect(received(r)).toBe(expected(lines));
   }, 60000);
 
-  // The same, with the worker held up past node-pty's 200 ms socket-destroy timer just as the program
-  // exits — what a loaded CI machine did (the last 27 of 500 lines lost, 2026-10-14).
+  // The same with the worker held up past node-pty's 200 ms socket-destroy timer as the program exits.
   it.skipIf(EXIT_DROPS_FINAL_WRITE)('the last lines survive the worker being held up as the program exits', async () => {
     const lines = EXIT_LINES;
     const r = startReal(lines, { YOUCODED_PTY_FLOW_HIGH: '6000', YOUCODED_PTY_FLOW_LOW: '2000', YOUCODED_PTY_FLOW_STALL_MS: '600000', YOUCODED_PTY_TEST_EXIT_FREEZE_MS: '300' }, PRODUCER_IN_PIECES);

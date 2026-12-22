@@ -1,7 +1,6 @@
-// The last few recordings this window made, kept as their bytes (card 267 task 10).
-// WHY: the bubble that shows a just-sent recording plays it from these instead of asking the computer to read it back, so it works even for a chat with no
-// project folder (where the read-back would be refused) and is instant. Anything older, or from before a restart, is read from the file.
-// WHY so few and so small (review 2026-12-13): ten minutes of sound is 19 MB, and a long recording is read back from its file instead of being held for the life of the window.
+// The last few recordings this window made, kept as bytes, so a just-sent bubble plays them instantly without a
+// read-back (which a chat with no project folder would refuse). So few and small because ten minutes of sound is
+// 19 MB; anything older is read from the file.
 const MAX = 2;
 const MAX_BYTES = 2 * 1024 * 1024;
 const kept = new Map<string, Uint8Array>();

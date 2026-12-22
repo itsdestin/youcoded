@@ -1,10 +1,7 @@
-// Which hosts the Android app may talk to WITHOUT encryption (ws:// and http://).
-//
-// WHY (2026-10-30 security audit A1, Destin: "Tailscale only"): the phone used to send its pairing password and conversations in
-// plain text to whatever address was saved, including a café's Wi-Fi. Tailscale already encrypts everything between the two devices,
-// so plain ws:// is acceptable ONLY there, and to the phone's own backend (loopback). Android's network config cannot name an address
-// RANGE, so the rule is enforced in code: here for the page, and in CleartextPolicy.kt for the Kotlin side. Keep the two identical
-// (desktop/tests/cleartext-hosts.test.ts and CleartextPolicyTest.kt pin the same cases).
+// Which hosts the Android app may reach WITHOUT encryption (ws:// and http://): only Tailscale (which already encrypts) and
+// loopback, so a pairing password never crosses a café's Wi-Fi in plain text. Android's network config cannot name an
+// address RANGE, so it is enforced here and in CleartextPolicy.kt. Keep the two identical
+// (cleartext-hosts.test.ts and CleartextPolicyTest.kt pin the same cases).
 
 /** What the person sees when a saved or typed address is refused. Plain words; says what to do. */
 export const TAILSCALE_ONLY_MESSAGE =

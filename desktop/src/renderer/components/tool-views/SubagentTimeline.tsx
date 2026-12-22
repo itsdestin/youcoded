@@ -3,7 +3,7 @@ import { isNotifyUserToolName } from '../../../shared/notify-user';
 import type { SubagentSegment } from '../../../shared/types';
 import MarkdownContent from '../MarkdownContent';
 import ToolBody from './ToolBody';
-import { friendlyToolDisplay } from '../ToolCard';
+import { friendlyToolDisplay } from '../tool-card/tool-display';
 import { isAgyAsk } from './AgyAskDetails';
 import { SpecialistAskBlock } from '../specialists/SpecialistAskBlock';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, NoteIcon } from '../Icons';
@@ -12,24 +12,11 @@ import { useExpandAllToggle, getInitialExpanded } from '../../hooks/useExpandAll
 import { segmentToToolState, needsUserAnswer } from '../../utils/specialist-cards';
 
 /**
- * Renders a subagent's inline timeline inside the parent AgentView card.
- *
- * Mirrors the main chat view's structure: consecutive tool calls bundle
- * into a tool group rendered as compact rows with the same natural-language
- * titles the main ChatView uses (via `friendlyToolDisplay`) and mini
- * versions of the same status / chevron icons (CheckIcon, FailIcon,
- * BrailleSpinner, ChevronIcon at xs size). Text segments between groups
- * render as prose. Each tool row click-expands to reveal its full
- * ToolBody output on demand.
- *
- * Specialists 1c: a NATIVE specialist's routed permission ask renders HERE —
- * the row flips to the question glyph and grows the same Yes / No / Always
- * buttons a top-level card has — so everything about one helper lives in its
- * Task card (Destin's 1b directive). Steers show as 'note' rows and the
- * child's own reasoning as a collapsed 'thinking' row.
- *
- * The left vertical border frames the nested work visually so a dense
- * subagent (20+ tool calls) doesn't dominate the parent AgentView card.
+ * A subagent's inline timeline inside the parent AgentView card, mirroring the chat: consecutive tool calls form a
+ * group of compact rows with the chat's natural-language titles, text between groups renders as prose, and each
+ * row expands to its ToolBody. A NATIVE specialist's permission ask renders here (the row grows the same buttons);
+ * steers show as 'note' rows and the child's reasoning as a collapsed 'thinking' row. The left border frames the
+ * nested work.
  */
 export function SubagentTimeline({ segments, sessionId, specialistName, suppressAsk = false }: {
   segments: SubagentSegment[];
@@ -197,14 +184,9 @@ function SubagentToolGroup({ tools, sessionId, specialistName, suppressAsk }: { 
   );
 }
 
-// WHY (perf, Task 10): memoised so a click that toggles ONE row's `expanded`
-// doesn't re-render every other row in a dense (20+ tool call) subagent — the
-// bug the surrounding contentVisibility:auto trick doesn't cover (that only
-// cheapens PAINT of off-screen rows; the React re-render still ran). `id` +
-// `toggle` replace a pre-bound `onToggle` closure specifically so default
-// memo comparison sees stable props: `toggle` never changes identity
-// (useCallback, empty deps) and `id` is a primitive, so an untouched row's
-// props are unchanged and React skips it entirely.
+// Memoised so toggling ONE row's `expanded` doesn't re-render every row of a dense subagent (contentVisibility:auto
+// only cheapens paint). `id` + `toggle` instead of a bound `onToggle` keep props stable: `toggle` never changes
+// identity and `id` is a primitive.
 const SubagentToolRow = memo(function SubagentToolRow({
   segment, expanded, id, toggle, separatorAbove, sessionId, specialistName, suppressAsk,
 }: {
@@ -222,9 +204,8 @@ const SubagentToolRow = memo(function SubagentToolRow({
   // ToolCards, so subagent rows read like "Reading <file name>" rather than
   // "READ /path/to/config.ts".
   const { label, detail } = friendlyToolDisplay(tool);
-  // needsUserAnswer, not a bare requestId check — a nested password ask
-  // (segment.passwordAsk) is 'awaiting-approval' too but carries no
-  // requestId of its own on this row (coordinator, 2026-09-26).
+  // needsUserAnswer, not a bare requestId check: a nested password ask is 'awaiting-approval' too, with no
+  // requestId of its own on this row.
   const awaiting = needsUserAnswer(segment);
 
   return (

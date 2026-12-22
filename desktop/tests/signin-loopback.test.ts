@@ -20,8 +20,8 @@ let open: SigninListener | null = null;
 afterEach(() => { open?.close(); open = null; vi.useRealTimers(); });
 
 describe('sign-in loopback listener', () => {
-  // WHY (Destin, final review Q-12): the browser reaching the listener is the cue to bring YouCoded back on the
-  // phone. Told once per sign-in, and never for a request the listener refuses.
+  // The browser reaching the listener brings YouCoded back on the phone: once per sign-in, never for a refused
+  // request.
   it('tells the app the browser arrived once, and not for refused requests', async () => {
     const arrived = vi.fn();
     open = await startSigninListener(undefined, arrived);
@@ -42,7 +42,7 @@ describe('sign-in loopback listener', () => {
     });
     try {
       open = await startSigninListener();
-      // WHY not exactly 2 (2026-12-21, Windows): the next random port can really be taken as well, and then it rightly tries a third.
+      // Not exactly 2: the next random port can also be taken, and it rightly tries a third.
       expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
       expect((await get(open.port, '/')).status).toBe(404); // really listening
     } finally { spy.mockRestore(); expect(http.Server.prototype.listen).toBe(real); }

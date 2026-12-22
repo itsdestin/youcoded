@@ -1,6 +1,5 @@
-// A word that COULD name a protected file is judged as if it does: wildcards, brace lists and unusual quoting (2026-12-16). Before, only the
-// plain spelling was: `rm ~/.youcoded/permissions.json` asked and `rm ~/.youcode?/permissions.json` ran under a saved "Always allow".
-// The second half holds the other side: commands people really use must not start asking.
+// A word that COULD name a protected file (wildcards, brace lists, odd quoting) is judged as if it
+// does. The second half holds the other side: commands people really use must not start asking.
 import { describe, expect, it } from 'vitest';
 import os from 'node:os';
 import path from 'node:path';
@@ -220,7 +219,7 @@ describe('the always-asks list reads a line the way a shell does', () => {
 });
 
 it('the same command gets the same answer the second time', () => {
-  // WHY these sizes: near the limit, a memory kept from the first look used to make the second one cheap enough to pass.
+  // These sizes: near the limit, a memory kept from the first look makes the second cheap enough to pass.
   const outcome = (command: string) => { const judged = judgeCommand(command, { cwd, home }); return [decidePermission('Bash', command, layers, {}, judged.work).denyListed, judged.floor, judged.work.used]; };
   const layers = { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] };
   for (const lines of [10, 400, 1000, 1200]) {

@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// Card #134 round 4: a PDF page that fails to load or draw says "Couldn’t show page N." (the curly
-// apostrophe is the component's own). A render that was CANCELLED (zoom change, closing) is the
-// expected path and must show nothing. pdf.js is mocked as in pdf-view-zoom.test.tsx; the real PdfView renders.
+// A PDF page that fails to load or draw says "Couldn’t show page N." (curly apostrophe is the
+// component's own); a CANCELLED render (zoom, closing) shows nothing. pdf.js is mocked.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 

@@ -11,11 +11,11 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 // testing only a class or only a stylesheet would miss a disconnected edge fade.
 describe('Project detail overlay', () => {
   it('renders a contained 8% divider and a 16px semibold title', () => {
-    const { container } = render(<ProjectDetailOverlay title="Notes" onClose={() => {}}>body</ProjectDetailOverlay>);
-    const header = container.querySelector('[role="dialog"] > header')!;
+    render(<ProjectDetailOverlay title="Notes" onClose={() => {}}>body</ProjectDetailOverlay>);
+    const header = document.querySelector('[role="dialog"] > header')!;
     expect(header.className).toContain('project-detail-header');
     expect(header.className).not.toContain('border-b');
-    // Semibold since 2026-10-13: the shared popup title (decisions "Popup and side-panel titles").
+    // Semibold: the shared popup title.
     expect(header.querySelector('span')!.className).toContain('text-base font-semibold');
     const css = readSource(join(__dirname, '..', 'src', 'renderer', 'components', 'project-view', 'ProjectDetailOverlay.css'));
     expect(css).toMatch(/\.project-detail-header::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*var\(--edge-card\) 8%, var\(--edge-card\) 92%/);
@@ -25,8 +25,8 @@ describe('Project detail overlay', () => {
     // Stand in for a browser without scroll-driven animations (Firefox remote): only there does
     // useScrollFade set the data-fade-* flags the CSS fallback reads.
     vi.spyOn(CSS, 'supports').mockReturnValue(false);
-    const { container } = render(<ProjectDetailOverlay title="Notes" onClose={() => {}}>body</ProjectDetailOverlay>);
-    const body = container.querySelector('[role="dialog"] > .project-detail-scroll') as HTMLElement;
+    render(<ProjectDetailOverlay title="Notes" onClose={() => {}}>body</ProjectDetailOverlay>);
+    const body = document.querySelector('[role="dialog"] > .project-detail-scroll') as HTMLElement;
     expect(body).not.toBeNull();
     expect(body.className).toContain('overflow-auto');
     expect(body.className).toContain('scroll-mask');
@@ -47,12 +47,5 @@ describe('Project detail overlay', () => {
     const css = readSource(join(__dirname, '..', 'src', 'renderer', 'components', 'project-view', 'ProjectDetailOverlay.css'));
     // No private copy of the look in this surface's own stylesheet.
     expect(css).not.toMatch(/mask-image/);
-  });
-
-  it('keeps the review Today pane on the pre-change Project header and bare body', () => {
-    const demo = readSource(join(__dirname, '..', 'src', 'renderer', 'dev', 'workbench', 'mockups', 'ProjectPopupTaperDemo.css'));
-    expect(demo).toMatch(/\[data-variant='today'\] \[role='dialog'\] > header\s*\{[^}]*border-bottom:\s*1px solid var\(--edge\)/);
-    expect(demo).toMatch(/\[data-variant='today'\] \[role='dialog'\] > header > span\s*\{[^}]*font-weight:\s*600/);
-    expect(demo).toMatch(/\[data-variant='today'\] \[role='dialog'\] > \.project-detail-scroll\s*\{[^}]*mask-image:\s*none/);
   });
 });

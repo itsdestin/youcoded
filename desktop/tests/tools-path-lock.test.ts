@@ -1,7 +1,5 @@
-// Edit and Write on the SAME file never interleave, now that their reads and
-// writes are asynchronous (2026-09-16 C4). Two overlapping Edits must both
-// land, the second seeing the first's bytes; two Writes must end with the
-// last one's content and a fingerprint the model can Edit against.
+// Edit and Write on the same file never interleave: a second Edit sees the first's bytes,
+// and two Writes leave the last one's content and fingerprint.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';

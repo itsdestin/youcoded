@@ -4,11 +4,8 @@ import { screenInputBlock } from './pty-input-gate';
 import { raiseNotice } from './raise-notice';
 import { STOP_REFUSED, STOP_UNSURE, commandRefused, commandUnsure } from '../utils/notice-words';
 
-/**
- * Says, in that chat's strip, how a control action ended when it did not finish cleanly. `raw` is the computer's own text: it goes
- * to the console and never to the screen (review A5) — the words shown are the shared sentences, one per meaning.
- * WHY the chat's own id (not "whichever chat is open when the reply lands"): the person may have moved on while it was in flight.
- */
+/** Says in that chat's strip how a control action ended uncleanly. `raw` goes to the console,
+ *  never the screen. The chat's own id: the person may have moved on. */
 function reportControlTrouble(sessionId: string, what: '/model' | '/clear' | '/compact' | '/autocompact' | 'Stop', outcome: 'refused' | 'unsure', raw?: unknown): void {
   if (raw !== undefined) console.warn(`[control] ${what} ${outcome}:`, raw);
   const text = what === 'Stop'
@@ -17,14 +14,14 @@ function reportControlTrouble(sessionId: string, what: '/model' | '/clear' | '/c
   raiseNotice(sessionId, 'warn', what === 'Stop' ? 'stop-unconfirmed' : 'control-unconfirmed', text);
 }
 
-/** WHY: only an explicit pre-dispatch unavailability allows a caller to use terminal input. */
+/** Only an explicit pre-dispatch unavailability lets a caller use terminal input. */
 export async function requestClaudeControl(sessionId: string, request: ClaudeControlRequest): Promise<ClaudeControlResult> {
   const control = window.claude.session.control;
   if (typeof control !== 'function') return { status: 'unavailable' }; // older host/workbench
   try {
     const result = await control(sessionId, request);
     if (result && ['accepted', 'unavailable', 'rejected', 'unknown'].includes(result.status)) return result;
-    // A previous host that has no such channel explicitly says unsupported and cannot have dispatched it.
+    // A host with no such channel says unsupported, so nothing was dispatched.
     if ((result as unknown as { unsupported?: boolean } | undefined)?.unsupported === true) return { status: 'unavailable' };
   } catch (error) {
     const refused = error as { code?: unknown; channel?: unknown };
@@ -47,7 +44,7 @@ function routeControl(sessionId: string, request: ClaudeControlRequest, fallback
   }).catch((error) => reportControlTrouble(sessionId, what, 'unsure', error));
 }
 
-/** The existing command callers opt in explicitly; raw terminal/menu bytes never call this helper. */
+/** Raw terminal and menu bytes never go through this. */
 export function sendClaudeCommand(sessionId: string, text: string, notice?: 'model-switch'): void {
   const match = /^\/(model|clear|compact)(?:[ \t]+([^\r\n]*))?\r$/.exec(text);
   if (!match) { window.claude.session.sendInput(sessionId, text, notice); return; }
@@ -62,10 +59,10 @@ export function sendClaudeCommand(sessionId: string, text: string, notice?: 'mod
   routeControl(sessionId, request, () => window.claude.session.sendInput(sessionId, text, notice));
 }
 
-/** Keep Claude Code's native cancellation semantics for every deliberate user Stop. */
+/** For every deliberate user Stop. */
 export function stopClaudeTurn(sessionId: string): void {
-  // WHY: real CLI 2.1.303 tests show turn.abort can background a running tool and later resume work.
-  // Escape cancels it. This is the chosen transport, never a replay after an ambiguous mods abort.
+  // Escape, because turn.abort can background a running tool and later resume work (real CLI
+  // test). Never a replay after an ambiguous abort.
   if(typeof window.claude.session.queue?.action==='function'){
     void window.claude.session.queue.action(sessionId,{kind:'stop'}).then(r=>{if(r.status==='unavailable')window.claude.session.sendInput(sessionId,'\x1b');else if(r.status!=='done')reportControlTrouble(sessionId,'Stop',r.status==='rejected'?'refused':'unsure','message'in r?r.message:r.status);}).catch((error)=>reportControlTrouble(sessionId,'Stop','unsure',error));
     return;
@@ -73,12 +70,12 @@ export function stopClaudeTurn(sessionId: string): void {
   window.claude.session.sendInput(sessionId, '\x1b');
 }
 
-/** Ask Claude Code to summarize this chat at a new size. Claude Code saves it for new chats on the same model too. */
+/** Claude Code saves the size for new chats on the same model too. */
 export async function setAutoCompactSize(sessionId: string, size: number): Promise<'done' | 'busy' | 'failed' | 'unsure'> {
   const result = await requestClaudeControl(sessionId, { kind: 'command', command: 'autocompact', args: String(size) });
   if (result.status === 'accepted') return 'done';
   if (result.status === 'unknown') return 'unsure';
-  // The direct channel never reached this chat (Claude Code started without it): type the command, as every other control does.
+  // Claude Code started without the direct channel: type the command.
   if (result.status === 'unavailable' && !screenInputBlock(sessionId)) {
     window.claude.session.sendInput(sessionId, `/autocompact ${size}\r`);
     return 'done';

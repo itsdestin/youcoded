@@ -1,8 +1,4 @@
-// Shared platform-code → display-name helpers.
-//
-// Used everywhere user-facing text might otherwise leak raw Node
-// `process.platform` codes (e.g. "darwin"). Also shared between desktop main
-// process, renderer (React), and Android WebView via the React bundle.
+// Platform codes → display names, so user text never shows "darwin". Used by main, renderer and the Android WebView.
 
 const NAMES: Record<string, string> = {
   darwin: 'macOS',

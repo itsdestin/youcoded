@@ -1,12 +1,10 @@
-// Google Gemini pictures via generateContent (Nano Banana models).
-// Docs: https://aistudio.google.com/api-reference/generate-content (responseModalities, imageConfig.aspectRatio,
-// inlineData parts, promptFeedback.blockReason, finishReason IMAGE_SAFETY / IMAGE_PROHIBITED_CONTENT / ...).
+// Gemini pictures via generateContent: aistudio.google.com/api-reference/generate-content.
 import { MediaProviderError } from '../errors';
 import { computeGoogleCost } from '../catalog';
 import type { PictureRequest, PictureResult } from '../types';
 import { describeFailure, failureStatus, fromBase64, redact, sendOnce, toPicture, tryJson, unknownError, unreadable } from './common';
 
-/** Block reasons / finish reasons Google itself words as a safety or policy stop. */
+/** Reasons Google itself words as a safety or policy stop. */
 const REFUSAL = new Set(['SAFETY', 'IMAGE_SAFETY', 'PROHIBITED_CONTENT', 'IMAGE_PROHIBITED_CONTENT', 'IMAGE_RECITATION', 'BLOCKLIST']);
 
 export async function makePicture(req: PictureRequest): Promise<PictureResult> {
@@ -15,19 +13,18 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(req.model)}:generateContent`;
   const { status, text } = await sendOnce(req.fetch ?? fetch, url, {
     method: 'POST',
-    // WHY header, not ?key=: keeps the key out of URLs that might be logged.
+    // Header, not ?key=, so the key stays out of logged URLs.
     headers: { 'x-goog-api-key': req.key, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ role: 'user', parts }],
-      // WHY imageSize 1K: the pinned price table is the 1K price, so the estimate stays honest.
+      // 1K is the priced tier.
       generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: req.aspect, imageSize: '1K' } },
     }),
     signal: req.signal,
   }, req.key);
   const parsed = tryJson(text);
 
-  // WHY thought parts are skipped: with thinking on, Gemini can return draft images flagged `thought: true`;
-  // the final picture is the last non-thought image part.
+  // `thought: true` parts are drafts; take the last non-thought image.
   const cand = parsed?.candidates?.[0];
   const candParts: any[] = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
   const inlineParts = candParts.filter((p) => p?.inlineData?.data && p.thought !== true);
@@ -36,8 +33,7 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
   const failed = failureStatus(status, parsed, !!bytes0);
   if (failed !== null) {
     const detail = describeFailure(failed, text, parsed, req.key);
-    // WHY not every 429 is "busy": Google also uses RESOURCE_EXHAUSTED for quota and billing limits,
-    // and "try again" would be wrong for those. Only a body that says rate limit counts.
+    // RESOURCE_EXHAUSTED also means quota or billing: busy only if it says rate limit.
     const msg = String(parsed?.error?.message ?? '');
     if (failed === 429 && /rate.?limit|too many requests|requests per minute/i.test(msg)) {
       throw new MediaProviderError('busy', 'Google is busy right now.', detail);

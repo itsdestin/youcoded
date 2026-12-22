@@ -1,16 +1,11 @@
 // @vitest-environment jsdom
-// The device table (src/shared/device-table.ts): what works / is hidden / is not yet on the computer, the Android app and a
-// remote browser. Review item R-5, phases 1-2 (Destin, 2026-11-18).
-//
-// What these pin, in plain terms:
-//  1. The table is well formed (every row has all three places, a plain name, a note where one is owed).
-//  2. Every channel the code marks "computer only" or "not for a paired browser" belongs to exactly one row (or the short
-//     plumbing list), so a new such channel cannot be added without saying what each device does with it.
-//  3. The table never contradicts the code: a row that owns a refused channel cannot say "works" for a browser, and a row
-//     tied to a capability cannot say "works" where capabilities.ts says the device cannot.
-//  4. The CHECK (phase 2): a screen that calls a feature the table says does not work somewhere must ask the table first.
-//     REPORT-ONLY today (Destin's answer on V-4 was "confused"); flip ENFORCE_DEVICE_TABLE to make it fail the build.
-//  5. featureWorks() answers from the right place, and the voice-words editor (V-2) is hidden on the phone app.
+// The device table (shared/device-table.ts): what works, is hidden or is not yet on the computer, Android app
+// and remote browser. Pinned:
+//  1. Every row is well formed.
+//  2. Every "computer only" / "not for a paired browser" channel is in exactly one row or the plumbing list.
+//  3. No row says "works" where the code refuses it (channel or capability).
+//  4. A screen using a not-everywhere feature must ask the table: REPORT-ONLY (ENFORCE_DEVICE_TABLE).
+//  5. featureWorks() answers from the right place; the voice-words editor is hidden on the phone app.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -111,9 +106,9 @@ describe('the table agrees with capabilities.ts', () => {
   });
 });
 
-// ── phase 2: the check ──────────────────────────────────────────────────────────────────────────────────────────────
-/** Flip to true to make a screen that uses a not-everywhere feature without asking the table FAIL the build. Left false:
- *  Destin has not decided how strict the check should be (V-4 on the review deck: "confused"). */
+// ── the check ──
+/** true makes a screen that uses a not-everywhere feature without asking the table FAIL the build. Off until
+ *  the owner decides how strict it should be. */
 const ENFORCE_DEVICE_TABLE = false;
 
 /** Screens that may use such a feature without asking, each with the reason. Empty at first; the check below only REPORTS. */

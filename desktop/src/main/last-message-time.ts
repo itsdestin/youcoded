@@ -1,15 +1,13 @@
-// last-message-time.ts — when the last message in a saved conversation was sent, read from the end of its file.
-//
-// WHY (card #232, the "10m Idle" pill): a conversation reopened today was last used days ago, and no live event says so. A resume
-// reads this once, off the main thread, and hands it to the session record. Only the last 64 KB is read, never the whole file.
+// When a saved conversation's last message was sent, so a resume shows the true idle time. Reads only the last
+// 64 KB.
 import * as fs from 'fs';
 
 const TAIL_BYTES = 64 * 1024;
 
 const timeOf = (v: unknown): number => (typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN);
 
-/** A message somebody wrote: the person's own words or the assistant's text, not a tool call, a tool's answer or an app notice.
- *  Claude Code's lines and this app's own are told apart by shape. CC-coupled: docs/cc-dependencies.md → "Last message time". */
+/** A message somebody wrote, not a tool call, result or app notice. CC-coupled: docs/cc-dependencies.md →
+ *  "Last message time". */
 function isMessage(line: any): boolean {
   if (line?.type === 'user-message') return !line.data?.injected;
   if (line?.type === 'assistant-text') return true;
@@ -20,8 +18,7 @@ function isMessage(line: any): boolean {
   return false;
 }
 
-/** The time in ms, or null when the file is missing or says nothing. No message in the tail (a long run of tool calls) = the last
- *  line's own time, which is close enough and never later than the truth by more than that run. */
+/** Ms, or null. With no message in the tail (a long run of tool calls), the last line's time. */
 export async function readLastMessageAt(file: string): Promise<number | null> {
   let fh: fs.promises.FileHandle | null = null;
   try {

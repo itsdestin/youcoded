@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// The card path, end to end (one-core R5-4b): the computer's own copy of the terminal finds a card, the host publishes it, a phone draws it with no
-// computer window involved, the phone answers, and the card is dismissed everywhere when the menu leaves. Nothing a screen sends can create or
-// remove a card: the channel they used in R5-4a is gone.
+// The card path end to end: the computer's terminal copy finds a card, a phone draws and answers it, and
+// it is dismissed everywhere when the menu leaves. No screen can create or remove a card.
 import { describe, it, expect, vi } from 'vitest';
 import { WindowRegistry } from '../src/main/window-registry';
 import { SessionRecords } from '../src/main/session-record';

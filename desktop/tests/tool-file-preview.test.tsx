@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// A file card for a file OUTSIDE the chat's folder (owner's dev window, 2026-12-18: "Reading a file · README.md" in a "No folder" chat).
-// Its folder line read "home/destin/youcoded-dev/youcoded/" (no leading slash, as if inside the project) and its picture square was
-// blank. Same card for every kind of chat (Claude Code, built-in, Antigravity), so the tool here is a plain Read.
+// A file card for a file OUTSIDE the chat's folder: the folder line keeps its leading slash
+// and the picture square is not blank. Same card for every kind of chat.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';

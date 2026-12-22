@@ -1,25 +1,14 @@
-// The per-chat media spending ledger — ~/.youcoded/media-spend.json (card 267, design §5/§6).
-//
-// WHY this is built on mutateFileUnderLock and not NativeHome.mutateJson: mutateJson reads a
-// corrupt file as "absent", which here would silently reset every chat's spend to $0 and let the
-// limit be spent again. This ledger FAILS CLOSED: an unreadable file means "refuse the call".
-//
-// Rules in one place:
-//  - Every decision (limit, allow, charge state) is made from the file read INSIDE the lock; the
-//    in-memory copy is display-only and refreshed from each mutation's result.
-//  - reserve = limit check + charge row in ONE mutation, so two parallel calls (or the dev and
-//    built app, which share the file) cannot both pass the limit.
-//  - A charge goes reserved -> sent -> settled | released | unconfirmed. Only `sent` (the request
-//    really left) can ever be "may have been charged".
-//  - Charges and jobs carry an owner (instance id + pid); the startup sweep touches only DEAD
-//    owners, so one app starting never disturbs the other's live charge.
+// The per-chat media spending ledger, ~/.youcoded/media-spend.json.
+// Not NativeHome.mutateJson: it reads a corrupt file as absent, resetting every chat to $0. This FAILS CLOSED.
+//  - Every decision is made from the file read INSIDE the lock; the memory copy is display-only.
+//  - reserve = limit check + charge row in ONE mutation (parallel calls, or dev and built app sharing the file).
+//  - A charge goes reserved -> sent -> settled | released | unconfirmed; only `sent` can be "may have been charged".
+//  - Charges and jobs carry an owner; the startup sweep touches only DEAD owners.
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
-// WHY 10 s (was the shared 3 s): under heavy load, or while the dev and built apps share
-// ~/.youcoded, a paid request should not be refused just because the other side was slow. Still
-// bounded and still fails closed; the wait is async (timers), never blocking main.
+// Long, so a busy machine or the other app does not refuse a paid request; still bounded and fails closed.
 const DEFAULT_LOCK_WAIT_MS = 10_000;
 import { mutateFileUnderLock } from '../artifacts/cas-write';
 
@@ -28,12 +17,11 @@ const LIMIT_STEP_USD = 5;
 const PRUNE_AFTER_MS = 180 * 86_400_000;
 const KEEP_SETTLED = 100; // settled rows kept per chat for display; older ones fold into spentUsd only
 const EPS = 1e-9;
-// Round money to a millionth of a dollar so repeated float additions never drift a cent.
+// Millionths of a dollar, so float sums never drift.
 const money = (n: number) => Math.round(n * 1e6) / 1e6;
 
 export type ChargeState = 'reserved' | 'sent' | 'settled' | 'released' | 'unconfirmed';
-// startedAt = when the owning process started. WHY: a pid alone can be reused by an unrelated
-// process after a crash, which would read a dead owner as alive and strand its charge forever.
+// startedAt guards against a reused pid reading a dead owner as alive and stranding its charge.
 export interface Owner { instanceId: string; pid: number; startedAt: number }
 export interface Charge {
   id: string; estimate: number; cost?: number; state: ChargeState; account: string; owner: Owner; at: number;
@@ -45,11 +33,11 @@ export interface ChatEntry {
 }
 export interface FileRecord {
   path: string; kind: string; chatKey: string;
-  // What media:info shows (task 4). Optional so records written before these existed still read.
+  // Shown by media:info; optional so older records still read.
   name?: string; maker?: string; costUsd?: number; costComputed?: boolean; madeAt?: string; width?: number; height?: number; mime?: string;
-  /** Sound: how long it plays (WHY stored: the box shows it and the player reads it before the audio loads). */
+  /** Sound length, shown before the audio loads. */
   durationSec?: number;
-  /** Sound: the cost is a guess, shown as "about $x". */
+  /** The cost is a guess, shown as "about $x". */
   costApproximate?: boolean;
 }
 interface LedgerFile {
@@ -66,14 +54,13 @@ export interface LedgerOptions {
   file?: string;
   instanceId?: string;
   pid?: number;
-  /** Injected so tests can pretend a pid is dead. */
   isPidAlive?: (pid: number) => boolean;
-  /** When a pid's process started (ms epoch), or null if unknown. Injected for tests. */
+  /** Ms epoch; null if unknown. */
   pidStartTime?: (pid: number) => Promise<number | null>;
-  /** This process's own start time; default now - uptime. */
+  /** Default now - uptime. */
   startedAt?: number;
   now?: () => number;
-  /** How long to wait for the file lock before refusing (default: cas-write's 3 s). */
+  /** Lock wait before refusing. */
   lockWaitMs?: number;
 }
 
@@ -85,15 +72,14 @@ function defaultIsPidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === 'EPERM'; }
 }
 
-/** Newer-version marker: a file from a future build must never be read as corrupt (and replaced). */
+/** A future build's file must never be read as corrupt and replaced. */
 class NewerVersionError extends Error {}
 
 const STATES: ReadonlySet<string> = new Set(['reserved', 'sent', 'settled', 'released', 'unconfirmed']);
 const isMoney = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 const validOwner = (o: any): boolean => !!o && typeof o.instanceId === 'string' && typeof o.pid === 'number';
 
-/** Shape check: anything that is not our file is "corrupt", never "empty". Every charge and job is
- *  checked because a NaN or negative amount would silently defeat the limit comparison. */
+/** Not our shape = "corrupt", never "empty"; a NaN or negative amount would defeat the limit. */
 function validate(j: any, now: number): LedgerFile | null {
   if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
   if (typeof j.v === 'number' && j.v !== 1) throw new NewerVersionError('The spending ledger was written by a newer version of the app; refusing to touch it.');
@@ -111,7 +97,7 @@ function validate(j: any, now: number): LedgerFile | null {
     }
     if (typeof e.allowChat !== 'boolean') e.allowChat = false;
     if (typeof e.bounceUuid !== 'string') e.bounceUuid = null;
-    // WHY now, not 0: 0 would make the entry look ancient and prune it (with its spend) at once.
+    // Not 0, which would prune the entry and its spend at once.
     if (typeof e.lastActiveAt !== 'number') e.lastActiveAt = now;
   }
   return { v: 1, aliases: j.aliases && typeof j.aliases === 'object' ? j.aliases : {}, chats: j.chats, files: j.files && typeof j.files === 'object' ? j.files : {} };
@@ -126,8 +112,7 @@ function assertMoney(n: number, what: string): void {
   if (!isMoney(n)) throw new Error(`Invalid ${what} amount (${String(n)}); must be a finite number of at least 0.`);
 }
 
-/** Process start time from the OS where cheap (Linux /proc). null elsewhere = unknown, which falls
- *  back to the plain pid check. */
+/** Linux /proc only; null falls back to the pid check. */
 async function defaultPidStartTime(pid: number): Promise<number | null> {
   if (process.platform !== 'linux') return null;
   try {
@@ -149,10 +134,9 @@ export class MediaLedger {
   private readonly startedAt: number;
   private readonly now: () => number;
   private readonly lockWaitMs: number;
-  // WHY: this instance's own mutations run one at a time, in order, so they never compete with
-  // each other for the file lock; only another process (dev + built app) can make us wait on it.
+  // Own mutations run in order, so only another process makes us wait on the lock.
   private queue: Promise<unknown> = Promise.resolve();
-  // Display-only copy. null until init() has loaded it; calls refuse until then.
+  // Display-only; null until init(), and calls refuse until then.
   private mem: LedgerFile | null = null;
 
   constructor(opts: LedgerOptions = {}) {
@@ -167,8 +151,7 @@ export class MediaLedger {
   }
 
   private get owner(): Owner { return { instanceId: this.instanceId, pid: this.pid, startedAt: this.startedAt }; }
-  /** Alive = our own instance, or the pid is running AND (when the OS can say) started when the
-   *  owner did — a reused pid has a different start time and reads as dead. */
+  /** Our own instance, or a running pid with the owner's start time. */
   private async ownerAlive(o: Owner): Promise<boolean> {
     if (o.instanceId === this.instanceId) return true;
     if (!this.alive(o.pid)) return false;
@@ -176,7 +159,7 @@ export class MediaLedger {
     return started === null || Math.abs(started - o.startedAt) <= START_TOLERANCE_MS;
   }
 
-  /** Release dead owners' `reserved`, mark their `sent` unconfirmed. Touches ONLY dead owners. */
+  /** Release dead owners' `reserved`; mark their `sent` unconfirmed. */
   private async sweepDead(s: LedgerFile): Promise<boolean> {
     let changed = false;
     const verdicts = new Map<string, boolean>();
@@ -189,7 +172,7 @@ export class MediaLedger {
       const jobCharges = new Set(e.jobs.map((j) => j.chargeId));
       for (const c of [...e.charges]) {
         if (await alive(c.owner)) continue;
-        // A charge with a video job is settled by whoever adopts the job, not guessed at here.
+        // Charges with a video job are settled by whoever adopts it.
         if (jobCharges.has(c.id)) continue;
         if (c.state === 'reserved') { this.drop(e, c.id); changed = true; }
         else if (c.state === 'sent') { c.state = 'unconfirmed'; e.spentUsd = money(e.spentUsd + c.estimate); changed = true; }
@@ -198,7 +181,7 @@ export class MediaLedger {
     return changed;
   }
 
-  /** Load once (async), sweep dead owners, prune idle chats. Must succeed before any paid call. */
+  /** Load, sweep, prune. Must succeed before any paid call. */
   async init(): Promise<void> {
     await this.run(async (s) => {
       const now = this.now();
@@ -207,7 +190,7 @@ export class MediaLedger {
         const pending = e.jobs.length > 0 || e.charges.some((c) => c.state === 'reserved' || c.state === 'sent' || c.state === 'unconfirmed');
         if (!pending && now - e.lastActiveAt > PRUNE_AFTER_MS) {
           delete s.chats[key];
-          // An alias to a pruned entry would point at nothing; dropping it means "start fresh at $5".
+          // An alias to a pruned entry would dangle.
           for (const [a, k] of Object.entries(s.aliases)) if (k === key) delete s.aliases[a];
           changed = true;
         }
@@ -218,12 +201,9 @@ export class MediaLedger {
 
   private drop(e: ChatEntry, id: string) { e.charges = e.charges.filter((c) => c.id !== id); }
 
-  /**
-   * The one place the file is touched. Inside the lock: parse (falling back to .bak, else throw),
-   * run `fn`, and if it asks to write, copy the raw text to .bak first.
-   */
+  /** The one place the file is touched: parse (else .bak, else throw), run `fn`, back up before writing. */
   private run<T>(fn: (s: LedgerFile) => { write: boolean; result: T } | Promise<{ write: boolean; result: T }>, requireLoaded = true): Promise<T> {
-    // Chain onto the previous call (whether it succeeded or failed); async, so main never blocks.
+    // Chain whether the previous call succeeded or failed.
     const next = this.queue.then(() => this.runLocked(fn, requireLoaded), () => this.runLocked(fn, requireLoaded));
     this.queue = next.catch(() => undefined); // benign: the failure is reported to the caller of this step; the queue only needs to keep going
     return next;
@@ -240,21 +220,20 @@ export class MediaLedger {
       let fromBak = false;
       if (raw !== null) state = tryParse(raw, now);
       if (state === null && (raw !== null || await fs.access(bak).then(() => true, () => false))) {
-        // Corrupt (or vanished) main file: the last good copy is the .bak.
+        // Corrupt or vanished: .bak is the last good copy.
         let b: string | null = null;
         try { b = await fs.readFile(bak, 'utf8'); } catch { /* benign: none */ }
         state = b === null ? null : tryParse(b, now);
         fromBak = state !== null;
         if (state === null) throw new Error('The spending ledger is unreadable and has no good backup; refusing paid calls rather than guessing.');
-        // Keep the corrupt file for diagnosis before anything replaces it (the .bak is not touched).
+        // Keep the corrupt file for diagnosis.
         if (raw !== null) await this.atomicSide(`${this.file}.corrupt-${now}`, raw);
       }
       if (state === null) state = { v: 1, aliases: {}, chats: {}, files: {} };
       const r = await fn(state);
       out = { result: r.result, state };
       if (!r.write) return null;
-      // Copy the previous raw text to .bak before overwriting — but never over a good .bak with
-      // text we just found corrupt.
+      // Never overwrite a good .bak with text found corrupt.
       if (raw !== null && !fromBak) await this.atomicSide(bak, raw);
       return JSON.stringify(state);
     }, undefined, { maxWaitMs: this.lockWaitMs });
@@ -263,7 +242,7 @@ export class MediaLedger {
     return out!.result;
   }
 
-  /** Write a side file via temp + rename so a crash never leaves a half-written .bak. */
+  /** Temp + rename. */
   private async atomicSide(target: string, text: string): Promise<void> {
     const tmp = `${target}.${process.pid}.tmp`; // per-process name: dev and built apps share this folder
     await fs.writeFile(tmp, text);
@@ -278,15 +257,14 @@ export class MediaLedger {
   aliases(): Record<string, string> { return { ...(this.mem?.aliases ?? {}) }; }
   fileInfo(mediaId: string): FileRecord | undefined { const f = this.mem?.files[mediaId]; return f ? { ...f } : undefined; }
 
-  // ---- mutations ----
-  /** Look up an entry WITHOUT creating it (a bogus key must not leave junk behind). */
+  /** No creation: a bogus key leaves no junk. */
   private existing(s: LedgerFile, key: string): ChatEntry {
     const e = s.chats[key];
     if (!e) throw new Error(`No spending record for chat ${key}.`);
     e.lastActiveAt = this.now();
     return e;
   }
-  /** Get-or-create, only for calls that add real state (a charge, a limit, allow, a bounce). */
+  /** Only for calls that add real state. */
   private ensure(s: LedgerFile, key: string): ChatEntry {
     const e = (s.chats[key] ??= defaultChat(this.now()));
     e.lastActiveAt = this.now();
@@ -302,8 +280,7 @@ export class MediaLedger {
   }
 
   async reserve(chatKey: string, estimate: number, account: string): Promise<ReserveResult> {
-    // WHY before the limit comparison: NaN and negatives make every `>` comparison false, which
-    // would let a bad estimate sail past the limit.
+    // NaN and negatives would sail past the limit comparison.
     assertMoney(estimate, 'estimate');
     return this.run<ReserveResult>(async (s) => {
       const verdict = () => {
@@ -313,8 +290,7 @@ export class MediaLedger {
       };
       let v = verdict();
       let swept = false;
-      // Refused while something is open: the opener may have died since init (a crash after our
-      // startup sweep), so sweep dead owners once and look again before telling him no.
+      // The open charge's owner may have died since init: sweep once before refusing.
       if (v.over && v.open > 0) { swept = await this.sweepDead(s); if (swept) v = verdict(); }
       if (v.over) {
         return { write: swept, result: { ok: false as const, reason: 'limit' as const, spentUsd: v.e.spentUsd, limitUsd: v.e.limitUsd, openUsd: money(v.open) } };
@@ -335,7 +311,7 @@ export class MediaLedger {
       return { write: true, result: undefined };
     });
   }
-  /** Written just before the request leaves, so a crash after this is "unconfirmed", never lost. */
+  /** Written just before the request leaves, so a crash after is "unconfirmed". */
   markSent(chatKey: string, id: string) { return this.transition(chatKey, id, ['reserved'], (_e, c) => { c.state = 'sent'; }); }
   async settle(chatKey: string, id: string, cost: number): Promise<void> {
     assertMoney(cost, 'cost');
@@ -345,17 +321,12 @@ export class MediaLedger {
       for (const old of settled.slice(0, Math.max(0, settled.length - KEEP_SETTLED))) this.drop(e, old.id);
     });
   }
-  /**
-   * Nothing was billed. The row is removed: a released charge has no lasting meaning.
-   * WHY explicit only: releasing a `sent` charge means "the service said nothing was billed".
-   * No sweep, timeout or crash path may call this on `sent` — those become `unconfirmed`.
-   */
+  /** Nothing was billed. Releasing a `sent` charge needs the service to say so: no sweep, timeout or crash path may do it. */
   release(chatKey: string, id: string) { return this.transition(chatKey, id, ['reserved', 'sent'], (e, c) => this.drop(e, c.id)); }
-  /** Only a charge whose request actually left can be "may have been charged". Counts at its estimate. */
+  /** Counts at its estimate. */
   markUnconfirmed(chatKey: string, id: string) {
     return this.transition(chatKey, id, ['sent'], (e, c) => { c.state = 'unconfirmed'; e.spentUsd = money(e.spentUsd + c.estimate); });
   }
-  /** The user's "Clear": removes the maybe-charge from the total. */
   clearUnconfirmed(chatKey: string, id: string) {
     return this.transition(chatKey, id, ['unconfirmed'], (e, c) => { e.spentUsd = money(Math.max(0, e.spentUsd - c.estimate)); this.drop(e, c.id); });
   }
@@ -367,21 +338,14 @@ export class MediaLedger {
       return { write: true, result: undefined };
     });
   }
-  /**
-   * The values the limit card's dropdown offers: the next 10 whole-dollar $5 multiples above
-   * max(spent + open, limit). Display copy; main stores the list it showed with the ask.
-   */
+  /** The limit card's choices: the next ten $5 multiples above max(spent + open, limit). */
   limitOptions(chatKey: string): number[] {
     const e = this.view(chatKey);
     const base = Math.max(e.spentUsd + this.openOf(e), e.limitUsd);
     const first = (Math.floor(base / LIMIT_STEP_USD + EPS) + 1) * LIMIT_STEP_USD;
     return Array.from({ length: 10 }, (_, i) => first + i * LIMIT_STEP_USD);
   }
-  /**
-   * Raise the limit. WHY `offered`: the card is a dropdown, so several steps up is legitimate, but
-   * main must accept only a value from the list IT stored with the ask — never a renderer's value
-   * or list. Stored as whole dollars; must still be above the spend and the current limit.
-   */
+  /** Security: accepts only a value from `offered`, the list main stored with the ask, never a renderer's. */
   setLimit(chatKey: string, newLimit: number, offered: readonly number[]): Promise<void> {
     return this.run((s) => {
       if (!offered.includes(newLimit)) throw new Error('That limit was not offered.');
@@ -392,7 +356,7 @@ export class MediaLedger {
       return { write: true, result: undefined };
     });
   }
-  /** Stores a human-message id for the Full Auto bounce (the fact itself arrives in a later task). */
+  /** The Full Auto bounce's human-message id. */
   setBounce(chatKey: string, uuid: string | null): Promise<void> {
     return this.run((s) => {
       if (uuid === null && !s.chats[chatKey]) return { write: false, result: undefined };
@@ -401,12 +365,11 @@ export class MediaLedger {
     });
   }
 
-  // ---- aliases and files ----
-  /** Awaited by the caller: a lost alias would let a /clear start a second $5. */
+  /** Must be awaited: a lost alias lets /clear start a second $5. */
   setAlias(claudeId: string, chatKey: string): Promise<void> {
     return this.run((s) => { s.aliases[claudeId] = chatKey; return { write: true, result: undefined }; });
   }
-  /** The files index is never pruned (rows are tiny) so old results still open. */
+  /** Never pruned, so old results still open. */
   recordFile(mediaId: string, rec: FileRecord): Promise<void> {
     return this.run((s) => { s.files[mediaId] = { ...rec }; return { write: true, result: undefined }; });
   }
@@ -423,7 +386,7 @@ export class MediaLedger {
   removeJob(chatKey: string, jobId: string): Promise<void> {
     return this.run((s) => { const e = this.existing(s, chatKey); e.jobs = e.jobs.filter((j) => j.id !== jobId); return { write: true, result: undefined }; });
   }
-  /** Take over jobs (and their charges) whose owner has died. Returns what this instance now polls. */
+  /** Take over dead owners' jobs and their charges. */
   adoptOrphanJobs(): Promise<Job[]> {
     return this.run(async (s) => {
       const adopted: Job[] = [];
@@ -441,34 +404,31 @@ export class MediaLedger {
   }
 }
 
-// ---- chat key resolution (design §5) — pure; wiring into session code is a later task ----
+// Chat key resolution, pure.
 export interface ResolveInput {
-  /** 'spawn' = a session is being started (a resume passes the id it resumes); 'session-start' =
-   *  Claude Code's SessionStart hook reported a conversation id. */
+  /** 'spawn' = session starting; 'session-start' = Claude Code's hook reported a conversation id. */
   event: 'spawn' | 'session-start';
   claudeId?: string;
   /** Claude Code's SessionStart `source`: startup | resume | clear | compact. */
   source?: string;
-  /** The key this chat already has, if any. */
   currentKey?: string | null;
   aliases: Record<string, string>;
-  /** Whether the new transcript has no turns yet (the /clear invariant, when `source` is missing). */
+  /** The /clear test when `source` is missing. */
   transcriptEmpty?: boolean;
 }
 export interface ResolveResult {
   chatKey: string | null;
-  /** Write this alias (awaited) before relying on the key. */
+  /** Write (awaited) before relying on the key. */
   alias?: { claudeId: string; chatKey: string };
   warning?: string;
 }
 
 export function resolveChatKey(i: ResolveInput): ResolveResult {
   const id = i.claudeId;
-  // A fresh chat before its first SessionStart has no key: the call refuses.
+  // No key yet: the call refuses.
   if (i.event === 'spawn') return { chatKey: id ? (i.aliases[id] ?? id) : (i.currentKey ?? null) };
   if (!id) return { chatKey: i.currentKey ?? null };
-  // First conversation id seen becomes the key (or the alias target if it was seen after a /clear).
-  // No alias is written for key === id: `aliases[id] ?? id` already resolves it.
+  // First id seen becomes the key (or its alias target).
   if (!i.currentKey) return { chatKey: i.aliases[id] ?? id };
   if (id === i.currentKey || i.aliases[id] === i.currentKey) return { chatKey: i.currentKey };
   const link = { claudeId: id, chatKey: i.currentKey };

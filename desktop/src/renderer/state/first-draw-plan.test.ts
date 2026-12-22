@@ -1,4 +1,4 @@
-// Freeze hunt 2026-10-22, item 3: which entries a long conversation draws on first mount.
+// Which entries a long conversation draws on first mount.
 import { describe, it, expect } from 'vitest';
 import type { AssistantTurn, TimelineEntry } from './chat-types';
 import { FIRST_DRAW_MIN_ENTRIES, FIRST_DRAW_MIN_KEEP, FIRST_DRAW_PX, estimateEntryHeight, planFirstDraw, timelineEntryKey } from './first-draw-plan';
@@ -27,9 +27,7 @@ describe('planFirstDraw', () => {
     const plan = planFirstDraw(timeline, turns, null)!;
     const folded = new Set(plan.map(([k]) => k));
     expect(plan.length).toBeGreaterThan(60);
-    // The newest FIRST_DRAW_MIN_KEEP entries are never in the plan.
     for (const e of timeline.slice(-FIRST_DRAW_MIN_KEEP)) expect(folded.has(timelineEntryKey(e)!)).toBe(false);
-    // What is kept spans at least the pixel target by the plan's own guess.
     const keptPx = timeline.filter((e) => !folded.has(timelineEntryKey(e)!)).reduce((n, e) => n + estimateEntryHeight(e, e.kind === 'assistant-turn' ? turns.get(e.turnId) : undefined), 0);
     expect(keptPx).toBeGreaterThanOrEqual(FIRST_DRAW_PX);
     expect(plan.every(([, h]) => Number.isInteger(h) && h > 0)).toBe(true);

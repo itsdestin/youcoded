@@ -44,12 +44,8 @@ final class BrandLoadingView: UIView {
     func stop() { spinner.stopAnimating() }
 }
 
-/// Shown when the assistant cannot run. Says what happened in plain words and what to do; the technical log is
-/// one tap away for a bug report, never in the person's face.
-///
-/// WHY a start-up failure has no "Try again" button (Android has one; only the "paused too long" cover passes `retry`): on Android the assistant is a separate program the app can
-/// start again. On an iPhone it runs inside the app and can be started once per launch, so the honest instruction
-/// is to close and reopen the app.
+/// Plain words and what to do; the log one tap away. A start failure has no Try again: the backend can
+/// start only once per launch.
 final class FailedView: UIView {
     private let details: () -> String
     private let detailsText = UITextView()

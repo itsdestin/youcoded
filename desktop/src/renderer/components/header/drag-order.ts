@@ -1,36 +1,13 @@
-// Where a dragged session pill lands, and how the pills around it get out of
-// the way. Pure so it can be tested without mounting SessionStrip.
+// Where a dragged session pill lands, and how the pills around it make room.
+// Pure, so it tests without mounting SessionStrip.
 //
-// EVERYTHING HERE IS KEYED BY SESSION ID, NEVER BY INDEX. That is the whole
-// point of the module. The strip used to mix two index spaces: `dragIdx` was
-// resolved against the FULL sessions array, while each pill's data attribute
-// carried its index into the VISIBLE subset. Those agree only while every
-// session fits — the moment packSessions pushes one into its `overflow`
-// bucket (the "+N" chip), they diverge, and onReorderSessions was called with
-// a canonical "from" and a visible "to". App.tsx spliced into the wrong slot,
-// and the strip dimmed the wrong pill for the whole drag.
-// Ids are unique (pack-sessions.ts: "Caller guarantees session ids are unique")
-// so no index space can drift out from under them again.
+// Everything is keyed by session id, never by index: the strip draws only the
+// pills that fit, so a visible index and an index into `sessions` differ.
 //
-// THE MODEL (2026-09-01 rebuild) — Chrome's, made to work with pills of mixed
-// width. The pill in hand follows the cursor 1:1 along the strip. Its target is
-// whichever SLOT its centre is nearest to, where a slot is the position the
-// pill would occupy if it were dropped between a given pair of neighbours — a
-// pure function of the frozen widths and the order, never of where the
-// neighbours are drawn right now. Every pill between origin and target steps
-// over by the dragged pill's width, so the row never changes total width and
-// the gap IS the indicator.
-//
-// WHY nearest-slot and not nearest-neighbour: the first version asked "which
-// pill's centre is closest to the cursor", which is only the same question when
-// every pill is the same width. With a ~180px active pill among 24px dots the
-// pill's edge covered a dot long before the cursor reached that dot's centre,
-// so the gap lagged the pill by ~90px and the pill overlapped its neighbours.
-// The fix that shipped for review positioned the pill by its slot instead of
-// the cursor — which put the gap right but took the pill out from under the
-// pointer (it hopped 26px per slot while the cursor travelled 130px). Nearest
-// slot keeps the pill under the cursor AND the gap under the pill: it is never
-// more than half a neighbour-width from its hole.
+// The pill in hand follows the cursor; its target is the SLOT its centre is
+// nearest (where it would sit if dropped there, from frozen widths and order).
+// Nearest slot, not nearest neighbour: pill widths are very mixed, and only this
+// keeps both the pill under the cursor and the gap under the pill.
 import { PILL_GAP } from './pack-sessions';
 
 export { PILL_GAP };
@@ -47,11 +24,8 @@ const width = (r: PillRect) => r.right - r.left;
 /** A pill's SETTLED width — what it will be once its label transition ends. */
 export interface PillSize { id: string; width: number }
 
-/** Where each pill will sit once the row has settled, laid out from `originLeft`
- *  with `gap` between them. This is the geometry a drag is judged against —
- *  never the DOM's, because on a select-on-press the row is still reshaping
- *  (the old active pill collapsing, the new one opening) when the drag starts,
- *  and a hit-test against a moving row chases its own output. */
+/** Where each pill will sit once the row has settled. A drag is judged against
+ *  this, never the DOM: the row is often still reshaping when the drag starts. */
 export function layoutRects(
   sizes: readonly PillSize[],
   originLeft: number,
@@ -117,45 +91,19 @@ export function nearestSlotId(
 }
 
 /** How early a neighbour gets out of the way, in px.
- *  - `margin`: the neighbour AHEAD of the pill (in the direction it is moving)
- *    yields when the pill's leading edge is this far short of its near edge.
- *    NEGATIVE means past it: −12 is a dot's CENTRE (dots are 24px since
- *    2026-09-27, when their off-centre 4px went; −14 while they were 28) — Chrome's
- *    rule, a tab swaps with its neighbour when it has crossed half of it. It
- *    was +6 ("before contact") while dots slid aside and needed a head start,
- *    then −27 (1px short of the far edge) while the dot ahead was hidden and
- *    jumped unseen, so that the dot landed exactly one gap behind the pill.
- *    That made the drop travel up to a dot's width: release with the pill
- *    over 26 of a dot's 28px and it was NOT passed, so the pill glided back
- *    a whole pitch — and at the row's end, where the clamped pill can reach
- *    a dot's far edge by only 1px, a hand let go a few px short and the pill
- *    "moved back rightward a bit" (Destin, R7). At the centre the drop travels
- *    at most half a dot, and the end slot has 11px of margin, not 1. The dot
- *    flows (SessionStrip): before the swap it is drawn shrinking at its old
- *    spot with a growing image at its new one, after the swap the other way
- *    round — the two sizes always sum to one, so the swap itself shows
- *    nothing, wherever it fires. (Only dots reach this line: a wide
- *    neighbour's `early` term wins.)
- *  - `early`: for a WIDE neighbour the trigger is its centre minus this,
- *    rather than its near edge — a dot must not send a 290px pill sliding
- *    aside the moment it touches it, or the dot ends up drawn over the wide
- *    pill's other half.
- *  - `deadband`: how far the cursor must come back before the drag counts as
- *    having REVERSED. The rules only ever move the neighbour ahead, so nothing
- *    can flap while the direction holds; the dead-band is what keeps a shaky
- *    hand at rest from counting as a reversal every other frame. */
+ *  - `margin`: the neighbour ahead yields when the pill's leading edge is this far
+ *    short of its near edge. −12 is a 24px dot's centre, so a drop never travels
+ *    more than half a dot and the end slot stays reachable.
+ *  - `early`: a WIDE neighbour triggers at its centre minus this instead, so a dot
+ *    does not send a long pill sliding the moment it touches it.
+ *  - `deadband`: how far the cursor must come back to count as reversing, so a
+ *    hand at rest does not flip direction every other frame. */
 export const DRAG_TUNE = { margin: -12, early: 20, deadband: 4 };
 
-/** The slot the pill in hand is heading for, given the slot it is heading for
- *  NOW and the direction it is moving. Only the neighbour AHEAD ever yields:
- *  moving right, the one after the pill's slot steps left behind it as the
- *  pill's leading edge nears it; moving left, the mirror. Nothing behind the
- *  pill is touched, so the rule cannot oscillate while the direction holds —
- *  a reversal simply makes the dot that was just passed the one ahead again,
- *  and it steps back out of the way at the same early point. A drag from the
- *  All Sessions menu (the pill is not in the row) falls back to nearest.
- *  Returns the id of the pill occupying the target slot in `rects` order —
- *  what neighbourOffsets takes — or null for the pill's own slot. */
+/** The slot the pill in hand is heading for, given its current slot and direction.
+ *  Only the neighbour AHEAD ever yields, so it cannot oscillate while the
+ *  direction holds. A drag from All Sessions (not in the row) uses nearest.
+ *  Returns the id occupying that slot in `rects` order, or null for its own slot. */
 export function nextSlotId(
   rects: readonly PillRect[],
   draggedId: string,
@@ -246,18 +194,10 @@ export function neighbourOffsets(
   return out;
 }
 
-/** An x in the row AS DRAWN (each pill at its `now` left, transforms taken
- *  out) mapped to the same place in the row as it will SETTLE — piecewise
- *  linear between pill left edges, a plain shift beyond the ends. The yield
- *  lines (nextSlotId) are defined on settled geometry; this is how a cursor
- *  over a row that is still settling is asked the same question.
- *
- *  WHY (2026-09-02): pressing a dot collapses the old name and re-centres the
- *  strip, so the row slides ~150px under a stationary cursor over 260ms — and
- *  a drag usually starts inside that window. Judged against settled geometry
- *  alone, the pill in hand was "already" seven slots along, and seven dots
- *  yielded at once, far ahead of anything visible. Mapping the cursor through
- *  where the dots ARE makes a dot yield when the pill visibly reaches it. */
+/** An x in the row AS DRAWN (transforms removed) mapped to the same place in the
+ *  SETTLED row: linear between pill left edges, a plain shift beyond the ends.
+ *  A drag usually starts while the row is still sliding after the press; without
+ *  this, many dots would yield at once, ahead of anything visible. */
 export function mapToSettled(
   now: readonly PillRect[],
   settled: readonly PillRect[],

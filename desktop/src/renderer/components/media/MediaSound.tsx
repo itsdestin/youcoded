@@ -1,11 +1,6 @@
-// A sound in the chat (card #267 task 8; approved pictures design3-media-sound-card-a-two-lines and, for a phone, design5-media-phone-adjusted).
-//
-// One bordered box inside the bubble: the file line on top (speaker, name · maker · price, Open and View in folder), then play or pause, the wave that
-// fills as it plays, and "0:12 / 0:31". It plays right in the chat, one sound at a time.
-//
-// WHERE the bytes come from: media:info (name, maker, price, length) then media:read, held as ONE blob address by media-file.ts (never a text address, so a
-// few megabytes of audio are not copied into the page as base64). The player is built when Play is first pressed and let go when the box leaves the chat,
-// so a sound nobody plays costs nothing (performance rule 10). Sounds over 20 MB are named, not loaded (media-file.ts).
+// A sound in the chat: the file line (name · maker · price, Open, View in folder), then play/pause, the wave
+// and the time. One sound plays at a time. Bytes come from media-file.ts as one blob address. The player is
+// built on first Play and dropped with the box, so an unplayed sound costs nothing (performance rule 10).
 import { memo, useEffect, useRef, useState } from 'react';
 import { PanelIconButton } from '../panel-icon-button';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
@@ -17,7 +12,7 @@ import { useOpenButtons } from './MediaOpenButtons';
 import { FileBox, SpeakerGlyph } from './MediaFileBox';
 import { clock } from './MediaVideo';
 
-/** A phone's box is narrower: fewer bars (approved design5: "the wave has fewer bars so the time no longer sits on top of it"). */
+/** A phone's narrower box: fewer bars so the time does not sit on the wave. */
 const NARROW_BARS = 24;
 
 // Only one sound plays at a time: starting one stops the one that was playing.
@@ -32,12 +27,12 @@ export function useSoundPlayer(src: string, knownDuration: number | undefined): 
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState<number | null>(knownDuration ?? null);
   const [failed, setFailed] = useState(false);
-  // WHY the state belongs to the file it was made for (as in useMediaFile): when the box now shows another sound, the first frame is already that sound's, at 0:00.
+  // State belongs to the file it was made for, so another sound's first frame is already at 0:00.
   const [forSrc, setForSrc] = useState(src);
   if (forSrc !== src) { setForSrc(src); setIsPlaying(false); setTime(0); setFailed(false); setDuration(knownDuration ?? null); }
-  // WHY keyed by src: a player is built from ONE address; when the address changes the old player must go and the next Play builds a new one.
+  // A player is built from ONE address: a new address drops it.
   useEffect(() => () => {
-    // WHY the listeners come off BEFORE pause(): pause() fires an event whose handler would set state while the box is being taken down.
+    // Listeners off BEFORE pause(), whose event would set state during teardown.
     dispose.current?.(); dispose.current = null; audio.current = null;
   }, [src]);
   const build = (): HTMLAudioElement => {
@@ -65,14 +60,13 @@ export function useSoundPlayer(src: string, knownDuration: number | undefined): 
     if (!a.paused) { a.pause(); return; }
     if (playing && playing !== me.current) playing.stop();
     playing = me.current;
-    // WHY the catch: play() rejects when the browser refuses (no sound device, a file it cannot decode); the box then says so instead of sitting on Pause,
-    // and the refused player stops being "the one playing" so the next sound has nothing to stop.
+    // play() rejects (no device, undecodable file): say so, and stop being "the one playing".
     void a.play().catch(() => { if (playing === me.current) playing = null; setIsPlaying(false); setFailed(true); });
   };
   return { isPlaying, time, duration, failed, toggle };
 }
 
-/** Name over maker · price. "about" only when the price rests on a guess; a price under a cent says so in words (never "$0.00"). */
+/** "about" only when the price is a guess. */
 function metaOf(info: { maker?: string; costUsd?: number; costApproximate?: boolean }): string {
   const price = info.costUsd === undefined ? 'price unknown' : (() => { const t = formatUsd(info.costUsd); return info.costApproximate && !t.startsWith('under') ? `about ${t}` : t; })();
   return [info.maker ? shortMakerName(info.maker) : undefined, price].filter(Boolean).join(' · ');
@@ -81,7 +75,7 @@ function metaOf(info: { maker?: string; costUsd?: number; costApproximate?: bool
 export const SoundResult = memo(function SoundResult({ sessionId, mediaId }: { sessionId: string; mediaId: string }) {
   const load = useMediaFile(sessionId, mediaId);
   if (load.state === 'loading') {
-    // WHY a box of about the finished height: the chat must not jump when the sound arrives (rule 12).
+    // A box of the finished height (rule 12).
     return <div role="status" aria-label="Loading the sound" className="mt-2 h-20 w-full rounded-lg border border-edge bg-well animate-pulse" />;
   }
   if (load.state === 'gone') return <FileBox icon={<SpeakerGlyph />} name="This sound isn’t on this computer" />;
@@ -104,8 +98,7 @@ function SoundBox({ sessionId, mediaId, src, info, peaks }: { sessionId: string;
       <FileBox icon={<SpeakerGlyph />} name={info.name} detail={metaOf(info)} right={open.buttons}>
         <div className="flex items-center gap-2 px-3 pb-2">
           <PanelIconButton name={p.isPlaying ? 'pause' : 'play'} title={p.isPlaying ? 'Pause' : 'Play'} onClick={p.toggle} />
-          {/* WHY every bar has a fixed width (w-1, never shrinking) and the room between them stretches (justify-between): a bubble is as wide as its contents, so
-              bars that could shrink collapsed to hairlines on a phone. Now the wave always keeps the approved thick, rounded, gapped bars. */}
+          {/* Fixed-width bars with stretching gaps: shrinkable bars collapse to hairlines on a phone. */}
           <div aria-hidden className="flex-1 min-w-0 h-5 flex items-center justify-between gap-px">
             {heights.map((h, i) => (
               <span key={i} data-sound-bar="" data-played={i < played ? 'true' : 'false'} style={{ height: `${Math.round(3 + h * 15)}px` }}
@@ -116,7 +109,7 @@ function SoundBox({ sessionId, mediaId, src, info, peaks }: { sessionId: string;
         </div>
       </FileBox>
       {open.note}
-      {/* MOCKUP wording: "Couldn’t play it." (same pattern as "Couldn’t open it.") */}
+      {/* Same wording pattern as "Couldn’t open it." */}
       {p.failed && <p role="status" className="mt-1 text-2xs text-fg-muted">Couldn’t play it.</p>}
     </div>
   );

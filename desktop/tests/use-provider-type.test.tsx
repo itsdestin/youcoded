@@ -1,21 +1,8 @@
 // @vitest-environment jsdom
-// use-provider-type.test.tsx — the renderer's provider-type lookup (Sign in
-// with ChatGPT, design §4.9 / review R3-4, 2026-09-05).
-//
-// WHY: the status bar's plan chips and the /usage card decide whose windows a
-// native session spends through this hook. It used to cache the provider and
-// catalog lists ONCE per page and never let go, so a session started right
-// after signing in to ChatGPT showed no chips until the app reloaded. And it
-// resolved by model id alone, which two providers can share (models.dev's
-// openai list carries the plan's ids). Three rules pinned here:
-//   - the cache invalidates on a ChatGPT status transition (via the card) and
-//     after a provider write (via ProvidersSection), and mounted hooks re-read;
-//   - a miss for a real id earns exactly ONE refetch, then stays quiet;
-//   - the session's OWN providerType wins, and an id two providers share is
-//     reported as unknown rather than guessed;
-//   - a read that started before a sign-in cannot overwrite the fresh lists;
-//   - a destroyed session stops listening.
-import React from 'react';
+// The renderer's provider-type lookup, which decides whose plan windows a native session
+// spends. Cached lists invalidate on sign-in and provider writes; one refetch per miss; the
+// session's own providerType wins; a shared model id is unknown, not guessed; a stale read
+// cannot overwrite fresh lists.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, renderHook, screen, act, waitFor, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -28,7 +15,7 @@ vi.mock('../src/renderer/hooks/use-provider-type', async (importOriginal) => {
 });
 
 import { useModelProviderType, resolveProviderType, invalidateProviderTypeCache } from '../src/renderer/hooks/use-provider-type';
-import { ChatGptBlock } from '../src/renderer/components/ModelProvidersPopup';
+import { ChatGptBlock } from '../src/renderer/components/ModelProviderBlocks';
 import ProvidersSection from '../src/renderer/components/ProvidersSection';
 
 const invalidateSpy = invalidateProviderTypeCache as unknown as ReturnType<typeof vi.fn>;
@@ -92,12 +79,8 @@ describe('invalidation', () => {
   });
 
   it('is triggered by the ChatGPT card on a status transition', async () => {
-    // WHY fake timers: the card polls on a REAL one-second setInterval while the
-    // browser sign-in is open. Waiting on that wall clock under a ~885-file
-    // parallel run flaked at a 3 s budget, then again at 8 s (the treadmill the
-    // hygiene rule warns about — 2026-09-10 and 09-14 on macOS CI). Advancing a
-    // fake clock past the interval makes the tick deterministic; toFake keeps
-    // the timers testing-library's own waiting relies on real.
+    // The card polls on a real 1 s interval, which flaked under load: fake only setInterval so
+    // testing-library's waits stay real.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
       const status = (window as any).claude.chatgpt.status as ReturnType<typeof vi.fn>;
@@ -130,7 +113,7 @@ describe('invalidation', () => {
 
   it('is triggered by ProvidersSection after a successful upsert', async () => {
     providers = [openaiProvider];
-    render(<ProvidersSection />);
+    render(<ProvidersSection embedded="cloud" />);
     const toggle = await screen.findByLabelText('Enable My key');
     fireEvent.click(toggle);
     await waitFor(() => expect((window as any).claude.providers.upsert).toHaveBeenCalledTimes(1));
@@ -140,7 +123,7 @@ describe('invalidation', () => {
   it('is NOT triggered when the write fails', async () => {
     providers = [openaiProvider];
     (window as any).claude.providers.upsert = vi.fn(async () => { throw new Error('nope'); });
-    render(<ProvidersSection />);
+    render(<ProvidersSection embedded="cloud" />);
     fireEvent.click(await screen.findByLabelText('Enable My key'));
     expect(await screen.findByText('nope')).toBeInTheDocument();
     expect(invalidateSpy).not.toHaveBeenCalled();
@@ -175,9 +158,7 @@ describe('a miss refetches exactly once', () => {
   });
 });
 
-// The configuration this is all about: a personal OpenAI API key AND the
-// ChatGPT plan, both offering `gpt-5.5`. Whose usage a conversation spends
-// cannot be read off the model name — only the session knows.
+// An OpenAI key and the ChatGPT plan both offering `gpt-5.5`: only the session knows which.
 const bothProviders = () => {
   providers = [openaiProvider, chatgptProvider];
   catalog = [
@@ -202,18 +183,13 @@ describe('a shared model id', () => {
     const { result } = renderHook(() => useModelProviderType('gpt-5.5'));
     await waitFor(() => expect(catalogFn).toHaveBeenCalledTimes(1));
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    // Not 'chatgpt': showing the plan's chips and "measured across your whole
-    // ChatGPT plan" for a conversation billed to an API key is a wrong number
-    // on screen, which is worse than no number.
+    // A wrong number on screen is worse than none.
     expect(result.current).toBeNull();
     expect(resolveProviderType('gpt-5.5')).toBeNull();
   });
 
   it('still answers when two providers of the SAME kind list it — two OpenRouter keys', async () => {
-    // The regression this guards against: a user with two OpenRouter keys (or
-    // two OpenAI keys) sees every model twice in the catalog. "Two rows" must
-    // not read as "ambiguous" — both rows are the same kind of provider, so
-    // there is nothing to be unsure about, and their chips must keep working.
+    // Two keys of one provider type are not "ambiguous".
     providers = [
       { id: 'or-1', type: 'openrouter', label: 'Work key', ready: true },
       { id: 'or-2', type: 'openrouter', label: 'Personal key', ready: true },
@@ -236,10 +212,7 @@ describe('a shared model id', () => {
 
 describe('two reads in the air at once', () => {
   it('a read that started before the sign-in cannot restore the pre-sign-in lists', async () => {
-    // One sign-in fires three invalidations in about a second and the catalog
-    // read can go to the network, so the reads overlap. If the slowest reply
-    // won, the app would quietly go back to the lists from before the sign-in
-    // and show no plan chips until it was restarted.
+    // The reads overlap; a slow pre-sign-in reply must not win.
     const resolvers: Array<(rows: any[]) => void> = [];
     catalogFn.mockImplementation(() => new Promise<any[]>((res) => { resolvers.push(res); }));
     providers = [chatgptProvider];

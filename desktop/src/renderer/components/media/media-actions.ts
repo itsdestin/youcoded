@@ -1,8 +1,7 @@
-// What a person can do with a made file (card #267, design §8 "Picture menu"): Copy image, Save image as, Open file, View in folder.
-// WHY by media id and never by path: main resolves the path from its own file index (media:*), so a screen, a transcript or a phone can never
-// make main open an arbitrary file.
-// WHY Open, View in folder and the save dialog are for the device that owns the files (Destin: paired phones are allowed, but these act on the COMPUTER's files): on a
-// paired phone or remote browser they are not offered at all, so there is no dead button; Save image as there downloads the bytes the page already has.
+// What a person can do with a made file: Copy image, Save image as, Open file, View in folder.
+// By media id, never by path: main resolves it from its own index, so no screen or transcript can open an
+// arbitrary file. Open, View in folder and the save dialog act on the COMPUTER's files, so a paired phone or
+// browser is not offered them; its Save image as downloads the bytes the page already has.
 import { getCapabilities } from '../../platform';
 import { canCopyImageHere, copyImageFromPage } from '../context-menu/clipboard';
 
@@ -17,8 +16,8 @@ const bridge = (): FileActionsBridge => ((window as any).claude?.media ?? {}) as
 /** True on the computer's own windows (the only place the OS can open a file or show a folder). */
 const onComputer = (): boolean => !!getCapabilities().openInOs;
 
-// WHY Open is wider than View in folder (card 267 task 11): the Android app opens a made file in the phone's own viewer, but Android's Files app cannot see
-// the app's private folder, so there is no honest "View in folder" there. A paired phone or remote browser has neither: the files are on the computer.
+// Open is wider than View in folder: the Android app opens a made file in the phone's viewer, but Android's
+// Files app cannot see the app's private folder.
 export const canOpenMedia = (): boolean => (onComputer() || !!getCapabilities().mediaOwner) && typeof bridge().openFile === 'function';
 export const canRevealMedia = (): boolean => onComputer() && typeof bridge().revealFile === 'function';
 export const canClearUnconfirmed = (): boolean => typeof bridge().clearUnconfirmed === 'function';
@@ -32,8 +31,8 @@ export async function revealMedia(sessionId: string, mediaId: string): Promise<b
 }
 export function copyMadePicture(src: string): Promise<boolean> { return copyImageFromPage(src); }
 
-/** Save a copy where the person chooses. On the computer ONLY through main's save dialog (R9: never a silent download into the Downloads folder);
- *  on a phone, the browser's download of the bytes already here. Cancelling the dialog is not a failure. */
+/** Save a copy where the person chooses: on the computer only through main's save dialog (never a silent
+ *  download), on a phone the browser's download. Cancelling is not a failure. */
 export async function saveMadePicture(sessionId: string, mediaId: string, src: string, name: string): Promise<boolean> {
   if (onComputer()) {
     const save = bridge().saveAs;
@@ -54,7 +53,7 @@ export async function clearUnconfirmedCharge(sessionId: string, chargeId: string
   if (r?.ok) return 'cleared';
   return r?.error === 'no such charge' ? 'gone' : 'failed';
 }
-/** Stop on a video being made: the app stops watching it and the charge becomes "may have been charged". Allowed on a phone too (it only changes what the app does). */
+/** Stop on a video being made: the app stops watching and the charge becomes "may have been charged". */
 export async function stopVideo(sessionId: string, mediaId: string): Promise<boolean> {
   return !!(await bridge().stopVideo?.(sessionId, mediaId).catch(() => null))?.ok; // benign: the caller shows the person its own notice when this returns false
 }

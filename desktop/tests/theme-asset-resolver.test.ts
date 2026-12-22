@@ -25,11 +25,7 @@ describe('resolveAssetPath', () => {
     expect(resolveAssetPath('#1a1a2e', 'test')).toBe('#1a1a2e');
   });
 
-  // The docblock has always promised to pass through "already-resolved URIs",
-  // but only theme-asset:// was actually handled — everything else got the
-  // relative-path treatment and came back as `theme-asset://slug/data:image/...`,
-  // which resolves to nothing. A theme shipping an inline data URI, a remote
-  // image, or a root-absolute path was silently broken.
+  // Already-resolved URIs (data:, remote, root-absolute) pass through unchanged.
   it.each([
     ['data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='],
     ['data:image/png;base64,iVBORw0KGgo='],
@@ -50,9 +46,8 @@ describe('resolveAssetPath', () => {
   });
 });
 
-// Drawings the app fetches and INLINES — the mascot rig, its flat variants and
-// scene companions — may not come from a web address, which could be swapped for
-// a different file after the theme was reviewed (2026-09-10 security review).
+// Drawings the app fetches and INLINES may not come from a web address, which could be
+// swapped after the theme was reviewed.
 describe('resolveInlineAssetPath', () => {
   it("keeps the theme's own files and same-origin root paths (the workbench)", () => {
     expect(resolveInlineAssetPath('assets/mascot-rig.svg', 'kitty')).toBe('theme-asset://kitty/assets/mascot-rig.svg');
@@ -96,20 +91,16 @@ describe('resolveAllAssetPaths', () => {
     expect(resolved.background?.pattern).toBe('theme-asset://test/assets/dots.svg');
   });
 
-  it('resolves particle-shape, icons, mascot, cursor', () => {
+  it('resolves particle-shape and mascot', () => {
     const theme = {
       name: 'Test', slug: 'test', dark: false,
       tokens: {} as any,
       effects: { particles: 'custom' as const, 'particle-shape': 'assets/heart.svg' },
-      icons: { send: 'assets/send.svg' },
       mascot: { idle: 'assets/mascot.svg' },
-      cursor: 'assets/cursor.svg',
     };
     const resolved = resolveAllAssetPaths(theme);
     expect(resolved.effects?.['particle-shape']).toBe('theme-asset://test/assets/heart.svg');
-    expect(resolved.icons?.send).toBe('theme-asset://test/assets/send.svg');
     expect(resolved.mascot?.idle).toBe('theme-asset://test/assets/mascot.svg');
-    expect(resolved.cursor).toBe('theme-asset://test/assets/cursor.svg');
   });
 
   it('drops a mascot drawing or companion that points outside the theme — the default buddy shows instead', () => {

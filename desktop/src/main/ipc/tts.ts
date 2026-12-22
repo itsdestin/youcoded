@@ -1,10 +1,6 @@
-// tts.ts — read aloud (card 267 task 9, design §9/§11): tts:status / download / speak / stop / ack. This device's own voice never comes here (the page
-// speaks it). The sound itself is pushed on tts:chunk to the
-// ONE window that asked (the basic voice, computer only) or returned in the answer (a cloud voice, which is how a paired phone and a remote
-// browser get it: they can receive no pushed audio).
-//
-// Phone policy (design §11, answered 2026-12-13: allow): status / speak / stop are open to a paired phone and a remote browser, where speak can only
-// use the cloud voice. download and ack belong to the basic voice on THIS computer, so they stay desktopOnly.
+// Read aloud. The basic voice pushes tts:chunk to the ONE window that asked (computer only); a cloud voice
+// returns audio in the answer, since phones and remote browsers receive no pushed audio. A device's own voice
+// never comes here.
 import { IPC } from '../../shared/backend-contract';
 import { BASIC_LANGS, parseBasicLang } from '../../shared/tts-types';
 import type { TtsSpeakRequest, TtsSpeakResult, TtsStatus } from '../../shared/tts-types';
@@ -16,11 +12,10 @@ import { defineChannel, type MainChannelDef, type MainChannelCtx } from './chann
 const support = () => { const s = getMediaSupport(); if (!s) throw new Error('read aloud is not ready'); return s; };
 const windowOf = (ctx: MainChannelCtx): number => ctx.windowId ?? ctx.sender?.id ?? -1;
 const SERVICE_WORDS: Record<string, string> = { google: 'Google', openai: 'OpenAI', openrouter: 'OpenRouter' };
-/** WHY bounds: a phone can send this, and every sentence of a cloud read is paid text. */
+/** Every sentence of a cloud read is paid text. */
 const MAX_SENTENCES = 4000;
 const MAX_CHARS = 120_000;
 
-/** The shape every reading needs, whichever voice reads it. */
 function validate(p: TtsSpeakRequest): string | null {
   if (!p || typeof p.readId !== 'string' || !/^[\w-]{1,64}$/.test(p.readId)) return 'That reading has no id.';
   if (!Array.isArray(p.sentences) || p.sentences.length === 0) return 'There is nothing to read.';
@@ -29,8 +24,7 @@ function validate(p: TtsSpeakRequest): string | null {
   if (!Number.isInteger(p.from) || p.from < 0 || p.from >= p.sentences.length) return 'That place in the message does not exist.';
   return null;
 }
-/** WHY caps only here (cloud): every sentence sent to a cloud voice is paid text, and a phone can send this. The basic voice costs nothing but time, and
- *  its own queue is bounded by ack, so a long reply must not be refused there. */
+/** Caps apply to cloud only: the basic voice is free and its queue is bounded by ack. */
 function validateCloud(p: TtsSpeakRequest): string | null {
   if (p.sentences.length > MAX_SENTENCES) return 'This is too long to read aloud with a cloud voice.';
   let total = 0;
@@ -49,7 +43,7 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
     settings,
     basic: desktop ? getTtsService().voiceState() : null,
     basicLangs: desktop ? Object.fromEntries(BASIC_LANGS.map((l) => [l, getTtsService().voiceState(l)])) : null,
-    // WHY decided here and not in the page: only the computer knows its own system, and a phone browser connected to it must still read with the phone's own voice.
+    // Only the computer knows its system; a connected phone browser must still use the phone's own voice.
     defaultTier: desktop && basicDefaultsToThisComputer() ? 'basic' : 'device',
     cloud: pick
       ? { ready: true, makerLabel: pick.maker.label, service: SERVICE_WORDS[pick.maker.service] ?? pick.maker.service, voice: pick.voice }
@@ -60,7 +54,7 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
 
 export const ttsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.TTS_STATUS, kind: 'handle', handler: (_p, ctx) => status(ctx) }),
-  // The basic voice is the only downloadable one; `lang` says which language of it. Anything else sent here (an old caller's { engine }) means English.
+  // Downloads the basic voice; no `lang` means English.
   defineChannel({ name: IPC.TTS_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: (p, ctx) => getTtsService().download(windowOf(ctx), parseBasicLang((p as { lang?: unknown } | undefined)?.lang) ?? 'en') }),
   defineChannel({
     name: IPC.TTS_SPEAK, kind: 'handle',
@@ -69,12 +63,10 @@ export const ttsChannels: MainChannelDef[] = [
       if (bad) return { ok: false, error: bad, kind: 'failed' };
       const s = support();
       const settings = (await s.prefs.get()).readAloud;
-      // WHY the page names the tier (rebuilt 2026-12-13; before, this read a saved computer-wide mode): each device keeps its own choice (a phone browser
-      // connected to this computer may pick differently from the computer), so the request carries it. WHY a missing tier is refused, never defaulted: a
-      // reading is paid only when the page SAYS cloud, so no old or odd caller can turn on a paid voice by omission.
+      // Each device keeps its own voice choice, so the request names the tier. A missing tier is refused, never
+      // defaulted: a paid voice only when the page SAYS cloud.
       const tier = p.sample ? 'cloud' : p.tier;
       if (tier === 'basic') {
-        // The basic voice's audio is pushed to ONE window of this computer; a phone or browser can receive no pushed audio (see the top of this file).
         if (ctx.door !== 'desktop') return { ok: false, error: 'The basic voice only runs on the computer itself.', kind: 'failed' };
         return getTtsService().speak(windowOf(ctx), p);
       }
@@ -94,6 +86,6 @@ export const ttsChannels: MainChannelDef[] = [
       return { ok: true as const };
     },
   }),
-  // Fire-and-forget: one tiny message per sentence played.
+  // One per sentence played.
   defineChannel({ name: IPC.TTS_ACK, kind: 'on', desktopOnly: true, handler: (p, ctx) => { if (p && typeof p.readId === 'string' && typeof p.seq === 'number') getTtsService().ack(windowOf(ctx), p.readId, p.seq); } }),
 ];

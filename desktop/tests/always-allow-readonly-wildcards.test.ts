@@ -1,5 +1,5 @@
-// Q-4 (review deck 2026-11-01): look-only commands may use unquoted wildcards, and the timing helpers are looked through.
-// Destin's standard: nothing allowed here could plausibly lose data or be used maliciously — so each attack gets a test.
+// Look-only commands may use unquoted wildcards, and timing helpers are looked through. Nothing allowed here
+// may plausibly lose data or be used maliciously, so each attack gets a test.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';

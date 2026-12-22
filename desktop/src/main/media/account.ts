@@ -1,14 +1,7 @@
 import type { ProviderConfig } from '../../shared/provider-types';
 
-/**
- * Which account pays for a media call (design §2).
- * WHY a pure function: the rule must be deterministic and testable without a registry —
- * the maker on the card picks the SERVICE; this picks the ROW inside that service.
- * `rowsOfService` are the registry's rows of the service's type, in file order.
- * The row the chat itself runs on wins (the user is already paying through it); otherwise the
- * first enabled row. A Claude Code chat has no row, so it passes null and the first enabled wins.
- * null = no usable account (the caller shows the no-provider notice).
- */
+/** Which account pays: the row the chat runs on, else the first enabled one of the service. A Claude Code chat passes null.
+ *  null = no usable account. */
 export function choosePayingRow(
   chatRowId: string | null | undefined,
   rowsOfService: readonly ProviderConfig[],

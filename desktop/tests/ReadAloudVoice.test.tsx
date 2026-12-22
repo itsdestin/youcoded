@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
@@ -169,7 +168,8 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     expect(fakeStore.start).toHaveBeenCalledWith('read-aloud-sample', 'Hello, this is how I sound.', null, { mode: 'basic', basicVoice: '1' });
     fakeStore.start.mockImplementation(async () => {});
   });
-  // 2026-12-21: Kokoro was dropped. A saved 'builtin' reads as the basic voice (Bella), through the normal not-downloaded path, never a silent switch to another voice.
+  // A saved 'builtin' voice reads as the basic voice (Bella) via the normal not-downloaded path, never a
+  // silent switch.
   it("a choice saved as 'builtin' (Kokoro) shows YouCoded basic · Bella, and when that voice is not downloaded says so with its size and a Download button", async () => {
     install({ mode: 'builtin', basic: { state: 'needs-download', sizeMb: 64 } });
     render(<ReadAloudVoice />);

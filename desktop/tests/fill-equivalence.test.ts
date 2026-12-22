@@ -1,10 +1,6 @@
-// The ONE fill path (session:open) over scripted sessions, against what the old paths showed (one-core R5-2).
-//
-// tests/fixtures/fill-golden.json was recorded from the OLD code before it was replaced: for every scripted session, what a window that
-// watched it from the start showed (`truth`, which the old phone's snapshot was a copy of) and what a torn-off window showed after its
-// own fill (`window`). A screen filled through the new path must show `truth`. Where the old torn-off window showed less (it could not
-// know what only memory holds), the new path is held to `truth` too and the gap is named here, so a regression cannot hide as "it was
-// always like that".
+// The ONE fill path (session:open) against tests/fixtures/fill-golden.json: for every scripted session, what a
+// window that watched from the start showed (`truth`) and what a torn-off window showed after its own fill
+// (`window`). The new path must show `truth`, with any gap in the old torn-off window named here.
 import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';

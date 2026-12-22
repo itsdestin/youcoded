@@ -1,14 +1,12 @@
-// Turns one downloaded KittenTTS 2 language pack into the files sherpa-onnx reads (card 267, owner 2026-12-22: voices in other languages).
-// WHY here and not a converted copy on a server of ours: the person's computer fetches the maker's own files, checked against the maker's digests, and we host nothing.
-// Three small steps, none of which touches what the model computes:
-//   1. model.onnx: append the settings sherpa-onnx looks for (speaker count, espeak voice, start/end marks) to the end of the file. An ONNX file is a protobuf message, where
-//      appending a repeated field is the same as having written it there in the first place.
-//   2. voices.npz (a zip of plain numpy arrays) -> voices.bin: the speakers' numbers, one after another, in the order the app lists them.
-//   3. vocab.json -> tokens.txt: "<symbol> <number>" per line.
+// Converts a downloaded KittenTTS 2 language pack into what sherpa-onnx reads,
+// on this computer (we host nothing):
+//   model.onnx: append metadata (appending a protobuf repeated field is valid)
+//   voices.npz -> voices.bin, speakers in the app's order
+//   vocab.json -> tokens.txt
 import { promises as fsp } from 'fs';
 import * as path from 'path';
 
-/** Each speaker is 510 rows of 256 numbers, 4 bytes each. */
+/** Each speaker: 510 rows of 256 4-byte numbers. */
 const STYLE_ROWS = 510, STYLE_WIDTH = 256, SPEAKER_BYTES = STYLE_ROWS * STYLE_WIDTH * 4;
 
 function varint(n: number): Buffer {
@@ -16,14 +14,13 @@ function varint(n: number): Buffer {
   do { const b = n & 127; n >>>= 7; out.push(n ? b | 128 : b); } while (n);
   return Buffer.from(out);
 }
-/** One length-prefixed protobuf field. */
 const field = (no: number, body: Buffer): Buffer => Buffer.concat([Buffer.from([(no << 3) | 2]), varint(body.length), body]);
-/** ModelProto.metadata_props is field 14; each entry is { key = 1, value = 2 }. */
+/** ModelProto.metadata_props is field 14; entry { key = 1, value = 2 }. */
 export function onnxMetadata(meta: Record<string, string>): Buffer {
   return Buffer.concat(Object.entries(meta).map(([k, v]) => field(14, Buffer.concat([field(1, Buffer.from(k)), field(2, Buffer.from(v))]))));
 }
 
-/** The numbers of one speaker out of the .npz. WHY strict: anything but the exact shape we pinned would come out as noise, so it fails the install instead. */
+/** Strict: any other shape would come out as noise, so fail the install. */
 export function readSpeakers(npz: Buffer, speakers: string[]): Buffer {
   const found = new Map<string, Buffer>();
   let end = npz.length - 22;
@@ -48,7 +45,7 @@ export function readSpeakers(npz: Buffer, speakers: string[]): Buffer {
 }
 
 export function tokensText(vocab: Record<string, number>): string {
-  // WHY `$`: sherpa-onnx looks up its padding mark by that name; the pack leaves it out because its number is 0.
+  // sherpa-onnx looks up padding as `$`; the pack omits it (number 0).
   return Object.entries({ $: 0, ...vocab }).map(([k, i]) => `${k} ${i}\n`).join('');
 }
 
@@ -60,5 +57,5 @@ export async function convertKittenPack(dir: string, o: { model: string; espeak:
     model_type: 'kitten-tts', sample_rate: '24000', version: '2', n_speakers: String(o.speakers.length), has_espeak: '1', voice: o.espeak, max_token_len: '400',
     start_id: '0', end_id: '10', pad_id: '0', add_pad_after_end: '1', speaker_names: o.speakers.join(','), style_dim: `${STYLE_ROWS},${STYLE_WIDTH}`,
   }));
-  await fsp.rm(path.join(dir, 'voices.npz')); await fsp.rm(path.join(dir, 'vocab.json')); // their contents live in the two files above now
+  await fsp.rm(path.join(dir, 'voices.npz')); await fsp.rm(path.join(dir, 'vocab.json'));
 }

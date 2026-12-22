@@ -1,6 +1,5 @@
-// Your library — management destination. Favorites + Installed + Updates.
-// Shares MarketplaceProvider with MarketplaceScreen (per design doc — do
-// not fork the context; install/uninstall must mutate one source of truth).
+// Your library: Favorites, Installed, Updates. Shares MarketplaceProvider with MarketplaceScreen; do not
+// fork the context, install/uninstall must mutate one source of truth.
 
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import React, { useCallback, useMemo, useState, useEffect } from "react";
@@ -21,19 +20,17 @@ import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 
 interface Props {
   onExit(): void;
-  // The band across the top (ScreenBand) carries the app's Settings button, as
-  // Projects and Pages do, so the screen needs Settings' state (App.tsx owns it).
+  // The band (ScreenBand) carries the app's Settings button, so the screen needs Settings' state.
   settingsOpen: boolean;
   onToggleSettings: () => void;
   settingsBadge?: boolean;
   settingsDangerBadge?: boolean;
-  // Jump to the marketplace destination. Matches MarketplaceScreen's
-  // onOpenLibrary — symmetric navigation between the two top-level views.
+  // Symmetric with MarketplaceScreen's onOpenLibrary.
   onOpenMarketplace?(): void;
   // Threaded through to the detail overlay so users can share/QR from Library.
   onOpenShareSheet?(skillId: string): void;
   onOpenThemeShare?(themeSlug: string): void;
-  // Context-aware default tab — set by youcoded:open-library event (Task 5.1).
+  // Set by the youcoded:open-library event.
   initialTab?: 'skills' | 'themes' | 'updates';
 }
 
@@ -45,21 +42,15 @@ export default function LibraryScreen({
   const mp = useMarketplace();
 
   // What a tab shows INSTEAD of its sections while it has nothing real to show.
-  // WHY (error inventory 2026-09-10, false message 15): installedSkills and themeEntries
-  // are [] both before marketplace-context's fetchAll finishes and after it fails, and the
-  // sections' empty state cannot tell either from a real "nothing installed" — so a failed
-  // or unfinished load told someone with plugins "Nothing installed yet." A running load
-  // now says so; a failed one names the reason and offers Retry. Once a tab HAS rows, a
-  // later failed refresh leaves them on screen: stale rows are still real rows, and
-  // swapping them for an error would hide things the user can see are installed.
+  // installedSkills and themeEntries are [] both while loading and after a failed load, so say which instead of
+  // "Nothing installed yet". Once a tab has rows, a later failed refresh leaves them up: stale rows are real.
   const loadGate = (hasRows: boolean, what: 'plugins' | 'themes'): React.ReactNode | null => {
     if (hasRows) return null;
-    // The theme list can fail on its own without failing the whole load (code review F4).
+    // The theme list can fail on its own.
     const failure = what === 'themes' ? (mp.error ?? mp.themesError) : mp.error;
     if (failure) {
       return (
-        // WHY ScreenError (gt-r1#B-3): the tab has nothing to show, so it gets the full-screen
-        // error; the raw reason moves under Details instead of after a colon in the sentence.
+        // Nothing to show, so the full-screen error; the raw reason goes under Details.
         <ScreenError
           title={`Your installed ${what} couldn't load`}
           message="Nothing was removed."
@@ -76,9 +67,7 @@ export default function LibraryScreen({
   const [tab, setTab] = useState<'skills' | 'themes' | 'updates'>(initialTab ?? 'skills');
   useScreenOpen('library/themes', () => setTab('themes')); // photo-only build: `shoot` opens it by name
 
-  // Register with the dismissal stack — ESC (desktop) and hardware back
-  // (Android) both call onExit. LIFO with any nested overlay so the overlay
-  // closes first (detail popup), then the screen.
+  // ESC and Android back call onExit. LIFO, so a nested overlay closes first.
   useEscClose(true, onExit);
 
   const favSet = useMemo(() => new Set(mp.favorites), [mp.favorites]);
@@ -90,9 +79,7 @@ export default function LibraryScreen({
     [mp.updateAvailable],
   );
 
-  // Installed-theme count for the Themes segment — themeEntries holds the whole
-  // registry, so filter to what is actually installed (mirrors the Installed
-  // themes section below).
+  // themeEntries is the whole registry; count only installed ones.
   const installedThemeCount = useMemo(
     () => mp.themeEntries.filter(t => t.installed).length,
     [mp.themeEntries],
@@ -123,15 +110,8 @@ export default function LibraryScreen({
     return m;
   }, [mp.skillEntries]);
 
-  // WHY one id-taking handler (render-cost consolidation 2026-09-18): every
-  // MarketplaceCard caller now opens a card the same way, mirroring
-  // MarketplaceScreen's `openEntry` — the card reports its OWN id (bare skill
-  // id, or `theme:<slug>`), which is exactly what routes it. This does NOT
-  // make the card's memo hold here: the `item`/`pluginBadge` objects below are
-  // still built per render, and the card reads marketplace context itself, so
-  // Your library redraws its cards on every re-render. That is deliberate —
-  // these lists are tens of cards, not the thousands the Marketplace grid
-  // windows; stabilising them would buy nothing a user could feel.
+  // One id-taking handler (the card reports its own bare skill id or `theme:<slug>`). Cards still redraw here,
+  // which is fine: tens of cards, not the Marketplace grid's thousands.
   const openLibraryEntry = useCallback((id: string) => {
     setDetail(id.startsWith("theme:") ? { kind: "theme", slug: id.slice("theme:".length) } : { kind: "skill", id });
   }, []);
@@ -186,15 +166,12 @@ export default function LibraryScreen({
   }
 
   return (
-    // WHY flex column with the band on top (H-1/H-5): the band stays put while only
-    // the body under it scrolls, like Projects and Pages.
-    // data-tab-scope + data-tab-push (the scroller below): the phone's pull-up tab bar hides the part of the page it
-    // rises over (PhoneTabBar pushParts). Unmarked, the page showed through the bar's glass (Destin's iPhone, 2026-12-13).
+    // Band on top stays put; only the body scrolls. data-tab-scope/data-tab-push: the pull-up tab bar hides the
+    // part it rises over (PhoneTabBar pushParts); unmarked, the page shows through its glass.
     <div data-tab-scope data-swipe-away={phonePage ? '' : undefined} className={`fixed inset-0 z-40 flex flex-col${phonePage ? ' phone-page' : ''}`}>
       {!mp.loading && <ScreenMark name="library" />}
       {!mp.loading && tab === 'themes' && <ScreenMark name="library/themes" />}
-      {/* Pre-blurred wallpaper as a non-scrolling backdrop — pinned to the
-          fixed outer wrapper so it stays put as content scrolls. */}
+      {/* Pinned to the outer wrapper so it stays put as content scrolls. */}
       <WallpaperBackdrop />
       <ScreenBand
         settingsOpen={settingsOpen}
@@ -206,22 +183,13 @@ export default function LibraryScreen({
         title={<span className="truncate">Your library</span>}
         onBack={onExit}
       />
-      {/* NO .scroll-mask here — a deliberate exception to the one scroll fade (listed in
-          tests/scroll-mask.test.ts): the tab pill and cards are frosted glass (.layer-surface). A mask would make this scroller a "backdrop root",
-          so every frosted card inside would stop blurring the wallpaper (measured 2026-10-15: the
-          hero and filter bar showed the wallpaper sharp through them on Meadow Mist). The fade
-          here needs a masked wallpaper copy laid over the page (the chat's ChatEdgeFade) — an
-          open question for Destin, not decided here. */}
+      {/* NO .scroll-mask here (listed in tests/scroll-mask.test.ts): a mask makes this a "backdrop root" and
+          every frosted card inside stops blurring the wallpaper. */}
       <div data-tab-push className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      {/* WHY no h1 or exit here (decisions "Full-screen titles", H-1; "Way back to
-          chat", H-5): the band above names the screen, centred with its icon, and
-          leaves by its light "Esc · Back to chat" (final-review#FV-6), like Projects and Pages. The
-          jump to the Marketplace stays as this screen's own tool, at the right. */}
+      {/* No h1 or exit: the band above names the screen and leaves it. */}
       {onOpenMarketplace && (
         <div className="flex items-center justify-end gap-2 px-3 sm:px-4 pt-3">
-          {/* panel-glass and the tighter py-1 stay as className overrides (spec
-              decision 69) — glass re-tiers translucency on wallpaper themes, so a
-              naive migration would leave this chip opaque over the wallpaper. */}
+          {/* panel-glass stays as a className override: without it the chip is opaque over wallpaper themes. */}
           <Button
             variant="secondary"
             size="lg"
@@ -240,14 +208,8 @@ export default function LibraryScreen({
         </div>
       )}
 
-      {/* Tab row — sticky so it stays visible while scrolling content.
-          UI review P-2 #2: the Library adopts the Projects header switcher —
-          one rounded-full pill of icon + label + count segments — so the two
-          top-level browsing screens share a single switcher shape. The pill
-          look itself lives in SegmentedTabs (variant="pill"); this file only
-          supplies the segment contents. The Updates tab is conditional, so it
-          is appended to the array rather than rendered as a sibling — otherwise
-          it would sit outside the tablist and drop out of arrow-key navigation. */}
+      {/* A sticky pill switcher like Projects'. The Updates tab is appended to the array: a sibling would sit
+          outside the tablist and drop out of arrow-key navigation. */}
       <div className="sticky top-0 z-10 bg-canvas px-4 py-2 border-b border-edge-dim">
         <SegmentedTabs
           aria-label="Library sections"
@@ -257,7 +219,7 @@ export default function LibraryScreen({
           tabs={[
             {
               id: 'skills',
-              // "Plugins", not "Skills" — Destin unified the word across both switchers (2026-08-27).
+              // "Plugins", not "Skills", across both switchers.
               label: <SegmentedTabLabel icon={<PluginIcon />} text="Plugins" count={mp.installedSkills.length} active={tab === 'skills'} />,
             },
             {
@@ -271,8 +233,7 @@ export default function LibraryScreen({
 
       <div className="px-4 flex flex-col gap-8 pb-12 pt-4">
 
-        {/* WHY (error inventory 2026-09-10, Marketplace row 10): when the update check could not be
-            read, every Update badge disappears, which looks like "all up to date". Say so instead. */}
+        {/* An unreadable update check hides every Update badge, which looks like "all up to date". */}
         {mp.packagesError && !mp.loading && (
           <ErrorState
             variant="inline"
@@ -281,9 +242,7 @@ export default function LibraryScreen({
           />
         )}
 
-        {/* Skills tab — starred favorites first, then the rest. Each skill
-             card carries a plugin-name badge that jumps to the parent
-             plugin's marketplace detail overlay. */}
+        {/* Skill cards carry a plugin-name badge that opens the plugin's marketplace detail. */}
         {tab === 'skills' && (loadGate(mp.installedSkills.length > 0, 'plugins') ?? (
           <>
             <Section title="Favorites" empty="Star an installed plugin and it appears here.">
@@ -304,9 +263,7 @@ export default function LibraryScreen({
         ))}
 
         {/* Themes tab — starred theme favorites first, then the rest. */}
-        {/* WHY built-ins don't count as rows here: they are always in the list, even when
-            the theme list failed to load — counting them would hide that failure behind six
-            cards and leave downloaded themes silently missing. */}
+        {/* Built-ins don't count as rows: they are always listed and would hide a failed theme load. */}
         {tab === 'themes' && (loadGate(mp.themeEntries.some(t => t.installed && !t.isBuiltin), 'themes') ?? (
           <>
             <Section title="Favorite themes" empty="Star an installed theme and it appears here.">
@@ -365,16 +322,11 @@ function Section({ title, empty, action, children }: {
   action?: { label: string; onClick: () => void };
   children?: React.ReactNode;
 }) {
-  // Bug fix (UI review P-2 #1): every call site passes `{cond && <Grid/>}`,
-  // and when `cond` is false that child is the literal `false` — which
-  // React.Children.count STILL counts as 1. So `hasContent` was always true
-  // and the empty state had never rendered on any theme since this file was
-  // written. toArray() drops null/undefined/boolean children, so filtering it
-  // counts only real elements.
+  // `{cond && <Grid/>}` passes `false`, which Children.count still counts; toArray + filter counts real elements.
   const hasContent = React.Children.toArray(children).filter(Boolean).length > 0;
   return (
     <section>
-      {/* WHY 16px (text-base), not 18px: the full-screen group heading, matching the Projects view's TabHeading (projects-view-2#PV2-2; redesign backlog 14). */}
+      {/* text-base, matching the Projects view's TabHeading. */}
       <h2 className="text-base font-medium text-fg px-1 mb-2">{title}</h2>
       {hasContent ? children : <EmptyState message={empty} action={action} />}
     </section>

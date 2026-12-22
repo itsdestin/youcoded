@@ -1,6 +1,5 @@
-// Main-process side of fs:read-head (see shared/read-head.ts for the contract
-// and why it is not roots-gated). One function, called by BOTH the ipcMain
-// handler and the remote-server WS case so the two cannot drift.
+// Main-process side of fs:read-head (contract: shared/read-head.ts). One function for both the desktop and
+// remote handlers.
 import fs from 'fs';
 import path from 'path';
 import { canonicalize } from '../shared/artifacts/canonicalize';

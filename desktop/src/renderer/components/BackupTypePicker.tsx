@@ -2,13 +2,8 @@ import { Button } from './ui';
 import { BackupLogo } from './BackupLogo';
 import { backupTypeOffered } from './backup-availability';
 
-/**
- * The two buttons Backup & sync shows when "Keep a second copy" is on but nothing is connected yet.
- *
- * WHY its own file, and why each button asks backupTypeOffered (backup fixes 2026-11-18): this picker had no platform
- * check at all — it offered Google Drive on a phone (which has no tool to run it) and iCloud on a phone and on Linux
- * (which have no iCloud). With nothing offered it draws nothing.
- */
+/** Shown when "Keep a second copy" is on with nothing connected. Each button checks
+ *  backupTypeOffered (no Drive on a phone, no iCloud on phone or Linux). */
 export function BackupTypePicker({ onPick }: { onPick: (type: 'drive' | 'icloud') => void }) {
   const drive = backupTypeOffered('drive');
   const icloud = backupTypeOffered('icloud');

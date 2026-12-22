@@ -7,38 +7,12 @@ import type { SessionContext, SessionContextSkill } from '../state/chat-types';
 import { wasTrimmed, useSessionContextText } from './session-context-facts';
 
 // SessionContextPopup — "What the assistant was given": what this chat started
-// with, and what did not fit.
-//
-// Design decided over five review rounds with Destin (2026-08-17 to 2026-09-10),
-// the answers in docs/archive/design/2026-09-09-session-context-panel/. The parts
-// that look arbitrary but are not:
-//
-//  · The title never says "context". The app's OTHER popup called Context means
-//    how full the window is right now; this one is what the assistant was handed
-//    at the start. Two things, two names (round 3).
-//  · It NEVER opens by itself (review-5 Q-1 "never"). The strip above the
-//    conversation is the only way in, and the strip carries the warning colour
-//    when something was cut. An interruption nobody asked for is the fastest way
-//    to teach someone to dismiss a warning unread.
-//  · THREE tabs, sorted by where a thing applies (Destin, 2026-11-12, work item
-//    #251: "overview, global context, project context"): Overview is the summary
-//    and the engine running the chat; Global is what every project gets (yours
-//    first, then the engine's own system instructions and tools); Project is
-//    what only this folder adds. The five tabs before this sorted by KIND
-//    (System / Project / Skills / Tools), which put your every-project file on
-//    the Project tab and gave no way to tell a project's skill from a global one.
-//  · The tabs come FIRST and the status card belongs to Overview (change 22).
-//    A warning pinned above the tabs pointed at nothing on four of five tabs,
-//    which is why "(see details below)" had to be removed and then, once the
-//    card moved, could come back (changes 21-23).
-//  · Every row is a SettingRow and every section an eyebrow, because the whole
-//    point of round 4 was that this panel must look like Preferences, not like
-//    its own invention.
-//  · There is NO footer and no Assistant settings row (review-5 S-2, "drop for
-//    now").
-//
-// The data arrives via the SESSION_CONTEXT reducer action. The host channel that
-// supplies it for real is still to be built — see mock-only.ts.
+// with, and what did not fit. Deliberate:
+//  · The title never says "context": the other Context popup means how full the
+//    window is now.
+//  · It never opens by itself; the strip above the conversation is the only way in.
+//  · Tabs sort by where a thing applies (Overview / Global / Project), not by kind.
+//  · No footer and no Assistant settings row.
 
 interface Props {
   open: boolean;
@@ -49,27 +23,14 @@ interface Props {
   sessionId: string;
 }
 
-// WHY SectionLabel, not a hand-typed eyebrow class (labels batch, guide: no
-// spaced capitals — decisions H-3/L-1…L-4). Every heading below used to share
-// this constant; SectionLabel is now the shared spelling instead.
 
-/** Dot + neutral text is the app's badge shape (design guide G-14): the colour
- *  never carries meaning on its own, the words beside it do. */
+/** Dot + neutral text is the app's badge shape: colour never carries meaning alone. */
 function Dot({ ok }: { ok: boolean }) {
   return <span className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${ok ? 'bg-green-400' : 'bg-amber-700'}`} aria-hidden />;
 }
 
-/** A context window as its NAMEPLATE — "1M", "200k", "16k".
- *
- *  Same thresholds as StatusBar's formatTokens, deliberately, so one window is
- *  one number wherever it appears. Two differences, both because this is a size
- *  rather than a measurement: thousands round to whole (a window is advertised as
- *  "200k", never "200.0k"), and a millions value drops a trailing ".0".
- *
- *  WHY the millions branch exists at all (Destin, 2026-09-10, on seeing
- *  "1049k tokens"): without it a million-token window renders as a four-digit
- *  count of thousands, which nobody reads as a million — the largest window the
- *  app supports came out looking like a glitch. */
+/** A context window as its NAMEPLATE ("1M", "200k"). Same thresholds as
+ *  StatusBar's formatTokens, but thousands round to whole and millions drop ".0". */
 function windowLabel(tokens?: number | null): string {
   if (!tokens) return 'unknown';
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
@@ -78,16 +39,14 @@ function windowLabel(tokens?: number | null): string {
 
 // Both separators: a native chat on Windows reports `C:\\Users\\…` paths.
 const basename = (p: string) => p.split(/[\\/]/).slice(-1)[0];
-/** The folder a rules file applies to. WHY not simply its parent: Antigravity also reads `.agents/rules/<name>.md`, which belongs to
- *  the folder holding `.agents` (agy-context.ts), so "From the “rules” folder" would name the wrong one. */
+/** The folder a rules file applies to. Not simply its parent: `.agents/rules/<name>.md`
+ *  belongs to the folder holding `.agents`. */
 function ruleFolder(filePath: string): string[] {
   const parts = filePath.split(/[\\/]/).slice(0, -1);
   const n = parts.length;
   return n >= 2 && parts[n - 1] === 'rules' && /^[._]agents?$/.test(parts[n - 2]) ? parts.slice(0, -2) : parts;
 }
-/** WHY a folder name, not the full path: ancestor instruction files have long
- *  absolute paths that overflow the card on a phone. A file of the chat's own
- *  folder is "This project"; each broader one is named by the folder it lives in. */
+/** A folder name, not the full path, which overflows the card on a phone. */
 function instructionLabel(filePath: string, isNearest: boolean): string {
   if (isNearest) return 'Read before every chat in this project';
   const folder = ruleFolder(filePath).slice(-1)[0];
@@ -99,14 +58,9 @@ function shortenedSummary(files: ReadonlyArray<{ path: string; truncated: boolea
   return cut.length === 1 ? `Shortened · ${cut[0]}` : `${cut.length} files shortened · ${cut.join(', ')}`;
 }
 const countLines = (s: string) => s.split('\n').filter((l) => l.trim() !== '').length;
-/** "1 lines" is the kind of small wrongness that makes a panel look unfinished. */
 const linesLabel = (n: number) => `${n} line${n === 1 ? '' : 's'}`;
 
-/** Plain-English blurbs for the app's own tools. WHY they are here rather than on
- *  the wire: a tool's description is a constant of the tool, not a fact about
- *  this chat, and the descriptions in the tool registry are written FOR THE MODEL
- *  ("Load a named skill's instructions and follow them") rather than for someone
- *  deciding whether their assistant can do what they need. */
+/** Plain-English blurbs for the app's own tools: registry descriptions are written for the model. */
 const TOOL_BLURBS: Record<string, string> = {
   Read: 'Opens a file and reads what is in it.',
   Write: 'Creates a new file, or replaces one that already exists.',
@@ -130,15 +84,11 @@ const MD_SCALE = `text-2xs text-fg-2
   [&_h1]:mt-0 [&_h2]:mt-2 [&_h3]:mt-2
   [&_p]:text-2xs [&_li]:text-2xs [&_code]:text-2xs [&_pre]:text-2xs`;
 
-/** `flush` drops the box's own edges when it sits INSIDE a card that already has
- *  them (change 28) — two frames around one thing reads as a mistake.
- *  The heading overrides exist because MarkdownContent is sized for a chat
- *  bubble; unchanged in a 420px panel a level-1 heading dwarfs everything and the
- *  quote stops reading as a detail of the row above it. */
+/** `flush` drops the box's edges when it sits INSIDE a card that has them. The
+ *  heading overrides shrink MarkdownContent's chat-bubble sizes. */
 function Md({ text, flush = false }: { text: string; flush?: boolean }) {
   return (
-    // WHY the fill and border on an outer box (2026-10-15, the one scroll fade): the fade is a
-    // mask, so on the filled box itself it would fade the fill and border too; only the text fades.
+    // Fill and border on an outer box: the scroll fade is a mask and would fade them too.
     <div className={`bg-well overflow-hidden ${flush ? '' : 'rounded-lg border border-edge-dim'}`}>
     <div className={`scroll-mask max-h-64 overflow-y-auto p-3 ${MD_SCALE}`}>
       <MarkdownContent content={text} />
@@ -147,31 +97,24 @@ function Md({ text, flush = false }: { text: string; flush?: boolean }) {
   );
 }
 
-/** One card per file or skill (change 28, Destin: "the what it got/what got cut
- *  stuff should share a container with the skill it's attached to"). Before this
- *  each skill was four floating slabs with nothing marking where one ended and
- *  the next began. */
+/** One card per file or skill: its text and what was cut share a container. */
 function DetailCard({ header, children }: { header: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="rounded-lg border border-edge-dim bg-inset/50 overflow-hidden">
       {header}
-      {/* WHY no border-t (final review F17; decisions "Card levels": no full-width line inside
-          a card) — the header's own padding separates it from the body. */}
+      {/* No border-t: no full-width line inside a card. */}
       <div>{children}</div>
     </div>
   );
 }
 
-/** An expand-in-place row: SettingRow's own `expanded` mode, the shape Destin
- *  picked on 2026-09-05 ("I HATE the bare dropdowns with a chevron"). */
+/** An expand-in-place row. */
 function ExpandRow({ title, description, body }: { title: string; description?: string; body: React.ReactNode }) {
-  // WHY the shared FoldRow (submit-ticket-5, proposal 1; guide "A folded box opens inside itself"): this was a hand-built fold whose content opened below its row and whose row tint ended in a hard line.
+  // The shared FoldRow, not a hand-built fold.
   return <FoldRow title={title} description={description} flush>{body}</FoldRow>;
 }
 
-/** The got/cut switch. Destin kept the red/green comparison over a plain list of
- *  cut text (review-5 G-4: "i like the diff view"). Renders as bands inside a
- *  DetailCard, so it owns no margins of its own. */
+/** The got/cut switch. Renders as bands inside a DetailCard, so it owns no margins. */
 function CutBlock({ fullText, supplied, what }: { fullText?: string | null; supplied: string; what: string }) {
   const [view, setView] = useState<'got' | 'cut'>('got');
   const diffable = !!fullText && fullText !== supplied;
@@ -187,8 +130,7 @@ function CutBlock({ fullText, supplied, what }: { fullText?: string | null; supp
           value={view}
           onChange={(v) => setView(v as 'got' | 'cut')}
         />
-        {/* A rough size, so "some was cut" has a scale attached. Lines rather than
-            characters — it is the unit a person can picture (change 26). */}
+        {/* Lines, not characters: a unit a person can picture. */}
         <p className="text-3xs text-fg-muted">
           {view === 'got' ? `${linesLabel(countLines(supplied))} the assistant read` : `${linesLabel(cutCount)} it never saw`}
         </p>
@@ -198,13 +140,10 @@ function CutBlock({ fullText, supplied, what }: { fullText?: string | null; supp
           </p>
         )}
       </div>
-      {/* WHY no border-t (final review F17): no full-width line inside a card. */}
+      {/* No border-t: no full-width line inside a card. */}
       <div>
         {view === 'cut'
-          // fill: this wrapper is already the scroll surface (max-h-64
-          // overflow-y-auto) — without fill, UnifiedDiff stacked its own
-          // 15-line cap + button inside it, a second scrollbar hiding the
-          // rest of the cut text (review round 1, 2026-09-18).
+          // fill: this wrapper already scrolls, so UnifiedDiff must not add its own cap and scrollbar.
           ? <div className="bg-well overflow-hidden"><div className="scroll-mask max-h-64 overflow-y-auto"><UnifiedDiff oldStr={fullText} newStr={supplied} fill /></div></div>
           : <Md text={supplied} flush />}
       </div>
@@ -212,16 +151,8 @@ function CutBlock({ fullText, supplied, what }: { fullText?: string | null; supp
   );
 }
 
-/** A file's text, read when this block is on screen.
- *
- *  The text does not ride with the rest of the context — see
- *  session-context-facts.ts for the measurement behind that. Local disk, so the
- *  wait is about a millisecond; the placeholder exists for a phone reading over
- *  the network, not for the usual case.
- *
- *  A failure says only that the file could not be read: the reasons are several
- *  (deleted since the chat started, permissions, an unreadable encoding) and
- *  naming the wrong one is worse than naming none — error-message-standards.md. */
+/** A file's text, fetched when this block is on screen (it does not ride with the
+ *  context). A failure names no cause: there are several. */
 function FileText({ sessionId, kind, id, what }: { sessionId?: string; kind: 'project' | 'user' | 'skill'; id?: string; what: string }) {
   const fetched = useSessionContextText(sessionId, kind, id, true);
   if (!fetched || fetched.state === 'loading') return <p className="p-3 text-2xs text-fg-muted">Reading…</p>;
@@ -232,15 +163,8 @@ function FileText({ sessionId, kind, id, what }: { sessionId?: string; kind: 'pr
     : <Md text={text} flush />;
 }
 
-/** One instruction file, with its text open — there is at most one of each, so
- *  unlike a skill card this does not wait to be asked.
- *
- *  WHY the line under the name says WHEN the file is read and nothing else
- *  (Destin, deck round 1, T-5: remove "You, in every project" and "YouCoded
- *  didn't shorten it"; say what the section pulls in — "instructions injected
- *  before every chat … in every project"): the explanation lives inside the
- *  card, so no grey sentence has to sit loose above it. A file that WAS
- *  shortened still says so — that is a warning, not decoration. */
+/** One instruction file, its text open. The line under the name says when it is
+ *  read; a shortened file also says so. */
 function RulesCard({ file, kind, label, sessionId, openFile, id }: {
   file: { path: string; truncated: boolean; note?: string | null; notUsed?: string | null };
   kind: 'project' | 'user';
@@ -249,12 +173,7 @@ function RulesCard({ file, kind, label, sessionId, openFile, id }: {
   sessionId?: string;
   openFile: (p: string) => void | Promise<void>;
 }) {
-  // WHY the engine's own note is not shown (Destin, deck round 2, R2-6: "still dont
-  // like the '3 of 13 sections ....' just confusing"): that note is written FOR THE
-  // MODEL ("3 of 12 sections above are shown as heading + first line(s)"). A person
-  // needs one fact — it was shortened — and the "What was cut" switch right below
-  // shows exactly what. A shortened file's line says only that, plus which folder
-  // it came from when it is not the project's own.
+  // The engine's own note is written for the model, so it is not shown.
   const description = [
     file.truncated && label.startsWith('Read before') ? null : label,
     file.truncated ? 'Shortened to fit this model' : null,
@@ -279,23 +198,14 @@ function RulesCard({ file, kind, label, sessionId, openFile, id }: {
   );
 }
 
-/** One skill, its text behind its own row.
- *
- *  WHY the text is not open by default, unlike the project rules card: there is
- *  exactly one rules file, and 47 installed skills on this machine. Forty-seven
- *  cards of open markdown is a page nobody can use, and it would read every one
- *  of those files to build. The card still owns its text (contract R19); it just
- *  waits to be asked.
- *
- *  Whether a skill would be shortened is only knowable by reading it, so the row
- *  says what the skill DOES until it is opened — which is the more useful line
- *  anyway. */
+/** One skill, its text behind its own row: there are many, and opening them all
+ *  would read every file. */
 function SkillCard({ skill, sessionId, openFile }: { skill: SessionContextSkill; sessionId?: string; openFile: (p: string) => void | Promise<void> }) {
   const [open, setOpen] = useState(false);
   const fetched = useSessionContextText(sessionId, 'skill', skill.id, open);
   const path = fetched?.state === 'ready' ? fetched.value.path : null;
   return (
-    // WHY the shared FoldRow (submit-ticket-5, proposal 1; guide "A folded box opens inside itself"): this was a hand-built fold whose content opened below its row and whose row tint ended in a hard line.
+    // The shared FoldRow, not a hand-built fold.
     <FoldRow title={skill.label} description={skill.description} open={open} onToggle={setOpen} flush>
       {!fetched || fetched.state === 'loading' ? <p className="p-3 text-2xs text-fg-muted">Reading…</p>
         : fetched.state === 'error' ? <p className="p-3 text-2xs text-fg-muted">This skill couldn’t be read.</p>
@@ -317,11 +227,7 @@ function SkillCard({ skill, sessionId, openFile }: { skill: SessionContextSkill;
   );
 }
 
-/** Collapsed it is four words; opened it is the sentence approved in round 3,
- *  ending in Destin's "(see details below)" — true again now the card sits
- *  directly above the list it names (changes 21-23). An explanatory clause on the
- *  collapsed line clipped at panel width, and a warning you cannot finish reading
- *  is not a warning. */
+/** Collapsed it is a few words, so it never clips at panel width. */
 function WarnCard({ label }: { label: string }) {
   const [open, setOpen] = useState(false);
   return (
@@ -349,22 +255,15 @@ function WarnCard({ label }: { label: string }) {
   );
 }
 
-/** WHY the split: this component is mounted by ChatView on EVERY render, and
- *  hooks cannot be conditional — so a `useOpenFilepath` at the top of the panel
- *  would reach into artifact context on every keystroke of every chat, open or
- *  not. Eight ChatView test files failed on exactly that. The outer component
- *  holds no hooks at all and returns before the inner one exists. */
+/** Split: ChatView mounts this on every render, and hooks cannot be conditional,
+ *  so the outer component holds none and returns before the inner one exists. */
 export default function SessionContextPopup({ open, onClose, context, sessionId }: Props) {
   if (!open || !context) return null;
   return <SessionContextPanel open={open} onClose={onClose} context={context} sessionId={sessionId} />;
 }
 
-/** Rows shown before "Show all N" — the app's existing tail (PermissionsSection
- *  ROWS_PER_KIND, LocalModelsSection). WHY here (#251): Global now holds your
- *  skills AND the engine's instructions AND its tools on one tab, and 47 skill
- *  rows ahead of them would bury everything below. Skills only: each skill row
- *  opens its own text, so they cannot fold into one row the way tools do. Hiding one row behind a click
- *  does not pay for the click, so the cut only applies above CAP + 1. */
+/** Rows shown before "Show all N". Skills only: each opens its own text. The cut
+ *  applies only above CAP + 1, so a click never hides one row. */
 const ROWS_BEFORE_SHOW_ALL = 5;
 
 function CappedRows<T>({ items, render }: { items: readonly T[]; render: (item: T) => React.ReactNode }) {
@@ -382,13 +281,7 @@ function CappedRows<T>({ items, render }: { items: readonly T[]; render: (item: 
   );
 }
 
-/** One labelled group on a tab: the small label (with its count, the guide's
- *  "word then a smaller number"), then cards.
- *  WHY no sentence under the label, and why `Note` below exists (Destin, deck
- *  round 1, T-3: "wayyyyyy too much copy and too many letters before we see any
- *  card styling … i really hate bare text on the popup modal"): every word on
- *  these tabs now sits inside a card, and a group with nothing in it says so as
- *  a row, not as a loose paragraph. */
+/** One labelled group on a tab. No loose text: an empty group says so as a row. */
 function Group({ label, count, children }: { label: string; count?: number; children: React.ReactNode }) {
   return (
     <section>
@@ -400,7 +293,7 @@ function Group({ label, count, children }: { label: string; count?: number; chil
   );
 }
 
-/** A group's "nothing here" or "not ours to show", as a row like its neighbours. */
+/** A group's "nothing here" row. */
 function Note({ title, description }: { title: string; description?: string }) {
   return <SettingRow variant="item" title={title} description={description} />;
 }
@@ -431,11 +324,9 @@ function pluginContents(pl: { skills: string[]; rules: string[]; mcpServers: str
     .filter(Boolean).join(' · ') || undefined;
 }
 
-/** Hooks files (Antigravity): commands the engine runs at points in a chat, which can add to what the assistant sees. One row per file,
- *  shaped like a rules card's header (its name, what it holds, Open). Drawn only for a record that carries the list. */
+/** Hooks files (Antigravity), one row per file. Drawn only for a record that carries the list. */
 function HookGroup({ files, scope, openFile }: { files: SessionContext['hookFiles']; scope: 'global' | 'project'; openFile: (p: string) => void | Promise<void> }) {
-  // WHY nothing at all without a hooks file (no "none" row): the other engines' panels have no Hooks group, so an empty one is new
-  // wording that says nothing a person needs.
+  // No "none" row: other engines have no Hooks group.
   const mine = (files ?? []).filter((f) => f.scope === scope);
   if (mine.length === 0) return null;
   return (
@@ -446,7 +337,7 @@ function HookGroup({ files, scope, openFile }: { files: SessionContext['hookFile
             key={f.path}
             variant="item"
             title={basename(f.path)}
-            // "off", the app's one word for it (as for plugins and add-ons above), lower-case inside brackets as in running text.
+            // "off" is the app's one word for it.
             description={f.hooks.length === 0 ? undefined : f.hooks.map((h) => (h.enabled ? h.name : `${h.name} (off)`)).join(', ')}
             accessory={<Button variant="secondary" size="sm" onClick={() => { void openFile(f.path); }}>Open</Button>}
           />
@@ -462,14 +353,11 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
   const [tab, setTab] = useState<TabId>('overview');
   const openFile = useOpenFilepath(sessionId);
 
-  // WHY: older native/Claude Code records still have one file; captured native
-  // sessions list the actual broad-to-narrow chain without a second selection.
+  // Older records have one file; newer ones list the broad-to-narrow chain.
   const projectFiles = context.projectInstructionFiles ?? (context.projectInstructions ? [context.projectInstructions] : []);
   const rules = projectFiles[projectFiles.length - 1] ?? null;
   const skills = context.skills ?? [];
-  // A record from before `scope` existed has none; every skill sat in one list
-  // then, and Global is the honest home for "installed, not known to be this
-  // project's".
+  // A record from before `scope` existed has none; those go to Global.
   const projectSkills = skills.filter((s) => s.scope === 'project');
   const globalSkills = skills.filter((s) => s.scope !== 'project');
   const tools = context.tools ?? [];
@@ -478,12 +366,8 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
   // Shared with the strip, so an amber line can never open a panel saying
   // everything fit — see session-context-facts.ts for what counts.
   const trimmed = wasTrimmed(context);
-  // A Claude Code or Antigravity chat is run by another program, which builds its
-  // own instructions. Everything below that YouCoded cannot see is worded as that
-  // engine's own rather than as nothing — an empty group reads as "you have no
-  // tools", which would be a lie in the more alarming direction.
-  // WHY a switch on three names (Antigravity, the third engine): a two-way test
-  // would word an Antigravity chat as YouCoded's own engine.
+  // Claude Code and Antigravity build their own instructions, so what YouCoded
+  // cannot see is worded as theirs, never as empty. Three engines: no two-way test.
   const otherEngine = context.assembledBy === 'claude-code' || context.assembledBy === 'antigravity';
   const engine = context.assembledBy === 'claude-code' ? 'Claude Code' : context.assembledBy === 'antigravity' ? 'Antigravity' : 'YouCoded';
   const userRules = context.userInstructions ?? null;
@@ -496,10 +380,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
   const skillsWord = `${skills.length} skill${skills.length === 1 ? '' : 's'}`;
   const toolsWord = `${tools.length} tool${tools.length === 1 ? '' : 's'}`;
 
-  // WHY the sections list falls back to one blob: a host that cannot split the
-  // prompt still sends `systemPrompt`, and showing it whole beats showing nothing
-  // (Destin, review-5 G-2: "i want to be fully transparent about what models load
-  // in with").
+  // A host that cannot split the prompt still sends `systemPrompt`; show it whole.
   const sections = context.systemPromptSections
     ?? (context.systemPrompt ? [{ id: 'all', label: 'System instructions', text: context.systemPrompt }] : []);
 
@@ -531,10 +412,9 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
       subtitle="Its instructions, skills and tools for this chat."
       screen="chat/session-context"
     >
-      {/* WHY space-y-4: 16px between groups (decisions "Popup spacing", SP-4; guide "Spacing") — was 20px. */}
+      {/* 16px between groups. */}
       <div className="space-y-4">
-        {/* The tab strip scrolls sideways rather than squeezing, so no label is
-            ever cut in half on a phone (review-5 S-3). */}
+        {/* Scrolls sideways so no label is cut on a phone. */}
         <div className="scroll-mask scroll-mask--chips -mx-1 px-1 overflow-x-auto">
           <SegmentedTabs
             variant="contained"
@@ -559,7 +439,6 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 <p className="text-2xs text-fg-2 leading-relaxed">
                   {otherEngine ? (
                     <>
-                      {/* Destin's wording (deck round 1, T-2), tidied only for grammar. */}
                       <span className="font-medium text-fg">This chat is running on {engine},</span>{' '}
                       which uses its own settings and instructions. This menu may not be 100% accurate:
                       your assistant may have loaded tools, instructions or settings not listed here.
@@ -589,9 +468,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                       onClick={() => setTab('project')}
                     />
                   )}
-                  {/* The big one on a small model, and the thing nothing on
-                      screen used to say: below the catalog threshold the
-                      assistant is never told a single skill exists. */}
+                  {/* Below the catalog threshold the assistant is never told a skill exists. */}
                   {skillsHidden && (
                     <SettingRow
                       variant="item"
@@ -609,11 +486,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
               </section>
             )}
 
-            {/* WHY an Engine group (Destin, 2026-11-12, #251: Overview should carry
-                "additional harness detail", because people will switch between
-                Claude Code, YouCoded's own engine and others). It names who runs
-                the chat; what Claude Code hides from this panel is said once, in the
-                box at the top (deck round 1, T-2). */}
+            {/* Names who runs the chat; what Claude Code hides is said in the box above. */}
             <section>
               <SectionLabel className="mb-2">Engine</SectionLabel>
               <div className="space-y-1.5">
@@ -626,18 +499,13 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                   // The engine's own version, when it reported one (Antigravity), beside its name.
                   value={facts.version ? `${engine} ${facts.version}` : engine}
                 />
-                {/* WHY the engine's other facts are the Model row's second line, not rows of their own: the Overview must
-                    fit on one screen like Claude Code's, with "Given" (the way into the tabs) in view. Each part only when
-                    the engine said it, in its own words, with the app's existing phrasing ("High effort", "Pro plan"). */}
+                {/* Model's second line, not extra rows: the Overview must fit one screen. */}
                 <SettingRow variant="item" title="Model" description={modelFacts || undefined} value={context.modelLabel ?? 'Unknown'} />
                 <SettingRow
                   variant="item"
                   title="Context window"
                   description={trimmed ? 'How much it can hold at once — small' : 'How much it can hold at once'}
-                  // Never a number we cannot check. For a Claude Code chat the
-                  // window depends on the plan it runs under as well as the
-                  // model, so naming one would be a guess in a panel whose whole
-                  // job is to be trusted.
+                  // Never a number we cannot check: Claude Code's window depends on plan and model.
                   value={context.contextWindowTokens ? `${windowLabel(context.contextWindowTokens)} tokens` : otherEngine ? `Set by ${engine}` : 'Unknown'}
                 />
               </div>
@@ -666,7 +534,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
 
         {tab === 'global' && (
           <>
-            {/* Yours first, the engine's after (deck round 1, Q-1: one list). */}
+            {/* Yours first, the engine's after. */}
             <Group label="Your rules" count={globalRules.length > 1 ? globalRules.length : undefined}>
               {globalRules.length > 0 ? (
                 <div className="space-y-2">
@@ -675,7 +543,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                       key={file.path}
                       file={file}
                       kind="user"
-                      // WHY an id only for a list: Antigravity can name several every-project files, so the row says which.
+                      // Antigravity can name several every-project files, so the row says which.
                       id={context.globalInstructionFiles ? file.path : undefined}
                       label={'plugin' in file && file.plugin ? `From the “${file.plugin}” plugin` : 'Read before every chat, in every project'}
                       sessionId={sessionId}
@@ -686,8 +554,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
               ) : otherEngine ? (
                 <Note title="No every-project rules file" />
               ) : (
-                // True of the native engine today: it reads rules files from the
-                // project's folder up to the top of its repository, and nothing else.
+                // True of the native engine: it reads project rules up to the repository top only.
                 <Note title="No every-project rules" description="YouCoded’s engine reads rules from the project’s folders only" />
               )}
             </Group>
@@ -701,9 +568,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                   <CappedRows items={globalSkills} render={(sk) => <SkillCard key={sk.id} skill={sk} sessionId={sessionId} openFile={openFile} />} />
                 </div>
               )}
-              {/* What else the engine offered (Antigravity lists its commands and skills) that no folder the scan reads holds. WHY
-                  "Offered by", never "Built into": some are its own, others may be set up where the scan does not look, and the
-                  panel never states a guess. One fold, shaped like the "Built into" fold of the Tools group below. */}
+              {/* Listed by the engine but in no scanned folder. "Offered by", not "Built into": never a guess. */}
               {context.offeredCommands && context.offeredCommands.length > 0 && (
                 <div className="mt-1.5">
                   <FoldRow title={`Offered by ${engine}`} description={countWord(context.offeredCommands.length, 'command') ?? undefined}>
@@ -720,8 +585,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
               )}
             </Group>
 
-            {/* Destin, review-5 G-2: BOTH the preset and the general instructions,
-                so what a model "loads in with" is all in one place. */}
+            {/* Both the preset and the general instructions. */}
             <Group label="System instructions" count={sections.length}>
               {sections.length === 0 ? (
                 otherEngine
@@ -741,11 +605,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
               )}
             </Group>
 
-            {/* WHY one row for all built-in tools (Destin, deck round 1, T-4:
-                "a single collapsible row that defaults to listing all tools when
-                expanded, instead of … the separate show all 7 button"), and one
-                row per add-on beside it: the whole group is as many rows as there
-                are sources of tools, however many tools each brings. */}
+            {/* One collapsible row for all built-in tools, one per add-on. */}
             <Group label="Tools" count={tools.length}>
               {tools.length === 0 ? (
                 otherEngine
@@ -774,8 +634,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                   ))}
                 </div>
               )}
-              {/* Add-ons the chat started with whose tools only the engine knows (Antigravity): one row per add-on, named like
-                  the add-on rows above, saying where it came from. */}
+              {/* Add-ons whose tools only the engine knows: one row each. */}
               {servers.length > 0 && (
                 <div className="mt-1.5 space-y-1.5">
                   {servers.map((sv) => (
@@ -783,8 +642,6 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                       key={`${sv.source}:${sv.plugin ?? ''}:${sv.name}`}
                       variant="item"
                       title={`${sv.name} add-on`}
-                      // WHY so little: "Off" is the app's one word for a switched-off thing, and a plugin's add-on says where it came
-                      // from like a rules file from a folder. Nothing else is claimed.
                       description={!sv.enabled ? 'Off' : sv.source === 'plugin' ? `From the “${sv.plugin}” plugin` : undefined}
                     />
                   ))}
@@ -799,9 +656,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
               )}
             </Group>
 
-            {/* Antigravity's plugins, as its own list printed them. Absent when that list could not be had, rather than "none". */}
-            {/* Absent when that list could not be had (or is empty), rather than "none". WHY no fold of contents: a plugin's
-                rules files, skills and add-ons are each already listed above with "From the “X” plugin"; the row counts them. */}
+            {/* Absent when the list could not be had, rather than "none". No fold: contents are listed above. */}
             {context.plugins && context.plugins.length > 0 && (
               <Group label="Plugins" count={context.plugins.length}>
                 <div className="space-y-1.5">
@@ -828,7 +683,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                       file={file}
                       kind="project"
                       id={context.projectInstructionFiles ? file.path : undefined}
-                      // WHY by folder, not position (Antigravity): several files of the chat's own folder are all "this project".
+                      // By folder, not position: several files can all be "this project".
                       label={instructionLabel(file.path, i === projectFiles.length - 1 || ruleFolder(file.path).join('/') === ruleFolder(projectFiles[projectFiles.length - 1].path).join('/'))}
                       sessionId={sessionId}
                       openFile={openFile}

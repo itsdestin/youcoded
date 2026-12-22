@@ -17,8 +17,7 @@ describe('native compaction budget arithmetic', () => {
   it.each([
     [8192, 2000, 2048, 1548, 256, 5376, 844],
     [32768, 8000, 8192, 6192, 1024, 23040, 3760],
-    // WHY the larger-window triggers moved (2026-12-18): the summarise line is now window - max(15% of window, 16k)
-    // (opencode/pi), so 272k -> 272000-40800-2720-512, 500k -> 500000-75000-5000-512, 1M -> 1000000-150000-10000-512.
+    // The summarise line is window - max(15% of window, 16k), less the other reserves.
     [272000, 8000, 16000, 13107, 2720, 227968, 20000],
     [500000, 8000, 16000, 13107, 5000, 419488, 20000],
     [1000000, 8000, 16000, 13107, 10000, 839488, 20000],
@@ -30,8 +29,8 @@ describe('native compaction budget arithmetic', () => {
   it('reserves room for the reply it actually plans (at most a quarter of the window); honors provider input limits and distinguishes unknown windows', () => {
     expect(planContextBudget({ contextLength: 32768, providerInputLimit: 12000, fixedCost: 1000, summaryOverhead: 512, maxTokens: 64000 }).contextLength).toBe(12000);
     expect(planContextBudget({ contextLength: 32768, fixedCost: 1000, summaryOverhead: 512, maxTokens: 1000 }).replyReserve).toBe(1000);
-    // WHY (2026-12-18): the reserve is the cap actually planned, not a fixed 16k. A 128k-reply model on a 200k window
-    // reserves a quarter of the window (50k), and the summarise line moves down to leave it.
+    // WHY: the reserve is the cap actually planned: a 128k-reply model on 200k reserves a quarter (50k), and
+    // the summarise line moves down to leave it.
     const big = planContextBudget({ contextLength: 200_000, fixedCost: 8000, summaryOverhead: 512, maxTokens: 128_000 });
     expect(big.replyReserve).toBe(50_000);
     expect(big.trigger).toBe(200_000 - 50_000 - 2000 - 512);
@@ -102,9 +101,7 @@ describe('contextBudget', () => {
     expect(contextBudget({ contextLength: 200_000, maxTokens: 16_000 })).toEqual({ replyReserve: 16_000, trimBudget: 182_976, triggerTokens: 150_000 });
   });
   it('unknown window: assumed 32k for the budget math, the output cap left to the manifest — so compaction fires at 14,169, not 24,576', () => {
-    // A cloud model the catalog could not size used to trim its request from
-    // 15,744 tokens while waiting for 24,576 to compact. Pinned exactly so the
-    // change is a stated fact, not a side effect (review finding 5).
+    // A cloud model the catalog cannot size must not trim below its compaction trigger.
     expect(contextBudget({ contextLength: null, maxTokens: 16_000 })).toEqual({ replyReserve: 16_000, trimBudget: 15_744, triggerTokens: 14_169 });
   });
 });
@@ -240,7 +237,8 @@ describe('a session with an unknown window budgets with its profile’s assumpti
     const profile = resolveProfile({ providerType: 'openai-compatible', modelId: 'm', contextLength: null, onThisComputer: false });
     const session = makeSession({ profile, seedBulkHistoryTokens: 20_000, harness: PRODUCTION_RESERVE, model });
     await drainTurn(session, 'continue');
-    // A 32k plan would leave well under 32k for the reply after ~20k of history. (Was 16k; a custom endpoint's cap is now up to 32k, output-cap.ts.)
+    // A 32k plan would leave well under 32k after ~20k of history; a custom endpoint's cap is up to 32k
+    // (output-cap.ts).
     expect(opts[0].maxOutputTokens).toBe(32_000);
   });
 });

@@ -1,14 +1,6 @@
-// answerPlanMenu types into Claude Code's plan menu. The contract under test:
-// a click can only ever pick the row it is labelled with, and when the screen
-// does not confirm a step, the next key (above all Enter) is never sent.
-//
-// Two kinds of fake terminal:
-//  • ReplayCC — a REAL capture (tests/fixtures/plan-menu) that advances to the
-//    next recorded screen when the driver types what the capture typed. Proves
-//    the driver works against Claude Code's real screens.
-//  • ScriptCC — hand-written screens for the situations a capture cannot stage
-//    (cursor already in the text box, options changing under a click, text that
-//    does not echo).
+// answerPlanMenu types into Claude Code's plan menu: a click can only pick the row it is labelled
+// with, and if the screen does not confirm a step, the next key (above all Enter) is never sent.
+// ReplayCC replays real captures (fixtures/plan-menu); ScriptCC stages screens a capture cannot.
 import { describe, it, expect, afterEach } from 'vitest';
 import { answerPlanMenu, sanitizeFeedback, PLAN_TIMING, type PlanDriverIO } from '../src/renderer/state/plan-menu-driver';
 import { parsePlanMenu } from '../src/renderer/parser/plan-menu-parser';
@@ -64,7 +56,7 @@ describe('answerPlanMenu against real Claude Code 2.1.281 captures', () => {
     const res = await answerPlanMenu(menu.signature, { kind: 'choice', number: row.number, label: row.label }, io);
     expect(res).toEqual({ ok: true });
     expect(writes).toEqual(['2']);
-    // What Claude Code did with that "2" in the capture: approved the plan.
+    // In the capture, that "2" approved the plan.
     const results = fx.outcome.exitPlanToolResults as Array<{ is_error: boolean; content: string }>;
     expect(results[0].is_error).toBe(false);
     expect(results[0].content).toMatch(/^User has approved your plan/);
@@ -283,8 +275,7 @@ describe('answerPlanMenu safety on hand-written screens', () => {
   });
 });
 
-// Each check the driver makes before typing, pinned so removing it fails a test
-// (review 2026-09-23, F4 — these were mutation-tested).
+// Each check the driver makes before typing, pinned one by one.
 describe('answerPlanMenu re-checks the screen before every key', () => {
   /** read() walks through `screens` one call at a time, then stays on the last. */
   function sequenceCC(screens: string[]) {

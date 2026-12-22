@@ -1,20 +1,11 @@
-// The busy-app harness: the REAL app shell (App.tsx, every provider it mounts)
-// running under jsdom against the UI Workbench's fake backend
-// (src/renderer/dev/workbench/mock-shim.ts), with several sessions open and a
-// way to push what a live machine pushes — streamed replies, terminal output,
-// file writes — into any of them, plus the counters to see what that redrew.
+// The busy-app harness: the REAL App.tsx shell under jsdom against the workbench
+// mock shim, with several sessions and a way to push streamed replies, terminal
+// output and file writes into any of them, plus render counters.
 //
-// WHY the whole app and not a component: the lag this guards against comes
-// from how the pieces meet (a root re-render reaching every tab, one listener
-// per tab, a timer in a tab nobody can see). A test of one component cannot
-// see any of that, and a new surface mounted in the app is covered by the
-// budgets in tests/busy-app-render-budget.test.tsx without anyone writing a
-// test for it.
-//
-// The test file installs the probes with vi.mock BEFORE anything imports the
-// app (busy-app-probes.tsx says why they live in their own module). Timers must
-// be faked before mountBusyApp: every wait here advances the fake clock, so a
-// 10-second idle costs milliseconds and nothing depends on the machine's load.
+// The whole app, not a component: the lag it guards comes from how pieces meet
+// (root re-renders, per-tab listeners and timers). Install the vi.mock probes
+// (busy-app-probes.tsx) before anything imports the app, and fake timers before
+// mountBusyApp.
 import React from 'react';
 import { vi } from 'vitest';
 import { render, act, fireEvent } from '@testing-library/react';
@@ -23,9 +14,7 @@ import type { MockStore } from '../../src/renderer/dev/workbench/mock-store';
 import { resetSubtreeRenders, subtreeRenders, namedRenders, lastVisible, terminalWrites } from './busy-app-probes';
 
 /** The timers the harness drives. Not React's scheduler (setImmediate /
- *  MessageChannel): faking those would stop React itself.
- *  WHY performance too: animation intervals gate on performance.now(); leaving
- *  it real made hidden animation work depend on host load instead of fake time. */
+ *  MessageChannel). `performance` too: animation intervals gate on it. */
 export const FAKE_TIMERS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
   'requestAnimationFrame', 'cancelAnimationFrame', 'Date', 'performance'] as const;
 
@@ -35,10 +24,8 @@ export const FRAME_MS = 16;
 export interface Reply {
   /** `n` text deltas, one per animation frame (native shape: one partId). */
   words(n: number): Promise<void>;
-  /** Pushes one more delta of the SAME partId into the transcript batcher
-   *  WITHOUT waiting for its animation frame — the delta stays queued so a
-   *  test can land something else (e.g. a hook event) while it is pending.
-   *  See tests/hook-event-transcript-ordering.test.tsx. */
+    /** Pushes another delta of the SAME partId WITHOUT waiting for its animation
+     *  frame, so a test can land something else while it is queued. */
   pushWord(text?: string): void;
   /** A tool call and its result. */
   tool(): Promise<void>;
@@ -73,11 +60,8 @@ export interface BusyApp {
   beginReply(id: string): Promise<Reply>;
   /** PTY bytes for one session. */
   ptyOutput(id: string, data: string): void;
-  /** Fires a PermissionRequest hook event immediately — no frame wait — the
-   *  same way a real ask reaches the reducer (App.tsx's hookHandler dispatches
-   *  hook actions straight to the store; transcript actions wait a frame). Lets
-   *  a test land an ask while a streamed delta is still queued in the batcher.
-   *  See tests/hook-event-transcript-ordering.test.tsx. */
+    /** Fires a PermissionRequest hook event immediately (as a real ask does), while
+     *  a streamed delta may still be queued in the batcher. */
   permissionRequest(id: string, requestId: string, toolName: string, input?: Record<string, unknown>): void;
   /** A Write tool call on a file inside the session's folder (what drives its file list). */
   writeFile(id: string, name: string): Promise<void>;
@@ -94,12 +78,16 @@ export interface BusyApp {
   stripLayoutReads(): { getComputedStyle: number; getBoundingClientRect: number };
   /** Advances the fake clock `ms`, letting frames, timers, promises and effects run. */
   wait(ms?: number): Promise<void>;
+  /** Pushes what the computer pushes: calls every `on.<key>` listener the app holds. */
+  emit(key: string, ...payload: unknown[]): Promise<void>;
+  /** A page reload: the app is torn down and mounted again over the same backend
+   *  and the same browser storage. */
+  reload(): Promise<void>;
 }
 
 // ── storage ─────────────────────────────────────────────────────────────────
-// Node's own experimental `localStorage` global (no backing file) shadows
-// jsdom's and throws on every call; the app reads storage at boot. A fresh
-// in-memory Storage per mount also keeps one test's saved state out of the next.
+// Node's experimental `localStorage` shadows jsdom's and throws; give each mount
+// a fresh in-memory Storage.
 function memoryStorage(): Storage {
   const m = new Map<string, string>();
   return {
@@ -120,11 +108,9 @@ function installStorage(): void {
 }
 
 // ── browser APIs jsdom lacks ────────────────────────────────────────────────
-// Inert on purpose: an IntersectionObserver that never fires keeps folded
-// timelines folded, so counts do not depend on invented layout.
-// Crashes are collected, not swallowed: a subtree that threw into its
-// ErrorBoundary renders nothing, and "renders nothing" meets every budget.
-// mountBusyApp refuses to hand back an app with a tripped boundary.
+// Inert on purpose: an IntersectionObserver that never fires keeps timelines folded.
+// Crashes are collected: a subtree in its ErrorBoundary renders nothing, which
+// would meet every budget.
 const crashes: string[] = [];
 let stubsInstalled = false;
 function installBrowserStubs(): void {
@@ -147,9 +133,7 @@ function installBrowserStubs(): void {
 }
 
 // ── listener accounting ─────────────────────────────────────────────────────
-// Wraps add/removeEventListener on window and document once per file. A Set
-// keyed by (target, type, handler, capture) mirrors the browser's own dedup,
-// so re-adding the same handler does not inflate the count.
+// Keyed like the browser's own dedup, so re-adding a handler is not counted twice.
 const live = new Set<string>();
 const objectIds = new WeakMap<object, number>();
 let nextObjectId = 1;
@@ -186,11 +170,8 @@ function wrapListeners(): void {
 }
 
 // ── the fake backend ────────────────────────────────────────────────────────
-// The workbench shim answers every `on.*` registrar, but only a few can be
-// fired from outside (the rest hand back a no-op unsubscribe). This wraps `on`
-// so EVERY registration is recorded and can be driven, while still forwarding
-// to the shim so its push-on-subscribe channels (chatHydrate, statusData)
-// behave exactly as in the workbench.
+// Wraps `on` so every registration is recorded and can be driven, while still
+// forwarding to the shim so push-on-subscribe channels behave.
 type Cb = (...a: any[]) => void;
 interface Registration { args: unknown[]; cb: Cb }
 const registry = new Map<string, Set<Registration>>();
@@ -253,9 +234,7 @@ function wrapBridge(claude: any, calls: string[]): void {
 }
 
 // ── layout-read accounting ──────────────────────────────────────────────────
-// Counts getComputedStyle / getBoundingClientRect calls on elements inside the
-// session strip. jsdom has no layout, but a call is a call: in a browser each is
-// a forced style/layout when anything is dirty, which a plain switch always is.
+// Each such call on the session strip is a forced style/layout in a browser.
 const stripReads = { getComputedStyle: 0, getBoundingClientRect: 0 };
 let readsWrapped = false;
 const inStrip = (el: unknown) => el instanceof Element && !!el.closest('[data-session-strip]');
@@ -291,40 +270,18 @@ async function drive<T>(p: Promise<T>): Promise<T> {
 }
 
 // ── draining the real scheduler ─────────────────────────────────────────────
-// WHY this exists (found 2026-09-26): a render React schedules at background/
-// idle priority (e.g. for a tab that just started "thinking" off-screen) is
-// NOT flushed by act()+fake timers — it runs on React's own scheduler, a REAL
-// MessageChannel macrotask, deliberately left un-faked (see FAKE_TIMERS above:
-// faking it would stop React itself). Under CPU contention that macrotask can
-// still be queued at the moment a test calls resetCounts() to open its next
-// measurement window; it then fires and commits DURING that window's wait(),
-// miscounted as a render the window's own action caused, instead of being
-// setup's own tail. Reproduced directly: looping
-// "hidden tabs that are thinking run no timer that redraws them" under heavy
-// CPU contention (12 parallel `vitest run`s + 40 CPU spin loops) failed this
-// exact assertion (1 stray render in each of the 2 hidden tabs) in 1 of 12
-// runs; 0 of 36 after this fix, under the same load. Raising the budget would
-// only hide the real bug the test exists to catch.
-//
-// `setImmediate` is a real Node macrotask and is never in FAKE_TIMERS, so it
-// always runs strictly after any MessageChannel task already queued —
-// awaiting one (inside act, so a commit it causes is applied and counted
-// immediately) forces that queued work to finish. Looping until the render
-// totals stop moving handles a chunk of work that reschedules another chunk
-// (React's own time-slicing).
+// React's idle-priority renders run on a real MessageChannel macrotask that
+// act()+fake timers do not flush; under CPU load one can leak into the next
+// measurement window. Drain until render totals stop moving. Do not raise the
+// render budget instead.
 function totalRenders(): number {
   let n = window.__appInnerProfile?.appInnerRenders ?? 0;
   for (const m of Object.values(subtreeRenders)) for (const v of m.values()) n += v;
   return n;
 }
 //
-// WHY a quiet streak plus a MessageChannel hop (2026-10-01, macOS CI: the same
-// 1-stray-render failure came back): Node does not order a MessagePort message
-// against setImmediate — on a loaded machine React's queued task can still be
-// pending when one setImmediate has run, so "unchanged after one hop" stopped
-// the drain early. Each hop now also round-trips a MessageChannel (the
-// transport React's scheduler itself uses), and the drain ends only after
-// several consecutive hops with no new render.
+// A quiet streak plus a MessageChannel hop: Node does not order MessagePort
+// messages against setImmediate, so one quiet hop can end the drain early.
 const DRAIN_QUIET_HOPS = 5;
 async function drainScheduledWork(): Promise<void> {
   let last = totalRenders();
@@ -347,23 +304,21 @@ async function drainScheduledWork(): Promise<void> {
 let seq = 0;
 const CWD = '/home/destin/busy-app';
 
-/** Mounts <App/> with ONE session, then opens the rest the way the app opens
- *  them (session.create → on.sessionCreated), so everything a new tab
- *  attaches is attached through the real path. Ends on the FIRST session,
- *  settled, with every counter at zero.
+/** Mounts <App/> with ONE session, opens the rest through the real
+ *  session.create path, and ends on the first, settled, counters zeroed.
  *
- *  `beforeMount`, if given, runs right after the bridge is wrapped but before
- *  <App/> renders — the only window to swap in a test double for something
- *  App reads once on mount (e.g. `window.claude.window.onCloseRequest`, which
- *  App subscribes to in a `useEffect` with an empty dep array, so patching it
- *  AFTER mount would be too late). Replace the whole namespace object
- *  (`claude.window = {...}`), never a single member on it
- *  (`claude.window.onCloseRequest = fn`) — every namespace off `claude` is a
- *  caching catch-all Proxy with no `set` trap (mock-shim.ts's withCatchAll),
- *  so a member write silently lands on the Proxy's own throwaway target and
- *  the `get` trap goes on answering from its closed-over impl forever. */
+ *  `beforeMount` runs after the bridge is wrapped and before <App/> renders, for
+ *  doubles App reads once on mount. Replace a whole namespace
+ *  (`claude.window = {...}`), never one member: namespaces are catch-all Proxies
+ *  with no `set` trap, so a member write is silently ignored. */
 export async function mountBusyApp(
-  { sessions, beforeMount }: { sessions: number; beforeMount?: (claude: any) => void },
+  { sessions, beforeMount, firstScreenOnly, strict }: {
+    sessions: number; beforeMount?: (claude: any) => void;
+    /** Mount under React.StrictMode, which runs state updaters twice: shows one that does more than compute. */
+    strict?: boolean;
+    /** Hand back right after the first render: for a screen with no chats to open (first-run setup). */
+    firstScreenOnly?: boolean;
+  },
 ): Promise<BusyApp> {
   installStorage();
   installBrowserStubs();
@@ -395,10 +350,11 @@ export async function mountBusyApp(
   // The real mount point: several menus portal to #root (not body) so they
   // inherit the theme — the session strip's All Sessions menu among them.
   document.getElementById('root')?.remove();
-  const root = document.createElement('div');
+  let root = document.createElement('div');
   root.id = 'root';
   document.body.appendChild(root);
-  await act(async () => { render(<App />, { container: root }); });
+  let view!: ReturnType<typeof render>;
+  await act(async () => { view = render(strict ? <React.StrictMode><App /></React.StrictMode> : <App />, { container: root }); });
   await wait(500);
 
   // A Claude Code session is "Initializing…" until its first hook event.
@@ -406,10 +362,10 @@ export async function mountBusyApp(
     fire('hookEvent', () => true, { type: 'SessionStart', sessionId: id, payload: {} });
   });
   const sessionIds = ['busy-1'];
-  await ready('busy-1');
+  if (!firstScreenOnly) await ready('busy-1');
   await wait(500);
   const listenersAfterOpening = [listenersByType()];
-  for (let i = 2; i <= sessions; i++) {
+  for (let i = 2; i <= sessions && !firstScreenOnly; i++) {
     const provider = i % 2 === 0 ? 'native' : 'claude';
     const created: any = await drive((window.claude as any).session.create({
       name: `session ${i}`, cwd: CWD, provider, harnessId: provider === 'native' ? 'coder' : undefined,
@@ -437,6 +393,24 @@ export async function mountBusyApp(
     listenersAfterOpening,
     bridgeCalls,
     wait,
+
+    async emit(key, ...payload) {
+      await act(async () => { fire(key, () => true, ...payload); });
+      await wait(500);
+    },
+
+    async reload() {
+      await act(async () => { view.unmount(); });
+      registry.clear();
+      lastVisible.clear();
+      // A new mount node: React refuses a second root on the old one.
+      root.remove();
+      root = document.createElement('div');
+      root.id = 'root';
+      document.body.appendChild(root);
+      await act(async () => { view = render(<App />, { container: root }); });
+      await wait(1000);
+    },
 
     async beginReply(id) {
       const n = ++seq;
@@ -531,6 +505,7 @@ export async function mountBusyApp(
     },
   };
 
+  if (firstScreenOnly) return app;
   await app.switchTo(sessionIds[0]);
   await wait(3000);
   await app.resetCounts();

@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// The sound box (card #267 task 8; approved pictures design3-media-sound-card-a-two-lines and design5 phone): file line over play, wave and time.
-// Covers reading a sound call, the box's states, one sound at a time, phone rules, and the failure notices that say "sound".
-import React from 'react';
+// The sound box: reading a sound call, its states, one sound at a time, phone rules, failure notices.
 import '@testing-library/jest-dom/vitest';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

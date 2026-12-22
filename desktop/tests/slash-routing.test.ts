@@ -1,8 +1,5 @@
-// WHERE a dispatcher result goes. Two call sites consumed this decision
-// independently (InputBar and App.runSlashResult) and each checked `handled`
-// BEFORE `nativeAction` — which was fine while every native action was also a
-// recognized command, and became a bug the moment /skill-name started riding the
-// handled:false branch. One pure function now owns the ordering.
+// WHERE a dispatcher result goes, one pure function for InputBar and App.runSlashResult: `nativeAction` must be
+// checked before `handled` (/skill-name rides the handled:false branch).
 import { describe, it, expect } from 'vitest';
 import { routeSlashResult } from '../src/renderer/state/native-slash-actions';
 

@@ -1,41 +1,21 @@
 // "Restart the app" (a setting that needs a restart to apply) and the one quit path.
 //
-// WHY (Task 6 fix round 6, I-B): the restart used to be `app.relaunch(); app.exit(0)`. exit()
-// skips before-quit, so the quit gate never ran and no page's unload guard was consulted —
-// unsaved edits were dropped without a word. A restart is now an ordinary quit that remembers to
-// start the app again: the gate runs, and with unsaved files the person gets the usual list
-// (unsaved-quit.ts) — a restart it holds is forgotten (Discard and quit then quits).
-//
-// WHY the relaunch waits for will-quit: Electron's relaunch() schedules a start
-// for whenever this instance exits — even much later. Called any earlier, a quit that was then
-// cancelled (a window vetoed it) left a restart armed for the next, unrelated quit. So a go
-// only marks the restart; `onWillQuit` (Electron's will-quit, which fires only when the quit is
-// really happening) relaunches.
-//
-// WHY a watchdog: once teardown has run, a window whose renderer hangs would
-// keep the app alive forever, with every session already stopped: a quit (or restart) that never
-// finishes. So every quit that goes on after teardown — the one gatedQuit itself re-issues, and
-// any the person repeats — arms a 10 s watchdog: if a window is still open then, the app exits
-// (relaunching first for a restart, since exit skips will-quit). That is safe then: teardown is
-// done, and an Office document's edits are in its recovery journal.
-// The one exception is a RESPONSIVE window with unsaved edits (a file edited, or a draft parked,
-// after the gate's check): it is never forced. Such a quit is refused on the spot —
-// "Your chats have stopped. Save the file, then quit again." (plus "YouCoded will quit instead of
-// restarting." when it was a restart, which it no longer is) — and every repeat without saving
-// shows that again, never nothing. Once the file is saved (or discarded) the next quit finishes.
+// A restart is an ordinary quit, never exit(): exit() skips before-quit and drops unsaved edits.
+// relaunch() waits for will-quit: called earlier, a vetoed quit leaves a restart armed for a later one.
+// After teardown a watchdog force-exits hung windows, but never a responsive one with unsaved edits.
 import { app, BrowserWindow } from 'electron';
 import { log } from './logger';
 import { relaunchApp } from './linux-relaunch';
 import { internalAppQuit, takeInternalQuit } from './internal-quit';
 import { refuseQuitForUnsaved } from './unsaved-quit';
 
-// #183 T3: what the process does as it really exits. 'relaunch' is today's restart; 'install' is a
-// person's quit that also installs a downloaded update; 'install-relaunch' is Restart to update.
+// What the process does as it exits: 'install' is a person's quit that also installs a downloaded
+// update; 'install-relaunch' is Restart to update.
 export type ExitAction = 'none' | 'relaunch' | 'install' | 'install-relaunch';
 let restartRequested = false;
 let exitAction: ExitAction = 'none';
 // Restart to update asked (consumed by the next gatedQuit), with the sessions to untrack once the
-// unsaved-files gate has passed (review F6: a held restart must leave them tracked).
+// unsaved-files gate has passed (a held restart must leave them tracked).
 let installRestartRequested = false;
 let installRestartInstalls = true; // false = the update was already installed (Linux package, interactive installer)
 let untrackAfterGate: string[] | null = null;
@@ -52,7 +32,7 @@ export function requestRestart(quit: () => void): void {
   internalAppQuit(quit);
 }
 
-/** Restart to update: quit through the normal path and install + reopen at exit (#183 T3). `untrack` is
+/** Restart to update: quit through the normal path and install + reopen at exit. `untrack` is
  *  applied only when the unsaved-files gate lets the quit go on, so a held quit keeps sessions tracked. */
 export function requestInstallRestart(quit: () => void, untrack: string[], installsAtExit = true): void {
   installRestartRequested = true;
@@ -144,7 +124,7 @@ export async function gatedQuit(deps: GatedQuitDeps): Promise<void> {
   else if (restart) exitAction = 'relaunch';
   // Decided AFTER the gate: the person may have spent a while on the unsaved list. SIGTERM/SIGINT never
   // come through here at all, so they can never install.
-  // WHY only from 'none' (review): a second quit while an earlier one already set 'relaunch' or
+  // WHY only from 'none': a second quit while an earlier one already set 'relaunch' or
   // 'install-relaunch' must not downgrade it into a plain install.
   else if (!internal && exitAction === 'none' && d.quitInstallAllowed()) exitAction = 'install';
   await d.shutdown().finally(() => d.quit());
@@ -155,7 +135,7 @@ function refusedAfterTeardown(d: Deps): boolean {
   const relaunching = exitAction === 'relaunch' || exitAction === 'install-relaunch';
   const refused = d.refuseForUnsaved({ afterTeardown: true, restartDropped: restartDropped || relaunching });
   if (!refused) return false;
-  // WHY (review F7): the update still installs, the app just does not reopen.
+  // The update still installs, the app just does not reopen.
   if (exitAction === 'relaunch') { exitAction = 'none'; restartDropped = true; }
   else if (exitAction === 'install-relaunch') { exitAction = 'install'; restartDropped = true; }
   return true;

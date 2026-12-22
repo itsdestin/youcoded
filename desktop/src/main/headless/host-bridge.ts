@@ -1,17 +1,9 @@
 // host-bridge.ts — the headless backend's line to the app that started it.
 //
-// WHY (2026-10-14, Android clean rebuild P1): on a phone the backend is a plain Node process the
-// Android app starts. Things only the phone can do — open a link in the browser, keep the CPU
-// awake, show a notification, pick a file — are asked of the app over one local socket, one JSON
-// object per line: {id, method, params} → {id, result} | {id, error}. The app names the socket in
-// YOUCODED_HOST_SOCKET (a Linux abstract socket name, written "@name"). Without it (the backend run
-// on a laptop for testing) every call answers locally: links are printed, the rest are no-ops.
-//
-// The iPhone app (2026-11-25, card #89) names a loopback port instead: YOUCODED_HOST_SOCKET="tcp:<port>". WHY not a
-// socket file there: iOS has no abstract sockets, and a socket FILE's path must fit in 104 bytes, which an app's
-// container path (and every simulator path) can exceed. Other apps on a phone can reach loopback ports, so the
-// first line the backend sends is this run's host token (YOUCODED_HOST_TOKEN); the app drops a connection that
-// does not open with it.
+// Phone-only things (browser, wake lock, notifications, file picker) are asked of the app over a
+// local socket, one JSON object per line: {id, method, params} → {id, result} | {id, error}.
+// YOUCODED_HOST_SOCKET is "@name" (Linux abstract socket), or "tcp:<port>" on iOS, which has no
+// abstract sockets; there the first line sent is the run's host token. Unset (laptop): no host.
 import net from 'net';
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
@@ -29,7 +21,6 @@ function socketPath(): string | null {
   return name.startsWith('@') ? `\0${name.slice(1)}` : name;
 }
 
-/** The loopback port of an app that listens on TCP (the iPhone app), or null. */
 function tcpPort(target: string): number | null {
   const m = /^tcp:(\d{1,5})$/.exec(target);
   return m ? Number(m[1]) : null;
@@ -39,23 +30,17 @@ function tcpPort(target: string): number | null {
 const HOST_TOKEN = process.env.YOUCODED_HOST_TOKEN ?? '';
 delete process.env.YOUCODED_HOST_TOKEN;
 
-/** Which phone system the app that started this backend runs on, or null on a computer. WHY a function, not process.platform: on Android
- *  the bundled Node reports "linux"; on the iPhone nodejs-mobile reports "ios". The app may also say so itself
- *  (YOUCODED_HOST_OS), which is how a laptop test run imitates either phone. */
+/** The phone OS, or null on a computer. Android's Node reports "linux", so process.platform is
+ *  not enough; YOUCODED_HOST_OS lets a laptop test imitate a phone. */
 export function hostOs(): 'android' | 'ios' | null {
   const said = process.env.YOUCODED_HOST_OS;
   if (said === 'ios' || said === 'android') return said;
   if ((process.platform as string) === 'ios') return 'ios';
-  // No app on the other end and nothing said: a computer (or a laptop test run of the headless backend).
   return hasHost() || process.env.YOUCODED_HEADLESS_PORT ? 'android' : null;
 }
 
-/** Can this device start other programs at all (Claude Code, a terminal, git, a shell command)?
- *  WHY this exists (2026-11-25, iPhone app, card #89): iOS forbids an app from starting any program, so on an
- *  iPhone the backend runs alone inside the app. Everything that is "the app runs a program" — Claude Code
- *  sessions, the terminal, git, shell commands, local models — cannot exist there, and each of those features asks
- *  this ONE question instead of guessing. True on every computer and on Android (which bundles its programs).
- *  The page learns the same answer as `capabilities.programs` (shared/capabilities.ts). */
+/** Can this device start other programs? iOS forbids it; every feature that needs one asks this
+ *  ONE question. The page sees it as `capabilities.programs`. */
 export function canRunPrograms(): boolean {
   return process.env.YOUCODED_HOST_OS !== 'ios' && (process.platform as string) !== 'ios';
 }
@@ -95,9 +80,7 @@ function connect(): Promise<net.Socket | null> {
       for (const p of pending.values()) p.reject(new Error('The app stopped answering.'));
       pending.clear();
       resolve(null);
-      // WHY reconnect when someone is listening for the app's events (2026-11-25, iPhone app): iOS can cut this
-      // line while the app is suspended. A call would reconnect by itself, but the event that matters most arrives
-      // exactly then — "the app is back on screen" — and nobody would be connected to hear it.
+      // iOS can cut the line while suspended; listeners must reconnect to hear "back on screen".
       if (eventListeners.size > 0) { const t = setTimeout(() => { void connect(); }, 1000); t.unref?.(); }
     };
     s.on('error', fail);
@@ -111,9 +94,8 @@ export function hasHost(): boolean {
   return socketPath() !== null;
 }
 
-/** Ask the host app to do something only it can. Rejects when the host refuses or is gone. */
-/** `timeoutMs`: how long to wait for the answer. The default suits a quick request; a few are long by nature (the
- *  iPhone's Python runs a whole program in the page before it answers). */
+/** Ask the host app to do something only it can. Rejects when the host refuses or is gone.
+ *  Some calls are long (iPhone Python runs a whole program first), hence `timeoutMs`. */
 export async function hostCall<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = HOST_CALL_TIMEOUT_MS): Promise<T> {
   const s = await connect();
   if (!s) throw new Error(`No host app to handle ${method}.`);
@@ -129,11 +111,8 @@ export async function hostCall<T = unknown>(method: string, params: Record<strin
   });
 }
 
-/** Make sure the line to the app really carries messages, and replace it if it does not. Says what it found.
- *  WHY (2026-12-04, iPhone, see pause-watch.ts): after iOS pauses the app, this socket can look open from here and
- *  carry nothing, so the app's "back on screen" message never arrives. The test is to ask the app anything and see
- *  whether ANY answer comes back (a refusal counts). Silence closes the socket, which reconnects through `fail`;
- *  the app repeats "back on screen" to every new connection, so nothing is missed. */
+/** After an iOS pause the socket can look open and carry nothing (see pause-watch.ts). Ping:
+ *  any answer, even a refusal, counts; silence drops and reconnects. */
 export async function refreshHostLine(timeoutMs = 3000): Promise<'no-app' | 'answering' | 'reconnecting'> {
   if (!hasHost()) return 'no-app';
   const s = socket;
@@ -155,14 +134,13 @@ export async function refreshHostLine(timeoutMs = 3000): Promise<'no-app' | 'ans
   return 'reconnecting';
 }
 
-/** Fire-and-forget form for calls whose answer nobody waits on (keep-awake, notifications). */
+/** Fire-and-forget form. */
 export function hostNotify(method: string, params: Record<string, unknown> = {}): void {
   if (!hasHost()) return;
   void hostCall(method, params).catch((e) => console.warn(`[host-bridge] ${method} failed:`, e instanceof Error ? e.message : e));
 }
 
-/** WHY (2026-11-01 phone test): after a web sign-in (Claude, ChatGPT) the person was stranded on the browser's
- *  "you can close this window". Tell the app to bring YouCoded back to the front. No-op on a computer. */
+/** After a web sign-in the phone stays on the browser; bring the app back. */
 export function returnToApp(): void {
   hostNotify('bringToFront');
 }

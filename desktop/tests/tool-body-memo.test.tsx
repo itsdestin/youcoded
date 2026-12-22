@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// Perf pin: re-rendering a tool card must not re-split its whole output. Output boxes (Bash),
-// Grep and Glob cards used to split/filter the full response on every render though they draw a
-// slice; the split now happens once per response.
-import React from 'react';
+// Re-rendering a tool card must not re-split its whole output: once per response.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import ToolBody from '../src/renderer/components/tool-views/ToolBody';

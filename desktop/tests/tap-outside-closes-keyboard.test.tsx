@@ -2,7 +2,7 @@
 // iPhone: no Done bar above the keyboard, so a tap on the conversation (not on a control) must put it away.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, fireEvent, cleanup } from '@testing-library/react';
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 
 vi.mock('../src/renderer/android-page', () => ({ phoneOs: () => 'ios', isAndroidAppPage: () => true }));
 import { shouldDismissKeyboard, useTapOutsideClosesKeyboard } from '../src/renderer/hooks/use-tap-outside-closes-keyboard';

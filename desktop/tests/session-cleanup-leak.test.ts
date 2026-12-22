@@ -1,6 +1,5 @@
-// R-4: open and close 50 chats through the real SessionManager and the real per-chat owners; nothing may be left behind.
-// WHY (L-3, Destin 2026-11-18): this test blocks merging (it runs in verify.sh like every other test). It counts items,
-// never milliseconds, so a loaded machine cannot make it flaky.
+// Open and close 50 chats through the real SessionManager and per-chat owners; nothing may be left. It
+// counts items, never milliseconds, so load cannot make it flaky.
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -57,8 +56,7 @@ describe('the leak check itself', () => {
     expect(activeResources()).not.toEqual(before); // really in flight at the first look
     expect(await settledResources(before)).toEqual({});
     await reading;
-    // WHY twenty, against a timer that ends meanwhile: the test runner has timers of its own in the count, and on a busy machine one of
-    // them ended here and hid a single leaked one (2026-12-21).
+    // Twenty timers, not one: the runner's own timers are in the count and one ending could hide a single leak.
     const other = new Promise<void>((r) => { setTimeout(r, 5); });
     const withOther = activeResources();
     const leaked = Array.from({ length: 20 }, () => setInterval(() => {}, 60_000));

@@ -1,9 +1,5 @@
-// Keeps the iPhone screen on while any chat's assistant is writing a reply (approved by Destin, 2026-12-19).
-// WHY: a locked iPhone suspends the app within seconds, which cuts a reply off mid-sentence. The backend already
-// has ONE source of truth for "a reply is in progress" for every chat kind (provider chats and Claude Code box chats):
-// SessionRecords' `working` fact, folded from user-message / turn-complete / user-interrupt / session-error / stop
-// events and cleared when the chat closes (drop). This watches it and drives the same phone call the box's first-time
-// setup uses (powerSaveBlocker -> 'keepAwake' host call -> UIApplication.isIdleTimerDisabled).
+// Keeps the iPhone screen on while any chat is writing a reply: a locked iPhone suspends the app within seconds.
+// Driven by SessionRecords' `working` fact, through powerSaveBlocker -> the 'keepAwake' host call.
 
 /** No reply progress for this long and the hold is let go: a stuck hold would drain the battery with the screen on. */
 export const KEEP_AWAKE_CAP_MS = 30 * 60_000;

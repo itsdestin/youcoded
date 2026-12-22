@@ -1,9 +1,5 @@
-// One chat's thinking policy at request time: reads the model's facts, applies the effective effort
-// (see wire.ts for the contract) and learns from a refused level.
-//
-// WHY a class in its own file: harness-session.ts is 4,700 lines and holds three other helpers'
-// in-flight changes; its edits for this feature stay to a handful of call lines and everything with
-// logic lives here, testable without a model.
+// One chat's thinking policy at request time: model facts, effective effort (see wire.ts) and levels
+// learned from refusals. Separate so it is testable without a model.
 import type { LanguageModel } from 'ai';
 import type { ModelBinding } from '../../../shared/provider-types';
 import type { ChatEffort, EffortLevel, ReasoningFacts, ReasoningLevel } from '../../../shared/reasoning-types';
@@ -13,13 +9,13 @@ import { mergeProviderOptions, optionsKeyOf, planFor, resolveRequestReasoning, t
 import { REASONING_LEVELS } from '../../../shared/reasoning-types';
 
 export interface SessionReasoningWiring {
-  /** What the catalogs say about this binding's thinking; null = not said. Must not throw (a failure reads as null). */
+  // null = not said; must not throw.
   factsFor: (binding: ModelBinding) => Promise<ReasoningFacts | null>;
-  /** The chat's saved choice, read at request time so a picker change applies to the next step. */
+  // Read at request time so a picker change applies to the next step.
   chatEffort: () => ChatEffort;
 }
 
-/** Text of a failure including the provider's response body, where a refused level is named. */
+// Includes the response body, where a refused level is named.
 function errorText(err: unknown): string {
   const e: any = (err as any)?.lastError ?? err;
   const parts = [typeof e === 'string' ? e : e?.message, typeof e?.responseBody === 'string' ? e.responseBody : undefined,
@@ -30,9 +26,9 @@ function safeJson(x: unknown): string | undefined { try { return JSON.stringify(
 
 export class SessionReasoning {
   private facts = new Map<string, ReasoningFacts | null>();
-  /** Levels a route told us it accepts after refusing one (per binding), replacing the catalog's list. */
+  // Levels a route accepts after refusing one, per binding.
   private learned = new Map<string, ReasoningLevel[]>();
-  /** The level the last request actually asked for, so a refusal can be tied to it. */
+  // So a refusal can be tied to what was sent.
   private lastSent: { route: string; level: ReasoningLevel } | undefined;
 
   constructor(
@@ -48,8 +44,7 @@ export class SessionReasoning {
     if (!this.facts.has(key)) {
       let got: ReasoningFacts | null = null;
       try { got = (await this.wiring?.factsFor(b)) ?? null; } catch { got = null; }
-      // A null answer is not cached: the catalog may simply not have loaded yet (offline start-up),
-      // and caching "unknown" would hide the facts for the rest of the chat.
+      // Null is not cached: the catalog may not have loaded yet.
       if (got) this.facts.set(key, got); else return undefined;
     }
     const f = this.facts.get(key);
@@ -58,20 +53,17 @@ export class SessionReasoning {
     return learned ? { ...f, levels: learned } : f;
   }
 
-  /** The facts for the current binding (for the picker), without learned narrowing. */
+  // Without learned narrowing (for the picker).
   async currentFacts(): Promise<ReasoningFacts | undefined> { return this.factsOf(this.binding()); }
 
-  /**
-   * Provider options for one request. `model` is the SDK model (its `provider` string names the
-   * options key of openai-compatible clients). `helper` = a title or summary request: the lowest
-   * thinking the model allows, never the chat's level. A specialist doing real work is NOT a helper.
-   */
+  /** Provider options for one request. `helper` = a title or summary request (lowest thinking, never
+   * the chat's level); a specialist is not a helper. */
   async optionsFor(o: { model: LanguageModel; maxOutputTokens?: number; stepEffortOverride?: EffortLevel; helper?: boolean }): Promise<ReasoningProviderOptions> {
     if (!this.wiring) return {};
     const b = this.binding();
     const facts = await this.factsOf(b);
     if (!facts) { this.lastSent = undefined; return {}; }
-    // THE CONTRACT: effort used = stepEffortOverride ?? chatEffort (helpers: the model's lowest level).
+    // Effort = stepEffortOverride ?? chatEffort.
     const effort: ChatEffort = o.helper
       ? (lowestEffort(facts) ?? 'auto')
       : (o.stepEffortOverride ?? this.wiring.chatEffort());
@@ -85,17 +77,9 @@ export class SessionReasoning {
     return out;
   }
 
-  /**
-   * The thinking level a "retry with less thinking" should ask for, or `undefined` when no level would make the
-   * request any different from the chat's own (F5/F6/F11 of the 2026-12-18 review).
-   * WHY each rule:
-   *  - nothing known about the model -> undefined: never guess an "off" form (Claude Opus 5.5 and Fable answer 400 to
-   *    `thinking:disabled`); the retry then only raises the reply cap.
-   *  - Anthropic -> the lowest LEVEL, never "off": Anthropic does not allow thinking to be switched off and on again in
-   *    the middle of one assistant turn (a tool loop), so the retry keeps thinking on, at its weakest.
-   *  - everyone else -> "off" when the model can turn it off, else its lowest level.
-   *  - the request is compared with what the chat's own level would send; identical = a wasted full-allowance retry.
-   */
+  /** Level for a "retry with less thinking", or undefined when nothing would differ from the chat's own
+   * request (a wasted retry). Unknown model: never guess "off" (some Claude answers 400). Anthropic:
+   * lowest level, since thinking cannot be toggled mid-turn. Others: "off" if possible, else lowest. */
   async retryEffort(o: { model: LanguageModel; maxOutputTokens?: number }): Promise<EffortLevel | undefined> {
     if (!this.wiring) return undefined;
     const b = this.binding();
@@ -110,18 +94,13 @@ export class SessionReasoning {
     return build(candidate) === build(this.wiring.chatEffort()) ? undefined : candidate;
   }
 
-  /** Merge into a request's own providerOptions (the request's own values win on a clash). */
+  // The request's own values win.
   merge(base: ReasoningProviderOptions | undefined, extra: ReasoningProviderOptions): ReasoningProviderOptions | undefined {
     return Object.keys(extra).length === 0 ? base : mergeProviderOptions(base, extra);
   }
 
-  /**
-   * A failed request: was it the provider refusing the thinking level we sent? If so, remember which
-   * levels the route accepts (Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/turn_recovery.py:659 — read them from the message, else drop the
-   * refused level and everything stronger) and answer true ONCE so the caller retries the step.
-   * A second refusal at a different level is allowed to learn again; the same level is never retried,
-   * so a refusal that does not change the request ends the turn with the provider's own error.
-   */
+  /** Was this failure the provider refusing our thinking level? If so learn the accepted levels and
+   * return true once so the step retries; the same level is never retried. */
   noteRejection(err: unknown): boolean {
     const sent = this.lastSent;
     if (!sent) return false;
@@ -131,7 +110,7 @@ export class SessionReasoning {
     const known = this.facts.get(sent.route)?.levels ?? [];
     const pool = listed.length > 0 ? listed : known.filter((l) => REASONING_LEVELS.indexOf(l) < REASONING_LEVELS.indexOf(sent.level));
     if (pool.length === 0) return false;
-    // The retry must ask for something different, or it would fail the same way.
+    // Must ask something different.
     if (clampLevel(sent.level, pool) === sent.level) return false;
     this.learned.set(sent.route, pool);
     this.lastSent = undefined;

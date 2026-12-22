@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// A failed read of the model lists must say so, not look like "nothing is set up".
-// WHY (error inventory 2026-09-10, rows 33 and the new-session form): both surfaces turned a
-// failed read into two empty lists. The new-session form then kept Create greyed out with no
-// reason; Assistant settings' "Default model" row judged the saved default against empty lists.
-import React, { useState } from 'react';
+// A failed read of the model lists must say so, not look like "nothing is set up" (greyed Create with
+// no reason; a saved default judged against empty lists).
+import { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { useNativeBinding, NativeExtras } from '../src/renderer/components/RuntimeBinding';
@@ -35,6 +33,30 @@ describe('new-session form when the model lists will not load', () => {
     await waitFor(() => expect(screen.queryByText(/Couldn't load your models/)).toBeNull());
     expect(list).toHaveBeenCalledTimes(2);
   });
+});
+
+it('lists a model that finished downloading while the form was open, so it can be started', async () => {
+  let progress: (p: { state: string }) => void = () => {};
+  const model = { id: 'tiny', providerId: 'local', label: 'Tiny' };
+  const catalog = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([model]);
+  (globalThis as any).window.claude = {
+    capabilities: DESKTOP_WINDOW_CAPABILITIES,
+    native: { supported: true },
+    providers: { list: vi.fn().mockResolvedValue([{ id: 'local', label: 'Local', ready: true, type: 'local-engine' }]), catalog },
+    models: {
+      memoryCheck: vi.fn().mockResolvedValue(null),
+      onDownloadProgress: (cb: typeof progress) => { progress = cb; return () => {}; },
+    },
+  };
+  function Form() {
+    const nb = useNativeBinding({ active: true, runtime: 'native', binding: { providerId: 'local', modelId: 'tiny' }, setBinding: () => {} });
+    return <div data-testid="form">{nb.nativeCreateBlocked ? 'blocked' : 'can start'}</div>;
+  }
+  render(<Form />);
+  await waitFor(() => expect(catalog).toHaveBeenCalledTimes(1));
+  expect(screen.getByTestId('form').textContent).toBe('blocked');
+  act(() => progress({ state: 'done' }));
+  await waitFor(() => expect(screen.getByTestId('form').textContent).toBe('can start'));
 });
 
 function Probe() {

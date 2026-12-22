@@ -1,38 +1,24 @@
-// The arcade's data boundary (spec §6.1, §6.5, §6.6).
-//
-// Everything here is a PURE function from what the server said to what a screen
-// renders, plus the type of the `window.claude.arcade` bridge. It lives apart
-// from ArcadeShell so the mapping can be tested directly: two of the three bugs
-// found in this feature were states that only exist in the real app, and those
-// are exactly the states a pure function can be handed on purpose.
-//
-// THE RULE THIS FILE ENFORCES: scores cross the wire as raw NUMBERS. "31 pipes"
-// and "12,480" are a particular game's own words and come from its entry in
-// game-registry.ts. Main and the Worker never learn a game's vocabulary, so
-// adding a game is a renderer-only change.
+// Pure mappings from server data to screen data, plus the `window.claude.arcade` type. Scores
+// cross the wire as raw NUMBERS; a game's wording comes from game-registry.ts, so adding a game
+// is renderer-only.
 
 import type { GameBoard, GameScoreRow } from '../../state/marketplace-api-client';
 import type { ArcadeStatus } from './ArcadePicker';
 import type { LeaderboardRow } from './Leaderboard';
 import { GAMES, type GameDefinition } from './game-registry';
 
-// Local mirror of the renderer/main ApiResult shape — the same convention
-// GameLobby.tsx uses, because the canonical declaration lives in main/ and the
-// renderer must not import across that boundary.
+// Mirrors main's ApiResult, which the renderer cannot import.
 type ApiResult<T> =
   | { ok: true; value: T }
   | { ok: false; status: number; message: string };
 
-/** A board plus, when it is a remembered copy served because the live fetch
- *  failed, WHEN we fetched it. `cachedAt: null` means fresh. */
-export interface BoardResult {
+/** `cachedAt` null = fresh. */
+interface BoardResult {
   board: GameBoard;
   cachedAt: number | null;
 }
 
-/** What `window.claude.arcade` provides. Optional at every level: the workbench
- *  installs a fake, Electron and remote access install the real thing, and any
- *  surface that has neither must still render a playable picker (§4.2). */
+/** Optional at every level; with none the picker still renders. */
 export interface ArcadeApi {
   status: () => Promise<ApiResult<Record<string, GameScoreRow>>>;
   leaderboard: (game: string) => Promise<ApiResult<BoardResult>>;
@@ -48,9 +34,7 @@ export function readFailure(r: { ok: boolean; status?: number; message?: string 
   return r.message || 'the scores service did not answer';
 }
 
-/** Server bests, reduced to plain numbers keyed by game id. Rows for games this
- *  build doesn't have are dropped rather than carried — an old score for a
- *  removed game is not something any screen can render. */
+/** Rows for games this build lacks are dropped. */
 export function serverBests(scores: Record<string, GameScoreRow>): Record<string, number> {
   const known = new Set(GAMES.map((g) => g.id));
   const out: Record<string, number> = {};
@@ -60,18 +44,10 @@ export function serverBests(scores: Record<string, GameScoreRow>): Record<string
   return out;
 }
 
-/** ONE best per game, from the two places a best can live.
- *
- *  Takes the HIGHER of the server's number and this computer's, and that is not
- *  a tie-break dodge — either can legitimately be ahead. The server is ahead
- *  when you played on your phone; this computer is ahead when you played
- *  offline and the run has not been published yet. Taking the max is the only
- *  rule that never shows you a number LOWER than one you have already seen,
- *  which is the thing a player would read as "it lost my score".
- *
- *  Every game in the arcade scores higher-is-better;
- *  `GameDefinition.scoring.higherIsBetter` exists for a future game that does
- *  not, and this is the one function that would have to learn about it. */
+/**
+ * The HIGHER of server and local: either can be ahead, and never show a lower number than
+ * before. Assumes higher is better.
+ */
 export function mergeBests(
   server: Record<string, number>,
   local: Record<string, number>,
@@ -84,16 +60,11 @@ export function mergeBests(
   return out;
 }
 
-/** The picker's per-game deciding fact, assembled from the sources it has.
- *
- *  `friendsOnline` comes from the LIVE PRESENCE LIST, not from the server: who
- *  is online is a socket fact, and asking an HTTP endpoint for it would be both
- *  slower and wrong within seconds. */
+/** `friendsOnline` comes from live presence, not the server. */
 export function buildStatuses(input: {
   bests: Record<string, number>;
   onlineNames: string[];
   versusUnavailable?: string;
-  /** A versus line that is not a failure ("You're incognito") — the tile stays playable. */
   versusNote?: string;
 }): Record<string, ArcadeStatus> {
   const out: Record<string, ArcadeStatus> = {};
@@ -114,9 +85,7 @@ export function buildStatuses(input: {
   return out;
 }
 
-/** Ranked server rows → the display rows Leaderboard takes. Order is the
- *  Worker's and is preserved exactly: rank (and its tie rule, earliest-to-the-
- *  score wins) is decided once, server-side, so every player sees one board. */
+/** The Worker's order and ties are preserved. */
 export function toRows(board: GameBoard | null, game: GameDefinition): LeaderboardRow[] {
   if (!board?.entries?.length) return [];
   const format = game.scoring?.format ?? ((n: number) => String(n));
@@ -129,9 +98,7 @@ export function toRows(board: GameBoard | null, game: GameDefinition): Leaderboa
   }));
 }
 
-/** How to word a board we are showing from memory. States WHEN, never WHY —
- *  we have not verified a cause and must not invent one. `null` for a fresh
- *  board, so the caller can pass it straight through. */
+/** States WHEN, never an unverified WHY. */
 export function staleNote(cachedAt: number | null, now = Date.now()): string | undefined {
   if (cachedAt === null) return undefined;
   const mins = Math.floor(Math.max(0, now - cachedAt) / 60_000);

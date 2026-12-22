@@ -6,19 +6,7 @@ import { useEscClose } from '../../hooks/use-esc-close';
 import { fieldClasses, FIELD_TRIGGER_STATES, type FieldSize } from './field';
 import { mergeClasses } from './Button';
 
-/**
- * The one dropdown (change 21, §1.3). NO native <select> anywhere.
- *
- * Styling the trigger alone is not enough and that's the whole point: a native
- * <select>'s option list stays OS-rendered, so you get the OS blue-highlight menu
- * dropping out of a themed app. This renders the list itself.
- *
- * Product call sites include ProvidersSection's add-provider type (ThemeScreen's
- * particles and the SkillEditor's category went with those screens, 2026-10-01;
- * plus three in the dev workbench toolbar). RuntimeBinding's provider + model pair used to be here too; both
- * were replaced by model/ModelPicker.tsx's one merged list. (SessionDrawer's
- * sort select folds into FileFilterPopover instead — change 38.)
- */
+/** The one dropdown. No native <select>: its option list is OS-drawn and ignores the theme. */
 
 export type SelectOption = {
   value: string;
@@ -34,18 +22,11 @@ export type SelectProps = {
   placeholder?: string;
   disabled?: boolean;
   'aria-label'?: string;
-  /** Classes for the trigger. It is full width by default; a width class (`w-32`) replaces
-   *  that, as do gap and display classes (the shared `mergeClasses` conflict groups). */
+  /** A width, gap or display class replaces the default (mergeClasses). */
   className?: string;
-  /** Tailwind class for the menu width. Defaults to matching the trigger. */
+  /** Defaults to the trigger's width. */
   menuClassName?: string;
-  /**
-   * Render the menu at POPOVER_Z instead of the default L4 (z-100). Needed ONLY
-   * when this Select lives inside a host in the z-9000 exception band (the
-   * SessionStrip new-session form) — at L4 the portaled menu lands behind that
-   * host and is invisible/unclickable. Leave unset everywhere else; the normal
-   * layer scale is correct for the settings panels.
-   */
+  /** Draw at POPOVER_Z, ONLY for a host in the z-9000 band, or the menu lands behind it. */
   escapeHost?: boolean;
 };
 
@@ -68,22 +49,18 @@ export function Select({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLDivElement>(null);
-  // First-character typeahead ("g" jumps to the next option starting with g).
   const typeahead = useRef({ buffer: '', at: 0 });
 
   const selected = options.find((o) => o.value === value);
-  // WHY latest-value refs: callers rebuild `options` on every render (the Read-aloud card does), so effects and memoised rows read the newest through these instead of depending on it.
+  // Callers rebuild `options` every render, so effects and memoised rows read through refs.
   const optionsRef = useRef(options); optionsRef.current = options;
   const valueRef = useRef(value); valueRef.current = value;
-  // WHY a flag: only the keyboard (and opening) should scroll the highlighted row into view. Doing it for every highlight change made hovering near an edge scroll the list under the mouse.
+  // Only keyboard and opening scroll the highlight into view, or hovering scrolls the list.
   const scrollToActive = useRef(false);
-  // WHY: scrolling the list under a resting mouse fires mouseenter on whatever slides beneath it, which stole the highlight from the keyboard.
+  // Keyboard scrolling fires mouseenter under a resting mouse; ignore it.
   const keyScrolledAt = useRef(0);
 
-  // The menu is exactly the trigger's width and centered under it — for equal
-  // widths that means aligning their horizontal centers (left = center -
-  // width/2), clamped to the viewport with FolderSwitcher's 8px margin so a
-  // trigger near the screen edge never pushes the menu off-screen.
+  // Centred under the trigger, clamped to the viewport with an 8px margin.
   const measure = () => {
     const el = triggerRef.current;
     if (!el) return;
@@ -95,40 +72,31 @@ export function Select({
       Math.max(centered, margin),
       Math.max(margin, window.innerWidth - width - margin),
     );
-    // WHY the equal-value check: a fresh object every call redrew every row each time it ran (once per scroll frame, see below).
+    // A fresh object every call would redraw every row per scroll frame.
     setRect((cur) => (cur && cur.left === left && cur.top === r.bottom + 4 && cur.width === width ? cur : { left, top: r.bottom + 4, width }));
   };
 
   useLayoutEffect(() => {
     if (!open) return;
     measure();
-    // Open with focus on the current value, not the top of the list.
-    // WHY [open] only: this used to depend on `options` and `value`, so any redraw of the caller reset the highlight to the selected row and re-measured.
+    // Open on the current value. [open] only, or any caller redraw resets the highlight.
     const i = optionsRef.current.findIndex((o) => o.value === valueRef.current);
     scrollToActive.current = true;
     setActiveIndex(i === -1 ? 0 : i);
-    // WHY the rect is dropped on close: a stale one made the list mount in the same pass as the highlight reset, so it scrolled to the OLD highlighted row on a second open.
+    // A stale rect would scroll to the OLD highlight on the next open.
     return () => setRect(null);
   }, [open]);
 
-  // The selected option can be dozens deep — RuntimeBinding's model select
-  // renders whatever a provider's catalog returns, and OpenRouter-style
-  // providers return a lot. Without this the menu opens scrolled to the top with
-  // the current value nowhere in sight.
-  // WHY menuMounted in the deps: the list is drawn one pass AFTER `open` (it waits for the trigger's measurement), so on the first open the row did not exist yet when this ran,
-  // the flag was spent on nothing, and the list opened at the top.
+  // menuMounted is a dep because the list is drawn one pass after `open`.
   const menuMounted = open && rect !== null;
   useLayoutEffect(() => {
     if (menuMounted && scrollToActive.current && activeRef.current) { scrollToActive.current = false; activeRef.current.scrollIntoView?.({ block: 'nearest' }); }
   }, [menuMounted, activeIndex]);
 
-  // All six call sites live inside scrollable settings panels, so a menu
-  // positioned once on open drifts away from its trigger as soon as the panel
-  // scrolls. Capture-phase catches scrolls on any ancestor, not just window.
+  // Capture: any scrolling ancestor moves the trigger.
   useEffect(() => {
     if (!open) return;
-    // WHY ignore the list's own scrolling: this is a capture listener on the whole window, so scrolling the open list fired it every frame: a layout read plus a redraw of every row.
-    // Only a scroll of something ELSE (the Settings panel the trigger sits in) can move the trigger.
+    // Ignore the list's own scrolling, or every frame redraws all rows.
     const reposition = (e: Event) => { if (e.target instanceof Node && menuRef.current?.contains(e.target)) return; measure(); };
     window.addEventListener('scroll', reposition, true);
     window.addEventListener('resize', measure);
@@ -145,11 +113,7 @@ export function Select({
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (triggerRef.current?.contains(t) || menuRef.current?.contains(t)) return;
-      // Don't swallow a mousedown that lands inside ANOTHER Select's portaled
-      // menu. The menus portal to document.body, so this capture listener can't
-      // see them via menuRef — without the marker check, opening Select B while
-      // Select A is open (or vice versa) has A eat the event and close, and B's
-      // option click never fires.
+      // Another Select's portaled menu is not inside menuRef: do not swallow its clicks.
       if (t instanceof Element && t.closest('[data-select-portal]')) return;
       setOpen(false);
     };
@@ -165,7 +129,6 @@ export function Select({
     triggerRef.current?.focus();
   };
 
-  /** Next selectable index in `dir`, skipping disabled options and wrapping. */
   const step = (from: number, dir: 1 | -1) => {
     for (let n = 1; n <= options.length; n++) {
       const i = (from + dir * n + options.length * n) % options.length;
@@ -220,8 +183,7 @@ export function Select({
     if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const now = Date.now();
       const ta = typeahead.current;
-      // Keystrokes within 500ms accumulate ("mo" -> "model-b"); after that the
-      // buffer resets so a new letter starts a fresh jump.
+      // Keystrokes within 500ms accumulate.
       ta.buffer = now - ta.at < 500 ? ta.buffer + e.key.toLowerCase() : e.key.toLowerCase();
       ta.at = now;
       const hit = options.findIndex(
@@ -231,8 +193,7 @@ export function Select({
     }
   };
 
-  // WHY stable handlers that read the latest through refs: every row is memoised (SelectRow), so a hover redraws only the two rows whose look changes, not all of
-  // them (150 voices in the Read-aloud list). Fresh closures per render would defeat that.
+  // Stable handlers, so memoised rows redraw only when their own look changes.
   const commitRef = useRef(commit); commitRef.current = commit;
   const hoverRow = useCallback((i: number) => { if (Date.now() - keyScrolledAt.current < 100) return; if (!optionsRef.current[i]?.disabled) setActiveIndex(i); }, []);
   const pickRow = useCallback((i: number) => commitRef.current(i), []);
@@ -248,11 +209,7 @@ export function Select({
         aria-label={ariaLabel}
         onClick={() => setOpen((v) => !v)}
         onKeyDown={onKeyDown}
-        // WHY mergeClasses here too (games-social friction, proposal 11): fieldClasses only
-        // merges the caller's string over the FIELD base, so the trigger's own `w-full` and a
-        // caller's `w-32` both survived and Tailwind's source order picked `w-full` — the
-        // dropdown silently filled its row. Merging the caller over the trigger's defaults
-        // first lets a width (or gap, display) replace them, as on Button.
+        // The caller's classes merge over the trigger's defaults, or `w-full` beats `w-32`.
         className={fieldClasses(size, mergeClasses(`flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}`, className))}
       >
         <span className={`truncate ${selected ? '' : 'text-fg-muted'}`}>
@@ -264,19 +221,13 @@ export function Select({
       {open &&
         rect &&
         createPortal(
-          // L4 so a menu opened from inside an L2 popup (z-61) isn't trapped
-          // behind the panel that owns it. When escapeHost is set, POPOVER_Z
-          // overrides L4 via the style spread (a popover spawned from a z-9000
-          // host must clear it — see Overlay.tsx).
+          // L4 so a menu from an L2 popup is not trapped; POPOVER_Z when escapeHost.
           <OverlayPanel
             ref={menuRef}
             layer={4}
-            // Marker so OTHER Selects' outside-click handlers (and host menus'
-            // contains() checks) can see this portaled menu on document.body.
+            // Other Selects' and hosts' outside-click checks look for this marker.
             data-select-portal=""
             className={`fixed ${menuClassName}`}
-            // width (not minWidth) locks the menu to exactly the field's width,
-            // centered under it (see measure) — Destin: match the field, centered.
             style={{
               left: rect.left,
               top: rect.top,
@@ -285,15 +236,11 @@ export function Select({
               ...(escapeHost ? { zIndex: POPOVER_Z } : {}),
             }}
           >
-            {/* The scroll lives on this inner div, NOT on the OverlayPanel.
-                .layer-surface sets `overflow: hidden` as unlayered CSS, and
-                Tailwind emits overflow-y-auto inside @layer utilities — unlayered
-                beats layered, so an overflow-y-auto on the panel itself would be
-                silently ignored and the menu would clip instead of scroll. */}
+            {/* Scroll on this inner div: unlayered .layer-surface sets overflow hidden and would beat
+                overflow-y-auto on the panel. */}
             <div
               role="listbox"
               aria-label={ariaLabel}
-              // overscroll-contain: wheeling or swiping past the end of the list must not scroll the Settings panel behind it.
               className="scroll-mask p-1 max-h-64 overflow-y-auto overscroll-contain"
               onKeyDown={onKeyDown}
             >
@@ -318,7 +265,6 @@ export function Select({
   );
 }
 
-/** One row of the open list. Memoised on what it draws; its handlers are stable (see `hoverRow` above). */
 const SelectRow = React.memo(function SelectRow(p: {
   index: number; label: string; disabled: boolean; selected: boolean; active: boolean;
   rowRef?: React.Ref<HTMLDivElement>;
@@ -334,9 +280,7 @@ const SelectRow = React.memo(function SelectRow(p: {
       onMouseEnter={() => p.onHover(index)}
       onClick={() => p.onPick(index)}
       className={[
-        // coarse-roomy grows the row on touch. Options sit flush
-        // against each other, so they can't use coarse-hit's
-        // overflowing box — it would steal the neighbour's taps.
+        // coarse-roomy, not coarse-hit: rows are flush, so an overflowing hit box would steal taps.
         'px-2.5 py-1.5 coarse-roomy rounded-md text-2xs cursor-pointer truncate',
         disabled ? 'opacity-50 cursor-not-allowed' : '',
         selected

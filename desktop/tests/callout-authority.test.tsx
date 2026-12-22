@@ -6,15 +6,8 @@ import '@testing-library/jest-dom/vitest';
 import { Callout } from '../src/renderer/components/ui/Callout';
 import { inScopeFiles, readSource, stripComments } from './helpers/guard-scope';
 
-// Guard for K4 — the callout, THE notice box.
-//
-// Superseded rule (2026-09-25, decisions.md P-2/P-4): a callout used to be
-// strictly passive, with no action slot, and a notice with a button had to be a
-// K5 status strip. Destin ruled the opposite — every warning/error/info notice
-// is this one tinted box, and a notice's own buttons (Try again, Show details,
-// Resume…) go INSIDE it, at the right. What this guard now pins is that rule:
-// one geometry, the buttons inside the box, and colour only in the box and the
-// title (never red body text).
+// Guard for K4, THE notice box: every warning/error/info notice is this tinted box, its own buttons go
+// INSIDE at the right, and colour is in the box only, never in words.
 
 afterEach(cleanup);
 
@@ -25,7 +18,7 @@ function surface(): HTMLElement {
 }
 
 describe('Callout', () => {
-  // Destin, gt-r1#E-2/#E-3: sentence, then Details, then the buttons — in every shape.
+  // Order is sentence, Details, buttons, in every shape.
   it('puts its buttons below the Details fold, whichever shape it is', () => {
     for (const shape of [{}, { compact: true }, { actionsPlacement: 'below' as const }]) {
       cleanup();
@@ -80,8 +73,7 @@ describe('Callout', () => {
   });
 
   it('body text is the normal grey in every tone, danger included — colour lives in the box', () => {
-    // Design guide "Status and notices": never red or coloured body text. The
-    // danger tone used to write its body in text-destructive-fg.
+    // Never coloured body text.
     for (const tone of ['info', 'warning', 'danger'] as const) {
       cleanup();
       render(<Callout tone={tone} title="Heading">body</Callout>);
@@ -113,9 +105,7 @@ describe('Callout', () => {
     expect(surface().className).toContain('bg-accent/10');
   });
 
-  // Destin, 2026-10-05 (games-social G3-7, then app-wide): a red title "seems to be unique styling
-  // not used elsewhere". Titles are the normal text colour in EVERY tone — the colour lives in
-  // the box and its border, never in words (guide principle 2).
+  // Titles are the normal text colour in every tone; colour lives in the box and border.
   it('a title is the normal text colour in every tone, danger included', () => {
     for (const tone of ['info', 'warning', 'danger'] as const) {
       const { unmount } = render(<Callout tone={tone} title={`T-${tone}`}>body</Callout>);
@@ -137,45 +127,17 @@ describe('Callout', () => {
 // ── Adoption ────────────────────────────────────────────────────────────────
 
 
-/**
- * A tinted, bordered block — the shape a callout wears.
- *
- * The spec described K4 as "3 geometries". The survey found more, and matching
- * only the three named ones would have missed most of them: the app also had
- * `bg-red-500/10` at TWO border opacities (/20 and /25) around text that already
- * used the `destructive` TOKEN, and a `bg-green-500/10` success block that the
- * spec's three tones cannot express at all. Matching the SHAPE rather than a
- * list of known-bad recipes is the same correction K1 needed after a
- * known-orderings grep found 3 of its 6 violations.
- */
-// amber-700 / green-400 / red-400 are the app's own status colors (globals.css @theme).
-// The 2026-09-16 design-check pass moved stock tints onto them; without them here every
-// migrated block vanished from this guard's count instead of still being checked.
+/** A tinted, bordered block, the shape a callout wears. Matches the shape rather than known recipes, which
+ *  miss other opacities and tokens. */
+// amber-700 / green-400 / red-400 are the app's status colours (globals.css @theme) and must stay listed.
 const TINT = /bg-(amber-500|amber-700|accent|destructive|red-500|red-400|green-500|green-400|emerald-500)\/(10|5)\b/g;
 
-/**
- * Tinted blocks in scope that are NOT callouts, counted per file.
- *
- * A count, not a bare file list, because SettingsPanel legitimately has both:
- * it holds migrated callouts AND three blocks that are something else. A
- * file-level exemption would let a fourth hand-rolled callout in without a word.
- *
- * Two categories here, and the distinction is the one thing K4 exists to
- * protect: **a block that states something and offers a button to resolve it is
- * a K5 status strip, not a callout.** Those are deferred to tranche 4 with the
- * rest of K5, not overlooked.
- *
- * Adding or removing a file here means editing the ast-grep rule
- * no-hand-rolled-callout-tint's `ignores:` too — youcoded-dev's check.sh fails if
- * the two lists differ.
- */
+/** Tinted blocks that are NOT callouts, counted per file (a count, since a file can hold both). A block
+ *  that states something and offers a button to resolve it is a K5 status strip. Keep this file list equal
+ *  to the `ignores:` of ast-grep no-hand-rolled-callout-tint, or youcoded-dev's check.sh fails. */
 const NOT_CALLOUTS: Record<string, { count: number; why: string }> = {
   'Button.tsx': { count: 1, why: "danger-outline's hover fill — a control's own state" },
-  // 1 -> 0 (guide batch, 2026-09-29): Fast mode's Billed Per Token box moved
-  // onto the real <Callout tone="warning">, closing the follow-up filed
-  // 2026-09-16. Kept at 0 rather than removed so the entry stays in step with
-  // this rule's workspace-side ast-grep ignores: list, and so a future
-  // hand-rolled tint here is still caught.
+  // Kept at 0 to stay in step with that ignores: list and to catch a new hand-rolled tint.
   'ModelPickerPopup.tsx': { count: 0, why: "Fast mode's \u26a0 Billed Per Token box — moved onto <Callout tone=\"warning\"> 2026-09-29" },
   'ThemeShareSheet.tsx': { count: 1, why: 'an <a> styled as a button — it has a hover fill' },
   'AssistantTurnBubble.tsx': { count: 1, why: 'the Plan card in the chat timeline — not a menu surface at all' },
@@ -186,30 +148,14 @@ const NOT_CALLOUTS: Record<string, { count: number; why: string }> = {
       + '(review-5 Q-1 chose "never" for opening by itself), so it is a K5 status strip rather '
       + 'than passive text',
   },
-  // 3 -> 2 (fix batch 2, 2026-09-26): the Remote access setup banner lost its
-  // outer box — the intro is plain text and the status strip stands alone.
-  // 2 -> 1 (2026-09-28): Package tier's options are the shared radio rows now.
-  'SettingsPanel.tsx': {
+  'ConnectToDesktop.tsx': {
     count: 1,
     why: 'the phone\'s "Connected to X" banner (green, with a Disconnect button — not yet moved onto '
       + '<Callout actions>, outside fix batch 2\'s screens)',
   },
-  // SyncPanel.tsx: 4 -> 2 (fix batch 2) -> 0 (2026-09-28, nothing-bare-3#N3-2): the
-  // backend rows are the plain nested box in every state now; the status light
-  // carries red/green. No exemption left.
-  // SpecialistsChip.tsx: 2 -> 0 (2026-10-13, small-fixes-3#SF3-10): Needs you and Failed are the
-  // shared Pill now (words in the text colour, the tint carries the state). No exemption left.
 };
 
-/**
- * A tint paired with a border, in either order.
- *
- * Order matters and cost a pass: the first version required the tint to appear
- * BEFORE `border`, which silently scored Button.tsx as zero — its recipe reads
- * `border border-destructive/50 … hover:bg-destructive/10`. A guard that misses
- * a violation because of class ORDER is the exact failure K1 had, so this looks
- * both ways within one class string's worth of characters.
- */
+/** A tint paired with a border, in either order within one class string (Button.tsx writes `border` first). */
 function tintedBlocks(src: string): number {
   const clean = stripComments(src);
   let n = 0;
@@ -221,19 +167,11 @@ function tintedBlocks(src: string): number {
 }
 
 describe('callout adoption', () => {
-  // "this guard can see what it claims to cover" and "no in-scope file grows
-  // a new hand-rolled callout" moved to ast-grep (Plan B, 2026-09-16): rule
-  // no-hand-rolled-callout-tint (a tint and a border in one class string, or
-  // split across one className attribute). The former was a non-vacuity
-  // self-test of TINT/inScopeFiles(); the fixture pass now proves that.
+  // No new hand-rolled callouts: ast-grep no-hand-rolled-callout-tint.
 
   it('every exemption still exists and still applies', () => {
-    // An exemption is a liability the moment it stops being true. In the dialog
-    // guard, two of four turned out to be simply wrong — written off on a class
-    // string without reading the style object underneath.
-    // WHY still a text read: each exempt file must hold EXACTLY `count` tinted
-    // blocks — a per-file total, which an ast-grep rule (it reports shapes, and
-    // exempts whole files) cannot assert.
+    // An exemption must stay true: each file holds EXACTLY `count` tinted blocks, a total ast-grep cannot
+    // assert.
     const byName = new Map(inScopeFiles().map((p) => [p.split(/[\\/]/).pop()!, p]));
     for (const [file, { count, why }] of Object.entries(NOT_CALLOUTS)) {
       const abs = byName.get(file);

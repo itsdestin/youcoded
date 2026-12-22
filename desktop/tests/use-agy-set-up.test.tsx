@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// useAgySetUp: is Antigravity set up here? Read by Settings > General (its models in the default-model picker) and Settings > Permissions
-// (its two sentences). WHY these tests (task 20 re-review, New 1): the hook asked once and nothing asks Antigravity at launch, so right after
-// a launch it said "no" to someone who uses Antigravity until Settings was reopened after another screen had checked.
+// useAgySetUp (Settings): nothing asks Antigravity at launch, so asking once said "no" to its
+// users until another screen had checked.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act, renderHook, waitFor, cleanup } from '@testing-library/react';
 import { useAgySetUp } from '../src/renderer/hooks/useAgySetUp';

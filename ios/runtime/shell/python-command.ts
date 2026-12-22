@@ -1,10 +1,5 @@
-// python-command.ts — the built-in shell's `python` / `python3` (and what `pip` says).
-//
-// WHY it leaves the shell (2026-12-07, card #89): Python on an iPhone is Pyodide, which needs WebAssembly, and only
-// the app's page has that (see ios/runtime/python/python-worker.mjs). So this command packs the working folder's
-// files, asks the app to run the program in the page (`pyRun`, relayed by adapter.ts), and writes back the files
-// the program changed. Files go through the shell's own file layer both ways, so the same folders and the same
-// credential rule apply as to every other command.
+// `python`/`pip`: Pyodide needs WebAssembly, which only the page has, so pack the folder, run there
+// (pyRun) and write back changes through the shell's file layer.
 import { defineCommand, latin1FromBytes } from 'just-bash';
 import type { AskApp } from './net-commands';
 

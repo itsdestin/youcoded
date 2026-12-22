@@ -7,12 +7,8 @@ import AssistantTurnBubble, { splitIntoBubbles } from './AssistantTurnBubble';
 import type { AssistantTurn, AssistantTurnSegment } from '../state/chat-types';
 import type { ToolCallState, ToolGroupState } from '../../shared/types';
 
-// Mock MarkdownContent with a render-counting probe. AssistantTurnBubble renders
-// one <MarkdownContent> per text bubble, so counting its renders tells us whether
-// the memo comparator let a turn skip re-rendering. The real markdown pipeline
-// (react-markdown + highlight.js) is the expensive thing the memo exists to avoid
-// re-running on every streaming frame — counting its invocation is the most direct
-// observable of the perf invariant.
+// Render-counting probe: one <MarkdownContent> per text bubble, so its renders show whether the memo
+// comparator let a turn skip re-rendering (the markdown pipeline is what the memo protects).
 vi.mock('./MarkdownContent', () => {
   const renders: string[] = [];
   const Mock = ({ content }: { content: string }) => {
@@ -152,9 +148,7 @@ describe('AssistantTurnBubble — Skill extraction', () => {
   });
 
   it('stacks multiple Skills into ONE card, in invocation order, at the end', () => {
-    // Destin, 2026-09-02 (bubble-grouping deck B-7): two or more skills in a
-    // turn read as a single "Invoked 2 skills: one and two" card rather than
-    // one card per invocation. Still after every other tool.
+    // Two or more skills in a turn read as one "Invoked 2 skills" card, after every other tool.
     const turn = makeTurn({ groupIds: ['g1'] });
     const toolGroups = new Map<string, ToolGroupState>([
       // Order: Skill, Bash, Skill — final render: Bash, then the stacked card
@@ -230,10 +224,8 @@ describe('AssistantTurnBubble — memo comparator (streaming perf)', () => {
   }
 
   it('does NOT re-render when an unrelated tool changes in the shared Maps', () => {
-    // This is the core streaming-perf invariant: the reducer hands every turn a
-    // fresh toolCalls/toolGroups Map reference whenever ANY tool updates. The
-    // memo comparator must see that THIS turn's own tools are unchanged and skip
-    // the re-render (and its markdown re-parse).
+    // The reducer hands every turn fresh toolCalls/toolGroups Maps when ANY tool updates; the memo must
+    // see this turn's own tools are unchanged and skip the re-render.
     const turn = makeTextTurn('turn_a', 'hello world', 'g1');
     const toolGroups = new Map<string, ToolGroupState>([
       ['g1', { id: 'g1', toolIds: ['b1'] }],
@@ -335,10 +327,8 @@ describe('AssistantTurnBubble — memo comparator (streaming perf)', () => {
 });
 
 describe('splitIntoBubbles — a segment type this bundle does not know', () => {
-  // Reachable in NORMAL use, not corruption: the remote browser and the Android
-  // WebView load a bundle that can be older than the host sending them turns.
-  // The branch used to be a bare `else` that treated anything unrecognised as a
-  // tool group, pushing `undefined` as a group id and drawing an empty card.
+  // Reachable in normal use: a remote browser or Android WebView bundle can be older than the host
+  // sending turns. An unknown segment must not be treated as a tool group.
   it('renders nothing for it, and does not throw', () => {
     const turn = makeSegmentTurn([
       seg.text('t1', 'before'),
@@ -359,10 +349,8 @@ describe('splitIntoBubbles — a segment type this bundle does not know', () => 
 
 describe('splitIntoBubbles — BUG A (tool group mis-attribution after interleaved reasoning)', () => {
   it('a tool group after interleaved reasoning starts a NEW bubble carrying that reasoning (BUG A pin)', () => {
-    // Native harness shape: reasoning streams live but tool-use events are
-    // batched after each step's stream, so a multi-step turn interleaves as
-    // [text₁, toolGroupA, reasoning₂, toolGroupB]. toolGroupB must NOT land
-    // on text₁'s bubble — it belongs to a new bubble with reasoning₂.
+    // Native harness shape: reasoning streams live but tool events arrive after each step, so toolGroupB
+    // belongs to a new bubble with reasoning₂, not to text₁'s.
     const segments = [
       seg.text('t1', 'Let me look'),          // step 1 text
       seg.toolGroup('A'),                      // step 1 tool (batched after stream)
@@ -437,8 +425,7 @@ describe('AssistantTurnBubble — stop reason footer', () => {
   });
 
   it('renders the empty-response copy for stopReason empty_response', () => {
-    // Empty-step recovery (spec 2026-08-21): the harness already retried once
-    // silently — this footer is the honest end after a SECOND contentless step.
+    // The harness has already retried once silently; this footer follows a second empty step.
     const { container } = renderTurn({
       turn: turnWithStopReason('empty_response'),
       toolGroups: new Map(),
@@ -457,9 +444,7 @@ describe('AssistantTurnBubble — stop reason footer', () => {
   });
 
   it('renders a footer-only row for an empty_response turn with no segments', () => {
-    // Spec 2026-08-21 decision 4: a fully-contentless turn has zero bubbles, so
-    // the per-bubble footer never fires — but this exact shape is the bug's
-    // worst case and must still explain itself.
+    // A fully empty turn has no bubbles, so the per-bubble footer never fires; it must still explain itself.
     const { container } = renderTurn({
       turn: { ...turnWithStopReason('empty_response'), segments: [] },
       toolGroups: new Map(),

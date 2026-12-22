@@ -1,28 +1,17 @@
-// Plays a reply fixture back as the same events a real backend would send —
-// `on.transcriptEvent` for the timeline and `on.hookEvent` for a permission
-// ask — so a message typed into the workbench gets an answer. This is the
-// "phase 2 live play-through" the workbench spec deferred; the landing-page
-// embed needs it because a composer that swallows input reads as broken.
-// The script does NOT emit a `user-message` event: the real app already
-// renders the user's bubble optimistically the instant Enter is pressed
-// (App's `USER_PROMPT` dispatch), so the script starts at the assistant's
-// first line — emitting one here double-echoed the user's message.
-//
-// Fixture lines reuse the conversation-fixture vocabulary (fixture-loader.ts)
-// plus `delay` (ms before the line) and two new kinds:
-//   permission_request — emits a PermissionRequest hook event and PAUSES until
-//                        session.respondToPermission(id) (mock-shim) resolves it
+// Plays a reply fixture as the events a backend sends (`on.transcriptEvent`, `on.hookEvent`), so a typed
+// message gets an answer. No `user-message` event: App already draws the bubble optimistically.
+// 
+// Fixture lines are fixture-loader.ts's vocabulary plus `delay` and:
+//   permission_request — pauses until session.respondToPermission(id)
 //   turn_complete      — ends the turn
-// No Date.now(): timestamps are a counter so a replay is byte-identical.
+// Timestamps are a counter so replays are identical.
 
 import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf } from '../../../shared/types';
 import { FIXTURE_BASE } from './fixtures/clock';
 
 export type ReplyLine =
   | { type: 'assistant_text'; text: string; delay?: number; model?: string }
-  // A user bubble the SCRIPT puts on the timeline — for a turn nobody typed here
-  // (the phone half of the sync loop receives the desktop's message). Never use
-  // it for a message typed in this window: that bubble is already rendered.
+  // A user bubble for a turn nobody typed in this window; never for a typed one (already drawn).
   | { type: 'user_message'; text: string; delay?: number }
   | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown>; delay?: number }
   | { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean; delay?: number }
@@ -34,12 +23,9 @@ export interface ReplySinks {
   hook: (event: unknown) => void;
   /** characters per second for streamed text; tests pass a large number */
   cps?: number;
-  /** playback multiplier for the text AND each line's pause (`?replySpeed=`); 1 when absent */
   speed?: number;
-  /** Record the typed message in the transcript first, as Claude Code does. WHY (2026-09-26):
-   *  without it the sent bubble stayed "pending" — and pending bubbles stay the timeline's
-   *  tail — so every reply drew ABOVE the message it answered. Off for `?autoplay=`, whose
-   *  fixture brings its own user_message line. */
+  /** Record the typed message first, or its bubble stays pending at the tail and replies draw above it. Off
+   * for `?autoplay=`, whose fixture has its own user_message line. */
   echoUser?: boolean;
 }
 
@@ -60,25 +46,18 @@ let counter = 0;
 const uid = () => `wb-ev-${++counter}`;
 const stamp = () => FIXTURE_BASE + counter * 1000;
 
-/** One scripted event, typed: `type` and `data` must belong together, exactly as
- *  the real producers' emitEvent<T> demands (M5). The cast is the one place a
- *  generic type/data pair is folded into the union — TypeScript cannot prove it. */
+/** The one place a type/data pair is cast into the union. */
 function mint<T extends TranscriptEventType>(sessionId: string, type: T, data: DataOf<T>): EventOf<T> {
   return { type, sessionId, uuid: uid(), timestamp: stamp(), data } as EventOf<T>;
 }
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** True for the control bytes App/useSubmitConfirmation send to a PTY session
- *  ('\r' submit, '\x1b' interrupt, '\x1b[Z' shift-tab). Those must never start
- *  a scripted reply. */
+/** PTY control bytes ('\r', '\x1b', '\x1b[Z') must never start a reply. */
 export function isControl(text: string): boolean {
   return text.trim().length === 0 || text.startsWith('\x1b') || text === '\r';
 }
 
-/** Split a fixture into turns — one per `turn_complete` (a trailing turn with
- *  no lines is dropped). The Nth message sent in a session plays turn N,
- *  wrapping at the end; a one-turn fixture therefore answers every message the
- *  same way, which is what the workbench did before turns existed. */
+/** Split into turns at each `turn_complete`; the Nth message plays turn N, wrapping. */
 export function splitTurns(lines: ReplyLine[]): ReplyLine[][] {
   const turns: ReplyLine[][] = [[]];
   for (const l of lines) { turns[turns.length - 1].push(l); if (l.type === 'turn_complete') turns.push([]); }
@@ -98,8 +77,7 @@ export async function playReply(sessionId: string, text: string, script: ReplyLi
     await sleep((line.delay ?? 400) / speed);
     switch (line.type) {
       case 'assistant_text': {
-        // One partId across the chunks: App.tsx merges same-partId deltas into
-        // the last text segment, which is what makes it look like streaming.
+        // One partId across chunks, so App merges them and it looks like streaming.
         const partId = uid();
         const words = line.text.split(' ');
         for (let i = 0; i < words.length; i++) {
@@ -123,30 +101,22 @@ export async function playReply(sessionId: string, text: string, script: ReplyLi
           payload: { tool_name: line.name, tool_input: line.input, _requestId: line.id, permissionMode: 'ask' },
         });
         await new Promise<void>((resolve) => pending.set(line.id, resolve));
-        // The ask was for this tool call; a tool-use with the same id makes the
-        // card show the work happening after approval.
+        // Same tool id, so the card shows the work happening after approval.
         t('tool-use', { toolUseId: line.id, toolName: line.name, toolInput: line.input });
         break;
       }
       case 'turn_complete':
-        // WHY not `?? null` (M5): the typed payload says `model?: string`. An absent model reads
-        // as null downstream (the translator coalesces `model ?? null`), so the screen is unchanged.
         t('turn-complete', { stopReason: 'end_turn', model: line.model });
         break;
       default:
-        // A typo in a fixture must be loud, not a silently skipped beat.
+        // A fixture typo must be loud.
         console.warn(`[workbench] reply script: unknown line type ${JSON.stringify((line as { type?: string }).type)} — skipped`);
     }
   }
 }
 
-/** The same fixture as a finished page of history — every line at once, no
- *  streaming, no permission pause — in the event shape `detach.requestTranscriptPage`
- *  returns (TranscriptEvent, the shape playReply streams). Used by the shim to
- *  answer the first-page load of a RESUMED session with a real conversation:
- *  the promo's phone beat takes over "econ midterm brief" and must show the
- *  brief, and before this the page came back empty. `userText`, when given,
- *  is the user bubble the fixture never carries (see the header). */
+/** The same fixture as a finished page of history (`detach.requestTranscriptPage`'s shape), for a RESUMED
+ * session. `userText` is the bubble the fixture does not carry. */
 export function scriptToEvents(sessionId: string, lines: ReplyLine[], userText?: string): TranscriptEvent[] {
   const out: TranscriptEvent[] = [];
   const t = <T extends TranscriptEventType>(type: T, data: DataOf<T>) =>
@@ -158,9 +128,9 @@ export function scriptToEvents(sessionId: string, lines: ReplyLine[], userText?:
       case 'user_message': t('user-message', { text: line.text }); break;
       case 'tool_use': t('tool-use', { toolUseId: line.id, toolName: line.name, toolInput: line.input }); break;
       case 'tool_result': t('tool-result', { toolUseId: line.tool_use_id, toolResult: line.content, isError: !!line.is_error }); break;
-      // In history the ask was answered long ago: only the call it became remains.
+      // Already answered in history: only the call remains.
       case 'permission_request': t('tool-use', { toolUseId: line.id, toolName: line.name, toolInput: line.input }); break;
-      case 'turn_complete': // WHY not `?? null` (M5): the typed payload says `model?: string`. An absent model reads
+      case 'turn_complete':
         // as null downstream (the translator coalesces `model ?? null`), so the screen is unchanged.
         t('turn-complete', { stopReason: 'end_turn', model: line.model }); break;
     }

@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// Discard / Dismiss on the "didn't send" / "not sure" note (sync-fix4, Destin: "there doesn't seem to be any way to dismiss if I don't want to send.
-// Just a send again button"). Neither button ever sends anything.
-import React from 'react';
+// Discard / Dismiss on the "didn't send" / "not sure" note: neither ever sends anything.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import UserMessage from '../src/renderer/components/UserMessage';
@@ -37,8 +35,7 @@ describe('the buttons on the note', () => {
     render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="not-sent" onSendAgain={() => {}} onDiscard={() => {}} />);
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Discard', 'Send again']);
   });
-  // WHY (pinned-bubbles-review-7#V-3): the note sits inside the accent-coloured bubble, so it is drawn from the bubble's colours,
-  // red for "didn't send" and amber for "not sure", never the page's see-through tint that read too dark or too pale there.
+  // The note sits inside the accent bubble, so it takes the bubble's colours, not the page's tint.
   it('the note takes its colours from the bubble: red or amber blended into it, buttons in the bubble\'s text colour', () => {
     const { container } = render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="not-sent" onSendAgain={() => {}} onDiscard={() => {}} />);
     expect(container.querySelector('[role="status"]')!.className).toContain('notice-on-accent--danger');

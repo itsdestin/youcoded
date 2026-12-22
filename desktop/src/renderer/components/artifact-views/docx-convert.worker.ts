@@ -3,18 +3,16 @@ import mammoth from 'mammoth/mammoth.browser';
 
 export type DocxConvertReply = { ok: true; html: string } | { ok: false; error: string };
 
-// WHY a browser worker (freeze hunt, 2026-10-24): mammoth's unzip + XML read + HTML build of an ~800-page text
-// document held the page ~0.5 s. It needs no DOM, so it runs here and only the finished HTML string comes back;
-// the cleaning step (DOMPurify, which does need the page) stays in DocxView.
+// A worker because the conversion of a long document holds the page ~0.5 s. Cleaning
+// (DOMPurify needs the page) stays in DocxView.
 const scope = globalThis as unknown as {
   onmessage: (event: MessageEvent<{ bytes: ArrayBuffer }>) => void;
   postMessage: (reply: DocxConvertReply) => void;
 };
 scope.onmessage = async ({ data }) => {
   try {
-    // WHY includeEmbeddedStyleMap: false (card #161): ignore a file's own embedded style map, whose reader can take
-    // exponential time on a crafted file. Same options as MAMMOTH_OPTIONS in docx-convert-jobs.ts (written out here
-    // because importing that module would pull the worker constructor into the worker itself).
+    // Ignore an embedded style map (see MAMMOTH_OPTIONS in docx-convert-jobs.ts; importing it
+    // would pull the worker constructor into the worker).
     const result = await mammoth.convertToHtml({ arrayBuffer: data.bytes }, { includeEmbeddedStyleMap: false });
     scope.postMessage({ ok: true, html: result.value });
   } catch (e: any) {

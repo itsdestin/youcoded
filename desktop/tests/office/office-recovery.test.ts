@@ -1,7 +1,6 @@
-// Crash recovery (finish plan Task 8): every batch of edits the editor sends reaches a journal, and
-// the next open of the file gets back whatever its file never got — after a crash, a kill, or a
-// window closed before its last save. What these pin is the no-lost-work guarantee the removed
-// close/quit save handshake used to give, now given by the journal.
+// Crash recovery: every batch of edits reaches a journal, and the next open gets back whatever the
+// file never got (crash, kill, or a window closed before its last save). This is the no-lost-work
+// guarantee: there is no close/quit save handshake.
 import { promises as fsp } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -45,10 +44,8 @@ async function editor() {
   return { s, run, opened };
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
-// WHY wait for the journal's change log, not a fixed 30 ms (2026-10-09): it is written after the
-// call returns, and at load average ~45 that took longer — readdir threw ENOENT, or the folder
-// existed with no log yet, in full runs while the file passed alone. Returns as soon as a
-// journal holds a non-empty changes.log; gives up after 5 s and lets the test's own check fail.
+// The change log is written after the call returns, so wait for it rather than a fixed pause (ENOENT
+// under load). Gives up after 5 s and lets the test's own check fail.
 async function journalWritten(): Promise<void> {
   const until = Date.now() + 5000;
   while (Date.now() < until) {
@@ -114,9 +111,8 @@ describe('the recovery journal', () => {
     expect(await b.run(b.s.token, 'recovery_candidates', {})).toEqual([]);
   });
 
-  // Final review fix 2, item 1: a window that is not the last one closes without the unsaved
-  // prompt. Its editors start their save as the close begins; main gets the save's commands before
-  // the window goes, and the close still lets that save land in the FILE — then the journal goes.
+  // A window closed while others remain starts its save as the close begins; that save must still
+  // reach the FILE, and then the journal goes.
   it('a save started as its window closes lands in the file, and then the journal is removed', async () => {
     const a = await editor();
     const newer = Buffer.concat([Buffer.from(a.opened, 'base64'), Buffer.from('typed just before closing')]);
@@ -297,10 +293,8 @@ describe('the recovery journal', () => {
   it('skips a last line cut short by a crash, and refuses another document\'s id', async () => {
     const a = await editor();
     await a.run(a.s.token, 'save_changes', { changes: ['c1'], deleteIndex: null, count: 1 });
-    // WHY wait for the c1 line itself, not settle() (flaked under heavy CPU load): the journal
-    // makes its folder first and appends c1 to changes.log a moment later. A fixed 30 ms pause can
-    // end in between, and then the cut-short line below lands BEFORE c1 — c1 is glued onto it, the
-    // whole line is unreadable, and no candidate is offered. Wait until c1 is really on disk.
+    // Wait until c1 is on disk: the journal makes its folder before appending, and a cut-short line
+    // written in between would glue onto c1 and make it unreadable.
     const [name] = await vi.waitFor(async () => {
       const names = await fsp.readdir(journals());
       const log = await fsp.readFile(path.join(journals(), names[0], 'changes.log'), 'utf8');

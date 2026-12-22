@@ -32,15 +32,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Runs the YouCoded backend — the desktop app's own backend, headless, in a Node process — and keeps it
- * alive while the app is in use.
- *
- * WHY (2026-10-14, Android clean rebuild): the phone no longer has its own copy of the app's features.
- * This service lays out the bundled programs (RuntimeInstaller), starts `node headless-main.js` with a
- * fresh sign-in token, waits for its ready line, and publishes [state] for the screen. A backend that
- * exits is restarted with a growing pause. As a foreground service it keeps Android from freezing the
- * backend while a reply streams with the screen off. It also answers the backend's few requests for
- * things only the phone can do (HostSocketServer) and keeps resolv.conf matched to the active network.
+ * Runs the desktop backend headless in Node: lays out programs, starts it with a fresh token, restarts
+ * it with backoff, and as a foreground service keeps it alive with the screen off.
  */
 class BackendService : Service() {
 
@@ -72,11 +65,8 @@ class BackendService : Service() {
         statusNotifier = StatusNotifier(applicationContext) { buildNotification(it) }
         watchForeground()
         val notification = buildNotification()
-        // WHY (2026-11-02 phone test, crash log): Android killed the app in the background and then restarted this
-        // service by itself (START_STICKY). Since Android 12 a service started from the background may not go to the
-        // foreground, so startForeground threw ForegroundServiceStartNotAllowedException, the app crashed, was
-        // restarted, crashed again, and showed the crash dialog. Refused, the service now stops quietly instead; the
-        // app starts it the normal way the next time it is opened (MainActivity → start()).
+        // Android may restart the service in the background, where going foreground is refused and would
+        // crash in a loop: stop quietly; the next app open starts it.
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -98,10 +88,8 @@ class BackendService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (refusedForeground) return START_NOT_STICKY // onCreate was refused the foreground and is stopping
         if (intent?.action == ACTION_RESTART || runJob?.isActive != true) {
-            // WHY a generation and an IO hop (independent review, 2026-10-15): a Retry used to cancel the loop while it
-            // was still blocked reading the old process's output; when that read ended, the old loop cleared the NEW
-            // process's handle, and stopping the old process waited up to 3 s on the main thread. Each loop now owns
-            // one generation and quits as soon as a newer one starts; stopping happens off the main thread.
+            // Each loop owns one generation, so a Retry's old loop cannot clear the new process. Stop off the
+            // main thread (it can take 3s).
             val gen = ++generation
             runJob?.cancel()
             runJob = scope.launch {
@@ -125,10 +113,10 @@ class BackendService : Service() {
         super.onDestroy()
     }
 
-    /** Start, wait, restart. A backend that ran and then stopped is restarted, with pauses growing 1 s → 30 s while
-     *  it keeps dying. One that never became ready stops here and shows Failed (with its own last words) until Retry —
-     *  WHY (independent review, 2026-10-15): looping set "Restarting…" straight over Failed, so the screen with Retry
-     *  never showed and the app sat on a spinner. */
+    /**
+     * Restart with backoff. A backend that never became ready stops at Failed until Retry, or the Retry
+     * screen would never show.
+     */
     private suspend fun runLoop(gen: Int) {
         var pauseMs = 1_000L
         while (gen == generation) {
@@ -174,13 +162,12 @@ class BackendService : Service() {
             "YOUCODED_SECRETS_ON_STDIN" to "1",
             "YOUCODED_HOST_SOCKET" to "@$hostName",
             "YOUCODED_APP_VERSION" to appVersion(),
-            // WHY: the backend's daily analytics check-in identifies a phone by this ID
-            // (hashed on the phone before sending), exactly as the 1.3.0 app did, so a
-            // reinstall is not counted as a new person. headless-boot.ts reads it once
-            // and removes it, so programs the backend starts never see it.
+            // The same phone ID as 1.3.0, so a reinstall is not counted twice. headless-boot.ts removes it from
+            // the environment after reading.
             "YOUCODED_ANDROID_ID" to androidId(),
         ))
         val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up
+        // Before the process starts: this can throw, and must not leave a backend waiting on stdin.
         val pb = ProcessBuilder(File(installer.bin, "node").path, "dist/main/headless/headless-main.js")
             .directory(installer.backend)
             .redirectErrorStream(true)
@@ -244,8 +231,8 @@ class BackendService : Service() {
             } else if (MainActivity.visible) startActivity(view) else Notifier.showLink(applicationContext, "Open link", url, view)
             null
         }
-        // Card 267 task 11: "Open" on a made picture, sound or video. The backend resolves the file from its own list (the page only sends an id).
-        // The backend also sends this for "show in folder" with a FOLDER path: Android's Files app cannot see this app's private storage, so a folder is refused.
+        // Open a made file (the page sends only an id). A FOLDER is refused: Android's Files app cannot see
+        // private storage.
         "openPath" -> {
             val decision = MediaOpen.decide(params.optString("path"), installer.home)
             // The reason travels back to the backend (media:open-file answers "could not open it"; any other caller gets this text).
@@ -320,9 +307,8 @@ class BackendService : Service() {
     }
 
     private fun watchForeground() {
-        // WHY explicit values: the start callback fires inside MainActivity's super.onStart(), before it sets `visible = true`.
-        // Kept so onDestroy can remove it (review, 2026-11-10): each restarted service used to leave its watcher
-        // behind, holding the dead service and doing this work again on every app open.
+        // Explicit values: the start callback fires before MainActivity sets `visible`. Kept so onDestroy can
+        // remove it, or each restart leaves a watcher holding the dead service.
         val watcher = object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: android.app.Activity) { if (a is MainActivity) { statusNotifier.cancelNeeds(); tellForeground(true) } }
             override fun onActivityStopped(a: android.app.Activity) { if (a is MainActivity) tellForeground(false) }

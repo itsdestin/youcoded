@@ -1,13 +1,11 @@
 // Which artifact records are provably dead, so they can be ARCHIVED (never deleted) out of the sidecar.
 //
-// Pure: no file access, no clock (callers pass `nowMs`) — the survey that asks the disk lives in
-// main/artifacts/sidecar-cleanup.ts. Design and numbers: docs/archive/plans/2026-10-22-artifact-sidecar-cleanup.md.
+// Pure: no file access, no clock (callers pass `nowMs`); the disk survey is main/artifacts/sidecar-cleanup.ts.
 //
 // A record is archived only when ALL hold: its file is missing for a reason we can name (ENOENT/ENOTDIR with
-// an existing, readable, same-device ancestor — anything else is "unknown, keep"); it has had no activity for
-// 30+ days; it has been seen missing at two sweeps at least 7 days apart and is still missing now; it is not
-// pinned in manualIncludes/manualExcludes. Brakes: a size floor (never rewrite the file for a handful of
-// records), a per-run cap, and a refusal when the recent records are mostly missing (an outage, not cleanup).
+// an existing, readable, same-device ancestor, otherwise "unknown, keep"); no activity for 30+ days; seen missing
+// at two sweeps at least 7 days apart and still missing now; not pinned in manualIncludes/manualExcludes. Brakes:
+// a size floor (no rewrite for a handful of records), a per-run cap, and a refusal when recent records are mostly missing.
 import type { ArtifactRecord } from './types';
 import { canonicalize } from './canonicalize';
 
@@ -93,7 +91,7 @@ const GROUP_MISSING_FRACTION = 0.5;
 
 export function classifyMissing(probe: Probe, tmpDirs: string[]): MissingClass {
   if (probe.exists) return 'unknown';
-  // Only a definite "no such file" is proof. EIO, EACCES, ENOTCONN, ETIMEDOUT … mean "could not tell".
+  // EIO, EACCES, ENOTCONN, ETIMEDOUT … mean "could not tell".
   if (probe.errorCode !== 'ENOENT' && probe.errorCode !== 'ENOTDIR') return 'unknown';
   if (!probe.target || !probe.ancestor) return 'unknown';           // unresolvable, or no existing ancestor
   const a = probe.ancestor;
@@ -162,9 +160,8 @@ export function selectArchivable(
     return { ids: [], ledger, blocked: 'outage-suspected', candidates: 0, vanishedGroups: [] };
   }
 
-  // Per top-level folder: if most of its records are missing and not ONE is present, the folder (or the volume it
-  // lives on) has probably gone away as a unit. Those records are held back; the rest of the run is unaffected.
-  // Paths under the temp folders are exempt (gone by design). A folder with any living record is a normal clean-up.
+  // A top-level folder whose records are mostly missing with not ONE present has probably gone away as a unit (or its volume):
+  // those records are held back. Temp-folder paths are exempt (gone by design).
   const groups = new Map<string, { total: number; missing: number; present: number }>();
   for (const rec of records) {
     const p = probes.get(rec.id);

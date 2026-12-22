@@ -5,10 +5,7 @@ export { SOUND_BURST_WINDOW_MS };
 
 const quiet = new Set<SoundCategory>();
 
-/**
- * Play a chime, unless the same chime already played within the burst window. The first one plays at once (no delay);
- * the rest of the burst is dropped. Used on a phone, where a reconnect can report many sessions at the same instant.
- */
+/** Play a chime unless it just played (a phone reconnect can report many sessions at once). */
 export function playSoundOncePerBurst(category: SoundCategory): void {
   if (quiet.has(category)) return;
   quiet.add(category);

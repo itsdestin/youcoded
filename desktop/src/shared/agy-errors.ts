@@ -1,6 +1,6 @@
 // Stable error codes for an Antigravity chat that could not start or resume. The renderer switches on the CODE, never on wording.
 // WHY the code rides in the message: a failed session:create reaches the screen (and a phone) as an Error message only; a prefix survives every transport.
-// Every code names only what the spawn or agy's own ACP answer actually said (docs/error-message-standards.md): none is a guessed cause.
+// Every code names only what the spawn or agy's own ACP answer actually said: none is a guessed cause.
 const AGY_ERROR_CODES = [
   'not-installed',   // no runnable `agy` on this computer's PATH (found before anything is spawned)
   'auth-required',   // agy answered JSON-RPC -32000 "Authentication required"

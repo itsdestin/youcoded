@@ -1,15 +1,7 @@
 // @vitest-environment jsdom
 //
-// Pins P-6 (Destin, 2026-08-27): the welcome screen ("No active session")
-// wears the app's BARE frame — the same header bar as a session, holding only
-// what works without a session: the Settings gear, the Projects button and the
-// window controls. Nothing session-scoped (session strip, chat/terminal
-// toggle, Session files, Games, the ||| overflow menu) may appear there.
-//
-// The gear must be byte-identical to the session header's, so it lives in ONE
-// component in HeaderBar.tsx. (Where App.tsx places this header, and the
-// "one gear" count, were source-text pins here; Plan B removed them on
-// 2026-09-16 — they asserted source layout, not behaviour.)
+// The welcome screen wears the BARE header: Settings gear, Projects and window controls,
+// nothing session-scoped. The gear is one component shared with the session header.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
@@ -118,10 +110,8 @@ describe('BareHeaderBar (welcome screen frame)', () => {
   });
 
   it('renders NO caption buttons on Android even when the bridge exposes window (workbench ?platform=android)', () => {
-    // Pins the render-time isAndroid() gate in CaptionButtons: the import-time
-    // showCaptionButtons is already true here (jsdom, __PLATFORM__ unset at import),
-    // so without that gate the buttons would paint on a phone whose bridge
-    // happens to carry window.* (the workbench's does — window.getId).
+    // Without the render-time isAndroid() gate, CaptionButtons paint on a phone: the import-time
+    // flag is already true here.
     (window as any).__PLATFORM__ = 'android';
     (window as any).claude = { window: { minimize: vi.fn(), maximize: vi.fn(), close: vi.fn() } };
     try {

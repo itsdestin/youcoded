@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { validateTheme, computeOnAccent, luminance, sanitizeCSS, validateCommunityTheme, lintCustomCssSelectors, isAllowedGoogleFontUrl } from '../src/renderer/themes/theme-validator';
+import { resolveAllAssetPaths } from '../src/renderer/themes/theme-asset-resolver';
 
 const MINIMAL_VALID = {
   name: 'Test Theme',
@@ -106,14 +107,6 @@ describe('validateTheme — new fields', () => {
     expect(() => validateTheme(theme)).not.toThrow();
   });
 
-  it('accepts theme with icon overrides', () => {
-    const theme = {
-      ...MINIMAL_VALID,
-      icons: { send: 'assets/icon-send.svg' },
-    };
-    expect(() => validateTheme(theme)).not.toThrow();
-  });
-
   it('accepts theme with mascot overrides', () => {
     const theme = {
       ...MINIMAL_VALID,
@@ -125,13 +118,18 @@ describe('validateTheme — new fields', () => {
     expect(() => validateTheme(theme)).not.toThrow();
   });
 
-  it('accepts theme with cursor and scrollbar', () => {
+  // Installed themes still carry fields the app never applied; they must keep loading quietly.
+  it('loads a theme that still sets icons, cursor and scrollbar, without a warning', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const theme = {
       ...MINIMAL_VALID,
+      icons: { send: 'assets/icon-send.svg' },
       cursor: 'assets/cursor.svg',
       scrollbar: { 'thumb-image': 'assets/thumb.svg', 'track-color': 'transparent' },
     };
-    expect(() => validateTheme(theme)).not.toThrow();
+    expect(() => resolveAllAssetPaths(validateTheme(theme))).not.toThrow();
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('rejects particle-shape when particles is not custom', () => {
@@ -304,10 +302,7 @@ describe('validateCommunityTheme', () => {
 });
 
 describe('lintCustomCssSelectors', () => {
-  // ROADMAP :46. halftone-dimension styled `.chat-bubble.user`/`.chat-bubble.assistant`
-  // and `.send-btn` — none of which the renderer emits — so its whole bubble
-  // treatment was silently inert while its previews implied otherwise. A rule
-  // that does nothing is worse than a wrong rule: nothing looks broken.
+  // Theme CSS targeting classes the renderer never emits is silently inert.
   const capture = (css: string): string[] => {
     const warnings: string[] = [];
     const original = console.warn;

@@ -1,15 +1,9 @@
-// The media runner (card 267, design §1): ONE runner for both chat kinds. Native sessions reach it through the
-// `make_picture` NativeTool (harness/tools/media.ts); Claude Code reaches it through the relay (task 5), which calls `run()`.
-//
-// (make_sound follows the same steps; its 'paid call' is one text-to-speech request.)
-//   0. resolve the chat key, refuse if unknown        4. money card (unless Allow for this chat / Full Auto passed)
-//   1. Full Auto gate                                  5. ONE provider call with the paying account's key (never retried)
-//   2. estimate per maker                              6. save the file, write the AI label, record it
-//   3. RESERVE against the chat's limit                7. settle with the real cost
-//
-// WHY every "what do I do with the charge" decision is here and nowhere else: a charge row is money. It is released only
-// when nothing could have been billed (nothing was sent, or the service said so), settled when a picture came back, and
-// marked "unconfirmed" (counted at its estimate) whenever the request may have left and we cannot say.
+// The ONE media runner for both chat kinds (native `make_picture` tool; Claude Code's relay).
+//   0. chat key            3. RESERVE against the limit      6. save, AI label, record
+//   1. Full Auto gate      4. money card                     7. settle at the real cost
+//   2. estimate            5. ONE paid call, never retried
+// Every charge decision lives here: release only when nothing could have been billed, settle when a result came back, else
+// "unconfirmed".
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
@@ -32,11 +26,11 @@ import type { LabelKind, LabelResult } from './label';
 
 type MediaToolName = 'make_picture' | 'make_sound' | 'make_video';
 
-/** Destin's own sentence (deck row full-auto, 2026-11-18), returned verbatim by the first media call in Full Auto. */
+/** The owner's approved sentence, returned verbatim by the first media call in Full Auto. */
 export const FULL_AUTO_BOUNCE =
   'Has the user explicitly approved the use of image/video/audio generation tools, and have you discussed scope/model/cost preferences? ' +
   'If so, you may re-attempt your generation request now. Otherwise, please take a moment to check in with the user before utilizing generation tools.';
-/** Stored as the bounce marker when the first call happens before any message from the person is known. */
+/** Bounce marker when no message from the person is known yet. */
 const BOUNCE_WITHOUT_MESSAGE = '(none)';
 
 const ASPECTS: readonly PictureAspect[] = ['1:1', '16:9', '9:16', '4:3', '3:4'];
@@ -46,10 +40,7 @@ const SERVICE_TYPE = { google: 'google', openai: 'openai', openrouter: 'openrout
 const MAX_EDIT_BYTES = 20 * 1024 * 1024;
 
 export interface FullAutoInput { isClaude: boolean; /** native: the host's mode; Claude Code: the scraped one. */ mode: string | null; /** Claude Code's own hook `permission_mode`, if any hook has said one. */ hookMode: string | null }
-/**
- * Is the person's "never ask" mode on? Native: exactly 'full-auto'. Claude Code: ONLY when the scraped mode is `bypass` AND the last hook
- * event's permission_mode (when there is one) agrees. WHY fail closed: the scrape can lag a mode change; a stale 'bypass' must not skip the card.
- */
+/** Native: 'full-auto'. Claude Code: scraped `bypass` AND the last hook's permission_mode (if any) agrees; the scrape can lag. */
 export function isMediaFullAuto(i: FullAutoInput): boolean {
   if (!i.isClaude) return i.mode === 'full-auto';
   if (i.mode !== 'bypass') return false;
@@ -61,13 +52,13 @@ export interface MediaRunRequest {
   tool: MediaToolName;
   args: Record<string, unknown>;
   cwd: string;
-  /** True when `cwd` is only a stand-in because the chat's folder is not known: "inside the project" cannot be decided, so an edited picture always asks. */
+  /** `cwd` is a stand-in: "inside the project" cannot be decided, so an edit always asks. */
   cwdUnknown?: boolean;
-  /** The provider row the chat itself runs on (native), if any. */
+  /** The row a native chat runs on. */
   chatRowId?: string | null;
   signal?: AbortSignal;
 }
-/** `outcome` becomes the machine line run() appends to `text` (shared/media-types.ts "The outcome line"). Absent = no line (the Full Auto sentence is verbatim). */
+/** `outcome` becomes the machine line appended to `text` (shared/media-types.ts). */
 export interface MediaRunResult { text: string; isError?: boolean; mediaId?: string; outcome?: MediaOutcomeLine }
 
 type PictureProvider = { makePicture(req: PictureRequest): Promise<PictureResult> };
@@ -81,9 +72,9 @@ export interface MediaRunnerDeps {
   session: { fullAutoInput(sessionId: string): FullAutoInput; humanUserUuid(sessionId: string): string | undefined };
   providers: Record<'google' | 'openai' | 'openrouter', PictureProvider>;
   writeLabel: (file: string, kind: LabelKind, info: { maker: string; madeAt: string }) => Promise<LabelResult>;
-  /** Sound (task 8): the one paid text-to-speech request, by service. Absent = make_sound says it is not available. */
+  /** Absent = make_sound unavailable. */
   sound?: (service: 'openai' | 'google' | 'openrouter', req: SoundRequest) => Promise<SoundResult>;
-  /** Video (task 7): the one paid POST, and the poller that finishes the job afterwards. Absent = make_video says it is not available. */
+  /** Absent = make_video unavailable. */
   video?: { startVideo(req: VideoStartRequest & { provider: VideoProvider }): Promise<VideoJob> };
   jobs?: Pick<MediaJobs, 'start' | 'reserve' | 'discard'>;
   homeDir: string;
@@ -94,31 +85,29 @@ export interface MediaRunnerDeps {
 
 interface HeldCharge { chatKey: string | null; chargeId: string | null }
 interface Offer { maker: Maker; /** Sound: the voice THIS maker will use. */ voice?: string; row: ProviderConfig; est: ReturnType<typeof estimate>; accountLabel?: string; /** Video: the length THIS maker will make (it rounds the request to what it allows). */ durationSec?: number }
-// WHY a default outcome of kind `other`: a result with nothing for the chat to draw (a bad argument, a timeout, the limit not raised) still ends
-// with its line, so the chat never has to guess from the sentence; `other` means "leave the ordinary tool card".
+// Every result carries an outcome line; `other` = plain tool card.
 const OTHER: MediaOutcomeLine = { kind: 'other', charged: 'none' };
 const err = (text: string, outcome: MediaOutcomeLine = OTHER): MediaRunResult => ({ text, isError: true, outcome });
-// A refusal that is the assistant's cue to stop, not a failure of the app: not an error card.
+// A cue to stop, not an error card.
 const notDone = (text: string, outcome: MediaOutcomeLine = OTHER): MediaRunResult => ({ text, outcome });
 
 export class MediaRunner {
   private ready: Promise<void> | null = null;
-  /** Chats whose "Allow for this chat" was just pressed and not yet written to the ledger; read by queued asks so they skip their card. */
+  /** "Allow for this chat" pressed but not yet written; queued asks read it. */
   private readonly allowNow = new Set<string>();
-  /** Chats this PROCESS has bounced in Full Auto. WHY: a bounce stored by an earlier run proves nothing about messages since the restart. */
+  /** Chats THIS process bounced: an earlier run's bounce proves nothing about messages since. */
   private readonly bouncedHere = new Set<string>();
   constructor(private readonly d: MediaRunnerDeps) {}
   private log(level: 'INFO' | 'WARN', msg: string, data?: unknown) { try { this.d.log?.(level, msg, data); } catch { /* benign: logging must not matter */ } }
 
-  /** Loads the spending record once. Calls refuse until it has loaded (design §5 "Reads"); a failure is retried by the next call. */
+  /** Calls refuse until the ledger loads; a failure is retried next call. */
   private ensureReady(): Promise<void> {
     if (!this.ready) this.ready = this.d.ledger.init().catch((e) => { this.ready = null; throw e; });
     return this.ready;
   }
 
   async run(req: MediaRunRequest): Promise<MediaRunResult> {
-    // WHY a tracker: any throw between "reserved" and "sent" (a busy ledger lock, a key lookup) would otherwise leave a `reserved`
-    // charge owned by this live process, counting against the limit with nothing coming. It is released here unless markSent succeeded.
+    // A throw between reserve and sent would leave a charge counting against the limit; released unless markSent succeeded.
     const held: HeldCharge = { chatKey: null, chargeId: null };
     try { return withLine(await this.runInner(req, held)); }
     catch (e) {
@@ -129,9 +118,9 @@ export class MediaRunner {
 
   private async runInner(req: MediaRunRequest, held: HeldCharge): Promise<MediaRunResult> {
     const { sessionId, signal } = req;
-    // WHY first: a name this runner does not know must never fall through to the picture path (and its money card).
+    // An unknown tool name must never reach the picture path.
     if (req.tool !== 'make_picture' && req.tool !== 'make_sound' && req.tool !== 'make_video') return err(`Unknown tool ${JSON.stringify(String(req.tool)).slice(0, 60)}: nothing was made or charged.`);
-    // WHY parsed after the chat key and the Full Auto gate for video (and before them for pictures, as it always was): the video path parses its own arguments.
+    // Video parses its own arguments.
     const args = req.tool !== 'make_picture' ? ({ prompt: '', aspect: '1:1' } as ParsedArgs) : parseArgs(req.args);
     if ('error' in args) return err(args.error);
 
@@ -146,14 +135,13 @@ export class MediaRunner {
     if (isMediaFullAuto(this.d.session.fullAutoInput(sessionId))) {
       const stored = this.d.ledger.view(chatKey).bounceUuid;
       const human = this.d.session.humanUserUuid(sessionId);
-      // WHY also bounce when this process has not: the design needs humanUserUuid "set after the bounce in this run". After a restart the
-      // stored id comes from an earlier run, and the first different id seen could be an old message replayed from the transcript.
+      // Also bounce if this process has not: an old stored id could match a replayed message.
       if (stored === null || !this.bouncedHere.has(chatKey)) {
         await this.d.ledger.setBounce(chatKey, human ?? BOUNCE_WITHOUT_MESSAGE);
         this.bouncedHere.add(chatKey);
         return { text: FULL_AUTO_BOUNCE };
       }
-      // WHY "defined and different": proves a NEW message from the person exists since the bounce. A restart leaves it undefined (closed).
+      // Defined and different = a new message since the bounce.
       if (!human || human === stored) return { text: FULL_AUTO_BOUNCE };
       skipCard = true;
     }
@@ -179,9 +167,7 @@ export class MediaRunner {
       const r = await readEditImage(args.editImage, req.cwd);
       if ('error' in r) return err(r.error);
       edit = r;
-      // WHY the source goes into the file index (kind 'reference'): the card then shows its thumbnail through media:read by id, and no window is
-      // ever handed the path. The id is derived from chat + real path, so asking twice about the same picture adds no second row. A failure only
-      // means no thumbnail.
+      // The source is indexed (kind 'reference') so the card shows a thumbnail by id and no window gets the path.
       try {
         const real = await fs.realpath(r.path);
         const id = 'm_' + createHash('sha256').update(`${chatKey}\0${real}`).digest('hex').slice(0, 16);
@@ -201,7 +187,7 @@ export class MediaRunner {
     const key = await this.d.registry.keyForRow(offer.row.id);
     if (!key) { await this.safeRelease(chatKey, chargeId); return err(`Not done: no saved key was found for the ${offer.row.label} account. Nothing was charged.`); }
     if (signal?.aborted) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.', { kind: 'stopped', charged: 'none' }); }
-    // WHY written before the request leaves: a crash after this point is "unconfirmed", never a lost charge.
+    // Before the request leaves, so a crash is "unconfirmed".
     await ledger.markSent(chatKey, chargeId); // if this throws, `held` still tracks the charge and run() releases it
     held.chargeId = null; // sent: from here the failure paths below own it (settle / release / unconfirmed)
     let picture: PictureResult;
@@ -214,7 +200,7 @@ export class MediaRunner {
       return this.failed(chatKey, chargeId, offer, e);
     }
 
-    // 6 + 7. save, label, record, settle (settle runs even if saving fails: the service has been paid)
+    // Settle even if saving fails: the service was paid.
     const cost = picture.costUsd ?? offer.est.usd;
     const costKnown = picture.costUsd !== undefined || offer.est.known;
     let saved: Awaited<ReturnType<MediaRunner['save']>>;
@@ -229,7 +215,7 @@ export class MediaRunner {
     return { text: `Saved ${saved.name}; cost ${costKnown ? formatUsd(cost) : 'price unknown'}; media id ${saved.mediaId}.${tail}\nFolder: ${saved.dir}`, mediaId: saved.mediaId, outcome: { kind: 'picture', charged: 'yes', id: saved.mediaId, service: offer.maker.service } };
   }
 
-  /** Steps 3 and 4 for every kind: reserve against the limit, then (unless Allow for this chat / Full Auto passed) the money card. The offer may change if he picks another maker. */
+  /** Reserve against the limit, then the money card; the offer may change with the maker. */
   private async approveAndReserve(
     req: MediaRunRequest, chatKey: string, held: HeldCharge, skipCard: boolean, offers: Offer[], first: Offer, prompt: string,
     media: 'picture' | 'sound' | 'video', shape: string, edit?: { path: string; mediaId?: string } | null, forceCard = false,
@@ -241,8 +227,7 @@ export class MediaRunner {
     let chargeId = charge.chargeId;
     held.chatKey = chatKey; held.chargeId = chargeId;
     const ledger = this.d.ledger;
-    // WHY forceCard ignores Allow for this chat AND Full Auto: a picture from OUTSIDE the project would be uploaded off this computer, and the
-    // person never agreed to THAT file. The card names it, so each such upload is a fresh yes.
+    // Security: forceCard beats Allow for this chat AND Full Auto. A file from OUTSIDE the project would be uploaded, so each is a fresh yes.
     const allowed = () => !forceCard && (this.allowNow.has(chatKey) || ledger.view(chatKey).allowChat);
     if (forceCard || (!skipCard && !allowed())) {
       const outcome = await this.d.asks.ask(sessionId, {
@@ -258,12 +243,11 @@ export class MediaRunner {
       const stop = await this.afterCard(outcome, chatKey, chargeId);
       if (stop) return { result: stop };
       if (outcome.kind === 'answered') {
-        // WHY finally: onAnswered put the chat in allowNow so a queued call skips its card at once; once the write is done (or failed) the
-        // ledger is the truth, so a FAILED write must not leave later calls skipping their card.
+        // A failed write must not leave later calls skipping their card.
         if (outcome.choice === 'allow-chat') { try { await ledger.setAllowChat(chatKey, true); } finally { this.allowNow.delete(chatKey); } }
         const chosen = outcome.maker ? offers.find((o) => o.maker.id === outcome.maker) : undefined;
         if (chosen && chosen.maker.id !== offer.maker.id) {
-          // WHY release then reserve: the new maker has its own price, and the limit must be checked for THAT price.
+          // A new maker has its own price: check the limit again.
           await ledger.release(chatKey, chargeId);
           held.chargeId = null; // released: only now is nothing held (a failed release leaves it tracked for the catch)
           offer = chosen;
@@ -277,7 +261,7 @@ export class MediaRunner {
     return { offer, chargeId };
   }
 
-  // ---- video (task 7): the same steps up to the paid POST, then a job the poller finishes ----
+  // ---- video ----
   private async runVideo(req: MediaRunRequest, held: HeldCharge, chatKey: string, skipCard: boolean): Promise<MediaRunResult> {
     const { signal } = req;
     if (!this.d.video || !this.d.jobs) return err('make_video is not available yet.');
@@ -300,7 +284,7 @@ export class MediaRunner {
     const key = await this.d.registry.keyForRow(offer.row.id);
     if (!key) { await this.safeRelease(chatKey, chargeId); return err(`Not done: no saved key was found for the ${offer.row.label} account. Nothing was charged.`); }
     if (signal?.aborted) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.', { kind: 'stopped', charged: 'none' }); }
-    // The job's own facts, made BEFORE the paid request so the provisional row below and the final row agree.
+    // Made before the paid request so the provisional and final rows agree.
     const now = (this.d.now ?? (() => new Date()))();
     const home = path.resolve(this.d.homeDir);
     const dir = path.resolve(req.cwd) === home ? path.join(home, 'Pictures', 'YouCoded') : path.join(path.resolve(req.cwd), 'Generated Media');
@@ -310,13 +294,10 @@ export class MediaRunner {
       id: mediaId, chargeId, account: offer.row.id, estimate: offer.est.usd, chatKey, provider: (svc === 'google' ? 'google' : 'openrouter') as VideoProvider, jobId: '', model: offer.maker.model,
       durationSec: offer.durationSec!, dir, stem: `${now.toISOString().slice(0, 10)} ${shortWords(args.prompt, 'video')}`, maker: offer.maker.label, service: svc, startedAt: now.getTime(),
     };
-    // WHY a provisional row (no job id) before the POST: if the app dies between "sent" and "accepted", the next app finds this row and says "may have been
-    // charged" for it; without it the ledger knew only a sent charge and the chat never got a card for the video.
+    // A row with no job id before the POST: if the app dies mid-call the next one still shows "may have been charged".
     try { await this.d.jobs.reserve(row); }
     catch { await this.safeRelease(chatKey, chargeId); return err('Not done: this app could not note the video before starting it. Nothing was charged.'); }
-    // WHY before the POST, as for pictures: a crash after this point is "may have been charged" (the dead app's `sent` charge), never a lost charge.
-    // WHY discard on failure: run() releases the held charge, but the provisional job row is owned by this live process and would otherwise
-    // read as a video "being made" for this chat until the app restarts.
+    // Sent before the POST. Discard on failure, or the row reads as a video "being made" until restart.
     try { await this.d.ledger.markSent(chatKey, chargeId); }
     catch (e) { await this.d.jobs.discard(chatKey, mediaId).catch(() => {}); throw e; } // benign: the original error is rethrown on this line; discarding the job row is best effort
     held.chargeId = null;
@@ -326,11 +307,11 @@ export class MediaRunner {
       job = await this.d.video.startVideo({ provider: row.provider, key, model: offer.maker.model, prompt: args.prompt, aspect: args.aspect, durationSec: offer.durationSec!, signal, fetch: this.d.fetch });
     } catch (e) { await this.d.jobs.discard(chatKey, mediaId); return this.failed(chatKey, chargeId, offer, e); }
 
-    // The job is now the service's; record it so the poller (and, if we die, the next app) finishes it.
+    // Record it so the poller (or the next app) finishes it.
     try {
       await this.d.jobs.start({ ...row, provider: job.provider, jobId: job.jobId, model: job.model, durationSec: job.durationSec, ...(job.videoUri ? { videoUri: job.videoUri } : {}) });
     } catch (e) {
-      // The service has the job but we could not record it: nothing can finish it, so the honest state is "may have been charged".
+      // Unrecorded, nothing can finish it.
       await this.safeUnconfirmed(chatKey, chargeId);
       return err(`The video was started but this app could not keep track of it (${(e as Error)?.message ?? String(e)}). It may have been charged — check your ${SERVICE_WORDS[svc]} account. Do not start another unless the user asks.`, { kind: 'unknown', charged: 'maybe', service: svc, charge: chargeId });
     }
@@ -339,7 +320,7 @@ export class MediaRunner {
       mediaId, outcome: { kind: 'video', charged: 'yes', id: mediaId, service: svc },
     };
   }
-  // ---- sound (task 8): the same steps as a picture, with one text-to-speech request as the paid call ----
+  // ---- sound ----
   private async runSound(req: MediaRunRequest, held: HeldCharge, chatKey: string, skipCard: boolean): Promise<MediaRunResult> {
     const { signal } = req;
     if (!this.d.sound) return err('make_sound is not available yet.');
@@ -349,7 +330,7 @@ export class MediaRunner {
     const offers = await this.soundOffers(args, req.chatRowId);
     if (offers.length === 0) return this.noProvider(req, { prompt: args.text }, 'sound');
     let offer: Offer | undefined;
-    // WHY the voice can pick the maker: a voice name belongs to one service ("marin" is OpenAI's). Naming it without a maker means that maker.
+    // A voice name belongs to one service, so it picks the maker.
     const byVoice = args.voice && !args.maker ? offers.find((o) => voiceOf(o.maker as SoundMaker, args.voice!)) : undefined;
     if (args.maker) {
       offer = offers.find((o) => o.maker.id === args.maker);
@@ -371,7 +352,7 @@ export class MediaRunner {
     const key = await this.d.registry.keyForRow(offer.row.id);
     if (!key) { await this.safeRelease(chatKey, chargeId); return err(`Not done: no saved key was found for the ${offer.row.label} account. Nothing was charged.`); }
     if (signal?.aborted) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.', { kind: 'stopped', charged: 'none' }); }
-    // WHY written before the request leaves: a crash after this point is "unconfirmed", never a lost charge.
+    // Before the request leaves.
     await this.d.ledger.markSent(chatKey, chargeId);
     held.chargeId = null;
     let sound: SoundResult;
@@ -380,7 +361,7 @@ export class MediaRunner {
       sound = await this.d.sound(offer.maker.service as 'openai' | 'google' | 'openrouter', { key, model: offer.maker.model, text: args.text, voice: offer.voice!, now: (this.d.now ?? (() => new Date()))(), signal, fetch: this.d.fetch });
     } catch (e) { return this.failed(chatKey, chargeId, offer, e); }
 
-    // WHY the estimate's "about" flag is used only when the service gave no price: the estimate always guesses the spoken length; a stated or computed price carries its own flag.
+    // Without a stated price the estimate (and its "about") applies.
     const cost = sound.costUsd ?? offer.est.usd;
     const costKnown = sound.costUsd !== undefined || offer.est.known;
     const approximate = sound.costUsd !== undefined ? sound.approximate : offer.est.approximate;
@@ -391,7 +372,7 @@ export class MediaRunner {
       return err(`The sound was made and charged (${costKnown ? formatUsd(cost) : 'price unknown'}) but could not be saved: ${(e as Error)?.message ?? String(e)}`, { kind: 'other', charged: 'yes', service: offer.maker.service });
     }
     await this.safeSettle(chatKey, chargeId, cost);
-    // WHY said in the result: he may have switched maker on the card to one without the voice the assistant asked for; the assistant must be able to tell him which voice he got.
+    // The maker picked on the card may lack the requested voice.
     const voiceNote = wantedVoice && !voiceOf(offer.maker as SoundMaker, wantedVoice) ? ` Voice ${wantedVoice} isn’t available on ${offer.maker.label}; used ${offer.voice}.` : '';
     const tail = (saved.labelled ? '' : ` No AI label could be written into the file (${saved.labelReason}).`) + voiceNote;
     const price = costKnown ? `${approximate ? 'about ' : ''}${formatUsd(cost)}` : 'price unknown';
@@ -428,7 +409,7 @@ export class MediaRunner {
       const rows = this.d.registry.rowsOfType(SERVICE_TYPE[maker.service]);
       const row = choosePayingRow(chatRowId, rows);
       if (!row) continue;
-      // WHY the key is checked here: a row with no usable key is "no account", never a try-without-key.
+      // No usable key = no account.
       if (!(await this.d.registry.keyForRow(row.id))) continue;
       const enabled = rows.filter((r) => r.enabled).length;
       out.push({ maker, row, est: estimate(maker, args.aspect, orModels, !!args.editImage), ...(enabled > 1 ? { accountLabel: row.label } : {}) });
@@ -453,8 +434,7 @@ export class MediaRunner {
     return undefined;
   }
 
-  // ---- reserve + limit card ----
-  // WHY not private (card 267 task 9): cloud read aloud (read-aloud.ts) shares the limit card and the failure-to-charge rules rather than copying them.
+  // Public: cloud read aloud shares the limit card and failure-to-charge rules.
   async reserveOrAskLimit(req: MediaRunRequest, chatKey: string, offer: Offer, prompt: string, media: 'picture' | 'sound' | 'video' = 'picture'): Promise<{ chargeId: string } | { result: MediaRunResult }> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const r = await this.d.ledger.reserve(chatKey, offer.est.usd, offer.row.id);
@@ -466,7 +446,7 @@ export class MediaRunner {
         limitOptions: options, signal: req.signal,
       });
       if (outcome.kind === 'answered' && outcome.choice === 'approve' && outcome.newLimit !== undefined) {
-        // WHY main re-checks against the list IT stored: setLimit only takes a value from `options`.
+        // setLimit accepts only a value from the list main stored.
         await this.d.ledger.setLimit(chatKey, outcome.newLimit, options);
         continue;
       }
@@ -480,7 +460,7 @@ export class MediaRunner {
     return notDone('Not done: this chat has reached its spending limit for image, video and audio generation, and the user did not raise it. Do not try again unless they say so.');
   }
 
-  /** Decline, timeout or withdrawal after the card: release the reservation and say so. null = go ahead. */
+  /** Null = go ahead. */
   private async afterCard(outcome: AskOutcome, chatKey: string, chargeId: string): Promise<MediaRunResult | null> {
     if (outcome.kind === 'skipped' || (outcome.kind === 'answered' && outcome.choice !== 'decline')) return null;
     await this.safeRelease(chatKey, chargeId);
@@ -493,10 +473,10 @@ export class MediaRunner {
   async failed(chatKey: string, chargeId: string, offer: Offer, e: unknown): Promise<MediaRunResult> {
     const service = SERVICE_WORDS[offer.maker.service];
     const svc = offer.maker.service;
-    // WHY the charge id rides in the line when money MAY have moved: it is what lets Clear remove exactly that charge from the total.
+    // With the charge id, Clear can remove exactly this charge.
     const maybe = (kind: MediaOutcomeLine['kind']): MediaOutcomeLine => ({ kind, charged: 'maybe', service: svc, charge: chargeId });
     if (e instanceof MediaAbortError && e.timedOut) {
-      // WHY not "Canceled": nobody stopped it. The service took the request and never answered in time, so it may have billed it.
+      // Nobody stopped it: a timeout, possibly billed.
       await this.safeUnconfirmed(chatKey, chargeId);
       return err(`The ${service} service did not answer within 5 minutes, so the request was given up on. It may have been charged — check your ${service} account. Do not retry unless the user asks.`, maybe('unknown'));
     }
@@ -513,8 +493,7 @@ export class MediaRunner {
         case 'not-set-up': await this.safeRelease(chatKey, chargeId); return err(`This account isn't set up for ${offer.maker.label} yet. ${e.message} Nothing was charged.${said}`, { kind: 'not-set-up', charged: 'none', ...(svc === 'openai' ? { verify: 'openai' as const } : {}) });
         case 'busy': await this.safeRelease(chatKey, chargeId); return err(`${e.message} Nothing was charged. Try again shortly, only if the user asks.${said}`, { kind: 'busy', charged: 'none' });
         default: {
-          // WHY a 4xx releases: the service itself rejected the request, so it cannot have been billed. Anything else (5xx, a dropped
-          // connection, an unreadable 200) may have been, so it stays counted as "may have been charged" — and is never retried.
+          // 4xx = rejected, so not billed. Anything else may have been.
           const m = /^HTTP (\d{3})/.exec(e.serviceDetail);
           const status = m ? Number(m[1]) : 0;
           if (status >= 400 && status < 500 && status !== 408 && status !== 409) {
@@ -530,12 +509,11 @@ export class MediaRunner {
     return err(`The request failed: ${(e as Error)?.message ?? String(e)}. It may have been charged — check your ${service} account.`, maybe('unknown'));
   }
 
-  // ---- files ----
-  /** Writes `bytes` into the project's Generated Media folder under a name nobody has used (never overwrites). */
+  /** Into the project's Generated Media folder, never overwriting. */
   private async writeUnique(req: MediaRunRequest, stemWords: string, ext: string, bytes: Uint8Array): Promise<{ name: string; dir: string; file: string; now: Date }> {
     const now = (this.d.now ?? (() => new Date()))();
     const home = path.resolve(this.d.homeDir);
-    // WHY: a chat with no project (its folder is the home folder) must not fill the home folder.
+    // A chat in the home folder must not fill it.
     const dir = path.resolve(req.cwd) === home ? path.join(home, 'Pictures', 'YouCoded') : path.join(path.resolve(req.cwd), 'Generated Media');
     await fs.mkdir(dir, { recursive: true });
     const stem = `${now.toISOString().slice(0, 10)} ${stemWords}`;
@@ -577,14 +555,14 @@ export class MediaRunner {
     return { name, dir, mediaId, labelled: label.labelled, labelReason: label.labelled ? '' : label.reason };
   }
 
-  // The ledger calls below can throw (lock busy, unreadable file). The user-facing result must still be said, so these log instead.
+  // Ledger calls can throw; log so the result is still said.
   private async safeRelease(chatKey: string, id: string) { try { await this.d.ledger.release(chatKey, id); } catch (e) { this.log('WARN', 'media: could not release a charge', { chatKey, id, error: String(e) }); } }
   private async safeUnconfirmed(chatKey: string, id: string) { try { await this.d.ledger.markUnconfirmed(chatKey, id); } catch (e) { this.log('WARN', 'media: could not mark a charge unconfirmed', { chatKey, id, error: String(e) }); } }
   private async safeSettle(chatKey: string, id: string, cost: number) { try { await this.d.ledger.settle(chatKey, id, cost); } catch (e) { this.log('WARN', 'media: could not settle a charge', { chatKey, id, error: String(e) }); } }
 }
 
 function toAskMaker(o: Offer): MediaAskMaker {
-  // WHY the service word is split off the label: the approved card reads "Nano Banana 2.1 · Google · about $0.03", the service being the account that is paid.
+  // The card reads "Nano Banana 2.1 · Google · about $0.03": the service is who is paid.
   const service = SERVICE_WORDS[o.maker.service];
   return { id: o.maker.id, label: shortMakerName(o.maker.label), service, priceUsd: o.est.usd, priceKnown: o.est.known, approximate: o.est.approximate, ...(o.accountLabel ? { accountLabel: o.accountLabel } : {}) };
 }
@@ -643,7 +621,7 @@ async function readEditImage(p: string, cwd: string): Promise<{ bytes: Uint8Arra
   const { checkPathGuard, resolveP } = await import('../harness/tools/guards');
   const verdict = checkPathGuard(p, cwd);
   if (verdict.kind === 'deny') return { error: `edit_image: ${verdict.reason}` };
-  // WHY remembered: 'external' (outside the project) used to be accepted silently; the caller now makes the money card unskippable for it.
+  // 'external' makes the money card unskippable.
   const external = verdict.kind === 'external';
   const abs = resolveP(p, cwd);
   let buf: Buffer;

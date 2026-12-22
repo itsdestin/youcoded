@@ -1,27 +1,11 @@
-// Workbench fixtures for YouCoded Pages (Phase 1 shell). Sample pages that
-// need nothing from outside their frame — exactly what Phase 1 allows — so the
-// library, the pinned buttons and the host can be reviewed with no backend.
-//
-// Each page is written against the style kit's classes (page-kit.ts) and the
-// tokens page-theme.ts delivers, and keeps a little working state (strokes on
-// a canvas) so a theme switch can be SEEN to preserve it.
-//
-// Round 1 of the shell deck (2026-09-16): a notes board and a bare canvas
-// read as "too basic for what i had envisioned". The samples now show what a
-// page can be — a paint studio with tools, palette, undo and redo — because
-// the samples are what sets the expectation for the creator skill.
-//
-// 2026-10-16 (Destin): the Focus timer and Week planner samples were removed.
-// WHY: they duplicated what the other samples already show; the kit dropdown
-// they demonstrated (and its "Add another…" foot action) now lives on the Kit
-// pieces practice page (kit-pieces-page.ts).
+// Sample Pages needing nothing from outside their frame, written against the kit classes (page-kit.ts)
+// and page-theme.ts's tokens. They keep a little state so a theme switch visibly preserves it. The
+// samples set the expectation for what a page can be.
 import type { PageDocument } from '../../../../shared/pages-types';
 import { MONEY_PAGE } from './money/money';
-import { HOME_ASSISTANT_PAGE_HTML, HOME_ASSISTANT_PAGE_JSON } from './home-assistant-page';
+import { HOME_PAGE_HTML, HOME_PAGE_JSON } from './home-page';
 
-// A paint studio: tool rail (brush, eraser, line, rectangle, ellipse), a
-// palette with a custom colour, size and opacity, undo/redo/clear, and a
-// paper-white canvas that keeps its colours in every theme.
+// A paint studio with a paper-white canvas that keeps its colours in every theme.
 const PAINT_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><title>Paint studio</title>
 <style>
@@ -159,12 +143,8 @@ const PAINT_HTML = `<!doctype html>
 </script>
 </body></html>`;
 
-// ── Phase 2: connected pages (questions decks, 2026-09-19) ────────────────
-// Seven pages that each reach something outside, so every approval state is
-// reviewable: a YouCoded sign-in, a saved key offered again, a fresh key with
-// full access, an edit that added a line, the whole internet, and GitHub.
-// Their numbers are baked in — the workbench makes no requests — and they are
-// what the page would show after the app fetched on its behalf.
+// ── Connected pages ──
+// Each reaches something outside, so every approval state can be reviewed. Data is baked in.
 
 const ANALYTICS_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><title>YouCoded analytics</title>
@@ -209,8 +189,7 @@ const ANALYTICS_HTML = `<!doctype html>
 </script>
 </body></html>`;
 
-/** A plain kit-styled page for the other connected samples: a heading and a
- *  list of rows. Enough to show the page opening after Allow. */
+/** A plain kit page for the other connected samples. */
 function simplePage(eyebrow: string, title: string, rows: Array<[string, string]>): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>
 <div class="yc-page yc-stack">
@@ -219,12 +198,10 @@ function simplePage(eyebrow: string, title: string, rows: Array<[string, string]
 </div></body></html>`;
 }
 
-/** Minutes before "now", so the band's "Updated 2 min ago" is always 2 min. */
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
-// WHY the parenthetical in each placeholder's NAME (Destin, 2026-10-16): these are practice
-// samples, and the name alone did not say which approval or band state each one exists to
-// show. The ids stay the same so screen names and tests keep working.
+// The parenthetical in each name says which approval or band state the sample shows. Ids are stable:
+// screen names and tests use them.
 function connectedPages(): PageDocument[] {
   const base = { home: { kind: 'personal' as const }, pinned: false, data: null };
   return [
@@ -241,14 +218,14 @@ function connectedPages(): PageDocument[] {
       updatedAt: '2026-09-15T11:30:00.000Z', htmlStamp: 1789471800000,
       html: simplePage('Lisbon · 3–9 October', 'Trip board', [['Fri 3', '24° clear · arrive 14:10'], ['Sat 4', '23° clear · Alfama walk'], ['Sun 5', '21° showers · Gulbenkian'], ['Mon 6', '22° cloud · Sintra train 09:41']]),
       connections: [{ id: 'weather', kind: 'key', service: 'OpenWeather', address: 'api.openweathermap.org', access: 'lookup', approved: true, savedKey: true }],
-      // The failed state: the page keeps its last good numbers, the band says so.
+      // Failed: the page keeps its last good numbers and the band says so.
       refresh: { at: minutesAgo(190), failed: true },
     },
     {
       ...base, id: 'page-weather', name: 'Weather (saved key, asks first)', icon: 'page',
       description: 'Today and the next five days for the places you care about.',
       updatedAt: '2026-09-19T07:10:00.000Z', htmlStamp: 1789801800000,
-      html: simplePage('Phoenix', 'Weather', [['Now', '38° clear'], ['Tonight', '29°'], ['Sat', '39° clear'], ['Sun', '37° wind']]),
+      html: simplePage('Springfield', 'Weather', [['Now', '38° clear'], ['Tonight', '29°'], ['Sat', '39° clear'], ['Sun', '37° wind']]),
       // First ask, and a key for this service is already saved: offered, still asks.
       connections: [{ id: 'weather', kind: 'key', service: 'OpenWeather', address: 'api.openweathermap.org', access: 'lookup', approved: false, savedKey: true }],
     },
@@ -282,16 +259,17 @@ function connectedPages(): PageDocument[] {
       connections: [{ id: 'open', kind: 'open', approved: false }],
     },
     {
-      // Home-device deck (2026-10-01): the Home Assistant page, waiting for its
-      // first yes, so the device approval card (address box, key step with the
-      // Open Home Assistant button) is what opens. After Allow, the workbench's
-      // pretend Home Assistant (mock-shim's fake-home-assistant) answers it.
-      ...base, id: 'page-home', name: HOME_ASSISTANT_PAGE_JSON.name, icon: 'page',
-      description: HOME_ASSISTANT_PAGE_JSON.description,
-      customIcon: HOME_ASSISTANT_PAGE_JSON.customIcon,
+      // A device page's first approval; `socketHello` and `videoProfile` make the card list every device ask.
+      ...base, id: 'page-home', name: HOME_PAGE_JSON.name, icon: 'page',
+      description: HOME_PAGE_JSON.description,
+      customIcon: HOME_PAGE_JSON.customIcon,
       updatedAt: '2026-10-01T08:00:00.000Z', htmlStamp: 1790841600000,
-      html: HOME_ASSISTANT_PAGE_HTML,
-      connections: [{ ...(HOME_ASSISTANT_PAGE_JSON.connections[0] as { id: string; service: string; address: string; keyPage: string; keyHelp: { steps: string[] } }), kind: 'device', access: 'full', needsKey: true, approved: false, savedKey: false }],
+      html: HOME_PAGE_HTML,
+      connections: [{
+        ...HOME_PAGE_JSON.connections[0], needsKey: true, approved: false, savedKey: false,
+        socketHello: '{"type":"auth","access_token":"{{key}}"}',
+        videoProfile: { targetPrefix: 'camera.', send: '{"id":1,"type":"camera/offer","entity_id":{{target}},"offer":{{offer}}}', answer: 'event.answer', candidate: 'event.candidate', failed: 'event.message' },
+      }],
     },
     {
       ...base, id: 'page-release-board', name: 'Release board (reads GitHub, changed since allowed)', icon: 'list',
@@ -305,9 +283,7 @@ function connectedPages(): PageDocument[] {
       codeChanged: true,
     },
     {
-      // Page start session (spec 2026-10-14): a project page that may open the
-      // new-conversation window with a message waiting. Opens on its approval
-      // card; after Allow its button calls youcoded.startSession.
+      // A project page that may open the new-conversation window with a message waiting.
       ...base, id: 'page-weekly-briefing', name: 'Weekly briefing (can start a conversation)', icon: 'notes',
       home: { kind: 'project', path: '/home/destin/youcoded-dev/youcoded', name: 'youcoded' },
       description: 'What changed this week, and a button that starts the update in a new conversation.',
@@ -316,9 +292,7 @@ function connectedPages(): PageDocument[] {
       connections: [{ id: 'start-session', kind: 'session', approved: false }],
     },
     {
-      // Pages read and change chats, and run a program (spec 2026-10-16): the
-      // shape of Destin's management page — every chat with change, its own
-      // program, and Start a chat. Opens on its approval card.
+      // A page that reads and changes chats, runs a program and starts a chat.
       ...base, id: 'page-work-board', name: 'Work board', icon: 'list',
       description: 'Every piece of work, the chats on each, and buttons to start, resume or merge.',
       updatedAt: '2026-10-16T09:00:00.000Z', htmlStamp: 1792141200000,
@@ -330,8 +304,7 @@ function connectedPages(): PageDocument[] {
       ],
     },
     {
-      // The narrow case: look only, one project, nothing else — so no
-      // "could send your chat list" line.
+      // Look only, one project, so no "could send your chat list" line.
       ...base, id: 'page-project-chats', name: 'Project chats', icon: 'notes',
       home: { kind: 'project', path: '/home/destin/youcoded-dev/youcoded', name: 'youcoded' },
       description: 'This project\'s chats, newest first, with a Resume button on each.',
@@ -342,8 +315,7 @@ function connectedPages(): PageDocument[] {
   ];
 }
 
-/** The start-session sample: a button that asks for the window, and the copy
- *  box an older app (no startSession) falls back to. */
+/** Asks for the window; the copy box is the fallback for an app without startSession. */
 const WEEKLY_BRIEFING_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>Weekly briefing</title></head><body>
 <div class="yc-page yc-stack">
   <div><div class="yc-eyebrow">youcoded · this week</div><h1>Weekly briefing</h1></div>
@@ -377,7 +349,6 @@ const WEEKLY_BRIEFING_HTML = `<!doctype html><html><head><meta charset="utf-8"><
 
 export function seedPages(): PageDocument[] {
   return [
-    // Finance dashboard, design stage (2026-10-05).
     MONEY_PAGE,
     ...connectedPages(),
     {

@@ -4,11 +4,8 @@ import * as os from 'os';
 import * as path from 'path';
 import * as childProcess from 'child_process';
 
-// Spy on child_process.spawn so the Grep cwd regression test can assert the
-// exact options the tool passes. `importActual` keeps the REAL implementation —
-// the search genuinely runs; we only observe the call. (Mocking process.cwd()
-// does NOT work as a pin: Node's spawn reads the inherited cwd via the native
-// binding, not the JS process.cwd() we could stub — verified 2026-07-17.)
+// Spy on spawn to pin Grep's options while the real search still runs. Stubbing
+// process.cwd() would not work: spawn reads the native cwd.
 const spawnSpy = vi.fn();
 vi.mock('child_process', async (importActual) => {
   const actual = await importActual<typeof import('child_process')>();
@@ -46,16 +43,8 @@ type BashResult = ToolResultPayload & { truncated: boolean };
 let dir: string;
 let ctx: ToolContext;
 
-// PER-PROCESS, not the bare literal 'test'. Bash's spill files land in
-// `os.tmpdir()/youcoded-harness-bash-output/<sessionId>` — a fixed path OUTSIDE
-// the vitest HOME sandbox (spill-paths.ts resolves it from os.tmpdir() directly,
-// which is correct for production). With a shared id, every concurrent vitest
-// run wrote spills into ONE directory and the afterEach below deleted it out
-// from under the others: six concurrent full suites failed
-// `expect(fs.existsSync(r.outputPath)).toBe(true)` on 2026-08-28 — the file had
-// been written, then removed by a different run between the write and the read.
-// Same shape as the shared TEST_HOME fixed in #362, in a path that redirect
-// cannot reach.
+// Per process: Bash spills land in a fixed os.tmpdir() path outside the HOME
+// sandbox, so a shared id lets concurrent runs delete each other's files.
 const TEST_SESSION_ID = `test-${process.pid}`;
 
 function makeCtx(cwd: string, signal?: AbortSignal): ToolContext {
@@ -143,17 +132,8 @@ describe('Read', () => {
     expect(r.text).toContain('offset 99 is past the end of the file (3 lines)');
   });
 
-  // Regression pin (2026-08-10 review, Claim 10): Read's isError messages used
-  // THREE unreconciled shapes -- "Read failed: ..." (thrown exceptions, via
-  // registry.ts's catch-all), "Cannot read ...: ..." (binary/size refusals), and
-  // a bare "Read <path>: offset N is past the end..." (past-EOF, no "failed"/
-  // "Cannot" prefix at all). Opus flagged the last one specifically: the
-  // prefixes are "otherwise a reliable signal for 'did this succeed'". House
-  // pattern (from Edit: "rejected" for a guard declining to act at all, "failed"
-  // for a bad request against an otherwise-permitted action) maps size/binary to
-  // "Read rejected:" (we refuse to read this file, full stop) and past-EOF to
-  // "Read failed:" (the specific offset requested is invalid) -- unifying with
-  // the SAME two prefixes the thrown-exception path (registry.ts) already uses.
+  // Refusals use two prefixes only: "Read rejected:" (will not read this file)
+  // and "Read failed:" (bad request), matching registry.ts.
   it('unifies Read refusals into two dialects: "Read rejected:" for a file we refuse to read at all, "Read failed:" for a bad request', async () => {
     fs.writeFileSync(path.join(dir, 'bin'), Buffer.from([0x41, 0x00, 0x42]));
     const binR = await ReadTool.execute({ file_path: 'bin' }, ctx);
@@ -184,11 +164,8 @@ describe('Read', () => {
     expect(r.text).not.toContain('[showing');
   });
 
-  // Fix (two independent 2026-08 harness reviews, Grok 4.5 + Qwen 3.8 Max --
-  // see guards.ts's WHY block above shellCwdMissHint): Read always resolves a
-  // relative path from the workspace root; Bash's cwd persists across calls
-  // and `cd` moves it. Grok's half of the finding: a model that just `cd`-ed
-  // Bash elsewhere can wrongly assume Read followed it.
+  // Read resolves from the workspace root while Bash's cwd moves with `cd`; a
+  // miss should name the file under the shell's cwd.
   describe('shell-cwd miss hint (Grok 4.5 / Qwen 3.8 Max asymmetry)', () => {
     it('names the path when it exists relative to the persisted shell cwd', async () => {
       const shellCwd = path.join(dir, 'sub');
@@ -256,11 +233,7 @@ describe('Read: image delivery', () => {
     fs.writeFileSync(p, '<svg/>');
     const r = await ReadTool.execute({ file_path: p }, { ...makeCtx(dir), supportsVision: true });
     expect(r.isError).toBe(true);
-    // Assert the actual refusal WORDING, not just that 'svg' appears somewhere —
-    // the echoed file path (".../vector.svg") alone would satisfy a bare
-    // `toContain('svg')` even with the format-named refusal deleted entirely
-    // (2026-08-11 review, Fix 2: the implementer's own RED evidence showed this
-    // test passing before the refusal branch existed).
+    // Assert the refusal wording: the echoed path alone contains 'svg'.
     expect(r.text).toMatch(/cannot be delivered/i);
     expect(r.text).toContain('svg');
     expect(r.images).toBeUndefined();
@@ -272,8 +245,7 @@ describe('Read: image delivery', () => {
     const r = await ReadTool.execute({ file_path: p }, { ...makeCtx(dir), supportsVision: true });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/11\.5 MB.*10\.5 MB/s);
-    // A refusal must never also promise the image (2026-08-11 review, Fix 5) —
-    // the sibling refusal tests above pin this; this one didn't.
+    // A refusal must not also promise the image.
     expect(r.images).toBeUndefined();
   });
 
@@ -331,23 +303,15 @@ describe('Read: image delivery', () => {
   });
 
   it('advertises image reading only to vision models', () => {
-    // Assert the LOAD-BEARING phrases, not the bare plural 'images' (2026-08-11
-    // review, Fix 3): the vivid "actual picture" framing and the "screenshot"
-    // example are what actually stop a vision model from never trying an image
-    // read — a substring check on 'images' alone would keep passing even if
-    // that framing were deleted.
+    // These phrases are what make a vision model try an image read.
     expect(ReadTool.descriptionFor!({ supportsVision: true })).toMatch(/actual picture/);
     expect(ReadTool.descriptionFor!({ supportsVision: true })).toMatch(/screenshot/);
     expect(ReadTool.descriptionFor!({ supportsVision: false })).toBeUndefined();
   });
 
   it('advertises image reading in the SHORT description too, for simplified presentation', () => {
-    // Same failure mode as descriptionFor above, but for the small-local-model path
-    // (spec §4.2): a vision model that only ever sees shortDescription must still be
-    // told Read returns images, or the Roo Code #10440 gap reopens for that tier.
-    // Assert the specific clause added (2026-08-11), not the bare word 'images' —
-    // that alone could come from unrelated text and wouldn't catch the wording
-    // being deleted (2026-08-11 review, Fix 3's lesson applied here too).
+    // A small model that only sees shortDescription must still learn that Read
+    // returns images.
     expect(ReadTool.shortDescriptionFor!({ supportsVision: true })).toMatch(/come back as the actual picture/);
     expect(ReadTool.shortDescriptionFor!({ supportsVision: false })).toBeUndefined();
   });
@@ -371,9 +335,7 @@ describe('Edit', () => {
     expect(fs.readFileSync(p).equals(bytes)).toBe(true);
   });
 
-  // 2026-09-16: the gate compares CONTENTS, not modification times (closing
-  // docs/archive/investigations/2026-09-01-write-edit-mtime-staleness.md). The
-  // two cases below are the two ways the old mtime check lied.
+  // The gate compares CONTENTS, not mtimes.
   it('rejects an edit when the file’s contents changed since Read, even with the SAME mtime', async () => {
     const p = path.join(dir, 'a.txt');
     fs.writeFileSync(p, 'hello\n');
@@ -490,12 +452,7 @@ describe('Edit', () => {
     expect(fs.readFileSync(p, 'utf8')).toBe('a$&b$1c$$d\n');
   });
 
-  // Regression pin (2026-08-10 review, Claim 6): Grok set old_string ===
-  // new_string with replace_all: true and got the generic 'Edited X.' text --
-  // textually identical to a real edit. structuredPatch already carried zero
-  // hunks (the true empty-diff signal), but the model only reads r.text. Surface
-  // the zero-change fact explicitly instead of a success message indistinguishable
-  // from a real edit.
+  // The model only reads r.text, so a no-op edit must say nothing changed.
   it('reports zero changes explicitly for a no-op edit (old_string === new_string)', async () => {
     const p = path.join(dir, 'a.txt');
     fs.writeFileSync(p, 'shared token\n');
@@ -512,11 +469,8 @@ describe('Edit', () => {
     expect(fs.readFileSync(p, 'utf8')).toBe('shared token\n');
   });
 
-  // Small models loop on "old_string not found" when the file holds curly
-  // quotes, Unicode dashes, non-breaking spaces or trailing spaces where they
-  // typed plain ones (or the reverse). Only on the not-found path, one
-  // normalised comparison is tried; it must find exactly ONE place, replace
-  // exactly that original span, and say so.
+  // Small models loop on "old_string not found" over curly quotes, dashes, NBSPs
+  // or trailing spaces. One normalised retry, only for exactly one match, and it says so.
   describe('normalised fallback when old_string is not found exactly', () => {
     const NORMALISED = /after treating curly quotes, Unicode dashes and non-breaking spaces as plain/i;
     const edit = async (content: string, old_string: string, new_string: string, extra: { replace_all?: boolean } = {}) => {
@@ -627,14 +581,8 @@ describe('Write', () => {
     expect(r.structuredPatch!.length).toBeGreaterThan(0);
   });
 
-  // Regression pin (2026-08-10 review, Claim 2 -- THE HEADLINE ITEM): Write's
-  // overwrite guard only checked registry PRESENCE ("was this path ever Read
-  // this session"), never freshness -- unlike Edit. Opus 5's transcript
-  // demonstrated it: a Read at tool-call 11, an unrelated Write at tool-call 38
-  // (27 calls later, file changed on disk in between) still succeeded with "no
-  // complaint". Mirrors Edit's check; since 2026-09-16 both compare CONTENTS
-  // (see tools/file-fingerprint.ts), so the same-mtime edit below is the case
-  // that matters.
+  // Write's overwrite guard must check freshness (contents), not only that the
+  // path was once Read.
   it('rejects overwriting a file whose contents changed since it was read, even with the same mtime (mirrors Edit)', async () => {
     const p = path.join(dir, 'a.txt');
     fs.writeFileSync(p, 'old\n');
@@ -686,12 +634,8 @@ describe('Write', () => {
   });
 });
 
-// 2026-08-11 review round 8: the read-before-edit gate was correct in every
-// transcript, and four of six models still misdiagnosed it — as broken, as
-// Grep-transparent, as "inconsistent, priority fix". The gate's STATE is
-// invisible: nothing tells a model which paths are registered or with what
-// stamp. These pin the in-band signals that make it predictable. They assert on
-// message CONTENT deliberately — the content IS the fix here, not incidental.
+// The read gate's state is invisible to a model, which then calls it broken, so
+// its messages must explain it. The message content IS the behaviour here.
 describe('the read gate explains itself', () => {
   it('the refusal names both tools that satisfy the gate, and says a shell view does not', async () => {
     fs.writeFileSync(path.join(dir, 'ungated.txt'), 'hello\n');
@@ -727,36 +671,27 @@ describe('Bash', () => {
   it('a non-zero exit is an error and reports the code', async () => {
     const r = await BashTool.execute({ command: 'exit 3' }, ctx);
     expect(r.isError).toBe(true);
-    // The exit code now lives in the metadata line, not a leading prefix — it
-    // used to duplicate the same fact in two places once Task 4 added the line.
+    // The exit code lives only in the metadata line.
     expect(r.text).toContain('· exit 3]');
     expect(r.text).not.toContain('(exit code 3)');
   });
 
   it('Bash reports the TRUE output size, not the size of its retained buffer', async () => {
-    // 400k of output — past the old 200k accumulator ceiling. The old code
-    // reported the CAPPED buffer's length as "chars total", i.e. a number it
-    // invented. Regression pin for the 2026-08-01 review finding.
+    // Past the accumulator ceiling: the reported total must be real, not the buffer length.
     const r = await BashTool.execute(
       { command: `node -e "process.stdout.write('z'.repeat(400000))"` },
       ctx,
     );
-    // Fix (2026-08-06): was labeled 'bytes' but always counted JS string
-    // length (UTF-16 code units) — see the two tests below for the mismatch
-    // this produced on multi-byte and coloured output.
+    // The count is JS string length, so the unit is 'chars', not bytes.
     expect(r.bounds?.unit).toBe('chars');
     expect(r.bounds?.total).toBe(400_000);
-    // D-1 (2026-08-26): the hint used to say "pipe through head/tail/grep",
-    // which hides the exit code (no pipefail). It now points at the saved file.
+    // Never suggest piping through head/tail (it hides the exit code).
     expect(r.bounds?.moreHint).toMatch(/Read that file/);
     expect(r.bounds?.moreHint).not.toMatch(/head\/tail\/grep/);
     expect(r.text).not.toContain('204800');
   }, 30_000);
 
-  // Fix (2026-08-06 review, elevated minor's Bash sibling finding): the unit
-  // said 'bytes' but the code always counted `.length` on the JS string
-  // `String(d)` decodes stdout into — UTF-16 code units, not real UTF-8 bytes.
-  // For any character outside the ASCII range those two numbers diverge.
+  // Multi-byte text: chars and UTF-8 bytes diverge; the label must match the count.
   it('labels a multi-byte-character run in the currency it actually counted (chars, not inflated bytes)', async () => {
     // U+4F60 ("you") is one UTF-16 code unit but three UTF-8 bytes: 60,000
     // repeats is 60,000 chars but 180,000 real bytes. Reporting either number
@@ -766,28 +701,16 @@ describe('Bash', () => {
       ctx,
     );
     expect(r.bounds?.unit).toBe('chars');
-    // Not an exact 60,000: a multi-byte character CAN straddle a pipe chunk
-    // boundary and decode to a stray replacement char, so pin a tight range
-    // instead of a brittle exact count. The number that matters is that it is
-    // nowhere near the real UTF-8 byte count (180,000) — a wire-byte number
-    // would be a lie under the label 'chars', and a char-count under the
-    // label 'bytes' (the pre-fix bug) is the lie this test guards against.
+    // A range: a character straddling a chunk boundary decodes to replacement
+    // chars. It must be nowhere near the byte count (180,000).
     expect(r.bounds?.total).toBeGreaterThan(55_000);
     expect(r.bounds?.total).toBeLessThan(65_000);
     expect(r.text).toContain('chars output');
     expect(r.text).not.toContain('bytes output');
   }, 30_000);
 
-  // Fix (2026-08-06 review): `shown` used to be measured AFTER stripAnsi ran
-  // (on the text the model actually reads) while `total` (totalChars) was
-  // measured BEFORE it, as raw chunks streamed in — two different currencies
-  // in the same "showing N of M" line. A coloured 3,000-line run pinned the
-  // symptom directly: "showing 21491 of 117000 bytes", where 117000 counted
-  // escape sequences 21491 did not. This pins that shown and total are now
-  // measured at the SAME point (before the ANSI strip), by checking that
-  // `shown` is honest about still including the colour-code overhead — i.e.
-  // it is NOT silently equal to the length of the ANSI-free text the model
-  // actually sees, which is what the old post-strip `shown` was.
+  // `shown` and `total` must be measured at the same point (before ANSI strip),
+  // so `shown` still includes the colour codes.
   it('measures shown and total in the same currency for coloured output that crosses the retention window', async () => {
     const r = await BashTool.execute(
       {
@@ -812,17 +735,8 @@ describe('Bash', () => {
     expect(r.bounds).toBeUndefined();
   });
 
-  // Regression pin for the 30k-71.5k "dead zone" (2026-08-06 review): the old
-  // `if (head.length < HEAD_CHARS) head += s` guard checked BEFORE appending, so
-  // a chunk that crossed the boundary was retained whole — a single pipe read
-  // could push retention past 71k before Bash's own `dropped` flag ever tripped,
-  // while defineTool's pipeline cap (30_000) fired regardless. Everything in
-  // between landed in composeNotice's no-bounds fallback: a bare "[output
-  // truncated: showing N of M chars]" with NO moreHint. 50,000 chars sits
-  // squarely inside that old dead zone (above the 30k pipeline cap, below the
-  // ~71.5k the old accumulator actually retained) — this pins that Bash now
-  // declares its own bounds there instead of falling through to the pipeline's
-  // uninformative notice.
+  // Above the pipeline's 30k cap Bash must declare its own bounds, not fall
+  // through to the pipeline's notice with no hint.
   it('Bash declares bounds (not the bare pipeline notice) for output in the old 30k-71.5k dead zone', async () => {
     const r = await BashTool.execute(
       { command: `node -e "process.stdout.write('z'.repeat(50000))"` },
@@ -847,11 +761,7 @@ describe('Bash', () => {
     expect(r.text).not.toContain('(exit code 42)');
   });
 
-  // Regression pin: the original "(no output, exit N)" fallback text was lost
-  // when the unconditional metadata line replaced the old block — a command
-  // that produced NO stdout/stderr resolved to a bare leading blank line
-  // followed only by the metadata line, giving no positive signal that the
-  // command ran and simply produced nothing.
+  // No output must still read "(no output)", not a blank line plus metadata.
   it('a command that exits non-zero with no output gets a readable "(no output)" body, not a leading blank line', async () => {
     const r = await BashTool.execute({ command: 'exit 3' }, ctx);
     expect(r.text).toContain('(no output)');
@@ -907,12 +817,8 @@ describe('Bash', () => {
   });
 
   it('a spawn-level failure resolves a structured error that names the cwd', async () => {
-    // A bad startCwd makes spawn fail. The PATH differs by platform: on POSIX a
-    // file-cwd throws SYNCHRONOUSLY (before the 'error' handler can attach — the
-    // trap the try/catch guards); on Windows the shell spawn fails ASYNCHRONOUSLY
-    // via 'error' (ENOENT). Either way the result must be a structured error that
-    // NAMES the offending cwd — never a context-free `Bash failed: spawn <CODE>`.
-    // (ctx.cwd = a FILE reaches spawn because bash.ts only guards shellCwd.)
+    // A bad cwd makes spawn throw synchronously on POSIX, asynchronously on
+    // Windows; both must name the cwd. A FILE as ctx.cwd reaches spawn.
     const fileCwd = path.join(dir, 'not-a-dir.txt');
     fs.writeFileSync(fileCwd, 'x');
     const r = await BashTool.execute({ command: 'echo hi' }, makeCtx(fileCwd));
@@ -921,9 +827,7 @@ describe('Bash', () => {
     expect(r.text).toContain(fileCwd); // named on BOTH the sync and async paths
   });
 
-  // Scoped persistence (ROADMAP 2026-07-17). Before this, every call spawned
-  // fresh at the session root and `cd` silently evaporated — the failure mode
-  // that burned ~6 tool calls in the 2026-07-17 session.
+  // `cd` persists across calls, scoped to the workspace.
   describe('scoped cwd persistence', () => {
     function trackingCtx(root: string): ToolContext {
       const c = makeCtx(root);
@@ -933,21 +837,12 @@ describe('Bash', () => {
       return c;
     }
 
-    // Must mirror withCwdProbe()'s `pwd -W 2>/dev/null || pwd` — a bare `pwd`
-    // makes these assertions fail on WINDOWS ONLY. Git Bash mounts %TEMP% at
-    // /tmp, so inside a mkdtemp sandbox bare `pwd` prints /tmp/native-tools-xxx;
-    // fs.realpathSync() then resolves that leading slash against the runner's
-    // CURRENT DRIVE (D: on GitHub's windows-latest) -> ENOENT 'D:\tmp'. `pwd -W`
-    // is the MSYS builtin that emits a real Win32 path instead. Broke the
-    // 2026-07-19 beta build; the tool itself was never wrong. (POSIX: -W is
-    // invalid, the `|| pwd` fallback takes over, stderr suppressed.)
+    // Mirrors withCwdProbe(): bare `pwd` in Git Bash prints /tmp/..., which fails
+    // on Windows runners; `pwd -W` gives a real Win32 path.
     const PWD = 'pwd -W 2>/dev/null || pwd';
 
-    // Same 8.3 trap the tool itself hit: plain fs.realpathSync leaves a SHORT
-    // root (C:\Users\RUNNER~1\...) short while `pwd -W` reports the LONG form
-    // (C:\Users\runneradmin\...) for the very same directory, so comparing the
-    // two never matches on Windows. .native canonicalizes both. Compare paths
-    // through this, never through raw realpathSync.
+    // .native expands Windows 8.3 short names (RUNNER~1) to match `pwd -W`.
+    // Compare paths through this, never raw realpathSync.
     const canon = (p: string) => {
       try {
         return fs.realpathSync.native(p);
@@ -956,11 +851,7 @@ describe('Bash', () => {
       }
     };
 
-    // Task 4 appends an unconditional `\n[cwd: ... · exit N]` metadata line after
-    // the command's own output, so a raw `.trim()` on `r.text` is no longer just
-    // the command's stdout — it also swallows the metadata line, which broke
-    // every one of these tests' path comparisons (ENOENT on a two-line string).
-    // Split it back off so these tests keep checking the actual command output.
+    // Strips the trailing `[cwd: … · exit N]` metadata line.
     const cmdOutput = (text: string) => text.split('\n[cwd:')[0].trim();
 
     it('a cd carries to the next call and the sentinel never reaches the model', async () => {
@@ -970,11 +861,9 @@ describe('Bash', () => {
       expect(first.text).toContain('moved');
       expect(first.text).not.toContain('__YC_CWD__');
       const second = await BashTool.execute({ command: PWD }, c);
-      // A cd INTO a workspace subdir must never trip the scope guard. Windows-only
-      // regression (2026-07-19): isInside() compared an 8.3 SHORT root against a
-      // LONG candidate, so this fired on every cd and reverted it. The two
-      // assertions below can't catch that alone — they expect the ROOT, which is
-      // also what a fully broken persistence returns, so they passed vacuously.
+      // A cd into a workspace subdir must not trip the scope guard (Windows 8.3
+      // roots). Checked explicitly: the assertions below expect the root, which
+      // broken persistence also returns.
       expect(first.text).not.toMatch(/Shell cwd was reset/);
       expect(canon(cmdOutput(second.text))).toBe(canon(path.join(dir, 'sub')));
     });
@@ -987,9 +876,7 @@ describe('Bash', () => {
       expect(canon(cmdOutput(after.text))).toBe(canon(dir));
     });
 
-    // 2026-08-11 review round 8: the notice used to trail the output, so a model
-    // reading top-down acted on results from a directory it no longer sat in
-    // before reaching the line saying so. It must LEAD.
+    // The notice must LEAD, or a model reading top-down acts before seeing it.
     it('the reset notice comes before the command output, not after it', async () => {
       const c = trackingCtx(dir);
       const r = await BashTool.execute(
@@ -1020,9 +907,7 @@ describe('Bash', () => {
       expect(canon(cmdOutput(r.text))).toBe(canon(dir));
     });
 
-    // Regression (2026-07-18): without a trailing newline after the sentinel, a
-    // background writer's output concatenated onto the path — garbage cwd, a
-    // spurious reset notice, and the late text silently dropped from the result.
+    // A background writer after the sentinel must not concatenate onto the path.
     it('output arriving AFTER the sentinel is preserved and does not corrupt the cwd', async () => {
       fs.mkdirSync(path.join(dir, 'sub'));
       const c = trackingCtx(dir);
@@ -1035,8 +920,7 @@ describe('Bash', () => {
       expect(String(c.shellCwd ?? dir)).not.toContain('LATE-OUTPUT'); // path never corrupted
     });
 
-    // Regression (2026-07-18): the 200KB accumulator cap dropped the trailing
-    // sentinel on chatty commands, silently losing the cd.
+    // The output cap must not drop the trailing sentinel and lose the cd.
     it('a cd survives a command that blows past the output cap', async () => {
       fs.mkdirSync(path.join(dir, 'sub'));
       const c = trackingCtx(dir);
@@ -1048,9 +932,8 @@ describe('Bash', () => {
       expect(canon(cmdOutput(after.text))).toBe(canon(path.join(dir, 'sub')));
     });
 
-    // Regression (2026-07-18): a dangling `&&` absorbs the probe's `__yc_rc=$?`
-    // line, so `exit $__yc_rc` fell through to printf's status — a FAILED
-    // command reported success. Malformed commands must skip the probe.
+    // A dangling `&&` absorbs the probe line and reports a FAILED command as
+    // success; malformed commands must skip the probe.
     it('a dangling && does not mask a failing command as success', async () => {
       const r = await BashTool.execute({ command: 'false &&' }, trackingCtx(dir));
       expect(r.isError).toBe(true);
@@ -1062,12 +945,8 @@ describe('Bash', () => {
     });
   });
 
-  // 17/17 harness reviews across four rounds (2026-08-01 through 2026-08-09)
-  // flagged the same thing: cwd persists between calls but env does not, and the
-  // failure is SILENT — the second call just runs without the state and nothing
-  // says why. Two fixes: a warning at the moment of the mistake, and an opt-in
-  // `persistent_env` escape hatch. Default behavior (env stays ephemeral) must
-  // not change — Opus 5 was the one dissenting voice defending that tradeoff.
+  // cwd persists but env does not, silently: warn at the mistake and offer opt-in
+  // `persistent_env`. Env stays ephemeral by default.
   describe('env-state warning + opt-in persistence (persistent_env)', () => {
     function envTrackingCtx(root: string): ToolContext {
       const c = makeCtx(root);
@@ -1150,16 +1029,9 @@ describe('Bash', () => {
     expect(r.isError).toBe(true);
   });
 
-  // Pin for the PowerShell fallback (Windows without Git Bash): probe === false,
-  // so the tool must be stateless — no __YC_CWD__ wrapping — and effectiveCwd
-  // must fall back to startCwd unconditionally, since PowerShell has no cwd
-  // tracking. Same fs/which-mocking technique as
-  // tests/harness-bash-shell-detect.test.ts, but scoped to THIS ONE test via
-  // vi.doMock + vi.resetModules + a dynamic import — a file-level vi.mock('fs')
-  // here would silently break every other test in this file that writes real
-  // fixtures with fs.writeFileSync (Read/Write/Edit/Glob/Grep all do). The
-  // statically-imported `BashTool` used by every other test in this file is
-  // bound at file-load time and is unaffected by resetModules mid-run.
+  // PowerShell fallback: stateless, no wrapper, cwd = startCwd. Mocks are scoped
+  // to this one test (vi.doMock + resetModules); a file-level vi.mock('fs') would
+  // break every test that writes real fixtures.
   describe('on Windows without Git Bash (probe === false)', () => {
     const realPlatform = process.platform;
     afterEach(async () => {
@@ -1186,32 +1058,19 @@ describe('Bash', () => {
 
       const r = await winBash.BashTool.execute({ command: 'echo hi' }, ctx);
 
-      // Stateless: the command must reach spawn() UNWRAPPED — no CWD_SENTINEL,
-      // no `pwd -W` probe appended. PowerShell has no $PWD-persistence story
-      // (tracksCwdFor() explicitly excludes it), so shipping it a bash-shaped
-      // wrapper would be a syntax error, not a no-op.
+      // The command must reach spawn() unwrapped: a bash-shaped wrapper is a
+      // PowerShell syntax error.
       const call = spawnSpy.mock.calls.at(-1);
       expect(call?.[1]?.at(-1)).toBe('echo hi');
 
-      // effectiveCwd falls back to startCwd unconditionally when !probe (the
-      // `if (probe) {...}` cwd-extraction block never runs) — the metadata line
-      // must still name the directory the command actually ran in, regardless of
-      // whether spawning powershell.exe itself succeeds on this machine.
+      // The metadata line names the run directory even if powershell fails to spawn.
       expect(r.text).toContain(`[cwd: ${dir} ·`);
     }, 30_000);
-    // ^ WHY the explicit timeout: on a real Windows runner this test genuinely
-    // spawns powershell.exe (spawnSpy is a passthrough), after resetModules +
-    // a cold re-import of the bash module. A cold PowerShell start on a CI box
-    // routinely blows vitest's 5,000ms default — Windows CI failed here as
-    // "Test timed out in 5000ms", never on an assertion. Same precedent as the
-    // wrap-up tests in harness-review-runner.test.ts (16a9adb5).
+      // ^ The explicit timeout: on Windows runners this spawns a cold PowerShell.
   });
 
-  // 2026-08-10 review: reviewers measured a `seq 1 20000` costing ~7k tokens
-  // of pure noise at the OLD ~28,000-char cap ("more expensive than everything
-  // else combined"). New contract: ~4,000-char head+tail sandwich, line-aware
-  // cut, full output always spilled to disk on overflow, path named in the
-  // notice. See docs/archive/investigations/2026-08-10-harness-output-truncation-prior-art.md.
+  // Small head+tail cap with a line-aware cut; the full output is spilled to disk
+  // and the notice names the path.
   describe('output cap tightening', () => {
     const seqCmd = `node -e "for(let i=1;i<=20000;i++)console.log(i)"`;
     const visibleBody = (text: string) => text.split('\n[cwd:')[0];
@@ -1275,12 +1134,7 @@ describe('Bash', () => {
       expect(r.bounds).toBeUndefined();
     });
 
-    // 2026-08-11 review round 8: truncation trips on chars OR lines, but the
-    // metadata only ever quoted chars — a short, line-capped result announced
-    // "900 chars output, showing 900" and read as complete.
-    // The description is the ONLY place a model learns what "truncated" means
-    // before it sees one. It named the char cap and not the line cap, which is
-    // the one that usually fires first.
+    // Truncation trips on chars OR lines; the description must name both.
     it('the description names BOTH truncation triggers', () => {
       const d = BashTool.description;
       expect(d).toContain('4,000 chars');
@@ -1295,10 +1149,8 @@ describe('Bash', () => {
         ctx,
       )) as BashResult;
       expect(r.truncated).toBe(true);
-      // Exactly 120 — not 121 (trailing-newline overcount) and not 123 (probe sentinel).
-      // The LINE count is pinned exactly (that is the fix); the char count is
-      // not, because it is platform-sensitive and pinning it would put this
-      // suite back on the Windows-red list it has been on twice this month.
+      // Line count pinned exactly (no trailing-newline or sentinel overcount); the
+      // char count is platform-sensitive.
       expect(r.text).toMatch(/\d+ chars \/ 120 lines output, showing \d+ chars \/ 100 lines/);
       // …and the elision hint must agree with it: 120 total - 100 shown.
       expect(r.bounds?.moreHint).toContain('20 lines elided');
@@ -1324,11 +1176,7 @@ describe('Bash', () => {
       expect(r.text).toMatch(/lines elided/);
     }, 30_000);
 
-    // vi.spyOn cannot override an ESM named export directly ("Module namespace
-    // is not configurable"), so this uses the same vi.doMock + vi.resetModules +
-    // dynamic-import technique the "on Windows without Git Bash" suite below
-    // already relies on — scoped to THIS ONE test, restored in the finally, so
-    // it can't leak into any other test in this file that writes real fixtures.
+    // ESM exports cannot be spied on, so doMock + resetModules, restored in finally.
     it('is honest when the spill write itself fails, instead of claiming a fake path', async () => {
       vi.doMock('fs', async (importActual) => {
         const actual = await importActual<typeof import('fs')>();
@@ -1370,18 +1218,9 @@ describe('Bash', () => {
     });
   });
 
-  // Requirement B (2026-08-10, this fix) -- the harder mirror image of
-  // shellCwdMissHint (guards.ts): Bash resolves a relative path from its OWN
-  // persisted cwd, not the workspace root, so a `cd` several calls back can
-  // make a previously-safe relative path miss with no clue why. Qwen 3.8 Max
-  // hit exactly this: `cd config` several calls earlier, then `grep -n port
-  // config/app.toml` failed because the shell was already IN config/. The
-  // failure happens INSIDE the child process, so the harness only ever sees a
-  // non-zero exit and the child's own stderr -- deliberately narrow, per the
-  // review requirement: fires only on a genuine non-zero close whose own
-  // output names a missing path in the one unambiguous coreutils shape
-  // (`tool: path: No such file or directory`), confirmed to exist under the
-  // workspace root.
+  // Mirror of shellCwdMissHint: after an earlier `cd`, a relative path misses.
+  // Narrow on purpose: non-zero exit, the coreutils "No such file or directory"
+  // shape, and the file confirmed under the workspace root.
   describe('workspace-root miss hint (Qwen 3.8 Max asymmetry)', () => {
     it("names the workspace-root path when the shell has cd'd elsewhere and a command misses", async () => {
       fs.mkdirSync(path.join(dir, 'config'));
@@ -1418,14 +1257,8 @@ describe('Bash', () => {
   });
 });
 
-// Defect 1 (2026-08-11): `pwd` prints the PHYSICAL path, so on a symlinked
-// workspace root (macOS /var → /private/var; any symlinked project dir) or a
-// Windows 8.3 short root (RUNNER~1 → runneradmin) the shell named the same
-// directory a different way than ctx.cwd did. bash.ts compared the two with
-// path.resolve, which follows neither symlinks nor 8.3 names, so one directory
-// read as a change and the canonical spelling leaked into setShellCwd and the
-// [cwd: …] metadata line — handing the model a workspace root it was never
-// given, which is the exact confusion that line exists to remove.
+// `pwd` prints the physical path (macOS /var, symlinks, Windows 8.3), so the same
+// directory can be spelled differently from ctx.cwd and must not read as a change.
 describe('Bash cwd vocabulary', () => {
   let real: string;
   let link: string;
@@ -1460,11 +1293,8 @@ describe('Bash cwd vocabulary', () => {
   });
 
   it('rebaseReportedCwd rejects a sibling directory whose name merely starts with the root name', () => {
-    // Fix: the containment check uses `+ path.sep` to prevent a sibling directory
-    // whose name is the root's real path with one character appended (e.g., real=/a/b,
-    // sibling=/a/bc) from passing the startsWith check and being treated as inside
-    // the workspace. Dropping `+ path.sep` would silently widen the scope guard,
-    // allowing the session to escape into that sibling. This test pins that invariant.
+    // `+ path.sep` in the containment check stops a sibling (/a/bc for root /a/b)
+    // passing as inside the workspace.
     const sibling = real + 'c';
     let created = false;
     try {
@@ -1541,12 +1371,7 @@ describe('Glob', () => {
     expect(r.text).toContain('5001 characters');
   });
 
-  // Ledger G-8 (2026-08-26 native-tools investigation, §6/§8): a bare "*.ts"
-  // used to match ONLY files sitting directly in the search root, because the
-  // hand-rolled matcher anchors the pattern to the root-relative path. Every
-  // model expects Claude Code's behaviour ("*.ts" finds nested files too —
-  // Cursor auto-prepends "**/"), and nothing in the description said
-  // otherwise, so a model got "No files matched." for files that existed.
+  // A bare "*.ts" must find nested files too, as models expect from Claude Code.
   describe('a pattern with no "/" searches every folder (G-8)', () => {
     it('bare *.ts finds nested files, like **/*.ts', async () => {
       fs.mkdirSync(path.join(dir, 'a/b'), { recursive: true });
@@ -1617,15 +1442,7 @@ describe('Glob', () => {
     });
   });
 
-  // Regression pin (2026-08-10 review, Claim 3): our hand-rolled glob->regex
-  // converter used to ESCAPE '{'/'}' as literal characters, so
-  // '**/*.{ts,kt,toml}' compiled to a regex requiring the literal substring
-  // ".{ts,kt,toml}" in the path -- no real file ever has that -- and the tool
-  // returned "No files matched." even though matching files existed. Two
-  // reviewing models hit this independently (Kimi K3, Grok 4.5); Kimi called
-  // it "the only result in the whole battery I'd call misleading" -- a false
-  // negative indistinguishable from a genuinely empty result. See
-  // docs/archive/investigations/2026-08-10-harness-search-tools-prior-art.md item 1.
+  // Braces must expand: escaped literally they give a false "No files matched.".
   it('expands non-nested brace alternation ({a,b,c}), matching ripgrep/Claude Code semantics', async () => {
     fs.writeFileSync(path.join(dir, 'a.ts'), '');
     fs.writeFileSync(path.join(dir, 'b.kt'), '');
@@ -1638,15 +1455,7 @@ describe('Glob', () => {
     expect(r.text).not.toContain('d.json');
   });
 
-  // Regression pin (2026-08-10 review, item 4 -- superseding the prior fix's
-  // fallback): nested braces are NOT expanded, matching ripgrep's own
-  // pre-15.0.0 restriction (the shape our converter follows) -- but a plain
-  // "No files matched." is EXACTLY the defect class the original brace finding
-  // was about: a syntax failure wearing the costume of an empty result. Kimi K3
-  // called that shape "the only result in the whole battery I'd call
-  // misleading." Glob must now detect the nested construct and say so
-  // specifically, rather than silently compiling a can't-ever-match regex and
-  // reporting a plausible-looking empty result.
+  // Nested braces are unsupported and must say so, not look like an empty result.
   it('rejects a nested brace group with a specific message instead of a misleading "No files matched."', async () => {
     fs.writeFileSync(path.join(dir, 'x.ts'), '');
     const r = await GlobTool.execute({ pattern: '**/*.{a,{b,c}}' }, ctx);
@@ -1666,12 +1475,7 @@ describe('Glob', () => {
     expect(r.text).toContain('a.ts');
   });
 
-  // Fix (two independent 2026-08 harness reviews, Grok 4.5 + Qwen 3.8 Max --
-  // see guards.ts's WHY block above shellCwdMissHint): a missing search root
-  // used to fall silently through walk()'s per-directory catch and come back
-  // as "No files matched." -- indistinguishable from a genuinely empty, valid
-  // directory (the exact defect SHAPE the nested-brace fix above closed for
-  // glob syntax).
+  // A missing search root must be a named miss, not "No files matched.".
   describe('shell-cwd miss hint (Grok 4.5 / Qwen 3.8 Max asymmetry)', () => {
     it('a missing search root is now a named miss, not "No files matched."', async () => {
       const r = await GlobTool.execute({ pattern: '*.ts', path: 'ghost-dir' }, ctx);
@@ -1748,11 +1552,7 @@ describe('Grep', () => {
   });
 
   it('spawns rg with an explicit cwd of ctx.cwd (never inherits ambient cwd)', async () => {
-    // Regression pin for the `spawn ENOTDIR` bug: Grep used to omit `cwd` from
-    // spawn(), so rg inherited the Electron main process's ambient cwd — which in
-    // the packaged app was not a usable directory and failed EVERY search. The
-    // fix passes `cwd: ctx.cwd` explicitly (same pattern as BashTool). Assert the
-    // contract directly: the spawn call for THIS search must carry ctx.cwd.
+    // rg must get `cwd: ctx.cwd`: the packaged app's ambient cwd is unusable.
     fs.writeFileSync(path.join(dir, 'a.txt'), 'findme here\n');
     spawnSpy.mockClear();
     const r = await GrepTool.execute({ pattern: 'findme', output_mode: 'content' }, ctx);
@@ -1768,14 +1568,8 @@ describe('Grep', () => {
   });
 
   it('resolveRgPath rewrites an inside-asar rgPath to the unpacked binary', () => {
-    // THE actual `spawn ENOTDIR` root cause (2026-07-20): in the packaged app,
-    // @vscode/ripgrep resolves rgPath INSIDE app.asar (a FILE), and spawn() of a
-    // command whose path prefix is a file throws ENOTDIR synchronously. The binary
-    // IS unpacked to app.asar.unpacked/ — the tool just has to point there. Pin
-    // the rewrite against BOTH separators and the no-op cases.
-    //
-    // Build a real on-disk fixture so the existsSync guard passes: mirror the
-    // packaged layout under a tmp dir (.../app.asar.unpacked/.../bin/rg).
+    // In the packaged app rgPath resolves inside app.asar (a file), so spawn throws
+    // ENOTDIR; rewrite to app.asar.unpacked. The fixture exists for existsSync.
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rgpath-'));
     const asarPath = path.join(root, 'app.asar', 'node_modules', '@vscode', 'ripgrep-linux-x64', 'bin', 'rg');
     const unpackedPath = path.join(root, 'app.asar.unpacked', 'node_modules', '@vscode', 'ripgrep-linux-x64', 'bin', 'rg');
@@ -1815,11 +1609,8 @@ describe('Grep', () => {
   });
 
   it('a synchronous spawn throw resolves an error result (never escapes to defineTool)', async () => {
-    // spawn() throws SYNCHRONOUSLY when the command path or cwd has a non-directory
-    // prefix. cwd = a FILE is the easiest way to force it cross-platform. The
-    // 'error' handler (attached after spawn) cannot catch a sync throw, so without
-    // the try/catch this escaped as a context-free `Grep failed: spawn ENOTDIR`.
-    // Pin: the tool resolves a structured error that NAMES the failing cwd.
+    // spawn() throws SYNCHRONOUSLY on a non-directory cwd (the 'error' handler
+    // cannot catch it); the error must name the cwd.
     const fileCwd = path.join(dir, 'not-a-dir.txt');
     fs.writeFileSync(fileCwd, 'x');
     const r = await GrepTool.execute({ pattern: 'findme', output_mode: 'content' }, makeCtx(fileCwd));
@@ -1828,12 +1619,7 @@ describe('Grep', () => {
     expect(r.text).toContain(fileCwd); // the offending path is surfaced, not hidden
   });
 
-  // Regression pin (2026-08-10 review, Claim 4): grep.ts used to pass
-  // `--max-count 500` to ripgrep ITSELF for every output_mode, including
-  // count -- so ripgrep stopped counting at 500 and the true total was never
-  // computed anywhere in the pipeline. 2,400 mirrors fixture-workspace.ts's
-  // BIG_MODULE generator (`Array.from({ length: 2_400 }, ...)`), verified by
-  // reading that file, not assumed.
+  // Count mode must not pass rg `--max-count`, or the true total is never computed.
   it('count mode reports the true exhaustive total, not the 500-per-file cap', async () => {
     const lines = Array.from({ length: 2_400 }, (_, i) => `export const value${i} = ${i};`);
     fs.writeFileSync(path.join(dir, 'big.ts'), lines.join('\n') + '\n');
@@ -1842,11 +1628,7 @@ describe('Grep', () => {
     expect(r.text).not.toContain(':500');
   });
 
-  // Same shape as the filesAtMaxCount unit test in harness-tool-bounds.test.ts,
-  // exercised end-to-end: `path` naming a single FILE (not a directory) means
-  // ripgrep's single-file output format omits the filename column entirely, so
-  // the old parser silently never populated its per-file map and the "hit the
-  // limit" note never rendered -- same wrong number, minus the disclosure.
+  // A single-file `path` makes rg omit the filename column; the cap note must still fire.
   it('the cap-hit disclosure note fires for content mode even when path names a single file', async () => {
     const lines = Array.from({ length: 600 }, (_, i) => `MATCH line ${i}`);
     fs.writeFileSync(path.join(dir, 'single.ts'), lines.join('\n') + '\n');
@@ -1855,11 +1637,7 @@ describe('Grep', () => {
     expect(r.text).toContain('single.ts');
   });
 
-  // Compatibility gap flagged independently by two reviewing models (2026-08-10
-  // review): Claude Code exposes -A/-B/-C verbatim and we had no context
-  // parameter at all, forcing a follow-up Read after every Grep hit. Wired
-  // straight through to ripgrep, matching CC's exact parameter names (not a
-  // synthesized `context` field).
+  // -A/-B/-C use Claude Code's exact parameter names.
   it('context lines: -C adds symmetric context around a match', async () => {
     const lines = ['one', 'two', 'MATCH', 'four', 'five'];
     fs.writeFileSync(path.join(dir, 'ctx.txt'), lines.join('\n') + '\n');
@@ -1880,11 +1658,7 @@ describe('Grep', () => {
     expect(r.text).not.toContain('two');
   });
 
-  // Fix (two independent 2026-08 harness reviews, Grok 4.5 + Qwen 3.8 Max --
-  // see guards.ts's WHY block above shellCwdMissHint): grepErrorMessage
-  // already names the workspace root when a search path is missing; this adds
-  // the OTHER root to the same message, but only when the alternative is
-  // confirmed to exist on disk.
+  // Also name the other root, only when the file is confirmed there.
   describe('shell-cwd miss hint (Grok 4.5 / Qwen 3.8 Max asymmetry)', () => {
     it('names the path when the search target exists relative to the persisted shell cwd', async () => {
       const shellCwd = path.join(dir, 'sub');
@@ -1916,16 +1690,9 @@ describe('Grep', () => {
   });
 });
 
-// Regression pin (2026-08-10 review): DeepSeek reported "`path` for Grep is a
-// directory, but `path` on Glob is a base" -- verification REFUTED this: the
-// parameter means the identical thing (search-root directory) in both tools'
-// code. The confusion came from neither schema having a description at all,
-// letting the model infer a difference that isn't there. Fix the cause
-// (describe both, with the SAME string) rather than the symptom.
-// Ledger G-7 (2026-08-26 native-tools investigation): the four ripgrep flags
-// every other harness exposes. Each test checks BOTH the flag reached rg
-// (spawnSpy) and the observable search result, so a typo in the flag name
-// can't pass on the spy alone.
+// `path` means the same in Grep and Glob, so both are described with one string.
+// Each flag test checks both the rg argument and the result, so a typo cannot
+// pass on the spy alone.
 describe('Grep flags (G-7): ignore_case, literal, type, multiline', () => {
   function rgArgsFor(pattern: string): string[] {
     const call = spawnSpy.mock.calls.find((c) => Array.isArray(c[1]) && c[1].includes(pattern));
@@ -2024,12 +1791,7 @@ describe('Grep/Glob schema descriptions', () => {
   });
 });
 
-// Fix (two independent 2026-08 harness reviews, Grok 4.5 + Qwen 3.8 Max):
-// direct unit coverage of the two guards.ts primitives that back the
-// per-tool integration tests above/below (Read/Glob/Grep's shell-cwd hint
-// describes, Bash's workspace-root hint describe). These pin the boundary
-// conditions precisely -- equal roots, absolute path, no persisted shell cwd
-// -- independent of any one tool's wiring.
+// Unit coverage of the two guards.ts hint primitives' boundary conditions.
 describe('shellCwdMissHint / workspaceRootMissHint (path-resolution asymmetry hint)', () => {
   it('shellCwdMissHint names the path when it is confirmed to exist under the shell cwd', () => {
     const shellCwd = path.join(dir, 'sub');
@@ -2082,44 +1844,6 @@ describe('shellCwdMissHint / workspaceRootMissHint (path-resolution asymmetry hi
   });
 });
 
-describe('Luna experiment file path restriction', () => {
-  it('fails closed on outside targets across model-visible file tools', async () => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'luna-outside-'));
-    fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret');
-    const link = path.join(dir, 'outside-link');
-    fs.symlinkSync(outside, link, 'dir');
-    vi.stubEnv('YOUCODED_LUNA_EXPERIMENT', '1');
-    vi.stubEnv('LUNA_FIXTURE_ROOT', dir);
-    try {
-      const results = await Promise.all([
-        ReadTool.execute({ file_path: path.join(link, 'secret.txt') }, ctx),
-        WriteTool.execute({ file_path: path.join(outside, 'new.txt'), content: 'bad' }, ctx),
-        EditTool.execute({ file_path: path.join(link, 'secret.txt'), old_string: 'secret', new_string: 'bad' }, ctx),
-        GlobTool.execute({ pattern: '*', path: link }, ctx),
-        GrepTool.execute({ pattern: 'secret', path: path.join(link, 'secret.txt') }, ctx),
-      ]);
-      expect(results.every((result) => result.isError)).toBe(true);
-      expect(fs.existsSync(path.join(outside, 'new.txt'))).toBe(false);
-      expect(fs.readFileSync(path.join(outside, 'secret.txt'), 'utf8')).toBe('secret');
-    } finally {
-      vi.unstubAllEnvs();
-      fs.rmSync(outside, { recursive: true, force: true });
-    }
-  });
-
-  it('allows a new file under the fixture when the experiment is enabled', async () => {
-    vi.stubEnv('YOUCODED_LUNA_EXPERIMENT', '1');
-    vi.stubEnv('LUNA_FIXTURE_ROOT', dir);
-    try {
-      const r = await WriteTool.execute({ file_path: 'new/sub/file.txt', content: 'ok' }, ctx);
-      expect(r.isError).toBeFalsy();
-      expect(fs.readFileSync(path.join(dir, 'new/sub/file.txt'), 'utf8')).toBe('ok');
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-});
-
 describe('TodoWrite', () => {
   it('replaces the list in ctx', async () => {
     ctx.todos.push({ content: 'stale', status: 'pending', activeForm: 'Staling' });
@@ -2138,10 +1862,8 @@ describe('TodoWrite', () => {
   });
 });
 
-// The 2026-08-26 incident: one Grep from a home-folder conversation sat 4 hours
-// in a network-mounted Google Drive until Stop killed it. A search now has a
-// deadline that ends the SEARCH with an error the model can act on — never the
-// turn (the turn's own signal must stay un-aborted).
+// A search (e.g. in a network-mounted drive) has a deadline that ends the SEARCH
+// with an actionable error, never the turn.
 describe('search deadline (Grep and Glob)', () => {
   it('Grep and Glob both declare the shared search deadline', () => {
     expect((GrepTool as any).caps?.timeoutMs).toBe(SEARCH_TIMEOUT_MS);

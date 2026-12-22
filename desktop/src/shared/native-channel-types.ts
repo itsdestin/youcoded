@@ -1,10 +1,5 @@
-// native-channel-types.ts — the request/response rows of the native:*, permission(s):*, specialists:*,
-// model:* and handoff:* channels that live in the channel table (one-core R3-5).
-//
-// WHY a file of its own (2026-09-30 one-core R3-5): backend-contract.ts is past its line budget; like
-// session-channel-types.ts, ChannelTypes extends this so a row is still found by name through
-// ChannelTypes. Push channels (native:model-state, native:shell-event, native:permission-mode,
-// native:session-context, specialists:event) are not rows: they have no request.
+// Request/response rows of the native:*, permission(s):*, specialists:*, model:* and handoff:* channels;
+// ChannelTypes extends this. Push channels are not rows: they have no request.
 import type {
   NativeSendResult, NativeSwitchResult, NativeContextSizeResult, NativeEffortResult, SessionContextText, SpecialistsListResult, DelegatedModelsView,
   HandoffAttemptResult, HandoffCreateParams,
@@ -36,7 +31,7 @@ export interface NativeChannelTypes {
   // Models and modes.
   'native:set-binding': { request: { sessionId: string; binding: ModelBinding }; response: boolean };
   'native:switch-model': { request: { sessionId: string; binding: ModelBinding & { /** Antigravity only: the thinking level to set (modelId is then ''). */ effort?: string; /** Antigravity only: the Antigravity mode to set (modelId is then ''). */ mode?: string }; summarize?: boolean }; response: NativeSwitchResult };
-  // Card #342: the Context popup's per-chat size.
+  // The Context popup's per-chat size.
   'native:set-context-size': { request: { sessionId: string; mode: ContextMode; summarize?: boolean }; response: NativeContextSizeResult };
   'native:set-effort': { request: { sessionId: string; effort: ChatEffort }; response: NativeEffortResult };
   'native:set-permission-mode': { request: { sessionId: string; mode: NativePermissionMode }; response: NativePermissionMode };
@@ -73,5 +68,4 @@ export interface NativeChannelTypes {
   'handoff:saved-copy': { request: { id: string; consent: boolean }; response: HandoffAttemptResult };
   'handoff:force': { request: { id: string; consent: boolean; expectedHolderId: string }; response: HandoffAttemptResult };
   'handoff:cancel': { request: { id: string }; response: HandoffAttemptResult };
-  'handoff:create-params': { request: { id: string; create: HandoffCreateParams }; response: HandoffAttemptResult };
 }

@@ -1,13 +1,6 @@
-// electron-builder afterPack hook: no file in the packaged app may be writable by other users.
-//
-// WHY (2026-11-04): Electron 44's official Linux download (electron-v44.10.0-linux-x64.zip) stores every file as
-// 0666/0777 — writable by ANY user on the computer — where Electron 41's stored 0644/0755. electron-builder copies those
-// modes straight into release/linux-unpacked, and the .deb/.rpm/.pacman packages keep them, so another account on a shared
-// computer could replace YouCoded's own program or chrome-sandbox (Chromium's privileged helper). CI's AppImage check
-// caught it ("Installed app differs from current post-builder app": the AppImage stored 0644, the build folder 0666).
-// Removing only the group/other WRITE bit keeps every read and run permission exactly as Electron shipped it.
-// Runs before electron-builder flips the fuses and signs, so the signature covers the corrected files.
-// Windows has no such bits; skipped there. Pinned by tests/after-pack-permissions.test.ts.
+// afterPack: nothing in the packaged app may be writable by other users. Electron's Linux download
+// ships 0666 files, which packages would keep. Runs before fuses and signing.
+// Pinned by tests/after-pack-permissions.test.ts.
 const fs = require('node:fs');
 const path = require('node:path');
 

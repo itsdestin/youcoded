@@ -1,17 +1,7 @@
-// Scripted sessions for the "one way to fill any window" equivalence gate (one-core R5-2).
-//
-// WHY this exists: before R5-2 a phone, a torn-off window and a reconnecting phone each caught up through different
-// machinery (a snapshot of one window's reducer, a page plus a live-state replay, a 10,000-event hook replay). The gate
-// is that a screen filled through the ONE new path shows what the old paths showed. So each scenario here is a whole
-// session, scripted once, that both generations of the machinery can be driven from:
-//   - the LIVE ground truth: what a window that watched the session from the start shows (the old phone's snapshot is a
-//     copy of exactly this);
-//   - the DISK: what the transcript on the computer holds (a real Claude Code JSONL file, or a native session written
-//     through the real SessionStore with its delta coalescing), which a page is read from;
-//   - the MEMORY ONLY state: asks waiting for an answer, a native turn's unflushed text.
-//
-// Nothing in a scenario is a timestamp or a generated id: `screenOf` reduces a chat state to the words and statuses a
-// person would read, so two runs compare equal when the screens do.
+// Scripted sessions for the "one way to fill any window" equivalence gate: a screen filled from a page plus live state
+// must show what a window that watched from the start shows. Each scenario gives the live ground truth, the on-disk
+// transcript and the memory-only state (pending asks, unflushed native text).
+// No timestamps or generated ids: `screenOf` reduces state to what a person reads, so equal screens compare equal.
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';

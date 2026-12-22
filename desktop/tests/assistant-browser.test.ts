@@ -1,7 +1,5 @@
-// The Browser's pieces that need no real browser: finding one, saved choices,
-// where it may go, what counts as a final step, the untrusted frame, the worker
-// proxy, and how the tools reach both session kinds. The live browser is
-// assistant-browser-live.test.ts; the Claude Code relay is claude-code-browser-mcp.test.ts.
+// The Browser's parts that need no real browser. The live one is assistant-browser-live.test.ts; the Claude
+// Code relay is claude-code-browser-mcp.test.ts.
 import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -340,6 +338,23 @@ describe('the Browser\'s saved choices', () => {
     await b.removeSite('example.org');
     expect((await new BrowserSettings(dir).read()).alwaysAllowedSites).toEqual([]);
     expect(fs.existsSync(path.join(dir, 'preferences.json'))).toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it('keeps a copy of a damaged file, and will not save over one it cannot read', async () => {
+    const dir = tmp();
+    const file = path.join(dir, 'preferences.json');
+    fs.writeFileSync(file, '{"alwaysAllowedSites":["exam');
+    await new BrowserSettings(dir).update({ showWindow: true });
+    const copy = fs.readdirSync(dir).find((n) => n.startsWith('preferences.json.damaged-'))!;
+    expect(fs.readFileSync(path.join(dir, copy), 'utf8')).toBe('{"alwaysAllowedSites":["exam');
+
+    fs.rmSync(file); fs.mkdirSync(file); // reads as an error, like a locked file
+    const b = new BrowserSettings(dir);
+    expect(await b.read()).toMatchObject({ showWindow: false });
+    await expect(b.update({ showWindow: true })).rejects.toThrow();
+    fs.rmdirSync(file); fs.writeFileSync(file, JSON.stringify({ alwaysAllowedSites: ['example.org'] }));
+    expect((await b.read()).alwaysAllowedSites).toEqual(['example.org']);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 });

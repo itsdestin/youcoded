@@ -1,9 +1,4 @@
-// ChatNoticeStrip — this chat's notice, in the strip above its message box.
-//
-// WHY the status strip (Destin, waiting-notice deck round 3, K-1 and K-3): the same thin band
-// as "Connecting tools…" and the model download, so a notice about this chat sits where those
-// already sit, never covers a message, and nothing new needs learning. Buttons follow his K-7
-// note: Dismiss leftmost and outlined, the main action rightmost and filled.
+// This chat's notice, in the status strip above its message box, so it never covers a message.
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { clearChatNotice, getChatNotice, recheckChatNotice, subscribeChatNotice, type ChatNotice } from '../state/chat-notice-store';
 import { useOptionalChatStore } from '../state/chat-context';
@@ -12,12 +7,7 @@ import { getCapabilities } from '../platform';
 import { NoticeBand } from './NoticeBand';
 import { ScreenMark } from '../shoot-mode';
 
-/**
- * Takes the notice away the moment its reason is gone (`stillTrue`). It listens ONLY while a notice that has a
- * `stillTrue` is up — so an ordinary streamed reply with no notice showing costs this component nothing
- * (performance rules 2 and 3: no listener, no timer, and no re-render, since the check is a plain function
- * and never goes through render).
- */
+/** Removes a notice once `stillTrue` fails. Listens only while such a notice is up. */
 function useNoticeRecheck(sessionId: string | null, notice: ChatNotice | undefined, chatVisible: boolean): void {
   const chatStore = useOptionalChatStore();
   const watching = !!notice?.stillTrue;
@@ -25,17 +15,16 @@ function useNoticeRecheck(sessionId: string | null, notice: ChatNotice | undefin
   useEffect(() => {
     if (!sessionId || !watching) return;
     const check = () => { recheckChatNotice(sessionId); };
-    check(); // the reason may already be gone (a chat opened after the pop-up closed)
+    check(); // the reason may already be gone
     const offChat = chatStore?.subscribeSession(sessionId, check);
     const offScreen = subscribeScreenInputBlocks(check);
-    // WHY the document.hidden skip: a window nobody can see has no one to show the change to (and the timer rule).
-    // Only where the host reads terminal text itself, and only while this chat is the one on screen (review 2, S1).
+    // Only where the host reads terminal text, with the chat on screen and the window visible.
     const timer = poll && chatVisible && !getCapabilities().sessionRecord ? setInterval(() => { if (!document.hidden) check(); }, 1000) : undefined;
     return () => { offChat?.(); offScreen(); if (timer) clearInterval(timer); };
   }, [sessionId, watching, poll, chatVisible, chatStore, notice?.key]);
 }
 
-// The visible body is its own component so the narrow-screen hook (inside NoticeBand) runs only while a notice is showing.
+// Its own component, so NoticeBand's narrow-screen hook runs only with a notice showing.
 function NoticeBody({ sessionId, notice }: { sessionId: string; notice: ChatNotice }) {
   return (
     <NoticeBand

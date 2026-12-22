@@ -1,27 +1,11 @@
-// Task 7b pinning test: proves the McpManager constructed in ipc-handlers.ts
-// is REACHABLE, not just constructed. Task 6 already proved (in
-// native-session-host.test.ts) that a WIRED manager's acquire() output
-// becomes a session's tools; what was still unproven — the exact gap the
-// task-7b brief describes — is that ipc-handlers.ts ever builds a real
-// manager, backed by the real registry/nativeHome/secretsStore, and hands
-// THAT SAME INSTANCE into NativeSessionHost's constructor. A test that only
-// checks "new McpManager was called" would pass even if the manager were
-// discarded immediately after construction — this test instead writes a real
-// ~/.youcoded/mcp.json, captures the exact manager instance handed to
-// NativeSessionHost, and calls its real acquire() to confirm the configured
-// server comes back out the other end.
+// The McpManager built in ipc-handlers.ts must be the SAME instance handed to NativeSessionHost, over the real
+// registry: write a real ~/.youcoded/mcp.json, capture that instance and call acquire().
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
-// The connectionFactory is the one seam every existing MCP test fakes
-// (mcp-client.test.ts fakes the SDK's clientFactory; mcp-manager.test.ts
-// fakes connectionFactory directly) rather than spawning a real subprocess.
-// Mocking mcp-client's createConnection here keeps that same convention while
-// still proving ipc-handlers wires THAT module's export (not a homemade
-// stand-in) as the manager's connectionFactory: the mock only replaces the
-// connection's behavior, not which function ipc-handlers imports and passes.
+// Fakes only the connection's behaviour, so the test still shows ipc-handlers passes mcp-client's createConnection.
 const createConnectionMock = vi.fn((server: { id: string }) => ({
   state: 'ready' as const,
   lastError: null,
@@ -35,19 +19,9 @@ vi.mock('../src/main/harness/mcp/mcp-client', async (importOriginal) => {
   return { ...actual, createConnection: createConnectionMock };
 });
 
-// Fix 2 regression seam: spies on ModelCatalog.get() (extends + delegates to
-// the real implementation, same pattern as the NativeSessionHost spy below)
-// so a test can prove which bindings the ipc-handlers-wired visionSupportFor
-// closure consults the catalog for — without needing a real network fetch,
-// since super.get() is never reached in the short-circuited paths either.
-//
-// T18 adds `catalogRowsOverride`: set it and get() answers with those rows
-// instead of delegating. That is what lets a test prove the OTHER half — not
-// just that the closure READS the catalog for a local binding, but that the
-// row's supportsVision is what comes back out of it. Without the override the
-// real get() would answer "no local rows" (no engine installed in this
-// fixture) and every assertion would be null, which is also what a completely
-// unwired closure returns.
+// Spy on ModelCatalog.get() (delegating) to see which bindings visionSupportFor consults.
+// `catalogRowsOverride` answers with rows instead: without it every answer is null, which an unwired closure also
+// returns.
 const modelCatalogGetSpy = vi.fn();
 let catalogRowsOverride: unknown[] | null = null;
 vi.mock('../src/main/providers/model-catalog', async (importOriginal) => {
@@ -62,12 +36,8 @@ vi.mock('../src/main/providers/model-catalog', async (importOriginal) => {
   return { ...actual, ModelCatalog: SpyModelCatalog };
 });
 
-// Captures the real args NativeSessionHost's constructor receives, WITHOUT
-// changing its behavior (extends + delegates to the real class via super()).
-// This is the only way to inspect ipc-handlers' positional 10th argument
-// (mcpManager, shifted from 9th by Task 6c's new visionSupportFor param)
-// without exporting it or refactoring the constructor shape — the brief
-// explicitly forbids the latter.
+// Captures NativeSessionHost's constructor args by subclassing, to reach the positional mcpManager (10th) without
+// changing the constructor.
 let capturedCtorArgs: unknown[] | undefined;
 vi.mock('../src/main/harness/native-session-host', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/harness/native-session-host')>();
@@ -81,10 +51,7 @@ vi.mock('../src/main/harness/native-session-host', async (importOriginal) => {
   return { ...actual, NativeSessionHost: SpyNativeSessionHost };
 });
 
-// NativeHome defaults to os.homedir() (see native-home.ts) and ipc-handlers.ts
-// constructs `new NativeHome()` with no override — so redirecting os.homedir()
-// is what makes the test hit the SAME ~/.youcoded/mcp.json path production
-// code reads, rather than faking NativeHome's internals.
+// ipc-handlers builds `new NativeHome()`, which defaults to os.homedir(): redirect it.
 let testHome: string;
 vi.mock('os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('os')>();
@@ -145,16 +112,11 @@ function makeMockSkillProvider() {
     createPromptSkill: vi.fn(),
     deletePromptSkill: vi.fn(),
     publish: vi.fn(),
-    generateShareLink: vi.fn(),
-    importFromLink: vi.fn(),
     getCuratedDefaults: vi.fn(() => []),
   };
 }
 
-// WHY warmed here, not in the first test (test-suite-hygiene "Budgets are
-// measured"): ipc-handlers is the main process's biggest import. Alone it
-// loads in ~3s; under a loaded full-suite run (2026-09-28) the first test
-// timed out at 30s paying for it. Same budget as buddy-consent-gate.test.ts.
+// Warmed here: ipc-handlers is main's biggest import and can exceed a test timeout on a loaded machine.
 const IPC_HANDLERS_FIRST_IMPORT_BUDGET_MS = 120_000;
 
 describe('McpManager startup wiring', () => {
@@ -165,12 +127,7 @@ describe('McpManager startup wiring', () => {
   }, IPC_HANDLERS_FIRST_IMPORT_BUDGET_MS);
 
   beforeEach(() => {
-    // Deliberately NOT cleaned up in afterEach: ipc-handlers.ts also fires
-    // ProviderRegistry.init() fire-and-forget (unrelated to MCP, pre-existing
-    // behavior), which writes into this same homedir sometime after the test
-    // body returns — removing the directory immediately would race that write
-    // and surface as a spurious unhandled rejection. A handful of leftover
-    // temp dirs under the OS tmpdir is a fine trade for a deterministic test.
+    // Not removed in afterEach: an unawaited ProviderRegistry.init() writes here after the test returns.
     testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-mcp-wiring-'));
     capturedCtorArgs = undefined;
     createConnectionMock.mockClear();
@@ -197,10 +154,7 @@ describe('McpManager startup wiring', () => {
     );
 
     expect(capturedCtorArgs).toBeDefined();
-    // WHY avoid pinning total constructor arity: trailing host dependencies may
-    // grow independently of MCP. The semantic contract is that the MCP slot is
-    // populated by a working manager; the preceding skill slot is now an
-    // asynchronous discovery factory, not an MCP manager shifted left.
+    // Not total arity: trailing dependencies may grow.
     expect(typeof capturedCtorArgs![9]).toBe('function');
 
     const mcpManager = capturedCtorArgs![10] as {
@@ -209,11 +163,7 @@ describe('McpManager startup wiring', () => {
     expect(mcpManager).toBeDefined();
     expect(typeof mcpManager.acquire).toBe('function');
 
-    // The real test: acquire() actually reads the hand-written mcp.json and
-    // returns the configured server — this is the exact call NativeSessionHost
-    // makes per-session (Task 6). If the wiring were removed (mcpManager left
-    // undefined, or the registry pointed elsewhere), this would throw or
-    // return [].
+    // The call NativeSessionHost makes per session; unwired, it throws or returns [].
     const { servers: ready } = await mcpManager.acquire('test-session');
     expect(ready).toHaveLength(1);
     expect(ready[0].id).toBe('demo');
@@ -240,12 +190,7 @@ describe('McpManager startup wiring', () => {
       makeMockSkillProvider() as any, undefined as any,
     );
 
-    // MCP construction alone must not write mcp.json (or create it fresh) —
-    // McpRegistry.list()/resolveAllEnabled() only ever READ. (The .youcoded
-    // dir itself may already exist because of ProviderRegistry's own
-    // fire-and-forget init() write, which is unrelated to MCP and out of
-    // this task's scope — so this asserts the MCP-specific file, not the
-    // shared directory.)
+    // Construction only READS mcp.json (the .youcoded dir may exist from other init writes).
     expect(fs.existsSync(path.join(testHome, '.youcoded', 'mcp.json'))).toBe(false);
 
     const mcpManager = capturedCtorArgs![10] as { acquire(sessionId: string): Promise<{ servers: unknown[] }> };
@@ -255,19 +200,8 @@ describe('McpManager startup wiring', () => {
   });
 });
 
-// Fix 2 regression: visionSupportFor (the 5th positional constructor arg —
-// see the "3rd closure" test above) used to call modelCatalog.get()
-// UNCONDITIONALLY, for every provider type — adding a second full catalog
-// fetch/parse to every cloud session start, which can never produce a non-null
-// answer (a direct-key or openai-compatible catalog carries no modality data).
-// This proves the fix still holds: such a binding's session start never
-// reaches the catalog at all.
-//
-// T18 (design §E5) narrows the short-circuit by one provider: a LOCAL binding
-// now DOES consult the catalog, because llama-server's own GET /models answers
-// the same question for a model it paired a vision projector with, and that
-// answer arrives on the very same CatalogModel.supportsVision field OpenRouter
-// uses. The local tests below are the ones that changed direction.
+// visionSupportFor consults the catalog only for LOCAL bindings (llama-server's /models reports vision) and those
+// whose catalog carries modality; other bindings must not pay a catalog fetch at session start.
 describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', () => {
   beforeEach(() => {
     // Same "leave it, don't race ProviderRegistry.init()'s write" reasoning
@@ -301,10 +235,7 @@ describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', ()
   const LOCAL_PROVIDER = { id: 'local', type: 'local-engine', label: 'Local models (llama.cpp)', enabled: true };
 
   it('never calls modelCatalog.get() for an anthropic binding', async () => {
-    // Write providers.json directly (rather than relying on
-    // ProviderRegistry.init()'s fire-and-forget built-in seeding) so the
-    // 'anthropic-test' provider is present the instant registerIpcHandlers
-    // constructs the closures below — no race with this test's assertion.
+    // Written directly, so there is no race with ProviderRegistry's unawaited seeding.
     fs.mkdirSync(path.join(testHome, '.youcoded'), { recursive: true });
     fs.writeFileSync(
       path.join(testHome, '.youcoded', 'providers.json'),
@@ -328,10 +259,7 @@ describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', ()
     expect(modelCatalogGetSpy).not.toHaveBeenCalled();
   });
 
-  // T18 — the three local cases, and the reason this task exists: a local
-  // vision model has to be read out of the SAME catalog field an OpenRouter
-  // vision model is, through the SAME closure. Before T18 this returned null
-  // for every local binding without ever looking.
+  // A local vision model is read from the same catalog field as an OpenRouter one.
   it('reads a LOCAL model\'s supportsVision straight out of the catalog', async () => {
     // 'local' is a BUILT_IN id (provider-registry.ts) — write providers.json
     // directly rather than waiting on ProviderRegistry.init().
@@ -341,13 +269,8 @@ describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', ()
     expect(modelCatalogGetSpy).toHaveBeenCalled();
   });
 
-  // The cost half of the same closure. 'openrouter' ships ENABLED (see
-  // provider-registry's BUILT_INS), so a local-only user's provider list still
-  // contains it — and ModelCatalog.get() fetches for any consumer in the list
-  // it is handed. Passing the whole list here would therefore put two internet
-  // fetches (15 s apiece on a hanging network, never memoized on failure) in
-  // front of every local session create, resume and model swap. The closure
-  // must hand over the BINDING'S provider and nothing else.
+  // 'openrouter' ships enabled and get() fetches for every provider handed to it, so pass ONLY the binding's provider
+  // (else 15 s hangs on every local create).
   it('asks the catalog about the BINDING\'S provider only — an enabled OpenRouter is not dragged in', async () => {
     catalogRowsOverride = [{ id: 'some-gguf', providerId: 'local', label: 'g', supportsVision: true }];
     const visionSupportFor = await wiredVisionResolver(LOCAL_PROVIDER, {
@@ -368,10 +291,7 @@ describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', ()
   });
 
   it('a LOCAL row the catalog cannot answer for degrades to null, and does not throw', async () => {
-    // The engine was stopped when the catalog was built (so the row carries no
-    // modality data), or the model is not in the catalog at all. null is the
-    // closure's "no source could answer" — resolveProfile then falls back to
-    // its registry/provider-type default exactly as before.
+    // Engine stopped or model unknown: null, so resolveProfile falls back to its default.
     catalogRowsOverride = [{ id: 'other-model', providerId: 'local', label: 'Other' }];
     const visionSupportFor = await wiredVisionResolver(LOCAL_PROVIDER);
     expect(await visionSupportFor({ providerId: 'local', modelId: 'missing-model' })).toBeNull();
@@ -379,11 +299,7 @@ describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', ()
   });
 });
 
-// Task 11: pricingFor is the 6th positional constructor arg — the 4th injected
-// closure. Same short-circuit posture as visionSupportFor above: a model
-// running on this machine costs nothing to run, so a local-engine binding must
-// never pay for a catalog read to learn a price that doesn't exist. The host
-// stamps those turns `free` instead of pricing them.
+// pricingFor: a local-engine binding is free and must never pay a catalog read.
 describe('pricingFor', () => {
   beforeEach(() => {
     testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-pricing-wiring-'));
@@ -412,10 +328,7 @@ describe('pricingFor', () => {
     expect(modelCatalogGetSpy).not.toHaveBeenCalled();
   });
 
-  // 2026-09-16 (docs/archive/design/2026-10-05-roadmap-triage/ledger/local-models.md): the price lookup only ever
-  // reads the binding's own provider's rows, so handing the catalog the whole
-  // registry built and threw away every other provider's list on every hosted
-  // create/resume/swap — the same waste the vision closure already avoids.
+  // Only the binding's own provider is handed to the catalog.
   it("hands the catalog ONLY the binding's own provider, never the whole registry", async () => {
     fs.mkdirSync(path.join(testHome, '.youcoded'), { recursive: true });
     fs.writeFileSync(
@@ -465,25 +378,8 @@ describe('pricingFor', () => {
   });
 });
 
-// Task 13: proves the actual GAP the original review found — before the
-// first fix, DiscoveredModel.totalSlots was built and tested at the
-// capability-profile.ts layer, but no production code ever WROTE it, so
-// every local session silently got the conservative floor of 1. This spies
-// on EngineManager's effectiveContextWindow (the one place that reads
-// /props) to prove ipc-handlers.ts's context/slots closure resolves through
-// it for local-engine bindings, and that doing so costs exactly ONE call.
-//
-// Fix pass 2: the first fix answered this with TWO separately-injected
-// closures (contextLengthFor, slotCountFor) sharing one /props reading
-// through a module-scoped `lastLocalSlotReading` variable — correct only if
-// every caller awaited them back-to-back for the same binding with nothing
-// else able to run in between. That did NOT hold: an unrelated cloud
-// binding's resolution landing between the two awaits reset the shared
-// variable, silently flooring an unrelated local session's cap to 1 (proven
-// against the pre-fix-pass-2 wiring by the git history of this file — see
-// the fix pass 2 report). This describe block now tests the collapsed
-// design: ONE closure (contextAndSlotsFor, the 3rd positional constructor
-// arg) returns both values, so there is no shared state left to race.
+// Local bindings get context length AND slot count from ONE closure (contextAndSlotsFor) resolving
+// effectiveContextWindow once. Two closures sharing a module variable let another binding's call reset it.
 const effectiveContextWindowSpy = vi.fn<(modelId: string) => Promise<{ contextLength: number; totalSlots: number }>>(async () => ({ contextLength: 999, totalSlots: 3 }));
 vi.mock('../src/main/engine/engine-manager', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/engine/engine-manager')>();
@@ -546,16 +442,8 @@ describe('contextAndSlotsFor wiring', () => {
     expect(effectiveContextWindowSpy).toHaveBeenCalledTimes(1);
   });
 
-  // Fix pass 2 concurrency regression, at the wiring layer: two DIFFERENT
-  // local bindings resolved through the SAME contextAndSlotsFor closure,
-  // back to back, must each get their OWN engine reading — there is no
-  // variable in ipc-handlers.ts left for one binding's call to stomp another's,
-  // because each call is now a single self-contained round trip with nothing
-  // stashed between calls. (The interleaved-in-flight version of this same
-  // proof — two overlapping NativeSessionHost.create() calls actually racing
-  // — lives in native-session-host.test.ts, "no cross-talk"; this is the
-  // equivalent proof one layer down, at the exact closure ipc-handlers.ts
-  // constructs.)
+  // Two local bindings back to back each get their own reading (the racing version is in
+  // native-session-host.test.ts, "no cross-talk").
   it('back-to-back calls for two different local bindings never share state', async () => {
     fs.mkdirSync(path.join(testHome, '.youcoded'), { recursive: true });
     fs.writeFileSync(

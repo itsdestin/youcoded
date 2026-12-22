@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import * as fs from 'fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -56,13 +55,8 @@ describe('Assistant Settings — Step guard', () => {
   it('invalid text does not save null and visibly restores the saved value', async () => {
     const save = installNative(async () => 20);
     render(<StepGuardRow />);
-    // WHY the VALUE and not just toBeEnabled() (2026-09-10): the row enables as
-    // soon as the initial get() settles, but React can commit the loaded 20 into
-    // the field AFTER a change event fired in the same tick — so the Enter handler
-    // read 20 and saved 20. Green when idle, red under a loaded suite: three full
-    // runs on 2026-09-10, always [[20],…] where [[30],…] was expected. Waiting on
-    // the loaded value is waiting for the thing itself
-    // (.claude/rules/test-suite-hygiene.md).
+    // Wait for the VALUE, not just enabled: React can commit the loaded 20 after a same-tick
+    // change event, and Enter then saves 20.
     await waitFor(() => expect(input()).toHaveValue('20'));
     expect(input()).toBeEnabled();
     commit('not a number');
@@ -91,13 +85,8 @@ describe('Assistant Settings — Step guard', () => {
       .mockResolvedValueOnce(50);
     installNative(async () => 20, save);
     render(<StepGuardRow />);
-    // WHY the VALUE and not just toBeEnabled() (2026-09-10): the row enables as
-    // soon as the initial get() settles, but React can commit the loaded 20 into
-    // the field AFTER a change event fired in the same tick — so the Enter handler
-    // read 20 and saved 20. Green when idle, red under a loaded suite: three full
-    // runs on 2026-09-10, always [[20],…] where [[30],…] was expected. Waiting on
-    // the loaded value is waiting for the thing itself
-    // (.claude/rules/test-suite-hygiene.md).
+    // Wait for the VALUE, not just enabled: React can commit the loaded 20 after a same-tick
+    // change event, and Enter then saves 20.
     await waitFor(() => expect(input()).toHaveValue('20'));
     expect(input()).toBeEnabled();
     commit('50');
@@ -115,13 +104,8 @@ describe('Assistant Settings — Step guard', () => {
       .mockResolvedValueOnce(40);
     installNative(async () => 20, save);
     render(<StepGuardRow />);
-    // WHY the VALUE and not just toBeEnabled() (2026-09-10): the row enables as
-    // soon as the initial get() settles, but React can commit the loaded 20 into
-    // the field AFTER a change event fired in the same tick — so the Enter handler
-    // read 20 and saved 20. Green when idle, red under a loaded suite: three full
-    // runs on 2026-09-10, always [[20],…] where [[30],…] was expected. Waiting on
-    // the loaded value is waiting for the thing itself
-    // (.claude/rules/test-suite-hygiene.md).
+    // Wait for the VALUE, not just enabled: React can commit the loaded 20 after a same-tick
+    // change event, and Enter then saves 20.
     await waitFor(() => expect(input()).toHaveValue('20'));
     expect(input()).toBeEnabled();
     commit('30');
@@ -140,13 +124,8 @@ describe('Assistant Settings — Step guard', () => {
       .mockResolvedValueOnce(40);
     installNative(async () => 20, save);
     render(<StepGuardRow />);
-    // WHY the VALUE and not just toBeEnabled() (2026-09-10): the row enables as
-    // soon as the initial get() settles, but React can commit the loaded 20 into
-    // the field AFTER a change event fired in the same tick — so the Enter handler
-    // read 20 and saved 20. Green when idle, red under a loaded suite: three full
-    // runs on 2026-09-10, always [[20],…] where [[30],…] was expected. Waiting on
-    // the loaded value is waiting for the thing itself
-    // (.claude/rules/test-suite-hygiene.md).
+    // Wait for the VALUE, not just enabled: React can commit the loaded 20 after a same-tick
+    // change event, and Enter then saves 20.
     await waitFor(() => expect(input()).toHaveValue('20'));
     expect(input()).toBeEnabled();
     commit('30');

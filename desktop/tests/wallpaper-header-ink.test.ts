@@ -85,9 +85,8 @@ describe('deriveWallpaperHeaderInk — header ink', () => {
   });
 });
 
-// WHY: Destin, 2026-09-23 — dots have no backing, ring or glow, so the colour
-// alone must read. An earlier solver lightened freely and forced saturation up:
-// red became pink, green neon. These pin the replacement's limits.
+// Status dots have no ring or glow, so colour alone must read; limits stop the solver
+// turning red pink and green neon.
 describe('deriveWallpaperHeaderInk — status dots', () => {
   const tailwind = { red: rgb('#f87171'), green: rgb('#4ade80'), blue: rgb('#60a5fa'), amber: rgb('#fbbf24'), gray: rgb('#6b7280') };
   const dots = (background: RGB) => deriveWallpaperHeaderInk({ ...inputs(background), statusColors: tailwind })!;

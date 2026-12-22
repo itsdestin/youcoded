@@ -115,10 +115,8 @@ function makeSupervisor(fetchImpl: any, extra: Record<string, any> = {}) {
     // Likewise "who is on our port": the default runs `ss`/`netstat` on the real
     // machine. Unknown (null) = the identity guard passes, as before.
     pidOnPort: () => null,
-    // The placeholder cache dir does not exist, so its scan is [] — answered
-    // instantly here, because the real scan is async disk I/O now and a
-    // fake-timer test cannot wait for it (under full-suite load the model poll
-    // never landed and the keep-loaded idle test flaked). A real dir is scanned.
+    // The placeholder cache dir does not exist: answered instantly, since a fake-timer test cannot wait for the
+    // real async scan. A real dir is scanned.
     scanCacheImpl: (d: string) => (d === FAKE_CACHE ? Promise.resolve([]) : scanGgufCacheAsync(d)),
     ...opts,
   });
@@ -172,12 +170,8 @@ describe('EngineSupervisor', () => {
   });
 
   it('surfaces the child\'s OWN output (the real cause) when it exits during startup', async () => {
-    // Every spawn gets a fresh child that dies the same way. This message comes
-    // through llama-server's `failed to initialize router models: %s` wrapper —
-    // the same wrapper a bad preset uses — so the supervisor spends ONE retry
-    // without the preset before giving up. That wasted second is deliberate: the
-    // wrapper is what makes the preset fallback track the binary instead of a
-    // list of sentences transcribed from it (see isPresetStartupFailure).
+    // Every spawn dies the same way. The `failed to initialize router models` wrapper is also a bad preset's, so
+    // one retry without the preset is spent on purpose (isPresetStartupFailure).
     mockSpawn.mockImplementation(() => {
       const child = makeFakeChild();
       setImmediate(() => {
@@ -332,9 +326,7 @@ describe('EngineSupervisor', () => {
   });
 
   it('listModels drops split-GGUF follower parts — one four-part set is ONE row', async () => {
-    // --models-dir lists one row per FILE, so a four-part download arrives as
-    // four rows. Parts 2..4 have no architecture header; selecting one 500'd
-    // (2026-08-27, Qwen3.8-Flash-Next). Only part 00001 is a real model.
+    // --models-dir lists one row per FILE, so a split set arrives as several rows; only part 00001 loads.
     mockSpawn.mockReturnValue(makeFakeChild());
     const fetchImpl = vi.fn(async (url: string) => {
       if (String(url).endsWith('/health')) return { ok: true, status: 200 } as any;
@@ -411,15 +403,8 @@ describe('EngineSupervisor', () => {
   });
 
   // ---- input_modalities: how a local model says it can look at a picture ----
-  //
-  // Design §E5. The two rows below are a REAL `GET /models` response, captured
-  // 2026-09-05 from the PINNED binary (b10665, the vulkan build under
-  // ~/.config/youcoded-dev) spawned with --models-dir over a directory holding
-  // SmolVLM-256M twice: once in a folder beside its mmproj-*.gguf, and once as
-  // a lone flat .gguf. Verbatim except for the absolute cache path inside
-  // `status.args` / `status.preset`, shortened to keep the fixture readable —
-  // nothing this code reads. If this shape ever drifts, probe-vision.mjs is the
-  // live check and docs/engine-dependencies.md is where the schema is pinned.
+  // A REAL `GET /models` response from b10665 (vision model beside its mmproj, and as a lone file), only the
+  // cache path shortened. Live check: probe-vision.mjs; schema: docs/engine-dependencies.md.
   const REAL_MODELS_RESPONSE = {
     data: [
       {
@@ -453,11 +438,8 @@ describe('EngineSupervisor', () => {
     object: 'list',
   };
 
-  /** Boots a supervisor whose router answers `GET /models` with `payload`.
-   *  The URL test is `includes('/models')`, NOT `endsWith` — refreshModels asks
-   *  `/models?reload=1`, and an endsWith stub silently stops matching the day a
-   *  query string is added (the exact trap engine-manager-router.test.ts
-   *  documents for /props). */
+  /** A supervisor whose router answers `GET /models` with `payload`. `includes`, not `endsWith`: refreshModels
+   *  asks `/models?reload=1`. */
   async function supervisorServing(payload: unknown) {
     mockSpawn.mockReturnValue(makeFakeChild());
     const fetchImpl = vi.fn(async (url: string) => {
@@ -521,17 +503,10 @@ describe('EngineSupervisor', () => {
     expect(changed[changed.length - 1][0]).toMatchObject({ id: 'a', state: 'loaded' });
   });
 
-  // ---- T19: how much memory the loaded models are using -------------------
-  //
-  // The engine card prints this as "8.9 GB loaded". A `sleeping` model has had
-  // its weights FREED by --sleep-idle-seconds and reloads on the next request,
-  // so counting it would tell the user their machine is holding memory it has
-  // already handed back (R1-14).
+  // ---- How much memory the loaded models use ----
+  // A `sleeping` model's weights were freed by --sleep-idle-seconds, so it must not be counted.
 
-  /** Router rows spanning every residency state, with sizes that make each
-   *  wrong rule produce a DIFFERENT total (loaded-only 1e9; +sleeping 3e9;
-   *  +loading 3.4e9; everything 11.4e9) — so an exact assertion below can only
-   *  pass for one rule. */
+  /** Every residency state, sized so each wrong rule gives a different total (right: 1e9). */
   const RESIDENCY_ROWS = [
     { id: 'awake-Q8_0', size: 1_000_000_000, status: { value: 'loaded' } },
     { id: 'napping-Q8_0', size: 2_000_000_000, status: { value: 'sleeping' } },
@@ -643,7 +618,7 @@ describe('EngineSupervisor', () => {
     expect(sup.status()).toBe('running');
   });
 
-  // ---- engine-lifecycle fix (2026-07-20): no adopting orphans, real quit kill ----
+  // ---- no adopting orphans, real quit kill ----
 
   it('does NOT adopt a foreign process answering /health on our port (orphan guard)', async () => {
     const child = makeFakeChild();
@@ -685,7 +660,12 @@ describe('EngineSupervisor', () => {
         if (pid === 9999 && sig === 'SIGKILL') portHolder = 4242;
         return true;
       }) as any);
+      const os = await import('os');
+      const fsp = await import('fs/promises');
+      const pidFilePath = `${os.tmpdir()}/yc-reap-record-${process.pid}.pid`;
+      await fsp.writeFile(pidFilePath, '9999'); // an earlier run of this copy recorded it
       sup = makeSupervisor(healthAfter(0), {
+        pidFilePath,
         pidOnPort: () => portHolder,
         exeForPid: (pid: number) => (pid === 9999 ? '/x/engine/llama-b9992/llama-server' : null),
       });
@@ -693,6 +673,7 @@ describe('EngineSupervisor', () => {
       expect(killSpy).toHaveBeenCalledWith(9999, 'SIGKILL'); // orphan reaped before spawn
       expect(base).toBe('http://127.0.0.1:9999/v1');          // then our child is adopted
       expect(sup.status()).toBe('running');
+      await fsp.rm(pidFilePath, { force: true });
     } finally {
       killSpy.mockRestore();
     }
@@ -714,6 +695,103 @@ describe('EngineSupervisor', () => {
       expect(killSpy).not.toHaveBeenCalled();
     } finally {
       killSpy.mockRestore();
+    }
+  });
+
+  // Stand-in processes: real, harmless node children that play "an llama-server on our port".
+  it('never stops a llama-server this copy did not start, and does stop its own leftover', async () => {
+    const real = await vi.importActual<typeof import('child_process')>('child_process');
+    const os = await import('os');
+    const fsp = await import('fs/promises');
+    const dir = await fsp.mkdtemp(`${os.tmpdir()}/yc-reaper-`);
+    const standIn = () => real.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    const [other, ours] = [standIn(), standIn()];
+    const stopped = (p: ChildProcess) => p.exitCode !== null || p.signalCode !== null;
+    const gone = (p: ChildProcess) => new Promise<void>((done) => { if (stopped(p)) done(); else p.once('exit', () => done()); });
+    const attempt = async (holder: number) => {
+      const child = makeFakeChild();
+      mockSpawn.mockReturnValue(child);
+      sup = makeSupervisor(vi.fn(async () => { throw new Error('ECONNREFUSED'); }), {
+        pidFilePath: `${dir}/server.pid`, pidOnPort: () => holder,
+        exeForPid: () => '/x/engine/llama-server', readyDeadlineMs: 50,
+      });
+      await expect(sup.ensureRunning()).rejects.toThrow();
+    };
+    try {
+      // An earlier run of this copy started `ours` (and died without stopping it).
+      const child = makeFakeChild();
+      (child as any).pid = ours.pid;
+      mockSpawn.mockReturnValue(child);
+      sup = makeSupervisor(healthAfter(0), { pidFilePath: `${dir}/server.pid` });
+      await sup.ensureRunning();
+
+      await attempt(other.pid!);
+      await new Promise((r) => setTimeout(r, 200)); // settle: a signal would have landed by now
+      expect(stopped(other)).toBe(false);
+
+      expect(await fsp.readFile(`${dir}/server.pid`, 'utf8')).toBe(String(ours.pid)); // a failed start keeps it
+      await attempt(ours.pid!);
+      await gone(ours);
+    } finally {
+      other.kill('SIGKILL'); ours.kill('SIGKILL');
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // No pid record (an engine left by an older version). Stand-in processes, and a made-up /proc describing them.
+  it('stops an unrecorded leftover only when it is from this engine folder, on our port, and its starter is gone', async () => {
+    const real = await vi.importActual<typeof import('child_process')>('child_process');
+    const path = await import('path');
+    const root = path.join(path.sep, 'profile', 'engine');
+    const fsp = await import('fs/promises');
+    const pidFilePath = path.join((await import('os')).tmpdir(), `yc-reap-recorded-${process.pid}.pid`);
+    const started: ChildProcess[] = [];
+    const stopped = (p: ChildProcess) => p.exitCode !== null || p.signalCode !== null;
+    const gone = (p: ChildProcess) => new Promise<void>((done) => { if (stopped(p)) done(); else p.once('exit', () => done()); });
+    const attempt = async (over: { exe?: string; port?: string; ppid?: number; parent?: string | null; platform?: string; unreadable?: boolean; recorded?: boolean }) => {
+      const standIn = real.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+      started.push(standIn);
+      const files: Record<string, string> = {
+        [`/proc/${standIn.pid}/cmdline`]: ['llama-server', '--port', over.port ?? '9999', ''].join('\0'),
+        [`/proc/${standIn.pid}/status`]: `Name:\tllama-server\nPPid:\t${over.ppid ?? 77}\n`,
+      };
+      if (over.parent !== null) files['/proc/77/cmdline'] = over.parent ?? '/usr/lib/systemd/systemd\0--user\0';
+      if (over.unreadable) delete files[`/proc/${standIn.pid}/cmdline`];
+      mockSpawn.mockReturnValue(makeFakeChild());
+      if (over.recorded) await fsp.writeFile(pidFilePath, String(standIn.pid));
+      sup = makeSupervisor(vi.fn(async () => { throw new Error('ECONNREFUSED'); }), {
+        pidFilePath: over.recorded ? pidFilePath : undefined, engineRoot: root, platform: over.platform ?? 'linux', procFs: fakeProcFs(files).procFs, pidOnPort: () => standIn.pid!,
+        exeForPid: () => over.exe ?? path.join(root, 'b1-vulkan', 'llama-server'), readyDeadlineMs: 30,
+      });
+      await expect(sup.ensureRunning()).rejects.toThrow();
+      return standIn;
+    };
+    try {
+      const spared = [
+        await attempt({ exe: path.join(path.sep, 'elsewhere', 'llama-server') }),
+        await attempt({ exe: `${root}-other${path.sep}llama-server` }),
+        await attempt({ port: '9970' }),
+        await attempt({ parent: '/opt/YouCoded/youcoded\0' }),      // another running copy
+        await attempt({ parent: '/usr/lib/systemd/systemd\0--switched-root\0' }),
+        await attempt({ unreadable: true }),
+        await attempt({ platform: 'darwin' }),
+        await attempt({ platform: 'win32' }),
+      ];
+      await new Promise((r) => setTimeout(r, 200)); // settle: a signal would have landed by now
+      expect(spared.filter(stopped)).toEqual([]);
+      await gone(await attempt({}));                 // handed to the user session manager
+      await gone(await attempt({ ppid: 1 }));        // handed to the first process
+      await gone(await attempt({ parent: null }));   // parent no longer exists
+      // Recorded: a second launch of this profile must not kill the running first copy's engine.
+      const first = await attempt({ recorded: true, parent: '/opt/YouCoded/youcoded\0' });
+      await new Promise((r) => setTimeout(r, 200)); // settle
+      expect(stopped(first)).toBe(false);
+      await gone(await attempt({ recorded: true, parent: null }));                      // the app crashed
+      await gone(await attempt({ recorded: true, unreadable: true, parent: '/opt/YouCoded/youcoded\0', ppid: 0 }));
+      await gone(await attempt({ recorded: true, platform: 'darwin', parent: '/opt/YouCoded/youcoded\0' }));
+    } finally {
+      for (const p of started) p.kill('SIGKILL');
+      await fsp.rm(pidFilePath, { force: true });
     }
   });
 
@@ -747,15 +825,9 @@ describe('EngineSupervisor', () => {
 
 
 // ---------------------------------------------------------------------------
-// Settings at every spawn, and the preset file (design §B, §C2).
-//
-// Two things are being defended here. (1) The supervisor used to freeze its
-// configuration in the constructor, so changing a setting and restarting the
-// engine respawned it with the OLD values. (2) Per-model settings live in
-// `models.ini`, and llama-server treats ANY defect in that file as a FATAL
-// startup error for the WHOLE router — so a spawn has to survive both a file it
-// could not write and a file the engine refuses, or one bad setting on one model
-// takes every local model down with no way back from inside the app.
+// Settings at every spawn, and the preset file (design §B, §C2). Configuration must be re-read on restart, and
+// llama-server treats ANY defect in `models.ini` as FATAL for the WHOLE router, so a spawn must survive a file
+// that cannot be written or is refused.
 // ---------------------------------------------------------------------------
 /** The router-only flags every spawn carries, whatever the settings say. */
 const BASE_ARGS_FOR = (cacheDir: string): string[] => ([
@@ -777,10 +849,7 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
 
   it('re-reads config at EVERY spawn: a switch flipped between runs reaches the second command line', async () => {
     mockSpawn.mockImplementation(() => makeFakeChild());
-    // What config.json says right now. readConfig builds a FRESH object from it
-    // every call, exactly as the real one re-reads the file — a fixture that
-    // handed back one shared, mutable object would look the same to a supervisor
-    // that read it once and cached it, and this test would then prove nothing.
+    // readConfig builds a FRESH object per call, or a supervisor that cached one would pass.
     let onDisk = { contextSize: 32768, speed: { speculative: true, compressCache: true } };
     sup = makeSupervisor(healthAfter(0), {
       readConfig: () => ({
@@ -829,10 +898,7 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
     expect(presetStore.get(PRESET_PATH)).toBe('[*]\nctx-size = 16384\nsleep-idle-seconds = 77\n');
   });
 
-  // R3-2. A missing or unreadable --models-preset is ITSELF a fatal startup
-  // error (probed: `preset file does not exist` → exit 1), so a supervisor that
-  // pointed the engine at a file it failed to write would produce a DEAD engine
-  // rather than an engine without per-model settings.
+  // A missing --models-preset is itself fatal (`preset file does not exist`, exit 1).
   it('falls back to the -c / --sleep-idle-seconds command line when the preset cannot be WRITTEN', async () => {
     mockSpawn.mockReturnValue(makeFakeChild());
     sup = makeSupervisor(healthAfter(0), {
@@ -874,10 +940,8 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The section-omitting retry (R3-1). llama-server refuses to initialise on an
-// unrecognised key in ANY section and exits 1 before serving anything, naming
-// the section in its own error. Without this retry, one bad flag on one model
-// means every local model is gone at the next launch.
+// The section-omitting retry: an unknown key in ANY preset section exits llama-server naming the section, so
+// without it one bad flag on one model loses every local model.
 // ---------------------------------------------------------------------------
 describe('EngineSupervisor — a model the engine refuses', () => {
   const REJECTION = "0.00.050.247 E srv    llama_server: failed to initialize router models: "
@@ -895,10 +959,8 @@ describe('EngineSupervisor — a model the engine refuses', () => {
     return { dir, cleanup: () => realFs.rmSync(dir, { recursive: true, force: true }) };
   }
 
-  /** A fake llama-server that behaves like the real one: it reads the preset the
-   *  supervisor just wrote and exits 1 naming the FIRST section in the file that
-   *  carries a key it does not know. With no preset — or none of those sections
-   *  left — it comes up. `badKeys` maps model id → the flag that build refuses. */
+  /** A fake llama-server: reads the preset just written and exits naming the FIRST section with a key it does
+   *  not know. `badKeys` maps model id → refused flag. */
   function fakeEngineRefusing(_cacheDir: string, badKeys: Record<string, string>) {
     let up = false;
     mockSpawn.mockImplementation((_bin: string, args: string[]) => {
@@ -1010,19 +1072,13 @@ describe('EngineSupervisor — a model the engine refuses', () => {
     expect(sup.presetInForce()).toBe(false);
   });
 
-  // THE case the nesting exists for. The binary names only the FIRST bad
-  // section, so two bad models means the omit-retry drops one and dies on the
-  // other. If that retry merely CONSUMED the one recovery attempt, the result
-  // would be a permanently dead engine — the exact outcome this whole path is
-  // here to prevent, reached by its own recovery.
+  // The binary names only the FIRST bad section, so with two, the omit retry must not use up the last recovery
+  // attempt.
   it('two rejected models still end in a booted engine: omit one, then boot without the preset', async () => {
     const { dir, cleanup } = await twoModelCacheDir();
     try {
-      // BOTH models carry a flag this engine build does not know — which is what
-      // one renamed option at the next engine bump looks like on a real machine.
-      // The fake engine reads the file the supervisor ACTUALLY wrote and refuses
-      // the first bad section in it, exactly as the binary does, so the test
-      // cannot pass on a preset that still contains the offending model.
+      // Both models carry a flag this build does not know. The fake reads what the supervisor ACTUALLY wrote,
+      // so the test cannot pass with the offender still in it.
       const engine = fakeEngineRefusing(dir, { 'bad-model-Q4_K_M': 'flag-two', 'good-model-Q4_K_M': 'flag-one' });
       sup = makeSupervisor(engine.fetchImpl, {
         cacheDir: dir,
@@ -1050,10 +1106,8 @@ describe('EngineSupervisor — a model the engine refuses', () => {
     }
   });
 
-  // The guard that makes the retry safe in the presence of the OTHER instance
-  // sharing ~/.youcoded: if the error names a section we did not write, omitting
-  // it changes nothing and the second attempt would fail identically. Boot
-  // without the preset instead.
+  // Another instance shares ~/.youcoded: omitting a section we did not write changes nothing, so boot without
+  // the preset.
   it('boots without the preset when the rejected section is not one WE wrote', async () => {
     const first = makeFakeChild();
     const second = makeFakeChild();
@@ -1212,10 +1266,8 @@ describe('EngineSupervisor — per-model activity', () => {
     }
   });
 
-  // The idle check reads config.json on a TIMER, and NativeHome deliberately
-  // rethrows a non-ENOENT I/O error (EACCES, EIO). An exception out of a timer
-  // callback is uncaught: it would take the whole Electron main process down, so
-  // the app would vanish because a config read failed.
+  // The idle check reads config.json on a TIMER and NativeHome rethrows I/O errors: uncaught, that would take
+  // down the Electron main process.
   it('an unreadable config.json does not kill the app from inside the idle timer', async () => {
     vi.useFakeTimers();
     try {
@@ -1316,9 +1368,8 @@ describe('preset failure parsers', () => {
 });
 
 // ---- cross-platform port→PID parsers (pure; no shell) ----
-// These pin the output shapes of the per-platform tools the orphan-guard and
-// stale-engine reaper rely on, so a parsing regression can't silently re-open
-// the "adopt a foreign engine" hole on macOS/Windows.
+// Output shapes the orphan guard and stale-engine reaper rely on; a parsing slip would re-open adopting a
+// foreign engine.
 describe('port→PID parsers', () => {
   it('parseSsListenerPid: Linux ss -ltnp output → PID', () => {
     const out = [
@@ -1354,12 +1405,8 @@ describe('port→PID parsers', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Router rescan (GET /models?reload=1). The router discovers GGUFs at BOOT and
-// re-scans --models-dir ONLY when asked: its need_reload dirty flag is set just
-// for downloads the ROUTER itself started, and ours are app-side. Verified
-// against b9992 (libllama-server-impl.so + upstream tools/server/server-models.cpp)
-// on 2026-08-16, after a real send 400'd on a model that had been on disk for
-// half an hour. Depth: docs/engine-dependencies.md.
+// Router rescan (GET /models?reload=1). The router scans --models-dir at boot and again ONLY when asked (it
+// marks itself dirty only for its own downloads, not the app's). See docs/engine-dependencies.md.
 // ---------------------------------------------------------------------------
 describe('EngineSupervisor — router rescan', () => {
   /** fetch stub whose router-known model set can be swapped mid-test. */
@@ -1496,10 +1543,8 @@ describe('EngineSupervisor — router rescan', () => {
   });
 });
 
-// The one reading "Add vision" renames a user's model on the strength of
-// (design §E4). Every branch here is the difference between "the child has let
-// go of the file" and "we could not find out" — read the second as the first and
-// the rename lands on an open file.
+// The reading "Add vision" renames a model file on: "the child has let go" and "we could not find out" must
+// never be confused, or the rename lands on an open file.
 describe('EngineSupervisor — routerModelState', () => {
   /** A router answering /models with exactly these rows. */
   function routerRows(rows: any[], ok = true) {
@@ -1640,11 +1685,9 @@ describe('EngineSupervisor model poll cadence', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Loading progress bar — the model child's resident memory, read from /proc.
-// WHY (perf, 2026-09-24): this used to read the command line of EVERY process
-// on the machine, synchronously, every 400 ms of a model load, hitching every
-// window. It is async now, looks at the router's own children first, remembers
-// the pid it found, and never runs twice at once for one model.
+// Loading progress bar: the model child's resident memory from /proc. Must be async, check the router's own
+// children first, remember the pid and never run twice at once: reading every process's command line
+// synchronously hitches every window.
 // ---------------------------------------------------------------------------
 const MODEL_CMD = 'llama-server\0--model\0/cache/m-Q4_K_M.gguf\0';
 const statusWith = (kb: number) => `Name:\tllama-server\nVmRSS:\t   ${kb} kB\n`;

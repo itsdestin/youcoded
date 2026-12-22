@@ -1,13 +1,5 @@
-// The Browser panel's place in the chat's ONE right-side slot (2026-10-13; spec
-// docs/archive/specs/2026-10-13-assistant-browser-design.md §1). Lifted out of App.
-//
-// Same rule as Session Files and Games: opening one pane closes the others.
-// And the first time a conversation's hidden browser shows pages this run, its
-// panel opens by itself — unless another right pane is in use (never replace
-// what the person had open; the header button's dot says it instead).
-//
-// Reads two BOOLEAN slices of state/browser-store.ts, so a busy browser's state
-// pushes never redraw App (performance rule 3).
+// The Browser panel's place in the chat's one right-side slot: opening one pane closes the others. A conversation's hidden
+// browser opens its panel by itself the first time, unless another pane is in use. Reads boolean slices only.
 import { useEffect, useRef } from 'react';
 import { browserSupported, closeBrowserPane, openBrowserPane, useBrowserPaneOpen, useBrowserWantsPane } from '../state/browser-store';
 
@@ -19,8 +11,7 @@ export function useBrowserRightPane(
   toggleGamePanel: () => void,
 ): boolean {
   const open = useBrowserPaneOpen(sessionId) && browserSupported();
-  // Transition-gated like App's drawer/games pair: each effect keys on the
-  // OTHER side only, so closing one pane never re-opens another.
+  // Each effect keys on the OTHER side only, so closing one never re-opens another.
   useEffect(() => {
     if (!open || !sessionId) return;
     if (drawerOpen) closeDrawer();

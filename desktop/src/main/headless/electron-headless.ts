@@ -1,13 +1,8 @@
 // electron-headless.ts — what `require('electron')` returns inside the headless backend.
 //
-// WHY (2026-10-14, Android clean rebuild P1): the Android app runs the desktop's own backend in a
-// plain Node process. About sixty backend files import Electron; most only for a path, the app
-// version or a link opener, and the rest belong to features a phone does not have (windows, the
-// buddy, the tray). Rather than fork those files, the headless entry points the module name
-// `electron` here (install-electron-shim.ts). Each member does the phone's version of the job:
-// paths come from the environment the app sets, links and keep-awake go to the app over the host
-// bridge, secrets are sealed with a key the app keeps in the Android Keystore, and window/screen
-// APIs report "no windows". A member a phone cannot honour fails loudly rather than pretending.
+// The Android app runs the desktop backend in plain Node, so the module name `electron` points here
+// (install-electron-shim.ts). Paths come from the environment, links and keep-awake go over the host bridge,
+// windows and screens report "none". A member a phone cannot honour fails loudly.
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
 import fs from 'fs';
@@ -22,7 +17,7 @@ function userDataDir(): string {
   return process.env.YOUCODED_USER_DATA || path.join(os.homedir(), '.youcoded-headless');
 }
 
-// Read once when the backend starts: the app passes its own version; a laptop run falls back to package.json.
+// The app passes its own version; a laptop run falls back to package.json.
 const APP_VERSION: string = process.env.YOUCODED_APP_VERSION || (() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- one startup read of a JSON file
   try { return (require(path.join(APP_ROOT, 'package.json')) as { version: string }).version; } catch { return '0.0.0'; }
@@ -109,8 +104,7 @@ export const shell = {
     try { await hostCall('openPath', { path: p }); return ''; } catch (e) { return e instanceof Error ? e.message : String(e); }
   },
   showItemInFolder(p: string): void { hostNotify('openPath', { path: path.dirname(p) }); },
-  // WHY a trash folder, not a delete (independent review, 2026-10-15): git's "Discard" on an untracked file relies on
-  // the trash being recoverable (git-service.ts). The phone has no system trash, so the file moves under userData.
+  // Not a delete: git's "Discard" relies on trash being recoverable (git-service.ts), and the phone has no system trash.
   async trashItem(p: string): Promise<void> {
     const dir = path.join(userDataDir(), 'Trash');
     await fs.promises.mkdir(dir, { recursive: true });
@@ -138,11 +132,8 @@ export const dialog = {
   showErrorBox(title: string, content: string): void { console.error(`[headless] ${title}: ${content}`); },
 };
 
-// Secrets: AES-256-GCM under a key the host app generates once and keeps in the Android Keystore,
-// handed to this process in YOUCODED_SECRET_KEY (64 hex chars). Format: iv(12) | tag(16) | data.
-// WHY held here and removed from the environment (independent review, 2026-10-15): the backend's environment is
-// copied into every terminal it starts (pty-worker.js), so Claude Code — and any `env`, install script or tool it
-// runs — could read the key that seals saved API keys. headless-main.ts hands it over once and deletes the variable.
+// Secrets: AES-256-GCM under a host-app key (64 hex chars). Format: iv(12) | tag(16) | data.
+// Held here, never left in the environment (every terminal inherits that): headless-main.ts deletes the variable.
 let heldSecretKey: Buffer | null = null;
 export function holdSecretKey(hex: string | undefined): void {
   heldSecretKey = hex && /^[0-9a-f]{64}$/i.test(hex) ? Buffer.from(hex, 'hex') : null;
@@ -186,10 +177,7 @@ export const nativeImage = {
   createFromBitmap: () => emptyImage,
   createFromBuffer: () => emptyImage,
 };
-// WHY: mirrors Electron 44's async clipboard (read/readText/writeText return promises); the phone has
-// no desktop clipboard, so reads are empty. The removed sync readImage is gone from the real module too.
-/** WHY exported (2026-11-25, iPhone bundle): picture-actions.ts imports the class by name. Android's runtime module
- *  hook tolerated a missing export (it reads as undefined); a bundler refuses to build without it. */
+/** picture-actions.ts imports this by name, and the iPhone bundler refuses a missing export. */
 export class ClipboardItem {
   constructor(public readonly items: Record<string, unknown> = {}) {}
 }

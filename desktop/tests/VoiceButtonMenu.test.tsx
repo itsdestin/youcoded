@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Recordings (card 267 task 10): the menu on the microphone (approved: right-click or long-press; Speech to text, Attach a recording).
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import { VoiceButton } from '../src/renderer/components/VoiceButton';
@@ -65,7 +64,7 @@ describe('the microphone menu', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  // Review 2026-12-13, MUST 1: one microphone user at a time.
+  // One microphone user at a time.
   it('while voice typing is listening, Attach a recording is greyed out and does nothing', () => {
     const m = mic({ phase: 'listening' });
     fireEvent.contextMenu(m.button);

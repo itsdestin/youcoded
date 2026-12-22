@@ -89,7 +89,7 @@ describe('AgyManager family and effort persistence', () => {
     expect(await store.locate('yc-1')).toMatchObject({ model: 'gemini-4-carbon', effort: 'low' });
   });
 
-  // Re-review R2 (task 40): reopen reports a refused family and goes on; like a live switch, only what agy took is saved.
+  // Reopen reports a refused family and goes on; only what agy took is saved.
   it('a resume given a family agy refuses saves neither it nor the level, and the chat keeps its saved choice', async () => {
     const store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')));
     const a = rig('session/new', store);
@@ -103,7 +103,7 @@ describe('AgyManager family and effort persistence', () => {
     expect(header?.effort).toBe('medium');
   });
 
-  // Re-review R1 (task 40): the pick applies once; a plain reopen afterwards uses what is saved, including a later live choice.
+  // A resume's pick applies once; a plain reopen uses what is saved, including a later live choice.
   it('after a resume with a pick, a later live choice is what the next plain resume applies', async () => {
     const store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')));
     const a = rig('session/new', store);

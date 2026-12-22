@@ -1,19 +1,8 @@
 // file-gates.ts — the folder gates a PHONE's file reads pass before anything is looked up.
 //
-// WHY (2026-09-30 one-core R3-7): these were private methods of the phone's socket server
-// (remote-server.ts), called from a lookup table of its own. The file channels are table entries now, so
-// the gates live beside them and each entry declares its own as its `remoteGuard`. Nothing changed in
-// what they decide.
-//
-// Every root a phone names is checked against the roots the computer itself shows (saved folders,
-// indexed projects) before any read (design 2026-09-10 §8 "same roots"; 2026-09-10 review of T6,
-// finding 2). The computer's renderer only ever asks about roots it was given; a phone's payload is the
-// phone's, and without this every read channel answered for any directory on the computer.
-//
-// A folder a live session runs in counts ONLY for that session's recorded files (`records: true`): the
-// drawer's list, the existence check, a record read by its id, and Download's record route. WHY: a phone
-// can start a session in any folder (and "No folder" lands in the home folder), so a session folder
-// counting as a full root handed out every file in it by path (T7 re-review, finding 1).
+// Each file channel declares its gate as `remoteGuard`. A phone-named root must be one the computer itself
+// shows (saved folders, indexed projects). A live session's folder counts ONLY for that session's recorded files
+// (`records: true`), or a phone could reach any file by starting a session there.
 import fs from 'fs';
 import path from 'path';
 import { isKnownRoot, isKnownProjectRef } from '../artifacts/read-service';
@@ -49,12 +38,9 @@ export async function refuseUnlessRecorded(root: string, artifactId: string): Pr
 }
 
 /**
- * WHY (2026-10-01 one-core R3-SEC, review fix): the gate on a PHONE's fs:read-head, which used to answer for any file on
- * the computer. The only thing a phone previews through it is an attachment it just uploaded (AttachmentChip, the one
- * caller anywhere in the renderer), so it may read ONLY the temp folder uploads land in, never a project or home folder.
- * Judged on the resolved path, so a link in the upload folder to a file elsewhere is refused; the phone deny list is
- * checked as well. Null means allowed. A file that does not exist is judged by its typed name, so the answer never
- * tells a phone whether a path elsewhere exists.
+ * Gate on a phone's fs:read-head (used only to preview its uploads): the upload temp folder, judged on the
+ * resolved path, plus the deny list. Null = allowed. A missing file is judged by its typed name, so the answer
+ * never reveals whether a path elsewhere exists.
  */
 export async function refuseHeadOutsideKnownFolders(filePath: unknown): Promise<{ ok: false; error: string } | null> {
   if (typeof filePath !== 'string' || filePath.length === 0 || !path.isAbsolute(filePath)) return { ok: false, error: 'no path' };
@@ -64,9 +50,8 @@ export async function refuseHeadOutsideKnownFolders(filePath: unknown): Promise<
   return canonicalize(real, null).startsWith(upDir + '/') ? null : { ok: false, error: 'not-allowed' };
 }
 
-/** A PHONE reading one of the recorder's own files in the app's recordings area: only when that file's chat has an open session the phone can see (`sessionsOf` maps a chat key to the
- *  computer's session ids; a key that is itself a session id, the early Claude Code folder, counts too). Anything that is not such a file is none of this gate's business (null).
- *  WHY: the folder is outside every project, so without this a phone that guessed or learned another chat's key could play that chat's recordings. */
+/** A phone may read a recording only if its chat has an open session it can see (the folder is outside every
+ *  project). `sessionsOf` maps a chat key to session ids; a key may itself be one. Other files: null. */
 export async function refuseUnseenRecording(absolutePath: unknown, ctx: MainChannelCtx, sessionsOf: (chatKey: string) => string[]): Promise<Refusal | null> {
   if (typeof absolutePath !== 'string' || !ctx.remote) return null;
   const rootReal = await recordingsRootReal(os.homedir());

@@ -1,9 +1,5 @@
-// Destin, 2026-11-18: "bare pasted images/filepaths getting stuck to the bottom of the chat renderer despite sending fine in claude code"
-// and "the message just being pinned there forever doesn't make sense".
-//
-// Reproduced in a dev copy the same day: a picture attached with no words reached Claude Code as only its `Attached: "…"` line and was
-// answered, but the chat's bubble stayed pending under the reply. The watcher reads that line back as text '' plus attachedFiles, and
-// eventToAction dropped every user message with no text. These tests pin the fix and the general safety net (state/stale-sends.ts).
+// A picture sent with no words is read back as text '' plus attachedFiles; dropping it
+// left the bubble pending forever. Covers that and the safety net in state/stale-sends.ts.
 import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';

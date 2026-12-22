@@ -1,14 +1,6 @@
-// Model folders OUTSIDE the app's own cache dir (card #333: an external drive, a shared models folder).
-//
-// WHY this is its own module and not more cache-scan: the app's own folder is scanned ONE level deep
-// because that is exactly what `--models-dir` does, and its behaviour is byte-for-byte contract. An added
-// folder is different in every way that matters: it can be deep, it can be slow (a USB drive), it can
-// vanish at any moment, and the router never sees it - the app serves its models by writing one preset
-// section per model (`model = <absolute path>`, probed: test-engine/probe-external-models.mjs). So this
-// scan may be as deep as it likes, must be bounded and async, and decides ids itself.
-//
-// NOTHING here touches a file. Reading and listing only; deleting is engine-manager's, and removes only
-// the `files` list this scan produced.
+// Model folders outside the app's own cache dir. They can be deep, slow or vanish, and the router never
+// scans them (each model is served by a preset section with its absolute path), so scans are bounded and async.
+// Read-only: engine-manager deletes, and only the `files` this scan lists.
 import * as fs from 'fs';
 import * as path from 'path';
 import type { DownloadManifest, InstalledLocalModel } from '../../shared/model-manager-types';
@@ -43,9 +35,8 @@ export interface ExternalModel {
   manifest: DownloadManifest | null;
 }
 
-/** What one folder looked like the last time it was read, so an unchanged folder is not read again (round 2, a).
- *  `files` are the model files found there with the size and time they had: a file replaced IN PLACE does not
- *  change its folder's modification time, so those are checked again by name every time (a cheap stat each). */
+/** One folder's last read, so an unchanged folder is not read again. `files` are re-stat'ed by name because
+ *  a file replaced in place does not change its folder's modification time. */
 export interface DirCacheEntry {
   mtimeMs: number;
   entries: number;
@@ -59,25 +50,21 @@ export interface FolderScan {
   connected: boolean;
   models: ExternalModel[];
   truncated: boolean;
-  /** A read or stat failed part-way through (a drive pulled or flaky mid-scan). What was found is NOT the
-   *  whole truth, so it must never shrink the remembered list or the settings file (code review F2). */
+  /** A read failed part-way (drive pulled or flaky): the result must never shrink the remembered list
+   *  or the settings file. */
   unreliable?: boolean;
   /** Models found but not servable because a path character would corrupt the preset file. */
   skippedUnservable: number;
 }
 
-/** A path the preset file can carry. llama.cpp cuts a value at the first `#` or `;` (silently: wrong path,
- *  no error) and a line break would make the whole file unparsable, which is fatal for EVERY model at the
- *  next spawn (model-presets.ts header). So such a model is simply not served. */
+/** A path the preset file can carry (the rule lives in model-presets.ts). A model that fails it is not
+ *  served: a bad preset line can stop EVERY local model at the next spawn. */
 export function isServablePath(p: string): boolean {
-  // ONE rule, kept in model-presets.ts beside the file it protects (leading/trailing space is trimmed
-  // silently by the parser, NUL and line breaks break it, # and ; cut the value).
   return isWritablePresetPath(p);
 }
 
-/** What the folder is called in the app: the drive's own label when the path says it (Linux/macOS mount
- *  points carry it), else the folder's name. Computed once when the folder is added and kept, so an
- *  unplugged drive can still be named. */
+/** The folder's display name: the drive label when a Linux/macOS mount path carries it, else the folder's
+ *  name. Stored when the folder is added, so an unplugged drive can still be named. */
 export function driveNameFor(folder: string): string {
   const norm = folder.replace(/\\/g, '/').replace(/\/+$/, '');
   const mount = /^\/(?:run\/media|media)\/[^/]+\/([^/]+)/.exec(norm) ?? /^\/Volumes\/([^/]+)/.exec(norm) ?? /^\/mnt\/([^/]+)/.exec(norm);
@@ -90,8 +77,7 @@ export function driveNameFor(folder: string): string {
 /** Folders whose children are mount points. */
 const MOUNT_CONTAINER = /^\/(?:mnt|Volumes)$|^\/media(?:\/[^/]+)?$|^\/run\/media\/[^/]+$/;
 
-// WHY node_modules joined (card #333 round 2): a models folder that sits inside a project can hold thousands of
-// package folders and never a model. Dot-folders (.git, .Trashes, .Spotlight-V100, .fseventsd ...) were already skipped.
+// node_modules: a models folder inside a project can hold thousands of package folders and no model.
 const SKIP_DIR = /^(\.|\$RECYCLE\.BIN$|System Volume Information$|lost\+found$|node_modules$)/i;
 
 /** The name a file belongs to once its `.partial` / manifest suffix is off. */
@@ -107,27 +93,22 @@ function setKeyOf(name: string): string {
   return part ? fin.replace(PART_RE, `-00001-of-${part[2]}.gguf`) : fin;
 }
 
-/** Pair a directory's projectors with its models. One model -> it gets the projector; several -> by NAME:
- *  every model whose parsed base name is part of the projector's name, the longest match(es) winning.
- *  Two quants of one model therefore BOTH get the projector (both load with vision).
- *  A projector joins a model's delete list ONLY when that model is its sole user: deleting one quant must
- *  never take away the vision file its sibling still needs (review 1, finding 1). */
 /** "mmproj-F16.gguf", "mmproj-model-f16.gguf": a projector whose name says nothing about which model it is for. */
 function isGenericProjectorName(name: string): boolean {
   const rest = name.toLowerCase().replace(/\.gguf$/, '').replace(/mmproj|projector|model|bf16|fp16|fp32|f16|f32|q8_0|q4_k_m|q4_0/g, '').replace(/[-_. ]+/g, '');
   return rest === '';
 }
 
+/** Pair a folder's projectors with its models by name, longest base-name match winning (so two quants both
+ *  get it). It joins a delete list only for a SOLE user, so deleting one quant keeps its sibling's vision file. */
 function pairProjectors(models: ExternalModel[], projectors: ExternalFile[]): void {
   if (projectors.length === 0 || models.length === 0) return;
   const sorted = [...projectors].sort((a, b) => a.name.localeCompare(b.name));
   const users = new Map<ExternalFile, ExternalModel[]>();
   for (const p of sorted) {
     let matched: ExternalModel[] = [];
-    // WHY (code review F6): a projector that names a model ("Qwen3.5-2B-mmproj-F16") belongs ONLY to a model
-    // that name fits - even when it is the only model here, a projector left over from a model that is gone
-    // must not be wired into (and deleted with) a stranger. A bare "mmproj-F16.gguf" carries no model name, so
-    // the lone model beside it (the app's own <id>/ layout) is the only thing it can belong to.
+    // Only a generic name may attach to the lone model: a named projector left over from a removed model
+    // must not be wired into (and deleted with) a stranger.
     if (models.length === 1 && isGenericProjectorName(p.name)) matched = [models[0]];
     else {
       const pn = p.name.toLowerCase();
@@ -150,7 +131,7 @@ async function scanDirectory(dirAbs: string, folderPath: string, entries: fs.Dir
   const mtimes = new Map<string, number>();
   const sized = (await Promise.all(candidates.map(async (e) => {
     try { const st = await fs.promises.stat(path.join(dirAbs, e.name)); mtimes.set(e.name, st.mtimeMs); return { name: e.name, sizeBytes: st.size }; }
-    catch { onFail(); return null; } // raced delete / unplugged mid-scan: the look is incomplete, say so (F2)
+    catch { onFail(); return null; } // raced delete / unplugged mid-scan: the look is incomplete
   }))).filter((f): f is SizedFile => f !== null);
   const projectors: ExternalFile[] = [];
   const modelFiles: SizedFile[] = [];
@@ -184,10 +165,8 @@ async function scanDirectory(dirAbs: string, folderPath: string, entries: fs.Dir
   return out;
 }
 
-/** Is `root` a leftover mount point - empty, where mount points live, and on the same device as its parent (so
- *  nothing is mounted there right now)? The scan reads that as "not connected", and a DOWNLOAD must too: a leftover
- *  /mnt/usb is a plain folder, so writing into it would put the model on the computer's own disk while every screen
- *  still calls the drive unplugged (final review). `entries` = the root's listing when the caller already has it. */
+/** Is `root` an unmounted leftover mount point (empty, under a mount folder, same device as its parent)?
+ *  Scans and downloads must treat it as not connected, or a model lands on the computer's own disk. */
 export async function isLeftoverMountPoint(root: string, entries?: readonly unknown[], mountContainer: RegExp = MOUNT_CONTAINER): Promise<boolean> {
   const listing = entries ?? await fs.promises.readdir(root);
   if (listing.length !== 0 || !mountContainer.test(path.dirname(root).replace(/\\/g, '/'))) return false;
@@ -200,11 +179,8 @@ export async function isLeftoverMountPoint(root: string, entries?: readonly unkn
  *  recycle-bin folders. Throws only if the ROOT cannot be read (the caller reads that as "not connected"). */
 export async function scanModelFolder(root: string, limits = SCAN_LIMITS, mountContainer: RegExp = MOUNT_CONTAINER, cache?: DirCache): Promise<FolderScan> {
   const rootEntries = await fs.promises.readdir(root, { withFileTypes: true });
-  // A folder with NOTHING in it that sits on the same device as its parent is a leftover mount point
-  // (an fstab/manual mount that is not mounted right now), not a plugged-in empty drive - a mounted drive
-  // has its own device. Reading it as "connected, zero models" would wipe the remembered rows (review 1, #2).
-  // Only where mount points actually live (/mnt, /media, /run/media/<user>, /Volumes): an empty folder the
-  // user made anywhere else is a plain "0 models" (approved), not an unplugged drive.
+  // A leftover mount point read as "connected, zero models" would wipe the remembered rows. An empty
+  // folder anywhere else is a plain "0 models".
   if (await isLeftoverMountPoint(root, rootEntries, mountContainer)) throw new Error('empty mount point');
   const models: ExternalModel[] = [];
   let truncated = false; let unreliable = false; let dirs = 0; let entriesSeen = 0;
@@ -216,9 +192,6 @@ export async function scanModelFolder(root: string, limits = SCAN_LIMITS, mountC
     for (let i = 0; i < level.length; i += limits.dirsInFlight) {
       const batch = level.slice(i, i + limits.dirsInFlight);
       const results = await Promise.all(batch.map(async (item) => {
-        // Round 2 (a): a folder whose modification time is unchanged AND whose known model files still have
-        // the size and time they had is reused as it was - no listing, no per-file look. A replaced file does
-        // not touch the folder's time, which is why the known files are checked by name, not trusted.
         const hit = cache ? await reuseDir(item.dir, cache.get(item.dir)) : null;
         if (hit) {
           fresh.set(item.dir, hit);
@@ -283,14 +256,9 @@ export async function isDirectory(p: string): Promise<boolean> {
   try { return (await fs.promises.stat(p)).isDirectory(); } catch { return false; }
 }
 
-/** What the app last saw in each added folder, kept in memory. Refreshes are SINGLE-FLIGHT and happen
- *  only when something asks (Settings opening the list, a download/delete finishing, an engine start) -
- *  never on the 10-second model poll and never from the preset writer, which read this synchronously
- *  from memory so a slow drive cannot stall either.
- *
- *  A folder that does not answer within `timeoutMs` is treated as away for that round and its old rows
- *  are kept; the late answer is ignored (nothing awaits it any more). A kernel-hung mount still holds one
- *  of libuv's worker threads until the OS gives up - nothing can cancel that. */
+/** The last scan of each added folder, in memory. Only refresh() reads a drive: the model poll and preset
+ *  writer read this synchronously so a slow drive cannot stall them. A folder that exceeds `timeoutMs` shows
+ *  as away with its old rows kept; nothing can cancel a hung mount's worker thread. */
 export class ModelFolderIndex {
   private state = new Map<string, FolderScan>();
   private running: Promise<void> | null = null;
@@ -298,9 +266,8 @@ export class ModelFolderIndex {
   private wanted: string[] = [];
   /** When the last full pass finished (ms since epoch) - lets a plain reader skip a pass that just ran. */
   private lastDone = Number.NEGATIVE_INFINITY;
-  /** Folders whose scan timed out and has NOT finished yet. A new scan is never started for one of these:
-   *  each stuck scan holds one of libuv's few worker threads (shared with all other async fs in the app), so
-   *  stacking another per send or per open would starve the app (code review F1). */
+  /** Timed-out scans still running. Never start another for one: each holds one of libuv's few worker
+   *  threads, shared with all async fs in the app. */
   private stuck = new Set<string>();
   private readonly timeoutMs: number;
 
@@ -330,8 +297,7 @@ export class ModelFolderIndex {
     this.state.set(p, { connected: false, models: prev?.models ?? [], truncated: prev?.truncated ?? false, skippedUnservable: prev?.skippedUnservable ?? 0 });
   }
 
-  /** Take a finished scan. A scan that failed part-way (`unreliable`) keeps what was known before - the
-   *  models, so the list, the settings file and the remembered rows never shrink from a half look (F2). */
+  /** Take a finished scan. An `unreliable` one keeps what was known before. */
   private take(p: string, got: FolderScan): void {
     this.version++;
     const prev = this.state.get(p);
@@ -361,10 +327,8 @@ export class ModelFolderIndex {
     finally { if (timer) clearTimeout(timer); }
   }
 
-  /** Re-scan these folders. By default a call during a scan joins it and the scan runs once more afterwards,
-   *  so the caller gets a result at least as new as its own request (a download or delete just finished).
-   *  `maxAgeMs` marks a plain READER (Settings opening, a send): it takes a pass finished that recently, or
-   *  joins one in flight, and never queues another - so opening Settings is one scan, not one per widget. */
+  /** Re-scan. A call during a scan queues one more pass, so the result is at least as new as the request.
+   *  `maxAgeMs` marks a reader: it accepts a recent or in-flight pass and never queues another. */
   refresh(folderPaths: readonly string[], opts: { maxAgeMs?: number } = {}): Promise<void> {
     this.wanted = [...folderPaths];
     const reader = opts.maxAgeMs !== undefined;
@@ -382,9 +346,8 @@ export class ModelFolderIndex {
     return this.running;
   }
 
-  /** Cheap check, for a screen that is open: does any folder's root answer differently than the last scan
-   *  said? Only stats the roots (each time-boxed), never walks anything. true = something changed - the
-   *  caller then does a real refresh. A folder that was never scanned counts as unchanged. */
+  /** Has any root's presence changed since its last scan? Stats roots only (time-boxed); true means
+   *  refresh. A never-scanned folder counts as unchanged. */
   async rootsChanged(folderPaths: readonly string[]): Promise<boolean> {
     // One check at a time, and none on a folder whose last scan is still hanging: a stat on a hung mount
     // holds a worker thread, and a screen polling every few seconds must not stack them.
@@ -465,11 +428,8 @@ export function toInstalledRow(m: ExternalModel, folder: { path: string; name: s
   };
 }
 
-/** Why a folder cannot be added, or null when it can. `own` = the app's own folder, `others` = folders
- *  already added. Paths are compared after realpath, case-folded where the file system is case-blind
- *  (Windows, macOS), so `D:\\Models` and `d:\\models\\` are one folder. Refuses a folder that CONTAINS or sits INSIDE
- *  another (the same file would be listed twice, and a delete could reach the app's own models), and
- *  places a scan must never walk: the file-system root, a drive root, the home folder. */
+/** Why a folder cannot be added, or null. Refuses overlap with the app's folder or another added one (files
+ *  listed twice; a delete could reach the app's models), and roots and the home folder (too big to walk). */
 export async function folderRefusal(
   candidate: string, own: string, others: readonly string[], home: string,
   platform: NodeJS.Platform = process.platform,

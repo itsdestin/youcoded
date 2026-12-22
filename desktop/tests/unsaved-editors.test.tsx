@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// Unsaved edits (open text editors, parked drafts; Office documents too since Task 8 — see
-// office-no-lost-edits.test.tsx): the window tells main their file
-// names so a quit — or the last window's close — can be refused before anything is torn down,
-// and the refused prompt lists them with a way to open each parked draft or discard them all.
-import React from 'react';
+// Unsaved edits: the window tells main their file names so a quit or last-window close can
+// be refused, and the prompt lists them to open or discard. Office: office-no-lost-edits.test.tsx.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -106,8 +103,7 @@ describe('the refused-quit prompt', () => {
     quiet.mockRestore();
   });
 
-  // WHY no "Everything is saved" popup (Destin, final-review#CH-21: "why is there even a popup if
-  // everything is saved?"): once the last file is saved the held quit simply goes on.
+  // No "Everything is saved" popup: saving the last file just lets the held quit go on.
   it('saving the last file here lets the quit go on, with no "all saved" popup', async () => {
     const { office, prompt } = bridge();
     let release!: () => void;
@@ -381,8 +377,7 @@ describe('whether a parked draft can still go to its file', () => {
     await expect(draftFileStatus('/p', artifact)).resolves.toMatchObject({ error: expect.any(String) });
   });
 
-  // Final review, finding 5: a request that failed outright carries a raw message (it can name
-  // folders); the person sees a general sentence, and the detail goes to the log.
+  // A failed request's raw message can name folders: show a general sentence, log the detail.
   it('says only that the file could not be read when the request itself fails, and logs why', async () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     (window as unknown as { claude: unknown }).claude = { artifacts: { get: vi.fn(async () => { throw new Error("EACCES: open '/home/you/secret/notes.md'"); }) } };

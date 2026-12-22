@@ -1,5 +1,4 @@
-// One entry point per video step, picking the service by the job's/request's provider.
-// startVideo is the ONE paid call (never retried); pollVideo is free; downloadVideo streams to disk.
+// Picks the video client by provider. startVideo is the ONE paid call (never retried).
 import type { VideoJob, VideoPollOptions, VideoPollResult, VideoProvider, VideoStartRequest } from '../types';
 import { downloadVideo as gDownload, pollVideo as gPoll, startVideo as gStart } from './google-video';
 import { downloadVideo as orDownload, pollVideo as orPoll, startVideo as orStart } from './openrouter-video';

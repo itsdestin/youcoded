@@ -1,5 +1,5 @@
-// iOS can move the app's data folder between installs; saved paths must follow it (ios/runtime/container-move.ts).
-// The shapes below are the ones read off a real iPhone on 2026-12-07.
+// iOS can move the app's data folder between installs; saved paths must follow (ios/runtime/container-move.ts). The
+// shapes are those read off a real iPhone.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -57,7 +57,7 @@ describe.skipIf(process.platform === 'win32')('moveContainerPaths', () => {
     expect(read('.claude/later.json')).toContain(OLD);
   });
 
-  // 2026-12-07, build 13: every conversation from before the update said "Couldn't resume this conversation."
+  // Otherwise every older conversation says "Couldn't resume this conversation."
   it('corrects the folder a conversation says it belongs to, so it can be reopened', () => {
     const slug = (id: string) => `-var-mobile-Containers-Data-Application-${id}-Library-Application-Support-userdata-No-folder`;
     const header = { v: 1, sessionId: 'chat', cwd: at(OLD, 'Library/Application Support/userdata/No folder') };
@@ -81,7 +81,7 @@ describe.skipIf(process.platform === 'win32')('moveContainerPaths', () => {
   it('is not an iPhone: nothing happens', () => {
     expect(moveContainerPaths(os.tmpdir())).toBeNull();
   });
-  // Build 44 on Destin's iPhone, 2026-12-11: a Claude Code chat from before an update lost its folder.
+  // A Claude Code chat loses its folder across an update too.
   it('corrects a Claude Code chat, Claude Code\'s own folder record and the app\'s records, and keeps the chat\'s date', () => {
     const slug = (id: string) => `-var-mobile-Containers-Data-Application-${id}-Library-Application-Support-userdata-No-folder`;
     const line = (id: string) => JSON.stringify({ type: 'user', cwd: at(id, 'Library/Application Support/userdata/No folder') }) + '\n';

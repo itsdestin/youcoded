@@ -208,7 +208,7 @@ describe('readTranscriptPage — CC transcript', () => {
     expect(page.events[0].type).toBe('user-message');
   });
 
-  // ---- Blocking-call batch B1 (2026-09-24): the page read is truly async ----
+  // ---- The page read is truly async ----
 
   it('reads a page without a single blocking fs call (it was async in name only)', async () => {
     jsonlPath = writeTranscript(PAGE_TURNS + 20);

@@ -1,20 +1,9 @@
 // @vitest-environment jsdom
-// plan-windows-other.test.tsx — plan windows labelled by their real length
-// (Sign in with ChatGPT, words deck W-2 = a, 2026-09-05).
-//
-// WHY this file exists: the approved bars, chips and /usage rows were drawn for
-// a Plus plan's two windows (5h, 7d). Phase 0 ran on Destin's FREE account,
-// which reports ONE 30-day window and nothing else — drawn as approved it
-// showed two empty bars. Destin chose (W-2 = a): label every window by the
-// length OpenAI reports. Two things must hold at once:
-//   1. the 5h/7d output is BYTE-IDENTICAL to what was approved — the literal
-//      markup below was captured from the code BEFORE this change;
-//   2. a free plan shows one 30d bar / chip / row, and a plan with no windows
-//      shows nothing at all.
-// The clock is fixed and TZ pinned to UTC so the reset strings are literal.
+// Plan windows labelled by their real length: a free account reports ONE 30-day window, a Plus plan
+// 5h and 7d. The 5h/7d markup stays byte-identical, a free plan shows one 30d bar/chip/row, and no
+// windows shows nothing. Clock fixed, TZ pinned to UTC.
 process.env.TZ = 'UTC';
 
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render as rtlRender, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { ANDROID_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
@@ -23,7 +12,7 @@ import '@testing-library/jest-dom/vitest';
 import { PlanWindows, windowLengthLabel, windowBarLabel } from '../src/renderer/components/plan-windows';
 import StatusBar from '../src/renderer/components/StatusBar';
 import UsageCard from '../src/renderer/components/UsageCard';
-import { ChatGptBlock } from '../src/renderer/components/ModelProvidersPopup';
+import { ChatGptBlock } from '../src/renderer/components/ModelProviderBlocks';
 import { makeStoreWrapper } from './helpers/chat-store-harness';
 import type { UsageSnapshot } from '../src/renderer/state/chat-types';
 
@@ -47,12 +36,12 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); cleanup(); });
 
-// A Plus plan: exactly the two approved windows.
+// A Plus plan's two windows.
 const plus = {
   five_hour: { utilization: 42, resets_at: new Date(NOW + 2 * H + 9 * 60_000).toISOString() },
   seven_day: { utilization: 17, resets_at: new Date(NOW + 4 * D + H).toISOString() },
 };
-// A free plan: one 30-day window (43200 minutes), 0% used, as Phase 0 saw.
+// A free plan: one 30-day window (43200 minutes).
 const free = {
   other: [{ minutes: 43200, utilization: 0, resets_at: new Date(NOW + 28 * D).toISOString() }],
 };
@@ -72,8 +61,7 @@ const snapshotBase: UsageSnapshot = {
   subscriptionPlan: 'chatgpt',
 };
 
-// Re-captured 2026-10-13 for small-fixes-3#SF3-10: the percentages are the text colour now (the bars
-// and a status dot carry green/amber/red). Everything else is byte-for-byte as before.
+// The percentages are the text colour; the bars and a status dot carry green/amber/red.
 describe('the approved 5h/7d output is byte-identical (captured before W-2 landed)', () => {
   it('PlanWindows — the card and /usage bars', () => {
     expect(renderToStaticMarkup(<PlanWindows usage={plus} />)).toBe(
@@ -139,10 +127,8 @@ describe('a free plan — one 30-day window', () => {
   });
 
   it('StatusBar resets read like the 7d chip up to a week, and like the 5h chip under a day', () => {
-    // Fed in longest-first on purpose: main appends whichever window it just
-    // refreshed to the end of the list, so without a sort two chips would trade
-    // places between polls under the user's cursor. Shortest first, always —
-    // the same short-to-long order as the approved 5h-then-7d pair.
+    // Fed longest-first: main appends the just-refreshed window last, so without a sort two chips swap
+    // places between polls. Shortest first.
     const { container } = renderBar({ other: [
       { minutes: 3 * 1440, utilization: 10, resets_at: new Date(NOW + 2 * D).toISOString() },
       { minutes: 120, utilization: 55, resets_at: new Date(NOW + H).toISOString() },
@@ -163,9 +149,7 @@ describe('a free plan — one 30-day window', () => {
   });
 
   it('hides the 30d chip when the user has switched off the toggle it rides on', () => {
-    // The free plan's ONE chip has no toggle of its own — it rides on "7d
-    // Usage" in Customize widgets. Deleting that check used to pass every test
-    // while silently ignoring a user who had turned the chip off.
+    // The free plan's chip has no toggle of its own; it rides on "7d Usage" in Customize widgets.
     (window as any).localStorage.setItem('youcoded-statusbar-widgets', JSON.stringify(['usage-5h']));
     const { container } = renderBar(free);
     expect(chipsOf(container)).toHaveLength(0);

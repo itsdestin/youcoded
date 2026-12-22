@@ -1,6 +1,5 @@
-// An Office editor frame may load its own office://<token> pages and nothing else (final review,
-// finding 2). CSP already stops it fetching off its origin; this guard stops it NAVIGATING off
-// it, which would carry text out in a URL. Other app frames (HTML preview, Pages) are untouched.
+// CSP stops an Office editor frame fetching off its office://<token> origin; this guard stops it
+// NAVIGATING off it, which would carry text out in a URL. Other app frames are untouched.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -72,9 +71,9 @@ describe('the Office frame guard', () => {
   });
 
   it('is wired into every app window beside the top-frame guard', () => {
-    // createAppWindow makes one call, and that call (window-hardening.ts) applies the Office guard along with the other window rules.
-    const main = readFileSync(join(__dirname, '../../src/main/main.ts'), 'utf8');
-    const body = main.slice(main.indexOf('function createAppWindow('));
+    // buildAppWindow makes one call, and that call (window-hardening.ts) applies the Office guard along with the other window rules.
+    const main = readFileSync(join(__dirname, '../../src/main/app-window.ts'), 'utf8');
+    const body = main.slice(main.indexOf('function buildAppWindow('));
     expect(body.slice(0, body.indexOf('\n}\n'))).toMatch(/secureAppWindow\(win,/);
     expect(readFileSync(join(__dirname, '../../src/main/window-hardening.ts'), 'utf8')).toMatch(/sealOfficeFrames\(contents\)/);
   });

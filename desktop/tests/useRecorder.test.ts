@@ -6,8 +6,8 @@ import { useRecorder, MAX_RECORDING_SECONDS } from '../src/renderer/recording/us
 import { wavSeconds } from '../src/renderer/recording/wav';
 
 const slice = (v = 3000) => new Int16Array(1600).fill(v).buffer as ArrayBuffer;
-let emit: (chunk: ArrayBuffer, rms: number) => void; let lost: () => void; let closed: number; let finished: number;
-const openMic = vi.fn(async (onChunk: any, onLost: any) => { emit = onChunk; lost = onLost; return { close: () => { closed++; }, finish: async () => { finished++; } }; });
+let emit: (chunk: ArrayBuffer, rms: number) => void; let closed: number; let finished: number;
+const openMic = vi.fn(async (onChunk: any) => { emit = onChunk; return { close: () => { closed++; }, finish: async () => { finished++; } }; });
 const saveRecording = vi.fn(async (_s: string, wav: Uint8Array) => ({ ok: true as const, path: '/p/Recordings/Recording 2026-12-13 14.05.09.wav', name: 'Recording 2026-12-13 14.05.09.wav', durationSec: wavSeconds(wav) }));
 const transcribe = vi.fn(async () => ({ ok: true as const, text: 'tidy the budget' }));
 const onAttach = vi.fn(); const onProblem = vi.fn();
@@ -86,7 +86,7 @@ describe('useRecorder', () => {
     expect(onAttach).not.toHaveBeenCalled(); expect(onProblem).toHaveBeenCalledWith('save', 'This chat is not open on this computer.');
   });
 
-  // Review 2026-12-13, MUST 1: voice typing and a recording must never hold the microphone together.
+  // Voice typing and a recording must never hold the microphone together.
   it('does not start while voice typing is listening', async () => {
     const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps(), blocked: true }));
     await act(async () => { await result.current.start(); });

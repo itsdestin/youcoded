@@ -32,7 +32,7 @@ export interface ChessMove {
 
 /** Why a finished game finished. Kept as a reason rather than a boolean so the
  *  board can say "Stalemate" instead of the useless "Draw". */
-export type ChessEndReason =
+type ChessEndReason =
   | 'checkmate'
   | 'stalemate'
   | 'insufficient-material'
@@ -91,7 +91,7 @@ export function startingPlay(): ChessPlay {
 /** Turn a live chess.js game into the plain, serialisable state the reducer
  *  stores. Everything the board renders comes from here — the board itself
  *  never calls a chess.js method that mutates. */
-export function describePosition(
+function describePosition(
   game: Chess,
   lastMove: { from: string; to: string } | null,
 ): ChessPlay {

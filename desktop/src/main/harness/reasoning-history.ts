@@ -1,23 +1,13 @@
-// Keeping the model's thinking in history (plan §1d, rules 1-8).
-//
-// WHY this module exists: until now only the ChatGPT route kept a step's
-// reasoning (openai-continuation.ts). Every other route flattened the step to
-// "text + tool calls", so the model re-read its own work without the plan that
-// produced it, and Claude/Gemini tool loops lost their signatures. This file is
-// the ONE place that decides what thinking survives into the next request.
-//
-// Everything here is pure (no I/O, no session state) so each rule has an offline
-// pinning test (tests/reasoning-history.test.ts). The session owns only the
-// wiring: which route it is on and when to call us (no switch since 2026-12-19; the session skips ChatGPT and routes that refused replay).
+// The one place that decides what thinking survives into the next request (else a model re-reads its
+// work without the plan, and Claude/Gemini tool loops lose signatures). Pure; rules pinned by
+// tests/reasoning-history.test.ts. The session skips ChatGPT and routes that refused replay.
 import type { ModelMessage } from 'ai';
 
-/** What kind of reasoning a route can replay.
- *  - anthropic / google / openai: signed or encrypted blocks that only the producing model accepts.
- *  - openrouter: `reasoning_details` entries, signed for Claude/Gemini, plain for DeepSeek and friends.
- *  - plain: ordinary text in `reasoning_content` / `reasoning` (DeepSeek, Kimi, Qwen, local, custom). */
+// anthropic/google/openai: signed or encrypted blocks only the producer accepts. openrouter:
+// `reasoning_details`. plain: ordinary text in `reasoning_content` / `reasoning`.
 type ThinkingFamily = 'anthropic' | 'google' | 'openai' | 'openrouter' | 'plain';
 
-/** The request field a plain-text model reads its earlier thinking from (rule 5). */
+// Rule 5: the request field a plain-text model reads.
 export type ReasoningField = 'reasoning_content' | 'reasoning' | 'reasoning_details';
 
 export interface ThinkingRoute {
@@ -46,13 +36,12 @@ const NAMESPACES: Record<ThinkingFamily, readonly string[]> = {
 /** Every namespace that can carry provider-private thinking data. */
 const ALL_PRIVATE_NAMESPACES = ['anthropic', 'google', 'vertex', 'openai', 'openrouter'] as const;
 
-/** DeepSeek and Kimi reject (or silently degrade) a tool-calling assistant turn with no
- *  reasoning field, so an empty one is sent as a single space (Hermes). */
+// DeepSeek and Kimi reject a tool-calling turn with no reasoning field: send a single space.
 const NEEDS_SPACE = /deepseek|kimi|moonshot/i;
-/** Models served through the `reasoning` field instead of `reasoning_content` (gpt-oss, Cerebras). */
+// Served through `reasoning` instead.
 const READS_REASONING_FIELD = /gpt-oss|cerebras/i;
 
-/** Rule 5: the field this route's model reads. `undefined` = it reads typed content blocks (Claude, Gemini, ChatGPT). */
+// undefined = typed content blocks (Claude, Gemini, ChatGPT).
 export function reasoningFieldFor(route: ThinkingRoute): ReasoningField | undefined {
   const family = familyOf(route.providerType);
   if (family === 'openrouter') return 'reasoning_details';
@@ -60,16 +49,13 @@ export function reasoningFieldFor(route: ThinkingRoute): ReasoningField | undefi
   return route.field ?? (READS_REASONING_FIELD.test(route.modelId) ? 'reasoning' : 'reasoning_content');
 }
 
-/** The identity a kept block belongs to. ChatGPT supplies its own (account-aware) string. */
+// ChatGPT supplies its own account-aware key.
 export function routeKey(route: ThinkingRoute): string {
   return `${route.providerId}\u0000${route.modelId}`;
 }
 
-// --- Which route produced each kept message ---------------------------------
-// WHY a WeakMap (not a property): the tag must never reach the SDK, the
-// transcript or the private sidecar, and a message that is copied loses it —
-// which fails SAFE, because an untagged message that still holds thinking is
-// treated as foreign and stripped.
+// Which route produced each kept message. A WeakMap so the tag never reaches the SDK, transcript or
+// sidecar; a copied message loses it, which fails safe (untagged thinking is stripped).
 const MESSAGE_ROUTE = new WeakMap<object, string>();
 export function tagThinkingRoute<T extends object>(message: T, key: string): T { MESSAGE_ROUTE.set(message, key); return message; }
 export function thinkingRouteOf(message: object): string | undefined { return MESSAGE_ROUTE.get(message); }
@@ -82,7 +68,7 @@ function optionsOf(part: Part): Record<string, any> | undefined {
   return o && typeof o === 'object' ? o : undefined;
 }
 
-/** Only this route's own namespaces, copied; `undefined` when nothing is left. */
+// This route's namespaces only.
 function ownOptions(part: Part, family: ThinkingFamily): Record<string, any> | undefined {
   const all = optionsOf(part);
   if (!all) return undefined;
@@ -96,7 +82,7 @@ function detailsOf(o: Record<string, any> | undefined): any[] {
   return Array.isArray(d) ? d : [];
 }
 
-/** Rule 3: signed or redacted (or id-bearing) blocks are real even when their text is empty. */
+// Rule 3: signed, redacted or id-bearing blocks are real even with empty text.
 function isSignedReasoning(part: Part, family: ThinkingFamily): boolean {
   const o = ownOptions(part, family);
   if (!o) return false;
@@ -112,7 +98,7 @@ function isSignedReasoning(part: Part, family: ThinkingFamily): boolean {
 
 const blank = (text: unknown): boolean => typeof text !== 'string' || text.trim().length === 0;
 
-/** A reasoning step that ended badly. 'unknown' and a missing reason are treated as orderly, as the loop already does. */
+// 'unknown' or missing counts as orderly.
 const CUT_OFF = new Set(['length', 'content-filter', 'error', 'other']);
 
 export interface KeptStepInput {
@@ -124,8 +110,7 @@ export interface KeptStepInput {
   route: ThinkingRoute;
 }
 
-/** Rules 1, 3, 4, 5: the assistant content to store for this step, or `null` when the
- *  step has nothing worth keeping beyond text + calls (the caller then uses today's flat message). */
+// Rules 1, 3, 4, 5. null = nothing beyond text and calls.
 export function keptStepContent(input: KeptStepInput): any[] | null {
   const { route, toolCalls } = input;
   const family = familyOf(route.providerType);
@@ -144,7 +129,7 @@ export function keptStepContent(input: KeptStepInput): any[] | null {
     else if (part?.type === 'text' && !blank(part.text)) items.push({ kind: 'text', part });
     else if (part?.type === 'tool-call' && acceptedIds.has(part.toolCallId)) items.push({ kind: 'call', part });
   }
-  // A call the SDK did not echo back (should not happen) still has to be in history.
+  // A call the SDK did not echo must still be in history.
   for (const call of toolCalls) {
     if (!items.some(i => i.kind === 'call' && i.part.toolCallId === call.toolCallId)) {
       items.push({ kind: 'call', part: { type: 'tool-call', toolCallId: call.toolCallId, toolName: call.toolName, input: call.input } });
@@ -165,17 +150,17 @@ export function keptStepContent(input: KeptStepInput): any[] | null {
     if (item.kind === 'reasoning') {
       const part = item.part;
       const signed = isSignedReasoning(part, family);
-      // Rule 4: a cut-off step keeps a thinking block only if something real comes after it.
+      // Rule 4: a cut-off step keeps thinking only if something real follows.
       const followedByReal = items.slice(index + 1).some(i => i.kind !== 'reasoning');
       if (cut && !followedByReal) { droppedReasoning = true; return; }
-      // Rule 3: an empty block with no signature carries nothing.
+      // Rule 3.
       if (blank(part.text) && !signed) { droppedReasoning = true; return; }
       if (family === 'plain') { plainText += (typeof part.text === 'string' ? part.text : ''); return; }
       const options = ownOptions(part, family);
       kept.push({ type: 'reasoning', text: typeof part.text === 'string' ? part.text : '', ...(options ? { providerOptions: options } : {}) });
       return;
     }
-    // Plain thinking is one block, in front of whatever follows it.
+    // Plain thinking is one block, in front.
     if (plainText) flushPlain();
     const options = ownOptions(item.part, family);
     if (item.kind === 'text') {
@@ -188,21 +173,20 @@ export function keptStepContent(input: KeptStepInput): any[] | null {
   });
   if (plainText) flushPlain();
 
-  // Rule 5: DeepSeek / Kimi want a reasoning field on every tool-calling turn.
+  // Rule 5.
   const hasReasoning = kept.some(p => p.type === 'reasoning');
   if (family === 'plain' && !hasReasoning && toolCalls.length > 0 && NEEDS_SPACE.test(route.modelId)) {
     kept.unshift({ type: 'reasoning', text: ' ' });
   }
 
-  // OpenAI-style ids: a text/call item that points at a reasoning item we dropped is refused by the
-  // API ("provided without its required reasoning item"), so its ids go too.
+  // A text/call pointing at a dropped reasoning item is refused by the API, so drop its ids too.
   if (family === 'openai' && droppedReasoning) {
     for (const part of kept) if (part.type !== 'reasoning') delete part.providerOptions;
   }
 
   const anyPrivate = kept.some(p => p.providerOptions);
   if (!kept.some(p => p.type === 'reasoning') && !anyPrivate) return null;
-  // Keep a message that is only reasoning out of history: nothing real follows it.
+  // Reasoning with nothing after it is not kept.
   if (!kept.some(p => p.type !== 'reasoning')) return null;
   return kept;
 }
@@ -237,7 +221,7 @@ export function withoutThinkingMessage(message: ModelMessage): ModelMessage | nu
   return content.length ? ({ ...message, content } as ModelMessage) : null;
 }
 
-/** Rule 8: the summariser's copy leaves thinking out (pi). Same objects when there is none. */
+// Rule 8: summariser copy; same objects when none.
 export function withoutThinking(messages: ModelMessage[]): ModelMessage[] {
   if (!messages.some(holdsThinking)) return messages;
   return messages.flatMap(m => { const r = withoutThinkingMessage(m); return r ? [r] : []; });
@@ -252,20 +236,18 @@ export function thinkingRefusal(error: unknown): 'signature' | 'field' | null {
   try { body = typeof e?.responseBody === 'string' ? e.responseBody : e?.data ? JSON.stringify(e.data) : ''; } catch { /* benign: an unreadable error body just means no refusal text to match, so the error is treated as unrelated */ }
   const text = `${e?.message ?? (typeof error === 'string' ? error : '')} ${body}`;
   if (!text.trim()) return null;
-  // A MISSING Gemini signature is the opposite problem (we dropped it); never "heal" that by dropping more.
+  // A MISSING Gemini signature means we dropped it: never drop more.
   if (/missing a? ?thought_?signature/i.test(text)) return null;
   if (/invalid\s+`?signature`?|thinking\.signature|signature[^.]{0,40}\bthinking\b|thought_?signature|cannot be modified|expected `?thinking`? or `?redacted_thinking`?|of type 'reasoning'|reasoning item|required following item|without its required/i.test(text)) return 'signature';
-  // WHY the early exit (review F9): a refused thinking LEVEL ("Unsupported value: 'reasoning.effort' ...", "reasoning_effort
-  // is not supported", a thinking-level 400) is handled by the effort ladder's own retry; mistaking it for a refused REPLAY
-  // would strip every kept thinking block and mark the route as refusing thinking until the app restarts.
+  // A refused thinking LEVEL belongs to the effort retry; treating it as refused replay would strip all
+  // kept thinking until restart.
   if (/reasoning[._\s-]?(effort|summary|enabled|max_tokens)|thinking[._\s-]?(level|budget)|\beffort\b/i.test(text)) return null;
-  // Only a refused message FIELD counts: reasoning_content / reasoning_details, or `reasoning` inside a messages path.
+  // Only a refused message FIELD counts.
   if (/(reasoning_content|reasoning_details|messages?[\w.\[\]-]{0,30}\breasoning\b)[^.]{0,60}(not allowed|not permitted|unknown|unrecognized|unsupported|extra inputs|unexpected)|(unknown|unrecognized|unexpected|extra)[^.]{0,40}(reasoning_content|reasoning_details)/i.test(text)) return 'field';
   return null;
 }
 
-// WHY module-level: "the app remembers that for the route" — every session on that route
-// stops sending the refused blocks until the app restarts (opencode's thinking-signature service).
+// Module-level: every session on a refusing route stops sending until restart.
 const REFUSED_ROUTES = new Set<string>();
 export function rememberThinkingRefusal(key: string): void { REFUSED_ROUTES.add(key); }
 export function thinkingRefusedFor(key: string): boolean { return REFUSED_ROUTES.has(key); }
@@ -274,10 +256,8 @@ export function forgetThinkingRefusals(): void { REFUSED_ROUTES.clear(); }
 
 // --- For the recovery helper -------------------------------------------------
 
-/** Plain-text reasoning from a (possibly cut-off) step that may be replayed to this route, or `undefined`.
- *  Signed or encrypted thinking (Claude, ChatGPT, Gemini, signed OpenRouter blocks) is never returned:
- *  a cut-off block cannot be replayed, so those routes use the thinking-off retry instead.
- *  `step` is the StepResult; only `rawResponseMessages` is read. */
+// Plain reasoning from a cut-off step that may be replayed, else undefined (signed or encrypted blocks
+// cannot be). Reads only rawResponseMessages.
 export function carryableReasoning(step: { rawResponseMessages?: ModelMessage[] }, route: ThinkingRoute): string | undefined {
   const family = familyOf(route.providerType);
   if (family !== 'plain' && family !== 'openrouter') return undefined;
@@ -294,8 +274,7 @@ export function carryableReasoning(step: { rawResponseMessages?: ModelMessage[] 
   return blank(text) ? undefined : text;
 }
 
-/** Request-body transform for plain endpoints whose model reads thinking from `reasoning` rather than
- *  `reasoning_content` (rule 5). Only assistant messages that carry the field are touched. */
+// For endpoints that read `reasoning` rather than `reasoning_content`.
 export function renameReasoningContentField(body: Record<string, any>): Record<string, any> {
   if (!Array.isArray(body?.messages)) return body;
   return {

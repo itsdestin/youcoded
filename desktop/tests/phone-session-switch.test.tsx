@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Switching to a conversation a phone is not watching: its content arrives through a fill, and no frame in between draws it as an empty
-// conversation (one-core R5-3). Component level: the real ChatView and the real useRemoteWatch, with a stand-in for the computer.
-import React from 'react';
+// Switching to a conversation a phone is not watching: a fill brings the content, and no frame draws it
+// as empty. Real ChatView and useRemoteWatch with a stand-in computer.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, renderHook, act, cleanup } from '@testing-library/react';
 
@@ -26,8 +25,6 @@ if (typeof (globalThis as any).IntersectionObserver === 'undefined') {
 }
 
 vi.mock('../src/renderer/utils/sounds', () => ({ playSound: vi.fn() }));
-import { playSound } from '../src/renderer/utils/sounds';
-import { useSessionSummaries } from '../src/renderer/hooks/useSessionSummaries';
 import ChatView from '../src/renderer/components/ChatView';
 import { ConnectionStrip } from '../src/renderer/components/ConnectionStrip';
 

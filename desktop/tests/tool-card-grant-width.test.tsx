@@ -1,19 +1,11 @@
 // @vitest-environment jsdom
 /**
- * The Always-allow WIDTH choice on a native Bash ask (M5 2c).
- *
- * Shape settled in compare round 1 (candidate B): the card keeps exactly one
- * "Always allow" button and never changes shape; the choice — and the sentence
- * saying what the grant will not cover — live in the confirm behind it. Copy
- * settled in round 2 (candidate C).
- *
- * The card sends a SELECTOR, never a pattern: the session re-derives the rule,
- * because remembered rules outrank the destructive deny-list and a renderer that
- * could name its own pattern could grant itself anything.
+ * The Always-allow WIDTH choice on a native Bash ask: one button, the choice in the confirm
+ * behind it. The card sends a SELECTOR, never a pattern: remembered rules outrank the
+ * destructive deny-list, so a renderer naming its own pattern could grant itself anything.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
-import React from 'react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState } from '../src/shared/types';
@@ -161,7 +153,8 @@ describe('grant width — surfaces that must not change', () => {
     expect(respondToPermission.mock.calls[0][1]).not.toHaveProperty('grantScope');
   });
 
-  // WHY (2026-12-17): the app stops honouring a saved bare shell in its own chats; Claude Code keeps its rules itself, so its card is unchanged.
+  // Claude Code keeps its own rules, so its card is unchanged though native chats stop
+  // honouring a saved bare shell.
   it.each(['bash', 'sudo bash', 'python3'])('a CC-path ask for %s keeps Claude Code\'s own Always allow, with no note', async (command) => {
     render(
       <ChatProvider>

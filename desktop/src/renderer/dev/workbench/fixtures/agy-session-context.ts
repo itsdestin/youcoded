@@ -1,6 +1,5 @@
-// The "What the assistant was given" record an Antigravity chat publishes (main/agy/agy-context.ts buildAgyContext), as the workbench's
-// practice chat wb-2 carries it under `?agyChat=context` — for the `chat/session-context#antigravity*` screens. Shaped by hand from a real
-// 1.6.1 run's facts (plugin list, commands, plan) so every row kind the panel draws for Antigravity is on screen.
+// The "What the assistant was given" record an Antigravity chat publishes (main/agy/agy-context.ts),
+// carried by wb-2 under `?agyChat=context`. Shaped by hand so every row kind is on screen.
 import type { SessionContext } from '../../../../shared/types';
 
 export const AGY_SESSION_CONTEXT: SessionContext = {

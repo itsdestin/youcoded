@@ -1,8 +1,5 @@
-// register.ts — plugs the built-in shell into the backend. Injected into the iPhone backend bundle ONLY (build-backend.mjs).
-//
-// WHY here and not in the backend's own start-up file: that file is desktop source, which must never know about
-// just-bash. The iPhone build adds this one file in front of it; it hands the shell registry the function that runs a
-// command in the app's built-in shell (see setInAppSpawner in shell-registry.ts). Nothing else changes.
+// Injected into the iPhone bundle only, so desktop source never knows about just-bash
+// (setInAppSpawner, shell-registry.ts).
 import { setInAppSpawner } from '../../../desktop/src/main/harness/shell-registry';
 import { getGithubClient } from '../../../desktop/src/main/github-client';
 import { hasHost, hostCall } from '../../../desktop/src/main/headless/host-bridge';

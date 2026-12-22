@@ -6,9 +6,8 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AGY_INSTALL_SCRIPT_POSIX, AGY_INSTALL_SCRIPT_WINDOWS, agyInstallPaths, agyInstallerCommand, findAgyProgram, inAppInstallHere, runAgyInstaller, type InstallRun } from '../src/main/agy/install';
 import { AgyManager } from '../src/main/agy/manager';
 
-// Installing Antigravity with Google's own installer, and finding it where that installer puts it (Google's getting-started and
-// troubleshooting pages, read 2026-12-18: `~/.local/bin/agy` on macOS/Linux, `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows).
-// No real installer ever runs here: every "installer" is a fake script or function.
+// Installing with Google's installer and finding it where it lands (`~/.local/bin/agy`;
+// `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows). Every "installer" here is fake.
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-install-'));
 afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
@@ -89,7 +88,7 @@ describe.skipIf(process.platform === 'win32')('an installer that runs out of tim
     const script = path.join(tmp, `slow-${n++}.sh`);
     // A stand-in for curl | bash | agy install: a child that would outlive a kill of the parent alone.
     fs.writeFileSync(script, `#!/bin/bash\nsleep 600 &\necho $! > "${pidFile}"\nwait\n`);
-    // WHY the test's own clock (2026-12-21): with a real limit, a busy computer can stop the script before it has started its child.
+    // The test's own clock: with a real limit a busy computer can stop the script before it starts its child.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const ran = runAgyInstaller({ platform: 'linux', command: { file: 'bash', args: [script] }, timeoutMs: 60_000 });
@@ -115,8 +114,8 @@ describe.skipIf(process.platform === 'win32')('an installer that runs out of tim
     expect((await ran).success).toBe(false);
     expect(alive(child)).toBe(false);
   });
-  // WHY (task-26 review): the answer used to wait for 'close', which needs every holder of the output pipes gone. A child that left the
-  // process group (setsid, like a background updater might) survives the group kill and keeps the pipe, so "Installing…" stuck until restart.
+  // 'close' waits for every holder of the pipes, and a child that left the process group survives the kill
+  // holding them: the answer must not wait for it, or "Installing…" sticks.
   for (const how of ['time-out', 'app close'] as const) {
     it(`answers after a ${how} even when a child escaped the kill and still holds its output`, async () => {
       const pidFile = path.join(tmp, `child-${n++}.pid`);

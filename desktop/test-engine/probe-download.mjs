@@ -1,18 +1,7 @@
 #!/usr/bin/env node
-// Probe: our downloader's cache naming is served by the router, for single-file,
-// MULTI-PART (Amendment 2026-07-14 H) and FOLDERED models (design §E2). Downloads
-// a REAL tiny unsloth GGUF (~0.4GB) once, ALSO splits it with llama-gguf-split,
-// and asserts llama-server lists + serves both under the filename-derived ids
-// cache-scan.ts computes. The large-tier defaults (gpt-oss-120b, Qwen3.5-122B)
-// are multi-part and can't be validated on a 32GB machine — this deterministic
-// split is the ONLY cheap verification of that path. Re-run on engine pin bumps.
-//
-// The FOLDER cases exist because a model with a vision projector is downloaded
-// into a subdirectory of its own, and llama-server names such a model by the
-// FOLDER rather than by the file inside it — which is what cache-scan.ts
-// derives its ids from. probe-vision.mjs covers the projector pairing itself;
-// this one covers the naming, for a single file and for a split set.
-// usage: node probe-download.mjs --binary <llama-server>
+// Probe: the router serves our downloader's naming (single, multi-part, folder) under the ids
+// cache-scan.ts computes; downloads a ~0.4GB model once. Re-run on engine bumps.
+//   node probe-download.mjs --binary <llama-server>
 import { spawn, spawnSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
@@ -35,9 +24,7 @@ if (!fs.existsSync(dest)) {
   fs.writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
 }
 
-// Split the single gguf into a flat multi-part set with the SIBLING
-// llama-gguf-split binary (same archive as llama-server). of-count can vary by
-// build/size, so we discover the actual 00001 part rather than hardcoding it.
+// Split with the sibling llama-gguf-split; the part count varies, so find part 00001.
 const splitBin = binary.replace(/llama-server(\.exe)?$/i, (_m, ext) => `llama-gguf-split${ext ?? ''}`);
 if (!fs.readdirSync(cacheDir).some((f) => /SPLIT-00001-of-\d{5}\.gguf$/.test(f))) {
   for (const f of fs.readdirSync(cacheDir)) if (/SPLIT-\d{5}-of-\d{5}\.gguf$/.test(f)) fs.rmSync(path.join(cacheDir, f));
@@ -50,13 +37,8 @@ if (!firstPart) { console.error('FAIL: split produced no 00001 part'); process.e
 const expectedSingleId = FILE.replace(/\.gguf$/i, '');
 const expectedSplitId = firstPart.replace(/\.gguf$/i, '');  // == cache-scan's id for a split model
 
-// ── The folder layout (design §E2) ──────────────────────────────────────────
-// Hardlinked, not re-downloaded: same bytes, no second 0.4GB fetch. The folder
-// names deliberately DIFFER from the flat ids above, because a flat file and a
-// folder of the same name are ONE id to the router: it serves one of the two and
-// drops the other, and which one is NOT predictable (asserted at the end of this
-// probe). ModelDownloader.start refuses to create that pair from either end, so
-// the working layouts here must not create it either.
+// Folder layout, hardlinked. Folder names differ from the flat ids: a flat file and a folder with one
+// name are ONE id and which gets served is unpredictable, so the app never creates the pair.
 const FOLDER_ID = 'Qwen3-0.6B-DIR-Q4_K_M';
 const folderDir = path.join(cacheDir, FOLDER_ID);
 if (!fs.existsSync(path.join(folderDir, `${FOLDER_ID}.gguf`))) {
@@ -74,11 +56,7 @@ if (!fs.existsSync(path.join(dirSplitDir, `${dirSplitId}.gguf`))) {
 }
 
 const PORT = 9974;
-// The spawn MUST mirror engine-supervisor.ts — crucially `--models-dir <cacheDir>`.
-// Plan B verified (b9992) that the router discovers flat GGUFs from --models-dir,
-// NOT from LLAMA_CACHE (which only tracks -hf auto-downloads). WITHOUT it, /models
-// returns [] and this probe would FALSELY fail — do not "fix" the downloader in
-// response; the missing flag is the bug. See docs/engine-dependencies.md.
+// --models-dir is what finds these files (LLAMA_CACHE only tracks -hf); without it /models is empty.
 const child = spawn(binary, ['--host', '127.0.0.1', '--port', String(PORT), '--no-webui', '--jinja', '--models-dir', cacheDir, '--models-max', '4', '-c', '4096'],
   { env: { ...process.env, LLAMA_CACHE: cacheDir }, stdio: ['ignore', 'inherit', 'inherit'] });
 const deadline = Date.now() + 30_000;
@@ -92,9 +70,7 @@ console.log('router ids:', ids);
 for (const [label, id] of [
   ['single-file', expectedSingleId],
   ['multi-part', expectedSplitId],
-  // The folder cases: the id is the FOLDER's name. If either of these stops
-  // being served, cache-scan.ts's folder id is wrong and every vision model in
-  // the app becomes a row the engine will not answer to.
+  // A folder model's id is the folder name; cache-scan.ts depends on it.
   ['foldered single-file', FOLDER_ID],
   ['foldered multi-part', dirSplitId],
 ]) {
@@ -114,14 +90,7 @@ const out = await chat.json();
 child.kill();
 console.log('multi-part reply:', JSON.stringify(out.choices?.[0]?.message?.content ?? null));
 if (chat.status !== 200) { console.error('FAIL: multi-part chat round-trip'); process.exit(1); }
-// ── The collision, asserted as UNRESOLVABLE rather than as a winner ─────────
-// A flat file and a folder of the same name are one id. The app's rule is
-// "never create the pair", and the reason has to stay accurate: an earlier
-// version of this probe recorded "the flat file wins", which is FALSE and would
-// have invited §E4's move-into-a-folder to assume the half-built folder is
-// harmless while the flat file is still there. What is actually true is that
-// exactly ONE of the two is served and we cannot say which — so assert the
-// count, not the winner, and DELETE the pair before leaving.
+// A flat file and folder of one name: assert only that ONE is served, then delete the pair.
 const collDir = path.join(cacheDir, '_collision');
 fs.rmSync(collDir, { recursive: true, force: true });
 fs.mkdirSync(path.join(collDir, 'COLL-Q4_K_M'), { recursive: true });

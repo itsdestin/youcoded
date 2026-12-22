@@ -8,29 +8,17 @@ export interface OfficeSession {
   temp: string;
   senderId: number;
   lastSnapshotAt: number;
-  /** The file's size and modified time as this editor last knew it (when it opened, and just after each of its own
-   *  saves). A save that finds something else on disk knows the file changed outside Office (card #34). */
+  /** File size and mtime as this editor last knew them; anything else means it changed outside Office. */
   knownStamp?: { size: number; mtimeMs: number };
 }
 
-// WHY one origin per document (design §3a, R2-1/R2-2): a distinct, unguessable
-// token and a distinct temp dir per open document keep two documents' storage
-// and media apart — office-protocol.ts confines /asc/docmedia/... reads to the
-// session's own temp dir, so one document can never name another's folder.
-//
-// WHY `drain` (fix round 1, Task 5 review): closing a document must not pull its temp folder
-// out from under a save still queued for it. The registry passes office-commands'
-// drainSession, which waits (capped) for the document's commands before the folder goes.
-// Injected rather than imported so this module stays free of the command runner's imports;
-// callers that never run commands (the protocol and session tests) leave it out.
+// One token and temp dir per document keep storage and media apart. drain (office-commands' drainSession) is injected
+// so this module does not import the command runner.
 export function createSessions(tempBase: string, opts: { drain?: (s: OfficeSession) => Promise<void> } = {}) {
   const sessions = new Map<string, OfficeSession>();
-  // WHY: a document being closed may still be finishing its last save. A re-open
-  // of the same file in that time — from any window — must wait for it, or the new session
-  // would load the file as it was before that save and, on its own next save, write the
-  // older content back over the edits the closed tab just saved. Keyed by (real) path.
+  // A re-open must wait for a close still saving, or it loads the old file and later writes it back.
   const closing = new Map<string, Promise<void>>();
-  // Opens still waiting (for a close of the same file, or for their temp folder), by path.
+  // By path.
   const pendingOpens = new Map<string, number>();
 
   async function open(filePath: string, senderId: number): Promise<OfficeSession> {
@@ -44,15 +32,12 @@ export function createSessions(tempBase: string, opts: { drain?: (s: OfficeSessi
   }
 
   async function openNow(filePath: string, senderId: number): Promise<OfficeSession> {
-    // A close that starts while this one waited is waited for too; the same promise twice is not.
+    // Also wait for a close that starts meanwhile.
     for (let c = closing.get(filePath), seen: Promise<void> | undefined; c && c !== seen; c = closing.get(filePath)) {
       seen = c;
       await c;
     }
-    // WHY mkdir first: tempBase (a fresh, per-instance mkdtemp'd
-    // os.tmpdir()/youcoded-office-<random> directory in production — see
-    // office-session-registry.ts) may not exist yet the first time open() runs, and after
-    // cleanupOfficeSessions() removes it late in shutdown; mkdtemp requires its parent to exist.
+    // tempBase may not exist yet, or was removed at shutdown.
     await mkdir(tempBase, { recursive: true });
     const temp = await mkdtemp(path.join(tempBase, 'doc-'));
     const session: OfficeSession = {
@@ -73,14 +58,13 @@ export function createSessions(tempBase: string, opts: { drain?: (s: OfficeSessi
   async function close(token: string): Promise<void> {
     const session = sessions.get(token);
     if (!session) return;
-    // Out of get() first, so no new command can join the queue while it drains.
+    // Out of get() first, so nothing new joins the queue.
     sessions.delete(token);
     const done = (async () => {
       if (opts.drain) await opts.drain(session).catch(() => {});
       await rm(session.temp, { recursive: true, force: true });
     })();
-    // WHY chained on any close already running for this path: two documents of one file
-    // (another window's, now gone) can close at once, and a re-open waits for both.
+    // Chained: two windows' documents of one file can close at once.
     const prior = closing.get(session.path);
     const all = (prior ? Promise.all([prior, done]).then(() => {}) : done).catch(() => {});
     closing.set(session.path, all);
@@ -97,27 +81,22 @@ export function createSessions(tempBase: string, opts: { drain?: (s: OfficeSessi
     return [...sessions.values()].find((s) => s.path === filePath);
   }
 
-  /** The newest session of `filePath`. WHY: a window whose page reloaded
-   *  keeps its old sessions until it closes, so the first session of a path can belong to an
-   *  editor that no longer exists; comment requests go to the newest, the one on screen. */
+  /** Newest session of a file: a reloaded window keeps dead ones until it closes. */
   function latestByPath(filePath: string): OfficeSession | undefined {
     let found: OfficeSession | undefined;
     for (const s of sessions.values()) if (s.path === filePath) found = s;
     return found;
   }
 
-  /** Whether Office holds `filePath` in any way: open, still draining its close (its last save
-   *  may yet land), or about to open. WHY all three: "Save a copy…" must never
-   *  write over such a file — the draining save, or the opening editor's first save, would
-   *  later overwrite the copy (or the copy would pull the file from under that editor). */
+  /** Open, draining its close, or about to open: a copy must not overwrite any of these. */
   function inUse(filePath: string): boolean {
     return !!byPath(filePath) || closing.has(filePath) || pendingOpens.has(filePath);
   }
 
-  /** Run `work` while `filePath` counts as in use: an open of it waits until `work` settles
-   *  (the same wait as for a closing document). WHY: a restore of a file no editor has open
-   *  must not race a new editor loading the old file (office-ipc restore). Starts `work` at
-   *  once, synchronously, so the caller's in-use check and this hold are one step. */
+  /**
+   * Holds filePath "in use" while work runs, so no editor opens it mid-restore. Starts work synchronously: the
+   * caller's check and this hold are one step.
+   */
   function holdWhile<T>(filePath: string, work: () => Promise<T>): Promise<T> {
     const p = work();
     const done = p.then(() => {}, () => {});
@@ -128,7 +107,6 @@ export function createSessions(tempBase: string, opts: { drain?: (s: OfficeSessi
     return p;
   }
 
-  /** Whether this window has any document open (the close/quit flush asks only those). */
   function hasFor(senderId: number): boolean {
     return [...sessions.values()].some((s) => s.senderId === senderId);
   }

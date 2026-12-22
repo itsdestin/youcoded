@@ -1,16 +1,9 @@
 import { OUTFIT_WOFF2_BASE64 } from './callback-page-assets';
 
 /**
- * The page a browser tab lands on after signing in to ChatGPT or OpenRouter (deck
- * first-run-2 P2-4, Destin 2026-10-04: "also want to fix our callback screens in the
- * browser"). Before, both were a grey page with one line of system text; now they wear
- * setup's brand surface: lavender, the stacked name and tagline (setup's logo, deck
- * first-run-6 P6-2), a white card with a title and one line.
- *
- * Everything is inline (the font as data, no external requests): the page is served
- * by a short-lived localhost listener that closes right after, and nothing on it may load
- * from elsewhere. `title` and `text` are always escaped; callers pass fixed strings, never
- * anything from the callback's query (attacker-influenced — chatgpt-auth.ts §3).
+ * The page a browser tab lands on after signing in to ChatGPT or OpenRouter. Everything is inline: a
+ * short-lived localhost listener serves it. `title` and `text` are escaped, and callers pass fixed
+ * strings, never anything from the callback's query (attacker-influenced).
  */
 export type CallbackTone = 'done' | 'failed';
 
