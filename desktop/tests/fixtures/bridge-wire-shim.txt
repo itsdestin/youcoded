@@ -15,6 +15,11 @@ account.updateProfile#0 | account:update-profile {} wait 30000 | = | = | reject 
 account.updateProfile#1 | account:update-profile {"displayName":"s0"} wait 30000 | = | = | reject unsupported
 account.updateProfile#2 | account:update-profile {"displayName":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 account.user | account:user "<undefined>" wait 30000 | = | = | reject unsupported
+alerts.get | alerts:get "<undefined>" wait 30000 | = | = | reject unsupported
+alerts.set#0 | alerts:set "<undefined>" wait 30000 | = | = | reject unsupported
+alerts.set#1 | alerts:set "s0" wait 30000 | = | = | reject unsupported
+alerts.set#2 | alerts:set {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+alerts.test | alerts:test "<undefined>" wait 30000 | = | = | reject unsupported
 analytics.getOptIn | analytics:get-opt-in "<undefined>" wait 30000 | = | = | reject unsupported
 analytics.setOptIn#0 | analytics:set-opt-in {} wait 30000 | = | = | reject unsupported
 analytics.setOptIn#1 | analytics:set-opt-in {"enabled":"s0"} wait 30000 | = | = | reject unsupported
