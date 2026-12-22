@@ -112,8 +112,23 @@ export class SessionStore {
   // Only successful appends; later deltas map to byte ranges under the first uuid on disk.
   private references = new Map<string, Map<string, PersistedEventReference>>();
   private failed = new Set<string>();
+  /** Waits between tries of a failed line write: a scanner's or sync tool's brief lock clears within a second. */
+  retryDelaysMs: readonly number[] = [50, 250, 1000];
 
   constructor(private home: NativeHome) {}
+
+  /** One line, tried again after a short wait. The caller's append chain keeps order; a half-written first try is
+   *  closed off by appendSessionLine and reads dedupe by uuid. */
+  private async writeLine(slug: string, sessionId: string, line: unknown): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try { return await this.home.appendSessionLine(slug, sessionId, line); }
+      catch (error) {
+        const wait = this.retryDelaysMs[attempt];
+        if (wait === undefined) throw error;
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  }
 
   // Derived here so slug encoding stays in this file.
   transcriptPath(sessionId: string, cwd: string): string {
@@ -183,7 +198,7 @@ export class SessionStore {
       if (open && event.data.dropPart.partIds.includes(String(open.event.data?.partId))) {
         this.open.delete(event.sessionId);
       }
-      await this.home.appendSessionLine(nativeStoreSlug(cwd), event.sessionId, event);
+      await this.writeLine(nativeStoreSlug(cwd), event.sessionId, event);
       if (event.uuid) this.referenceMap(event.sessionId).set(event.uuid, {
         eventUuid: event.uuid, anchorUuid: event.uuid, type: event.type,
         start: 0, end: JSON.stringify(event.data ?? {}).length,
@@ -238,7 +253,7 @@ export class SessionStore {
     // each append (the host serializes per session).
     await this.flush(event.sessionId);
     try {
-      await this.home.appendSessionLine(slug, event.sessionId, event);
+      await this.writeLine(slug, event.sessionId, event);
       if (event.uuid) this.referenceMap(event.sessionId).set(event.uuid, {
         eventUuid: event.uuid, anchorUuid: event.uuid, type: event.type,
         start: 0, end: JSON.stringify(event.data ?? {}).length,
@@ -273,7 +288,7 @@ export class SessionStore {
     // Delete before the await so a re-entrant append cannot double-flush.
     this.open.delete(sessionId);
     try {
-      await this.home.appendSessionLine(open.slug, sessionId, open.event);
+      await this.writeLine(open.slug, sessionId, open.event);
     } catch (error) {
       // Put the part back so a later flush retries, and mark the session failed so nothing claims
       // it is saved. A half-written retry is harmless: reads dedup by uuid.

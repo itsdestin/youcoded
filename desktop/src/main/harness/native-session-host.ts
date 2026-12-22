@@ -173,6 +173,8 @@ export interface LiveEntry {
   handoffPersistenceFailed?: boolean;
   // The parent entry itself, not a session id that could be reused.
   handoffParentEntry?: LiveEntry;
+  /** The system's words for the first write that could not be saved. The chat says so once. */
+  notSaved?: string;
   handoffChildDrains?: Set<Promise<void>>;
   // Messages sent while a turn ran, oldest first; dropped with the entry. `modelAttachments` are the resized copies
   // the model reads: dropping them would resend the oversized original.
@@ -431,7 +433,7 @@ export class NativeSessionHost extends EventEmitter {
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
     this.settings = new ChatModelSettings(nativeHome, (sessionId) => this.live.has(sessionId), reasoningFactsLookup);
     this.continuation = continuation;
-    this.history = new ChatHistory({ store: this.store, continuation, get: (sessionId) => this.live.get(sessionId) });
+    this.history = new ChatHistory({ store: this.store, continuation, get: (sessionId) => this.live.get(sessionId), notSaved: (sessionId, entry, error) => this.noteNotSaved(sessionId, entry, error) });
     this.deliveries = new ParentDeliveries({
       get: (sessionId) => this.live.get(sessionId),
       has: (sessionId) => this.live.has(sessionId),
@@ -932,7 +934,17 @@ export class NativeSessionHost extends EventEmitter {
       tools: inv.toolNames,
       droppedMcpServers: inv.droppedMcpServers,
       ...(session.profileSnapshot.supportsTools ? {} : { noTools: true as const }),
+      ...(entry.notSaved ? { notSaved: entry.notSaved } : {}),
     };
+  }
+
+  /** Rides the session context: it already reaches every screen, including one that opens later. */
+  private noteNotSaved(sessionId: string, entry: LiveEntry, error: unknown): void {
+    if (entry.notSaved) return;
+    entry.notSaved = error instanceof Error ? error.message : String(error);
+    if (!entry.sessionContext) return;
+    entry.sessionContext = { ...entry.sessionContext, notSaved: entry.notSaved };
+    this.emit('session-context', { sessionId, context: entry.sessionContext });
   }
 
   /** After a model switch, re-pushes the record with the new name and window. Everything else describes what was given

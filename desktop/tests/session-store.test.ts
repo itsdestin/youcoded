@@ -131,6 +131,17 @@ describe('SessionStore', () => {
     await expect(store.flushReferences('s-1', ['a1'])).resolves.toEqual({ ok: false, reason: 'persistence-failed' });
   });
 
+  it('a write that fails once or twice is tried again and the event is saved', async () => {
+    await store.create(HEADER);
+    store.retryDelaysMs = [1, 1];
+    const home = (store as any).home as NativeHome;
+    const append = vi.spyOn(home, 'appendSessionLine').mockRejectedValueOnce(new Error('EBUSY')).mockRejectedValueOnce(new Error('EBUSY'));
+    await store.append(HEADER.cwd, ev('user-message', { text: 'kept' }, 'u1') as any);
+    append.mockRestore();
+    expect(store.readEvents('s-1', HEADER.cwd)).toMatchObject([{ uuid: 'u1' }]);
+    await expect(store.flushReferences('s-1', ['u1'])).resolves.toMatchObject({ ok: true });
+  });
+
   it('keeps a streamed part buffered and flagged when its flush write fails', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'kept', partId: 'p1' }, 'a1') as any);
@@ -402,6 +413,7 @@ describe('SessionStore', () => {
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'partial', partId: 'p1' }, 'a1') as any);
     (store as any).failed.add('s-1');
     const home = (store as any).home as NativeHome;
+    store.retryDelaysMs = [];
     const append = vi.spyOn(home, 'appendSessionLine').mockRejectedValueOnce(new Error('disk failed'));
     await expect(store.dispose('s-1')).rejects.toThrow('disk failed');
     append.mockRestore();

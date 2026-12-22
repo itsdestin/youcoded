@@ -44,6 +44,8 @@ export class ChatHistory {
     store: SessionStore;
     continuation: Continuation;
     get: (sessionId: string) => LiveEntry | undefined;
+    /** A write still failed after its retries: the person has to hear that the chat is not being saved. */
+    notSaved: (sessionId: string, entry: LiveEntry, error: unknown) => void;
   }) {}
 
   /** The compaction generation the seeded history was restored from. */
@@ -110,7 +112,7 @@ export class ChatHistory {
     entry.appendChain = operation.then(() => {}, err => {
       if (entry.committing === pending) entry.committing = undefined;
       // Only if the write started: a candidate rejected earlier left the transcript complete.
-      if (pending.started) markPersistFailed(entry);
+      if (pending.started) { markPersistFailed(entry); this.deps.notSaved(sessionId, entry, err); }
       done();
       log('ERROR', 'NativeSessionHost', 'compaction append failed', { sessionId, error: String(err) });
     });
@@ -235,6 +237,7 @@ export class ChatHistory {
       .catch((err) => {
         markPersistFailed(entry);
         log('ERROR', 'NativeSessionHost', failure, { sessionId, type: event.type, error: String(err) });
+        this.deps.notSaved(sessionId, entry, err);
       });
     // After the append, so publication sees it on disk.
     if (CONTINUATION_BOUNDARY.has(event.type)) this.publish(sessionId, entry, 'turn-boundary');

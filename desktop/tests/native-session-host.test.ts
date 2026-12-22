@@ -1527,6 +1527,22 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
+    it('a chat that cannot be written to disk says so once, with the system words', async () => {
+      const store = new SessionStore(new NativeHome(root));
+      store.retryDelaysMs = [];
+      const h = new NativeSessionHost(store, factory, contextAndSlotsFor as any, providerTypeFor as any, async () => null);
+      const contexts: any[] = [];
+      h.on('session-context', (e: any) => contexts.push(e.context));
+      await h.create({ sessionId: 'full', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+      const home = (store as any).home;
+      home.appendSessionLine = async () => { throw new Error('ENOSPC: no space left on device'); };
+      await h.send('full', 'hello');
+      await vi.waitFor(() => expect(contexts.at(-1).notSaved).toBe('ENOSPC: no space left on device'));
+      await h.send('full', 'again');
+      expect(contexts.filter((c) => c.notSaved)).toHaveLength(1);
+      await h.destroyAll().catch(() => {});
+    });
+
     // null ("no source could answer") leaves the profile as resolved: supportsVision false.
     it('catalogSupportFor returning null leaves the profile exactly as it was before this task', async () => {
       const h = new NativeSessionHost(

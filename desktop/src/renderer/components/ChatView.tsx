@@ -4,6 +4,7 @@ import { ReadAloudHost } from './read-aloud/ReadAloudHost';
 import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
 import { useNoToolsNotice } from '../hooks/useNoToolsNotice';
+import { NotSavedNotice } from './NotSavedNotice';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
 import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
@@ -941,6 +942,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 ends — endTurn() clears isThinking — so they must render even
                 when !isThinking. 'stuck' only occurs mid-thinking, so it stays
                 gated on the thinking area. */}
+            {state.sessionContext?.notSaved && <NotSavedNotice error={state.sessionContext.notSaved} />}
             {(() => {
               const thinkingArea = state.isThinking && !hasAwaitingApproval && !hasRunningTools;
               // 'stalled' is here not because it is terminal (the turn is alive) but because it must render even

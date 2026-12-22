@@ -574,6 +574,8 @@ export interface SessionContext {
   skillsOffered?: boolean;
   /** YouCoded's engine only: this model takes no tools, so the chat says it can only talk. */
   noTools?: true;
+  /** YouCoded's engine only: part of this chat could not be written to disk; the system's words for why. */
+  notSaved?: string;
   /** Tools available to the assistant this session. */
   tools?: string[] | null;
   /** MCP servers dropped at session start to fit the tools budget. */
