@@ -21,10 +21,6 @@
   "main/artifacts/import-file.ts": {
     "dropTmp": 1
   },
-  "main/artifacts/project-file-discovery.ts": {
-    "walk": 1,
-    "discoverProjectFiles": 1
-  },
   "main/artifacts/project-manager.ts": {
     "applyGitTreatment": 1
   },

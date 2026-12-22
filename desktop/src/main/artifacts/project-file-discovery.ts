@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { ArtifactRecord } from '../../shared/artifacts/types';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
+import { mapLimit } from '../map-limit';
 
 // Every file type counts: this must be a superset of Claude-authored files.
 const NOISE_FILES = new Set(['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', '.ds_store', 'thumbs.db']);
@@ -28,13 +29,15 @@ const MAX_DIRS = 4000;      // stop after visiting this many directories
 const MAX_DEPTH = 6;        // don't descend deeper than this
 const TIME_BUDGET_MS = 1500; // hard wall-clock cap regardless of tree size
 const CACHE_TTL_MS = 10_000; // dedupe the hero+tab calls and rapid re-switches
+const STATS_AT_ONCE = 16;   // one at a time was most of the walk; unbounded would starve other fs calls
 
 export interface DiscoveryResult {
   files: ArtifactRecord[];
   truncated: boolean; // a cap was hit — the list is incomplete
 }
 
-const cache = new Map<string, { ts: number; result: DiscoveryResult }>();
+// The walk itself is cached, so callers that ask while it runs share it instead of walking again.
+const cache = new Map<string, { ts: number; result: Promise<DiscoveryResult> }>();
 
 export function invalidateDiscoveryCache(projectRoot: string): void {
   cache.delete(canonicalize(projectRoot, null));
@@ -65,16 +68,26 @@ export function discoveredFileRecord(relPath: string, lastModified: string): Art
   };
 }
 
-export async function discoverProjectFiles(projectRoot: string): Promise<DiscoveryResult> {
+export function discoverProjectFiles(projectRoot: string): Promise<DiscoveryResult> {
   const key = canonicalize(projectRoot, null);
   const now = Date.now();
   const hit = cache.get(key);
   if (hit && now - hit.ts < CACHE_TTL_MS) return hit.result;
+  const result = walkProject(projectRoot, now);
+  cache.set(key, { ts: now, result });
+  return result;
+}
 
+// '' when the file vanished or cannot be read.
+async function modifiedAt(file: string): Promise<string> {
+  try { return (await fs.promises.stat(file)).mtime.toISOString(); } catch { return ''; }
+}
+
+async function walkProject(projectRoot: string, started: number): Promise<DiscoveryResult> {
   const files: ArtifactRecord[] = [];
   let dirs = 0;
   let truncated = false;
-  const deadline = now + TIME_BUDGET_MS;
+  const deadline = started + TIME_BUDGET_MS;
 
   async function walk(dir: string, depth: number): Promise<void> {
     if (truncated || depth > MAX_DEPTH) return;
@@ -87,6 +100,11 @@ export async function discoverProjectFiles(projectRoot: string): Promise<Discove
     } catch {
       return; // unreadable (permissions, gone) — skip silently
     }
+
+    // This folder's dates, read together; records are still added in listing order below.
+    const wanted = entries.filter((e) => e.isFile() && !isNoiseFile(e.name)).slice(0, MAX_FILES - files.length);
+    const dates = await mapLimit(wanted, STATS_AT_ONCE, (e) => modifiedAt(path.join(dir, e.name)));
+    const modified = new Map(wanted.map((e, i) => [e.name, dates[i]]));
 
     for (const e of entries) {
       if (truncated) return;
@@ -102,17 +120,14 @@ export async function discoverProjectFiles(projectRoot: string): Promise<Discove
       } else if (e.isFile()) {
         if (isNoiseFile(e.name)) continue;
         if (files.length >= MAX_FILES) { truncated = true; return; }
-        let lastModified = '';
-        try { lastModified = (await fs.promises.stat(full)).mtime.toISOString(); } catch { /* leave blank */ }
         const rel = canonicalize(full, projectRoot);
-        files.push(discoveredFileRecord(rel, lastModified));
+        files.push(discoveredFileRecord(rel, modified.get(e.name) ?? ''));
       }
     }
   }
 
-  try { await walk(projectRoot, 0); } catch { /* defensive — return whatever we got */ }
+  // benign: defensive; whatever was collected is still returned.
+  try { await walk(projectRoot, 0); } catch { /* as above */ }
 
-  const result: DiscoveryResult = { files, truncated };
-  cache.set(key, { ts: now, result });
-  return result;
+  return { files, truncated };
 }

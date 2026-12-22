@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -113,6 +113,35 @@ describe('discoverProjectFiles', () => {
       expect(rels).toEqual(['chapter.part', 'keep.md']);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('discoverProjectFiles cost', () => {
+  it('walks once for callers that ask at the same time, and stats a folder together in listing order', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'disco-once-'));
+    let inFlight = 0;
+    let most = 0;
+    const real = fs.promises.stat.bind(fs.promises);
+    try {
+      for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(tmp, `f${String(i).padStart(2, '0')}.md`), 'x');
+      const readdir = vi.spyOn(fs.promises, 'readdir');
+      const stat = vi.spyOn(fs.promises, 'stat').mockImplementation((async (p: fs.PathLike) => {
+        most = Math.max(most, ++inFlight);
+        try { return await real(p); } finally { inFlight--; }
+      }) as typeof fs.promises.stat);
+      const [a, b] = await Promise.all([discoverProjectFiles(tmp), discoverProjectFiles(tmp)]);
+      expect(b).toBe(a);
+      expect(readdir).toHaveBeenCalledTimes(1);
+      expect(stat).toHaveBeenCalledTimes(40);
+      expect(most).toBeGreaterThan(1);
+      expect(most).toBeLessThanOrEqual(16);
+      expect(a.files.map((f) => f.path)).toEqual(fs.readdirSync(tmp));
+      expect(a.files.every((f) => f.lastModified !== '')).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+      fs.rmSync(tmp, { recursive: true, force: true });
+      invalidateDiscoveryCache(tmp);
     }
   });
 });
