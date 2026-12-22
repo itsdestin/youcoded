@@ -326,6 +326,20 @@ describe('the host drops mid-message', () => {
     expect(late.length).toBe(1);
   });
 
+  // WHY: the call was taken off the waiting list and its timer cancelled before the answer was read, so an unreadable answer left the caller waiting for ever
+  it('an answer that cannot be read ends the call with a refusal instead of leaving it waiting', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    w.devs.host.chat.onCall = () => new Promise(() => undefined);
+    const link = w.devs.watcher.link; const orig = link.sendLive.bind(link);
+    let callId = '';
+    link.sendLive = ((f: Parameters<typeof orig>[0]) => { if (f.kind === K.call) callId = (parseBody(K.call, f.body as never) as { callId: string }).callId; return orig(f); }) as typeof link.sendLive;
+    const pending = p.sendText('x', 's1');
+    await settle();
+    expect(() => p.onResult({ callId, ok: true, json: '{' } as never)).not.toThrow();
+    expect(await pending).toMatchObject({ state: 'not-sent', reason: 'bad-answer', keepText: true });
+  });
+
   it('when the host returns the proxy refills itself and goes live again', async () => {
     const w = await setup();
     const p = await watch(w);
