@@ -1,11 +1,10 @@
-// The history the model is sent, with the transcript events behind each message. The two lists stay the same length
-// here: a message without its entry silently breaks every later compaction cut.
+// The model's history and the transcript events behind each message. The two lists must stay the same length, or later
+// compaction cuts break silently.
 import type { ModelMessage } from 'ai';
 
 export class ModelHistory {
   messages: ModelMessage[] = [];
-  // Positional provenance for portable tail cuts. Never infer an index from the
-  // capture's flat list: one assistant/tool message can consume several events.
+  // Per message: one message can consume several events, so never infer an index from a flat list.
   origins: Array<string[] | null> = [];
 
   append(message: ModelMessage, origins: string[] | null): void {
@@ -27,16 +26,13 @@ export class ModelHistory {
   /** Message-for-message rewrite: the origins still line up. */
   rewrite(messages: ModelMessage[]): void { this.messages = messages; }
 
-  /** First event of a retained suffix, only when the entire map is aligned and
-   *  the cut begins at a distinct, event-backed message. No guessed resume point. */
+  /** First event of a kept suffix, or null. No guessed resume point. */
   firstEventForCut(cut: number): string | null {
     if (!Number.isInteger(cut) || cut < 0 || cut >= this.messages.length ||
         this.origins.length !== this.messages.length) return null;
     const firstMessage = this.messages[cut];
     if (firstMessage.role === 'tool' && Array.isArray(firstMessage.content)) {
-      // WHY: a result alone cannot start a replayable suffix when its call was
-      // retired. Normal cut selection avoids this; the public lookup must also
-      // fail closed if a caller supplies an unsafe index.
+      // Fail closed: a tool result whose call was retired cannot start a suffix.
       const resultIds = new Set(firstMessage.content.filter(part => part.type === 'tool-result').map(part => part.toolCallId));
       if (this.messages.slice(0, cut).some(message => message.role === 'assistant' &&
           Array.isArray(message.content) && message.content.some(part =>
@@ -44,19 +40,14 @@ export class ModelHistory {
     }
     const origins = this.origins[cut];
     const first = origins?.[0];
-    // WHY: a replay from this UUID must recover the WHOLE kept suffix. A
-    // synthetic steer/rule anywhere after it has no event and would disappear.
+    // A message without an event anywhere after it would vanish on replay.
     if (!first || this.origins.slice(cut).some(part => !part?.length || part.some(uuid => !uuid)) ||
         this.origins.slice(0, cut).some(previous => previous?.includes(first))) return null;
     return first;
   }
 
-  /** The user-role event that opens the kept tail's turn, for the chat's dimming.
-   *  WHY: the marker lands AFTER the kept tail, so "dim everything above the
-   *  marker" faded messages the model still sees. A tail that starts inside a
-   *  turn keeps that whole turn bright (the conservative side). null when that
-   *  turn's opener is the previous summary or not event-backed: the renderer
-   *  then leaves its previous fade line where it was rather than guess. */
+  /** The user event opening the kept tail's turn: the chat dims above it, not above the marker, which comes after
+   *  messages the model still sees. Null if unknown. */
   retainedTurnStart(cut: number): string | null {
     if (this.origins.length !== this.messages.length) return null;
     for (let i = Math.min(cut, this.messages.length - 1); i >= 0; i--) {
