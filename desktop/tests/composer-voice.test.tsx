@@ -81,3 +81,16 @@ describe('a tap the microphone refuses', () => {
     expect(screen.getByRole('dialog', { name: 'Voice' })).toHaveTextContent('Microphone access was refused');
   });
 });
+
+describe('dictation that stops with an error', () => {
+  it('keeps the grey words as ordinary text, once, and typing does not copy them', async () => {
+    render(wrap('voice-err'));
+    await talk();
+    emit({ type: 'partial', committed: 'there', tail: 'friend' });
+    emit({ type: 'error', message: 'engine stopped' });
+    expect(box().value).toBe('there friend');
+    type(box().value + '!');
+    type(box().value + '!');
+    expect(box().value).toBe('there friend!!');
+  });
+});

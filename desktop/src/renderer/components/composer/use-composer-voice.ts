@@ -33,6 +33,13 @@ export function useComposerVoice({ setText, textRef, inputRef }: {
       });
     },
   });
+  // Dictation that ends without a `final` (an error, the give-up clock, a failed stop) leaves grey words behind:
+  // they become ordinary text, or each keystroke would add another copy of them to the draft.
+  useEffect(() => {
+    if (voice.phase !== 'idle' || !voiceTail) return;
+    setText((prev) => prev + voiceTail);
+    setVoiceTail('');
+  }, [voice.phase, voiceTail, setText]);
   const startVoice = useCallback(() => {
     // The textarea is the truth here, not React state: a keystroke from a
     // fraction of a second ago may not have reached state yet. (There is no
