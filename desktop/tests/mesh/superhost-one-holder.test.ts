@@ -30,8 +30,6 @@ describe('moving the role', () => {
     expect(A.svc.holdsRole()).toBe(true); expect(B.svc.holdsRole()).toBe(false);
     expect(B.svc.keepers()).toEqual([idOf(A)]);
     expect(A.svc.status().keeper).toBe(true);
-    // the older per-device marker is kept in step for builds that do not know the new statement
-    expect(A.svc.roster.activeDevices().find((d) => d.deviceId.toString('hex') === idOf(A))?.keeper).toBe(true);
 
     expect(await B.svc.makeSuperHost()).toEqual({ ok: true });
     await W.until(() => everyoneSays([A, B, C], idOf(B)) && !A.svc.holdsRole(), 'the role moved to B and A stopped', 60_000);
@@ -41,7 +39,6 @@ describe('moving the role', () => {
     for (const d of [A, B, C]) expect(d.svc.keepers()).toEqual([idOf(B)]);
     expect(saved.A).toEqual([true, false]);
     expect(saved.B).toEqual([true]);
-    await W.until(() => !A.svc.roster.activeDevices().find((d) => d.deviceId.toString('hex') === idOf(A))?.keeper, 'A took its old marker down', 60_000);
 
   }, 300_000);
 
@@ -146,15 +143,15 @@ describe('a holder that is removed', () => {
 });
 
 describe('a statement naming a device that never agreed', () => {
-  it('does not make anyone the holder, and the named device can still withdraw it', async () => {
+  it('reaches everyone and does not make anyone the holder', async () => {
     const { A, B, C } = await threeDevices();
     // C signs "B is the super-host" without B ever turning the role on
+    const before = A.svc.status().rosterCount;
     await (C.svc as unknown as { writeRoleStatement(to: Buffer | null): Promise<void> }).writeRoleStatement(Buffer.from(idOf(B), 'hex'));
-    await W.until(() => B.svc.roster.superHostEntry()?.to === idOf(B) && A.svc.roster.superHostEntry()?.to === idOf(B), 'the statement reached everyone', 60_000);
+    await W.until(() => A.svc.status().rosterCount > before && B.svc.status().rosterCount > before, 'the statement reached everyone', 60_000);
     for (const d of [A, B, C]) { expect(d.svc.superHostId()).toBe(null); expect(d.svc.keepers()).toEqual([]); }
     expect(B.svc.holdsRole()).toBe(false);
-    expect(await B.svc.stopSuperHost()).toEqual({ ok: true });
-    await W.until(() => A.svc.roster.superHostEntry()?.to === null, 'the withdrawal reached A', 60_000);
+    expect(await B.svc.stopSuperHost()).toEqual({ ok: false, reason: 'not-holder' });
   }, 300_000);
 });
 

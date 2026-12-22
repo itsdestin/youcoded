@@ -20,16 +20,16 @@ const holder = (entries: SignedEntry[]): string | null | undefined => verifyRost
 
 describe('the one super-host statement', () => {
   it('names the holder; "none" clears it; nobody ever writing one reads as undefined', () => {
-    const { A, B, base, head } = three();
+    const { B, base, head } = three();
     expect(holder(base)).toBeUndefined();
-    const toB = makeSuperHostEntry(A, B.deviceId, [head], 10);
+    const toB = makeSuperHostEntry(B, B.deviceId, [head], 10);
     expect(holder([...base, toB])).toBe(hex(B.deviceId));
     const none = makeSuperHostEntry(B, null, [toB.id], 11);
     expect(holder([...base, toB, none])).toBeNull();
   });
   it('the newest signed time wins, whatever order the entries arrive in', () => {
-    const { A, B, C, base, head } = three();
-    const older = makeSuperHostEntry(A, B.deviceId, [head], 10);
+    const { B, C, base, head } = three();
+    const older = makeSuperHostEntry(B, B.deviceId, [head], 10);
     const newer = makeSuperHostEntry(C, C.deviceId, [head], 20);
     expect(holder([...base, older, newer])).toBe(hex(C.deviceId));
     expect(holder([...base, newer, older])).toBe(hex(C.deviceId));
@@ -63,10 +63,12 @@ describe('the one super-host statement', () => {
     expect(holder([...base, early, removeAfter])).toBeNull();
     void C;
   });
-  it('a statement naming a device nobody introduced counts as none', () => {
-    const { A, base, head } = three();
-    const stranger = generateIdentity();
-    expect(holder([...base, makeSuperHostEntry(A, stranger.deviceId, [head], 10)])).toBeNull();
+  it('only a device\'s own statement takes the role: naming someone else neither gives it to them nor takes it from the holder', () => {
+    const { A, B, C, base, head } = three();
+    expect(holder([...base, makeSuperHostEntry(A, B.deviceId, [head], 10)])).toBeUndefined();
+    expect(holder([...base, makeSuperHostEntry(A, generateIdentity().deviceId, [head], 10)])).toBeUndefined();
+    const own = makeSuperHostEntry(C, C.deviceId, [head], 5);
+    expect(holder([...base, own, makeSuperHostEntry(A, B.deviceId, [own.id], 10)])).toBe(hex(C.deviceId));
   });
 });
 
@@ -79,7 +81,7 @@ describe('what is refused or ignored', () => {
       expect(() => verifyRosterLog([...base, bad]), JSON.stringify(body)).toThrow(MeshCryptoError);
     }
   });
-  it('a kind this build does not know is kept and changes nothing (the rule an older build applies to super-host)', () => {
+  it('a kind this build does not know is kept and changes nothing (a newer build may add one)', () => {
     const { A, base, head } = three();
     const future = signEntry(A, { kind: 'super-host-v2', body: { to: Buffer.alloc(16) }, seen: [head], at: 10 });
     const r = verifyRosterLog([...base, future]);

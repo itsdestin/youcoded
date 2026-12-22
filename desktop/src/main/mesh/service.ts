@@ -40,7 +40,7 @@ import { DeviceCore, GenBook, type Out } from './device-core';
 import { deviceIdFor, setIdFor, type DeviceIdentity } from './crypto/identity';
 import { deriveRootId } from './replicator/directory';
 import { clampAt } from './control/clock';
-import { makeAddEntry, makeGenesisEntry, makeKeeperEntry, makeRemoveEntry, makeRenameEntry, makeSuperHostEntry, sanitizeDeviceName, parseEntry, encodeEntry, seenForNextEntry, signEntry, type RosterDevice, type SignedEntry } from './crypto/roster';
+import { makeAddEntry, makeGenesisEntry, makeRemoveEntry, makeRenameEntry, makeSuperHostEntry, sanitizeDeviceName, parseEntry, encodeEntry, seenForNextEntry, signEntry, type RosterDevice, type SignedEntry } from './crypto/roster';
 import { asMap, type CborValue } from './crypto/cbor';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinFlow } from './join-flow';
@@ -858,29 +858,21 @@ export class MeshService {
     // Whatever a previous run left half done is finished now (a killed backend between the steps of a pairing).
     void this.resume().catch(() => this.o.log('resume-failed'));
     this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(false));
-    // The super-host marker follows the setting: on for a keeper, and withdrawn if this device used to be one and no longer is (revocable).
-    this.bg('publish whether this device is a super-host (it is checked again at the next start)', this.syncKeeperMarker());
+    // The set's super-host statement follows the setting: written for a keeper the set has none for, withdrawn if it names a device that no longer acts.
+    this.bg('publish whether this device is a super-host (it is checked again at the next start)', this.syncRole());
     this.reviewHolding();
   }
 
-  // ---------------------------------------------------------------- super-host marker, path and relay-holding automation (design 2.5, 5.10)
-  /** Who holds the super-host role, as a hex device id, or null. Phase 2: ONE statement for the whole set (`super-host {to}`, newest wins, see crypto/roster.ts `makeSuperHostEntry`). When nobody ever wrote one,
-   *  the old per-device `keeper` markers are read (mixed builds), and at most one of them counts (the lowest id) so the rule "one super-host" holds for them too. A removed device never counts. */
+  // ---------------------------------------------------------------- super-host role, path and relay-holding automation (design 2.5, 5.10)
+  /** Who holds the super-host role, as a hex device id, or null: the set's newest `super-host` statement (crypto/roster.ts `makeSuperHostEntry`; only a device's own
+   *  statement takes the role, and a removed device never counts). A statement naming THIS device counts only while it acts as one. */
   superHostId(): string | null {
-    const e = this.roster.superHostEntry();
-    if (e) {
-      // WHY confirmed (review): any member can sign "the super-host is X". Until X itself raises its own marker (makeSuperHost does, in the same breath), or this IS X and acts as one, nobody counts as the holder,
-      // so a statement naming a device that never agreed cannot make the set believe someone keeps its chats (the relay would stop holding frames for a box that is not holding them).
-      if (e.to === null) return null;
-      if (e.to === toHex(this.id.deviceId) && this.#keeperOn) return e.to;
-      return this.roster.activeDevices().some((d) => d.keeper === true && toHex(d.deviceId) === e.to) ? e.to : null;
-    }
-    const legacy = this.roster.activeDevices().filter((d) => d.keeper === true).map((d) => toHex(d.deviceId)).sort();
-    return legacy[0] ?? null;
+    const to = this.roster.superHostEntry()?.to ?? null;
+    return to === toHex(this.id.deviceId) && !this.#keeperOn ? null : to;
   }
-  /** The name of ANOTHER device that the set's latest statement makes the super-host, or null. For asking a person before the role is moved away from it, so an unconfirmed statement counts too. */
+  /** The name of ANOTHER device that is the super-host, or null. For asking a person before the role is moved away from it. */
   superHostElsewhere(): string | null {
-    const to = this.superHostId() ?? this.roster.superHostEntry()?.to ?? null;
+    const to = this.superHostId();
     if (!to || to === toHex(this.id.deviceId)) return null;
     return this.roster.activeDevices().find((d) => toHex(d.deviceId) === to)?.name ?? null;
   }
@@ -889,24 +881,12 @@ export class MeshService {
   isKeeper(deviceHex: string): boolean { return this.superHostId() === deviceHex; }
   /** This device acts as the super-host right now (keeps everything, speaks the keeper path, never runs the relay holding switch). */
   holdsRole(): boolean { return this.#keeperOn; }
-  /** The old per-device marker for THIS device, still kept in step for builds that do not know the new statement. */
-  private ownLegacyMarker(): boolean { return this.roster.activeDevices().some((d) => d.deviceId.equals(this.id.deviceId) && d.keeper === true); }
-  /** Say, about THIS device only, whether it carries the OLD super-host marker. A signed roster entry; saying it again with the same answer writes nothing.
-   *  WHY kept (phase 2): an older build reads only this marker, so while a set has mixed builds the holder still raises it and drops it on stopping. */
-  setKeeper(on: boolean): Promise<void> {
-    return this.serial(async () => {
-      if (!this.inSet()) throw new Error('not in a set');
-      if (this.ownLegacyMarker() === on) return;
-      const entry = makeKeeperEntry(this.id, on, seenForNextEntry(this.roster.entries, this.id.deviceId), this.now());
-      // WHY not queued for the relay: the relay only vouches for who may connect (add, remove, rename); a keeper statement is between devices.
-      await this.roster.append(entry);
-      void this.publishRoster([entry]).catch((cause) => reportFailure({ what: 'send the super-host statement to the other devices (it is offered again with the next change)', cause, where: 'mesh.roster' }));
-      this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
-    });
-  }
-  private async syncKeeperMarker(): Promise<void> {
-    if (this.#removed || this.#stopped) return;
-    if (this.ownLegacyMarker() !== this.#keeperOn) await this.setKeeper(this.#keeperOn);
+  /** WHY at every start: a kill between writing the statement and saving the setting, or a lost setting, must not leave the set believing in a holder that is not acting. */
+  private async syncRole(): Promise<void> {
+    if (this.#removed || this.#stopped || !this.inSet()) return;
+    const e = this.roster.superHostEntry();
+    if (this.#keeperOn && !e) await this.writeRoleStatement(this.id.deviceId);
+    else if (!this.#keeperOn && e?.to === toHex(this.id.deviceId)) await this.writeRoleStatement(null);
   }
   /** Write one `super-host` statement (to this device, or "none"), signed above every believable earlier one so it wins by time. */
   private writeRoleStatement(to: Buffer | null): Promise<void> {
@@ -914,7 +894,7 @@ export class MeshService {
       const nowMs = this.now();
       const at = clampAt(Math.max(nowMs, this.roster.latestRoleAt(nowMs) + 1), nowMs); // WHY clampAt: the control log's one limit on how far past this clock a time may go (control/clock.ts)
       const entry = makeSuperHostEntry(this.id, to, seenForNextEntry(this.roster.entries, this.id.deviceId), at);
-      // WHY not queued for the relay: like the old marker, the role is between devices; the relay only vouches for who may connect
+      // WHY not queued for the relay: the relay only vouches for who may connect (add, remove, rename); the role is between devices
       await this.roster.append(entry);
       void this.publishRoster([entry]).catch((cause) => reportFailure({ what: 'send the super-host statement to the other devices (it is offered again with the next change)', cause, where: 'mesh.roster' }));
     });
@@ -935,7 +915,6 @@ export class MeshService {
       await this.o.onSuperHostChange?.(true);
       this.o.log('super-host-on', {});
     }
-    await this.syncKeeperMarker();
     this.#holdWake?.cancel(); this.#holdWake = null;
     this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
     return { ok: true };
@@ -946,11 +925,10 @@ export class MeshService {
     const self = toHex(this.id.deviceId);
     // WHY the raw statement too (review): a statement naming this device that it never acted on (role off) must still be withdrawable, or the set is stuck believing in a holder
     if (!this.#keeperOn && this.superHostId() !== self && this.roster.superHostEntry()?.to !== self) return { ok: false, reason: 'not-holder' };
-    if (this.roster.superHostEntry()?.to === self || this.ownLegacyMarker()) await this.writeRoleStatement(null);
+    if (this.roster.superHostEntry()?.to === self) await this.writeRoleStatement(null);
     this.#keeperOn = false;
     await this.o.onSuperHostChange?.(false);
     this.o.log('super-host-off', {});
-    await this.syncKeeperMarker();
     this.reviewHolding();
     this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
     return { ok: true };
@@ -970,7 +948,6 @@ export class MeshService {
     this.#keeperOn = false;
     this.o.log('super-host-moved-away', {});
     this.bg('remember that this device is no longer the super-host', Promise.resolve(this.o.onSuperHostChange?.(false)));
-    this.bg('drop the old super-host marker (it is dropped again at the next change)', this.syncKeeperMarker());
   }
   /** Rename THIS device. Names are cleaned like every other (control and look-alike characters removed); an empty name or one over 120 characters is refused by name, nothing written. */
   async renameThisDevice(name: string): Promise<{ ok: true; name: string } | { ok: false; reason: 'empty' | 'too-long' | 'not-in-set' }> {
@@ -1047,7 +1024,7 @@ export class MeshService {
       this.#link?.retryPending();
       this.#link?.kick();
       this.reconcileRole(); // a newer super-host statement may name someone else: this device then stops being the super-host by itself
-      this.reviewHolding(); // a keeper statement may have arrived or been withdrawn
+      this.reviewHolding(); // a super-host statement may have arrived or been withdrawn
       this.o.onRosterChange?.();
     };
     const p = this.#afterChain.then(run, run);

@@ -52,18 +52,18 @@ describe('holding policy (pure)', () => {
   });
 });
 
-describe('keeper marker', () => {
+describe('who the super-host is', () => {
   it('every device learns which device is the super-host from its own signed statement; it can be withdrawn; a removed device no longer counts', async () => {
     const { A, S, B } = await threeDevices();
     await W.until(() => A.svc.status().keepers.length === 1 && B.svc.status().keepers.length === 1, 'the marker reached everyone', 30_000);
     const sId = S.svc.status().deviceId;
     expect(A.svc.keepers()).toEqual([sId]); expect(B.svc.isKeeper(sId)).toBe(true); expect(A.svc.isKeeper(A.svc.status().deviceId)).toBe(false);
     // revoked by its owner
-    await S.svc.setKeeper(false);
+    await S.svc.stopSuperHost();
     await W.until(() => A.svc.keepers().length === 0 && B.svc.keepers().length === 0, 'the withdrawal reached everyone', 30_000);
-    await S.svc.setKeeper(true);
-    await W.until(() => A.svc.isKeeper(sId), 'the marker is back', 30_000);
-    // a removed device's marker does not count
+    await S.svc.makeSuperHost();
+    await W.until(() => A.svc.isKeeper(sId), 'the role is back', 30_000);
+    // a removed device's statement does not count
     await A.svc.removeDevice(sId);
     await W.until(() => A.svc.keepers().length === 0 && B.svc.keepers().length === 0, 'a removed keeper no longer counts', 60_000);
   }, 300_000);

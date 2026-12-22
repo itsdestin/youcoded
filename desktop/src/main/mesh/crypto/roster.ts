@@ -155,9 +155,6 @@ export interface RosterDeviceInfo {
 }
 export interface RosterDevice extends RosterDeviceInfo {
   deviceId: Buffer;
-  /** The device's own latest signed statement "I am a super-host (keeper)" (`keeper` entry); absent/false otherwise. Counts only while the device is active (never for a removed one).
-   *  Since phase 2 this is only the OLD marker (mixed builds): the service reads the role from `RosterVerifier.superHostEntry()` first. */
-  keeper?: boolean;
 }
 
 const addBody = (d: RosterDeviceInfo): CborValue => ({ name: sanitizeDeviceName(d.name), platform: sanitizePlatform(d.platform), signKey: d.signKey, agreeKey: d.agreeKey });
@@ -173,22 +170,10 @@ export const makeRemoveEntry = (signer: DeviceIdentity, target: Bytes, seen: Byt
   signEntry(signer, { kind: 'remove', body: { target, cutoff }, seen, at });
 /** A device's first entry of its own: "I finished joining". Until a device has signed something it is only "pending" (review N8). */
 export const makeHelloEntry = (signer: DeviceIdentity, seen: Bytes[], at: number): SignedEntry => signEntry(signer, { kind: 'hello', body: {}, seen, at });
-/** A device says, about ITSELF only, whether it runs as a super-host (design 2.5/5.10). WHY a roster entry and not a control entry: it is already signed, causally ordered
- *  (`seen`), replicated to every device by the existing roster exchange, and the verifier already passes entry kinds it does not act on, so this adds no second carrier. The same
- *  device writing `on: false` later revokes it; the latest of ITS OWN entries wins. A removed device's statement is voided like a rename (GATED) and never counts (`active()`). */
-export const makeKeeperEntry = (signer: DeviceIdentity, on: boolean, seen: Bytes[], at: number): SignedEntry =>
-  signEntry(signer, { kind: 'keeper', body: { on }, seen, at });
-function readKeeper(body: unknown): boolean {
-  const m = asMap(body, 'keeper body');
-  onlyKeys(m, ['on'], 'keeper body');
-  if (typeof m.on !== 'boolean') throw new MeshCryptoError('malformed', 'keeper on');
-  return m.on;
-}
-/** Super-host phase 2: the ONE role marker. A device signs "the super-host is `to`" (a device id) or "there is none" (`to: null`, which is how the holder switches off).
- *  WHY not the per-device `keeper` entry: that one is signed by the device about ITSELF, so any number could hold it and an old holder that was asleep during a move would
- *  still believe it was the holder. This one is a single statement about the whole set: the newest wins (by signed time, then by signer id, then by entry id) and every device honours
- *  only the newest, so a device that sees a newer entry naming someone else stops acting as a keeper by itself. Any ACTIVE device may sign it (the confirm is on the new holder's own screen);
- *  a removed device's statement is voided like a rename (GATED). Older builds treat the kind as unknown: it is kept and relayed and changes nothing for them. */
+/** The ONE super-host role marker. A device signs "the super-host is `to`" or "there is none" (`to: null`, which is how the holder switches off).
+ *  WHY a single statement about the whole set: the newest wins (by signed time, then by signer id, then by entry id) and every device honours only the newest, so a holder that
+ *  was asleep during a move stops acting by itself when it sees the newer one. WHY only the holder's own statement may TAKE the role (`to` must be the signer, see `fold`): any
+ *  member could otherwise name a device that never agreed, and the set would believe someone keeps its chats. A removed device's statement is voided like a rename (GATED). */
 export const makeSuperHostEntry = (signer: DeviceIdentity, to: Bytes | null, seen: Bytes[], at: number): SignedEntry =>
   signEntry(signer, { kind: 'super-host', body: { to: to === null ? null : Buffer.from(to) }, seen, at });
 function readSuperHost(body: unknown): Buffer | null {
@@ -263,7 +248,7 @@ export const ROSTER_REMOVE_RESERVE = 64;
  *  (MAX_REMOVALS_PER_SIGNER, one per target), parked entries per delivering member and stale secrets per minter (device-core.ts), waiting
  *  frames per relay-stamped writer (link.ts), roster entries answered per peer (device-core.ts). Generic test: tests/mesh/round3.test.ts. */
 export const MAX_REMOVALS_PER_SIGNER = 8;
-const GATED = new Set(['add', 'remove', 'rename', 'keeper', 'super-host']);
+const GATED = new Set(['add', 'remove', 'rename', 'super-host']);
 
 interface Computed {
   setId: Buffer;
@@ -277,7 +262,7 @@ interface Computed {
   admitted: Map<string, number>;
   /** removal entry ids (hex) that are effective, by target */
   removalsOf: Map<string, string[]>;
-  /** The newest effective `super-host` statement: who holds the role (hex device id) or null for "none". `undefined` = nobody ever wrote one (only the old per-device markers exist). */
+  /** The newest effective `super-host` statement: who holds the role (hex device id) or null for "none". `undefined` = nobody ever wrote one. */
   superHost: { to: string | null } | undefined;
 }
 
@@ -423,8 +408,6 @@ export class RosterVerifier implements VerifiedRoster {
       }
     } else if (e.kind === 'rename') {
       sanitizeDeviceName(asText(asMap(e.body, 'rename body').name, 'name', 200));
-    } else if (e.kind === 'keeper') {
-      readKeeper(e.body); // shape only here; whether it counts is decided in compute()
     } else if (e.kind === 'super-host') {
       readSuperHost(e.body); // shape only here (a refused shape is never held); who wins is decided in compute()
     } else if (e.kind === 'remove') {
@@ -644,12 +627,11 @@ export class RosterVerifier implements VerifiedRoster {
         } else if (e.kind === 'rename') {
           const cur = devices.get(signer);
           if (cur) devices.set(signer, { ...cur, name: sanitizeDeviceName(asText(asMap(e.body, 'rename body').name, 'name', 200)) });
-        } else if (e.kind === 'keeper') {
-          const cur = devices.get(signer);
-          if (cur) devices.set(signer, { ...cur, keeper: readKeeper(e.body) });
         } else if (e.kind === 'super-host') {
           const to = readSuperHost(e.body);
-          roleVotes.push({ at: roleAt(e.at), signer, id: idHex, to: to === null ? null : toHex(to) });
+          // WHY ignored, not counted as "none": a statement naming someone else must not move the role OR take it away from its holder
+          const named = to === null ? null : toHex(to);
+          if (named === null || named === signer) roleVotes.push({ at: roleAt(e.at), signer, id: idHex, to: named });
         } else if (e.kind === 'remove') {
           const target = targetOf(p);
           if (!devices.has(target)) { isVoid = true; why = 'unknown-target'; } // names a device nobody introduced
