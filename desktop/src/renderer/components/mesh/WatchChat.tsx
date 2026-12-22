@@ -4,9 +4,10 @@
 //   * WatchStrip: the thin StatusStrip above the message box (dot, one short line, button at the right) the way "isn't downloaded yet · Resume download" is drawn;
 //     "Continue here" opens the same confirmation the device chip uses (MoveDialog).
 // WHY lazy: mesh-gate.tsx loads this file only when the Mesh is on, so a person with it off loads none of it (review F9).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Button, Menu, MenuRadioItem, StatusStrip } from '../ui';
 import { useWatchState, type WatchState } from '../../state/watch-state';
+import { isGone, subscribeEnded } from '../../state/chat-draft';
 import { useNotSent, clearNotSent } from '../../state/watch-not-sent';
 import type { MeshContinueResult, MeshDeviceRow } from '../../../shared/mesh-devices-types';
 import { MonitorIcon } from './MonitorIcon';
@@ -54,7 +55,9 @@ export function DeviceChip({ sessionId }: { sessionId: string | null }) {
   const [picked, setPicked] = useState<MeshDeviceRow | null>(null);
   // photo-only build: `shoot` opens the move popup by name, for the first device the chat is not on that is on (this one first, for a chat on another device)
   useScreenOpen('chat/mesh-move-confirm', () => { const t = rows?.find((d) => !d.pending && (d.isThis || d.online) && d.id !== (watch ? watch.hostDevice : rows.find((x) => x.isThis)?.id)); if (t) setPicked(t); });
-  if (!sessionId || !pairedWithOthers(rows)) return null;
+  // WHY (two-computer try F): an old tab of a chat that moved away has no session here and no watch yet; "This computer" would be false, and picking a device from it would move nothing
+  const gone = useSyncExternalStore(subscribeEnded, () => !!sessionId && isGone(sessionId));
+  if (!sessionId || !pairedWithOthers(rows) || (gone && !watch)) return null;
   const host = watch ? rows!.find((d) => d.id === watch.hostDevice) : rows!.find((d) => d.isThis);
   const name = host?.name ?? T.otherDevice;
   const off = watch?.state === 'host-offline';

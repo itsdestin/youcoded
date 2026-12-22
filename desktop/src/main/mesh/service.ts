@@ -65,7 +65,7 @@ import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
 import { moveHost } from './move-bridge';
 import { activeMeshUi } from './active';
-import { openWatchRetrying } from './open-watch';
+import { WatchOpens } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { INTERNAL_PROJECT_IDS, PERSONAL_PAGES_ID } from './files/internal-projects';
 import { pickCarried } from './carried-mode';
@@ -421,7 +421,7 @@ export class MeshService {
   /** Pairs of chat copies this device confirmed by content (kept after bodies are let go; chat-read.ts). */
   #confirmed: ConfirmedPairs | null = null;
   #stopped = false;
-  readonly #openWatching = new Map<string, Promise<boolean>>();
+  #watchOpens: WatchOpens | null = null;
   /** Set ONLY by stop() (never by a live restart, a quiesce or a set switch, which also set #stopped for a moment): this service is finished for good. */
   #closedForGood = false;
   /** Chats whose summary was owed while the live parts were being restarted: written again once the restart is up. */
@@ -617,7 +617,7 @@ export class MeshService {
     this.#planTimer?.cancel();
     this.#headsTimer?.cancel(); this.#absentTimer?.cancel(); this.#absentTimer = null; this.#absent.clear();
     // the feed stops first: a copy of a chat file in flight finishes before the store closes
-    this.#unregAliases?.(); this.#unregAliases = null; this.#unsubPublish?.(); this.#unsubTranscript?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close();
+    this.#unregAliases?.(); this.#unregAliases = null; this.#unsubPublish?.(); this.#unsubTranscript?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close(); this.#watchOpens?.close();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
     // WHY before the store closes: a copy in progress is cancelled (and its half removed) and a prepared copy for another device is deleted, so nothing of them is left on disk
     for (const w of [...this.#projectWatchers.values()]) await w.stop(); this.#projectWatchers.clear();
@@ -655,7 +655,7 @@ export class MeshService {
     // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
     if (this.#halted) return;
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#sharedProjects.clear(); this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#sharedProjects.clear(); this.#mover = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -798,8 +798,8 @@ export class MeshService {
       // The relay is reachable (again): the queue of roster changes it still owes is worked off, and devices seen online confirm pairings.
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
-      this.#relay.on('ready', () => { this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
+      this.#relay.on('ready', () => { this.#watchOpens?.wake(); this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
+      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.roster, book: this.#book, takeoverMs: this.o.genTakeoverMs ?? 15_000 });
@@ -816,7 +816,7 @@ export class MeshService {
     } }) : null;
     this.#base = baseCarrier;
     // WHY (engine state `path`): a same-wifi link forming or dropping changes a device's row from relay to direct and back, so open screens are poked at once, the same way a relay presence change does (they ask for the state again)
-    this.#direct?.onPeerChange(() => this.o.onPresenceChange?.());
+    this.#direct?.onPeerChange(() => { this.#watchOpens?.wake(); this.o.onPresenceChange?.(); });
     // WHY (review N1): refreshNetwork() existed but nothing called it; after a wake the listener must move to the addresses that exist now
     this.#unNet = this.#direct && this.o.networkEvents ? this.o.networkEvents(() => { void this.refreshNetwork(); }) : null;
     // The super-host path (keeper-path.ts) is wrapped in only when asked for (a keeper always asks); everything else is exactly as before.
@@ -1347,6 +1347,10 @@ export class MeshService {
     this.#hostChain = p.catch(() => undefined); /* benign: p itself is returned to the caller; this copy only keeps one failure from blocking the next */
     return p;
   }
+  /** A tab of `chat` came up by another route: a pending open of it stops, and the ended tab it left gives way (open-watch.ts). */
+  shownHere(chat: string, sessionId: string): void { this.#watchOpens?.shownHere(chat, sessionId); }
+  /** The person closed a tab (open-watch.ts). */
+  tabClosed(sessionId: string): void { this.#watchOpens?.tabClosed(sessionId); }
   private noteHostRow(chat: string, host: string | null, hostEntry: string | null): void {
     const mine = host === toHex(this.id.deviceId) ? hostEntry : null;
     const before = this.#hostEntries.get(chat) ?? null;
@@ -1545,7 +1549,7 @@ export class MeshService {
       if (seq === null) return;
       const chat = meshHost()?.chatIdForSession(sessionId); if (!chat) return;
       // WHY (live bug: the chat showed twice after it came back here): a session of this chat now runs HERE, so a watch tab this device still has of it (from when the chat ran elsewhere) is closed, once per session
-      if (!this.#adopted.has(`${sessionId}|${chat}`)) { this.#adopted.add(`${sessionId}|${chat}`); meshWatcher()?.closeWatchesOf?.(chat, sessionId); }
+      if (!this.#adopted.has(`${sessionId}|${chat}`)) { this.#adopted.add(`${sessionId}|${chat}`); meshWatcher()?.closeWatchesOf?.(chat, sessionId); this.shownHere(chat, sessionId); }
       this.noteProvider(chat);
       for (const v of this.watchVersionsOf(chat)) this.#watching?.router.publish(v, seq, push);
     });
@@ -1631,6 +1635,13 @@ export class MeshService {
         messageWaiting: (chat) => moveHost()?.messageWaiting(chat) ?? false,
       },
     });
+    // WHY one open per chat, kept apart from the hand-over: it may wait minutes for a device that cannot be reached (open-watch.ts)
+    this.#watchOpens = new WatchOpens({
+      open: async (chat, windowId, endedSessionId, wanted) => activeMeshUi()?.openChat(chat, windowId ?? undefined, endedSessionId, wanted),
+      swap: (windowId, ended, sessionId) => meshWatcher()?.endedInto?.(windowId, ended, sessionId),
+      runsHere: (chat) => moveHost()?.hasSession(chat) ?? false, finished: () => this.#closedForGood,
+      after: (ms, fn) => this.#clock.setTimeout(fn, ms), log: (e, f) => this.o.log(e, f ?? {}),
+    });
     // WHY a note on disk and a start-up pass: a kill between learning of the move and ending the session must still end it (move-follow.ts)
     this.#handOver = new HandOver({
       dir: path.join(this.dir, 'handover'), app: () => moveHost(),
@@ -1641,12 +1652,7 @@ export class MeshService {
       moved: async (chat) => { this.#leaving.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       // WHY one loop per chat (review F5): a second ask for the same chat while the first still retries joins it instead of starting a parallel loop
-      openWatch: (chat, windowId, endedSessionId) => {
-        const going = this.#openWatching.get(chat); if (going) return going;
-        let lastRefusal = 'none';
-        const run = openWatchRetrying(async () => { const r = await activeMeshUi()?.openChat(chat, windowId ?? undefined, endedSessionId); if (r && !r.ok) lastRefusal = r.reason; return r; }, () => new Promise((res) => this.#clock.setTimeout(() => res(), 800)), undefined, () => this.#closedForGood, (sid) => { if (windowId !== null && endedSessionId) meshWatcher()?.endedInto?.(windowId, endedSessionId, sid); }, (reason, attempt) => this.o.log('handover-open-retry', { reason, attempt })).then((ok) => { if (!ok) this.o.log('handover-open-refused', { reason: lastRefusal }); return ok; }).finally(() => { this.#openWatching.delete(chat); });   // WHY the reason: run 11 said only "failed"
-        this.#openWatching.set(chat, run); return run;
-      },
+      openWatch: (chat, windowId, endedSessionId) => this.#watchOpens!.open(chat, windowId, endedSessionId),
     });
     this.bg('finish the sessions of chats that moved to another device (a kill left a note)', this.#handOver.resume());
   }
@@ -1739,7 +1745,7 @@ export class MeshService {
       },
       // WHY the fresh id when the transcript was placed BESIDE an older file: that is the file the app resumes (become-host.ts `beside`)
       log: (e, f) => this.o.log(e, f ?? {}),
-      afterStart: (c) => { meshWatcher()?.closeWatchesOf?.(c, meshHost()?.sessionIdForChat(c) ?? undefined); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice
+      afterStart: (c) => { const s = meshHost()?.sessionIdForChat(c) ?? undefined; meshWatcher()?.closeWatchesOf?.(c, s); if (s) this.shownHere(c, s); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice
       sessionIdOf: (c) => { const st = this.hostStatus(c); return st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1); },
     }, chat);
   }

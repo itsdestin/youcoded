@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openWatchRetrying } from '../../src/main/mesh/open-watch';
+import { openWatchRetrying, WatchOpens } from '../../src/main/mesh/open-watch';
 
 describe('showing a moved chat again on the device that runs it now', () => {
   it('waits for a copy that is not listed yet, and opens it when it is', async () => {
@@ -14,7 +14,7 @@ describe('showing a moved chat again on the device that runs it now', () => {
   });
   it('stops at once for a reason waiting cannot change', async () => {
     let asks = 0;
-    expect(await openWatchRetrying(async () => { asks++; return { ok: false as const, reason: 'device-offline' }; }, async () => undefined)).toBe(false);
+    expect(await openWatchRetrying(async () => { asks++; return { ok: false as const, reason: 'update-needed' }; }, async () => undefined)).toBe(false);
     expect(asks).toBe(1);
   });
   it('gives up after its tries when the copy never comes', async () => {
@@ -35,7 +35,7 @@ describe('openWatchRetrying names the new tab', () => {
     expect(await openWatchRetrying(async () => (++asks < 3 ? { ok: false as const, reason: 'copy-not-here-yet' } : { ok: true as const, sessionId: 'watch-1' }), async () => undefined, 6, () => false, (s) => told.push(s))).toBe(true);
     expect(told).toEqual(['watch-1']);
     const none: string[] = [];
-    expect(await openWatchRetrying(async () => ({ ok: false as const, reason: 'device-offline' }), async () => undefined, 6, () => false, (s) => none.push(s))).toBe(false);
+    expect(await openWatchRetrying(async () => ({ ok: false as const, reason: 'update-needed' }), async () => undefined, 6, () => false, (s) => none.push(s))).toBe(false);
     expect(none).toEqual([]);
   });
 });
@@ -112,5 +112,120 @@ describe('"Open chat" and the automatic open can never make two tabs for one cha
     expect(r.ok).toBe(false); expect(!r.ok && r.reason).toBe('id-clash');
     expect(sent.filter((s) => s.channel === IPC.SESSION_CREATED)).toHaveLength(1);
     expect(rc.owns('host-session-1')).toBe(true);
+  });
+});
+
+// Two-computer try F: the new device answered the first ask more than 5 s late ("host-offline"), and the open was never tried again.
+describe('a device that cannot be reached for a moment is waited for', () => {
+  it.each(['host-offline', 'connecting', 'device-offline'])('%s: asked again until it answers, however long (these do not use up the tries)', async (reason) => {
+    let asks = 0; const waited: string[] = [];
+    expect(await openWatchRetrying(async () => (++asks < 60 ? { ok: false as const, reason } : { ok: true as const }), async (r) => { waited.push(r ?? ''); }, 3)).toBe(true);
+    expect(asks).toBe(60);
+    expect(waited[0]).toBe(reason);
+  });
+});
+
+describe('WatchOpens: the pending open of a chat that moved away', () => {
+  const rig = () => {
+    const sleeps: Array<{ ms: number; fire: () => void }> = [];
+    const swaps: unknown[][] = []; const asks: Array<() => boolean> = [];
+    const st = { reply: { ok: false, reason: 'host-offline' } as { ok: true; sessionId: string } | { ok: false; reason: string }, runsHere: false };
+    const w = new WatchOpens({
+      open: async (_chat, _w, _ended, wanted) => { asks.push(wanted); return st.reply; },
+      swap: (...a) => { swaps.push(a); }, runsHere: () => st.runsHere, finished: () => false,
+      after: (ms, fn) => { sleeps.push({ ms, fire: fn }); return { cancel: () => undefined }; }, log: () => undefined,
+    });
+    const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+    const tick = async () => { sleeps.shift()?.fire(); await settle(); };
+    return { w, st, sleeps, swaps, asks, settle, tick };
+  };
+  it('answers the hand-over at once when unreachable, keeps asking more and more slowly, and swaps the tab when it opens', async () => {
+    const r = rig();
+    expect(await r.w.open('c', 3, 'old')).toBe(false);          // the hand-over is not held up
+    const waits: number[] = [];
+    for (let i = 0; i < 8; i++) { waits.push(r.sleeps[0].ms); await r.tick(); }
+    expect(waits.slice(0, 3)).toEqual([800, 1600, 3200]);
+    expect(Math.max(...waits)).toBe(30_000);
+    r.st.reply = { ok: true, sessionId: 'watch-1' };
+    await r.tick();
+    expect(r.swaps).toEqual([[3, 'old', 'watch-1']]);
+    expect(r.sleeps).toEqual([]);
+  });
+  it('the device coming back on ends the wait at once', async () => {
+    const r = rig();
+    await r.w.open('c', 3, 'old');
+    r.st.reply = { ok: true, sessionId: 'watch-1' };
+    r.w.wake(); await r.settle();
+    expect(r.swaps).toEqual([[3, 'old', 'watch-1']]);
+  });
+  it('the person closes the old tab: nothing more is asked, and an answer on its way is not wanted', async () => {
+    const r = rig();
+    await r.w.open('c', 3, 'old');
+    r.w.tabClosed('old'); await r.settle();
+    expect(r.asks[0]()).toBe(false);
+    await r.tick();
+    expect(r.asks.length).toBe(1);
+    expect(r.swaps).toEqual([]);
+  });
+  it('the chat is opened another way, or taken back: the pending open stops and the old tab gives way to that tab', async () => {
+    const r = rig();
+    await r.w.open('c', 3, 'old');
+    r.w.shownHere('c', 'other-tab'); await r.settle();
+    expect(r.swaps).toEqual([[3, 'old', 'other-tab']]);
+    expect(r.asks[0]()).toBe(false);
+    await r.tick();
+    expect(r.asks.length).toBe(1);
+  });
+  it('a late event of the ended session itself changes nothing', async () => {
+    const r = rig();
+    await r.w.open('c', 3, 'old');
+    r.w.shownHere('c', 'old');
+    expect(r.swaps).toEqual([]);
+    expect(r.asks[0]()).toBe(true);
+  });
+  it('a chat that runs here again is not asked about again', async () => {
+    const r = rig();
+    await r.w.open('c', 3, 'old');
+    r.st.runsHere = true;
+    await r.tick();
+    expect(r.asks.length).toBe(1);
+  });
+  it('a chat moved away a second time starts a fresh open for its new old tab', async () => {
+    const r = rig();
+    await r.w.open('c', 3, 'old');
+    await r.w.open('c', 3, 'old-2');
+    expect(r.asks[0]()).toBe(false);
+    r.st.reply = { ok: true, sessionId: 'watch-1' };
+    r.w.wake(); await r.settle();
+    expect(r.swaps).toEqual([[3, 'old-2', 'watch-1']]);
+  });
+});
+
+describe('RemoteChats.show for an open nobody waits for any more', () => {
+  const proxy = () => ({
+    version: 'v1', hostDevice: 'd', state: 'live', closed: 0, subs: [] as Array<{ onOpen(r: unknown): void }>,
+    subscribe(l: { onOpen(r: unknown): void }) { this.subs.push(l); return () => undefined; }, close() { this.closed++; },
+    fill() { for (const l of [...this.subs]) l.onOpen({ ok: true, hostSessionId: 's1', before: [], after: [], headSeq: 0 }); },
+  });
+  const chats = async () => {
+    const { AudienceFills } = await import('../../src/main/audience-fill');
+    const { RemoteChats } = await import('../../src/main/mesh-remote-chats');
+    const sent: string[] = [];
+    return { sent, rc: new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel) => { sent.push(channel); }, isLocalSession: () => false, defaultWindowId: () => 7 }) };
+  };
+  it('announces no tab and lets the watch go', async () => {
+    const { rc, sent } = await chats(); const p = proxy();
+    const run = rc.show(p as never, { stillWanted: () => false });
+    p.fill();
+    expect(await run).toEqual({ ok: false, reason: 'not-wanted' });
+    expect(sent).toEqual([]); expect(p.closed).toBe(1);
+  });
+  it('two opens in flight of one watch: one tab, and the second does not close the first one\u2019s watch', async () => {
+    const { rc } = await chats(); const p = proxy();
+    const a = rc.show(p as never, {}); const b = rc.show(p as never, {});
+    p.fill();
+    expect((await a).ok).toBe(true);
+    expect(await b).toEqual({ ok: false, reason: 'id-clash' });
+    expect(p.closed).toBe(0);
   });
 });

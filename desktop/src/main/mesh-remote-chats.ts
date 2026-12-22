@@ -150,7 +150,7 @@ export class RemoteChats {
    * Show a chat that runs on another device in a window: waits for the host's first fill, then announces the chat to the window as an ordinary new session. Fails by name
    * when the host will not serve it (not hosted, gone, too old, unreachable) and closes the proxy so nothing keeps listening.
    */
-  async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native'; replacesTab?: string } = {}): Promise<ShowResult> {
+  async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native'; replacesTab?: string; /** asked once the device answered: false = the open is no longer wanted */ stillWanted?: () => boolean } = {}): Promise<ShowResult> {
     const windowId = o.windowId ?? this.#d.defaultWindowId();
     if (windowId == null) { proxy.close(); return { ok: false, reason: 'no-window' }; }
     // WHY first (one tab per chat): the watching client hands out the SAME proxy for a version it already watches. A second show of it ("Open chat" and the automatic open of a moved chat racing) would wait for a fill that never comes again, and must never announce a second tab.
@@ -166,7 +166,11 @@ export class RemoteChats {
       });
       if (proxy.state !== 'connecting' && proxy.state !== 'live') finish({ reason: proxy.state });
     });
+    // WHY looked at again after the wait: a second open of the same watch (the automatic one and the person's own) may have announced its tab meanwhile; the shared proxy is that tab's now and is not closed
+    if ([...this.#by.values()].some((e) => e.proxy === proxy)) return { ok: false, reason: 'id-clash' };
     if ('reason' in filled) { proxy.close(); return { ok: false, reason: filled.reason }; }
+    // WHY here: the fill can take many seconds, in which the person may close the old tab or take the chat back; a tab announced then would appear out of nowhere
+    if (o.stillWanted && !o.stillWanted()) { proxy.close(); return { ok: false, reason: 'not-wanted' }; }
     const sessionId = filled.reply.hostSessionId;
     if (!sessionId) { proxy.close(); return { ok: false, reason: 'host-did-not-name-the-session' }; }
     if (this.#d.isLocalSession(sessionId) || this.#by.has(sessionId)) { proxy.close(); return { ok: false, reason: 'id-clash' }; }

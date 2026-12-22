@@ -75,7 +75,11 @@ export function claimDraftForChat(chat: string | undefined, tab: string): void {
 }
 
 /** The engine ended tab `id`. */
-export function noteEnded(id: string): void { if (id) { ended.add(id); bound(ended); } }
+export function noteEnded(id: string): void { if (id) { ended.add(id); bound(ended); tellEnded(); } }
+// WHY a subscription: a chip that names where the chat runs must redraw when a tab that stays on screen loses its session (a hand-over)
+const endedListeners = new Set<() => void>();
+const tellEnded = (): void => { for (const l of [...endedListeners]) l(); };
+export function subscribeEnded(l: () => void): () => void { endedListeners.add(l); return () => { endedListeners.delete(l); }; }
 /** True when the engine ended this tab's session and nothing has started under the id since. */
 export function isGone(id: string): boolean { return ended.has(id); }
 
@@ -90,7 +94,7 @@ export function syncTabs(ids: readonly string[]): void {
   known = now;
 }
 /** A session was announced under an id that is already listed (a resumed chat reusing its id): it is running, whatever an earlier end said. */
-export function noteStarted(id: string): void { ended.delete(id); }
+export function noteStarted(id: string): void { if (ended.delete(id)) tellEnded(); }
 
 /** Test seam: forget everything. */
 export function resetChatDraftForTests(): void { keyOf.clear(); shownBy.clear(); ended.clear(); ports.clear(); orphans.clear(); known = new Set(); }

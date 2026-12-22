@@ -14,6 +14,7 @@ import StatusBar from '../src/renderer/components/StatusBar';
 import { MeshDeviceChipGate, MeshWatchStripGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
 import { applyWatchState, resetWatchStates } from '../src/renderer/state/watch-state';
 import { noteNotSent, resetNotSent } from '../src/renderer/state/watch-not-sent';
+import { noteEnded, noteStarted } from '../src/renderer/state/chat-draft';
 import { makeStoreWrapper } from './helpers/chat-store-harness';
 import type { MeshContinueResult, MeshDeviceRow, MeshState } from '../src/shared/mesh-devices-types';
 
@@ -62,6 +63,14 @@ describe('the device chip in the status bar', () => {
     const modelChip = model.closest('[data-model-chip]')!;
     // (the chip is the trigger of the shared Menu, whose wrapper is what sits in the row)
     expect(modelChip.nextElementSibling).toBe(chip.closest('[data-device-chip]')!.parentElement);
+  });
+  it('names no device for a tab whose chat moved away (it must not read This computer)', async () => {
+    bar();
+    await screen.findByText('This computer');
+    act(() => { noteEnded(SID); });
+    expect(screen.queryByText('This computer')).not.toBeInTheDocument();
+    act(() => { noteStarted(SID); });
+    expect(screen.getByText('This computer')).toBeInTheDocument();
   });
   it('names the device a watched chat runs on', async () => {
     watch('live');

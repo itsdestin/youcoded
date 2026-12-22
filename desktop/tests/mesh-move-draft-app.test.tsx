@@ -74,4 +74,38 @@ describe('a chat taken to another device, seen by the window that lost it (whole
     await events(order);
     expect(composer().value).toBe('DRAFT-L3');
   });
+
+  // Two-computer try F: the watch tab came long after the old tab's session had ended (the other device was slow to answer).
+  const endForMove = async (old: string) => { await act(async () => { fireBridge('sessionDestroyed', old, 0, null, true, 'claude-code:moved-chat'); }); await app.wait(100); };
+  const open = async (info: Record<string, unknown>) => {
+    await act(async () => { fireBridge('sessionCreated', info); });
+    await act(async () => { fireBridge('hookEvent', { type: 'SessionStart', sessionId: WATCH.id, payload: {} }); });
+    await app.wait(100);
+  };
+  const handedOver = async (old: string) => { await act(async () => { fireBridge('sessionHandedOver', old, WATCH.id); }); await app.wait(500); };
+
+  it('a late watch tab does not pull a person who has since gone to another chat', async () => {
+    const [x, y] = app.sessionIds;
+    await app.switchTo(x); await app.type('DRAFT-F1');
+    await endForMove(x);                             // the old tab was on screen when its session ended ...
+    await app.switchTo(y); await app.wait(20_000);   // ... and the person left it while the open was still waiting
+    await open({ ...WATCH, replacesTab: x });
+    await handedOver(x);
+    expect(app.visibleId()).toBe(y);
+    expect(composer().value).toBe('');
+    await app.switchTo(WATCH.id);
+    expect(composer().value).toBe('DRAFT-F1');
+  });
+
+  it('a chat the person opens themselves while its old tab waits: they stay on the tab they opened', async () => {
+    const [x, y] = app.sessionIds;
+    await app.switchTo(x); await app.type('DRAFT-F2');
+    await endForMove(x); await app.switchTo(y); await app.wait(5000);
+    await open(WATCH);                               // no replacesTab: it came from the list
+    expect(app.visibleId()).toBe(WATCH.id);
+    await handedOver(x);                             // the main process then says which old tab it replaces
+    expect(app.visibleId()).toBe(WATCH.id);
+    expect(composer().value).toBe('DRAFT-F2');       // the new tab is on screen with the chat's own words
+  });
 });
+

@@ -272,7 +272,7 @@ export class MeshDevicesUi {
    * Show a chat that runs on another device that is ON, in the window that asked (the app then selects it, like any chat it is told about). Named failure otherwise.
    * WHY it asks the facts again: the list may be minutes old; a chat whose device went off meanwhile must not be watched (the person is shown the offline popup instead, `device-offline`).
    */
-  async openChat(chatId: string, windowId?: number, replacesTab?: string): Promise<MeshOpenChatResult> {
+  async openChat(chatId: string, windowId?: number, replacesTab?: string, stillWanted?: () => boolean): Promise<MeshOpenChatResult> {
     const svc = this.#svc;
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     if (!f) return { ok: false, reason: 'no-such-chat' };
@@ -286,10 +286,14 @@ export class MeshDevicesUi {
     if (!app) return { ok: false, reason: 'not-available' };
     if (!version) return { ok: false, reason: 'copy-not-here-yet' };
     // WHY `cwd` and `provider` ride along: the window's list names the chat's folder and runtime (RemoteChats.show accepts both; the seam's narrower type predates them).
-    const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: f.runtime === 'native' ? 'native' as const : 'claude' as const, ...(replacesTab ? { replacesTab } : {}) };
+    const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: f.runtime === 'native' ? 'native' as const : 'claude' as const, ...(replacesTab ? { replacesTab } : {}), ...(stillWanted ? { stillWanted } : {}) };
     const r = await app.show(svc.watchChat(f.device, version), o);
+    // WHY: the person opened the chat themselves (the list, or the old tab's button) while its automatic open was still waiting: that one stops, and the old tab gives way to this one
+    if (r.ok && !replacesTab) svc.shownHere?.(chatId, r.sessionId);
     return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };
   }
+  /** The person closed a tab: no new tab is wanted for a moved chat whose old tab that was. */
+  tabClosed(sessionId: string): void { this.#svc.tabClosed?.(sessionId); }
   /** Show the chat a watched VERSION belongs to again, on the device that runs it now (a chat that moved while a window watched it). */
   async reopenVersion(version: string, windowId: number): Promise<MeshOpenChatResult> {
     const chat = this.#svc.chatOfVersion(version);

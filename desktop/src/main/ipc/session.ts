@@ -184,6 +184,8 @@ async function closeSession(sessionId: string, userClose: boolean): Promise<bool
     log('INFO', 'Mesh', `close asked of the device running the chat (open not known here): ${r.ok ? 'done' : `not done (${r.reason})`}`);
     if (!r.ok) reportFailure({ what: 'close the chat on the device running it (this tab is closed; the chat may still be open there)', cause: r.reason, where: 'mesh.chat-closed' });
   }
+  // WHY every close and not only the person's: this is the only door that closes a moved chat's leftover tab (the hand-over itself ends sessions without it), and its pending open must stop with it
+  activeMeshUi()?.tabClosed?.(sessionId);
   if (watched) { w!.close(sessionId); closed = true; } else closed = await ops().destroySession(sessionId);
   // WHY a line for every decision (a close that never reached the other device left no trace): ids are cut short, no chat text.
   log('INFO', 'Mesh', `close requested: travels=${userClose && !!ui}, chat known=${!!chat}, open known=${!!instance}, closed here=${closed}`);

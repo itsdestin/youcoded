@@ -3,10 +3,13 @@
 const OPEN_WATCH_TRIES = 40;
 /** How many `gone` answers are waited out (5 asks, four 0.8 s waits between them: about 3.2 s at the caller's pace) before it is believed. WHY small: `gone` is only the new device's session not being up for a moment; a chat that really was closed there stays gone, and the old tab that stays behind says so and offers to open the chat (App.tsx). */
 const GONE_TRIES = 5;
+/** WHY these are waited for without using up the tries (two-computer try F: the new device's first fill came more than 5 s late on a loaded machine, "host-offline", and the old tab was left for good): the hand-over has just
+ *  happened, so the other device exists and will answer; only the link is slow or down. The caller spaces these out and stops the loop when nobody wants the tab any more. */
+const UNREACHABLE = new Set(['host-offline', 'connecting', 'device-offline']);
 /** Asks `open` up to `tries` times. true when it opened. A reason that waiting cannot change ends it at once (false); `runs-here`, `no-such-chat`, `not-available` and `copy-not-here-yet` are waited for. */
-export async function openWatchRetrying(open: () => Promise<{ ok: true; sessionId?: string } | { ok: false; reason: string } | undefined>, wait: () => Promise<void>, tries = OPEN_WATCH_TRIES, finished: () => boolean = () => false, /** told the new tab's id once it opened (so the window can carry the old tab's typed text there) */ opened?: (sessionId: string) => void, /** told each time a refused open is about to be asked again (reason, attempt number): the rig and a person reading the log can see retries happen */ retrying?: (reason: string, attempt: number) => void): Promise<boolean> {
+export async function openWatchRetrying(open: () => Promise<{ ok: true; sessionId?: string } | { ok: false; reason: string } | undefined>, wait: (reason?: string) => Promise<void>, tries = OPEN_WATCH_TRIES, finished: () => boolean = () => false, /** told the new tab's id once it opened (so the window can carry the old tab's typed text there) */ opened?: (sessionId: string) => void, /** told each time a refused open is about to be asked again (reason, attempt number): the rig and a person reading the log can see retries happen */ retrying?: (reason: string, attempt: number) => void): Promise<boolean> {
   let goneTries = 0;
-  for (let i = 0; i < tries; i++) {
+  for (let i = 0, asked = 0; i < tries;) {
     // WHY (review F5): a service that has stopped has nothing to open and must not be asked again, nor keep its timers alive
     if (finished()) return false;
     const r = await open();
@@ -14,10 +17,89 @@ export async function openWatchRetrying(open: () => Promise<{ ok: true; sessionI
     // WHY copy-not-here-yet is waited for (review): the control log names the new device before its copy is announced here; that is a moment's difference, not a refusal
     // WHY `gone` is waited for, but only briefly (two-computer rig M4: the open was refused "gone" 140 ms after the session ended, and the window was left with no tab): right after a hand-over the new device may not have started its own
     // session yet, so it answers "the host does not have this chat" for a moment. That is the same kind of late arrival as the copy above. It is bounded (GONE_TRIES) because a chat that really was closed there is gone for good.
+    const unreachable = !!r && UNREACHABLE.has(r.reason);
     if (r && r.reason === 'gone') { if (++goneTries >= GONE_TRIES) return false; }
-    else if (r && r.reason !== 'runs-here' && r.reason !== 'no-such-chat' && r.reason !== 'not-available' && r.reason !== 'copy-not-here-yet') return false;
-    retrying?.(r?.reason ?? 'no-answer', i + 1);
-    await wait();
+    else if (r && !unreachable && r.reason !== 'runs-here' && r.reason !== 'no-such-chat' && r.reason !== 'not-available' && r.reason !== 'copy-not-here-yet') return false;
+    retrying?.(r?.reason ?? 'no-answer', ++asked);
+    if (!unreachable) i++;
+    await wait(r?.reason);
   }
   return false;
+}
+
+type OpenResult = { ok: true; sessionId?: string } | { ok: false; reason: string } | undefined;
+export interface WatchOpensDeps {
+  /** Show the chat where it runs now. `wanted` is asked again once the other device answered: false = announce no tab. */
+  open(chat: string, windowId: number | null, endedSessionId: string | undefined, wanted: () => boolean): Promise<OpenResult>;
+  /** Tell the window which tab now shows the chat the ended tab showed. */
+  swap(windowId: number, endedSessionId: string, sessionId: string): void;
+  /** Does a session of the chat run on this device again? */
+  runsHere(chat: string): boolean;
+  /** The service has stopped. */
+  finished(): boolean;
+  after(ms: number, fn: () => void): { cancel(): void };
+  log(event: string, fields?: Record<string, string | number>): void;
+}
+interface Waiting { chat: string; windowId: number | null; ended: string | undefined; cancelled: boolean; wake: (() => void) | null; run: Promise<boolean> }
+const PAUSE_MS = 800;
+/** The longest pause between asks of a device that cannot be reached. A device coming back on ends a pause early (`wake`). */
+const UNREACHABLE_PAUSE_MAX_MS = 30_000;
+
+/**
+ * The open that follows a hand-over, one per chat, and everything that can end it: it opened, the person closed the old tab, the chat was shown here another way (opened from a list, or taken back), or it moved away again.
+ * WHY `open` answers as soon as the device is unreachable and goes on by itself: the hand-over waits for this answer before it forgets its note and takes the next move of the chat; a wait of minutes there would
+ * leave a chat that came back and moved again running on two devices.
+ */
+export class WatchOpens {
+  readonly #by = new Map<string, Waiting>();
+  constructor(private readonly d: WatchOpensDeps) {}
+
+  open(chat: string, windowId: number | null, endedSessionId?: string): Promise<boolean> {
+    const going = this.#by.get(chat);
+    // WHY joined only for the same old tab: a chat that came back and moved again has another old tab, and the earlier loop would swap the wrong one
+    if (going && going.ended === endedSessionId && !going.cancelled) return going.run;
+    if (going) this.#cancel(going);
+    const w: Waiting = { chat, windowId, ended: endedSessionId, cancelled: false, wake: null, run: Promise.resolve(false) };
+    this.#by.set(chat, w);
+    const over = (): boolean => this.d.finished() || w.cancelled || this.d.runsHere(chat);
+    let answer!: (ok: boolean) => void;
+    w.run = new Promise<boolean>((res) => { answer = res; });
+    let pause = PAUSE_MS; let lastRefusal = 'none';
+    void openWatchRetrying(
+      async () => { const r = await this.d.open(chat, windowId, endedSessionId, () => !over()); if (r && !r.ok) lastRefusal = r.reason; return r; },
+      (reason) => new Promise<void>((res) => {
+        const slow = !!reason && UNREACHABLE.has(reason);
+        const ms = slow ? pause : PAUSE_MS;
+        if (slow) { pause = Math.min(pause * 2, UNREACHABLE_PAUSE_MAX_MS); answer(false); }
+        const timer = this.d.after(ms, () => done());
+        const done = (): void => { w.wake = null; timer.cancel(); res(); };
+        w.wake = done;
+      }),
+      undefined, over,
+      (sessionId) => { this.#by.delete(chat); if (windowId !== null && endedSessionId) this.d.swap(windowId, endedSessionId, sessionId); },
+      (reason, attempt) => this.d.log('handover-open-retry', { reason, attempt }),
+    ).then((ok) => {
+      // WHY the entry stays after a refusal: the old tab is still there, and `shownHere` must still be able to replace it
+      if (!ok && !over()) this.d.log('handover-open-refused', { reason: lastRefusal });
+      answer(ok);
+    }, () => { this.d.log('handover-open-threw'); answer(false); /* benign: the old tab stays and says the chat moved, with its own button to open it */ });
+    return w.run;
+  }
+
+  /** A tab of `chat` is on screen by another route (opened from a list or the old tab's button, or the chat runs here again): the pending open stops and the old tab gives way to it. */
+  shownHere(chat: string, sessionId: string): void {
+    const w = this.#by.get(chat);
+    // WHY the ended session itself is ignored: a last event of the dying session must not stop the open that replaces it
+    if (!w || sessionId === w.ended) return;
+    this.#by.delete(chat); this.#cancel(w);
+    if (w.windowId !== null && w.ended) this.d.swap(w.windowId, w.ended, sessionId);
+  }
+  /** The person closed a tab: if it was the old tab of a moved chat, no new tab is wanted. */
+  tabClosed(sessionId: string): void {
+    for (const [chat, w] of this.#by) if (w.ended === sessionId) { this.#by.delete(chat); this.#cancel(w); }
+  }
+  /** Another device came on, or the connection is back: ask now instead of at the end of the pause. */
+  wake(): void { for (const w of this.#by.values()) w.wake?.(); }
+  close(): void { for (const w of this.#by.values()) this.#cancel(w); this.#by.clear(); }
+  #cancel(w: Waiting): void { w.cancelled = true; w.wake?.(); }
 }
