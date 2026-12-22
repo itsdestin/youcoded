@@ -239,6 +239,26 @@ describe('registered holder handoff', () => {
   });
 });
 
+describe('a Claude Code chat that exits', () => {
+  it.each([[1, [{ claudeSessionId: 'c1', projectSlug: '-tmp', projectPath: '/tmp' }]], [0, []]])(
+    'tells the screen which conversation to resume only after a crash (exit %i)', async (code, extra) => {
+      const ipc = { handle: vi.fn(), on: vi.fn() };
+      const info = { id: 'desktop-c1', provider: 'claude', cwd: '/tmp', status: 'active' };
+      const manager = {
+        createSession: vi.fn(() => info), getSession: vi.fn(() => info), listSessions: vi.fn(() => [info]),
+        destroySession: vi.fn(() => true), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+      };
+      const send = vi.fn();
+      registerWithRuntime(registerIpcHandlers, ipc as any, manager as any,
+        { webContents: { send }, isDestroyed: () => false } as any,
+        { configStore: { getPackages: vi.fn(() => ({})) } } as any);
+      const open = (ipc.handle as any).mock.calls.find((c: any) => c[0] === 'session:create')[1];
+      await open({ sender: { id: 1 } }, { name: 'Resume', cwd: '/tmp', skipPermissions: false, resumeSessionId: 'c1' });
+      for (const [, exit] of manager.on.mock.calls.filter((c: any) => c[0] === 'session-exit')) exit(info.id, code, 'claude', '/tmp');
+      expect(send.mock.calls.find((c) => c[0] === 'session:destroyed')).toEqual(['session:destroyed', info.id, code, ...extra]);
+    });
+});
+
 describe('session:create resumed admission', () => {
   it.each(['stops', 'fails'])('ordinary native exit %s before releasing or reopening', async (outcome) => {
     const { NativeSessionHost } = await import('../src/main/harness/native-session-host');
