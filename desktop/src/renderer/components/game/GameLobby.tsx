@@ -248,7 +248,7 @@ function JoiningScreen({ connection }: { connection: GameConnection }) {
   useEffect(() => {
     if (timedOut) {
       connection.leaveGame();
-      dispatch({ type: 'RETURN_TO_LOBBY' });
+      dispatch({ type: 'RETURN_TO_LOBBY', notice: "The game didn't start." });
     }
   }, [timedOut, connection, dispatch]);
 

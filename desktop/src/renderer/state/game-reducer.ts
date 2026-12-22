@@ -188,6 +188,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         opponentDisconnected: false,
         partyError: null,
         roomEnded: null,
+        lobbyNotice: action.notice ?? state.lobbyNotice,
       };
 
     case 'CHALLENGE_RECEIVED':
