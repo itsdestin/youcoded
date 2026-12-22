@@ -145,7 +145,7 @@ export function createSystemMocks(ctx: MockContext) {
         localStorage.setItem('youcoded-tips-armed', '1');
         if (guideFlag.startsWith('tip:')) setTimeout(() => triggerTip(guideFlag.slice(4)), 1500);
       }
-    } catch { /* the workbench can live without it */ }
+    } catch { /* benign: the workbench works without it */ }
   }
   // `?claudeInstall=installing`, `?localFit=tight`, `?localDownload=downloading
   // stopped`.

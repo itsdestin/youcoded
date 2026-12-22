@@ -1437,9 +1437,6 @@
   "renderer/dev/workbench/install-mock.ts": {
     "presetStatusBarWidgets": 1
   },
-  "renderer/dev/workbench/mock-shim.ts": {
-    "handWritten": 2
-  },
   "renderer/dev/workbench/mockups/BuddyChatScreen.tsx": {
     "<top-level>": 1
   },

@@ -260,7 +260,7 @@ export function createFileMocks(ctx: MockContext) {
         'pv-openrouter:openai/gpt-5',
       ]));
     }
-  } catch { /* storage blocked: the picker opens empty */ }
+  } catch { /* benign: storage blocked, so the picker opens empty */ }
   // Without these, Project View and the panel are empty: `[]` is not `{ ok, projects }`. Edits are kept in
   // memory only.
   const EDITED_ARTIFACTS = new Map<string, string>();
