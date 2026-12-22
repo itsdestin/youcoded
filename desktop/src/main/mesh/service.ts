@@ -1365,7 +1365,8 @@ export class MeshService {
         this.o.onHostReady?.({ chat, file: r.file, lines: r.lines, version: r.version, outcome: r.outcome, ...(r.beside ? { beside: r.beside } : {}) });
       } else if (r.outcome === 'already-placed') { if (r.beside) await this.#feed?.rebind(chat); this.o.onHostReady?.({ chat, file: r.file, lines: 0, version: r.version ?? '', outcome: r.outcome, ...(r.beside ? { beside: r.beside } : {}) }); }
       // WHY told again once the file is there (live run 12): the first tell (start of onControlChanged) comes BEFORE placing, so a Resume row that said "not synced yet" would stay so until some other change; the windows ask again now
-      if (r.outcome === 'placed' || r.outcome === 'already-placed') this.o.onChatsChange?.();
+      // WHY the record listeners are told too: the chat's entries arrived before its file existed, and its pin, complete, tags and note are written into records only for a file that is here
+      if (r.outcome === 'placed' || r.outcome === 'already-placed') { this.tellRecordListeners(chat); this.o.onChatsChange?.(); }
     };
     const p = this.#hostChain.then(run, run);
     this.#hostChain = p.catch(() => undefined); /* benign: p itself is returned to the caller; this copy only keeps one failure from blocking the next */
@@ -2440,6 +2441,8 @@ export class MeshService {
     return this.#feed.hasFile(chat);
   }
   #feedAt = 0;
+  /** hasChatFile without its "not looked yet, so assume yes": only true once a file has really been seen. WHY: the records bridge creates a chat's record on this answer. */
+  holdsChatFile(chat: string): boolean { return this.#boundFile.has(chat) || !!this.#feed?.hasFile(chat); }
   /** The app resumed `chat` here and Claude Code wrote the session into a NEW file (it copies the resumed file under a fresh session id and writes every later turn there; run 12). That file IS the chat's
    *  file from now on: the feed follows it into this device's version of the chat, so the chat's newest copy (what the next move names, what watchers show) is the one that holds the new turns.
    *  WHY: without this the new file was read as a chat of its own, the chat's version stayed at the placed lines, and the next move resumed from those (every turn since was lost). Only while the chat runs here.
@@ -2651,8 +2654,8 @@ export class MeshService {
   }
   /** Every personal record key that has entries, with its folded settings. */
   async recordSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>> { return this.#records ? (await this.#records.rows()).map((r) => ({ key: r.chat, settings: { ...r.settings } })) : []; }
-  /** Every chat that has a folded note (or any chat setting), for applying notes to this device's own records. */
-  async chatSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>> { return this.#ctl ? (await this.#ctl.rows()).filter((r) => Object.keys(r.settings).length > 0).map((r) => ({ key: r.chat, settings: { ...r.settings } })) : []; }
+  /** Every chat that has a note, a chat setting or a flag, for applying them to this device's own records. */
+  async chatSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>> { return this.#ctl ? (await this.#ctl.rows()).filter((r) => Object.keys(r.settings).length > 0 || Object.keys(r.flags).length > 0).map((r) => ({ key: r.chat, settings: { ...r.settings } })) : []; }
   /** Be told when a record or chat setting may have changed (an entry made here or arrived). Returns the way to stop. */
   private tellRecordListeners(key: string): void {
     for (const l of this.#recordListeners) { try { l(key); } catch (cause) { reportFailure({ what: 'apply a tag, project or note change from another device (it applies at the next change)', cause, where: 'mesh.records' }); } }

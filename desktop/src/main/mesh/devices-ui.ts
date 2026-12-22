@@ -639,6 +639,8 @@ export class MeshDevicesUi {
   /** A rename / flag made from another device lands in the control log, so every device's Resume list shows it (the same entries a rename made here would write). Throws by name when the log is not running. */
   renameChat(chatId: string, title: string): Promise<void> { return this.#svc.renameChat(chatId, title); }
   flagChat(chatId: string, name: string, on: boolean): Promise<void> { return this.#svc.flagChat(chatId, name, on); }
+  placedSessionOf(chat: string): string | null { return this.#svc.placedSessionOf(chat); }
+  holdsChatFile(chat: string): boolean { return this.#svc.holdsChatFile(chat); }
   /** Settings and personal records (tags, projects, notes) as the Mesh holds them; see MeshService.setSetting. The app's records bridge (mesh-records-bridge.ts) is the only caller. */
   /** The Mesh's id for the chat a (possibly placed, freshly named) conversation id belongs to. */
   chatKeyFor(kind: 'claude-code' | 'native', conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }

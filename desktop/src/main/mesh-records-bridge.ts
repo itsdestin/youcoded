@@ -33,6 +33,10 @@ export interface RecordsMesh {
   /** The flags the log holds for a chat (`tag:<id>` among them). */
   flagsOf(chat: string): Promise<Record<string, boolean>>;
   flagChat(chatId: string, name: string, on: boolean): Promise<void>;
+  /** The session id of the file this device placed the chat in under a fresh name (MeshService.placedSessionOf), or null. */
+  placedSessionOf?(chat: string): string | null;
+  /** Is a transcript file of this chat known to be on this device (MeshService.holdsChatFile)? Never guesses yes. */
+  holdsChatFile?(chat: string): boolean;
   /** Carry the personal Pages folder between devices (MeshService.syncPersonalPages). Absent in a test double that has no files. */
   syncPersonalPages?(folder: string): Promise<boolean>;
 }
@@ -45,7 +49,7 @@ export interface RecordsBridgeDeps {
   /** Where a chat's own effort / Fast mode are kept on this device (default: chat-modes.ts). A test runs two devices in one process, so each gets its own. */
   chatModes?: { of(id: string): Promise<ChatModes>; apply(id: string, patch: ChatModes): Promise<boolean> };
   /** Told after a file changed because of another device, so the screens that show it ask again. */
-  refreshed?: (what: 'tags' | 'projects' | 'notes', detail?: { sessionId: string; note: string }) => void;
+  refreshed?: (what: 'tags' | 'projects' | 'notes' | 'flags', detail?: { sessionId: string; note?: string; flag?: string; value?: boolean }) => void;
 }
 
 const chatParts = (chat: string): { provider: 'claude' | 'native'; id: string } | null => {
@@ -79,7 +83,26 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       const root = d.personalRoot(); const name = recordIdOf(key); if (!root || !name) return;
       const s = await mesh.settingsOf(key);
       if (await applyRemoteProject(root, name, repoNameForSpace({ id: `project:${name}`, kind: 'project', root: '' }), { displayName: asText(s.displayName), description: asText(s.description), stopped: asBool(s.stopped), removed: asBool(s.removed) }, now())) d.refreshed?.('projects');
-    } else if (scope === 'chat') { await applyNote(key); await applyChatModesOf(key); }
+    } else if (scope === 'chat') { await applyNote(key); await applyChatModesOf(key); await applyFlags(key); }
+  }
+  // Pin, complete and tags, written into this device's record like the note, so every screen reads one answer and a chat that moves here keeps them.
+  // A flag the Mesh has never said anything about is left as the record has it. A chat with no record gets one only when its file is on this device
+  // (a chat just taken over may not have one yet); otherwise it would be a blank "phantom" (see applyNote).
+  async function applyFlags(chat: string): Promise<void> {
+    const p = chatParts(chat); const store = d.store(); if (!p || !store) return;
+    const flags = Object.entries(await mesh.flagsOf(chat)).filter(([name]) => name === 'priority' || name === 'complete' || name.startsWith('tag:'));
+    if (flags.length === 0) return;
+    const placed = mesh.placedSessionOf?.(chat) ?? null;
+    const fileHere = mesh.holdsChatFile?.(chat) ?? false;
+    for (const id of new Set([p.id, ...(placed ? [placed] : [])])) {
+      const rec = await store.get(p.provider, id);
+      if (!rec && !(fileHere && id === (placed ?? p.id))) continue;
+      for (const [name, on] of flags) {
+        if ((rec?.flags?.[name]?.value ?? false) === on) continue;
+        await store.setFlag(p.provider, id, name, on);
+        d.refreshed?.('flags', { sessionId: id, flag: name, value: on });
+      }
+    }
   }
   // A chat's own effort level and Fast mode (chat-modes.ts). Written into this device's copy only; the device that RUNS the chat types them into Claude Code when it starts (ipc-handlers.ts), so nothing here touches a live session.
   // A Claude Code chat only (an assistant chat has neither setting). A value that is not a known level is ignored (the Mesh reader already refuses it; this is the second lock).
@@ -145,13 +168,12 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       await putField(key, await mesh.settingsOf(key), await mesh.settingTimesOf(key), { field: 'note', value: rec.note, at: Number.isNaN(at) ? 0 : at }, false);
     }
   }
-  // WHY the tags a chat already carries go in once too (2026-12-19, follow-up to the row-tags fix): a row for a chat hosted elsewhere shows the log's tags as soon as the log holds ANY tag for it, so a tag this device had put on the chat before
-  // the Mesh existed (or while offline) would vanish from that row. Only a tag the log has NEVER said anything about is written (as ON): once the log has a value for it, that value stands (a flag has no readable time to compare, so
-  // the log is taken as the newer; a live toggle is written the moment it is made, so only an edit made while this device could not reach the log is ever in doubt). A tag that is off here writes nothing (absent already reads as off).
-  async function importChatTags(): Promise<void> {
+  // WHY the pin, complete and tags a chat already carries go in once too: records no longer travel by themselves, so one set before this device had the Mesh would never reach another device. Only a flag the log has NEVER said anything about is written (as ON): once the log has a value for it, that value stands (a flag has no readable time to compare, so
+  // the log is taken as the newer; a live toggle is written the moment it is made, so only an edit made while this device could not reach the log is ever in doubt). A flag that is off here writes nothing (absent already reads as off).
+  async function importChatFlags(): Promise<void> {
     const store = d.store(); if (!store) return;
     for (const provider of ['claude', 'native'] as const) for (const rec of await store.list(provider)) {
-      const on = Object.entries(rec.flags ?? {}).filter(([k, v]) => k.startsWith('tag:') && v.value === true).map(([k]) => k);
+      const on = Object.entries(rec.flags ?? {}).filter(([k, v]) => (k === 'priority' || k === 'complete' || k.startsWith('tag:')) && v.value === true).map(([k]) => k);
       if (on.length === 0) continue;
       const key = `${provider === 'native' ? 'native' : 'claude-code'}:${rec.id}`;
       if (!(await mesh.knowsChat(key))) continue;
@@ -173,12 +195,12 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   }
   async function applyAll(): Promise<void> {
     for (const r of await mesh.recordSettings()) await applyKey(r.key);
-    for (const c of await mesh.chatSettings()) { await applyNote(c.key); await applyChatModesOf(c.key); }
+    for (const c of await mesh.chatSettings()) { await applyNote(c.key); await applyChatModesOf(c.key); await applyFlags(c.key); }
   }
 
   const offLocal = (d.localChanges ?? onLocalRecordChange)((c) => { void toMesh(c); });
   const offMesh = mesh.onRecordChange((key) => { void enqueue('apply a tag, project or note change from another device (it applies at the next change)', () => applyKey(key)); });
-  const records = enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await importChatModes(); await importChatTags(); await applyAll(); });
+  const records = enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await importChatModes(); await importChatFlags(); await applyAll(); });
   // WHY here too: the personal Pages folder is the same kind of thing (the person's own, kept in step across devices) and starts at the same moment. Its own step, so a failure of one never stops the other.
   const pages = enqueue('carry the personal Pages folder to the other devices (it stays on this one; the next start tries again)', async () => {
     const root = d.personalRoot(); if (root && mesh.syncPersonalPages) await mesh.syncPersonalPages(path.join(root, PAGES_DIR));
