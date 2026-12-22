@@ -107,6 +107,17 @@ describe('setting the remote access password', () => {
     await click(setButton());
     expect(screen.getByText('Use at least 8 characters.')).not.toBeNull();
     expect(setPassword).not.toHaveBeenCalled();
+    // Gone as soon as either box is edited, so it never sits beside a mismatch about newer text.
+    await type(first(), 'short-but-longer');
+    expect(screen.queryByText('Use at least 8 characters.')).toBeNull();
+  });
+
+  it('the panel help names the two boxes and the Unpair button', async () => {
+    await mount();
+    await click(screen.getByRole('button', { name: 'What is this?' }));
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('into both password boxes');
+    expect(text).toContain('Use the Unpair button next to a device under "Devices"');
   });
 
   it('a failed save is an error box whose Try again saves; editing clears it', async () => {

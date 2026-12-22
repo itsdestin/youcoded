@@ -54,9 +54,14 @@ export function useRemoteAccess(open: boolean) {
   const { toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, enabledNotice, keepAwakeNotice } = useRemoteSaves(open, config, setConfig, setEnableError);
   const [passwordFailed, setPasswordFailed] = usePasswordFailed(open);
   useEffect(() => { if (!open) { setNewPassword(''); setConfirmPassword(''); setRemoveFailedId(null); } }, [open]); // a typed password never lingers after close
-  // Editing drops the failure box: its Try again must not save something not yet confirmed.
-  const editPassword = (v: string) => { setNewPassword(v); setPasswordFailed(null); };
-  const editConfirm = (v: string) => { setConfirmPassword(v); setPasswordFailed(null); };
+  // Editing drops the last attempt's errors: they are about other text, and Try again must not
+  // save something not yet confirmed.
+  const clearPasswordErrors = () => {
+    setPasswordFailed(null);
+    setPasswordStatus(s => (s === 'too-short' ? 'idle' : s));
+  };
+  const editPassword = (v: string) => { setNewPassword(v); clearPasswordErrors(); };
+  const editConfirm = (v: string) => { setConfirmPassword(v); clearPasswordErrors(); };
   useEffect(() => {
     if (!open) return;
     setLoading(true);

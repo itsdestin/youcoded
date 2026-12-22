@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { Button, InputGroup } from '../ui';
 import { EyeIcon, EyeOffIcon } from '../Icons';
 
-export function PasswordReveal({ shown, onToggle, disabled }: { shown: boolean; onToggle: () => void; disabled?: boolean }) {
+export function PasswordReveal({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
   return (
     <Button
       type="button"
@@ -11,7 +11,6 @@ export function PasswordReveal({ shown, onToggle, disabled }: { shown: boolean; 
       size="icon-xs"
       aria-label={shown ? 'Hide password' : 'Show password'}
       aria-pressed={shown}
-      disabled={disabled}
       // The cursor stays in the box being typed in.
       onMouseDown={(e) => e.preventDefault()}
       onClick={onToggle}
