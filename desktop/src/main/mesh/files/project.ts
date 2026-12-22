@@ -42,6 +42,7 @@ import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { hasMeshMarker, isOlderSyncHistory, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
 import type { CborValue } from '../crypto/cbor';
+import { GITHUB_PROJECT_PREFIX, githubProjectId, olderGitHubHistory } from './github-history';
 
 /** The part of the link this carrier uses (a real `Link` satisfies it; so does a fake in a test). */
 export interface FilesLink {
@@ -129,6 +130,8 @@ interface State {
   rejoin?: boolean;
   /** The first other device's history has been taken in (our own is not sent before that: it would be refused as unrelated there). */
   rejoined?: boolean;
+  /** The last version this device got from GitHub before the Mesh took over: the other device that synced with the same repository has it, or a newer one. */
+  sharedBase?: string;
 }
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
@@ -269,8 +272,23 @@ export class MeshProject {
       catch (e) { this.log(`could not tidy the carrier references: ${(e as Error).message.slice(0, 120)}`); }
       await ensureDir(this.meshDir);
       await this.loadState();
+      await this.continueOlderHistory();
       await this.recoverLocked();
     });
+  }
+
+  /** A project that was synced through GitHub starts the Mesh history where the older one ended, not from nothing. WHY: the two devices then combine against the version they last shared, so a change or a
+   *  deletion made on one side just arrives; starting fresh would keep two copies of every file that differs and bring deleted files back. The older history is only read. */
+  private async continueOlderHistory(): Promise<void> {
+    if (this.o.unpacking || !this.o.projectId.startsWith(GITHUB_PROJECT_PREFIX) || (await this.head()) !== null) return;
+    const old = await olderGitHubHistory(this.root);
+    if (!old || githubProjectId(old.url) !== this.o.projectId) return;
+    await this.sgit.run(['fetch', '--quiet', '--no-tags', old.gitDir, '+refs/heads/main:refs/remotes/mesh/older']);
+    await this.sgit.run(['update-ref', 'refs/heads/main', old.head]);
+    // WHY: the index then matches the history, so the next save records only what the folder changed since
+    await this.sgit.run(['read-tree', old.head]);
+    this.state.sharedBase = old.fromGitHub; await this.saveState();
+    this.log('continuing the history this project had on GitHub');
   }
 
   private async seedSharedRoot(): Promise<void> {
@@ -1206,7 +1224,15 @@ export class MeshProject {
       // WHY "fresh" is about what we last assumed the peer had: a bundle is cut relative to the peer's REPORTED head, so it can never name history
       // the peer lacks. Sending again is only useful when our head moved or the peer reported a different head since. (A timer-based re-send made
       // two devices that both hold a tip they will not merge answer each other for ever.)
-      const base = known && !this.forceFull.has(peer) ? ph : null;
+      // WHY the GitHub version as a second base: a device whose head we do not know most likely has what both last got from GitHub; sending from there spares the whole history (which can exceed the size limit).
+      // If it does not have it, it asks and gets everything (forceFull).
+      const shared = !known && ph && !/^0+$/.test(ph) && !this.forceFull.has(peer) && this.state.sharedBase && (await this.hist.has(this.state.sharedBase)) ? this.state.sharedBase : null;
+      // nothing of ours is newer than what it already has from GitHub: our tip is enough, and it sends us the rest
+      if (shared && (await this.hist.isAnc(head, shared))) {
+        if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') }); sent++; }
+        continue;
+      }
+      const base = known && !this.forceFull.has(peer) ? ph : shared;
       const t = this.out.get(peer);
       if (t && t.head === head && t.base === base) {
         if (t.stopped) {

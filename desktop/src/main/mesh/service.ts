@@ -100,6 +100,7 @@ import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_NOTE, KIND_ROSTER, noteBody, parseN
 import { reportFailure } from '../report-failure';
 import { MeshFilesTransport } from './files/transport';
 import { MeshProject } from './files/project';
+import { githubProjectId, olderGitHubHistory } from './files/github-history';
 import { setCarrierPrograms } from './files/git-run';
 import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
 import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
@@ -131,6 +132,8 @@ export interface MeshServiceOptions {
   syncSpacesRoots?: () => string[] | Promise<string[]>;
   /** Is the older sync syncing two ways right now? Absent: assumed yes (a folder with its history is never taken over). */
   oldSyncTwoWay?: () => boolean | Promise<boolean>;
+  /** The project folders the older sync lists: `on` = shown as synced, `off` = the person stopped or removed them. Read after the switch to carry the same choice on here. */
+  syncedProjects?: () => Promise<{ on: string[]; off: string[] }>;
   /** Test seam: timings of the folder watch that starts a round after a local save (defaults: 1 s quiet, 4 s ceiling). */
   projectWatch?: { debounceMs?: number; maxWaitMs?: number; budget?: number; pollMs?: number };
   userData: string;
@@ -1981,6 +1984,8 @@ export class MeshService {
       // WHY through registerProject (idempotent, one at a time per folder): a request that shares the same folder while this runs gets the same project, never a second one
       await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id).catch((cause) => reportFailure({ what: 'share a project folder again after a restart (it stays shared; the next start tries again)', cause, where: 'mesh.service' }));
     }
+    // WHY caught apart: an unreadable project list must not stop the copies below from being swept
+    try { await this.reconcileSyncedProjects(); } catch (cause) { reportFailure({ what: 'carry the synced projects over to device sync (the next start tries again)', cause, where: 'mesh.service' }); }
     // WHY after the folders are registered: kept copies are looked for in the shared projects; expired ones go now, the rest get their expiry timer
     await this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]);
   }
@@ -2305,13 +2310,38 @@ export class MeshService {
     const k = await ids.lookup(folder); if (k && k !== id) await ids.forget(folder);
     await ids.adopt(id, folder);
   }
+  /** Make what this device shares match what its screens list as synced (design 2.9). Nothing while the older two-way sync still runs, or before project files run. Safe to call at any time. */
+  async reconcileSyncedProjects(): Promise<void> {
+    if (!this.#files || !this.#projectIds || !this.o.syncedProjects || (await (this.o.oldSyncTwoWay?.() ?? true))) return;
+    const { on, off } = await this.o.syncedProjects();
+    for (const folder of off) {
+      const real = await realOrResolved(folder);
+      if (!this.heldAt(real) && !(await this.#projectIds.lookup(real))) continue;
+      // WHY forgotten as well as let go: a registered id is shared again at the next start
+      await this.unshareFolder(real); await this.#projectIds.forget(real);
+    }
+    for (const folder of on) {
+      if (this.heldAt(await realOrResolved(folder)) || !(await projectFolderIsHere(folder))) continue;
+      // one project that cannot be shared must not keep the others out
+      await this.shareFolder(folder).catch((cause) => reportFailure({ what: 'keep a synced project in step with the other devices (the next start tries again)', cause, where: 'mesh.service' }));
+    }
+  }
+  /** The id both devices give a project they synced through GitHub, or null (not one, or another folder here already has it). */
+  private async githubIdFor(real: string, ids: ProjectIds): Promise<string | null> {
+    if (await ids.lookup(real)) return null;   // it has its id for good
+    const old = await olderGitHubHistory(real); if (!old) return null;
+    const id = githubProjectId(old.url); const at = await ids.folderOf(id);
+    if (at && path.resolve(at) !== path.resolve(real)) return null;
+    await ids.adopt(id, real);
+    return id;
+  }
   async shareFolder(folder: string): Promise<MeshProject> {
     const ids = this.#projectIds; if (!ids) throw new Error('project files are not running (needs the replicator, project files not switched off, and a set)');
     const real = await realOrResolved(folder);
     const marked = await this.markedIdFor(real, ids);
     if (marked && 'duplicate' in marked) { this.o.log('files', { note: 'duplicate-of-shared-project' }); throw new Error('duplicate-of-shared-project'); }
     if (marked) await this.claimId(ids, marked.id, real);
-    const id = marked ? marked.id : await ids.idFor(real);
+    const id = marked ? marked.id : (await this.githubIdFor(real, ids)) ?? await ids.idFor(real);
     return this.registerProject({ id: `project:${id}`, kind: 'project', root: real }, id);
   }
   /**

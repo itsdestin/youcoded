@@ -154,10 +154,11 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   let tellPresence: (() => void) | null = null;
   let stopAwake: (() => void) | null = null;
   let stopRecords: (() => void) | null = null;
+  let stopProjects: (() => void) | null = null;
   let stopPlugged: (() => void) | null = null;
   let stopNight: (() => void) | null = null;
   const teardown = async (): Promise<void> => {
-    stopAwake?.(); stopAwake = null; stopRecords?.(); stopRecords = null; stopPlugged?.(); stopPlugged = null; stopNight?.(); stopNight = null; setSuperHostRole(false); setMoveProbe(null);
+    stopAwake?.(); stopAwake = null; stopRecords?.(); stopRecords = null; stopProjects?.(); stopProjects = null; stopPlugged?.(); stopPlugged = null; stopNight?.(); stopNight = null; setSuperHostRole(false); setMoveProbe(null);
     chatsThrottle?.cancel(); chatsThrottle = null; tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer);
     (await import('./active')).setActiveMeshUi(null);
     // WHY each step on its own (review): a socket that throws on close must not skip stopping the service
@@ -216,6 +217,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       syncSpacesRoots: async () => (await import('../sync-spaces/service')).getManagedRoots()?.spaces().map((x) => x.root) ?? [],
       // WHY: the folder list above counts only while two-way sync is really running (see oldTwoWaySyncActive)
       oldSyncTwoWay: async () => (await import('../sync-spaces/service')).oldTwoWaySyncActive(),
+      // WHY: after the switch the projects the screens list as synced are kept in step here (design 2.9)
+      syncedProjects: async () => (await import('../sync-spaces/service')).syncedProjectFolders(),
       // Super-host role (design 2.5): explicit, default off. The service itself refuses it without the chat store.
       // A device with the Mesh on and nobody paired yet is its own set of one (the service needs the replicator for it).
       setOfOne: on('YOUCODED_MESH_SET_OF_ONE'),
@@ -229,6 +232,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     });
     started = svc;
     await svc.start();
+    // WHY: "turn on sync", "stop" and a new project on a switched device reach the Mesh through this
+    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f), reconcile: () => svc.reconcileSyncedProjects() }); stopProjects = () => sp.setDeviceSyncProjects(null); }
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
     const { MeshDevicesUi } = await import('./devices-ui');
     const { setActiveMeshUi } = await import('./active');

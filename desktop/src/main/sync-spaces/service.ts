@@ -559,6 +559,7 @@ async function startEngine(log: (m: string) => void, pushOnly = false): Promise<
     setBackupRunning(true);
     // WHY a sweep: discovery is off here, so a project created after the switch would never be added to the engine and would quietly miss the backup. Same spaces old sync backed up (Personal + every active project), added as they appear.
     backupSweepEngine = e; backupSweepProvision = ensureProvisioned;
+    tellDeviceSync();   // WHY: the Mesh may have started before the project list could be read
     if (backupSweepTimer) clearInterval(backupSweepTimer);
     backupSweepTimer = setInterval(() => { void syncBackupSpacesNow(); }, 120_000); (backupSweepTimer as any).unref?.();
     return;
@@ -816,6 +817,7 @@ export async function syncSpacesRemoveProject(name: string) {
   }
   await pushPersonal();
   if (engine) await engine.removeSpace(`project:${name}`);
+  tellDeviceSync();
   broadcast({ type: 'projects-changed', spaceId: 'projects' });
   if (!marked) return { ok: false as const, error: "Syncing stopped on all your devices, but the project couldn't be taken off your lists. Try again." };
   return { ok: true as const };
@@ -830,6 +832,7 @@ export async function syncSpacesStopProject(name: string) {
   await setProjectStopped(roots.personalRoot, name, repoNameFor(name));
   await pushPersonal();
   if (engine) await engine.removeSpace(`project:${name}`);
+  tellDeviceSync();
   return { ok: true as const };
 }
 
@@ -892,6 +895,26 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
     syncSpacesSyncNow(spaceId),
     new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
   ]);
+}
+
+// ---- device sync (the Mesh) and projects -----------------------------------------------------------------------------------
+// WHY set from outside: after the switch the Mesh keeps projects in step and this module only backs them up; it cannot import the running Mesh.
+export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void> }
+let deviceSync: DeviceSyncProjects | null = null;
+const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });
+export function setDeviceSyncProjects(d: DeviceSyncProjects | null): void { deviceSync = d; tellDeviceSync(); }
+function tellDeviceSync(): void { void deviceSync?.reconcile().catch(deviceSyncFailed); }
+/** The project folders as the screens show them: `on` = synced, `off` = stopped or removed. `on` only for a device that had GitHub sync turned on: a folder that was never synced is not synced now. */
+export async function syncedProjectFolders(): Promise<{ on: string[]; off: string[] }> {
+  if (!roots) return { on: [], off: [] };
+  const all = roots.spaces().filter((s) => s.kind === 'project');
+  const live = new Set((await activeSpaces()).map((s) => s.id));
+  return { on: githubSyncConfigured() ? all.filter((s) => live.has(s.id)).map((s) => s.root) : [], off: all.filter((s) => !live.has(s.id)).map((s) => s.root) };
+}
+/** A project turned on after the switch: backed up to GitHub one way, and kept in step by the Mesh. WHY never the two-way setup below: it made a second syncing history beside the backup's own. */
+async function turnOnAfterSwitch(folder: string): Promise<void> {
+  await syncBackupSpacesNow();
+  await deviceSync?.turnOn(folder).catch(deviceSyncFailed);
 }
 
 // Register a project so peers can discover it. repoName is derived purely from
@@ -957,7 +980,8 @@ export async function syncSpacesCreateProject(name: string) {
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   const result = roots.createProject(name);
   if (result.ok) registerProject(name, result.path);
-  if (result.ok && engine) {
+  if (result.ok && oldPullOff) await turnOnAfterSwitch(result.path);
+  else if (result.ok && engine) {
     const space = roots.spaces().find(s => s.id === `project:${name}`)!;
     try {
       await engine.addSpace(space);
@@ -989,7 +1013,8 @@ export async function syncSpacesImportProject(sourcePath: string, name: string, 
     youcodedRoot: roots.youcodedRoot,
   });
   if (result.ok) registerProject(name, result.path);
-  if (result.ok && engine && roots) {
+  if (result.ok && oldPullOff) await turnOnAfterSwitch(result.path);
+  else if (result.ok && engine && roots) {
     const space = roots.spaces().find(s => s.id === `project:${name}`);
     if (space) {
       try {
@@ -1006,4 +1031,4 @@ export async function syncSpacesImportProject(sourcePath: string, name: string, 
 
 export function getManagedRoots(): ManagedRoots | null { return roots; }
 /** Tell the windows the project list changed (a project was renamed, stopped or removed by another device through the Mesh). */
-export function notifyProjectsChanged(): void { broadcast({ type: 'projects-changed', spaceId: 'projects' }); }
+export function notifyProjectsChanged(): void { tellDeviceSync(); broadcast({ type: 'projects-changed', spaceId: 'projects' }); }

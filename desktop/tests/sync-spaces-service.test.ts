@@ -128,6 +128,7 @@ vi.mock('../src/main/sync-spaces/space-manager', () => ({
   SpaceManager: class {
     private enabled = h.initialEnabled; // read at construction — see h.initialEnabled comment
     isEnabled(): boolean { return this.enabled; }
+    async flush(): Promise<void> {}
     setEnabled(v: boolean): void { this.enabled = v; }
     remoteFor(id: string): string | null { return h.remotes[id] ?? null; }
     // Honest-state-machine (2026-07-22): the service records per-space sync
@@ -819,5 +820,23 @@ describe('sync-spaces service transition serialization', () => {
     h.hub.opts.onEvent({ type: 'connected' });
     expect(received).toEqual([]);
     svc.setSyncSpacesLeaseEventListener(null); // clean up module facade
+  });
+});
+
+describe('after the switch to the Mesh', () => {
+  it('a project turned on reaches the Mesh and gets no two-way history; a stop reaches it too', async () => {
+    h.engines.length = 0; h.projects = []; h.registry = []; h.autoAddSpace = true; h.initialEnabled = false;
+    const svc = await freshService();
+    await svc.setOldSyncPullOff(true, true);
+    const turnOn = vi.fn(async () => undefined); const reconcile = vi.fn(async () => undefined);
+    svc.setDeviceSyncProjects({ turnOn, reconcile });
+    const { GitTransport } = await import('../src/main/sync-spaces/git-transport');
+    const remote = vi.spyOn(GitTransport.prototype, 'setRemote');
+    expect((await svc.syncSpacesCreateProject('delta')).ok).toBe(true);
+    expect(turnOn).toHaveBeenCalledWith('/fake/projects/delta');
+    expect(remote).not.toHaveBeenCalled();
+    reconcile.mockClear();
+    await svc.syncSpacesStopProject('delta');
+    expect(reconcile).toHaveBeenCalled();
   });
 });
