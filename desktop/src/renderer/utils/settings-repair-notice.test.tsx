@@ -38,6 +38,14 @@ describe('damaged file notice', () => {
     expect(got).toHaveLength(1);
   });
 
+  it('stops asking when the answer is not a notice', async () => {
+    const ask = vi.fn(async () => ({}));
+    (window as any).claude = { settings: { takeRepairNotice: ask } };
+    await act(async () => { render(<SettingsRepairNotice />); });
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(got).toHaveLength(0);
+  });
+
   it('leaves the button out on a phone, where the file is not', async () => {
     remote.on = true;
     await start([{ backupPath: '/h/settings.corrupt' }]);

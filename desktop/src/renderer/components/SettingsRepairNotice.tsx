@@ -12,7 +12,7 @@ export default function SettingsRepairNotice() {
     if (typeof ask !== 'function') return;
     // A failed ask (an older computer) is just no notice.
     const askAll = async () => {
-      try { for (let n = await ask(); n; n = await ask()) announceDamagedFile(n); } catch { /* benign: see above */ }
+      try { for (let n = await ask(); n && ('backupPath' in n || 'copyPath' in n); n = await ask()) announceDamagedFile(n); } catch { /* benign: see above */ }
     };
     void askAll();
     // Many files are first read long after start-up, when the screen that needs them opens.
