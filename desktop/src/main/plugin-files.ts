@@ -67,3 +67,16 @@ export async function keepCopy(dir: string, label: string): Promise<string> {
   }
   return dest;
 }
+
+/** The same for the one-time plugin move at launch, which runs before anything may read a plugin. */
+export function keepCopySync(dir: string, label: string): void {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const dest = path.join(marketplaceHome(), 'previous', `${label}-${stamp}`);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  try {
+    fs.renameSync(dir, dest);
+  } catch {
+    fs.cpSync(dir, dest, { recursive: true, verbatimSymlinks: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
