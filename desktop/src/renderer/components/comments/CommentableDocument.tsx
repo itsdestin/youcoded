@@ -72,7 +72,7 @@ export function CommentableDocument({
           <div className="flex min-h-full">{content}{inline}</div>
         </div>
       )}
-      {wideComments && <CommentsMargin containerRef={contentRef} path={path} narrow={false} openThreadId={focusThreadId} projectRoot={projectRoot} />}
+      {wideComments && <CommentsMargin containerRef={contentRef} path={path} openThreadId={focusThreadId} projectRoot={projectRoot} />}
     </div>
   );
 }
