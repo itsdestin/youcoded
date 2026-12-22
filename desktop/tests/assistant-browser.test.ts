@@ -342,6 +342,23 @@ describe('the Browser\'s saved choices', () => {
     expect(fs.existsSync(path.join(dir, 'preferences.json'))).toBe(true);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   });
+
+  it('keeps a copy of a damaged file, and will not save over one it cannot read', async () => {
+    const dir = tmp();
+    const file = path.join(dir, 'preferences.json');
+    fs.writeFileSync(file, '{"alwaysAllowedSites":["exam');
+    await new BrowserSettings(dir).update({ showWindow: true });
+    const copy = fs.readdirSync(dir).find((n) => n.startsWith('preferences.json.damaged-'))!;
+    expect(fs.readFileSync(path.join(dir, copy), 'utf8')).toBe('{"alwaysAllowedSites":["exam');
+
+    fs.rmSync(file); fs.mkdirSync(file); // reads as an error, like a locked file
+    const b = new BrowserSettings(dir);
+    expect(await b.read()).toMatchObject({ showWindow: false });
+    await expect(b.update({ showWindow: true })).rejects.toThrow();
+    fs.rmdirSync(file); fs.writeFileSync(file, JSON.stringify({ alwaysAllowedSites: ['example.org'] }));
+    expect((await b.read()).alwaysAllowedSites).toEqual(['example.org']);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
 });
 
 describe('where the Browser may go', () => {

@@ -1,8 +1,8 @@
 // The Browser's saved choices, in userData/assistant-browser/preferences.json: per install, because the
 // dev and installed apps share config.json and the allowed sites belong to this browser's storage.
 // Cached in memory; one process owns the file.
-import * as fs from 'fs';
 import { atomicWrite } from '../atomic-write';
+import { readStoreFileAsync } from '../store-file';
 import * as path from 'path';
 import { BROWSER_KINDS, type BrowserKind } from './browser-discovery';
 
@@ -77,13 +77,20 @@ export class BrowserSettings {
     this.file = path.join(rootDir, 'preferences.json');
   }
 
+  /** Defaults when the file cannot be read right now; not cached, so the next read tries again. */
   async read(): Promise<BrowserPreferences> {
+    try { return await this.load(); } catch (e) {
+      console.warn('[browser-settings] could not read the saved choices:', e);
+      return { ...DEFAULT_BROWSER_PREFERENCES };
+    }
+  }
+
+  // Every change starts here, not from read(): saving on top of stand-in defaults would erase the real file.
+  private async load(): Promise<BrowserPreferences> {
     if (this.cache) return this.cache;
     if (!this.loading) {
       this.loading = (async () => {
-        let parsed: unknown = null;
-        try { parsed = JSON.parse(await fs.promises.readFile(this.file, 'utf8')); } catch { /* missing or torn → defaults */ }
-        this.cache = sanitizeBrowserPreferences(parsed);
+        this.cache = sanitizeBrowserPreferences(await readStoreFileAsync(this.file));
         return this.cache;
       })().finally(() => { this.loading = null; });
     }
@@ -92,25 +99,25 @@ export class BrowserSettings {
 
   async update(patch: unknown): Promise<BrowserPreferences> {
     const valid = validatePatch(patch);
-    return this.write({ ...(await this.read()), ...valid });
+    return this.write({ ...(await this.load()), ...valid });
   }
 
   async allowSite(host: string): Promise<BrowserPreferences> {
-    const cur = await this.read();
+    const cur = await this.load();
     const h = host.toLowerCase();
     if (cur.alwaysAllowedSites.includes(h)) return cur;
     return this.write({ ...cur, alwaysAllowedSites: [...cur.alwaysAllowedSites, h] });
   }
 
   async allowFormSite(host: string): Promise<BrowserPreferences> {
-    const cur = await this.read();
+    const cur = await this.load();
     const h = foldHost(host);
     if (cur.alwaysAllowedFormSites.includes(h)) return cur;
     return this.write({ ...cur, alwaysAllowedFormSites: [...cur.alwaysAllowedFormSites, h] });
   }
 
   async removeSite(host: string, form = false): Promise<BrowserPreferences> {
-    const cur = await this.read();
+    const cur = await this.load();
     if (form) {
       const f = foldHost(String(host));
       return this.write({ ...cur, alwaysAllowedFormSites: cur.alwaysAllowedFormSites.filter((s) => s !== f) });

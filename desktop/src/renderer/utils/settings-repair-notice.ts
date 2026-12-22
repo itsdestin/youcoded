@@ -17,6 +17,8 @@ const NAMES: Record<string, string> = {
   'delegated-models.json': 'Your specialist model choices',
   'mcp.json': 'Your connected tools',
   'page-connections.json': "Your pages' connections",
+  'preferences.json': 'Your browser settings',
+  'youcoded-skills.json': 'Your favorites and quick chips',
   'data.json': "One page's saved entries",
   'installed_plugins.json': 'Your plugin records',
   'known_marketplaces.json': 'Your plugin records',

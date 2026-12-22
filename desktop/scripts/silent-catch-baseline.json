@@ -98,7 +98,6 @@
     "refreshTitles": 1
   },
   "main/assistant-browser/browser-settings.ts": {
-    "read": 1,
     "write": 1
   },
   "main/assistant-browser/browser-tool-runners.ts": {
