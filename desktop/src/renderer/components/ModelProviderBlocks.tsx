@@ -18,14 +18,8 @@ import { startSignIn, cancelSignIn, resetSignIn, useSignInPhase, type SignInProv
 import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 
-// The provider blocks of Settings → Assistant settings (2026-09-05). This file
-// was the Model Providers popup — one row opening one dialog with four
-// sections. That row and dialog are gone: the panel in assistant-settings/
-// hosts each block on its own page (Claude Code · ChatGPT · OpenRouter · Local
-// models · Web search), so the blocks are exported here and nothing else
-// changed — same cards, same copy, same (i) explainers, only the frame around
-// them. The file keeps its name so the ChatGPT sign-in branch, which reshapes
-// these cards, merges without a rename conflict.
+// The provider blocks of Settings → Assistant settings. assistant-settings/ puts each block on its own page
+// (Claude Code · ChatGPT · OpenRouter · Local models · Web search).
 
 // One row shape for every provider (review 2026-09-05, P-1 "all providers
 // formatted similarly with neutral treatment"): name · one status line in the

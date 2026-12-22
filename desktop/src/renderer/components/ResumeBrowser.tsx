@@ -1352,7 +1352,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           protection cascade (`.layer-surface .bg-inset`, globals.css:951) keeps
           it opaque inside a glass panel.
           Bare `bg-inset` here rather than change 25's `bg-inset/50` in-panel ROW
-          surface (EngineCard.tsx:92, LocalModelsSection, ModelProvidersPopup —
+          surface (EngineCard.tsx, LocalModelsSection —
           24 files): a row is a tint inside a section, a card is an object you
           click, so it gets the full fill. Worth knowing that the /50 form falls
           outside the protection cascade above, which matches on `.bg-inset`
@@ -1362,7 +1362,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           `card-interactive` is deliberately absent — its own comment scopes it
           to cards that ARE a `.layer-surface`, and its hover fill is
           `var(--inset)`, a no-op on an inset base. Hover moves the border
-          instead, following SettingsPanel.tsx:1833's selectable cards.
+          instead, as the selectable cards in Settings do.
           The card wraps BOTH the trigger and the expanded panel so an open row
           reads as one object instead of a row with a detached box under it. */}
       <div

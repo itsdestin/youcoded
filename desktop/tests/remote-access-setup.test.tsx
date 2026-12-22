@@ -59,7 +59,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); delete (window as any).claude; delete (window as any).__PLATFORM__; });
 
 const panel = () => (
-  <AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} hasActiveSession={false} /></AccountProvider>
+  <AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} /></AccountProvider>
 );
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const click = (name: RegExp | string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
@@ -151,7 +151,7 @@ describe('the phone app honours "take me to" requests', () => {
     (window as any).__PLATFORM__ = 'android';
     const handled = vi.fn();
     const handlers = which === 'providersAutoOpen' ? { onProvidersAutoOpenHandled: handled } : { onSpecialistsAutoOpenHandled: handled };
-    render(<AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} hasActiveSession={false} {...{ [which]: true }} {...handlers} /></AccountProvider>);
+    render(<AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} {...{ [which]: true }} {...handlers} /></AccountProvider>);
     await tick(400);
     expect(handled).toHaveBeenCalled();
     // The open page is the one its list marks as current; the label comes from the page list, so rewording is free.

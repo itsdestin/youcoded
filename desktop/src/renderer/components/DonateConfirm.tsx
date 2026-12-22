@@ -6,14 +6,7 @@ const DONATE_URL = 'https://buymeacoffee.com/itsdestin';
 /**
  * "Okay to open donation link?" confirmation (change 30).
  *
- * This existed as two BYTE-IDENTICAL 41-line blocks in SettingsPanel.tsx — one in
- * AndroidSettings, one in DesktopSettings. Both were live; the duplication came
- * from the platform split, not from dead code. Converting each in place would
- * have left two copies of the converted thing, so it is one component now.
- *
- * L3, not the old hardcoded z-[9999]. It is a confirmation gate, which is what L3
- * is for, and 9999 was only ever reaching over the 9000 host band — nothing in
- * that band can be open while a settings sub-modal is up.
+ * L3, not a hardcoded z-index: a confirmation gate is what L3 is for.
  */
 export function DonateConfirm({ open, onClose }: { open: boolean; onClose: () => void }) {
   if (!open) return null;

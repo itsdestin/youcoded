@@ -54,7 +54,7 @@ async function open(d: Device) {
   (window as any).matchMedia = (q: string) => ({ matches: (!!d.touch && q.includes('pointer: coarse')) || (!!d.narrow && q.includes('639.98px')), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   (window as any).claude = claude(d);
   const r = render(
-    <AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} hasActiveSession={false} onShowMeAround={() => {}} /></AccountProvider>,
+    <AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} onShowMeAround={() => {}} /></AccountProvider>,
   );
   await act(async () => { await new Promise((res) => setTimeout(res, 20)); });
   return r;

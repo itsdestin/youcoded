@@ -57,7 +57,7 @@ function claude(over: Record<string, any> = {}) {
 }
 
 const panel = (open = true) => (
-  <AccountProvider pollIntervalMs={10}><SettingsPanel open={open} onClose={() => {}} onSendInput={() => {}} hasActiveSession={false} /></AccountProvider>
+  <AccountProvider pollIntervalMs={10}><SettingsPanel open={open} onClose={() => {}} onSendInput={() => {}} /></AccountProvider>
 );
 async function mount(open = true) {
   let r!: ReturnType<typeof render>;

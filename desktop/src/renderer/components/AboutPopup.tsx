@@ -81,7 +81,7 @@ const ANDROID_LIBS: { lib: string; license: string; source: string }[] = [
 ];
 
 // Opt-out toggle for anonymous analytics.
-// Matches the shape of the skip-permissions toggle in SettingsPanel — label row
+// Matches the shape of the skip-permissions toggle — label row
 // + description row + <Toggle>. Default ON; single click flips. No confirmation
 // dialog (parallel with skip-permissions and reduced-effects). No destructive red.
 function AnalyticsOptInToggle() {

@@ -19,7 +19,6 @@ interface Props {
   /** Runs a slash command through the dispatcher, which reaches a native session's harness; onSendInput only types
    * at a terminal, which those sessions do not have. */
   onRunCommand?: (command: string) => void;
-  hasActiveSession: boolean;
   // The active conversation's folder, so Specialists also lists that project's own .claude/agents. Undefined with no
   // active session.
   activeSessionCwd?: string;

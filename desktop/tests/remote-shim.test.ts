@@ -40,7 +40,7 @@ describe('remote-shim — host administration', () => {
 
   // WHY no source reads here any more (Plan B, 2026-09-16): that the server keeps a refusing
   // case for each admin channel, never compares client.ip to 127.0.0.1, still answers
-  // remote:get-config, and that SettingsPanel's Unpair button carries disabled={hostOnly} are
+  // remote:get-config, and that the Unpair button carries disabled={hostOnly} are
   // the ast-grep rules remote-admin-case-refuses and unpair-button-disabled-on-remote.
   describe('host administration does not travel over the remote socket', () => {
     it('the refusal reaches the caller as a failure, not as a success', () => {

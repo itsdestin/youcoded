@@ -12,7 +12,7 @@ import { renderPrerequisite, renderSetupProgress, plainReason } from './remote-a
 import { useRemoteAccess, MIN_REMOTE_PASSWORD_LENGTH } from './use-remote-access';
 
 // Plain-language explainer for the Remote access popup. Shown when the user
-// taps the (i) icon in the popup header — see RemoteButton's `showInfo` state.
+// taps the (i) icon in the popup header.
 const REMOTE_ACCESS_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
   intro:
     "Remote access lets you use YouCoded from any phone, tablet, or other computer — even when you're across the world. Your main computer keeps doing all the actual work; the other device just shows you what's happening and lets you type.",
