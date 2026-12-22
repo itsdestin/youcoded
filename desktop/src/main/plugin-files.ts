@@ -8,24 +8,25 @@ import path from 'path';
 const IGNORED = new Set(['.git', 'node_modules', '__pycache__', '.DS_Store', '.youcoded-pin']);
 
 /** Fingerprint of a folder's files (paths + bytes). '' when it cannot be read. */
-export function folderHash(dir: string): string {
+// Async: it reads every byte of the folder, on the process that also draws the app's windows.
+export async function folderHash(dir: string): Promise<string> {
   const hash = createHash('sha256');
-  const walk = (rel: string): void => {
-    const entries = fs.readdirSync(path.join(dir, rel), { withFileTypes: true })
+  const walk = async (rel: string): Promise<void> => {
+    const entries = (await fs.promises.readdir(path.join(dir, rel), { withFileTypes: true }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
       if (IGNORED.has(entry.name)) continue;
       const childRel = rel ? `${rel}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) walk(childRel);
+      if (entry.isDirectory()) await walk(childRel);
       else if (entry.isFile()) {
-        const bytes = fs.readFileSync(path.join(dir, childRel));
+        const bytes = await fs.promises.readFile(path.join(dir, childRel));
         hash.update(`${childRel}\0${bytes.length}\0`).update(bytes);
       }
     }
   };
   try {
-    if (!fs.statSync(dir).isDirectory()) return '';
-    walk('');
+    if (!(await fs.promises.stat(dir)).isDirectory()) return '';
+    await walk('');
     return hash.digest('hex');
   } catch {
     return '';
@@ -53,16 +54,16 @@ export function marketplaceHome(): string {
 }
 
 /** Moves a replaced copy somewhere it can be got back from. Never deletes it. */
-export function keepCopy(dir: string, label: string): string {
+export async function keepCopy(dir: string, label: string): Promise<string> {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const dest = path.join(marketplaceHome(), 'previous', `${label}-${stamp}`);
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  await fs.promises.mkdir(path.dirname(dest), { recursive: true });
   try {
-    fs.renameSync(dir, dest);
+    await fs.promises.rename(dir, dest);
   } catch {
     // Another disk: copy, then remove only once the copy is complete.
-    fs.cpSync(dir, dest, { recursive: true, verbatimSymlinks: true });
-    fs.rmSync(dir, { recursive: true, force: true });
+    await fs.promises.cp(dir, dest, { recursive: true, verbatimSymlinks: true });
+    await fs.promises.rm(dir, { recursive: true, force: true });
   }
   return dest;
 }
