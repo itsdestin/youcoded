@@ -944,3 +944,15 @@ describe('listPastSessions Antigravity rows', () => {
     expect(rows.find((r) => r.sessionId === 'agy-here')?.name).toBe('Kept name');
   });
 });
+
+// A brand-new user has no projects folder, and the welcome screen waits for this list at launch.
+describe('listPastSessions with no projects folder', () => {
+  it('asks once: a missing folder is an answer, not a fault to retry', async () => {
+    const readdir = vi.spyOn(fs.promises, 'readdir');
+    try {
+      await expect(listSessions()).resolves.toEqual([]);
+      const asked = readdir.mock.calls.filter(([p]) => String(p) === path.join(tmpHome, '.claude', 'projects'));
+      expect(asked).toHaveLength(1);
+    } finally { readdir.mockRestore(); }
+  });
+});
