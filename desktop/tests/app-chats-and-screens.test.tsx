@@ -451,10 +451,11 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await go(a);
     expect(values()).toEqual(want[a]);
 
-    // The one on screen crashes: its tab goes and another takes its place.
+    // The one on screen crashes: it stays where it is and says so.
     await app.emit('sessionDestroyed', a, 1);
-    expect(await openIds()).not.toContain(a);
-    expect(active()).toBe('phone-1');
+    expect(await openIds()).toContain(a);
+    expect(active()).toBe(a);
+    expect(document.body.textContent).toContain('Session ended unexpectedly.');
     await go(c);
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
   });
