@@ -14,6 +14,7 @@ import { BackIcon, ForwardIcon, GlobeIcon, ReloadIcon, StopIcon } from '../Icons
 import BrailleSpinner from '../BrailleSpinner';
 import { ScreenMark } from '../../shoot-mode';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
+import { plainMessage } from '../../utils/ipc-error';
 import BrowserAskCard from './BrowserAskCard';
 
 const dismissedDownloads = new Set<number>();
@@ -565,15 +566,25 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
   const [draft, setDraft] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const addressBox = useRef<HTMLInputElement>(null);
+  // What Try again repeats after a start failure: the last thing asked for that would open a page.
+  const lastAsked = useRef<{ sessionId: string; req: { address: string } | { tab: 'new' } } | null>(null);
   const go = useCallback(async (req: { address: string } | { nav: 'back' | 'forward' | 'reload' | 'stop' } | { tab: 'new' | 'select' | 'close'; index?: number } | { zoom: number | 'auto' }) => {
     setOpenError(null);
+    if ('address' in req) lastAsked.current = { sessionId, req };
+    else if ('tab' in req && req.tab === 'new') lastAsked.current = { sessionId, req: { tab: 'new' } };
     try {
       const r = await bridge().open({ sessionId, ...req });
       if (!r?.ok) setOpenError(r?.error ?? "That page couldn't be opened.");
     } catch (err) {
-      setOpenError(err instanceof Error ? err.message : "That page couldn't be opened.");
+      setOpenError(plainMessage(err, "That page couldn't be opened."));
     }
   }, [sessionId]);
+  // Clearing the error alone would leave an empty panel: start over and ask again.
+  const retry = useCallback(async () => {
+    try { await bridge().stop(); } catch (err) { setOpenError(plainMessage(err, "The browser couldn't be restarted.")); return; }
+    const last = lastAsked.current;
+    await go(last?.sessionId === sessionId ? last.req : { tab: 'new' });
+  }, [go, sessionId]);
   const onZoom = useCallback((z: number | 'auto') => { void go({ zoom: z }); }, [go]);
   // Primitive parts, so the memo'd picture redraws only when the zoom changes.
   const zoomPercent = state?.zoom?.percent;
@@ -622,7 +633,7 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
   let body: React.ReactNode;
   let showingPicture = false;
   if (state?.run === 'error' && state.error) {
-    body = <ErrorState className="m-3" message={state.error} onRetry={() => { void bridge().stop(); }} />;
+    body = <ErrorState className="m-3" message={state.error} onRetry={() => { void retry(); }} />;
   } else if (state?.run === 'starting' || switching) {
     body = <LoadingState what="the browser" verb="Starting" />;
   } else if (!state || state.tabs.length === 0 || state.run !== 'running') {
@@ -711,7 +722,7 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
         />
       </div>
       {/* The short error line (FieldError), never grey text that reads as a hint. */}
-      {openError && <div className="px-3 py-1.5"><FieldError as="p">{openError}</FieldError></div>}
+      {openError && openError !== state?.error && <div className="px-3 py-1.5"><FieldError as="p">{openError}</FieldError></div>}
       {state?.download && <DownloadNotice download={state.download} />}
       {info && !info.settings.explainerSeen && !explainerDismissed && (
         // The notice's button goes inside it through the shared box's actions.

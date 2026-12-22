@@ -117,6 +117,36 @@ describe('Browser panel', () => {
     expect(screen.getByText('Couldn\'t download big.zip.')).toBeInTheDocument();
   });
 
+  describe('Try again on a browser that would not start', () => {
+    const failed = browserState({ run: 'error', error: 'The browser could not start.', tabs: [] });
+
+    it('sends the typed address again', async () => {
+      const b = installBrowserBridge();
+      setBrowserState(browserState({ run: 'stopped', tabs: [] }));
+      render(<BrowserPanel sessionId="s1" />);
+      const box = screen.getByRole('textbox', { name: 'Address or search' });
+      fireEvent.focus(box);
+      fireEvent.change(box, { target: { value: 'library.example.org' } });
+      b.bridge.open.mockResolvedValueOnce({ ok: false, error: 'The browser could not start.' });
+      await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+      act(() => setBrowserState(failed));
+      // The same sentence is not repeated under the address box.
+      expect(screen.getAllByText('The browser could not start.')).toHaveLength(1);
+      b.bridge.open.mockClear();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+      expect(b.bridge.stop).toHaveBeenCalled();
+      expect(b.bridge.open.mock.calls).toEqual([[{ sessionId: 's1', address: 'library.example.org' }]]);
+    });
+
+    it('opens a new tab when the person had asked for nothing here', async () => {
+      const b = installBrowserBridge();
+      setBrowserState(failed);
+      render(<BrowserPanel sessionId="s1" />);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+      expect(b.bridge.open.mock.calls).toEqual([[{ sessionId: 's1', tab: 'new' }]]);
+    });
+  });
+
   it('says what the browser is doing, in plain words', () => {
     expect(browserStatusWord(null)).toBe('Idle');
     expect(browserStatusWord(browserState({ busy: true }))).toBe('Working');
