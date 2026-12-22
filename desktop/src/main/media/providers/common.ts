@@ -23,11 +23,11 @@ function withTimeout(signal: AbortSignal | null | undefined): { signal: AbortSig
   return { signal: ac.signal, done: () => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); }, timedOut: () => fired && !signal?.aborted };
 }
 
-/** Sends exactly once. Already aborted = never sent; abort later = sent:true. Other network failures are 'unknown' with the
- *  error's own text. */
-export async function sendOnce(
-  fetchImpl: typeof fetch, url: string, init: RequestInit, key: string,
-): Promise<{ status: number; text: string }> {
+/** Sends exactly once and reads the reply with `read`. Already aborted = never sent; abort later = sent:true. Other network
+ *  failures are 'unknown' with the error's own text. */
+async function sendAndRead<T>(
+  fetchImpl: typeof fetch, url: string, init: RequestInit, key: string, read: (res: Response) => Promise<T>,
+): Promise<{ status: number; body: T }> {
   if (init.signal?.aborted) throw new MediaAbortError(false);
   const t = withTimeout(init.signal);
   try {
@@ -40,13 +40,18 @@ export async function sendOnce(
       const detail = redact(e instanceof Error ? `${e.name}: ${e.message}` : String(e), key);
       throw new MediaProviderError('unknown', 'The request could not be completed.', `Network error: ${detail}`);
     }
-    let text: string;
-    try { text = await res.text(); } catch (e) {
+    try { return { status: res.status, body: await read(res) }; } catch (e) {
       if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true, t.timedOut());
       throw new MediaProviderError('unknown', 'The reply could not be read.', redact(`HTTP ${res.status}; body unreadable: ${(e as Error)?.message ?? e}`, key));
     }
-    return { status: res.status, text };
   } finally { t.done(); }
+}
+
+export async function sendOnce(
+  fetchImpl: typeof fetch, url: string, init: RequestInit, key: string,
+): Promise<{ status: number; text: string }> {
+  const { status, body } = await sendAndRead(fetchImpl, url, init, key, (res) => res.text());
+  return { status, text: body };
 }
 
 /** A 2xx with an `error` object and no picture is a failure; returns the status to classify by, else null. */
@@ -129,25 +134,9 @@ export const isTransientStatus = (s: number): boolean => s === 408 || s === 429 
 export async function sendOnceBytes(
   fetchImpl: typeof fetch, url: string, init: RequestInit, key: string,
 ): Promise<{ status: number; bytes: Buffer; text: string }> {
-  if (init.signal?.aborted) throw new MediaAbortError(false);
-  const t = withTimeout(init.signal);
-  try {
-    let res: Response;
-    try {
-      res = await fetchImpl(url, { ...init, signal: t.signal, redirect: 'error' });
-    } catch (e) {
-      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true, t.timedOut());
-      const detail = redact(e instanceof Error ? `${e.name}: ${e.message}` : String(e), key);
-      throw new MediaProviderError('unknown', 'The request could not be completed.', `Network error: ${detail}`);
-    }
-    let bytes: Buffer;
-    try { bytes = Buffer.from(await res.arrayBuffer()); } catch (e) {
-      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true, t.timedOut());
-      throw new MediaProviderError('unknown', 'The reply could not be read.', redact(`HTTP ${res.status}; body unreadable: ${(e as Error)?.message ?? e}`, key));
-    }
-    // Only error replies are decoded.
-    return { status: res.status, bytes, text: res.status >= 200 && res.status < 300 ? '' : bytes.toString('utf8') };
-  } finally { t.done(); }
+  const { status, body: bytes } = await sendAndRead(fetchImpl, url, init, key, async (res) => Buffer.from(await res.arrayBuffer()));
+  // Only error replies are decoded.
+  return { status, bytes, text: status >= 200 && status < 300 ? '' : bytes.toString('utf8') };
 }
 
 /** Walks the chunks (the header is not always 44 bytes). Null if not PCM RIFF/WAVE; data size 0, 0xFFFFFFFF or overrunning = to

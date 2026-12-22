@@ -1,3 +1,4 @@
+import { isRecord } from '../store-file';
 // ACP traffic as `agy acp` speaks it. Hand-written and permissive because agy updates weekly: unproven fields are optional and
 // unions keep an `unknown` arm.
 
@@ -108,9 +109,7 @@ type AcpSessionUpdate =
 
 export interface AcpSessionNotification { sessionId: string; update: AcpSessionUpdate }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+export { isRecord };
 
 export class AcpRpcError extends Error {
   constructor(readonly code: number, message: string, readonly data?: unknown) {

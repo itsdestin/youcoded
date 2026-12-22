@@ -2,6 +2,7 @@
 // dev and installed apps share config.json and the allowed sites belong to this browser's storage.
 // Cached in memory; one process owns the file.
 import * as fs from 'fs';
+import { atomicWrite } from '../atomic-write';
 import * as path from 'path';
 import { BROWSER_KINDS, type BrowserKind } from './browser-discovery';
 
@@ -123,10 +124,7 @@ export class BrowserSettings {
     this.cache = clean;
     // Serialize writes so a slow earlier write can never land after a later one.
     this.writing = this.writing.catch(() => undefined).then(async () => {
-      await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.${Date.now()}.tmp`;
-      await fs.promises.writeFile(tmp, JSON.stringify(clean, null, 2), 'utf8');
-      await fs.promises.rename(tmp, this.file);
+      await atomicWrite(this.file, JSON.stringify(clean, null, 2));
     });
     await this.writing;
     return clean;
