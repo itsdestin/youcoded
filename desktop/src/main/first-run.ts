@@ -5,7 +5,7 @@ import { EventEmitter } from 'events';
 import { log } from './logger';
 import { returnToApp } from './headless/host-bridge';
 // WHY shared: first launch and "Sign in again" must open Claude's login the same way.
-import { openClaudeLogin, NO_LOGIN_LINK_MESSAGE } from './claude-sign-in';
+import { openClaudeLogin, NO_LOGIN_LINK_MESSAGE, SIGN_IN_ENDED_MESSAGE } from './claude-sign-in';
 import { canRunPrograms } from './headless/host-bridge';
 import { claudeBox, claudeBoxSetUp, onClaudeBoxProgress } from './claude-box';
 import {
@@ -172,6 +172,8 @@ export class FirstRunManager extends EventEmitter {
   private authRound = 0;
   private activeSignIn: { cancelSignIn(): Promise<boolean> } | null = null;
   private stopOAuth: (() => void) | null = null;
+  /** The way in last pressed that can leave a failed row, for Try again. */
+  private lastWay: (() => Promise<unknown>) | null = null;
   /** Test hook: the app's own online check. */
   checkInternet: () => Promise<boolean> = checkInternet;
 
@@ -421,6 +423,8 @@ export class FirstRunManager extends EventEmitter {
   /** Called from IPC when the user chooses OAuth login. */
   async handleOAuthLogin(): Promise<{ url: string | null }> {
     const round = ++this.authRound;
+    this.lastWay = () => this.handleOAuthLogin();
+    this.startWay();
     this.noteSetupChoice('claude');
     this.updateState({ authMode: 'oauth', statusMessage: 'Waiting for you to log in...', lastError: undefined });
     this.updatePrereq('auth', { status: 'installing' });
@@ -473,9 +477,13 @@ export class FirstRunManager extends EventEmitter {
 
     // openClaudeLogin waits for the auth link (or gives up and ends the process). WHY stopOAuth is
     // set before that wait: Cancel must end it, or it holds the callback port a retry needs.
+    let linked = false;
     const oauth = await openClaudeLogin(() => {
       const l = startOAuthLogin();
       this.stopOAuth = () => l.kill();
+      // Denied, or the CLI crashed, after the browser opened: say so now instead of waiting out the timeout.
+      // (Before the link, no link is what gets reported.)
+      l.onExit((code) => { if (code !== 0 && linked && round === this.authRound) this.claudeLoginEnded(); });
       return l;
     });
     if (round !== this.authRound) { oauth?.kill(); return { url: null }; } // cancelled while waiting
@@ -490,9 +498,10 @@ export class FirstRunManager extends EventEmitter {
     }
 
     log('INFO', 'first-run', 'OAuth URL captured, polling for auth completion');
+    linked = true;
 
     // The caller opens the URL; auth completion is polled in the background.
-    void pollAuthStatus(CLAUDE_FIRST_RUN_TIMEOUT_MS, 2000).then((success) => {
+    void pollAuthStatus(CLAUDE_FIRST_RUN_TIMEOUT_MS, 2000, () => round !== this.authRound).then((success) => {
       oauth.kill();
       if (round !== this.authRound) return; // cancelled meanwhile — the buttons are already back
       this.stopOAuth = null;
@@ -524,6 +533,25 @@ export class FirstRunManager extends EventEmitter {
   }
 
 
+  private claudeLoginEnded(): void {
+    this.authRound++; // stops the status checks
+    this.stopOAuth?.();
+    this.stopOAuth = null;
+    returnToApp();
+    this.updateState({ authMode: 'none', lastError: SIGN_IN_ENDED_MESSAGE });
+    this.noteSetupFailure('claudeended');
+    this.updatePrereq('auth', { status: 'failed', error: 'Ended early' });
+  }
+
+  /** A new way in: the last one's failure must not be blamed for what happens next. */
+  private startWay(): void {
+    for (const p of this.state.prerequisites) {
+      if (p.status !== 'failed') continue;
+      if (p.name === 'auth') this.updatePrereq(p.name, { status: 'waiting', error: undefined });
+      else if (p.name === 'claude' || p.name === 'node') this.updatePrereq(p.name, { status: 'skipped', error: undefined });
+    }
+  }
+
   /** Setup is over: on to the app. COMPLETE is what makes the next launch skip setup. */
   private openApp(): void {
     this.advanceTo('LAUNCH_WIZARD');
@@ -542,6 +570,7 @@ export class FirstRunManager extends EventEmitter {
   /** Key for YouCoded's own assistant, tested before setup finishes. WHY no failed 'auth' row on
    * a bad key: its "Try again" re-runs the whole install pass; the key page stays open instead. */
   async handleNativeApiKey(key: string, service: NativeKeyService, deps: FirstRunNativeDeps): Promise<void> {
+    this.startWay();
     this.updateState({ authMode: 'apikey', lastError: undefined });
     this.noteSetupChoice('key');
     if (service !== 'openrouter' && !isDirectProvider(service)) {
@@ -591,6 +620,7 @@ export class FirstRunManager extends EventEmitter {
     const label = /^https?:\/\//i.test(name) ? 'Local endpoint' : name;
     let id: string | null = null;
     let created = false;
+    this.startWay();
     this.noteSetupChoice('local');
     try {
       const existing = (await deps.providers.list()).find((p) => p.type === 'openai-compatible' && p.baseUrl === url);
@@ -639,6 +669,8 @@ export class FirstRunManager extends EventEmitter {
   /** Opens the browser through ChatGptAuth and waits. Never sees a token. */
   async handleChatGptLogin(auth: ChatGptSignInAuth): Promise<void> {
     const round = ++this.authRound;
+    this.lastWay = () => this.handleChatGptLogin(auth);
+    this.startWay();
     this.noteSetupChoice('chatgpt');
     this.updateState({ authMode: 'chatgpt', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     this.updatePrereq('auth', { status: 'installing' });
@@ -651,6 +683,7 @@ export class FirstRunManager extends EventEmitter {
   /** Waits for OpenRouter's sign-in, which checks and saves the key itself. Never sees the key. */
   async handleOpenRouterLogin(auth: OpenRouterSignInAuth): Promise<void> {
     const round = ++this.authRound;
+    this.startWay();
     this.noteSetupChoice('openrouter');
     this.updateState({ authMode: 'openrouter', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     if (await this.stoppedForNoInternet(round)) return;
@@ -662,6 +695,7 @@ export class FirstRunManager extends EventEmitter {
    *  Google's page and this waits. Never sees a token. */
   async handleAntigravityLogin(auth: AntigravitySignInAuth): Promise<void> {
     const round = ++this.authRound;
+    this.startWay();
     this.noteSetupChoice('antigravity');
     this.updateState({ authMode: 'antigravity', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     const finished = { authMode: 'antigravity' as const };
@@ -734,6 +768,10 @@ export class FirstRunManager extends EventEmitter {
 
   /** Clear errors, reset failed prerequisites to 'waiting', and re-run. */
   async retry(): Promise<void> {
+    // On the sign-in step the failed thing is a way in; run() would only clear the card.
+    const again = this.state.currentStep === 'AUTHENTICATE'
+      && this.state.prerequisites.some((p) => p.status === 'failed' && (p.name === 'claude' || p.name === 'node' || p.name === 'auth'))
+      ? this.lastWay : null;
     this.updateState({ lastError: undefined });
 
     for (const prereq of this.state.prerequisites) {
@@ -742,7 +780,8 @@ export class FirstRunManager extends EventEmitter {
       }
     }
 
-    await this.run();
+    if (again) await again();
+    else await this.run();
   }
 
   /** Offline, no admin rights or a closed password window must not end setup: only the features that use Git wait for it. */

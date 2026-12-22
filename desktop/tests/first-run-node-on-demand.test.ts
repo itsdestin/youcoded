@@ -83,7 +83,7 @@ describe('"Log in with Claude" installs Node.js first', () => {
     const order: string[] = [];
     m.ensureNode.mockImplementation(async () => { order.push('node'); return { success: true }; });
     m.installClaude.mockImplementation(async () => { order.push('claude'); return { success: true }; });
-    m.startOAuthLogin.mockReturnValue({ url: null, kill: vi.fn(), waitForUrl: async () => null } as never);
+    m.startOAuthLogin.mockReturnValue({ url: null, kill: vi.fn(), onExit: vi.fn(), waitForUrl: async () => null } as never);
 
     const fr = new FirstRunManager();
     fr.forceStep('AUTHENTICATE');
@@ -118,7 +118,7 @@ describe('"Log in with Claude" waits long enough to make an account', () => {
     fr.forceStep('AUTHENTICATE');
     await expect(fr.handleOAuthLogin()).resolves.toEqual({ url: 'https://claude.ai/oauth' });
     expect(CLAUDE_FIRST_RUN_TIMEOUT_MS).toBe(300_000);
-    expect(m.pollAuthStatus).toHaveBeenCalledWith(300_000, 2000);
+    expect(m.pollAuthStatus).toHaveBeenCalledWith(300_000, 2000, expect.any(Function));
   });
 });
 
@@ -130,6 +130,7 @@ describe('"Log in with Claude" Cancel during the link wait', () => {
     const kill = vi.fn(() => deliver(null));
     m.startOAuthLogin.mockReturnValue({
       url: null, kill, onExit: vi.fn(),
+      onExit: vi.fn(),
       waitForUrl: () => new Promise<string | null>((r) => { deliver = r; }),
     } as never);
 

@@ -1,0 +1,111 @@
+// What setup does after a way in fails: Try again repeats it, a crashed Claude login is reported at once,
+// and the next way in is not blamed for the last one.
+import { rmSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('os', async (importOriginal) => {
+  const real = await importOriginal<typeof import('os')>();
+  const pathMod = await import('path');
+  const home = pathMod.join(real.tmpdir(), `first-run-signin-test-home-${process.pid}`);
+  return { ...real, default: { ...real, homedir: () => home }, homedir: () => home };
+});
+vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
+vi.mock('../src/main/network-check', () => ({ checkInternet: vi.fn(async () => true) }));
+vi.mock('../src/main/prerequisite-installer', () => ({
+  detectNode: vi.fn(), detectGit: vi.fn(), detectClaude: vi.fn(), detectAuth: vi.fn(),
+  installNode: vi.fn(), installGit: vi.fn(), installClaude: vi.fn(), ensureNode: vi.fn(),
+  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(), checkDiskSpace: vi.fn(),
+}));
+
+import * as prereq from '../src/main/prerequisite-installer';
+import { FirstRunManager } from '../src/main/first-run';
+import { SIGN_IN_ENDED_MESSAGE } from '../src/main/claude-sign-in';
+import { stoppedSentence } from '../src/renderer/components/first-run/describe-step';
+
+const HOME = join(tmpdir(), `first-run-signin-test-home-${process.pid}`);
+const m = vi.mocked(prereq);
+const row = (fr: FirstRunManager, name: string) => fr.getState().prerequisites.find((p) => p.name === name)!;
+
+let exit: (code: number | null) => void;
+beforeEach(() => {
+  rmSync(HOME, { recursive: true, force: true });
+  vi.clearAllMocks();
+  m.checkDiskSpace.mockReturnValue({ sufficient: true, availableMB: 10_000 });
+  m.detectNode.mockResolvedValue({ installed: true });
+  m.detectGit.mockResolvedValue({ installed: true });
+  m.detectClaude.mockResolvedValue({ installed: true });
+  m.detectAuth.mockResolvedValue({ installed: false });
+  m.startOAuthLogin.mockImplementation(() => ({
+    url: 'https://claude.ai/oauth', waitForUrl: async () => 'https://claude.ai/oauth',
+    onExit: (cb: (code: number | null) => void) => { exit = cb; }, kill: vi.fn(),
+  } as any));
+  m.pollAuthStatus.mockImplementation(() => new Promise(() => {}));
+});
+afterEach(() => { rmSync(HOME, { recursive: true, force: true }); });
+
+async function atSignIn() {
+  const fr = new FirstRunManager();
+  await fr.run();
+  return fr;
+}
+
+describe('Try again repeats the way that failed', () => {
+  it('after Claude Code could not be installed', async () => {
+    m.detectClaude.mockResolvedValue({ installed: false });
+    m.installClaude.mockResolvedValue({ success: false, error: 'offline' });
+    const fr = await atSignIn();
+    await fr.handleOAuthLogin();
+    expect(row(fr, 'claude').status).toBe('failed');
+    await fr.retry();
+    expect(m.installClaude).toHaveBeenCalledTimes(2);
+  });
+
+  it('after ChatGPT sign-in could not start', async () => {
+    const auth = { signIn: vi.fn(async () => { throw new Error('port in use'); }), waitForSignIn: vi.fn(), cancelSignIn: vi.fn() };
+    const fr = await atSignIn();
+    await fr.handleChatGptLogin(auth as any);
+    await fr.retry();
+    expect(auth.signIn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('a Claude login that ends with an error', () => {
+  it('is reported at once and stops the status checks', async () => {
+    const fr = await atSignIn();
+    await fr.handleOAuthLogin();
+    const stopped = m.pollAuthStatus.mock.calls[0][2]!;
+    expect(stopped()).toBe(false);
+    exit(1);
+    expect(fr.getState()).toMatchObject({ authMode: 'none', lastError: SIGN_IN_ENDED_MESSAGE });
+    expect(row(fr, 'auth').status).toBe('failed');
+    expect(stopped()).toBe(true);
+  });
+
+  it('a clean exit is left to the status check', async () => {
+    const fr = await atSignIn();
+    await fr.handleOAuthLogin();
+    exit(0);
+    expect(fr.getState().authMode).toBe('oauth');
+  });
+
+  it('Cancel stops the status checks', async () => {
+    const fr = await atSignIn();
+    await fr.handleOAuthLogin();
+    await fr.cancelAuth();
+    expect(m.pollAuthStatus.mock.calls[0][2]!()).toBe(true);
+  });
+});
+
+describe('the next way in', () => {
+  it('is not headlined as the sign-in that failed before it', async () => {
+    const fr = await atSignIn();
+    await fr.handleOAuthLogin();
+    exit(1);
+    const providers = { list: async () => [], upsert: async () => 'a', setKey: vi.fn(), remove: vi.fn(), testConnection: async () => ({ ok: false, message: 'The API key was rejected.', verdict: 'rejected' }) };
+    await fr.handleNativeApiKey('sk-or-x', 'openrouter', { providers } as any);
+    expect(row(fr, 'auth').status).not.toBe('failed');
+    expect(stoppedSentence(fr.getState())).not.toContain("Signing in didn't finish");
+  });
+});

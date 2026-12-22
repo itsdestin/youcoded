@@ -1129,10 +1129,10 @@ export function startOAuthLogin(): OAuthLogin {
   };
 }
 
-/** Polls `claude auth status`; true once authenticated, false on timeout. */
-export async function pollAuthStatus(timeoutMs = 120000, intervalMs = 2000): Promise<boolean> {
+/** Polls `claude auth status`; true once authenticated, false on timeout or once `stopped` says so. */
+export async function pollAuthStatus(timeoutMs = 120000, intervalMs = 2000, stopped: () => boolean = () => false): Promise<boolean> {
   const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
+  while (Date.now() - start < timeoutMs && !stopped()) {
     const result = await detectAuth();
     if (result.installed) return true;
     await new Promise(r => setTimeout(r, intervalMs));
