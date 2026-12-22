@@ -21,6 +21,7 @@ vi.mock('../src/renderer/components/TerminalView', async (importOriginal) => {
   return { ...real, default: (await import('./helpers/busy-app-probes')).probe(real.default, 'terminal') };
 });
 
+import { CHAT_MOVED_AWAY } from '../src/renderer/utils/notice-words';
 import { mountBusyApp, fireBridge, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 
 (Element.prototype as any).scrollIntoView ??= () => {};
@@ -106,6 +107,37 @@ describe('a chat taken to another device, seen by the window that lost it (whole
     await handedOver(x);                             // the main process then says which old tab it replaces
     expect(app.visibleId()).toBe(WATCH.id);
     expect(composer().value).toBe('DRAFT-F2');       // the new tab is on screen with the chat's own words
+  });
+
+  // A native chat keeps one id everywhere, so the new watch tab has the OLD tab's id: the handed-over event names a tab as its own replacement.
+  it.each([['on the chat itself', false], ['on a different chat', true]] as const)('a chat whose new tab has the same id as the old one, person %s: the tab, its typed text and the choice of chat all stay', async (_name, elsewhere) => {
+    const [x, y] = app.sessionIds;
+    await app.switchTo(x); await app.type('DRAFT-S1');
+    if (elsewhere) await app.switchTo(y);
+    await endForMove(x);
+    await act(async () => { fireBridge('sessionCreated', { ...WATCH, id: x, replacesTab: x }); });
+    await act(async () => { fireBridge('sessionHandedOver', x, x); });
+    await app.wait(20_000);   // past the time an unnamed old tab starts saying it moved
+    if (elsewhere) { expect(app.visibleId()).toBe(y); await app.switchTo(x); }
+    expect(composer().value).toBe('DRAFT-S1');
+    expect(document.body.textContent).not.toContain(CHAT_MOVED_AWAY);
+    // (the tab is still listed: switching away and back shows the same words)
+    await app.switchTo(y); await app.switchTo(x);
+    expect(composer().value).toBe('DRAFT-S1');
+  });
+
+  it('"Open chat" answering with the old tab\'s own id clears the sentence and keeps the tab', async () => {
+    const [x, y] = app.sessionIds;
+    await app.switchTo(x); await app.type('DRAFT-S2');
+    await endForMove(x); await app.wait(10_000);
+    expect(document.body.textContent).toContain(CHAT_MOVED_AWAY);
+    (window as any).claude.mesh = { ...(window as any).claude.mesh, openChat: async () => { fireBridge('sessionCreated', { ...WATCH, id: x }); return { ok: true, sessionId: x }; } };
+    const button = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Open chat')!;
+    await act(async () => { button.click(); });
+    await app.wait(2000);
+    expect(document.body.textContent).not.toContain(CHAT_MOVED_AWAY);
+    await app.switchTo(y); await app.switchTo(x);
+    expect(composer().value).toBe('DRAFT-S2');
   });
 });
 

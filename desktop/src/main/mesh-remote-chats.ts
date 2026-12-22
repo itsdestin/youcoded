@@ -521,6 +521,8 @@ if (r.state === 'sent') {
     e.ended?.abort();
     e.off();
     e.proxy.close();
+    // WHY no end-of-tab event when the replacement has the SAME id (a native chat keeps one id on every device): the window has one tab under that id, now the local session's, and ending "the watch tab" removed it. It only stops being a watched one.
+    if (focusSessionId === sessionId) { for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [{ ...this.event(e), state: 'closed' }]); return; }
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_DESTROYED, focusSessionId ? [sessionId, 0, focusSessionId] : [sessionId, 0]);
   }
   /**

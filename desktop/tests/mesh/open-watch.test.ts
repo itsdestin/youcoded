@@ -229,6 +229,31 @@ describe('WatchOpens: the pending open of a chat that moved away', () => {
   });
 });
 
+describe('a watch tab replaced by this device\u2019s own session of the chat', () => {
+  const run = async (localId: string) => {
+    const { AudienceFills } = await import('../../src/main/audience-fill');
+    const { RemoteChats } = await import('../../src/main/mesh-remote-chats');
+    const { IPC } = await import('../../src/shared/backend-contract');
+    const sent: Array<[string, unknown]> = []; const subs: Array<{ onOpen(r: unknown): void }> = [];
+    const proxy = { version: 'v1', hostDevice: 'd', state: 'live', subscribe(l: { onOpen(r: unknown): void }) { subs.push(l); return () => undefined; }, close() { /* nothing to let go */ } };
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push([channel, args[0]]); }, isLocalSession: () => false, defaultWindowId: () => 7, chatOfVersion: () => 'native:s1' });
+    const shown = rc.show(proxy as never, {});
+    for (const l of [...subs]) l.onOpen({ ok: true, hostSessionId: 's1', before: [], after: [], headSeq: 0 });
+    await shown; sent.length = 0;
+    rc.closeWatchesOf('native:s1', localId);
+    return { sent, IPC };
+  };
+  it('with its own id, the tab is closed for the window', async () => {
+    const { sent, IPC } = await run('local-2');
+    expect(sent.map((x) => x[0])).toEqual([IPC.SESSION_DESTROYED]);
+  });
+  it('with the SAME id (a native chat), the tab stays and only stops being a watched one: an end-of-tab event would remove the local session\u2019s tab', async () => {
+    const { sent, IPC } = await run('s1');
+    expect(sent.map((x) => x[0])).toEqual([IPC.SESSION_WATCH_STATE]);
+    expect(sent[0][1]).toMatchObject({ sessionId: 's1', state: 'closed' });
+  });
+});
+
 describe('is the device a moved chat is on still one of the paired devices', () => {
   const rows = [{ chatId: 'on-b', hostDevice: 'b' }, { chatId: 'unsettled', hostDevice: 'pending' }, { chatId: 'nobody', hostDevice: '' }];
   const member = (d: string) => d === 'a';
