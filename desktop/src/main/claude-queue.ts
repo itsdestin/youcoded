@@ -28,10 +28,10 @@ function attemptMatches(a: QueueAttempt, b: QueueAttempt): boolean {
     && a.incarnation === b.incarnation && a.boundaryId === b.boundaryId && a.boundarySeq === b.boundarySeq && a.wireHash === b.wireHash && a.createdAt === b.createdAt;
 }
 
-/** Pure host journal state machine. It grants durable tokens, never calls a model, worker or UI. */
 /** May this item be sent next? A held one (a Stop caught it) never is, until Send now is pressed on it. */
 export const dispatchable = (r: QueueJournal, i: QueueItem): boolean => i.status === 'waiting' && !i.held && (!r.paused || !!i.pauseBypass);
 
+/** Pure host journal state machine. It grants durable tokens, never calls a model, worker or UI. */
 export class ClaudeQueue {
   private records = new Map<string, QueueJournal>();
   private restored = false;
