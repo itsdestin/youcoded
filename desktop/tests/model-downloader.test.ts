@@ -177,17 +177,31 @@ describe('ModelDownloader', () => {
   });
 
   it('a FINISHED download from another repo is not "already partly downloaded"', async () => {
-    // The old guard fired on the manifest's mere presence. A stamped manifest
-    // means the bytes on disk are WHOLE, so there is no half-fetched file to
-    // protect — the user may take the same filename from a different publisher.
+    // With its files gone, a stamped manifest is only history: another publisher's file may be taken.
     const dl = new ModelDownloader(dir, fetchServing(bodies));
     await dl.wait(await dl.start('unsloth/M-GGUF', quantOpt(), () => {}));
-    let second = '';
-    second = await dl.start('bartowski/M-GGUF', quantOpt(), () => {}); // must not reject
-    await dl.wait(second);
+    for (const n of Object.keys(bodies)) fs.rmSync(path.join(dir, n));
+    await dl.wait(await dl.start('bartowski/M-GGUF', quantOpt(), () => {}));
     const m = JSON.parse(fs.readFileSync(path.join(dir, MANIFEST), 'utf8'));
     expect(m.repo).toBe('bartowski/M-GGUF');
     expect(m.visionFile).toBeUndefined();   // and it inherits nothing from unsloth
+  });
+
+  it('refuses a same-named file from another publisher while the first is installed', async () => {
+    // It used to say "done" at once, fetch nothing and record the old file as the new publisher's.
+    const dl = new ModelDownloader(dir, fetchServing(bodies));
+    await dl.wait(await dl.start('unsloth/M-GGUF', quantOpt(), () => {}));
+    await expect(dl.start('bartowski/M-GGUF', quantOpt(), () => {})).rejects.toThrow(
+      'M-UD-Q4_K_XL-00001-of-00002.gguf is already installed from unsloth/M-GGUF. Delete it in Local Models before downloading it from bartowski/M-GGUF.');
+    expect(JSON.parse(fs.readFileSync(path.join(dir, MANIFEST), 'utf8')).repo).toBe('unsloth/M-GGUF');
+  });
+
+  it('refuses when a file of that name but another size is there with no record', async () => {
+    fs.writeFileSync(path.join(dir, 'S-Q4.gguf'), 'someone else');
+    const q = { quant: 'Q4', description: 'x', files: ['S-Q4.gguf'], totalSizeBytes: PART1.length, sha256ByFile: {} };
+    const dl = new ModelDownloader(dir, fetchServing({ 'S-Q4.gguf': PART1 }));
+    await expect(dl.start('o/S-GGUF', q, () => {})).rejects.toThrow('S-Q4.gguf is already installed.');
+    expect(fs.readdirSync(dir)).toEqual(['S-Q4.gguf']);
   });
 
   it('an untraceable record (repo: null) blocks nothing', async () => {

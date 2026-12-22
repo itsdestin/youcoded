@@ -78,6 +78,15 @@ export class ModelDownloader {
         + `Delete that download in Local Models before downloading it from ${repo}.`
       );
     }
+    // run() keeps a file that is already there, so another publisher's (or an unrecorded one of another
+    // size) would be reported done and relabelled as this one. A split set's part sizes are not known.
+    const have = await statSize(path.join(dir, firstFile));
+    if (have !== null && prior?.repo !== repo && (prior?.repo || (quant.files.length === 1 && have !== quant.totalSizeBytes))) {
+      throw new Error(
+        `${firstFile} is already installed${prior?.repo ? ` from ${prior.repo}` : ''}. `
+        + `Delete it in Local Models before downloading it from ${repo}.`
+      );
+    }
     await writeManifestAsync(dir, repo, quant, Date.now());
 
     const downloadId = ulid();
