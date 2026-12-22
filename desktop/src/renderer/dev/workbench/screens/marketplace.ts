@@ -6,7 +6,7 @@ const mp = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['ma
 export const MARKETPLACE: readonly ScreenEntry[] = [
   mp('marketplace/skills', 'view'),
   mp('marketplace/themes', 'view'),
-  { ...mp('marketplace/refresh-failed', 'view', 'error-state'), params: { mpRefresh: 'fail' }, mark: 'marketplace/skills', waitMs: 2500, newIn: 'after' as const },
+  { ...mp('marketplace/refresh-failed', 'view', 'error-state'), params: { mpRefresh: 'fail' }, mark: 'marketplace/skills', waitMs: 2500 },
   { ...mp('marketplace/skills#counts-failed', 'view', 'error-state'), params: { statsFail: '1' } },
   mp('marketplace/search', 'view'),
   mp('marketplace/detail', 'dialog'),
@@ -22,7 +22,7 @@ export const MARKETPLACE: readonly ScreenEntry[] = [
   { ...mp('library#plugin-turned-off-phone', 'view', 'narrow'), mark: 'library', viewport: { width: 390, height: 844 }, params: { turnedOff: '1' } },
   mp('marketplace/theme-detail', 'dialog'),
   mp('marketplace/theme-detail/not-installed', 'dialog'),
-  { ...mp('marketplace/theme-detail/builtin', 'dialog'), newIn: 'after' },
+  { ...mp('marketplace/theme-detail/builtin', 'dialog') },
   mp('marketplace/integration-detail', 'dialog'),
   { ...mp('marketplace/integration-detail#failed', 'dialog', 'error-state'), params: { integration: 'failed' } },
   { ...mp('marketplace/detail#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
@@ -35,7 +35,7 @@ export const MARKETPLACE: readonly ScreenEntry[] = [
   // 8 seconds after the failure the reason must still show.
   { ...mp('marketplace/detail/install#failed-later', 'dialog', 'error-state'), params: { install: 'fail' }, waitMs: 8000 },
   { ...mp('marketplace/skills#phone', 'view', 'narrow'), viewport: { width: 390, height: 844 } },
-  { ...mp('marketplace/skills#phone-raised', 'view', 'narrow'), viewport: { width: 390, height: 844 }, open: ['Show games and pinned pages'], newIn: 'after' as const, mark: 'marketplace', escapeStepsBack: 'Back or Escape lowers the tab bar\'s drawer first; the screen stays' },
+  { ...mp('marketplace/skills#phone-raised', 'view', 'narrow'), viewport: { width: 390, height: 844 }, open: ['Show games and pinned pages'], mark: 'marketplace', escapeStepsBack: 'Back or Escape lowers the tab bar\'s drawer first; the screen stays' },
   { ...mp('marketplace/detail/install#slow', 'dialog'), params: { install: 'slow' } },
   { ...mp('marketplace/detail#update', 'dialog'), params: { mpUpdate: '1' } },
   mp('marketplace/theme-detail/install', 'dialog'),

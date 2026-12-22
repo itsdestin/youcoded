@@ -6,10 +6,10 @@ const pr = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['pr
 export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/files', 'view'), sameAs: { name: 'projects', why: 'Projects opens on its Files tab' } },
   { ...pr('projects#phone-place', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
-  { ...pr('projects#phone-raised', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['Show games and pinned pages'], newIn: 'after' as const, escapeStepsBack: 'Back or Escape lowers the tab bar first; the screen stays' },
+  { ...pr('projects#phone-raised', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['Show games and pinned pages'], escapeStepsBack: 'Back or Escape lowers the tab bar first; the screen stays' },
   pr('projects/files/filter', 'popover'),
   { ...pr('projects/files#description-edit', 'view'), open: [{ do: 'click', target: { role: 'button', labelStarts: '“The desktop and Android app' } }] },
-  { ...pr('projects#list-failed', 'view', 'error-state'), params: { fail: 'artifacts.listProjectsIndex' }, newIn: 'after' as const, mark: 'projects' },
+  { ...pr('projects#list-failed', 'view', 'error-state'), params: { fail: 'artifacts.listProjectsIndex' }, mark: 'projects' },
   pr('projects/conversations', 'view'),
   { ...pr('projects/conversations#load-failed', 'view', 'error-state'), params: { fail: 'project.listConversations' } },
   { ...pr('projects/context#load-failed', 'view', 'error-state'), params: { fail: 'project.listContext' } },
