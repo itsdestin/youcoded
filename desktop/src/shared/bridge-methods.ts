@@ -44,6 +44,7 @@ export function bridgeMethods(wire: BridgeWire) {
       },
       peerTitles: (): Promise<Record<string, string>> => call('session:peer-titles'),
       stopWorkflow: (sessionId: string, name?: string) => call('session:workflow-stop', { sessionId, name }),
+      limitResume: (sessionId: string, action: Req<'session:limit-resume'>['action']) => call('session:limit-resume', { sessionId, action }),
       destroy: (sessionId: string) => call('session:destroy', { sessionId }),
       // One device at a time answers a menu; the lock lives in main (menu-answer-lock.ts), shared with the remote host.
       menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> => call('session:menu-lock', { sessionId, holder, action }),

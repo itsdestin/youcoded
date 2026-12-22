@@ -259,6 +259,9 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#chatgpt', 'view'), session: 'wb-3' },
   { ...chat('chat#chatgpt-plan-limit', 'view', 'error-state'), session: 'wb-3', params: { planLimit: '1' } },
   { ...chat('chat#chatgpt-app-limit', 'view', 'error-state'), session: 'wb-3', params: { planLimit: 'official', chatgpt: 'official' } },
+  // "Continue when it resets": offered, counting down, and the reset that was missed.
+  ...(['offer', 'waiting', 'missed'] as const).map((k) => ({ ...chat(`chat#limit-resume-${k}`, 'view', 'error-state'), session: 'wb-3', params: { planLimit: '1', limitResume: k } })),
+  ...(['offer', 'waiting'] as const).map((k) => ({ ...chat(`chat#limit-resume-${k}-phone`, 'view', 'narrow'), session: 'wb-3', viewport: { width: 390, height: 844 }, params: { planLimit: '1', limitResume: k, platform: 'android' } })),
   { ...chat('chat#stalled', 'view', 'error-state'), session: 'wb-2', params: { stalled: '1' } },
   ...['key-rejected', 'key-expired', 'credit-short', 'request-refused'].map((e) => ({ ...chat(`chat#openrouter-${e}`, 'view', 'error-state'), session: 'wb-2', params: { openrouter: 'verified', providerError: e } })),
   ...['overloaded', 'spend-limit', 'key-rejected', 'too-long', 'unknown'].map((e) => ({ ...chat(`chat#anthropic-${e}`, 'view', 'error-state'), session: 'wb-2', params: { anthropicError: '1', providerError: `anthropic-${e}` } })),
