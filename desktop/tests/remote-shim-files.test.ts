@@ -51,7 +51,7 @@ describe('remote-shim — downloads', () => {
   let shim: typeof import('../src/renderer/remote-shim');
   let clicks: { href: string; download: string }[];
 
-  async function loadShim(storedTarget: string | null, authExtras: Record<string, unknown> = {}) {
+  async function loadShim(storedTarget: string | null, authExtras: Record<string, unknown> = {}, protocol = 'http:') {
     vi.resetModules();
     FakeWebSocket.instances = [];
     (globalThis as any).WebSocket = FakeWebSocket;
@@ -64,7 +64,7 @@ describe('remote-shim — downloads', () => {
     };
     Object.defineProperty(window, 'location', {
       configurable: true,
-      value: { protocol: 'http:', search: '', host: 'desk:9900', origin: 'http://desk:9900', href: 'http://desk:9900/' },
+      value: { protocol, search: '', host: 'desk:9900', origin: 'http://desk:9900', href: 'http://desk:9900/' },
     });
     delete (window as any).claude;
     // jsdom does not navigate on an anchor click; record what would have opened.
@@ -226,6 +226,19 @@ describe('remote-shim — downloads', () => {
       const { input, pending } = await pressAttach();
       input.dispatchEvent(new Event('cancel'));
       await expect(pending).resolves.toEqual([]);
+    });
+  });
+
+  // The other side of the same test: only the phone app's own page asks its backend for a picker (no AndroidHost here).
+  describe('window.claude.dialog.openFile on the phone app page with no computer', () => {
+    it('asks its own backend, and opens no browser picker', async () => {
+      const ws = await loadShim(null, {}, 'file:');
+      const click = vi.spyOn(HTMLInputElement.prototype, 'click');
+      const pending = (window as any).claude.dialog.openFile();
+      const req = ws.frames().find((f) => f.type === 'dialog:open-file');
+      ws.receive({ type: 'dialog:open-file:response', id: req.id, payload: { paths: ['/sdcard/a.txt'] } });
+      await expect(pending).resolves.toEqual(['/sdcard/a.txt']);
+      expect(click).not.toHaveBeenCalled();
     });
   });
 
