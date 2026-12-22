@@ -43,6 +43,12 @@ async function existingAsync(target: string, mode?: number): Promise<{ target: s
   }
 }
 
+// A network or FUSE folder can refuse chmod. A mode that was only being kept is then given up, so the
+// save still happens; a mode the caller asked for is a privacy promise, so the write fails.
+const giveUpKeptMode = (asked: number | undefined) => (err: unknown): void => {
+  if (asked !== undefined) throw err;
+};
+
 /** Atomic write via temp file + rename (same directory, so the same filesystem). Creates the folder.
  *  A failed write removes its temp file and rethrows.
  *
@@ -62,14 +68,14 @@ export async function atomicWrite(path_: string, content: string | Uint8Array, o
       const fh = await fs.promises.open(tmpPath, 'w', mode);
       try {
         await fh.writeFile(content);
-        if (mode !== undefined && process.platform !== 'win32') await fh.chmod(mode);
+        if (mode !== undefined && process.platform !== 'win32') await fh.chmod(mode).catch(giveUpKeptMode(opts.mode));
         await fh.sync();
       } finally {
         await fh.close();
       }
     } else {
       await fs.promises.writeFile(tmpPath, content, mode !== undefined ? { encoding: 'utf8', mode } : 'utf8');
-      if (mode !== undefined && process.platform !== 'win32') await fs.promises.chmod(tmpPath, mode);
+      if (mode !== undefined && process.platform !== 'win32') await fs.promises.chmod(tmpPath, mode).catch(giveUpKeptMode(opts?.mode));
     }
     await renameOverTarget(tmpPath, target);
   } catch (err) {
@@ -96,7 +102,9 @@ export function atomicWriteSync(path_: string, content: string, opts?: { mode?: 
   fs.mkdirSync(path.dirname(target), { recursive: true });
   try {
     fs.writeFileSync(tmpPath, content, mode !== undefined ? { encoding: 'utf8', mode } : 'utf8');
-    if (mode !== undefined && process.platform !== 'win32') fs.chmodSync(tmpPath, mode);
+    if (mode !== undefined && process.platform !== 'win32') {
+      try { fs.chmodSync(tmpPath, mode); } catch (err) { giveUpKeptMode(opts?.mode)(err); }
+    }
     fs.renameSync(tmpPath, target);
   } catch (err) {
     fs.rmSync(tmpPath, { force: true });
