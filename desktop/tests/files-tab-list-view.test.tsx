@@ -1,17 +1,9 @@
 // @vitest-environment jsdom
-// Pins the Files tab's LIST view (design decks 2026-09-03: file-views.questions
-// Q-1/Q-3, file-views-round2 R-2/R-3). The grid was the only way to see a
-// project's files for a year; the list is the other half, and the two draw from
-// exactly the same data, so a change that only fixes the grid can silently
-// break the list. Pinned here:
-//   1. A file row carries its filename, its kind and a relative modified time.
-//   2. A folder row carries its item COUNT (what sits directly inside it —
-//      the listing reads one level, 2026-09-18) and no date — a folder has no
-//      single modified time of its own, and borrowing one file's would read as
-//      the folder's.
-//   3. Loose files come before folders, matching the grid's order.
-//   4. The switch is per-app, not per-project: the chosen view is written to
-//      localStorage so the next project opens the same way.
+// The Files tab's LIST view draws the same data as the grid, so a grid-only fix can break it. Pinned:
+//   1. A file row carries name, kind and relative modified time.
+//   2. A folder row carries its item COUNT (one level) and no date: a folder has no modified time of its own.
+//   3. Loose files before folders, as in the grid.
+//   4. The view choice is per app (localStorage).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, waitFor, act, fireEvent } from '@testing-library/react';
 import { FilesTab } from '../src/renderer/components/project-view/tabs/FilesTab';
@@ -55,11 +47,8 @@ function renderTab(view: 'grid' | 'list', search = '') {
 
 let io: ReturnType<typeof installFiringIntersectionObserver>;
 beforeEach(() => {
-  // The grid's thumbnails gate their reads on an IntersectionObserver, which
-  // jsdom doesn't implement — without a stub the grid render throws and the
-  // "cards, not rows" assertion fails for the wrong reason. A FIRING stub, not
-  // a no-op: flat results now draw in chunks as a sentinel scrolls into view,
-  // and a no-op observer would strand them at the first chunk unnoticed.
+  // jsdom lacks IntersectionObserver and grid thumbnails need it. It must FIRE: results draw in chunks, and a
+  // no-op would strand them at the first one.
   io = installFiringIntersectionObserver();
   listAllFiles.mockResolvedValue({ ok: true, files: FILES });
   listFolder.mockImplementation((_id: string, dir: string, opts: any) => Promise.resolve(folderPageFromRecords(FILES as any, dir, opts)));
@@ -103,18 +92,9 @@ describe('FilesTab list view', () => {
     expect(titles.indexOf('notes.md')).toBeLessThan(titles.indexOf('docs'));
   });
 
-  // Which element scrolls, and why it matters. Both halves were live findings
-  // on 2026-09-03, in this order:
-  //   1. "there are no folders appearing in list view… or maybe it just isnt
-  //      scrollable" — the box had taken the column's height and clipped every
-  //      row past the fold (folders draw last), and the column saw no overflow
-  //      so no scrollbar appeared. Measured at 1440x560: 9 rows, 3 visible.
-  //   2. "this scrollbar is weird and sits outside the container it scrolls
-  //      through" — the fix for (1) made the COLUMN scroll, which drew the bar
-  //      in the gutter beside the rounded border instead of against the rows.
-  // Browsing: the box scrolls itself, bar inside the border. Searching: the box
-  // is natural height and the column scrolls, so headers, name matches and
-  // content matches move as one. jsdom does no layout, so classes are the pin.
+  // Which element scrolls: browsing, the box scrolls itself (bar inside the border; letting it just take the
+  // column's height clips rows). Searching, the box is natural height and the column scrolls. jsdom has no
+  // layout, so classes are the pin.
   const rowParent = (container: HTMLElement) =>
     container.querySelector('button[data-hint="notes.md"]')!.parentElement!;
 
@@ -129,10 +109,8 @@ describe('FilesTab list view', () => {
   });
 
   it('wraps the scroller in the rounded clip, so the bar cannot cross the corners', async () => {
-    // Chromium paints a scrollbar in a gutter that its OWN border-radius does
-    // not clip, so with the border and the scrolling on one element the thumb
-    // ran over the rounded corners at the ends of its travel. An ancestor's
-    // rounded overflow-hidden does clip it — hence two elements, not one.
+    // Chromium does not clip a scrollbar by the element's own border-radius; an ancestor's does, hence two
+    // elements.
     const { container } = renderTab('list');
     await findByHint(container, 'docs');
     const wrap = rowParent(container).parentElement!;
@@ -160,10 +138,7 @@ describe('FilesTab list view', () => {
 });
 
 describe('flat search results', () => {
-  // WHY both views: grid and list are separate draw sites over the same window.
-  // Pinned on list alone, the grid (the default view, and what the DOM-size
-  // sweep opens) could draw every match and this test stayed green — proven by
-  // a break-it run in the render-cost consolidation's closing check (2026-09-18).
+  // Both views are separate draw sites: pinned on list alone, the default grid could draw every match.
   it.each(['list', 'grid'] as const)('draw a chunk at a time and the rest as you scroll (%s view)', async (view) => {
     // A search over a big project is the 2,000-card case; drawing every match
     // at once is what made typing in the search box stall.
@@ -200,8 +175,7 @@ describe('folder browsing', () => {
   });
 });
 
-// Project Files at any size, Stage 1 (spec 2026-09-18): folders are read one
-// at a time from disk, paged, with no depth cap and no size gate.
+// Folders are read one at a time from disk, paged, with no depth cap or size gate.
 describe('folder browsing at any size', () => {
   const bigFolder = (n: number) => Array.from({ length: n }, (_, i) => ({
     id: `big/f-${String(i).padStart(5, '0')}.md`, kind: 'internal',
