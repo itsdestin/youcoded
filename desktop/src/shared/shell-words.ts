@@ -221,6 +221,9 @@ const NOT_FILES = /^(?:select-object|get-date)$/i; // what they are given is no 
 /** The place where text, not a path, is typed: what to search for, and what to write into the file. */
 const textPlace = (program: string): number => (/^(?:select-string|sls)$/i.test(program) ? 0 : /^(?:set-content|add-content|sc|ac)$/i.test(program) ? 1 : -1);
 
+/** The next word is a program: after a separator, and after `$x =`. */
+const startsAnew = (word: Word): boolean => word.value === '.' || word.value.endsWith('=');
+
 /**
  * WHY (2026-12-21): `cat 'C:\Users\me\.cl*\*.json'` read a sign-in file with no question. Quotes keep `*` and `~` as plain text in bash, but
  * PowerShell hands the text to its command, and that command looks the wildcard and the home folder up itself. WHY only its own commands:
@@ -231,8 +234,7 @@ function openQuotedPaths(tokens: Token[]): void {
   let place = 0; // -1 once an option was typed: from there on nobody can count places, so everything counts as a path
   let option = '';
   for (const token of tokens) {
-    // A command also starts after `$x =`.
-    if (token.op !== undefined || token.value === '.' || token.value.endsWith('=')) { program = null; continue; }
+    if (token.op !== undefined || startsAnew(token)) { program = null; continue; }
     if (program === null) { program = token.value; place = 0; option = ''; continue; }
     if (!CMDLET.test(program) || NOT_FILES.test(program)) continue;
     const before = option;
@@ -257,6 +259,13 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
   const lost = (at: number) => { if (lostAt === -1 || at < lostAt) lostAt = at; };
   let sign = false; // the word so far is a redirect sign (`2>`), with no file name yet
   let listed = false; // the next word follows a comma (PowerShell)
+  // The program the words now being read belong to. WHY it counts on from last time: a long list asks once for each comma.
+  let program: string | null = null;
+  let counted = 0;
+  const ownCommand = (): boolean => {
+    for (; counted < out.length; counted++) { const t = out[counted]; if (t.op !== undefined || startsAnew(t)) program = null; else program ??= t.value; }
+    return program !== null && CMDLET.test(program);
+  };
   const start = (): Word => { if (!cur) { cur = { value: '', glob: [], vars: [], subs: [], tilde: false, bare: [], ...(listed ? { listed } : {}) }; listed = false; } return cur; };
   const push = (ch: string, isGlob = false, bare = false) => { const w = start(); w.value += ch; w.glob.push(isGlob); w.bare!.push(bare); sign = false; };
   // WHY by position and not `for…of`: an emoji is two places in `value`, and `glob` must have one entry for each.
@@ -331,8 +340,8 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
     }
     // PowerShell runs what stands between `{` and `}` as commands of their own, with or without spaces.
     if (reading === 'powershell' && (c === '{' || c === '}')) { end(); out.push({ op: ';' }); i++; continue; }
-    // `a,b` is a list of two, and `-Path:x` is an option and its value.
-    if (reading === 'powershell' && (c === ',' || (c === ':' && /^-[A-Za-z]+$/.test((cur as Word | null)?.value ?? '')))) { end(); listed = c === ','; i++; continue; }
+    // `a,b` is a list of two, and `-Path:x` is an option and its value. WHY only its own commands: `sed -n 20,60p` names no two files.
+    if (reading === 'powershell' && (c === ',' || c === ':') && ownCommand() && (c === ',' || (c === ':' && /^-[A-Za-z]+$/.test((cur as Word | null)?.value ?? '')))) { end(); listed = c === ','; i++; continue; }
     if (asBash && c === '\\' && /^\r?\n/.test(command.slice(i + 1, i + 3))) { i += command[i + 1] === '\r' ? 3 : 2; continue; }
     if (asBash && c === '$' && command[i + 1] === "'") {
       start();

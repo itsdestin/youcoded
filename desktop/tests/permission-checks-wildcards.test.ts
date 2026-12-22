@@ -143,7 +143,7 @@ describe.runIf(process.platform === 'win32')('PowerShell wildcards', () => {
     'Get-Content "C:\\work\\app\\package.json"', 'Set-Content "src\\a.ts" "line\\nbreak"', 'cd "C:\\Program Files\\App\\"', 'node "scripts\\build.js" --out "dist\\"', 'Remove-Item "dist\\old.js"',
     'Get-Content "*.json"', 'Get-Content "src\\*.json"', 'Copy-Item "src\\*.json" backup -Force', 'docker-compose logs "*"', 'ssh-keygen -t ed25519 -f key -N "" -C "*"', 'cross-env NODE_ENV=test jest "src\\.*"', 'golangci-lint run ".\\*"',
     'Write-Host "**********"', 'Write-Host ".*"', 'Select-String ".*" notes.txt', 'Format-List "*"', 'Select-Object -Property "*"', 'Get-ChildItem -Exclude ".*"', 'Set-Content .gitignore ".env*"', 'Set-Content .gitignore "*.env"',
-    'Remove-Item "dist","out" -Recurse', 'Get-Content a.ts,b.ts', 'Invoke-RestMethod "https://api.github.com/search?q=*"',
+    'Remove-Item "dist","out" -Recurse', 'Get-Content a.ts,b.ts', 'cd "~/.config/youcoded"; cat provider-health.json; ls -lat | sed -n 20,60p', '$ignore = ".env",".git"', 'Invoke-RestMethod "https://api.github.com/search?q=*"',
   ])('everyday, inside quotes: %s', (command) => { expect(stop(command)).toBeUndefined(); });
   it.each(['Get-Content *.json -Raw', 'Copy-Item src\\*.json backup -Force'])('everyday: %s', (command) => { expect(stop(command)).toBeUndefined(); });
   it.each(['Copy-Item x ~\\.youcode?\\permissions.json', 'del ~/.youcode?/permissions.json'])('%s', (command) => { expect(stop(command)).toMatch(/^protected-config/); });
