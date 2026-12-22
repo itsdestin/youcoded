@@ -110,14 +110,21 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
     const { onAttach: attach, onProblem: problem } = live.current;
     const saved = await bridge!.saveRecording(where, wav).catch((e) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }));
     if (!saved.ok) { setUnsavedJobs((m) => ({ ...m, [where]: { ...job, error: saved.error } })); return; }
-    // Called off or moved to another chat while it was saving: the file is not wanted any more, and the other chat must not receive it.
-    if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; } // benign: deleting a recording nobody wants any more; a leftover is harmless
+    /** Called off or moved to another chat part way: the file is not wanted, and the other chat must not receive it. A recording
+     *  that was waiting for Try again goes back to waiting, so leaving the chat never loses it. */
+    const calledOff = () => {
+      if (epoch.current === mine) return false;
+      void bridge!.deleteRecording(where, saved.path).catch(() => {}); // benign: deleting a recording nobody wants any more; a leftover is harmless
+      if (job.error !== undefined) setUnsavedJobs((m) => ({ ...m, [where]: job }));
+      return true;
+    };
+    if (calledOff()) return;
     rememberRecording(saved.path, wav);
     let writtenCopy: string | undefined;
     if (taken) {
       const w = await d.current.transcribe(taken).catch((e): Written => ({ ok: false, reason: 'failed', detail: String(e?.message ?? e) }));
       taken = null;
-      if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; } // benign: deleting a recording nobody wants any more; a leftover is harmless
+      if (calledOff()) return;
       if (w.ok) writtenCopy = w.text.trim() || undefined; else problem('no-written-copy', w.reason);
     }
     attach({ path: saved.path, name: saved.name, durationSec: saved.durationSec, ...(writtenCopy ? { writtenCopy } : {}) });

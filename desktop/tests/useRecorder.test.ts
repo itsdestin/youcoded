@@ -38,6 +38,21 @@ describe('useRecorder', () => {
     expect(wavSeconds(saveRecording.mock.calls[2][1])).toBe(2);
     expect(onAttach).toHaveBeenCalledWith(expect.objectContaining({ durationSec: 2, writtenCopy: 'tidy the budget' }));
   });
+  it('Try again called off by leaving the chat keeps the recording waiting in its chat', async () => {
+    saveRecording.mockResolvedValueOnce({ ok: false, error: 'no' } as any);
+    const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'recording', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
+    await act(async () => { await result.current.start(); }); speak(20);
+    await act(async () => { await result.current.stop(); });
+    let saved!: (v: any) => void;
+    saveRecording.mockImplementationOnce(() => new Promise((r) => { saved = r; }));
+    let trying!: Promise<unknown>;
+    await act(async () => { trying = result.current.retry()!; });
+    rerender({ id: 's2' });
+    await act(async () => { saved({ ok: true, path: '/p/r.wav', name: 'r.wav', durationSec: 2 }); await trying; });
+    expect(onAttach).not.toHaveBeenCalled();
+    rerender({ id: 's1' });
+    expect(result.current.unsaved).not.toBeNull();
+  });
   it('Discard drops a recording that could not be saved', async () => {
     saveRecording.mockResolvedValueOnce({ ok: false, error: 'no' } as any);
     const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps() }));
