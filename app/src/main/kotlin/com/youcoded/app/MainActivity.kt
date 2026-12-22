@@ -129,7 +129,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                         when (val s = state) {
                             is BackendService.State.Ready -> key(pageGeneration.intValue) { Page(s) }
                             is BackendService.State.Starting -> key(pageGeneration.intValue) { Page(null) }
-                            is BackendService.State.Failed -> Failed(s.message)
+                            is BackendService.State.Failed -> Failed(s.message, s.outOfSpace)
                         }
                         showQr.value?.let { done ->
                             QrScannerOverlay(
@@ -264,7 +264,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
 
     /** Start failure: a plain sentence claiming no cause, details folded, Try again and Report bug. */
     @Composable
-    private fun Failed(detail: String) {
+    private fun Failed(detail: String, outOfSpace: Boolean) {
         val retrying = remember { mutableStateOf(false) }
         val showDetails = remember { mutableStateOf(false) }
         // Report bug shows what the report holds, with the log lines optional, before anything public opens.
@@ -278,7 +278,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             Text("YouCoded couldn’t start its assistant", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
             Spacer(Modifier.height(12.dp))
             Text(
-                "Something went wrong while starting up. Your chats and files are safe. Trying again often fixes it; if it keeps happening, send us a report.",
+                if (outOfSpace) "Your phone is out of storage space. Free some space, then try again. Your chats and files are safe."
+                else "Something went wrong while starting up. Your chats and files are safe. Trying again often fixes it; if it keeps happening, send us a report.",
                 style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(16.dp))
