@@ -27,6 +27,7 @@ import { CountChip, ThumbsChip } from "./FactChips";
 import { workbenchThemeLiked } from "../../workbench-mode";
 import { Tooltip } from '../ui';
 import { openUrl } from '../../open-url';
+import { useDrawnSlot } from '../pages/sharing/share-drawing-tray';
 
 export type DetailTarget =
   | { kind: "skill"; id: string }
@@ -234,6 +235,7 @@ function SkillDetail({
 }) {
   // Reads the local install first, the remote raw URL as fallback.
   const [fileTarget, setFileTarget] = useState<FileViewerTarget | null>(null);
+  const pagePart = useDrawnSlot('plugin-page');
   const stats = useMarketplaceStats().plugins[entry.id];
   const catalog = entry.catalog;
   const typeLabel = catalog ? CATALOG_TYPE_LABEL[catalog.itemType].one : "Plugin";
@@ -336,6 +338,8 @@ function SkillDetail({
   const sections: DetailSection[] = [];
   // Before the description, open in every layout: read what it can do, then decide.
   if (catalog) sections.push({ id: "can-do", label: "What this can do", node: <CapabilityList catalog={catalog} />, side: true });
+  // WHY first in the reading column: (pages sharing, round 4 drawings): the photo-only build can show a DRAWN "Includes a page" card so it is seen without scrolling. Always null in the real app.
+  if (pagePart) sections.push({ id: "includes-page", label: "Includes a page", node: pagePart });
   sections.push({
     id: "about",
     label: "About",

@@ -163,11 +163,26 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: (n) => (n === 1 ? 'worked on comments' : `worked on comments ${n} times`),
     active: () => 'working on comments',
   },
-  pages: {
-    done: (n) => (n === 1 ? 'used your pages' : `used your pages ${n} times`),
-    active: () => 'using your pages',
+  // The page tools say what they did to a page, not "used your pages": in a page's own chat that line is
+  // the record of the change.
+  'pages:ReadPageData': {
+    done: (n) => (n === 1 ? "read the page's information" : `read the page's information ${n} times`),
+    active: () => "reading the page's information",
+  },
+  'pages:UpdatePageData': {
+    done: (n) => (n === 1 ? "changed the page's information" : `changed the page's information ${n} times`),
+    active: () => "changing the page's information",
+  },
+  'pages:ListPages': {
+    done: () => 'looked at your pages',
+    active: () => 'looking at your pages',
   },
 };
+
+/** Which phrase bucket one of YouCoded's own tools falls in: comments share one, each page tool has its own. */
+function appKindKey(own: NonNullable<ReturnType<typeof appToolOf>>): string {
+  return own.kind === 'pages' ? `pages:${own.bare}` : own.kind;
+}
 
 function mcpPhrasing(server: string): KindPhrasing {
   const name = FRIENDLY_MCP_SERVER[server] ?? (server ? titleCaseServer(server) : 'a tool');
@@ -187,7 +202,7 @@ function kindKey(toolName: string): string {
   if (toolName === 'max_steps' || toolName === 'doom_loop') return 'checkin';
   if (browserToolOf(toolName)) return 'browser';
   const own = appToolOf(toolName);
-  if (own) return own.kind;
+  if (own) return appKindKey(own);
   if (toolName.startsWith('mcp__')) return `mcp:${toolName.slice(5).split('__')[0] || ''}`;
   return toolName;
 }
@@ -218,7 +233,7 @@ function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 
 function phrasingFor(toolName: string, key = kindKey(toolName)): KindPhrasing {
   if (browserToolOf(toolName)) return KIND_TABLE.browser;
   const own = appToolOf(toolName);
-  if (own) return KIND_TABLE[own.kind];
+  if (own) return KIND_TABLE[appKindKey(own)];
   if (toolName.startsWith('mcp__')) return mcpPhrasing(toolName.slice(5).split('__')[0] || '');
   return (
     KIND_TABLE[key] ??

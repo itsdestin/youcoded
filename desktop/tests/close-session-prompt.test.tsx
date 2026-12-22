@@ -194,3 +194,15 @@ describe('creating a tag while an input method is composing', () => {
     await waitFor(() => expect(create).toHaveBeenCalled());
   });
 });
+
+describe('CloseSessionPrompt with messages still waiting', () => {
+  // The queue lives only while the chat is open: closing drops it, and nothing said so.
+  it('says they will not be sent', async () => {
+    mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
+    render(<CloseSessionPrompt open waitingMessages={2} sessionId="sess-1" onCancel={() => {}} onCloseAnyway={() => {}} onConfirm={vi.fn()} />);
+    expect(await screen.findByText('2 waiting messages won’t be sent.')).toBeInTheDocument();
+    cleanup();
+    render(<CloseSessionPrompt open waitingMessages={1} sessionId="sess-1" onCancel={() => {}} onCloseAnyway={() => {}} onConfirm={vi.fn()} />);
+    expect(await screen.findByText('1 waiting message won’t be sent.')).toBeInTheDocument();
+  });
+});

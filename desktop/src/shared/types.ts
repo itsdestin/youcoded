@@ -123,6 +123,9 @@ export interface SessionInfo {
    *  API key and the ChatGPT plan), which would show plan usage for API spend. Absent: the renderer reports nothing
    *  when the id is ambiguous. */
   providerType?: string;
+  /** The page this chat is the assistant for. A window adds such a chat to its list but
+   *  never switches to it: it opened in the page's own chat. */
+  pageId?: string;
   /** Text to prefill into the input bar, consumed once by InputBar. */
   initialInput?: string;
   /** Claude Code session still on its startup dialogs (no hook yet): a window connecting mid-startup must not open

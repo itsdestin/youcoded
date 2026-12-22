@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -114,5 +114,27 @@ describe('discoverProjectFiles', () => {
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+});
+
+describe('discoverProjectFiles asked twice at once', () => {
+  it('walks the folder once, and again after it is invalidated mid-walk', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-discovery-twice-'));
+    fs.writeFileSync(path.join(dir, 'a.md'), 'a');
+    const readdir = vi.spyOn(fs.promises, 'readdir');
+    try {
+      const [a, b] = await Promise.all([discoverProjectFiles(dir), discoverProjectFiles(dir)]);
+      expect(b).toBe(a);
+      expect(readdir).toHaveBeenCalledTimes(1);
+      expect(a.files[0].lastModified).not.toBe('');
+
+      invalidateDiscoveryCache(dir);
+      const stale = discoverProjectFiles(dir);
+      fs.writeFileSync(path.join(dir, 'b.md'), 'b');
+      invalidateDiscoveryCache(dir);
+      const fresh = await discoverProjectFiles(dir);
+      expect(fresh).not.toBe(await stale);
+      expect(fresh.files.map((f) => f.path).sort()).toEqual(['a.md', 'b.md']);
+    } finally { readdir.mockRestore(); fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

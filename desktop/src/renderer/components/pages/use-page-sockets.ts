@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from 'react';
-import type { PagesBridge } from '../../../shared/pages-types';
+import type { PagesBridge, VideoProfile } from '../../../shared/pages-types';
 import { createPageSocketHub } from './page-socket-host';
 import { createPageVideoHub, type VideoHostDeps } from './page-video-host';
 
@@ -13,6 +13,8 @@ export function usePageSockets(
   active: boolean,
   docKey: string | null,
   bridge: () => PagesBridge | undefined,
+  /** The approved device line's camera profile by connection id (step 1b). */
+  profileOf?: (connection: string) => VideoProfile | undefined,
 ): void {
   useEffect(() => {
     if (!active || pageId === null) return;
@@ -22,7 +24,7 @@ export function usePageSockets(
     });
     // Video for the same frame ends with the hub.
     const video = createPageVideoHub({
-      pageId, frame: hub.frame, bridge,
+      pageId, frame: hub.frame, bridge, profileOf,
       // Test stand-ins only.
       deps: bridge()?.videoPlayback as Partial<VideoHostDeps> | undefined,
       // The video hub needs to know the frame is gone, to close what it was about to hand over.

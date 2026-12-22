@@ -46,7 +46,7 @@ export function scanExplainer(scan: CatalogMeta['scan']): string {
     return `The automatic check found ${n} thing${n === 1 ? '' : 's'} worth reading before you install — they are listed under "What this can do".`;
   }
   // "Not reviewed" must hand the check back to the person with something to look at.
-  return 'Nothing has read this one yet — read "What this can do" and look at the source before you install it.';
+  return 'We haven\'t reviewed this one — read "What this can do" and look at the source before you install it.';
 }
 
 const BADGE = CHIP;
