@@ -257,7 +257,7 @@ export class SpaceSyncEngine {
 
   /** Release the watches already taken inside folders that have just become ignored: otherwise they keep their OS
    *  watches and keep reporting changes. WHY chokidar's private methods: its public unwatch() leaves the watches
-   *  open (the version is pinned, and tests/sync-spaces-engine.test.ts fails if they change). */
+   *  open (the lockfile holds the version, and tests/sync-spaces-engine.test.ts fails if they change). */
   private dropWatches(st: SpaceState, watcher: FSWatcher, rels: string[]): void {
     if (!rels.length) return;
     const watched = watcher.getWatched();
