@@ -135,7 +135,12 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
   }
 
   function toFile(item: Kept): Promise<unknown> {
-    return item.fallback().catch((e: unknown) => log('WARN', 'OfficeComments', 'a kept comment change could not be written to the file', { kind: e instanceof Error ? e.name : typeof e }));
+    const failed = (kind: string) => log('WARN', 'OfficeComments', 'a kept comment change could not be written to the file', { kind });
+    // The writer also refuses by answering ok:false (a reply to an id only the editor knew).
+    return item.fallback().then(
+      (r) => { if ((r as { ok?: unknown } | null | undefined)?.ok === false) failed('refused'); },
+      (e: unknown) => failed(e instanceof Error ? e.name : typeof e),
+    );
   }
 
   return {

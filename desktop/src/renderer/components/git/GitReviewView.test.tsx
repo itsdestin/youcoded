@@ -82,6 +82,14 @@ describe('GitReviewView', () => {
     expect(scrollContainer?.contains(actionRow)).toBe(false);
   });
 
+  // A change with no lines to show has no line counts either: "+0 −0" said nothing had changed.
+  it('shows no line counts for a change it cannot count', async () => {
+    mountWith({ uncommitted: { ...review.uncommitted!, hunks: [], counts: { added: 0, removed: 0 }, binary: true }, log: [] });
+    await waitFor(() => expect(screen.getByText('Uncommitted changes')).toBeInTheDocument());
+    expect(screen.queryByText('+0')).not.toBeInTheDocument();
+    expect(screen.queryByText('−0')).not.toBeInTheDocument();
+  });
+
   it('no uncommitted card when the file is clean', async () => {
     mountWith({ uncommitted: null });
     await waitFor(() => expect(screen.getByText('fix: first')).toBeInTheDocument());

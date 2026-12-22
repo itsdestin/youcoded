@@ -269,12 +269,12 @@ export function GitReviewView({
                 <span className="flex-1" />
               </>
             }
-            headerRight={
+            headerRight={uncommitted.binary ? null : (
               <>
                 <span className="text-3xs font-mono text-fg-2">+{uncommitted.counts.added}</span>
                 <span className="text-3xs font-mono text-fg-2">−{uncommitted.counts.removed}</span>
               </>
-            }
+            )}
           >
             {uncommitted.binary ? (
               <div className="text-2xs text-fg-muted py-1">Binary or oversized file — no line diff.</div>

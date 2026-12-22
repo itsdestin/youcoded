@@ -817,6 +817,9 @@ async function runShutdown(): Promise<void> {
     Promise.allSettled([updatePrepared, engineStopped, chatgptDisposed, syncStopped, officeQuit, browserStopped, socialStopped, sessionsStopped, hooksStopped, remoteStopped]),
     new Promise<void>((r) => setTimeout(r, 6_000)),
   ]);
+  // Office's own caps (saves 5 s, recovery 1 s, then waiting comments 3 s) add up past that race, which would cut
+  // the comments off after a slow save. Each step is capped, so this wait is bounded.
+  await officeQuit;
 }
 
 // One teardown path: route through before-quit.
