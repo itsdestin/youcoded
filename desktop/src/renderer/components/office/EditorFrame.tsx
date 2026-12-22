@@ -181,6 +181,10 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   // A restore replaced this file: until the editor reopens, nothing it sends reaches main — it
   // holds the OLD document, and saving it would undo the restore.
   const replacedRef = useRef(false);
+  // An outside change that arrived before this document was drawn: what it is reading may predate it.
+  const outsideWaitingRef = useRef(false);
+  // Recovered changes are being replayed and no save has landed: they live only here and in the journal.
+  const recoveringRef = useRef(false);
   // A restore landed while THIS editor held unsaved typing: it keeps the typing instead of
   // reloading. Nothing it holds may reach the file or the shared Editor.bin: save_file is answered
   // here and write_editor_bin bytes are kept here for "Save a copy…". Only the person clears it.
@@ -410,6 +414,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     const failWith = (message: string) => { if (!gone) { setFailure(message); setPhase('failed'); } };
     if (parked) return;
     openErrorRef.current = '';
+    outsideWaitingRef.current = false;
+    recoveringRef.current = false;
     if (!b) { failWith(COULD_NOT_OPEN); return; }
     b.open(file.path).then((r) => {
       if (!r.ok) { failWith(r.message); return; }
@@ -455,25 +461,36 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     if (hiddenRef.current) setParked(true); else setAttempt((n) => n + 1);
   };
 
+  // Another program or the assistant wrote the file: only an untouched document follows it. With unsaved typing
+  // nothing changes, since the next save keeps their version in Versions and then writes ours (Destin's Q-6).
+  const followOutsideChange = (token: string) => {
+    const s = save.current;
+    if (keptRef.current || replacedRef.current) return;
+    if (phaseRef.current !== 'open') { outsideWaitingRef.current = true; return; }
+    // A Save As or a copy under way needs this editor too, and typing held through a Save As is only in it,
+    // however long the dialog stays open.
+    if (s.dirty || s.requested || s.saving || s.timer || s.failed || s.saveAsDirty || s.saveAsUntil > Date.now() || copyingRef.current || recoveringRef.current) return;
+    // Nothing here is unsaved, so its journal must not come back as "unsaved changes" over the new file.
+    void officeBridge()?.invoke(token, 'recovery_discard', {}).catch((cause: unknown) => reportFailure({ what: 'clear the recovery copy', cause, where: 'EditorFrame.outsideChange', show: 'log-only' }));
+    reopen();
+  };
+  useEffect(() => {
+    if (phase !== 'open' || !opened || !outsideWaitingRef.current) return;
+    outsideWaitingRef.current = false;
+    followOutsideChange(opened.token);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- followOutsideChange reads refs only
+  }, [phase, opened]);
+
   // Restore: main replaced the file, so reopen on it. Nothing unsaved is lost: the Versions window flushed before
   // asking and stays over the editor until the restore answers.
-  // `outside`: another program or the assistant wrote the file; only an untouched document follows it.
   useEffect(() => {
     const token = opened?.token;
     if (!token) return;
     return onDocumentReplaced(token, (outside) => {
+      if (outside) { followOutsideChange(token); return; }
       const s = save.current;
       if (keptRef.current) return;
       const unsaved = !!(s.dirty || s.requested || s.saving || s.timer);
-      if (outside) {
-        // With unsaved typing nothing changes: the next save keeps their version in Versions, then writes ours
-        // (Destin's Q-6). A Save As or a copy under way needs this editor too.
-        if (unsaved || s.failed || s.saveAsUntil > Date.now() || copyingRef.current || phaseRef.current !== 'open' || replacedRef.current) return;
-        // Nothing here is unsaved, so its journal must not come back as "unsaved changes" over the new file.
-        void officeBridge()?.invoke(token, 'recovery_discard', {}).catch((cause: unknown) => reportFailure({ what: 'clear the recovery copy', cause, where: 'EditorFrame.outsideChange', show: 'log-only' }));
-        reopen();
-        return;
-      }
       // If something is unsaved anyway, this editor holds the only copy: keep it, never reload
       // over it, and show the save-failed actions. Main refuses its saves until it reloads.
       if (unsaved) {
@@ -488,7 +505,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       }
       reopen();
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reopen reads refs only
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reopen and followOutsideChange read refs only
   }, [opened?.token, file.path]);
 
   // Comments go through this editor while it is open: a write to the file would be erased by its
@@ -711,6 +728,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         save.current.handOverMs = Date.now() - save.current.askedAt;
         save.current.askedAt = 0;
       }
+      if (m.cmd === 'recovery_load') recoveringRef.current = true;
       const saving = isSaveCmd(m.cmd);
       // The request this hand-over answers: the one current when it arrived.
       const seq = save.current.requestSeq;
@@ -767,6 +785,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         if (replacedRef.current || keptRef.current || openedRef.current?.token !== opened.token) return;
         if (m.cmd === 'write_editor_bin') save.current.handedOverSeq = seq;
         if (saving) {
+          recoveringRef.current = false;
           save.current.drainPending = false;
           // The time caps may already have called this save failed; it landed, so clear that.
           save.current.failed = false;
@@ -778,6 +797,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       }, (e: unknown) => {
         const message = plainMessage(e, saving || m.cmd === 'save_file_as' ? "Office couldn't save this file." : m.cmd === 'print_document' ? "Office couldn't print this document." : "Office couldn't finish that.");
         post({ yc: 'rpc-result', id: m.id, error: message });
+        if (m.cmd === 'recovery_load') recoveringRef.current = false; // nothing was replayed
         // 'refused' and "couldn't finish that" name no reason (a recovery with nothing to load).
         if ((m.cmd === 'open_file' || m.cmd === 'recovery_load') && message !== 'refused' && message !== "Office couldn't finish that.") openErrorRef.current = message;
         // bridge.js does not show a Save As failure, so main's reason goes on our strip.

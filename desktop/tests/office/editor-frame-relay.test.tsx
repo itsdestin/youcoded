@@ -1005,6 +1005,49 @@ describe('a change made outside Office to the open file', () => {
     rerender(<EditorFrame file={FILE} />);
     await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(2));
   });
+
+  // The reloaded document may have been read before this second write, so it has to be looked at again.
+  it('follows a second change that arrives while the reload is still opening', async () => {
+    const { bridge, changed } = outsideBridge();
+    const { fromEditor } = await mountFrame();
+    fromEditor({ type: 'yc:office-loaded' });
+    await changed();
+    await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(2));
+    await settle();
+    await changed();
+    expect(bridge.open).toHaveBeenCalledTimes(2);
+    fromEditor({ type: 'yc:office-loaded' });
+    await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(3));
+  });
+
+  // Replayed changes are only in this editor and its journal until the first save lands.
+  it('does not drop a replayed recovery for a change that arrived while opening', async () => {
+    const { bridge, changed } = outsideBridge();
+    const { fromEditor } = await mountFrame();
+    fromEditor({ yc: 'rpc', id: 1, cmd: 'recovery_load', args: { id: 'k' } });
+    await settle();
+    await changed();
+    fromEditor({ type: 'yc:office-loaded' });
+    await settle();
+    expect(bridge.open).toHaveBeenCalledTimes(1);
+    expect(bridge.invoke).not.toHaveBeenCalledWith('t1', 'recovery_discard', {});
+  });
+
+  it('keeps typing held through a Save As whose dialog is left open past its time limit', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { bridge, changed } = outsideBridge();
+    bridge.invoke.mockImplementation((async (...a: unknown[]) => (a[1] === 'save_dialog' ? new Promise(() => {}) : 'ok')) as never);
+    const { fromEditor } = await mountFrame();
+    fromEditor({ type: 'yc:office-loaded' });
+    fromEditor({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } });
+    fromEditor({ yc: 'rpc', id: 2, cmd: 'set_document_modified', args: { modified: false } });
+    fromEditor({ yc: 'rpc', id: 3, cmd: 'save_dialog', args: {} });
+    await act(async () => { await vi.advanceTimersByTimeAsync(11 * 60_000); });
+    await changed();
+    await settle();
+    expect(bridge.open).toHaveBeenCalledTimes(1);
+    expect(bridge.invoke).not.toHaveBeenCalledWith('t1', 'recovery_discard', {});
+  });
 });
 
 // The sealed frame is where main's reason lands; the person only sees what the host shows.
