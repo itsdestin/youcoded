@@ -291,7 +291,7 @@ function WaitingScreen({ connection }: { connection: GameConnection }) {
 // in-app browser sign-in (no terminal / gh CLI needed); the lobby hook reacts to
 // the sign-in flipping and connects automatically once it completes.
 function SignInScreen() {
-  const { signInPending, signInError, startSignIn } = useAccount();
+  const { signInPending, signInError, startSignIn, cancelSignIn } = useAccount();
 
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-4 px-4 py-8">
@@ -313,6 +313,7 @@ function SignInScreen() {
       >
         {signInPending ? 'Signing in…' : 'Sign in to YouCoded'}
       </Button>
+      {signInPending && <Button variant="ghost" size="sm" onClick={cancelSignIn}>Cancel</Button>}
       {/* knowledge-debt #6: surface a failed sign-in instead of silently
           swallowing it. FieldError: the design guide's error line. */}
       {signInError && !signInPending && (

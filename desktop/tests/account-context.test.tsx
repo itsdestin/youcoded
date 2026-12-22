@@ -114,6 +114,18 @@ function SignInErrorProbe() {
   );
 }
 
+function CancelProbe() {
+  const { signInPending, signInError, startSignIn, cancelSignIn } = useAccount();
+  return (
+    <div>
+      <span data-testid="pending">{signInPending ? "pending" : "idle"}</span>
+      <span data-testid="signin-error">{signInError ?? ""}</span>
+      <button data-testid="go" onClick={() => void startSignIn()}>go</button>
+      <button data-testid="cancel" onClick={cancelSignIn}>cancel</button>
+    </div>
+  );
+}
+
 // Probe exposing state + both startSignIn and signOut (Part 4b — epoch guard).
 function EpochProbe() {
   const { signedIn, user, startSignIn, signOut } = useAccount();
@@ -155,6 +167,31 @@ describe("AccountProvider", () => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("a waiting sign-in can be cancelled and started again, and the old one cannot end the new one", async () => {
+    const claude = (globalThis as any).window.claude;
+    const answers: Array<(v: unknown) => void> = [];
+    claude.account.poll = vi.fn(() => new Promise((resolve) => { answers.push(resolve); }));
+    const { getByTestId } = render(
+      <AccountProvider pollIntervalMs={10}>
+        <CancelProbe />
+      </AccountProvider>
+    );
+    await settle();
+    const press = async (id: string) => act(async () => { getByTestId(id).click(); await vi.advanceTimersByTimeAsync(STEP_MS); });
+
+    await press("go");
+    expect(getByTestId("pending").textContent).toBe("pending");
+    await press("cancel");
+    expect(getByTestId("pending").textContent).toBe("idle");
+
+    await press("go");
+    expect(claude.account.start).toHaveBeenCalledTimes(2);
+    // The cancelled attempt's last poll answers now: it must change nothing.
+    await act(async () => { answers[0]({ ok: false, message: "gone" }); await vi.advanceTimersByTimeAsync(STEP_MS); });
+    expect(getByTestId("pending").textContent).toBe("pending");
+    expect(getByTestId("signin-error").textContent).toBe("");
   });
 
   it("starts as signed-out", async () => {

@@ -23,6 +23,8 @@ interface AccountCtx {
   signInError: string | null;
   /** Device-code sign-in. On failure sets `signInError` (never rejects). */
   startSignIn(): Promise<void>;
+  /** Stops waiting for the browser, so sign-in can be started again. */
+  cancelSignIn(): void;
   /** Forced /auth/me round-trip; a null result (session cleared server-side) signs the UI out. */
   refresh(): Promise<void>;
   signOut(): Promise<void>;
@@ -64,6 +66,9 @@ export function AccountProvider({
   // signOut/deleteAccount bump this so an in-flight poll or refresh is discarded instead
   // of flipping the UI back to signed-in.
   const signInEpoch = useRef(0);
+
+  // Which sign-in attempt owns `signInPending`: a cancelled one must not end its successor's.
+  const signInAttempt = useRef(0);
 
   // Reads the main process's local store (no network). refresh() does the /auth/me round-trip.
   const reloadFromStore = useCallback(async () => {
@@ -111,6 +116,7 @@ export function AccountProvider({
     setSignInPending(true);
     setSignInError(null);
     const epoch = signInEpoch.current;
+    const attempt = ++signInAttempt.current;
     try {
       const startRes = await window.claude.account.start();
       if (cancelledRef.current || signInEpoch.current !== epoch) return;
@@ -149,9 +155,16 @@ export function AccountProvider({
         setSignInError(err instanceof Error ? err.message : "sign-in failed");
       }
     } finally {
-      setSignInPending(false);
+      if (signInAttempt.current === attempt) setSignInPending(false);
     }
   }, [signInPending, pollIntervalMs, reloadFromStore]);
+
+  // Nothing to tell the main process: the next start closes the previous listener.
+  const cancelSignIn = useCallback(() => {
+    signInEpoch.current += 1;
+    signInAttempt.current += 1;
+    setSignInPending(false);
+  }, []);
 
   // Optimistic on purpose: local state clears even if the IPC call rejects, and the
   // rejection is swallowed (the button voids this). Stuck "signed in" is the worse outcome.
@@ -222,8 +235,8 @@ export function AccountProvider({
   startSignInRef.current = startSignIn;
 
   const value = useMemo<AccountCtx>(
-    () => ({ signedIn, user, signInPending, signInError, startSignIn, refresh, signOut, updateProfile, setHandle, deleteAccount }),
-    [signedIn, user, signInPending, signInError, startSignIn, refresh, signOut, updateProfile, setHandle, deleteAccount],
+    () => ({ signedIn, user, signInPending, signInError, startSignIn, cancelSignIn, refresh, signOut, updateProfile, setHandle, deleteAccount }),
+    [signedIn, user, signInPending, signInError, startSignIn, cancelSignIn, refresh, signOut, updateProfile, setHandle, deleteAccount],
   );
 
   return (

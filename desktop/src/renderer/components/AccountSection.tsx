@@ -202,7 +202,7 @@ function SignedOutBody({
   startSignIn: () => Promise<void>;
 }) {
   // From the context: startSignIn never rejects, so a local catch would never hear of a failure.
-  const { signInError } = useAccount();
+  const { signInError, cancelSignIn } = useAccount();
   return (
     <div className={`${CARD_LEVEL_1} p-3 space-y-2.5`}>
       <p className="text-xs text-fg-2">
@@ -212,6 +212,7 @@ function SignedOutBody({
       <Button onClick={() => { void startSignIn(); }} disabled={signInPending} className="w-full">
         {signInPending ? 'Signing in…' : 'Sign in to YouCoded'}
       </Button>
+      {signInPending && <Button variant="secondary" className="w-full" onClick={cancelSignIn}>Cancel</Button>}
       {signInError && !signInPending && <FieldError as="p">Sign-in failed: {signInError}. Try again.</FieldError>}
     </div>
   );
