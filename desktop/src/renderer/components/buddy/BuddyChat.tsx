@@ -22,8 +22,13 @@ import { useBlockedSend } from '../../hooks/useBlockedSend';
 import { useChatDispatch, useChatStore } from '../../state/chat-context';
 import { createConversationQueueActions } from '../../state/conversation-queue-actions';
 import { showRoutineToast } from '../../state/floating-notices';
+import { announceFailed } from '../../utils/announce';
 import { takeOpenRouterKeyRequest } from '../../openrouter-key-request';
 import type { SessionChatState } from '../../state/chat-types';
+
+function attachPicture(filePath: string): void {
+  window.dispatchEvent(new CustomEvent('buddy:attach-file', { detail: { filePath } }));
+}
 
 /**
  * The buddy's chat window: the MAIN window's SessionStrip, ChatView and InputBar, hosted small.
@@ -56,10 +61,20 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     if (sid) void window.claude.buddy?.setSession?.(sid);
   }, []);
 
-  // Main sends the mascot panel's screenshot file here.
+  // Main sends the mascot panel's screenshot file here (null: it could not be taken). With no chat there is no
+  // message box, so the picture waits for the next one.
+  const viewedRef = useRef(viewedSession);
+  viewedRef.current = viewedSession;
+  const heldPictures = useRef<string[]>([]);
   useEffect(() => window.claude.buddy?.onAttachFile?.((filePath) => {
-    window.dispatchEvent(new CustomEvent('buddy:attach-file', { detail: { filePath } }));
+    if (!filePath) { announceFailed('take the screenshot'); return; }
+    if (!viewedRef.current) { heldPictures.current.push(filePath); return; }
+    attachPicture(filePath);
   }), []);
+  // After the new message box's own listener (a child's effects run first).
+  useEffect(() => {
+    if (viewedSession) heldPictures.current.splice(0).forEach(attachPicture);
+  }, [viewedSession]);
 
   // The buddy can show any window's session.
   useEffect(() => {

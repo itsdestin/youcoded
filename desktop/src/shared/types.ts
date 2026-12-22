@@ -984,7 +984,8 @@ export interface BuddyApi {
   onAttentionSummary(cb: (summary: AttentionSummary) => void): () => void;
   // Main hides, captures, restores and pushes the PNG path on BUDDY_ATTACH_FILE.
   captureDesktop(): Promise<string | null>;
-  onAttachFile(cb: (filePath: string) => void): () => void;
+  /** Null: the capture failed. */
+  onAttachFile(cb: (filePath: string | null) => void): () => void;
   // ── Buddy upgrades (action bar, dismiss, dock/peek) ──
   /** Fire-and-forget: mascot renderer signals drag release (edge-snap check). */
   dragEnded(): void;

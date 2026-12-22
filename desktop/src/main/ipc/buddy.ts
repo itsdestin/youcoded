@@ -62,6 +62,12 @@ async function sweepOldCaptures(dir: string): Promise<void> {
   } catch { /* benign: folder unreadable; sweeping is best-effort */ }
 }
 
+// No path: the buddy chat says the screenshot failed (the bar that asked has nowhere to say it).
+function captureFailed(): null {
+  manager().chatWebContents()?.send(IPC.BUDDY_ATTACH_FILE, null);
+  return null;
+}
+
 async function captureDesktop(): Promise<string | null> {
   const { desktopCapturer } = require('electron') as typeof import('electron');
   // Live windows only, mascot first when present.
@@ -95,7 +101,7 @@ async function captureDesktop(): Promise<string | null> {
     // display_id is empty on some Linux setups, so fall back to the first screen source.
     const targetId = String(targetDisplay.id);
     const src = sources.find((s) => s.display_id === targetId) ?? sources[0];
-    if (!src) return null;
+    if (!src) return captureFailed();
     // Not toPNG(): it freezes every window for ~0.6 s on a 4K screen.
     const pngBuffer = await imageToPng(src.thumbnail);
 
@@ -111,7 +117,7 @@ async function captureDesktop(): Promise<string | null> {
     return tmpPath;
   } catch (err) {
     log('ERROR', 'Buddy', 'capture-desktop failed', { error: String(err) });
-    return null;
+    return captureFailed();
   } finally {
     // Restore even on error (e.g. screen-recording permission denied), or the buddy stays invisible.
     for (const w of buddyWindows) {

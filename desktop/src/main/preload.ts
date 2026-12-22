@@ -924,8 +924,8 @@ contextBridge.exposeInMainWorld('claude', {
     captureDesktop: (): Promise<string | null> =>
       ipcRenderer.invoke(IPC.BUDDY_CAPTURE_DESKTOP),
     // Paths to attach (screenshots).
-    onAttachFile: (cb: (filePath: string) => void) => {
-      const listener = (_: unknown, filePath: string) => cb(filePath);
+    onAttachFile: (cb: (filePath: string | null) => void) => {
+      const listener = (_: unknown, filePath: string | null) => cb(filePath);
       ipcRenderer.on(IPC.BUDDY_ATTACH_FILE, listener);
       return () => ipcRenderer.removeListener(IPC.BUDDY_ATTACH_FILE, listener);
     },
