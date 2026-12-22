@@ -114,7 +114,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // WHY: a forced outside-folder ask isn't deny-listed, but without its own
   // safety-stop copy Full Auto looks broken and offers no session-scoped choice.
   const externalStop = isNative && permissionMode === 'full-auto' && external === true
-    && !specialistName && (toolName === 'Write' || toolName === 'Edit');
+    && !specialistName && isFileEditTool(toolName);
   const budgetStop = isNative && permissionMode === 'full-auto'
     && (toolName === 'doom_loop' || toolName === 'max_steps');
   const siteAsk = isNative && toolName === 'WebFetch' && !!site;
