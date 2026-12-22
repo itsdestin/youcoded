@@ -39,7 +39,7 @@ const PLURAL_NAMES = new Set([
 export function remoteFeatureIsPlural(name: string): boolean { return PLURAL_NAMES.has(name); }
 
 // Features whose own screen already says the refusal: no toast.
-const SAID_IN_PLACE = ['office:'];
+const SAID_IN_PLACE = ['office:', 'chatsearch:search'];
 
 export function saidInPlace(channel: string): boolean {
   return SAID_IN_PLACE.some((prefix) => channel.startsWith(prefix));

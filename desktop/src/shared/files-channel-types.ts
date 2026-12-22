@@ -14,6 +14,7 @@ import type { getPagesService } from '../main/pages/pages-service';
 import type { ensureProjectCoalesced } from '../main/artifacts/project-manager';
 import type { readFileHead } from '../main/fs-read-head';
 import type { ChatsearchReadRequest } from './chatsearch-refs';
+import type { ContentSearchResponse } from './content-search-types';
 import type { PageFetchRequest, PageProgramResult, PlaidResult, PageSocketCall, PageSocketOpenResult, PageSocketCallResult, PageVideoStartRequest, PageVideoCall, PageVideoStartResult } from './pages-types';
 
 type Answer<F extends (...a: any[]) => any> = Awaited<ReturnType<F>>;
@@ -73,6 +74,7 @@ export interface FilesChannelTypes {
   // ── Chat references ──
   'chatsearch:resolve': { request: { shortIds: string[] }; response: Answer<typeof resolveConversations> };
   'chatsearch:read': { request: ChatsearchReadRequest; response: Answer<typeof readConversation> };
+  'chatsearch:search': { request: { query: string }; response: ContentSearchResponse };
   // ── Git (the computer's windows only) ──
   'git:file-status': { request: { projectRoot: string; relPath: string }; response: Answer<typeof GitService.gitFileStatus> };
   'git:file-review': { request: { projectRoot: string; relPath: string; logSkip?: number }; response: Answer<typeof GitService.gitFileReview> };
