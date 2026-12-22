@@ -5,6 +5,15 @@ const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
+  // The message box's "@" file list and the card a very long paste becomes.
+  chat('chat/at-files', 'view'),
+  { ...chat('chat/at-files/typed', 'view'), mark: 'chat/at-files' },
+  { ...chat('chat/at-files/none', 'view'), mark: 'chat/at-files' },
+  { ...chat('chat/at-files/typed#phone', 'view', 'narrow'), mark: 'chat/at-files', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  { ...chat('chat/pasted', 'view'), session: 'wb-1' },
+  { ...chat('chat/pasted#phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  { ...chat('chat/pasted-open', 'dialog'), session: 'wb-1' },
+  { ...chat('chat/pasted-open#phone', 'dialog', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   // Read aloud part-way through (readAloudDemo).
   { ...chat('chat#read-aloud', 'view'), session: 'wb-1', params: { readAloudDemo: '1' } },
   // Other Read aloud states (tts-mock.ts).
@@ -204,6 +213,10 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/games', 'pane'),
   { ...chat('chat/browser', 'pane', 'browser'), params: { browser: 'working' } },
   { ...chat('chat/browser#explainer', 'pane', 'browser'), params: { browser: 'explainer' } },
+  { ...chat('chat/browser#asked', 'pane', 'browser'), params: { browser: 'working' }, open: ['Ask about this'] },
+  { ...chat('chat/browser#asked-address', 'pane', 'browser'), params: { browser: 'nothing' }, open: ['Ask about this'] },
+  { ...chat('chat/browser#picture', 'pane', 'browser'), params: { browser: 'working' }, open: ['Add a picture of this page'] },
+  { ...chat('chat/browser#asked-narrow', 'pane', 'browser', 'narrow'), params: { browser: 'working' }, open: ['Ask about this'], viewport: { width: 390, height: 844 } },
   { ...chat('chat/browser#starting', 'pane', 'browser'), params: { browser: 'starting' } },
   { ...chat('chat/browser#error', 'pane', 'browser', 'error-state'), params: { browser: 'error' } },
   { ...chat('chat/browser#protection-off', 'pane', 'browser'), params: { browser: 'sandbox' } },
