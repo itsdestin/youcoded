@@ -88,3 +88,50 @@ describe('ContextEditorOverlay — editing', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 });
+
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
+describe('ContextEditorOverlay — nothing is lost silently', () => {
+  async function edit(over: Partial<ContextFile> = {}) {
+    const read = vi.fn().mockResolvedValue({ ok: true, content: 'as opened' });
+    const write = vi.fn().mockResolvedValue({ ok: true });
+    const onClose = vi.fn();
+    (window as any).claude = { project: { readContextFile: read, writeContextFile: write } };
+    render(<EscCloseProvider><ContextEditorOverlay project={{ path: '/tmp' }} file={{ ...file, ...over }} onClose={onClose} /></EscCloseProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Edit CLAUDE.md' }), { target: { value: 'typed' } });
+    return { read, write, onClose };
+  }
+  const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+  const escape = () => act(async () => { fireEvent.keyDown(window, { key: 'Escape' }); });
+
+  it.each([['the close button', () => press('Close')], ['Escape', escape]])('%s asks before dropping typed text', async (_n, leave) => {
+    const { onClose } = await edit();
+    await leave();
+    await press('Keep editing');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Edit CLAUDE.md' })).toHaveValue('typed');
+    await leave();
+    await press('Discard');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('Save does not write over a file that changed since it was opened, until told to', async () => {
+    const { read, write, onClose } = await edit();
+    read.mockResolvedValue({ ok: true, content: 'the assistant wrote this' });
+    await press('Save');
+    expect(write).not.toHaveBeenCalled();
+    expect(screen.getByText('This file changed on disk while you were editing.')).toBeInTheDocument();
+    await press('Keep mine');
+    expect(write).toHaveBeenCalledWith('/tmp', '/tmp/CLAUDE.md', 'typed');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("the prompt's Save on a global file stops at its Confirm step", async () => {
+    const { write } = await edit({ scope: 'global', blastRadius: 'global' });
+    await press('Close');
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).at(-1)!); });
+    expect(write).not.toHaveBeenCalled();
+    await press('Confirm');
+    expect(write).toHaveBeenCalledOnce();
+  });
+});
