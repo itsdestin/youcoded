@@ -538,6 +538,7 @@ export class FirstRunManager extends EventEmitter {
 
 
   private async offlineReason(): Promise<'offline' | undefined> {
+    // benign: a check that cannot say counts as online, so the card keeps naming the failed install
     return (await this.checkInternet().catch(() => true)) ? undefined : 'offline';
   }
 
