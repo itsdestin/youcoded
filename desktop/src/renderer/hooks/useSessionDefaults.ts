@@ -33,21 +33,33 @@ const INITIAL: SessionDefaults = { skipPermissions: false, model: 'sonnet', proj
 export const SESSION_DEFAULTS_CHANGED_EVENT = 'youcoded:session-defaults-changed';
 
 export function useSessionDefaults(settingsOpen: boolean): SessionDefaults {
-  const [defaults, setDefaults] = useState<SessionDefaults>(INITIAL);
+  return useEditableSessionDefaults(settingsOpen).defaults;
+}
+
+/** The same, for Settings, which also shows a change before it is saved. `loaded` turns true once the first read has answered. */
+export function useEditableSessionDefaults(settingsOpen: boolean) {
+  const [defaults, setShown] = useState<SessionDefaults>(INITIAL);
+  const [loaded, setLoaded] = useState(false);
   const shownJson = useRef(JSON.stringify(INITIAL));
+  // A value shown ahead of the file must be replaced by whatever the file says next, so it counts as "shown" here too.
+  const setDefaults = useCallback((next: SessionDefaults) => {
+    shownJson.current = JSON.stringify(next);
+    setShown(next);
+  }, []);
   // A failed read keeps what is shown: an unknown answer is not "no defaults".
   const load = useCallback(() => {
-    window.claude?.defaults?.get?.().then((defs: any) => {
+    const read = window.claude?.defaults?.get?.();
+    if (!read) { setLoaded(true); return; }
+    read.then((defs: any) => {
       // Only a real change is stored. WHY: this runs on every window focus, and a fresh
       // object with the same values would redraw the whole app on each switch back to it.
       // The file is a few small JSON fields, so comparing their JSON is exact and cheap.
       if (!defs) return;
       const json = JSON.stringify(defs);
       if (json === shownJson.current) return;
-      shownJson.current = json;
       setDefaults(defs);
-    }).catch(() => {});
-  }, []);
+    }).catch(() => {}).finally(() => setLoaded(true));
+  }, [setDefaults]);
   useEffect(() => { load(); }, [settingsOpen, load]);
   useOnRemoteReconnect(load);
   useEffect(() => {
@@ -55,5 +67,5 @@ export function useSessionDefaults(settingsOpen: boolean): SessionDefaults {
     window.addEventListener(SESSION_DEFAULTS_CHANGED_EVENT, load);
     return () => { window.removeEventListener('focus', load); window.removeEventListener(SESSION_DEFAULTS_CHANGED_EVENT, load); };
   }, [load]);
-  return defaults;
+  return { defaults, setDefaults, loaded };
 }
