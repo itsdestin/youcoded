@@ -9,7 +9,7 @@ import { isWorkbenchDocument } from '../../workbench-mode';
 import type { DocumentTab } from '../ui';
 import type { OfficeBridge, OfficeFile, OfficeKind, OfficeStatus, OfficeVersion } from '../../../shared/office-types';
 import { HistoryGlyph, HomeGlyph, KIND_LABEL, OfficeKindGlyph } from './office-icons';
-import { HOME_TAB, officeCommentsPreview, cancelClose, closeDoc, finishClose, flushOffice, markCopied, noteCloseFailedWhileHidden, openDoc, putDocBack, replaceDoc, selectTab, showVersions, tabPlace, useCopying, useOfficeTabs, useSaveState, whenDocGone } from './office-store';
+import { HOME_TAB, officeCommentsPreview, cancelClose, closeDoc, finishClose, flushOffice, heldInline, markCopied, noteCloseFailedWhileHidden, openDoc, putDocBack, replaceDoc, selectTab, showVersions, tabPlace, useCopying, useOfficeTabs, useSaveState, whenDocGone } from './office-store';
 import { officeFileFor } from './office-files';
 import type { OfficeSaveState } from './office-store';
 import { OfficeSaveFailed } from './OfficeSaveFailed';
@@ -340,6 +340,8 @@ function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, s
       // Main refuses to rename a file Office has open: save, close, wait until gone, rename, then
       // put the tab back in its ORIGINAL spot, under the old name if the rename failed.
       const place = tabPlace(f.path);
+      // Main counts a file panel's editor as open too, and there is no tab here to close.
+      if (!place && heldInline(f.path)) return 'Finish editing this file in the chat’s file panel first, then rename it.';
       if (place) {
         const saved = await flushOffice(f.path);
         if (!saved.ok) return "Your latest changes couldn't be saved, so the file wasn't renamed.";

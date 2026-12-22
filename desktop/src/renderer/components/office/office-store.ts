@@ -119,6 +119,11 @@ export function revealInline(path: string): boolean {
   return true;
 }
 
+/** Whether a file panel's in-place editor has this file. */
+export function heldInline(path: string): boolean {
+  return inlineHolders.has(path);
+}
+
 /** Save the file's unsaved changes, if an editor has it open. */
 export function flushOffice(path: string): Promise<FlushResult> {
   return flushers.get(path)?.() ?? Promise.resolve({ ok: true });
