@@ -134,15 +134,15 @@ describe('which of these a phone may call: exactly what it could before', () => 
   const entries = CHANNEL_TABLE.filter((d) => inFamily(d.name));
   const phoneOpen = (d: (typeof entries)[number]) => !d.desktopOnly && d.remoteAllowed !== false;
 
-  it('the table holds all 59 channels of the group', () => {
-    expect(entries).toHaveLength(59); // 21 artifacts + 5 project + 2 chatsearch + 9 git + 20 pages (10 + 4 socket + 3 video + plaid + 2 program) + 2 singles
+  it('the table holds all 61 channels of the group', () => {
+    expect(entries).toHaveLength(61); // 23 artifacts + 5 project + 2 chatsearch + 9 git + 20 pages (10 + 4 socket + 3 video + plaid + 2 program) + 2 singles
   });
 
   it('exactly these are open to a phone; everything else is refused', () => {
     expect(entries.filter(phoneOpen).map((d) => d.name).sort()).toEqual([
       'artifacts:check-existence', 'artifacts:download', 'artifacts:get', 'artifacts:list-all-files', 'artifacts:list-folder',
       'artifacts:list-project', 'artifacts:list-projects-index', 'artifacts:list-session', 'artifacts:read-binary',
-      'artifacts:resolve-path', 'artifacts:search-content', 'artifacts:unwatch-project', 'artifacts:watch-project',
+      'artifacts:resolve-path', 'artifacts:search-content', 'artifacts:unwatch-project', 'artifacts:versions', 'artifacts:watch-project',
       'chatsearch:read', 'chatsearch:resolve', 'file:upload', 'fs:read-head',
       'pages:approve', 'pages:delete-saved-key', 'pages:fetch', 'pages:get', 'pages:list', 'pages:refresh',
       'pages:remove-connection', 'pages:saved-keys', 'pages:set-data', 'pages:set-pinned',
@@ -156,7 +156,7 @@ describe('which of these a phone may call: exactly what it could before', () => 
     const refused = entries.filter((d) => !phoneOpen(d)).map((d) => d.name).sort();
     expect(refused).toEqual([
       'artifacts:append-version', 'artifacts:delete-project', 'artifacts:exclude', 'artifacts:import-file', 'artifacts:include-external',
-      'artifacts:remove-record', 'artifacts:rename', 'artifacts:save',
+      'artifacts:remove-record', 'artifacts:rename', 'artifacts:restore-version', 'artifacts:save',
       'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status', 'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
       // A bank sign-in opens a browser on the computer, so a phone never reaches Plaid.
       'pages:plaid',
@@ -290,6 +290,9 @@ describe('what only one door does', () => {
   it('every phone-allowed folder read is gated: an unshown folder is refused, a malformed call is "bad-request"', async () => {
     expect(await overRemote('artifacts:get', { projectRoot: outside, artifactId: 'x' })).toEqual({ ok: false, error: 'not-allowed' });
     expect(await overRemote('artifacts:get', { projectRoot: folder })).toEqual({ ok: false, error: 'bad-request' });
+    // Earlier versions sit behind the same gate as reading the file.
+    expect(await overRemote('artifacts:versions', { projectRoot: outside, artifactId: 'x' })).toEqual({ ok: false, error: 'not-allowed' });
+    expect(await overRemote('artifacts:versions', { projectRoot: folder })).toEqual({ ok: false, error: 'bad-request' });
     expect(await overRemote('project:list-context', { projectPath: outside })).toEqual({ ok: false, error: 'not-allowed' });
     expect(await overRemote('artifacts:list-folder', { projectId: folder })).toEqual({ ok: false, error: 'bad-request' });
   });
