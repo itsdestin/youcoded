@@ -217,6 +217,8 @@ export class MeshProject {
   private scanOptions(): ScanOptions { return { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames, keepOut: this.keepOut }; }
 
   private log(m: string): void { (this.o.log ?? (() => {}))(`[mesh-files] ${this.o.projectId}: ${m}`); }
+  /** Devices that asked for an update in this run (onWant). */
+  private askedBy = new Set<string>();
   private now(): number { return (this.o.now ?? Date.now)(); }
   /** Say something to the user's side and to the log: names and counts only. */
   private emit(e: FilesEvent): void {
@@ -756,6 +758,8 @@ export class MeshProject {
    *  so the next pump sends the bundle again. WHY rate limited: a peer that can never take the bundle (it keeps refusing it) must not make this device cut and send it in a loop. */
   onWant(sender: string, _want: WantBody): void {
     if (!HEX32.test(sender)) return;
+    // WHY before the rate limit: a device that asks does not have our tip, so the GitHub version is no longer taken for something it holds (it may have lost its history)
+    this.askedBy.add(sender);
     // WHY a request is also a hello: a device that asks for our update holds this project (it is the only reason to ask), so it is served. Without this a device whose own hello was lost, and that has no history to send
     // yet, asked for ever and was never answered.
     void this.serial(async () => { await this.loadState(); if (!this.state.peerHeads[sender]) { this.state.peerHeads[sender] = '0'.repeat(40); await this.saveState(); } })
@@ -1259,7 +1263,8 @@ export class MeshProject {
       // two devices that both hold a tip they will not merge answer each other for ever.)
       // WHY the GitHub version as a second base: a device whose head we do not know most likely has what both last got from GitHub; sending from there spares the whole history (which can exceed the size limit).
       // If it does not have it, it asks and gets everything (forceFull).
-      const shared = !known && ph && !/^0+$/.test(ph) && !this.forceFull.has(peer) && this.state.sharedBase && (await this.hist.has(this.state.sharedBase)) ? this.state.sharedBase : null;
+      // WHY not for a device that asked or says it is rebuilding: it may hold those objects and still wait for our history before it sends its own, so a bare tip would leave both waiting for good.
+      const shared = !known && ph && !/^0+$/.test(ph) && !this.forceFull.has(peer) && !this.askedBy.has(peer) && !this.activeRejoiningPeers().includes(peer) && this.state.sharedBase && (await this.hist.has(this.state.sharedBase)) ? this.state.sharedBase : null;
       // nothing of ours is newer than what it already has from GitHub: our tip is enough, and it sends us the rest
       if (shared && (await this.hist.isAnc(head, shared))) {
         if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') }); sent++; }

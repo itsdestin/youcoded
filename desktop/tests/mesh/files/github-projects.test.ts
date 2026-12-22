@@ -122,6 +122,18 @@ describe('projects already synced through GitHub', () => {
     expect(A.svc.sharedProject(ra)).toBeNull();
   }, 300_000);
 
+  it('a device that loses its history while both are idle on the GitHub version is still sent the project', async () => {
+    const { ra, rb } = await synced();
+    const { A, B } = await mesh({ A: [ra], B: [rb] });
+    for (let i = 0; i < 4; i++) { await A.svc.sharedProject(ra)!.pump(); await B.svc.sharedProject(rb)!.pump(); await W.elapse(5_000, 1_000); }
+    // what repair() does when the carrier copy is not whole
+    await B.svc.sharedProject(rb)!.rejoinWithoutBase();
+    fs.rmSync(path.join(rb, '.youcoded', 'sync.git', 'index'), { force: true });
+    execFileSync('git', ['--git-dir', path.join(rb, '.youcoded', 'sync.git'), 'update-ref', '-d', 'refs/heads/main']);
+    write(rb, 'new-on-b.txt', 'b\n');
+    await W.until(async () => { await A.svc.sharedProject(ra)!.pump(); await B.svc.sharedProject(rb)!.pump(); return files(ra).includes('new-on-b.txt'); }, 'A receives what B wrote', 600_000, 30_000);
+  }, 500_000);
+
   it('two folders that only share a name are not combined', async () => {
     const x = await olderSync('A', bare()); const y = await olderSync('B', bare());
     write(x.space.root, 'x.txt', 'x\n'); write(y.space.root, 'y.txt', 'y\n');
