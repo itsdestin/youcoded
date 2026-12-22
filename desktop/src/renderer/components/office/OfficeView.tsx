@@ -153,6 +153,8 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
             {/* Saving is automatic, so this only confirms it — or gives main's reason with Retry. */}
             {saveState.phase === 'failed'
               ? <OfficeSaveFailed
+                  // Keyed: one document's "couldn't copy" must not show on the next tab.
+                  key={front.file.path}
                   path={front.file.path}
                   className="max-w-xl"
                   message={saveState.message ?? "Office couldn't save this file."}

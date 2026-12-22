@@ -26,6 +26,8 @@ export function OfficeSaveFailed({ path, message, frame, onCloseWithoutSaving, c
   const [confirming, setConfirming] = useState(false);
   // All actions disabled while a copy is written, or they would race the copy's save and switch.
   const copying = useCopying(path);
+  // The copy's reason outranks `message`, so it goes as soon as the save has something new to say.
+  useEffect(() => setCopyError(null), [message]);
   useEffect(() => {
     let live = true;
     void frame.current?.canSaveCopy().then((ok) => { if (live) setCanCopy(ok); });
@@ -45,7 +47,7 @@ export function OfficeSaveFailed({ path, message, frame, onCloseWithoutSaving, c
   return (
     <>
       {retry
-        ? <ErrorState variant="inline" className={className} message={copyError ?? message} moreActions={more} busy={copying} onRetry={() => frame.current?.save()} />
+        ? <ErrorState variant="inline" className={className} message={copyError ?? message} moreActions={more} busy={copying} onRetry={() => { setCopyError(null); frame.current?.save(); }} />
                 // Not ErrorState: it demands Retry, Diagnose or Report bug, and none fits a known state.
         : (
           <div className={`flex items-center gap-2 ${className}`.trim()} role="status">
