@@ -367,11 +367,12 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
   stopRef.current = stop;
 
   const cancel = useCallback(async () => {
+    // Called off means called off: a `final` still on its way after a give-up is not delivered either.
+    watchdogFiredRef.current = false;
     if (startingRef.current) { abortStartRef.current = true; return; }
     if (!bridge || phaseRef.current === 'idle') return;
     clearWatchdog();
     closeCapture();
-    watchdogFiredRef.current = false;
     micSilentRef.current = false;
     setMicSilent(false);
     setPhaseBoth('idle'); setLevel(0);

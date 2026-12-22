@@ -1,0 +1,74 @@
+// @vitest-environment jsdom
+// Dictation inside the message box: it belongs to the chat it was started in, and unsettled words
+// never stick. The voice bridge is the phone kind (no sendAudio), so no microphone is involved.
+import '@testing-library/jest-dom/vitest';
+import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
+import { ChatProvider } from '../src/renderer/state/chat-context';
+import { SkillProvider } from '../src/renderer/state/skill-context';
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
+import InputBar from '../src/renderer/components/InputBar';
+import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
+import type { VoiceEvent } from '../src/shared/voice-types';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
+
+let emit: (e: VoiceEvent) => void;
+let voice: Record<string, ReturnType<typeof vi.fn>>;
+
+beforeEach(() => {
+  flushRecoveryDrafts(); sessionStorage.clear();
+  Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const handlers = new Set<(e: VoiceEvent) => void>();
+  emit = (e) => act(() => { for (const h of handlers) h(e); });
+  voice = {
+    status: vi.fn().mockResolvedValue({ state: 'ready', engine: 'x' }),
+    start: vi.fn().mockResolvedValue(undefined), stop: vi.fn().mockResolvedValue(undefined),
+    cancel: vi.fn().mockResolvedValue(undefined), download: vi.fn().mockResolvedValue(undefined),
+    onEvent: vi.fn((cb: (e: VoiceEvent) => void) => { handlers.add(cb); return () => handlers.delete(cb); }),
+  };
+  (window as any).claude = {
+    voice,
+    native: { supported: true, send: vi.fn().mockResolvedValue({ status: 'sent' }) },
+    session: { sendInput: vi.fn() },
+    skills: {
+      list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]),
+      getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]),
+    },
+  };
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const wrap = (id: string) => (
+  <EscCloseProvider><ChatProvider><SkillProvider><InputBar sessionId={id} provider="native" /></SkillProvider></ChatProvider></EscCloseProvider>
+);
+const box = () => screen.getByRole('textbox') as HTMLTextAreaElement;
+const type = (value: string) => fireEvent.change(box(), { target: { value } });
+const talk = async () => {
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Speak your message' })); });
+};
+
+describe('dictation and switching chats', () => {
+  it('stays with the chat it was started in: the other chat keeps its own unsent words', async () => {
+    const h = render(wrap('voice-b'));
+    type('unsent in B');
+    h.rerender(wrap('voice-a'));
+    type('hello');
+    await talk();
+    emit({ type: 'partial', committed: 'there', tail: 'friend' });
+    expect(box().value).toBe('hello there friend');
+
+    h.rerender(wrap('voice-b'));
+    expect(voice.cancel).toHaveBeenCalled();
+    emit({ type: 'partial', committed: 'there friend again', tail: '' });
+    emit({ type: 'final', text: 'there friend again' });
+    expect(box().value).toBe('unsent in B');
+    expect(screen.queryByRole('button', { name: 'Stop listening' })).toBeNull();
+
+    h.rerender(wrap('voice-a'));
+    expect(box().value).toBe('hello there friend');
+  });
+});

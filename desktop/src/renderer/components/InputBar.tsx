@@ -254,6 +254,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       draftsRef.current.delete(prev);
       clearRecoveryDraft(`composer:${prev}`);
     }
+    // Dictation belongs to the chat being left, whose draft (grey words included) was just saved: close the mic
+    // so no later words land in this one.
+    void voiceCancelRef.current();
+    setVoiceTail('');
+    voiceBaseRef.current = '';
     // WHY: this commit still holds the outgoing state. Do not journal it under the incoming id.
     skipDraftSaveRef.current = true;
     const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
