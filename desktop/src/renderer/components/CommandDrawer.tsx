@@ -149,16 +149,15 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
   }, [drawerCommands, effectiveQuery, isSearching, provider]);
 
   // Arrows, Enter and Tab typed in the message box work this list (InputBar hands them over through filterStore).
-  // Nothing is marked, and Enter sends, unless a NAME matches; typing arguments (a space) is not choosing either.
+  // The best NAME match is outlined and Tab takes it; typing arguments (a space) is not choosing. Enter takes a match
+  // only after the arrows moved the outline: Claude Code has commands this list does not know (/plan), so anything
+  // typed may be a command of its own and must be sent as typed.
   const [moved, setMoved] = useState<{ query: string; index: number } | null>(null);
   const choosing = searchMode && isSearching && !/\s/.test(effectiveQuery);
   const pickable = choosing ? [
     ...searchFiltered.filter((s) => !skillUnavailableReason(s, provider)).map((s) => ({ id: s.id, pick: () => onSelect(s), rank: nameRank(effectiveQuery, skillNames(s)) })),
     ...commandSearchFiltered.filter((c) => c.clickable).map((c) => ({ id: `cmd:${c.name}`, pick: () => onSelectCommand(c), rank: nameRank(effectiveQuery, [c.name]) })),
   ] : [];
-  // A name typed in full is sent as typed, even one this list cannot pick (so Enter never swaps it for a look-alike).
-  const typedInFull = choosing && [...searchFiltered.map((s) => nameRank(effectiveQuery, skillNames(s))),
-    ...commandSearchFiltered.map((c) => nameRank(effectiveQuery, [c.name]))].includes(0);
   const bestRank = Math.min(...pickable.map((p) => p.rank), NO_MATCH);
   const chosen = moved && moved.query === effectiveQuery ? moved.index
     : bestRank === NO_MATCH ? -1 : pickable.findIndex((p) => p.rank === bestRank);
@@ -173,7 +172,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
       setMoved({ query: effectiveQuery, index });
       return true;
     }
-    if (chosen < 0 || (k === 'Enter' && typedInFull && moved?.query !== effectiveQuery)) return false;
+    if (chosen < 0 || (k === 'Enter' && moved?.query !== effectiveQuery)) return false;
     pickable[chosen].pick();
     return true;
   };

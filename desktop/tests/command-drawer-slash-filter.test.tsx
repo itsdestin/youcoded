@@ -14,6 +14,8 @@ const skills: SkillEntry[] = ['alpha', 'abacus', 'beta'].map((id) => ({
   id, displayName: id, description: `${id} description`, category: 'work',
   prompt: '', source: 'self', type: 'prompt', visibility: 'private',
 }));
+// Its NAME contains "plan", a Claude Code command the app does not list.
+skills.push({ ...skills[0], id: 'writing-plans', displayName: 'Writing Plans', description: 'x' });
 vi.mock('../src/renderer/state/skill-context', () => ({
   useSkills: () => ({
     drawerSkills: skills, drawerCommands: [], favorites: [], setFavorite: vi.fn(),
@@ -102,6 +104,19 @@ describe('slash search filters the command drawer', () => {
     typeInto(box, '/al');
     fireEvent.keyDown(box, { key: 'Tab' });
     expect(picked).toHaveBeenLastCalledWith('alpha');
+  });
+
+  it('Enter sends what was typed unless the arrows moved the outline', () => {
+    picked.mockClear();
+    render(<Shell />);
+    const box = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    for (const typed of ['/plan', '/al']) {
+      typeInto(box, '/');
+      typeInto(box, typed);
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(picked).not.toHaveBeenCalled();
+      expect(box.value).toBe('');
+    }
   });
 
   it('leaves Enter to send when no name matches, or the name is typed in full', () => {
