@@ -100,7 +100,7 @@ export function tagDevices(): void {
   vi.spyOn(Virtual.prototype, 'setTimeout').mockImplementation(function (this: Virtual, fn: () => void, ms: number) { return timer.call(this, AsyncResource.bind(fn), ms); });
 }
 
-interface App { open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean }
+interface App { open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
 interface Mark { id: string; on: string }
 export class Broken extends Error { after: string[] = []; constructor(readonly kind: string, detail: string) { super(`${kind}: ${detail}`); } }
 /** THE PROMISES TODAY'S CODE BREAKS, by name, and what mends each (docs/active/plans/2026-12-22-mesh-move-rebuild.md). Each build step must shorten this list: delete the line, and the sweep holds the code to it.
@@ -110,6 +110,7 @@ export const EXPECTED: Record<string, string> = {
   'closing-lines-left-behind': 'what the program writes while closing or just after stays out of the main chat (step 6: the final line is read after exit)',
   'left-main-after-removal': 'removing a device that had owned the chat puts the main chat back to an older copy: a removal carries no cut-off record (step 6, with the security work\'s rule)',
   'continue-beaten': 'a hand-over made by a device that had not heard of a "Continue here" wins over it (step 5: the order rule)',
+  'failed-move-left-on-target': 'after a kill, a move whose start fails there answers "cannot start" but the chat stays with that device (step 6: that is then the design, and the screen says so)',
   'moves-refused-by-clock': 'two devices whose clocks differ refuse each other\'s moves as stale (step 7: STALE_MS goes with the old moves)',
 };
 const marksOf = (text: string): string[] => text.match(/«[pr]\d+»/g) ?? [];
@@ -186,7 +187,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (a?.fault === 'old-wont-end') { a.fault = null; throw new Error('the session would not end'); }
       if (a?.fault === 'old-stuck') throw new Error('the session would not end');
       const fault = a?.fault;
-      if (fault === 'slow-exit') { a.fault = null; await vsleep(20_000 + 50_000 * (n % 2)); if (a.open && file) { lastWords(d, file); await dev[d].svc.chatFeedPoke(); } }
+      if (fault === 'slow-exit') { a.fault = null; a.closing = true; await vsleep(20_000 + 50_000 * (n % 2)); if (a.open && file) { lastWords(d, file); await dev[d].svc.chatFeedPoke(); } a.closing = false; }
       end();
       if (file) exited = { d, marks: marksOf(fs.readFileSync(file, 'utf8')) };
       if (fault === 'late-write' && file) { a.fault = null; W.clock.setTimeout(() => { lastWords(d, file); void dev[d].svc.chatFeedPoke(); }, 3_000); }
@@ -253,6 +254,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     // wait until every device shows the same main chat (if they never do, `check` says so by name), then long enough for what follows from that
     await W.until(async () => new Set(await Promise.all(live().map(mainOf))).size <= 1, 'the devices agree', 300_000, 2_000).catch(() => undefined);
     await W.elapse(6_000, 3_000);
+    // (a slow program is waited for: nothing is judged while one is still on its way out)
+    if (live().some((d) => app[d].closing)) await W.until(() => !live().some((d) => app[d].closing), 'the slow program exits', 300_000, 2_000);
     return true;
   };
   const check = async (quietNow: boolean): Promise<void> => {
@@ -302,7 +305,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     if (told.ok && !runs) breaksNow('dishonest', `${told.what} said it worked, but ${told.on} does not run the chat`);
     if (!told.ok && runs && !told.wasOpen) breaksNow('dishonest', `${told.what} was refused, but ${told.on} runs the chat`);
     const owner = await hostOf(told.on);
-    if (!told.ok && told.owner && owner !== told.owner) breaksNow('refused-but-owner-changed', `${told.what} was refused, but the owner changed from ${told.owner} to ${owner ?? 'nobody'}`);
+    if (!told.ok && told.owner && owner !== told.owner) breaksNow(told.what.startsWith('Continue') ? 'refused-but-owner-changed' : 'failed-move-left-on-target', `${told.what} was refused, but the owner changed from ${told.owner} to ${owner ?? 'nobody'}`);
   };
   /** `d` is gone: what no other device's screen ever showed went with it. */
   const gone = (d: string): void => { if (claim?.on === d) claim = null; for (const m of written) if (![...(seenBy[m.id] ?? [])].some((x) => x !== d) && m.on === d) exempt.add(m.id); };
