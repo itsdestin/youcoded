@@ -5,36 +5,32 @@ import type { FirstPageLoader } from '../state/first-page-loader';
 type Outcome = 'ok' | 'failed';
 
 /**
- * Which conversations a PHONE watches, and what that means for filling them (one-core R5-3). On the computer's own windows (`enabled`
- * false) this does nothing: they own their sessions and already receive exactly the ones they own.
- *
- * The rule: the conversation on screen is watched; the last few before it stay watched (state/watch-set.ts says how many and why);
- * everything else is not sent to this phone at all, and its dot comes from the computer's summary instead. Watching is `session:open`
- * (it fills AND subscribes); a conversation that falls out of the set is told to the computer with `session:unwatch`, and keeps what
- * this page already drew, so tapping back shows it at once while a catch-up of only what was missed runs.
- */
+* Which conversations a PHONE watches (the computer's windows own theirs; `enabled` false):
+* the one on screen plus the last few (state/watch-set.ts). Watching is `session:open`; one
+* that drops out is `session:unwatch`ed and keeps what was drawn. The rest get only the
+* computer's summary.
+*/
 export function useRemoteWatch(opts: {
   enabled: boolean;
   activeId: string | null;
-  /** Every conversation the computer lists (an ended one is forgotten). */
   sessionIds: readonly string[];
-  /** The computer's list has arrived: before it, an empty `sessionIds` means "not known yet", not "every conversation ended". */
+  /** Before the computer's list arrives, empty `sessionIds` means "not known yet". */
   listLoaded?: boolean;
   loader: FirstPageLoader;
 }) {
   const { enabled, activeId, sessionIds, listLoaded = true, loader } = opts;
   const setRef = useRef(createWatchSet());
-  /** Conversations whose fill is running now: their screen shows the loading state, not an empty conversation. */
+  /** Fills running now: their screen shows loading, not empty. */
   const [filling, setFilling] = useState<ReadonlySet<string>>(new Set());
 
   const watch = useCallback((sid: string): Promise<Outcome> => {
-    // A past chat's tab (state/past-chat-reader.ts) is not a session the computer knows: nothing to watch.
+    // A past chat's tab is not a session the computer knows.
     if (!enabled || !sid || sid.startsWith('pending-handoff:') || sid.startsWith('past:')) return Promise.resolve('ok');
     const { added, evicted } = setRef.current.touch(sid);
     for (const old of evicted) {
-      // An open for it may still be running: its answer is for a watch that is ending, so the next watch must start a new one.
+      // A running open belongs to the ending watch; the next must start anew.
       loader.abandon(old);
-      // Fire and forget: if the message is lost the computer just keeps sending one more conversation until the next reconnect.
+      // Fire and forget: a lost message only costs extra pushes until reconnect.
       try { Promise.resolve((window.claude.session as { unwatch?: (id: string) => Promise<unknown> }).unwatch?.(old)).catch(() => {}); } catch { /* bridge without it */ }
     }
     if (!added) return Promise.resolve('ok');
@@ -45,11 +41,10 @@ export function useRemoteWatch(opts: {
     });
   }, [enabled, loader]);
 
-  // The conversation on screen is always watched. (A tap calls `watch` itself first, so its loading state is up before the switch is drawn.)
+  // The active one is always watched (a tap calls `watch` first so loading shows before the switch).
   useEffect(() => { if (activeId) void watch(activeId); }, [activeId, watch]);
 
-  // An ended conversation: forget it (the computer already did). WHY only once the list is in (2026-10-22 phone speed): a reopened phone
-  // watches the conversation it was on before the list arrives, and pruning against the empty list forgot it, so it was filled twice.
+  // Forget ended conversations, only once the list is in, or a reopened phone forgets and refills.
   useEffect(() => {
     if (!listLoaded) return;
     const live = new Set(sessionIds);
@@ -58,14 +53,10 @@ export function useRemoteWatch(opts: {
 
   return useMemo(() => ({
     watch,
-    /** What to fill again after a reconnect or Refresh: only what is watched (the rest is not sent). */
+    /** Refill after reconnect or Refresh: watched ones only. */
     watchedIds: () => (enabled ? setRef.current.ids() : null),
-    /**
-     * Is this conversation's screen still waiting for its first content? True while its fill runs, and for the ONE frame between
-     * switching to a conversation and the fill being started (it is the active one and not watched yet), so an empty conversation
-     * is never drawn for it. A conversation that already has content (a stale copy it is being brought up to date from) is not
-     * "filling" for the screen's purposes: the caller only uses this while the timeline is empty.
-     */
+    /** Still waiting for first content? Also true for the one frame between switching and the
+    *  fill starting, so an empty conversation is never drawn. Used only while the timeline is empty. */
     isFilling: (sid: string) => enabled && (filling.has(sid) || (sid === activeId && !setRef.current.has(sid))),
   }), [watch, enabled, filling, activeId]);
 }

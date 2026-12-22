@@ -14,13 +14,9 @@ export interface ThemeTokens {
   'edge-dim': string;
   'scrollbar-thumb': string;
   'scrollbar-hover': string;
-  /** Hyperlink color. OPTIONAL — the engine derives it from accent/fg-2 when a
-   *  pack omits it (see computeOverlayTokens). Before this was derivable, packs
-   *  had no way to set it and silently inherited the Light theme's #2563EB from
-   *  :root, so every community theme rendered light-blue links. The four
-   *  built-ins declare their own hand-picked values. */
+  /** Hyperlink color. Optional: derived from accent/fg-2 (computeOverlayTokens). */
   link?: string;
-  /** Hover state for `link`. Derived as link mixed 85% toward fg when omitted. */
+  /** Derived from `link` mixed 85% toward fg when omitted. */
   'link-hover'?: string;
 }
 
@@ -39,21 +35,17 @@ export interface ThemeFont {
   family: string;
   /** Google Fonts @import URL. Injected as a <link> at theme load time. */
   'google-font-url'?: string;
-  /** Optional separate code font. Without it `family` sets both the text and the code font;
-   *  the YouCoded themes set Outfit for text and keep a monospaced font for code (theme
-   *  questions deck T-3, Destin 2026-10-04: code stays in the code font). */
+  /** Separate code font; without it `family` sets both. */
   mono?: string;
 }
 
 export interface ThemeBackground {
   type: 'solid' | 'gradient' | 'image';
   value: string;
-  // Pre-blurred + darkened wallpaper used exclusively in TerminalView so
-  // xterm text stays readable over high-frequency image detail. Optional —
-  // themes without it fall back to the container-opacity wallpaper-peek trick.
+  // Optional pre-blurred wallpaper for TerminalView, so xterm text stays readable; without it
+  // the wallpaper shows through by container opacity.
   'terminal-value'?: string;
-  // TerminalView transparency knobs. All three are overridable per-theme via
-  // the Appearance editor sliders. Defaults live in theme-engine.ts.
+  // Terminal knobs, per theme. Defaults in theme-engine.ts.
   'terminal-opacity'?: number;     // 0.3–1   xterm layer opacity (how much background peeks through)
   'terminal-blur'?: number;        // 0–30 px runtime blur sigma on the wallpaper layer (image themes only)
   'terminal-brightness'?: number;  // 0.5–1.2 wallpaper brightness multiplier
@@ -68,19 +60,10 @@ export interface ThemeBackground {
 
 export type InputStyle = 'default' | 'floating' | 'minimal' | 'terminal';
 export type BubbleStyle = 'default' | 'pill' | 'flat' | 'bordered';
-export type HeaderStyle = 'default' | 'minimal' | 'hidden';
-export type StatusbarStyle = 'default' | 'minimal';
-/** `float` = the "popped through glass" chrome: the wrapping chrome surfaces go
- *  away entirely — no header strip, no container around the composer + quick
- *  chips, no strip behind the status chips — and the individual chrome elements
- *  rise out of the canvas on their own, as if a sign were being pushed through a
- *  soft translucent sheet. Unlike `floating`, which gives each BAR a detached
- *  rounded card, this gives each CONTROL its own lift.
- *
- *  WHY the value is `float` and not `minimal`: `input-style: minimal` and
- *  `header-style: minimal` already exist and mean something finer-grained, and
- *  the theme-builder Kit already shows a preset called "Minimal" — a third
- *  meaning would be ambiguous in the one place a non-developer picks it. */
+type HeaderStyle = 'default' | 'minimal' | 'hidden';
+type StatusbarStyle = 'default' | 'minimal';
+/** `float`: no wrapping chrome; each CONTROL lifts on its own (`floating` detaches each BAR
+*  as a card). Not named `minimal`, which already means something else in two places. */
 export type ChromeStyle = 'default' | 'floating' | 'float';
 export type ParticlePreset = 'none' | 'rain' | 'dust' | 'ember' | 'snow' | 'custom';
 
@@ -106,21 +89,15 @@ export interface ThemeEffects {
 
 export type MascotVariant = 'idle' | 'welcome' | 'inquisitive' | 'shocked';
 
-export type ThemeMascot = Partial<Record<MascotVariant, string>> & {
-  /** Optional rigged SVG (named part groups + data-pivot attrs) — the
-   *  preferred mascot format; the flat variants above are the legacy tier.
-   *  Full authoring contract: wecoded-themes/mascots/README.md.
-   *  Resolved to theme-asset:// by theme-asset-resolver like the flat variants
-   *  (its Object.entries loop is key-agnostic — no resolver change needed). */
+type ThemeMascot = Partial<Record<MascotVariant, string>> & {
+  /** Rigged SVG (named groups + data-pivot), preferred over the flat variants. Contract:
+  *  wecoded-themes/mascots/README.md. */
   rig?: string;
 };
 
-/** A scene companion: a small flourish SVG that accompanies the mascot (spec
- *  §5 — Golden Sunbreak's sun, Halftone's chromatic ghost, Kuromi's sparkles).
- *  All lengths are FRACTIONS of the mascot's rendered size, so the same
- *  declaration works at any surface scale. Declared as a TOP-LEVEL manifest
- *  key (not inside `mascot`) so app versions that predate companions ignore
- *  it — a non-string value inside `mascot` crashes their asset resolver. */
+/** A scene companion: a flourish SVG beside the mascot; lengths are fractions of its size.
+*  A TOP-LEVEL manifest key, not inside `mascot`: older apps' asset resolvers crash on a
+*  non-string there. */
 export interface MascotCompanion {
   /** Relative asset path (resolved to theme-asset:// like other assets). */
   asset: string;
@@ -137,8 +114,7 @@ export interface MascotCompanion {
   /** Idle bob amplitude (fraction of mascot size) + period. */
   float?: number;
   floatMs?: number;
-  /** Lag-distance after-image: invisible at rest, fades in while trailing.
-   *  Static surfaces skip ghosts entirely (nothing lags on a still mascot). */
+  /** After-image shown only while trailing; static surfaces skip it. */
   ghost?: boolean;
 }
 
@@ -152,26 +128,19 @@ export interface ThemeAppIconVariants {
   /** Tray icon on Windows and Linux, and its "needs you" twin with the red dot. */
   tray?: string;
   trayAlert?: string;
-  /** The @2x twins of the tray files. Never read by the app — Electron finds `tray@2x.png` beside
-   *  `tray.png` on its own — but the marketplace only downloads files the manifest names, so they
-   *  are listed here to arrive at all. */
+  /** @2x tray files. Never read by the app (Electron finds them), listed so the marketplace
+  *  downloads them. */
   hiDpi?: string[];
 }
 
-/** Optional overlay appearance overrides. When omitted, the theme engine
- *  computes sensible defaults from the existing color tokens — dark themes
- *  get subtle shadows and cool-tinted scrims, light themes get stronger
- *  shadows and warm-tinted scrims. Theme authors only need to set these
- *  if the computed defaults don't match their vision. */
+/** Optional; the engine computes defaults from the color tokens. */
 export interface ThemeOverlay {
   /** Scrim (backdrop dim) color — CSS color string, e.g. 'rgba(10, 10, 15, 0.5)'.
    *  Computed from canvas darkened toward black when omitted. */
   scrim?: string;
   /** Heavy scrim for destructive/critical dialogs — deeper dim than standard scrim. */
   'scrim-heavy'?: string;
-  /** Destructive accent color for delete/danger actions. Defaults to #C62828
-   *  (was #DD4444, which could not carry an AA label at any text color).
-   *  Distinct from the fixed status red #DD4444 used for state indicators. */
+  /** Delete/danger accent, default #C62828 (AA for labels). Not the status red #DD4444. */
   destructive?: string;
   /** Shadow intensity multiplier (0–1). Higher = more visible popup shadows.
    *  Computed from canvas luminance when omitted (light themes ≈ 0.2, dark ≈ 0.1). */
@@ -193,29 +162,20 @@ export interface ThemeDefinition {
   mascot?: ThemeMascot;
   /** Scene companions — TOP-LEVEL by design, see MascotCompanion. */
   companions?: MascotCompanion[];
-  /** Overlay appearance — scrim color, shadow strength, destructive accent.
-   *  All fields optional; the engine computes defaults from color tokens. */
+  /** Overlay appearance; defaults computed from color tokens. */
   overlay?: ThemeOverlay;
-  /** Optional window/dock icon, hot-swapped when the theme becomes active.
-   *  Relative path inside the theme dir (resolved to theme-asset:// URI at load time).
-   *  Desktop-only: Electron calls BrowserWindow.setIcon() + app.dock.setIcon().
-   *  Android WebView ignores this — launcher icons can't be hot-swapped. */
+  /** Optional window/dock icon swapped when the theme activates; relative path. Desktop only. */
   appIcon?: string;
-  /** Extra versions of the app icon for places one picture can't serve (brand rounds 27–31).
-   *  All relative paths inside the theme dir, all optional; a missing one falls back to `appIcon`
-   *  (or, for the tray, to the default tray icon). Desktop-only, like `appIcon`. */
+  /** Extra app-icon versions; missing ones fall back to `appIcon` (tray: the default). Desktop only. */
   appIconVariants?: ThemeAppIconVariants;
   custom_css?: string;
 }
 
 /**
- * A loaded theme — same as ThemeDefinition but guaranteed slug is kebab-case.
- *
- * source values:
- *   'youcoded-core' — ships natively with the app (official themes). Legacy name: the value now just means built-in; the old plugin it was named after is archived. DO NOT RENAME: the live theme registries stamp this value and already-installed apps filter on it
- *   'community'    — installed from the theme marketplace (user-submitted, approved)
- *   'user'         — created locally by the user on their machine
- */
+* A loaded theme. source: 'youcoded-core' = built into the app (legacy name, DO NOT RENAME:
+* live registries stamp it and installed apps filter on it); 'community' = from the
+* marketplace; 'user' = created locally.
+*/
 export type LoadedTheme = ThemeDefinition & {
   source: 'youcoded-core' | 'community' | 'user';
   /** Absolute path to the theme folder on disk (community and user themes) */

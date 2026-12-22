@@ -10,9 +10,8 @@ import type { SessionChatState } from '../state/chat-types';
 import { PromptCardReader } from '../../shared/prompt-card-reader';
 import { cardTitleFor, POST_PERMISSION_COOLDOWN_MS } from '../../shared/prompt-card-rules';
 
-/** Is ANY permission card up for this session — live, or kept after its ask expired? A generic card never shows beside one: the menu on screen is that
- *  card's (hook permission menus carry the same footer). Live asks are current-turn only (toolCalls keeps stale awaiting entries from ended turns, which
- *  must not silence generic cards forever); kept cards deliberately outlive their turn, so they are read from the whole map. */
+/** Is ANY permission card up, live or kept after its ask expired? A generic card never shows
+*  beside one (same menu footer). Live asks: current turn only; kept ones: the whole map. */
 function hasPermissionCard(session: SessionChatState | undefined): boolean {
   if (!session) return false;
   for (const id of session.activeTurnToolIds) {
@@ -22,53 +21,40 @@ function hasPermissionCard(session: SessionChatState | undefined): boolean {
 }
 
 export interface PromptDetectorOptions {
-  /** True while this session has not started yet (App's init gate). */
+  /** True while this session has not started yet. */
   isStarting?: (sessionId: string) => boolean;
 }
 
 /**
- * Monitors xterm.js write completions (via terminal-registry) for this screen's own reading of a Claude Code terminal.
- *
- * WHERE A CARD IS DRAWN FROM (one-core R5-4b): wherever `capabilities.sessionRecord` is true (the computer's windows and every phone) the COMPUTER's
- * main process reads each terminal itself (main/session-screens.ts) and publishes a card for a question Claude Code asks (usage limit, trust folder,
- * resume ...) once, as a numbered event every screen draws; this screen no longer reads cards, so none can come from a closed or hidden window and
- * a phone can no longer put one in front of the person at the computer. The reading logic is shared (shared/prompt-card-reader.ts), and only a host
- * with no record of its own (the Android app's own runtime, until the Android rebuild) still runs it here and draws what it finds directly.
- *
- * What stays per-screen on every host, because it is about THIS screen's terminal and chat state rather than a card for everyone:
- *  - a permission card Claude Code closed its hook on ("kept") is settled when its menu has left this screen's terminal;
- *  - while the session is starting, a dialog nobody has taught the app to read is reported to the Initializing screen.
- */
-/** How long a footerless startup question must stand unchanged before the loading cover mentions it. */
+* This screen's own reading of a Claude Code terminal. With `capabilities.sessionRecord` the
+* COMPUTER reads terminals and publishes question cards (main/session-screens.ts); only a
+* host without it (the Android runtime) draws cards here (shared/prompt-card-reader.ts).
+* Per screen on every host: settling a "kept" (hook closed) card once its menu is gone, and
+* reporting unreadable dialogs while a session starts.
+*/
+/** How long a footerless startup question must stand unchanged before the cover says so. */
 export const UNSURE_SETTLE_MS = 1500;
 
 export function usePromptDetector(options: PromptDetectorOptions = {}) {
   const chatDispatch = useChatDispatch();
   const store = useChatStore();
-  // Latest options without re-subscribing the buffer listener on every render.
+  // Latest options without re-subscribing.
   const optionsRef = useRef(options);
   optionsRef.current = options;
-  // One reader per session, only on a host with no record (see above).
+  // Only on a host with no record.
   const readersRef = useRef<Map<string, PromptCardReader>>(new Map());
   // Last "a pop-up holds the keyboard" reading sent to the host per session, only on a host with no record (see the buffer listener below).
 
-  // Track when awaiting-approval was last cleared per session, so the reader can suppress re-detection during the post-permission cooldown window.
+  // Suppresses re-detection during the post-permission cooldown.
   const lastPermissionClearedRef = useRef<Map<string, number>>(new Map());
   const prevAwaitingRef = useRef<Map<string, boolean>>(new Map());
 
-  // Per session: consecutive buffer flushes with no Claude Code menu on screen while a KEPT card (expired) is waiting. At two, the card settles quietly.
+  // Consecutive menu-less flushes while a kept card waits; at two it settles.
   const expiredAbsentRef = useRef<Map<string, number>>(new Map());
-  // A footerless "something is asking" reading that is waiting for the screen to stand still (see the flush below).
+  // A footerless reading waiting for the screen to stand still.
   const unsureRef = useRef<Map<string, { screen: string; timer: ReturnType<typeof setTimeout> }>>(new Map());
 
-  // Perf: detect awaiting-approval transitions in an effect (off the render
-  // path) and iterate activeTurnToolIds (current-turn only, per chat-reducer
-  // rule #2) rather than the session-lifetime toolCalls Map. With many
-  // concurrent sessions accumulating hundreds of tool entries over time, the
-  // old render-body loop was O(sessions × toolCalls) on every dispatch.
-  // Perf (tranche 1): direct store subscription instead of a [chatState]
-  // effect — this hook no longer re-renders its host (AppInner) on every
-  // dispatch. Body is unchanged from the previous effect.
+  // A store subscription (no host re-render) walking only activeTurnToolIds.
   useEffect(() => {
     const check = () => {
       for (const [sid, session] of store.getState()) {
@@ -78,8 +64,7 @@ export function usePromptDetector(options: PromptDetectorOptions = {}) {
           if (tool && tool.status === 'awaiting-approval') { hasAwaiting = true; break; }
         }
         const wasAwaiting = prevAwaitingRef.current.get(sid) ?? false;
-        // A hook ask arrived AFTER a generic card went up for the same menu (its event trailed the 1 s wait): the reader withdraws the card on its next
-        // look, so look now. (Only a host with no record has readers here; elsewhere the computer's reader sees the same ask in the record.)
+        // A hook ask trailing a generic card: the reader withdraws it on its next look, so look now.
         if (!wasAwaiting && hasAwaiting) readersRef.current.get(sid)?.scan();
         if (wasAwaiting && !hasAwaiting) {
           lastPermissionClearedRef.current.set(sid, Date.now());
@@ -100,7 +85,7 @@ export function usePromptDetector(options: PromptDetectorOptions = {}) {
           need: () => {
             const started = !(optionsRef.current.isStarting?.(sid) ?? false);
             const session = store.getState().get(sid);
-            // A LIVE ask owns the menu (its permission card); a kept one (expired) does not. No chat state yet means nothing is asking.
+            // Only a LIVE ask owns the menu. No chat state means nothing is asking.
             const permissionCard = hasPermissionCard(session);
             if (session) for (const [, tool] of session.toolCalls) if (tool.status === 'awaiting-approval' && !tool.expired) return { asking: true, started, permissionCard };
             return { asking: false, started, permissionCard };
@@ -125,21 +110,15 @@ export function usePromptDetector(options: PromptDetectorOptions = {}) {
     };
 
     const unsub = onBufferReady((sid: string) => {
-      // Skip prompt detection when a PermissionRequest approval is active
-      // (the hook-based UI is handling the permission flow)
+      // Skip while a permission approval is active.
       const sessionState = store.getState().get(sid);
       if (sessionState) {
-        // The menu-gone rule for KEPT cards runs BEFORE the bail below, and that
-        // bail ignores kept cards — otherwise keeping a card would switch this
-        // whole detector off for the session (the rule itself, and every setup
-        // prompt card: trust, usage limit, resume), since a kept card can stay
-        // awaiting-approval indefinitely (spec §2b).
+        // The kept-card rule runs BEFORE the bail below, which ignores kept cards: else one kept card
+        // would switch the detector off for the session.
         const expired = expiredToolIds(sessionState);
         if (expired.length > 0) {
           const screen = getVisibleScreenText(sid);
-          // Either shape counts as "Claude Code is still asking": the generic
-          // numbered menu, or the plan menu (whose text-box row the generic
-          // parser does not model).
+          // Either the generic numbered menu or the plan menu counts as still asking.
           const menuPresent = !!screen && (!!parseInkSelect(screen) || parsePlanMenu(screen).status !== 'absent');
           const { count, resolve } = nextAbsentCount(menuPresent, expiredAbsentRef.current.get(sid) ?? 0);
           expiredAbsentRef.current.set(sid, count);
@@ -152,35 +131,27 @@ export function usePromptDetector(options: PromptDetectorOptions = {}) {
             }
           }
         } else {
-          // Nothing kept here — a future expiry starts its count from zero.
+          // Nothing kept: a future expiry counts from zero.
           expiredAbsentRef.current.delete(sid);
         }
         for (const [, tool] of sessionState.toolCalls) {
-          // A LIVE ask silences the parser below (its card owns the menu). A
-          // kept one must not: its socket is gone, and the rule above needs this
-          // function to keep running on every flush.
+          // A kept (expired) ask must not silence the parser; only a live one does.
           if (tool.status === 'awaiting-approval' && !tool.expired) return;
         }
       }
 
-      // Skip prompt detection during post-permission cooldown — the Ink menu
-      // may still be on screen while Claude processes the approval response.
+      // Post-permission cooldown: the menu may still be on screen.
       const lastCleared = lastPermissionClearedRef.current.get(sid);
       if (lastCleared && Date.now() - lastCleared < POST_PERMISSION_COOLDOWN_MS) {
         return;
       }
 
-      // Visible screen only — Ink menus render at the bottom; serializing the
-      // full scrollback here (per buffer flush, up to ~60/s while streaming)
-      // was the top renderer CPU cost. See terminal-registry.getScreenText.
+      // Visible screen only: serializing scrollback on every flush was very costly.
       const screen = getVisibleScreenText(sid);
       if (!screen) return;
 
-      // Safety net: while the session is starting, a Claude Code dialog the
-      // parser cannot turn into buttons (a multi-select, a layout nobody has
-      // seen) is reported at once, so the Initializing screen can say "Claude
-      // Code is asking something — answer it in terminal view" instead of
-      // hanging silently. Cleared as soon as it is gone or readable.
+      // While starting, report a dialog the parser cannot turn into buttons, so the Initializing
+      // screen does not hang silently.
       const starting = optionsRef.current.isStarting?.(sid) ?? false;
       let readable = true;
       if (starting) {
@@ -188,15 +159,14 @@ export function usePromptDetector(options: PromptDetectorOptions = {}) {
         readable = !!menu && cardTitleFor(menu, true, screen) !== null;
       }
       const found = starting && !readable ? readStartupDialog(screen) : null;
-      // WHY the wait (F-2): a reading with no footer ("unsure") is also true for a moment while Claude Code is still
-      // drawing its first screen. It is shown only once the same screen has stood for UNSURE_SETTLE_MS; a footered
-      // dialog is certain and shows at once, as before.
+      // A footerless reading is also briefly true while the first screen draws, so it must stand
+      // for UNSURE_SETTLE_MS. A footered dialog shows at once.
       const waiting = unsureRef.current.get(sid);
       if (waiting && (!found?.unsure || waiting.screen !== screen)) { clearTimeout(waiting.timer); unsureRef.current.delete(sid); }
       if (found?.unsure) {
         if (!unsureRef.current.has(sid)) {
           unsureRef.current.set(sid, { screen, timer: setTimeout(() => {
-            // The entry stays (same screen = already decided), so an idle screen does not arm a timer per redraw.
+            // The entry stays, so an idle screen does not re-arm on every redraw.
             if (getVisibleScreenText(sid) === screen && (optionsRef.current.isStarting?.(sid) ?? false)) setUnreadableStartupDialog(sid, { heading: found.heading });
           }, UNSURE_SETTLE_MS) });
         }
@@ -204,7 +174,7 @@ export function usePromptDetector(options: PromptDetectorOptions = {}) {
         setUnreadableStartupDialog(sid, found);
       }
 
-      // A host with no record of its own draws its cards from this screen's terminal (see the header).
+      // A host with no record draws cards from this screen's terminal.
       if (!getCapabilities().sessionRecord) readerFor(sid).scan();
     });
 

@@ -2,16 +2,14 @@ import { useEffect, useState } from 'react';
 import { AGY_ACCOUNT_EVENT } from '../components/SignInNotices';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 
-/** Signed in now, or, while this run has not heard from Antigravity yet, signed in last time. */
+/** Signed in now, or last time if not heard from yet. */
 const setUpFrom = (s: AgyAccountStatus | null | undefined): boolean => s?.state === 'signed-in' || (s?.state === 'unknown' && s.signedInLastTime === true);
 
 /**
- * Is Antigravity set up on this computer (installed and signed in)? Used by the Settings pages that speak about Antigravity chats.
- * WHY: words and choices about Antigravity chats are for people who can have them; for everyone else they describe something they do not have.
- * WHY three reads (task 20 re-review): nothing asks Antigravity at launch, so a single plain read right after a launch said "no" to someone
- * who uses it. So: what is known now (with what was true last time, which starts nothing) at once; then one fresh check, because this
- * hook runs only while a Settings page that shows Antigravity is open (never at launch); then again whenever a sign-in or out is reported.
- */
+* Is Antigravity set up here? Gates settings words about it. Three reads: what is known now (starts nothing), one fresh check
+* (only while a page showing Antigravity is open, never at launch), then on every sign-in or out. A plain read right after
+* launch wrongly says no.
+*/
 export function useAgySetUp({ fresh = true }: { fresh?: boolean } = {}): boolean {
   const [setUp, setSetUp] = useState(false);
   useEffect(() => {
@@ -22,8 +20,7 @@ export function useAgySetUp({ fresh = true }: { fresh?: boolean } = {}): boolean
       .then(() => status(refresh ? { refresh: true } : undefined))
       .then((s: AgyAccountStatus) => { if (live) setSetUp(setUpFrom(s)); })
       .catch(() => { /* benign: an unread status proves nothing, so what is shown stays as it is */ });
-    // WHY chained: the fresh answer must land after the quick one, never be overwritten by it.
-    // `fresh: false` (Settings > About): only what is known, so opening About never starts Antigravity to ask.
+    // Chained so the quick answer cannot overwrite the fresh one. `fresh: false` (About) never starts Antigravity.
     void read(false).then(() => (fresh ? read(true) : undefined));
     const onAccount = () => { void read(false); };
     window.addEventListener(AGY_ACCOUNT_EVENT, onAccount);

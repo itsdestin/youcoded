@@ -7,17 +7,8 @@ export interface ActiveProject {
   path: string;
 }
 
-/**
- * Resolve the active project (id / name / path) for the artifact drawer's
- * in-place `save` IPC — it needs the project sidecar target for the session's
- * cwd. Lazy: only resolves when `enabled` and a `cwd` is available; returns
- * null until then. On any miss (no index, cwd not registered yet, IPC error)
- * it falls back to the raw cwd as the path, because the save handler treats
- * projectRoot as a filesystem path, not a registry key.
- *
- * Extracted from ChatView so the terminal-view panel overlay (TerminalRightSlot)
- * resolves the SAME target — both render SessionDrawer against one project.
- */
+/** The session's project (id/name/path) for the artifact drawer's save, resolved when enabled. On any miss it falls back to
+*  the raw cwd: the save handler takes a filesystem path. Shared by ChatView and TerminalRightSlot. */
 export function useActiveProject(cwd: string | undefined, enabled: boolean): ActiveProject | null {
   const [activeProject, setActiveProject] = useState<ActiveProject | null>(null);
 
@@ -33,11 +24,9 @@ export function useActiveProject(cwd: string | undefined, enabled: boolean): Act
         setActiveProject({ id: '', name: 'project', path: cwd });
         return;
       }
-      // Normalize separators for comparison (Windows paths use backslashes).
+      // Windows backslashes.
       const normalizedCwd = cwd.replace(/\\/g, '/');
-      // WHY: the index stores paths in canonical form (drive letter lowercased,
-      // rest keeps its capitals, no trailing slash). Compare against that exact
-      // form too, or any Windows folder with a capital letter never matches.
+      // The index stores canonical paths (lowercased drive letter, no trailing slash).
       const canonicalCwd = canonicalize(cwd, null);
       const candidate = (res.projects as ActiveProject[]).find(
         (p) => p.path === cwd || p.path === normalizedCwd || p.path === normalizedCwd.toLowerCase()
@@ -45,7 +34,7 @@ export function useActiveProject(cwd: string | undefined, enabled: boolean): Act
       );
       setActiveProject(candidate ?? { id: '', name: 'project', path: cwd });
     }).catch(() => {
-      // IPC failure — still provide cwd so the drawer is not completely broken.
+      // IPC failure: still give the cwd.
       if (!cancelled && cwd) setActiveProject({ id: '', name: 'project', path: cwd });
     });
     return () => { cancelled = true; };

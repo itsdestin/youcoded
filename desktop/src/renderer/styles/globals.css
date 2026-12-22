@@ -3,20 +3,16 @@
 @import "./mascot.css";
 @import "./motion.css";
 @import "./float-chrome.css";
-@import "./scroll-mask.css"; /* WHY here, once: every screen using .scroll-mask gets it, and the design lint knows the class. */
+@import "./scroll-mask.css"; /* One scroll fade for every screen. */
 @import "./frame-outline.css";
-@import "./phone-density.css"; /* WHY: phone-width chat spacing (card #213); the file says what and why. */
-@import "./keyboard.css"; @import "./terminal-scrollbar.css"; /* WHY: the empty-chat hint above the keyboard (card #213); the terminal's one scroll bar. */
-@import "./input-bar.css"; /* WHY: the message box hint stays on one line beside the stop button (card #213). */
-@import "./brand.css"; /* WHY here: the logo and setup's brand surface (first-run rebuild), known to the design lint like every other class. */ @import "./send-note.css"; /* WHY: the not-sent note inside a sent bubble (pinned-bubbles-review-7#V-3); the file says why. */
+@import "./phone-density.css"; /* Phone-width chat spacing. */
+@import "./keyboard.css"; @import "./terminal-scrollbar.css"; /* Empty-chat hint above the keyboard; the terminal's scroll bar. */
+@import "./input-bar.css"; /* Message box hint on one line. */
+@import "./brand.css"; /* Logo and setup's brand surface. */ @import "./send-note.css"; /* The not-sent note inside a sent bubble. */
 
 @source "../../";
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Theme System — 4 themes via data-theme attribute on <html>
-   Each theme defines the same set of CSS custom properties.
-   Tailwind @theme maps these to utility classes (bg-canvas, text-fg, etc.)
-   ═══════════════════════════════════════════════════════════════════════════ */
+/* ═══ Theme System: data-theme on <html>; Tailwind @theme maps the variables to utilities ═══ */
 
 /* ─── Light (default) ─── */
 [data-theme="light"], :root {
@@ -35,20 +31,13 @@
   --edge-dim: #B3B3B380;
   --scrollbar-thumb: #C0C0C0;
   --scrollbar-hover: #999999;
-  /* --code is computed per-theme by theme-engine.ts from --accent / --fg-2 so community themes get a palette-matched inline-code color instead of inheriting a hardcoded yellow from :root. */
-  /* Darkened from #2563EB/#1D4ED8 (change 36): the old pair scored 3.59:1 on
-     --inset, and --inset is the assistant bubble, where most links render. */
+  /* --code is computed per theme by theme-engine.ts so community themes match their palette. */
+  /* Darker link pair: must pass contrast on --inset, where most links render. */
   --link: #2055CA;
   --link-hover: #1E4395;
-  --hl-theme: light;
   color-scheme: light;
-  /* WHY the "Round" level (decisions "Default roundness level", ui-element-review-roundness#R-1;
-     "Control shape follows the theme", button-shapes#P-3/#P-5): built-in themes use Round —
-     cards 18px, popups 24px — and every button, tab strip, filter chip and search box takes
-     --radius-control (14px here), which is derived from the theme's own medium corner so it
-     moves with a theme's shape setting and the Appearance roundness choice instead of a fixed
-     pill.
-     A theme without its own shape gets this level too (themeRoundness reads it as 0.75). */
+  /* "Round" is the built-in roundness level (a theme without a shape gets it too). Controls take --radius-control,
+     derived from the theme's medium corner. */
   --radius: 4px;
   --radius-sm: 6px;
   --radius-md: 12px;
@@ -59,13 +48,9 @@
   --radius-toggle: calc(var(--radius-md) - 2px);
   --radius-control: calc(var(--radius-md) + 2px);
   --radius-control-group: calc(var(--radius-control) + 3px);
-  /* WHY (decisions "Card shadow", ui-element-review-final#F-3): the one raised-card shadow,
-     "Medium" — between the soft proposal and the deep 0 8px 32px Marketplace shadow. Set once
-     here (:root), read by .card-raised. */
+  /* The one raised-card shadow (.card-raised). */
   --shadow-card: 0 4px 20px rgb(0 0 0 / 0.16), 0 1px 3px rgb(0 0 0 / 0.08);
-  /* Custom session-tag palette (design §"Color palette"). Fixed mid-tone hues
-     that read legibly on both light and dark themes; TagChip tints them via
-     color-mix so they sit on any theme surface without per-theme overrides. */
+  /* Session-tag hues, legible on light and dark. */
   --tag-red: #E5484D;
   --tag-orange: #E8730C;
   --tag-amber: #C99700;
@@ -77,8 +62,7 @@
   --tag-pink: #D6409F;
   --tag-gray: #7A7F87;
 
-  /* Provider brand identity colors — adaptive light-theme values.
-     Deep, rich tones ensuring ≥ 4.5:1 contrast against light panel surfaces (#EAEAEA). */
+  /* Provider brand colours, deep enough for 4.5:1 on light panels. */
   --brand-claude:     #C2410C;
   --brand-openai:     #047857;
   --brand-google:     #1D4ED8;
@@ -116,7 +100,6 @@
   --scrollbar-hover: #555555;
   --link: #66AAFF;
   --link-hover: #88CCFF;
-  --hl-theme: dark;
   color-scheme: dark;
   --radius: 4px;
   --radius-sm: 6px;
@@ -129,7 +112,7 @@
   --radius-control: calc(var(--radius-md) + 2px);
   --radius-control-group: calc(var(--radius-control) + 3px);
 
-  /* Provider brand identity colors — vibrant dark-theme values. */
+  /* Vibrant for dark themes. */
   --brand-claude:     #FB923C;
   --brand-openai:     #10A37F;
   --brand-google:     #60A5FA;
@@ -167,7 +150,6 @@
   --scrollbar-hover: #484F58;
   --link: #58A6FF;
   --link-hover: #79C0FF;
-  --hl-theme: dark;
   color-scheme: dark;
   --radius: 4px;
   --radius-sm: 6px;
@@ -180,7 +162,7 @@
   --radius-control: calc(var(--radius-md) + 2px);
   --radius-control-group: calc(var(--radius-control) + 3px);
 
-  /* Provider brand identity colors — vibrant dark-theme values. */
+  /* Vibrant for dark themes. */
   --brand-claude:     #FB923C;
   --brand-openai:     #10A37F;
   --brand-google:     #60A5FA;
@@ -199,9 +181,8 @@
   --status-bypass: #FA8072;
 }
 
-/* ─── YouCoded / YouCoded Night ─── the default pair for new installs (theme questions
-   deck, Destin 2026-10-04). The picture, glass and font come from their JSON; this block
-   is the first paint and must match the JSON tokens (theme-builtin-sources.test.ts). */
+/* ─── YouCoded / YouCoded Night (defaults for new installs): first paint only; must match their JSON tokens
+   (theme-builtin-sources.test.ts). ─── */
 [data-theme="youcoded"] {
   --canvas: #F7F0FB;
   --panel: #EFE3F6;
@@ -220,7 +201,6 @@
   --scrollbar-hover: #8B47B8;
   --link: #6A2FB0;
   --link-hover: #4F1F8A;
-  --hl-theme: light;
   color-scheme: light;
   --status-auto:   #B45309;
   --status-bypass: #BE123C;
@@ -243,7 +223,6 @@
   --scrollbar-hover: #7A5A9A;
   --link: #CDA8FF;
   --link-hover: #E2CCFF;
-  --hl-theme: dark;
   color-scheme: dark;
   --status-auto:   #F2B33D;
   --status-bypass: #FA8072;
@@ -251,27 +230,19 @@
 
 /* ─── Crème ─── */
 [data-theme="creme"] {
-  /* Lightened from #F0E6D6. Chrome (--panel) has to separate from content
-     (--canvas) by luminance, not just by a 1px border; the old pair measured
-     1.051 against a 1.07 floor, so drawers/headers read as one continuous
-     sheet. Fixed by lightening CANVAS, not by darkening panel: creme's ramp is
-     tightly packed and panel is pinned between canvas above and inset/edge
-     below, so darkening panel to #E8DCC8 clears this pair but breaks
-     `inset vs panel` (1.183, min 1.2) and `edge on panel` (1.44, min 1.5).
-     Lightening canvas moves every other pair the right way instead. */
+  /* Canvas must differ from panel by luminance, not only a border. Lighten canvas, not darken panel: creme's ramp is
+     tight. */
   --canvas: #F6EEE1;
   --panel: #EBE1D1;
   --inset: #D8CCB9;
   --well: #F9F0E2;
   --accent: #3D3229;
-  /* Tracks --canvas: all four built-ins keep on-accent == canvas. */
+  /* on-accent == canvas in every built-in. */
   --on-accent: #F6EEE1;
   --fg: #2C2418;
   --fg-2: #504333;
   --fg-dim: #564C3D;
-  /* Darkened from #9E9283 (2.47:1) and #BEB3A4 (1.67:1) to clear
-     audit-theme-contrast thresholds (≥3:1 for fg-muted, ≥1.8:1 for
-     fg-faint) against canvas. */
+  /* Darkened to pass contrast (fg-muted 3:1, fg-faint 1.8:1). */
   --fg-muted: #615648;
   --fg-faint: #9A8F7F;
   --edge: #C4B8A6;
@@ -280,7 +251,6 @@
   --scrollbar-hover: #A89A8A;
   --link: #5B4A1E;
   --link-hover: #3D3219;
-  --hl-theme: light;
   color-scheme: light;
   --radius: 4px;
   --radius-sm: 6px;
@@ -293,7 +263,7 @@
   --radius-control: calc(var(--radius-md) + 2px);
   --radius-control-group: calc(var(--radius-control) + 3px);
 
-  /* Provider brand identity colors — warm, rich light-theme values for Crème. */
+  /* Warm light-theme brand colours. */
   --brand-claude:     #C2410C;
   --brand-openai:     #047857;
   --brand-google:     #1D4ED8;
@@ -311,20 +281,9 @@
   --status-auto:   #9A3412;
   --status-bypass: #9F1239;
 }
-/* ─── Provider brand colours for COMMUNITY themes ───────────────────────────
-   The four blocks above key off `data-theme="<slug>"`, so they only ever match
-   the four built-in themes. A community theme's slug matches none of them, so
-   until now every community theme silently inherited the LIGHT values above —
-   including the dark ones. Measured 2026-08-31: all seven community themes
-   failed 4.5:1 on the model chip, and the three dark ones sat at 2.25–2.38:1
-   (dark green on near-black).
-
-   theme-engine sets `data-theme-mode` from the manifest's required `dark`
-   boolean, so these two blocks catch EVERY theme — built-in and community,
-   including ones not written yet. Placed after the four slug blocks so that at
-   equal specificity (0,1,0) source order lets these win; the built-in themes
-   resolve to the same values they already had, so nothing shifts for them.
-   ─────────────────────────────────────────────────────────────────────────── */
+/* ─── Provider brand colours for COMMUNITY themes: the slug blocks above only match built-ins, so dark community themes
+   inherited light values. theme-engine sets data-theme-mode from the manifest's `dark`. Must stay AFTER the slug blocks:
+   equal specificity, source order wins. ─── */
 [data-theme-mode="light"] {
   --brand-claude:     #C2410C;
   --brand-openai:     #047857;
@@ -355,10 +314,7 @@
   --brand-perplexity: #2DD4BF;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Tailwind @theme — maps CSS variables to utility classes
-   Usage: bg-canvas, text-fg, border-edge, etc.
-   ═══════════════════════════════════════════════════════════════════════════ */
+/* ═══ Tailwind @theme: CSS variables to utility classes ═══ */
 
 @theme {
   /* Surfaces */
@@ -381,7 +337,7 @@
   --color-edge-dim: var(--edge-dim);
   --color-edge-strong: var(--edge-strong);
   --color-edge-card: var(--edge-card);
-  /* Border radius scale — maps Tailwind rounded-* utilities to theme variables */
+  /* Tailwind rounded-* to theme variables. */
   --radius: var(--radius);
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);
@@ -389,9 +345,9 @@
   --radius-xl: var(--radius-xl);
   --radius-2xl: var(--radius-2xl);
   --radius-full: var(--radius-full);
-  /* rounded-control: the one control corner (buttons, tabs, filters, search boxes). */
+  /* The one control corner. */
   --radius-control: var(--radius-control);
-  /* rounded-control-group: a strip that holds controls (a tab pill), concentric with them. */
+  /* A strip holding controls, concentric with them. */
   --radius-control-group: var(--radius-control-group);
 
   /* Inline code text color */
@@ -401,25 +357,14 @@
   --color-link: var(--link);
   --color-link-hover: var(--link-hover);
 
-  /* Overlay system — computed by theme-engine.ts from color tokens.
-     Scrims are theme-tinted (not plain black), shadow strength adapts
-     to theme lightness. Overlay surfaces consume --panels-blur /
-     --panels-opacity directly (always-on vars set by theme-engine). */
+  /* Overlay system (theme-engine.ts): theme-tinted scrims and shadows. */
   --color-scrim: var(--scrim);
   --color-scrim-heavy: var(--scrim-heavy);
   --color-destructive: var(--destructive);
   --color-destructive-dim: var(--destructive-dim);
-  /* Text-on-surface variant of --destructive, derived per theme by
-     theme-engine.ts. --destructive is a FILL colour (danger buttons), so on dark
-     themes it is too dark to also read as text on the canvas — a red that works
-     for both does not exist across our themes. Use `text-destructive-fg` for
-     destructive TEXT and `bg-destructive` for destructive SURFACES. */
+  /* --destructive is a FILL colour, too dark as text on dark themes: use text-destructive-fg for text. */
   --color-destructive-fg: var(--destructive-fg);
-  /* The amber a warning is painted in, derived per theme by theme-engine.ts.
-     A single fixed amber is crisp on dark themes and effectively invisible on
-     pale ones (measured 1.05:1 on Meadow Mist), so this one is nudged until it
-     clears AA against the theme's own panel, inset and canvas. Use
-     `text-warning-fg` for warning TEXT. */
+  /* A warning amber nudged per theme to AA (one fixed amber vanishes on pale themes). Use text-warning-fg. */
   --color-warning-fg: var(--warning-fg);
 
   /* Status colors — constant across all themes */
@@ -428,98 +373,45 @@
   --color-red-500: #DD4444;
   --color-amber-700: #FF9800;
 
-  /* Type scale below Tailwind's text-xs (12px). The renderer had ~538 raw
-     `text-[11px]` / `text-[10px]` / `text-[9px]` sites; these name the three
-     real sizes so the scale is enumerable and greppable. Same pixel values —
-     naming them is a no-op visually. New rule: no arbitrary `text-[Npx]`.
-     WHY 3xs is 11px, not 10px (2026-09-26): Destin approved "smallest text
-     11px" on the real screens (ui-element-review-pieces#T-1/#T-2, decisions.md
-     "Smallest text"): nothing a user has to read is smaller than 11px. It keeps
-     its own name rather than being folded into 2xs so the ~460 sites stay
-     greppable if the step ever needs to move again.
-     WHY 4xs is 11px too (2026-10-13, final review F14): the same rule — "nothing a user has
-     to read is smaller than 11px, the status bar included" (guide "Text and numbers") —
-     covers the ~20 tag, status-pill, timestamp and status-bar sites that were still 9px. */
+  /* Type sizes below text-xs: no arbitrary text-[Npx]. 3xs and 4xs are both 11px by design (nothing to read is smaller). */
   --text-2xs: 11px;
   --text-3xs: 11px;
   --text-4xs: 11px;
 
-  /* 13px — the one real step Tailwind's scale is missing, sitting between
-     text-xs (12) and text-sm (14). Named rather than folded because all 22
-     sites are Project View body copy (ProjectHero sync rows, AddProjectModal,
-     HowContextWorksPopup, the tab pills), a screen whose type was reviewed and
-     signed off at 13px; folding to 14 would resize the whole screen for no
-     benefit. Approved 2026-07-24 as the change-35 straggler exception. */
+  /* The one step Tailwind lacks (Project View body). */
   --text-sm-tight: 13px;
 
-  /* Label color for filled --destructive surfaces (danger buttons/toggles).
-     Derived per-theme in theme-engine.ts rather than hardcoded white, because
-     --destructive is community-overridable with no contrast guard — a pack can
-     set a pale red that white text disappears against. */
+  /* --destructive is community-overridable, so its label colour is derived per theme. */
   --color-on-destructive: var(--on-destructive);
 
-  /* All-monospace typography (matches YouCoded's Cascadia Mono everywhere) */
+  /* All-monospace type. */
   --font-sans: 'Cascadia Mono', 'Cascadia Code', 'Fira Code', monospace;
   --font-mono: 'Cascadia Mono', 'Cascadia Code', 'Fira Code', monospace;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Global styles
-   ═══════════════════════════════════════════════════════════════════════════ */
+/* ═══ Global styles ═══ */
 
-/* Suppress browser focus ring on mouse/pointer clicks — it looks out of place
-   in a desktop app. :focus-visible still fires for keyboard navigation so
-   accessibility is preserved. */
+/* No focus ring on pointer clicks; :focus-visible still covers the keyboard. */
 :focus:not(:focus-visible) {
   outline: none;
 }
 
-/* Use dynamic viewport height on mobile — prevents content from scrolling behind browser chrome.
-   --vvp-offset is set by useVisualViewport hook when the mobile keyboard is open.
-   We do NOT shrink the root container by --vvp-offset anymore; instead individual
-   bottom-anchored elements below compensate via transform / padding. Shrinking here
-   caused a full layout cascade on every visualViewport sample, which read as jitter
-   during the OS keyboard animation. See docs/PITFALLS.md → Keyboard Animation. */
+/* Dynamic viewport height. Do NOT shrink the root by --vvp-offset (layout cascade on every sample); bottom elements
+   compensate instead. */
 html, body, #root {
   height: 100dvh;
   overflow: hidden;
 }
 
-/* Fix: black bars at the growing edge during a window resize.
-   The compositor applies the new window size before the renderer can commit a
-   frame at that size, so any region we have not painted yet shows the raw
-   (unpainted) buffer — which reads as black. Our opaque fill comes from
-   `bg-canvas` on a div INSIDE #root, so it only covers the new area once React
-   has laid out, one or more frames late. Painting the root element's background
-   makes the viewport canvas itself theme-colored, so the transient gap is the
-   theme's canvas instead of black.
-
-   `html` ONLY, deliberately. The wallpaper layer (#theme-bg) is
-   `position: fixed; z-index: -1` inside #root, and a negative-z child paints
-   ABOVE its stacking-context root's background but BELOW block descendants'
-   backgrounds — so putting this on `body` or `#root` would hide the wallpaper.
-   The root element's background paints the viewport canvas beneath everything
-   and cannot. Buddy windows force all three transparent (buddy.css). */
+/* Paint the root's background so a resize gap is the theme's canvas, not black. `html` ONLY: on body or #root it would
+   cover #theme-bg (z-index -1). */
 html {
   background-color: var(--canvas);
 }
 
-/* App chrome is not highlightable or copyable (Destin, 2026-09-10): Ctrl+A or a
-   drag painted status bar chips, quick chips, tool card titles and the
-   composer's placeholder as selected text, and Copy carried them along.
-   Every <button> is chrome; chrome AREAS (header, status bar, quick chips,
-   composer, empty-chat hints) carry `select-none` in their own component.
-   Message words stay selectable, and `select-text` opts a button back in where
-   its label IS content (a clickable file name inside a message).
-   In @layer base, NOT unlayered: Tailwind v4 emits utilities inside
-   @layer utilities, and unlayered CSS beats every layer regardless of
-   specificity — unlayered, this rule would silently defeat that opt-in.
-   Text fields re-enable ONLY while focused. Measured in headless Chromium
-   2026-09-10: a field inside an unselectable area still drag-selects its own
-   text with no rule at all, but an always-on `user-select: text` made a
-   page-wide Ctrl+A paint the composer's EMPTY placeholder as selected, one of
-   the exact things this change exists to stop. The focused re-enable is for
-   engines that do not give fields that exemption (unverified here). */
+/* App chrome is not selectable or copyable; message words are, and `select-text` opts a button back in. MUST stay in
+   @layer base: unlayered it beats Tailwind utilities and defeats that opt-in. Text fields re-enable only while focused
+   (always-on made Ctrl+A paint the empty placeholder). */
 @layer base {
   button {
     -webkit-user-select: none;
@@ -533,14 +425,8 @@ html {
   }
 }
 
-/* iPhone app only: nothing is selectable except real content.
-   WHY (2026-12-07, Destin on a real iPhone: "i can cover the whole app window in blue highlight"): a computer
-   selects by dragging over words, so the app marks its chrome unselectable piece by piece (above) and leaves the
-   rest alone. An iPhone selects by press-and-hold, and a hold on anything not marked (a panel, a gap, the
-   background) selects the nearest block, which can be the whole window: one blue sheet over the app. There the
-   rule is turned round: nothing selects unless it is a message, an open file, code, or a text box. A button
-   inside a message stays unselectable by the rule above, and `select-none` areas keep their own setting.
-   Unlayered on purpose: it must hold whatever utility a container carries. */
+/* iPhone app: press-and-hold on anything unmarked selects the whole window, so nothing selects except messages, files,
+   code and text boxes. Unlayered on purpose. */
 html[data-phone-os="ios"] body {
   -webkit-user-select: none;
   user-select: none;
@@ -550,50 +436,32 @@ html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-vi
   user-select: text;
 }
 
-/* Prevent iOS Safari auto-zoom on input focus (triggers at font-size < 16px) */
+/* iOS Safari auto-zooms inputs under 16px. */
 @media screen and (max-width: 768px) {
   textarea, input[type="text"], input {
     font-size: 16px !important;
   }
-  /* Chat input uses a transparent textarea over a mirror <div> that shows the
-     animated flowing-keyword text. When the textarea above is forced to 16px
-     but the mirror stays at its Tailwind text-sm (14px) size, glyph widths
-     and line-wrap points diverge — the caret visibly drifts off the mirror's
-     text on narrow windows and on Android. Match the mirror to the same 16px
-     so both layers measure identically. */
+  /* The mirror div must match the textarea's 16px or the caret drifts. */
   .input-bar-mirror-content {
     font-size: 16px !important;
   }
 }
 
-/* xterm.js needs explicit height to fill its container */
+/* xterm.js needs explicit height. */
 .xterm {
   height: 100%;
 }
-/* WHY (2026-11-01 phone test): on a phone the terminal grid runs edge to edge inside the
-   frame, and the frame's 1px outline painted over the first column — "Quick" read "uick".
-   A little inner space on the left; xterm's fit step subtracts .xterm padding, so the
-   columns still fit. Phone width only (the 640px breakpoint); the float chrome keeps its
-   own padding (float-chrome.css, more specific). */
+/* Phone terminal: inner space so the frame outline does not cover column 0; xterm's fit subtracts .xterm padding. */
 @media (max-width: 639.98px) {
   .terminal-overlay-scroll .xterm {
-    /* 12px, not 6: measured on the phone, 6px still left column 0 (Claude Code's "❯") half under the outline. */
+    /* 6px was still under the outline. */
     padding-left: 12px;
   }
 }
 
 .xterm-viewport {
   height: 100% !important;
-  /* xterm.css ships background-color:#000 on the viewport, which paints the
-     scrollbar-gutter area AND any few-pixel strip below the last rendered
-     cell row (because xterm sizes cells to whole rows; the viewport is
-     usually 3-12px taller than xterm-screen depending on font metrics). On
-     touch platforms with no native scrollbar, that strip reads as a black
-     bar between xterm and the InputBar. Match the terminal's backing token
-     so any uncovered strip blends with the grid: --terminal-backing is set by
-     theme-engine.ts (P-20.2) to var(--panel) under a wallpaper/gradient theme
-     and var(--canvas) on a flat one — the fallback keeps it --canvas before
-     the first theme apply, exactly the old literal. */
+  /* xterm.css paints the viewport #000, showing as a black strip below the last row; use --terminal-backing. */
   background-color: var(--terminal-backing, var(--canvas)) !important;
 }
 
@@ -601,23 +469,8 @@ html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-vi
   height: 100%;
 }
 
-/* Hide xterm scrollbar when terminal is not the active view.
-   Without this, xterm's scrollbar can bleed through and overlap ChatView's
-   because TerminalView uses visibility:hidden (not display:none) to keep
-   xterm's buffer alive.
-   We must force overflow:hidden at BOTH the container and viewport levels —
-   just hiding the thumb/track via ::-webkit-scrollbar is not enough because
-   xterm.js sets overflow-y:scroll as an inline style, and Chromium can
-   still reserve gutter space for visibility:hidden elements. */
-/* Kill hidden terminal scrollbars completely.
-   TerminalView uses visibility:hidden (not display:none) so xterm.js can
-   keep its screen buffer alive. But visibility:hidden still paints scrollbar
-   gutters — Chromium reserves the space even though the content is invisible.
-   With multiple sessions, you get overlapping scrollbar tracks.
-   Fix: collapse the container to 0x0 AND hide visibility. xterm's buffer
-   survives because the Terminal object stays mounted in React — the 0x0 size
-   just prevents any visual output. A re-fit runs when the terminal becomes
-   visible again (TerminalView useEffect on visible). */
+/* Hidden terminal: visibility:hidden still reserves scrollbar gutters (overlapping tracks), so collapse to 0x0; the
+   Terminal object stays mounted and re-fits when shown. */
 .terminal-hidden {
   width: 0 !important;
   height: 0 !important;
@@ -631,13 +484,7 @@ html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-vi
   display: none;
 }
 
-/* Terminal overlay scrollbar.
-   xterm's native scrollbar reserves a gutter on the right of `.xterm-viewport`,
-   which `proposeDimensions` then subtracts from the cell-grid width — i.e. the
-   gutter eats the rightmost terminal column. Hide the native scrollbar and
-   paint a thin floating thumb on top instead, so xterm gets full container
-   width back while users still see scroll position. Applies to desktop and the
-   Android WebView (Chromium on both). */
+/* The native xterm scrollbar eats the rightmost column, so hide it and draw a thumb on top. */
 .terminal-overlay-scroll .xterm-viewport {
   scrollbar-width: none;
 }
@@ -646,8 +493,7 @@ html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-vi
 }
 .terminal-scrollbar-thumb {
   position: absolute;
-  /* Track the content's right edge: shift in by the terminal side inset so the
-     thumb sits inside the frame edge on framed themes, not over it. */
+  /* Inside the frame edge on framed themes. */
   right: calc(2px + var(--terminal-side-inset, 0px));
   width: 6px;
   background: var(--scrollbar-thumb);
@@ -658,7 +504,7 @@ html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-vi
   transition: opacity 0.15s ease-out;
 }
 
-/* Hide scrollbars on pure-horizontal scroll containers (quick chips, session strip) */
+/* No scrollbar on sideways strips. */
 .scrollbar-none::-webkit-scrollbar,
 .overflow-x-auto:not(.overflow-y-auto)::-webkit-scrollbar {
   display: none;
@@ -669,7 +515,7 @@ html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-vi
   scrollbar-width: none;
 }
 
-/* Custom scrollbars — uses theme variables */
+/* Custom scrollbars from theme variables. */
 ::-webkit-scrollbar {
   width: 4px;
   height: 4px;
@@ -699,9 +545,7 @@ html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-vi
   background: transparent;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Theme background layer — sits behind all panels
-   ═══════════════════════════════════════════════════════════════════════════ */
+/* ═══ Theme background layer ═══ */
 
 #theme-bg {
   position: fixed;
@@ -720,33 +564,18 @@ html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-vi
   opacity: 0;
 }
 
-/* Android terminal mode: hide React wallpaper + pattern while the phone is in
-   terminal view. (This was written so a native TerminalView below the
-   transparent WebView would show through; that Kotlin screen no longer exists.)
-   On desktop, xterm draws on top of these layers, so they stay visible in both
-   modes. */
+/* Android terminal view hides wallpaper and pattern. */
 html[data-platform="android"][data-view-mode="terminal"] #theme-bg,
 html[data-platform="android"][data-view-mode="terminal"] #theme-pattern,
-/* Buddy windows (mascot + chat) should not render the theme background
-   layer — they are transparent floating windows, not the main canvas.
-   body background handled by buddy.css. */
+/* Buddy windows are transparent: no theme background. */
 body[data-mode="buddy-mascot"] #theme-bg,
 body[data-mode="buddy-chat"] #theme-bg {
   display: none;
 }
 
-/* Glassmorphism — wallpaper-gated treatment for chrome + popup surfaces.
-   Fix: gate ALL backdrop-filter behind [data-wallpaper] so solid themes
-   don't create stacking contexts or pay GPU cost for invisible blur.
-   Solid themes fall back to plain var(--panel). The backdrop-filter
-   declarations themselves are injected dynamically by theme-engine.ts
-   (with LITERAL blur values, not var()) because Chromium doesn't repaint
-   backdrop-filter: blur(var(--x)) when --x changes.
-   See GLASSMORPHISM-BLUR-FIX-PLAN.md for the full model.
-
-   .bg-panel does NOT get glass treatment here — keep it as a plain
-   background token for generic surfaces. Glass is applied to specific
-   chrome/overlay surfaces below. */
+/* Glass: ALL backdrop-filter is gated on [data-wallpaper] (no stacking contexts or GPU cost on solid themes), and
+   theme-engine.ts injects it with LITERAL values, because Chromium does not repaint blur(var(--x)) when --x changes.
+   .bg-panel stays a plain token. */
 
 /* When a wallpaper is active, the app shell must be transparent so the
    wallpaper shows through. */
@@ -754,35 +583,14 @@ body[data-mode="buddy-chat"] #theme-bg {
   background-color: transparent !important;
 }
 
-/* chrome-wrapper has bg-canvas as a Tailwind class on every instance in
-   App.tsx, but with chrome-glass now providing the chrome surface in
-   framed mode (and floating-chrome themes applying bg directly to the
-   chrome children), the wrapper's own bg shouldn't paint. Top wrapper
-   has 0 layout height (HeaderBar absolute inside), so its bg-canvas
-   was invisible anyway. Bottom wrapper has visible size from its
-   InputBar/StatusBar children AND .bottom-float at z-20 — that put its
-   bg-canvas ABOVE chrome-glass (z-10), making the bottom chrome paint
-   --canvas instead of --panel in solid themes. Result: header rendered
-   panel-color, bottom rendered canvas-color, visibly different. Force
-   transparent on chrome-wrapper across all themes; the chrome surface
-   comes from chrome-glass (framed) or per-pill bg (floating). */
+/* Transparent in every theme: the wrapper's bg-canvas sat above .chrome-glass and painted the bottom chrome a different
+   colour from the header. */
 .chrome-wrapper {
   background-color: transparent !important;
 }
 
-/* Header bar — always absolutely positioned so chat scrolls under it.
-   In FRAMED mode (default) the chrome surface comes from .chrome-glass
-   behind the header-bar — header-bar itself is transparent so the glass
-   shows through. In FLOATING-chrome themes the header-bar is its own
-   pill with its own background + backdrop-filter (overrides below).
-   Earlier this base rule painted opaque var(--panel) and theme-engine
-   layered backdrop-filter on top; combined with the analogous treatment
-   on frame-edge/frame-divider/drawer-pane that made every chrome
-   element a backdrop-filter stacking context, and adjacent elements
-   produced visible seams at non-integer zoom levels (subpixel overlap
-   = darker tone from double-blur; subpixel gap = sharp wallpaper bleed
-   through). Single chrome-glass below fixes both by being THE one
-   backdrop-filter for the entire framed chrome region. */
+/* The header floats so chat scrolls under it. Framed: transparent over .chrome-glass, the ONE blur for the framed chrome
+   (several adjacent ones showed seams at non-integer zoom). Floating themes give it its own pill below. */
 .header-bar {
   position: absolute;
   top: 0;
@@ -790,12 +598,7 @@ body[data-mode="buddy-chat"] #theme-bg {
   right: 0;
   z-index: 20;
 }
-/* HeaderBar background — needed in any mode where chrome-glass is
-   display: none. chrome-glass is hidden when EITHER chrome-style OR
-   input-style is 'floating' (full floating = pills everywhere; partial
-   floating = default header + floating input, e.g. devils-garden). The
-   partial-floating case still has a non-pill header strip — it needs a
-   background, otherwise the header disappears. */
+/* Where .chrome-glass is hidden (either style floating) the header needs its own background. */
 [data-chrome-style='floating'] .header-bar,
 [data-input-style='floating'] .header-bar {
   background-color: var(--panel);
@@ -805,81 +608,40 @@ body[data-mode="buddy-chat"] #theme-bg {
   background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent);
 }
 
-/* WHY: one height cap for every box that scrolls once opened (file boxes, command output, git review) — was max-h-[45vh] in five places. */
+/* One height cap for opened scroll boxes. */
 .scroll-box-cap { max-height: 45vh; }
 
-/* One gap for everything stacked above the input bar: input bar → queued card,
-   card → card, top card → last message, input bar → last message, and the
-   model-status / jump-to-bottom / freshness floats. Destin (2026-10-22): these
-   were 12, 6, -2 (overlapping) and 3-11px depending on the chrome style.
-   --input-edge-inset is how far below the measured bottom-chrome box's top the
-   VISIBLE input edge sits: 0 when the frame or pill starts at that top, 8px for
-   the floating input bar's own top margin (floating CHROME resets it to 0 —
-   see the input-style presets). Both vars live on <body>, where the layout
-   attributes are set, so every chat pane inherits them. */
-/* (--chat-float-gap / --input-edge-inset defaults live in the app-wide :root
-   block below, beside --bottom-chrome-total.) */
+/* One gap for everything stacked above the input bar. --input-edge-inset is how far the VISIBLE input edge sits below
+   the measured bottom chrome's top. Both live on <body>. */
+/* (Defaults are in the :root block below.) */
 body[data-input-style="floating"]:not([data-chrome-style="floating"]) {
   --input-edge-inset: 8px;
 }
 
-/* Chat scroll area extends behind header and bottom chrome —
-   extra padding so content starts below the header / above the
-   input bar, but scrolls behind frosted glass in both directions.
-   Both vars are published by App.tsx's ResizeObservers on the header
-   and bottom chrome refs; the fallback values keep behavior sane if
-   the observers haven't run yet. */
+/* Chat scrolls behind header and bottom chrome; App's ResizeObservers publish the heights. */
 .chat-scroll {
-  /* pan-y: a sideways finger on the message list is the page's (a swipe right opens the phone menu,
-     usePhoneMenuOpenSwipe), not the browser's; vertical scrolling and pinch stay native. A code block or table that
-     scrolls sideways is its own scroller and keeps its own sideways pan. */
+  /* pan-y: a sideways swipe opens the phone menu; scrollable code blocks keep their own sideways pan. */
   touch-action: pan-y pinch-zoom;
   padding-top: var(--top-chrome-height, 3rem);
-  /* --vvp-offset is the soft-keyboard height; added so the last message
-     clears BOTH the floating input bar AND the on-screen keyboard.
-     Task 12 dogfood fix: + --queued-strip-height (same var the bottom
-     floats use — see .jump-to-bottom/.model-status-strip below) reserves
-     the strip's own footprint too, so the last timeline bubble / thinking
-     row scrolls to a resting position ABOVE the strip instead of behind
-     it — live/streaming content must never render underneath the strip.
-     0px when no messages are queued (unchanged default). The var itself
-     already bakes in a small extra gap (see ChatView.tsx's measurement
-     effect) so the bubble doesn't touch the strip's top edge. Because
-     scrollToBottom()/jumpToBottom() in ChatView.tsx read the container's
-     REAL scrollHeight/scrollTop (not a hardcoded offset), auto-scroll
-     picks this padding change up for free — verified, no JS change needed
-     there. */
-  /* Freshness is another measured float, not a taller input bar. Reserve its
-     footprint so the last message rests above it even while it is syncing. */
-  /* + --input-edge-inset + --chat-float-gap: the last message rests one shared
-     gap above the input bar's VISIBLE edge, the same gap the queued cards and
-     the other floats keep (see :root below). - 2px: an assistant row's own
-     py-0.5, so the gap is measured to the bubble, not to its row. */
+  /* Padding reserves the input bar, keyboard (--vvp-offset) and queued strip (--queued-strip-height), so live content
+     never renders under the strip. Auto-scroll reads real scrollHeight, so needs no JS. */
+  /* The freshness float also reserves its footprint. */
+  /* One shared gap above the input's visible edge; -2px is the assistant row's own padding. */
   padding-bottom: calc(var(--bottom-chrome-height, 5rem) + var(--input-edge-inset, 0px) + var(--chat-float-gap, 0.375rem) - 2px + var(--queued-strip-height, 0px) + var(--model-status-height, 0px));
-  /* The keyboard SHORTENS the scroller instead of padding it (card #213, Destin: the "started with" banner jumped): padding
-     made even an empty chat scrollable, so its first line scrolled away when the keyboard opened. */
+  /* The keyboard SHORTENS the scroller: padding made an empty chat scrollable. */
   margin-bottom: var(--vvp-offset, 0px);
 }
 
-/* Inset the scrollbar track so it stops below the header and above the
-   bottom chrome, matching the visible content area. Mirrors .chat-scroll's
-   own padding-bottom (including --queued-strip-height) so the thumb's
-   travel range matches the content's actual scrollable area. */
+/* Scrollbar track matches the visible content area. */
 .chat-scroll::-webkit-scrollbar-track {
   margin-top: var(--top-chrome-height, 2.5rem);
   margin-bottom: calc(var(--bottom-chrome-height, 5rem) + var(--input-edge-inset, 0px) + var(--queued-strip-height, 0px) + var(--model-status-height, 0px));
 }
 
-/* Bottom chrome (input + status bars) — mirrors header pattern.
-   Absolutely positioned so chat messages scroll behind the chrome.
-   React toggles .bottom-float based on view mode. */
-/* Touch terminal view: bottom chrome above .chrome-glass, or its key row is invisible in framed themes (2026-09-24;
-   terminal-touch-bottom-chrome test). Since 2026-11-03 it also carries .bottom-float: it FLOATS over the terminal the
-   way it floats over the chat. WHY (Destin: "theres a hard edge at the bottom now tho where the terminal meets the
-   input bar, especially in floating themes"; and tapping the bar in terminal view left it behind the keyboard): docked
-   in the layout, the terminal's tinted sheet stopped in a line at the bar's top edge, and only a floating bar rides
-   up with the keyboard (useVisualViewport). The terminal now runs to the screen's bottom behind the bar, and its text
-   grid stops above the bar (--terminal-bottom-inset below). */
+/* Bottom chrome floats like the header, so messages scroll behind it. */
+/* Touch terminal view: the chrome sits above .chrome-glass (terminal-touch-bottom-chrome test) and FLOATS
+   (.bottom-float), so it rides up with the keyboard; the terminal runs behind it and its grid stops above
+   (--terminal-bottom-inset). */
 .bottom-docked { position: absolute; z-index: 20; }
 html[data-term-layout="phone"] {
   --terminal-bottom-inset: calc(var(--bottom-chrome-height, 0px) + var(--input-edge-inset, 0px));
@@ -891,33 +653,17 @@ html[data-term-layout="phone"] {
   left: 0;
   right: 0;
   z-index: 20;
-  /* Lift the input + status bars above the soft keyboard. Using transform
-     (GPU composite) instead of shifting `bottom` avoids triggering a layout
-     pass on every visualViewport sample — the OS keyboard animation stays
-     smooth even when vvp samples fire at 10-30fps on Android WebView. */
+  /* Lift above the keyboard with transform: no layout on each visualViewport sample. */
   transform: translateY(calc(-1 * var(--vvp-offset, 0px)));
   will-change: transform;
 }
 
-/* Jump-to-bottom button — chrome floats over the content area,
-   so push the button up above it. Task 12 review fix: + --queued-strip-height
-   (published by ChatView.tsx's measurement effect, 0px when the queued strip
-   isn't showing) lifts this ABOVE the strip instead of overlapping it —
-   offset coordination, not z-index, since both this and the strip are
-   legitimately visible/interactive at once.
-   Fix (2026-07-28): + --model-status-height, same idiom, lifts this ABOVE
-   .model-status-strip too — the two previously used the identical formula
-   below and rendered on top of each other whenever both were visible
-   (model asleep + scrolled up). Only THIS float consumes the var, so the
-   two bands stack (queued strip → model status strip → jump-to-bottom)
-   instead of jump-to-bottom sharing model-status-strip's exact offset. */
+/* Push jump-to-bottom above the chrome and the queued strip (offset, not z-index). */
 .jump-to-bottom {
   /* Includes --vvp-offset so the button stays above the soft keyboard
      when it's open (same treatment as .bottom-float). */
   bottom: calc(var(--bottom-chrome-height, 5rem) + var(--queued-strip-height, 0px) + var(--model-status-height, 0px) + var(--input-edge-inset, 0px) + var(--chat-float-gap, 0.375rem) + var(--vvp-offset, 0px));
-  /* Fade + rise in, fade + drop out. The horizontal centering lives here (not in a
-     Tailwind -translate-x-1/2) because that utility and this animation both write
-     `transform` and would overwrite each other. Colors keep Tailwind's hover fade. */
+  /* Fade and rise. Centering is here, not in Tailwind, because both write `transform`. */
   transition: opacity 180ms ease-out, transform 180ms ease-out, background-color 150ms;
 }
 .jump-to-bottom[data-state='in'] {
@@ -947,56 +693,36 @@ html[data-term-layout="phone"] {
   }
 }
 
-/* Native local-model loading / unloaded strip — floats centered just above the
-   input chrome (same offset math as .jump-to-bottom's own base). 2026-07-14.
-   Task 12 review fix: + --queued-strip-height, same reasoning as .jump-to-bottom
-   above. Does NOT add --model-status-height to its own offset (that would push
-   it up above itself) — only .jump-to-bottom, the other float sharing this
-   band, consumes that var. */
+/* Model loading strip, centred above the chrome, above the queued strip. */
 .model-status-strip {
   bottom: calc(var(--bottom-chrome-height, 5rem) + var(--queued-strip-height, 0px) + var(--input-edge-inset, 0px) + var(--chat-float-gap, 0.375rem) + var(--vvp-offset, 0px));
 }
 
-/* WHY this status floats in the CHAT pane rather than the input frame: it
-   follows the model-loading/queued-message stack, including the soft keyboard. */
+/* Floats in the CHAT pane so it follows the loading/queued stack and the keyboard. */
 .handoff-freshness-toast {
   bottom: calc(var(--bottom-chrome-height, 5rem) + var(--queued-strip-height, 0px) + var(--model-status-height, 0px) + var(--input-edge-inset, 0px) + var(--chat-float-gap, 0.375rem) + var(--vvp-offset, 0px));
   z-index: 10;
 }
 
-/* Task 12: docked strip for queued (not-yet-sent) messages. Like the model
-   and freshness floats, this is a sibling of .chat-scroll INSIDE .chat-pane
-   (position: relative) — unlike jump-to-bottom in the outer root. See the DOM-choice
-   comment at its render site in ChatView.tsx. Same --bottom-chrome-height
-   offset math so it clears the real InputBar (a sibling of ChatView,
-   positioned by App.tsx's chrome-wrapper--bottom) regardless of scroll.
-   Does NOT add --queued-strip-height to its own offset (that would push it
-   up above itself) — only the OTHER two floats that share this band do. */
+/* Docked queued-messages strip, inside .chat-pane. It does not add its own height to its offset; only the other floats
+   in this band do. */
 .queued-messages-strip {
   bottom: calc(var(--bottom-chrome-height, 5rem) + var(--input-edge-inset, 0px) + var(--chat-float-gap, 0.375rem) + var(--vvp-offset, 0px));
 }
 
-/* Chat/terminal toggle motion has two meanings. A user selection slides between
-   stable endpoints; a font/theme/zoom correction only repairs geometry and must
-   snap. The component owns the temporary data attribute so CSS remains the sole
-   transition authority instead of JS rewriting inline transition strings. */
+/* A user's toggle slides; a font/theme/zoom geometry fix snaps (the component sets the attribute). */
 .wide-view-toggle[data-geometry-syncing='true'] .wide-view-toggle-indicator {
   transition-duration: 0ms;
 }
 
-/* Reduced Effects and the OS preference both disable the toggle's spatial
-   movement. Keep these declaration bodies equivalent: one is YouCoded's own
-   setting, the other is the platform accessibility preference. The buttons'
-   transition-colors is deliberately left alone — the requirement is to stop
-   spatial motion, not to remove state feedback. */
+/* Both gates stop the toggle's movement (keep the bodies identical); colour feedback stays. */
 [data-reduced-effects] .wide-view-toggle-indicator {
   transition-duration: 0ms;
 }
 [data-reduced-effects] .wide-view-toggle-label {
   transition-duration: 0ms;
 }
-/* WHY: the Files drawer's list (.drawer-list) slides by animating width, a layout
-   property; both gates now snap it too. Unlayered, so it beats Tailwind's duration-200. */
+/* The Files drawer list animates width; snap it too. Unlayered, so it beats Tailwind's duration. */
 [data-reduced-effects] .drawer-list {
   transition-duration: 0ms;
 }
@@ -1011,14 +737,9 @@ html[data-term-layout="phone"] {
 }
 
 
-/* Indeterminate progress bar (llama-server gives no load %). A highlight sweeps
-   across the track. Reduced-effects users get a static filled track instead. */
-/* translateX, not `left` — `left` is not compositable and forces a layout pass
-   on every presented frame, which on a 180Hz panel is the most expensive
-   per-frame animation shape in the app. The element is width:35% of the track,
-   and translateX percentages are relative to the element's OWN width, so -100%
-   parks it fully off the left edge and 285.7% (100/35) clears the right edge.
-   Visually identical to the old `left` sweep. */
+/* Indeterminate bar (no load %); static when effects are reduced. */
+/* translateX, not `left`: `left` forces layout every frame. The element is 35% wide, so -100% and 285.7% clear both
+   edges. */
 @keyframes model-load-sweep {
   0%   { transform: translateX(-100%); }
   100% { transform: translateX(285.7%); }
@@ -1033,26 +754,14 @@ html[data-term-layout="phone"] {
   top: 0;
   bottom: 0;
   width: 35%;
-  /* left:0 so the transform origin is the track's left edge — the keyframe's
-     translateX(-100%) now supplies the off-screen park the old `left:-35%` did. */
+  /* Transform origin at the track's left edge. */
   left: 0;
   border-radius: 9999px;
   background: var(--accent);
   animation: model-load-sweep 1.1s ease-in-out infinite;
 }
-/* Reduced Effects — the app's own setting must stop perpetual animations too,
-   not just the OS `prefers-reduced-motion` preference. Before this,
-   `[data-reduced-effects]` (set on <html> by theme-engine.ts) had ZERO css rules
-   gating on it: it was read only in JS by ThemeEffects and MascotRig, so turning
-   Reduced Effects on left every CSS keyframe animation running.
-   `model-load-sweep` now animates `transform: translateX()` (compositor-only);
-   it used to animate `left`, which forced a layout pass on every presented
-   frame. `transform: none` below is REQUIRED alongside `animation: none` —
-   cancelling the animation alone would leave the bar wherever its transform
-   last put it, which for a static full-width fallback must be untranslated.
-   The declarations are duplicated across an attribute rule and a media block
-   because CSS has no way to say "this selector OR this media condition" in one
-   rule. Keep the two bodies identical when editing either. */
+/* The app's Reduced effects must stop perpetual animations too, not only the OS preference. `transform: none` is
+   required with `animation: none`. Keep the attribute and media bodies identical. */
 [data-reduced-effects] .model-load-track::after {
   animation: none;
   left: 0;
@@ -1069,10 +778,7 @@ html[data-term-layout="phone"] {
     opacity: 0.5;
   }
 }
-/* Finalizing phase: weights are in RAM but the backend is still initializing
-   (KV cache, compute buffers, Vulkan VRAM upload, warm-up). The bar is FULL
-   (solid accent) and a lighter highlight sweeps across so it never looks frozen
-   at 100%. Shares the model-load-sweep keyframe with the indeterminate track. */
+/* Finalizing: full bar with a moving highlight so it never looks frozen. */
 .model-load-finalize {
   position: relative;
   overflow: hidden;
@@ -1084,9 +790,7 @@ html[data-term-layout="phone"] {
   top: 0;
   bottom: 0;
   width: 35%;
-  /* left:0 for the same reason as .model-load-track::after — it shares the
-     model-load-sweep keyframe, which now parks the highlight off-screen with
-     translateX(-100%) instead of a negative `left`. */
+  /* As .model-load-track::after. */
   left: 0;
   background: linear-gradient(
     90deg,
@@ -1096,41 +800,22 @@ html[data-term-layout="phone"] {
   );
   animation: model-load-sweep 1.25s ease-in-out infinite;
 }
-/* transform:none alongside animation:none for the same reason as the track
-   fallbacks above — a cancelled animation must not leave the highlight
-   translated. Keep these two bodies identical. */
+/* As the track fallbacks; keep the two bodies identical. */
 [data-reduced-effects] .model-load-finalize::after { animation: none; transform: none; opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
   .model-load-finalize::after { animation: none; transform: none; opacity: 0; }
 }
 
-/* Lightweight containment — skip layout/style for off-screen chat messages.
-   Uses layout+style containment (not paint) so box-shadow glows from community
-   themes can overflow without being clipped at the entry edges.
-   Note: content-visibility:auto was removed because its implicit contain:paint
-   clips box-shadow glows. Without content-visibility, contain-intrinsic-size
-   has no effect and is omitted. */
+/* layout+style containment, not paint (and not content-visibility), so community themes' box-shadow glows are not
+   clipped. */
 .timeline-entry {
   contain: layout style;
 }
 
-/* Session switch: the incoming conversation arrives as ONE element.
-   Deliberately not per-bubble. On a high-refresh display the frame cost is
-   per-FRAME rather than per-element (see the frame-budget note at the top of
-   tests/animation-css-budget.test.ts), but a staggered cascade also has to
-   MEASURE which bubbles are on screen first, and a scrolled-back conversation
-   can hold thousands of messages. One element has no cost that scales with
-   transcript length.
-
-   The OUTGOING conversation is not animated: content-visibility has already
-   taken it out of the layout tree, and Chrome does not animate the page you
-   are leaving either. */
+/* Session switch: the conversation arrives as ONE element, so cost does not grow with transcript length. The outgoing
+   one is not animated. */
 @keyframes switch-arrival {
-  /* "Spring up", picked 2026-09-02 from four arrivals (lift / spring / grow /
-     slide): the conversation rises 14px and overshoots a touch before it
-     settles, fading in as it comes. The curve overshoots ON PURPOSE — it is
-     on the transform of one element, which moves nothing but itself; the
-     strip's no-overshoot rule is about width-like properties. */
+  /* Overshoot is fine: it is one element's transform. */
   from { opacity: 0; transform: translateY(14px); }
   to   { opacity: 1; transform: none; }
 }
@@ -1143,16 +828,9 @@ html[data-term-layout="phone"] {
   .switch-arrival { animation: none; }
 }
 
-/* Reduce visual effects — the app's own toggle, set on <html> by
-   theme-engine.ts. Honoured alongside the OS preference, never instead of it. */
 [data-reduced-effects] .switch-arrival { animation: none; }
 
-/* Resume preview header card (2026-09-11): it tucks up out of the sheet while you
-   read back through a conversation and returns when you scroll down
-   (ResumeBrowser.tsx, headerTucked). The 24px beyond its own height clears the
-   card's shadow, which reaches below it. A transform on one element, so it runs
-   on the compositor over a transcript that is repainting as it scrolls.
-   --ease-out: it has to get out of the way at once, not ease into moving. */
+/* The Resume preview header tucks up while reading back; 24px clears its shadow. Compositor transform. */
 .preview-header-slide {
   transition: transform var(--dur-reveal) var(--ease-out);
 }
@@ -1165,13 +843,8 @@ html[data-term-layout="phone"] {
 }
 [data-reduced-effects] .preview-header-slide { transition: none; }
 
-/* ── Session pill label (2026-09-01) ─────────────────────────────────────────
-   The label is a clipping box whose max-width animates (pill-label-style.ts);
-   the name inside is laid out ONCE at its full width so it never re-wraps or
-   re-ellipsises mid-animation. Whatever does not fit fades out over the last
-   LABEL_TAIL_PX, the way Chrome fades a tab title — a squeezed active pill and
-   a pill mid-reveal are the same treatment at two moments. The 7px is LABEL_TAIL_PX
-   (test-pinned) and the pill's right padding: it matches the left (12 did not). */
+/* Pill label: max-width animates and the name is laid out once, so it never re-wraps; overflow fades. The 7px is
+   LABEL_TAIL_PX (test-pinned). */
 .session-pill__label {
   display: block;
   min-width: 0;
@@ -1186,69 +859,26 @@ html[data-term-layout="phone"] {
   white-space: nowrap;
 }
 
-/* A dot near the pill in hand is NOT DRAWN (2026-09-02). SessionStrip veils
-   any dot within a few px of the dragged pill — hidden at once (no fade out,
-   the pill is arriving), moved while hidden, and shown again only once the
-   pill is clear, when the pill's own opacity transition fades it back in.
-   Destin: "it would be fine if they teleport or fade in/fade out as long as
-   they dont visually touch the dragged pill." !important because the pill's
-   transition list and opacity are set inline. */
+/* A dot near the dragged pill is not drawn (SessionStrip). !important beats the inline transition. */
 .session-pill--veiled { opacity: 0 !important; transition-duration: 0s !important; }
 
-/* Perf: frame-budget the perpetual Tailwind animations with steps() timing.
-   On a high-refresh display, ANY smoothly-animating element makes Chromium
-   produce and present a frame at the full refresh rate — measured 2026-07-30 on
-   a 2560x1600@180Hz panel at ~1.5-1.9ms of CPU per frame, i.e. ~29% of one core
-   for a single 64px pulsing dot. The cost is per-FRAME, not per-element, and it
-   is NOT app-specific: a bare Electron window measured 33.7% and plain Google
-   Chrome 26.7% for the identical div. Layer promotion (`will-change`) was tried
-   first and measured useless (29.8% -> 27.8%); an 8px layer-promoted transform
-   animation still cost 31.9%. The only lever that works is presenting FEWER
-   frames.
-   steps() does exactly that: the animation only produces a new frame when its
-   value actually steps. Measured: the same pulse at steps(8) dropped 28.75% ->
-   9.33%. steps(N) applies PER KEYFRAME SEGMENT, so pulse (0/50/100 keyframes,
-   2s) at steps(8) = 8 opacity changes per second — visually indistinguishable
-   from the smooth fade on the small dots and badges that wear this class.
-   The spinner gets steps(12) on its 1s rotation = a classic 12-tick spinner;
-   slightly visible by design (30deg increments), accepted 2026-07-30 in
-   exchange for a 3x CPU cut on a control that shows during every install/sync.
-   These longhand declarations override the timing-function inside Tailwind's
-   `animation` shorthand by source order — this file's rules come after the
-   tailwindcss import. See docs/archive/investigations/2026-07-30-idle-cpu-burn.md */
+/* Perf: any smooth animation presents at the full refresh rate (~29% of a core for one dot at 180Hz), and will-change
+   does not help; only fewer frames (steps()). steps(N) is per keyframe segment.
+   docs/archive/investigations/2026-07-30-idle-cpu-burn.md */
 .animate-pulse { animation-timing-function: steps(8); }
 .animate-spin { animation-timing-function: steps(12); }
 
-/* Perf: frame-budget transcript HOVER transitions with the same steps() lever.
-   A hover fade is a smoothly-animating element, so it pays the exact per-frame
-   cost documented above: 150ms of `transition-colors` on a 180Hz panel is ~27
-   presented frames, and both enter AND leave transition. Sweeping the pointer
-   across a turn full of tool cards keeps a dozen overlapping fades permanently
-   alive — measured 2026-08-07 at ~33% of one core (renderer) while circling the
-   cursor over a tool-heavy conversation, with the compositor still presenting
-   at a full 180Hz and the GPU at 13%. That ruled out React (there is no JS
-   hover state anywhere in the transcript — hover is pure CSS) and ruled out
-   layout; the cost is paint driven by frame count.
-   Layer promotion is NOT the fix here — see the note above, it was measured
-   useless (29.8% -> 27.8%). Presenting fewer frames is the only lever that
-   works. steps(4) over 150ms = 4 discrete tint steps on a subtle hover
-   highlight, ~7x fewer frames for a change that is imperceptible at these
-   contrast levels.
-   Scoped to .timeline-entry so chrome affordances (buttons, drawers, pickers)
-   keep their smooth fades — those are hovered one at a time, not swept across
-   by the dozen. See docs/archive/investigations/2026-07-30-idle-cpu-burn.md */
+/* The same for transcript hover fades: sweeping tool cards kept many alive (~33% of a core). Chrome controls keep smooth
+   fades. */
 .timeline-entry .transition-colors,
 .timeline-entry .transition-opacity {
   transition-timing-function: steps(4);
 }
 
-/* Status bar — transparent in framed mode (chrome-glass behind provides
-   the visible chrome surface). Floating-chrome themes add the pill
-   background back via the [data-chrome-style='floating'] rules below. */
+/* Transparent in framed mode (.chrome-glass draws it); floating themes add the pill below. */
 .status-bar {
-  /* no background in framed mode */
 }
-/* StatusBar — same partial-floating treatment as HeaderBar above. */
+/* Same as the header. */
 [data-chrome-style='floating'] .status-bar,
 [data-input-style='floating'] .status-bar {
   background-color: var(--panel);
@@ -1258,14 +888,8 @@ html[data-term-layout="phone"] {
   background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent);
 }
 
-/* Input bar wrapper — same pattern as status bar.
-   Note: input-style='floating' (partial-floating themes like
-   devils-garden) sets its own background-color via the
-   [data-input-style='floating'] .input-bar-container rule farther
-   down in this file, so it gets the pill treatment even when
-   chrome-style is default. */
+/* Same as the status bar; input-style 'floating' gets its pill farther down. */
 .input-bar-container {
-  /* no background in framed mode */
 }
 [data-chrome-style='floating'] .input-bar-container {
   background-color: var(--panel);
@@ -1280,36 +904,22 @@ html[data-term-layout="phone"] {
   background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent);
 }
 
-/* Settings drawer — same pattern. Border/radius come from the component
-   (drawer is left-anchored, not border-radius'd like a popup). */
 .settings-drawer {
   background-color: var(--panel);
-  /* Reserve the scrollbar gutter always so the thumb doesn't cause a width
-     shift when it appears at the end of the slide-in. */
+  /* Stable gutter, so the thumb does not shift width. */
   scrollbar-gutter: stable;
 }
 [data-wallpaper] .settings-drawer {
   background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent);
 }
 
-/* Slide polish: suppress the scrollbar thumb during the 300ms slide so the
-   thumb doesn't pop in mid-animation (Chromium defers scrollbar paint under
-   an active parent transform). Fix: previously transitioned background-color
-   back in over 220ms, which kept a live transition context on the scrollbar
-   thumb permanently and made continuous scrolling feel jittery. Snap-in is
-   imperceptible after a 300ms slide; smooth scrolling is not. */
+/* Hide the thumb during the slide, then snap it back (transitioning it back made scrolling jittery). */
 .settings-drawer[data-animating="true"]::-webkit-scrollbar-thumb {
   background-color: transparent;
 }
 
-/* The painted .scroll-fade / .scroll-fade-x bands lived here (a panel-coloured strip over the
-   edge). Retired 2026-10-15 for the one masked fade, styles/scroll-mask.css — Destin: "scrollable
-   areas should always have a scroll-fade applied that matches the fade used elsewhere in the app".
-   The history the old comment carried — mask-image once failed under .layer-surface panels in
-   2026 — was re-checked on every popup the screenshots cover before the band was removed. */
 
-/* Floating overlays (portaled menus/popups). Solid themes: opaque.
-   Wallpaper themes: translucent + blur (injected by theme-engine). */
+/* Floating overlays: opaque on solid themes, translucent and blurred on wallpaper ones. */
 .glass-overlay {
   background-color: var(--panel);
 }
@@ -1317,10 +927,7 @@ html[data-term-layout="phone"] {
   background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent);
 }
 
-/* Inside glass overlays, children use opaque backgrounds so the
-   blurred wallpaper doesn't leak through nested elements.
-   Same unlayered-beats-layered hover carve-out as the .layer-surface
-   protection cascade below — see the long comment there for why. */
+/* Children stay opaque so the wallpaper does not leak through; see the .layer-surface protection cascade. */
 .glass-overlay .bg-inset {
   background-color: var(--inset);
 }
@@ -1332,9 +939,7 @@ html[data-term-layout="phone"] {
   background-color: color-mix(in oklab, var(--accent) 90%, var(--panel));
 }
 
-/* Chat bubbles — solid themes: plain opaque tokens. Wallpaper themes:
-   translucent via --bubble-opacity, plus backdrop-filter injected by
-   theme-engine on in-view bubbles (see theme-engine.ts #theme-glass). */
+/* Bubbles: opaque on solid themes, --bubble-opacity plus theme-engine blur on wallpaper ones. */
 .bg-inset {
   background-color: var(--inset);
 }
@@ -1345,43 +950,22 @@ html[data-term-layout="phone"] {
   background-color: color-mix(in srgb, var(--inset) calc(var(--bubble-opacity, 1) * 100%), transparent);
 }
 
-/* The surface a previewed past conversation sits on (Resume browser, side
-   drawer, Projects page). The chat's own canvas with a touch of the theme's
-   accent, so a preview reads as themed rather than bare white. Deliberately a
-   SOLID colour on wallpaper themes too: Destin (2026-09-16) tried the
-   wallpaper behind previews and wanted "slightly more themed and less pure
-   white" instead. Not --inset: that is the assistant bubble's own colour, and
-   a bubble on its own colour disappears. */
+/* Previewed past conversations: canvas with a touch of accent, solid even over wallpapers. Not --inset, the assistant
+   bubble's colour. */
 .preview-backdrop {
   background-color: color-mix(in srgb, var(--canvas) 95%, var(--accent));
 }
 [data-wallpaper] .bg-accent {
   background-color: color-mix(in srgb, var(--accent) calc(var(--bubble-opacity, 1) * 100%), transparent);
 }
-/* Floating action buttons (the file pane's Edit/Save, Ask Your Assistant)
-   stay SOLID on wallpaper themes — the rule above is for chat bubbles, and a
-   see-through button read as disabled (Destin, review deck R-5, 2026-09-26). */
+/* Floating action buttons stay solid; a see-through one read as disabled. */
 [data-wallpaper] .solid-accent.bg-accent:not(:hover) { background-color: var(--accent); }
 [data-wallpaper] .solid-accent.bg-accent:hover { background-color: color-mix(in oklab, var(--accent) 90%, var(--panel)); }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Overlay layer system — standardized scrim, surface, and shadow treatment
-   for popups/modals/drawers. CSS variables (--scrim, --overlay-bg, etc.)
-   are computed by theme-engine.ts from color tokens.
+/* ═══ Overlay layers (variables from theme-engine.ts). z: L1 drawer 40/50, L2 popup 60/61, L3 critical 70/71, L4 system
+   100. SessionStrip's dropdown needs z-[9000] (the header's backdrop-filter is a stacking context). ═══ */
 
-   Layer hierarchy (z-index assignments):
-     L1 Drawer:   scrim z-40, content z-50  (Settings, CommandDrawer)
-     L2 Popup:    scrim z-60, content z-61  (theme picker, ShareSheet)
-     L3 Critical: scrim z-70, content z-71  (delete confirmation)
-     L4 System:   z-100                     (keyboard shortcuts, toasts)
-   Note: SessionStrip dropdown stays z-[9000] — load-bearing due to
-   header backdrop-filter creating a stacking context.
-   ═══════════════════════════════════════════════════════════════════════════ */
-
-/* Layer scrims — theme-tinted backdrops (not cold bg-black).
-   Scrim color adapts to theme: warm tint on cream, cool on midnight.
-   Backdrop-filter is injected by theme-engine under [data-wallpaper]
-   only — solid themes don't need scrim blur. */
+/* Theme-tinted scrims; blur only on wallpaper themes. */
 .layer-scrim {
   position: fixed;
   inset: 0;
@@ -1392,27 +976,19 @@ html[data-term-layout="phone"] {
   background-color: var(--scrim-heavy);
 }
 
-/* Dialog dimOnly: dim, never blur (the theme engine's glass sheet adds the blur; this takes it away for the one
-   dialog shown when blurring is what is slow — the Reduce visual effects offer, LighterEffectsOffer.tsx). */
-/* WHY no -webkit- twin: the production CSS minifier folded the pair into the prefixed line alone, which Chromium
-   ignores — the rule shipped empty and the blur stayed (caught by the grader's screenshot, 2026-12-12). */
+/* dimOnly dialogs never blur (the Reduce visual effects offer). */
+/* No -webkit- twin: the minifier folds the pair into the prefixed line, which Chromium ignores. */
 .layer-scrim.layer-scrim--dim-only {
   backdrop-filter: none !important;
 }
 
-/* Layer surfaces — popup/modal panel backgrounds.
-   Solid themes: opaque var(--panel). Wallpaper themes: color-mix with
-   --panels-opacity + backdrop-filter injected by theme-engine.
-   --shadow-strength adapts to theme lightness (higher on light themes). */
+/* Popup panels: opaque on solid themes, translucent and blurred on wallpaper ones. */
 .layer-surface {
   background-color: var(--panel);
   border: 1px solid var(--edge);
   border-radius: var(--radius-xl);
   box-shadow: 0 8px 32px rgba(0, 0, 0, var(--shadow-strength, 0.15));
-  /* overflow: hidden clips descendants (including scroll-fade pseudo-elements) to the
-     rounded corners. Without it, fades at the top/bottom of scrollable content paint
-     past the rounded corners into square corners. box-shadow renders OUTSIDE the
-     border so overflow: hidden doesn't clip it. */
+  /* Clip to the rounded corners; box-shadow is outside and unaffected. */
   overflow: hidden;
 }
 [data-wallpaper] .layer-surface {
@@ -1420,51 +996,30 @@ html[data-term-layout="phone"] {
 }
 [data-wallpaper] .game-panel.bg-panel { /* Games pane = the popups' panel tier (final-review#GM-1, GamePanel.tsx); no blur */ background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent); }
 
-/* Marketplace rail cards — tighter shadow scoped to the rail scroll
-   container. The default 0 8px 32px shadow needs ~40px of bottom
-   clearance to render uncut inside overflow-x-auto's clip box; that
-   forces excessive dead band between rails. The smaller 0 3px 10px
-   here renders fully inside pt-2/pb-4 with no visible cutoff line.
-   Plain CSS instead of a Tailwind arbitrary descendant selector
-   because Tailwind's shadow utility resolves through a chain of
-   --tw-*-shadow vars that aren't all set in our bundle, leaving the
-   box-shadow declaration invalid and falling back to the default. */
+/* Tighter shadow inside rails: the default needs ~40px of clearance the scroll box clips. Plain CSS, as Tailwind's
+   shadow variable chain is not all set. */
 .mp-rail-scroll .layer-surface {
   box-shadow: 0 3px 10px rgba(0, 0, 0, var(--shadow-strength, 0.15));
 }
 
-/* The raised card (decisions "Card look", "Card shadow"): anything you open, install or pick
-   from a grid — Library and Marketplace cards, Project files, Pages, the skills drawer's tiles,
-   Resume's conversation cards — carries the one medium shadow. Unlayered and after
-   .layer-surface so it replaces that surface's popup shadow on a card. The rail rule above
-   still wins inside a Marketplace rail (more specific): its scroll box clips anything taller
-   (a known deviation, listed in the design guide). */
+/* The one raised card: must stay after .layer-surface to replace its popup shadow; the rail rule above is more specific
+   and wins. */
 .card-raised {
   box-shadow: var(--shadow-card);
 }
 
-/* Opt-in panel-tier glass for elements that ARE the surface (e.g. buttons on
-   the launch screen). Re-tiers their bg-inset/bg-accent translucency from
-   bubble-opacity to panels-opacity; theme-engine extends the .layer-surface
-   backdrop-filter selector to also cover .panel-glass. */
+/* For elements that ARE the surface: panel-tier translucency (theme-engine adds the blur). */
 [data-wallpaper] .panel-glass.bg-inset {
   background-color: color-mix(in srgb, var(--inset) calc(var(--panels-opacity, 1) * 100%), transparent);
 }
-/* Same unlayered-vs-@layer-utilities hover carve-out as the protection cascade
-   (see the .layer-surface comment). panel-glass elements ARE the surface, so
-   their base stays translucent at panels-opacity and the hover fades by scaling
-   that alpha to 90% — the same 10% fade toward the backdrop that
-   `hover:bg-accent/90` gives on solid themes. */
+/* Unlayered hover carve-out, as below: fade the alpha to 90%. */
 [data-wallpaper] .panel-glass.bg-accent:not(:hover) {
   background-color: color-mix(in srgb, var(--accent) calc(var(--panels-opacity, 1) * 100%), transparent);
 }
 [data-wallpaper] .panel-glass.bg-accent:hover {
   background-color: color-mix(in srgb, var(--accent) calc(var(--panels-opacity, 1) * 90%), transparent);
 }
-/* The welcome screen's Resume session button (outlined, no fill). WHY (Destin's phone test, card #213): on a wallpaper
-   theme its label sat straight on the picture, so Meadow Mist's dark label vanished over the dark trees. On wallpaper
-   themes only, it gets a tint of the theme's own background colour behind it and the full-strength text colour, so it
-   reads like the theme's other surfaces; plain themes keep the outline exactly as before. */
+/* Outlined button on a wallpaper: tint behind it and full text colour, or the label vanishes into the picture. */
 [data-wallpaper] .welcome-resume {
   background-color: color-mix(in srgb, var(--canvas) 50%, transparent);
   color: var(--fg);
@@ -1472,48 +1027,27 @@ html[data-term-layout="phone"] {
 [data-wallpaper] .welcome-resume:hover {
   background-color: color-mix(in srgb, var(--canvas) 65%, transparent);
 }
-/* The welcome screen's mascot, dropped on a SHORT screen (a phone turned sideways). WHY (Destin, card #213:
-   "super janky ... even if we need to drop the mascot and text in this view. but it shouldn't change things on devices
-   where the screens already work fine like my pc"; then "keep at least the start your first session text"): with the
-   mascot, the new-session form ran off a 390px-tall screen. The heading stays; its one-line explanation goes too. 500px
-   is below any desktop window people use, so a computer keeps them; the screen still scrolls if even this is too tall. */
+/* Short screens (landscape phone): drop the mascot and explanation so the form fits. */
 @media (max-height: 500px) {
-  .welcome-hero { display: none; }       /* the mascot and the one-line explanation under the heading */
+  .welcome-hero { display: none; }
   .welcome-head { margin-bottom: 0.25rem; }
 }
 
-/* Destructive variant — danger-tinted border + ring for delete/clear dialogs */
+/* Danger tint for delete dialogs. */
 .layer-surface[data-destructive] {
   border-color: var(--destructive-dim);
   box-shadow: 0 8px 32px rgba(0, 0, 0, var(--shadow-strength, 0.15)),
               0 0 0 1px var(--destructive-dim);
 }
 
-/* Protection cascade: inside any popup/overlay, nested .bg-inset / .bg-accent
-   elements stay opaque so the blurred background and bubble-opacity setting
-   don't leak through soft buttons, dividers, or inline chips. Unconditional
-   (was gated on [data-panels-blur] before the refactor).
-
-   The :not(:hover) carve-out below is load-bearing — do not "simplify" it away.
-   These rules are UNLAYERED, and Tailwind v4 emits every utility inside
-   `@layer utilities`. Unlayered beats layered no matter the specificity, so a
-   plain `.layer-surface .bg-accent` silently overrode `hover:bg-accent/90` and
-   left every primary button in every popup with a dead hover. Splitting the
-   rule hands the hovered state back, and the companion re-states the hover as
-   an opaque color-mix so wallpaper themes don't get double translucency.
-
-   Only .bg-accent needs this. Of the ui/Button variants, primary is the only
-   one with BOTH a base background and a background hover: secondary/ghost/
-   danger-outline hover up from a transparent base (no base class to collide
-   with), and danger uses .bg-destructive — which has no wallpaper-translucency
-   rule, so it needs no protection at all. Adding a `.layer-surface
-   .bg-destructive` rule would not fix anything; it would newly BREAK
-   `hover:bg-destructive/90` the same way this bug worked. */
+/* Protection cascade: nested .bg-inset / .bg-accent in popups stay opaque. The :not(:hover) is load-bearing: these rules
+   are unlayered and would otherwise beat Tailwind's hover utilities (dead hover on every primary button), so the hover
+   is restated. Only .bg-accent needs it; adding .bg-destructive would break its hover the same way. */
 .layer-surface .bg-inset {
   background-color: var(--inset);
 }
 
-/* Surface levels (2026-09-28): a first-level box inside another is level 2 — takes its fill; a status line in a card takes the nested outline. */
+/* A box inside a level-1 box is level 2. */
 .surface-1 .surface-1 { background-color: var(--inset); }
 .surface-1 .surface-1:hover { background-color: color-mix(in srgb, var(--inset) 92%, var(--fg)); }
 .surface-1 .status-strip { box-shadow: inset 0 0 0 1px var(--edge-card); }
@@ -1525,18 +1059,9 @@ html[data-term-layout="phone"] {
   background-color: color-mix(in oklab, var(--accent) 90%, var(--panel));
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Coarse-pointer hit expansion
-   ═══════════════════════════════════════════════════════════════════════════ */
+/* ═══ Coarse-pointer hit expansion ═══ */
 
-/* This renderer is ALSO the Android UI — the same React bundle runs in the
-   WebView — so every control here is a phone control. Several are far below the
-   ~44-48dp touch guideline: sm buttons are ~22px tall, icon buttons 28px,
-   Checkbox/Radio 14px. This paints an invisible, centered hit target of at
-   least 44x44 on touch devices only.
-   Zero visual change anywhere: the pseudo-element has no paint, and the whole
-   rule is behind pointer:coarse so desktop never sees it. Clicks on the
-   pseudo-element hit the control because it's the control's own child. */
+/* This bundle is also the Android UI: an invisible 44x44 hit area on touch devices only. */
 @media (pointer: coarse) {
   .coarse-hit {
     position: relative;
@@ -1553,41 +1078,23 @@ html[data-term-layout="phone"] {
     min-height: 44px;
   }
 
-  /* For list rows that can't use an overflowing hit box because they sit
-     shoulder-to-shoulder (Select options) — an expanded ::after would overlap
-     its neighbours and steal their taps. Grow the row itself instead.
-     Unlike everywhere else in this file, unlayered-beats-@layer-utilities is
-     working FOR us here: this deliberately overrides the py-1.5 utility. */
+  /* Rows sitting shoulder to shoulder cannot overflow (it would steal taps), so grow them. Unlayered on purpose, to beat
+     py-1.5. */
   .coarse-roomy {
     padding-top: 0.5rem;
     padding-bottom: 0.5rem;
   }
 
-  /* Hover-reveal controls have NO touch path — `opacity-0 group-hover:...`
-     simply never resolves on a touch device, and this exact bundle is what
-     Android and remote phones run. Anything tagged .touch-reveal stays
-     visible when the pointer is coarse (e.g. "Remove project" on the
-     ProjectSwitcher rows, which was otherwise unreachable). */
+  /* Touch has no hover, so .touch-reveal stays visible. */
   .touch-reveal {
     opacity: 1 !important;
   }
 }
 
-/* Grid-card hover lift. The scale MUST sit behind @media (hover: hover): this
-   bundle is also the Android WebView, where a tap leaves :hover stuck on the
-   tapped element — and a stuck 1.02 scale is far more visible than a stuck tint
-   (spec §9.E). Until 2026-07-22 three cards (MarketplaceCard, FilesTab's doc and
-   folder cards) shipped a bare `hover:scale-[1.02]` with no guard, so a tapped
-   card stayed enlarged on Android until something else was tapped.
-   A named class rather than the arbitrary utility, so the guard can't be lost by
-   copy-pasting the old string into a fourth card.
-   `transform: scale()` and not the `scale:` property — `scale` is an independent
-   property that `transition: transform` does NOT animate, which would make the
-   lift snap instead of ease. */
+/* Hover lift only behind (hover: hover): a tap leaves :hover stuck on Android. transform, not `scale`, which the
+   transition would not animate. */
 .hover-lift {
-  /* steps(5), not ease — see the .stepped-hover note below. Grid cards are a
-     dense sweep surface, so a smooth 200ms scale here presents ~36 frames per
-     card crossed. */
+  /* steps(), see .stepped-hover. */
   transition: transform 200ms steps(5);
 }
 @media (hover: hover) {
@@ -1596,19 +1103,9 @@ html[data-term-layout="phone"] {
   }
 }
 
-/* Interactive feedback for cards that ARE a .layer-surface (the drawer's skill /
-   command / Add-Skills tiles). This MUST be unlayered CSS, not a Tailwind
-   `hover:bg-inset` utility: `.layer-surface` sets `background-color: var(--panel)`
-   unlayered, Tailwind emits every utility inside `@layer utilities`, and unlayered
-   beats layered no matter the specificity — so the utility silently does nothing.
-   Exactly the trap documented on the protection cascade below; it ate these cards'
-   hover when they moved onto .layer-surface in change 22 (reported 2026-07-23:
-   "no click/hover effects at all. too flat"). `.card-interactive:hover` (0,2,0)
-   outranks `.layer-surface` (0,1,0) and both are unlayered, so this wins cleanly.
-   Hover fill matches the SettingsRow family; :active goes one step deeper so a
-   click reads as a press. */
+/* Cards that ARE a .layer-surface: unlayered, because .layer-surface's unlayered background beats any Tailwind hover
+   utility. */
 .card-interactive {
-  /* steps(4), not ease — see the .stepped-hover note below. */
   transition: background-color 120ms steps(4);
 }
 @media (hover: hover) {
@@ -1617,28 +1114,12 @@ html[data-term-layout="phone"] {
   }
 }
 
-/* Perf: frame-budget hover transitions on DENSE surfaces — lists and grids
-   where one pointer sweep crosses many targets at once, keeping a dozen
-   overlapping transitions alive continuously. Measured 2026-08-07 at ~33% of
-   one core while circling the cursor over a tool-heavy transcript, with the
-   compositor presenting a full 180Hz and the GPU at 13% — i.e. paint driven by
-   frame count, not load. Layer promotion does NOT help (see the steps() note
-   above: measured useless, 29.8% -> 27.8%); presenting fewer frames is the only
-   lever that works.
-   Deliberately NOT global: a one-off button animates once and its smooth fade
-   costs nothing worth reclaiming. Applied only where density x sweep is real —
-   the drawer tile grid, the file/marketplace grids, settings rows, and the
-   session dropdown. Unlayered so it beats Tailwind's `transition-*` utilities
-   (which live in @layer utilities) without !important.
-   steps(4) over 120-200ms is 4 discrete steps on a subtle tint: imperceptible
-   at these contrast levels, ~7x fewer presented frames. */
+/* Perf: steps() hover fades on DENSE lists and grids, where a sweep keeps many alive (~33% of a core). Not global.
+   Unlayered to beat Tailwind transitions. */
 .stepped-hover {
   transition-timing-function: steps(4);
 }
-/* WHY no colour fade on a touch screen (phone speed lab, 2026-11-02, Z Flip7): tapping a Settings row that opens a
-   popup (Appearance) started the row's colour fade BEHIND the popup's blurred backdrop, and every step of that fade
-   made the phone redo the blur over the whole screen — 12 frames drawn while the popup opened instead of 5, most of
-   them late. A finger has no hover to ease into, so the colour simply changes. */
+/* No colour fade on touch: a fade behind a popup's blur made the phone redo the blur every step. */
 @media (hover: none) {
   .stepped-hover { transition: none; }
 }
@@ -1646,21 +1127,8 @@ html[data-term-layout="phone"] {
   background-color: var(--edge);
 }
 
-/* highlight.js ships a container, not just token colors:
-     pre code.hljs { display:block; overflow-x:auto; padding:1em }
-     .hljs        { background:#ffffff; color:#24292e }   (#0d1117 in dark)
-   That painted a SECOND filled rectangle inside our own bordered <pre>, inset
-   by 1em — the "outer border" only languaged blocks had, because an
-   unlanguaged fence never gets the .hljs class. The hardcoded background also
-   ignored the theme entirely, so code blocks stayed github-white on Creme and
-   on every wallpaper theme.
-   We keep the .hljs-* TOKEN colors (ThemeProvider already swaps the light/dark
-   sheet) and reclaim the box: the container is ours and follows the theme.
-   Specificity matters here — applyHighlightTheme() appends its <style> to
-   <head> at RUNTIME, so it sits after this file in the cascade and wins any
-   tie. `pre.yc-code code.hljs` is (0,2,2) against their (0,1,2), so this wins
-   on specificity rather than order. Keep the .yc-code class on the <pre> in
-   MarkdownContent.tsx or these rules stop matching. */
+/* highlight.js paints its own box and hardcoded background: take the box back, keep token colours. pre.yc-code code.hljs
+   wins on specificity (its sheet is appended at runtime); keep .yc-code on the <pre> (MarkdownContent.tsx). */
 pre.yc-code code.hljs,
 pre.yc-code code {
   background: transparent;
@@ -1668,81 +1136,30 @@ pre.yc-code code {
   color: inherit;
 }
 
-/* Let the browser skip layout and paint for code blocks that are scrolled out
-   of sight.
-   WHY: syntax highlighting wraps every keyword, string and comment in its own
-   <span>. Measured 2026-09-10 on the perf rig's 394 KB fixture: 7,056 elements
-   without highlighting, 108,576 with — and laying all of them out was the
-   single largest share of a 1,487 ms open. The DOM is left completely intact,
-   so find-in-page, the Copy button and filepath chips are unaffected; only the
-   work for blocks nobody is looking at is deferred.
-   `auto` in contain-intrinsic-size means "remember the real height once you
-   have measured it", which keeps the scrollbar honest after the first pass;
-   the 8rem is only the guess for a block never yet rendered.
-   Scoped to the block wrapper MarkdownContent puts around every <pre> — keep
-   .yc-code-block there or this stops matching. */
+/* Skip layout and paint for off-screen code blocks: highlighting multiplies elements (394 KB fixture: 7k to 108k). The
+   DOM stays intact for find and Copy. Keep .yc-code-block on MarkdownContent's wrapper. */
 .yc-code-block {
   content-visibility: auto;
-  /* WHY the height is computed, not a flat 8rem (first-draw-stability journey under CPU load,
-     2026-10-23): a block off the edge of the screen holds this guessed height, and the moment a
-     flick brings it near the view it is drawn at its REAL height. A 43-line block guessed at
-     128 px grew by 756 px inside the entry the reader was looking at, and everything below it
-     jumped by that much (native scroll anchoring does not compensate growth INSIDE its anchor).
-     MarkdownContent (CodeBlockFrame) sets contain-intrinsic-height INLINE from the block's line count;
-     a line is 1.25rem (text-sm) and the <pre> pads 0.75rem top and bottom, so that is the real height
-     to the pixel (the border sits outside the content box). It is inline, not a custom property here,
-     because a custom property is inherited and restyled every coloured span inside a block that is
-     still streaming in. The 8rem below is only the fallback for a block that carries no inline height.
-     Width keeps the old guess: the block is a stretching block, so its width never comes from this. */
+  /* The real height is set INLINE from the line count (CodeBlockFrame): a flat guess made the content being read jump as
+     blocks came into view. Inline, not a custom property, which would restyle every span of a streaming block. 8rem is
+     only the fallback. */
   contain-intrinsic-width: auto 8rem;
   contain-intrinsic-height: auto 8rem;
 }
 
-/* Frozen chunk of a still-open code fence (FrozenFenceChunk): layout containment stops each
-   new word re-laying-out the whole block (70 -> 520 ms/2 s at 500 lines). No paint containment
-   (clips sideways). max-content is REQUIRED: containment alone dropped its overflow from the
-   scroll range (Chromium scrollWidth 3360 -> 294), so a long line could not be reached. */
+/* A frozen chunk of an open fence: layout containment stops each new word re-laying-out the block. No paint containment
+   (clips sideways). max-content is REQUIRED or long lines drop out of the scroll range. */
 .yc-fence-chunk { display: block; contain: layout style; width: max-content; min-width: 100%; }
 
-/* Command-drawer tiles opt OUT of glassmorphism.
-   theme-engine.ts injects `[data-wallpaper] .layer-surface { backdrop-filter:
-   blur(<panels-blur>px) ... }`, and change 22 moved every drawer tile (skill
-   cards, command cards, Add skills) onto .layer-surface. That turns a full
-   drawer into 20-40 live blur regions, each its own Chromium compositing layer,
-   inside a box that is overflow-hidden AND animating `transform` — so they all
-   re-rasterize per frame. On Windows Electron the compositor drops their paint
-   and individual cards blink in and out (reported 2026-07-31 on
-   halftone-dimension, panels-blur 20; clean on solid themes, which never match
-   [data-wallpaper]).
-
-   This is the SECOND time this bug has shipped. 516411a5 (2026-04-30) removed
-   the same failure when it was ~20 FavoriteStars at `backdrop-blur-sm`; change
-   22 reintroduced it at card scale. Hence the hook class + pinning test rather
-   than another one-off cleanup.
-
-   Dropping the blur is visually free here: the drawer root is plain `bg-panel`,
-   which is deliberately excluded from glass treatment above, so it is opaque —
-   and blurring a flat opaque color returns that same color. Only the blur goes;
-   the --panels-opacity translucency from `[data-wallpaper] .layer-surface`
-   above still applies, so the card-vs-drawer tonal separation is unchanged.
-
-   Deliberately NOT generalized to all cards: marketplace cards sit over
-   <WallpaperBackdrop /> (a real wallpaper image), where the blur IS visible.
-   That grid avoids the same cost by pre-blurring ONE backdrop element instead
-   of compositing N live filters.
-
-   Specificity is load-bearing — theme-engine's rule is (0,2,0) and is injected
-   into <head> at runtime, so it lands after this stylesheet. The third compound
-   below wins at (0,3,0); both rules are unlayered. Guard:
-   tests/drawer-card-glass.test.ts */
+/* Drawer tiles get no blur: 20-40 live blur regions in a transforming box made cards blink out on Windows (shipped
+   twice). The drawer behind is opaque, so nothing is lost. Not for marketplace cards, whose wallpaper blur shows.
+   (0,3,0) beats theme-engine's injected rule. Guard: tests/drawer-card-glass.test.ts. */
 [data-wallpaper] .command-drawer .layer-surface {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-/* Scroll strip without a visible scrollbar — for horizontal overflow rows
-   (segmented controls, tab strips) where the bar itself would be chrome
-   noise on a 4px-tall row. The row is still swipeable/wheel-scrollable. */
+/* Scroll strip without a scrollbar. */
 .no-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -1751,12 +1168,9 @@ pre.yc-code code {
   display: none;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Window chrome — title bar integration
-   ═══════════════════════════════════════════════════════════════════════════ */
+/* ═══ Window chrome: title bar ═══ */
 
-/* HeaderBar is the window drag region (macOS hiddenInset + Windows overlay).
-   All interactive children must opt out so clicks work normally. */
+/* The header is the window drag region; interactive children opt out. */
 .header-bar button,
 .header-bar a,
 .header-bar input,
@@ -1765,68 +1179,46 @@ pre.yc-code code {
   -webkit-app-region: no-drag;
 }
 
-/* SessionStrip is a complex interactive component — exclude the whole thing */
+/* Exclude the whole session strip. */
 .header-bar .session-strip {
   -webkit-app-region: no-drag;
 }
 
-/* Fixed overlays (modals, drawers, panels) must opt out of the header drag
-   region so their buttons aren't swallowed by Electron's native hit-test.
-   The drag region is defined by the header-bar's bounding box and operates
-   at the OS level — z-index alone cannot override it. */
+/* Overlays opt out of the drag region or the OS hit-test swallows their buttons (z-index cannot help). */
 .overlay-no-drag,
 .overlay-no-drag * {
   -webkit-app-region: no-drag;
 }
 
-/* macOS traffic lights need space — add left padding when title bar is hidden.
-   Applies to the main header bar AND full-screen overlay headers (e.g., theme
-   marketplace/detail) whose back buttons would otherwise sit under the traffic lights. */
+/* Room for macOS traffic lights, also on full-screen overlay headers. */
 .mac-titlebar-inset .header-bar {
   padding-left: 78px;
 }
 
-/* Settings drawer sits at window top-left — same spot as the macOS traffic
-   lights. Left-padding is a bad fit here (drawer is only 320px wide, which
-   would crowd the ✕ button), so push the header row down instead to clear
-   the lights vertically.
-
-   Briefly moved to `.settings-drawer-body` when change 50 deleted the header;
-   moved back when that change was reversed on 2026-07-24. The two must always
-   travel together — the header is the only thing holding this clearance, so
-   deleting it without relocating this rule puts the first row under the native
-   window buttons on macOS, which no Linux or Windows session would ever notice.
-   tests/primitive-adoption.test.ts pins the pair. */
+/* The settings drawer sits under the traffic lights: push its header down (too narrow to pad left). If the header ever
+   goes, move this with it (tests/primitive-adoption.test.ts). */
 .mac-titlebar-inset .settings-drawer-header {
   padding-top: 28px;
 }
 
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Visual effects — single consolidated overlay managed by theme-engine.ts.
-   Vignette, noise, and scanlines are combined as multiple backgrounds on one
-   div to reduce GPU compositor layers (1 instead of 3).
-   ═══════════════════════════════════════════════════════════════════════════ */
+/* ═══ Visual effects: one overlay (theme-engine.ts) to save compositor layers ═══ */
 
 #theme-effects-overlay {
   position: fixed;
   inset: 0;
-  /* Behind chat bubbles / chrome — vignette and noise overlaying bubble text
-     hurt readability on wallpaper themes. Above #theme-bg / #theme-pattern via
-     DOM order (appended later by theme-engine). */
+  /* Behind bubbles and chrome, so text stays readable; above the background by DOM order. */
   z-index: -1;
   pointer-events: none;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Layout presets — applied via data attributes on <body>
-   ═══════════════════════════════════════════════════════════════════════════ */
+/* ═══ Layout presets (data attributes on <body>) ═══ */
 
 /* Input styles */
 [data-input-style="floating"] .input-bar-container {
   margin: 8px 12px;
   border-radius: var(--radius-2xl);
-  /* Perf: blur radius kept small — large blur is expensive on Android WebView. */
+  /* Small blur radius: large ones are expensive on Android. */
   box-shadow: 0 2px 6px rgba(0,0,0,0.2);
   overflow: hidden;
   padding: 4px 8px;
@@ -1842,18 +1234,16 @@ pre.yc-code code {
 [data-input-style="terminal"] .input-bar-container {
   border-radius: 0 !important;
   font-family: var(--font-mono);
-  /* Softer 40% accent top border — works under any panels-opacity setting */
+  /* 40% accent top border. */
   border-top: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
-/* Floating input: no top border (was previously gated on glassmorphism) */
+/* Floating input: no top border. */
 [data-input-style="floating"] .input-bar-container {
   border-top: none;
 }
 
-/* Bubble styles — "pill" uses the largest non-infinite radius so the shape
-   stays rounded without creating semicircular caps that eat into content.
-   radius-full (9999px) is NOT safe for multi-line content. */
+/* "pill" is not radius-full, which eats multi-line content. */
 [data-bubble-style="pill"] .assistant-bubble,
 [data-bubble-style="pill"] .user-bubble {
   border-radius: var(--radius-2xl);
@@ -1889,13 +1279,11 @@ pre.yc-code code {
 [data-statusbar-style="minimal"] .status-bar {
   background: transparent;
   border-top: none;
-  /* WHY 11px, not 9px: the text floor covers the status bar (guide "Text and numbers"). */
+  /* 11px is the text floor, status bar included. */
   font-size: 11px;
 }
 
-/* Floating chrome — elevate all chrome bars into detached, rounded cards.
-   Activated by layout.chrome-style: "floating" in a theme manifest.
-   Individual element *-style overrides still take precedence (later in cascade). */
+/* Floating chrome (chrome-style 'floating'); individual *-style overrides come later and win. */
 [data-chrome-style="floating"] .chrome-wrapper {
   background-color: transparent !important;
 }
@@ -1905,7 +1293,7 @@ pre.yc-code code {
   border-radius: var(--radius-lg);
   border: 1px solid var(--edge);
   border-bottom: 1px solid var(--edge);
-  /* Perf: blur radius kept small — large blur is expensive on Android WebView. */
+  /* Small blur radius: large ones are expensive on Android. */
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
 }
 
@@ -1913,26 +1301,14 @@ pre.yc-code code {
   align-self: center;
   width: fit-content;
   max-width: 95%;
-  /* Match the input-bar-container rounding in floating mode (--radius-lg)
-     so the top status pill and the bottom input pill share the same corner
-     curve instead of the status bar reading as a more aggressive full pill. */
+  /* Same corner as the input pill. */
   border-radius: var(--radius-lg);
-  /* No background override — let the base .status-bar / [data-wallpaper] .status-bar
-     rules cascade through so wallpaper themes keep translucency + injected
-     backdrop-filter. Previously `background: var(--panel)` here made the
-     floating pill fully opaque on wallpaper themes, killing the glassmorphism
-     that the header bar retained. */
+  /* No background here: a panel fill killed the glass on wallpaper themes. */
   border: 1px solid var(--edge);
   padding: 2px 12px;
-  /* Bottom margin mirrors the gap between the input-bar and status-bar outer
-     containers (input-bar margin-bottom 6px + this element's margin-top 4px
-     = 10px) so the status bar sits off the window edge with symmetric
-     breathing room in floating chrome. Applies to every theme that opts into
-     chrome-style: "floating" — no per-theme override required. */
+  /* Symmetric breathing room below the status bar. */
   margin: 4px auto 10px;
-  /* Clip child widgets (model pill, mode chips, rate-limit pills, etc.) to the
-     rounded edge so their own backgrounds/borders never poke past the curve.
-     Safe here: the floating status-bar has no outer box-shadow to lose. */
+  /* Clip chips to the rounded edge. */
   overflow: hidden;
 }
 
@@ -1941,14 +1317,9 @@ pre.yc-code code {
   border-radius: var(--radius-lg);
   border: 1px solid var(--edge);
   border-top: 1px solid var(--edge);
-  /* Perf: blur radius kept small — large blur is expensive on Android WebView. */
+  /* Small blur radius: large ones are expensive on Android. */
   box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.15);
-  /* Clip children (quick chips, attachments, textarea) to the rounded edge.
-     Without this, when chrome-style=floating is active but input-style is NOT
-     floating (e.g., default / terminal / minimal), the [data-input-style=
-     "floating"] rule that supplies overflow:hidden never fires, and children
-     spill past the rounded corners. Outer box-shadow renders outside the
-     element, so this clip does not affect the shadow above. */
+  /* Needed when chrome is floating but input-style is not, or children spill past the corners. */
   overflow: hidden;
 }
 
@@ -1957,13 +1328,8 @@ pre.yc-code code {
   50% { opacity: 1; }
 }
 
-/* Session strip dropdown (and FolderSwitcher, ModelPicker) — enter.
-   WHY transform, not margin-top (hitch audit 2026-11-27): margin-top is a layout property, so every frame of the
-   120 ms entrance re-laid-out the panel and re-blurred its backdrop on wallpaper themes — at the same moment the
-   menu's rows were mounting. translateY moves the same 4 px on the compositor. `to` is `transform: none` (not
-   translateY(0)), the same trick row-fade-in uses, so fill-mode: both leaves no persistent transform behind and the
-   panel's backdrop-filter is unaffected once the entrance ends. None of the three panels position themselves with a
-   transform, so nothing is overridden during the entrance. */
+/* Dropdown enter. transform, not margin-top (layout and re-blur every frame). `to` is `none` so no transform is left
+   behind. */
 @keyframes dropdown-in {
   from {
     opacity: 0;
@@ -1975,92 +1341,55 @@ pre.yc-code code {
   }
 }
 
-/* ── Phone places (2026-12-10: places as pages of the ☰ menu on a phone) ─────────────────────────────────────────
-   The ☰ menu's foot pinned to a place's foot (PhonePlaceFoot floating, from ScreenBand) would cover the screen's last
-   rows, so the screen leaves room for it; the foot measures itself into --place-foot-h. */
+/* Phone places: leave room for the pinned foot (--place-foot-h). */
 .screen-view:has(.phone-place-foot--floating) { padding-bottom: var(--place-foot-h, 0px); }
-/* WHY a top gutter (Destin, 2026-12-10: "the top margin between the header and the top of the page/games/etc container is
-   broken"): on a computer the band's own edge is the divider, so the body has no top padding; under the menu's head on a
-   phone the framed pane then sat flush against the head and covered its tapered line. The same gutter as the pane's sides.
-   !important: PageHost sets an inline 1px top padding on a phone (its clip fix), which this replaces. */
+/* Phone only: a top gutter so the framed pane clears the head. !important beats PageHost's inline padding. */
 .screen-view:has(.phone-place-foot--floating) .screen-body { padding-top: var(--frame-edge, 10px) !important; }
-/* Clear of the phone's gesture bar (here, not as a Tailwind arbitrary value: the design lint counts those). */
+/* Clear of the gesture bar (not a Tailwind arbitrary value: the design lint counts those). */
 .phone-place-foot { padding-bottom: env(safe-area-inset-bottom); }
 
-/* ── Phone pages: one motion for the menu and the places it opens ───────────────────────────────────────────────
-   WHY (Destin, 2026-12-09: Settings "feels glitchy and the animation doesn't feel uniquely tuned for the mobile
-   experience. it feels like it just links into the desktop settings slide"; "that page coming in needs to feel more
-   polished"). Before this, the menu entered with the desktop dropdown's 120 ms fade, whose `fill-mode: both` kept
-   holding `transform: none` after it ended, so the inline slide the places set never played: the menu sat still for
-   220 ms, then vanished, while Settings slid in from the LEFT under it like the desktop drawer.
-   Now the menu lives to the left of everything: it slides in from the left edge (☰, Back) and out to the left (a chat,
-   a place, ✕). A place pushed from it (Settings, Projects, a page) slides in from the right at the same speed and
-   curve, so the two edges travel together like one strip of pages; Back reverses it. The curve is the quick-start,
-   long-settle one phone systems use for page pushes. `backwards` on the way in leaves no transform behind once it
-   ends (the panel's glass needs none), `forwards` on the way out holds it off-screen until it unmounts. */
-/* The speed and curve are the motion tokens --phone-page-ms / --phone-page-ease (:root, beside --dur-switch). */
-/* WHY every part of the phone menu is pan-y, not just the panel (Destin, 2026-12-10, iPhone: the swipe that closes the
-   menu "bounces back open" half the time): the iPhone's web engine does not pass the panel's pan-y down into the
-   menu's own scrolling list, so a sideways finger there was the browser's to take, and the swipe was cut off.
-   Sideways scrollers keep their own sideways pan: .scroll-mask-x, and any row with Tailwind's overflow-x-auto/-scroll
-   (the Marketplace type chips, the Office toolbar; pre-merge review 2026-12-16: they could not be dragged sideways). */
+/* ── Phone pages: the menu lives to the left and slides from the left; a place pushed from it slides from the right with
+   the same speed and curve. `backwards` in leaves no transform (the glass needs none), `forwards` out holds it
+   off-screen until unmount. ── */
+/* Speed and curve: --phone-page-ms / --phone-page-ease. */
+/* Every part of the phone menu is pan-y: iPhone does not pass the panel's pan-y into its scrolling list, so the close
+   swipe was cut off. Sideways scrollers keep their own pan. */
 .session-menu[data-phone-menu] *:not(:is(.scroll-mask-x, .overflow-x-auto, .overflow-x-scroll)):not(:is(.scroll-mask-x, .overflow-x-auto, .overflow-x-scroll) *) { touch-action: pan-y; }
-/* The same for the screens a leftward swipe sends back to the chat (usePhonePlaceSwipe). Games keep every touch. */
+/* Same for screens a leftward swipe sends back (not Games). */
 html[data-phone-swipe] :is(.screen-view, .phone-page-shell, [data-swipe-away]) *:not(:is(.scroll-mask-x, .overflow-x-auto, .overflow-x-scroll)):not(:is(.scroll-mask-x, .overflow-x-auto, .overflow-x-scroll) *):not(.game-panel *):not(canvas):not(iframe) { touch-action: pan-y; }
 @keyframes phone-menu-in { from { transform: translateX(-100%); } to { transform: none; } }
-/* --menu-drag-x: where a swipe let go (usePhoneMenuSwipe), so the slide out continues from the finger. */
+/* --menu-drag-x: where the swipe let go, so the slide continues from the finger. */
 @keyframes phone-menu-out { from { transform: translateX(var(--menu-drag-x, 0px)); } to { transform: translateX(-100%); } }
-/* Settings pushed from the menu: it comes in from the right and leaves to the right (Back), never the desktop
-   drawer's left-hand slide. Its transition, not a keyframe, because the panel stays mounted while closed. The class is
-   set only in the phone layout (usePhoneLayout: an unfolded phone is wider than 640px and keeps it). */
+/* A transition, not a keyframe: the panel stays mounted while closed. Phone layout only. */
 .phone-page-shell {
   transition-duration: var(--phone-page-ms) !important;
   transition-timing-function: var(--phone-page-ease) !important;
 }
-/* ── The phone page surface (Destin, 2026-12-14, round 2 of deck phone-page-surface: "marketplace has a real background
-   below the blur, while everything else has the chat behind. on mobile this should be consistent ... pre-blurred
-   backgrounds that exactly match the current marketplace background ... so chats are never visible in the background").
-   Every phone page (Sessions, Projects, Pages, Marketplace, Library, Settings, the first-session screen) has:
-     1. a SOLID base, the panel colour, so the chat is never seen through a page (nor through the drawer rising over it);
-     2. on a wallpaper theme, Marketplace's own pre-blurred wallpaper copy laid over it (WallpaperBackdrop, z-index -1,
-        painted once, never a live blur: no backdrop-filter anywhere on a phone page).
-   The page must be a stacking context (fixed + z-index) so the backdrop sits between its fill and its content.
-   !important: the layouts make .screen-view transparent and the Sessions menu see-through, and the theme engine blurs
-   every .glass-overlay / .settings-drawer; none of that may differ between tabs. */
+/* ── Every phone page: a SOLID panel base (chat never shows through) and, on wallpaper themes, Marketplace's pre-blurred
+   copy (painted once; no backdrop-filter on phone pages). Must be a stacking context. !important so layouts and the
+   theme engine cannot make tabs differ. ── */
 .phone-page, [data-chrome-style] .screen-view.phone-page { background-color: var(--panel) !important; }
 .phone-page, .phone-page::before { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
-/* The veil under the page's content, over its pre-blurred wallpaper (WallpaperBackdrop): only on a phone page, so the wide
-   Marketplace and Library keep the wallpaper as it was. 58% of the panel colour keeps the picture and the text legible. */
+/* Veil over the backdrop; phone pages only. */
 .phone-page-veil { display: none; }
 .phone-page .phone-page-veil { display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none; background-color: color-mix(in srgb, var(--panel) 58%, transparent); }
 .phone-page::before { display: none !important; }
-/* The tab bar has no fill of its own, so a page must END above it (Destin, 2026-12-14, build 28: "i can still see the
-   marketplace behind the drawer when its closed"). .screen-view pages (Projects, Pages, Games) already do this through the
-   rule above; Marketplace and Library are plain fixed boxes, so the same room is reserved for them here. */
+/* The tab bar has no fill, so Marketplace and Library end above it too. */
 .phone-page:has(> .phone-place-foot--floating) { padding-bottom: var(--place-foot-h, 0px); }
-/* Settings: the shell is the page; the drawer inside it paints nothing, so the backdrop shows through. */
+/* The drawer paints nothing: the shell is the page. */
 .phone-page .settings-drawer { background-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
-/* A tab switch (the phone's tab bar, components/header/phone-tabs.ts) swaps screens in place, with no slide (Destin,
-   2026-12-10: the bottom buttons made "the whole screen like flicker/reset breifly before the new page slides in").
-   The attribute is set only for the moment of the switch, so ☰ from the chat and ✕ back to it still slide. */
+/* Tab switches swap in place with no slide (the attribute lasts only for the switch). */
 html[data-phone-tab] .session-menu,
 html[data-phone-tab] .screen-view { animation: none !important; }
 html[data-phone-tab] .phone-page-shell { transition: none !important; }
-/* The tab bar's rise (PhoneTabBar): the tabs slide up and the row of Games and pinned pages under them comes into view,
-   while the page above is pushed up under its header by the same distance (both moved by script, frame by frame). The
-   bar clips everything below its own bottom edge (so the hidden row never shows) but nothing above its top (so the
-   raised tabs do). WHY no fill of its own (Destin, 2026-12-10: "it should not be opaque ... it should keep the same
-   color/glass effect"): the tiles keep their usual glass, and since the page moves out of the way there is nothing
-   under the raised bar to show through it. */
+/* The tab bar's rise is scripted; clip below, not above. No fill: tiles keep their glass. */
 .phone-tab-bar { clip-path: inset(-100vh 0 0 0); }
 @media (prefers-reduced-motion: reduce) {
   .session-menu, .screen-view { animation-duration: 1ms !important; }
   .phone-page-shell { transition-duration: 1ms !important; }
 }
 
-/* The phone bar's ☰ + name button (HeaderBar). It rests in an inset box like the files and terminal buttons, so per
-   the hover/press ladder (motion.css) it hovers to `edge` and presses one step past it. The press also shrinks it a
-   touch, quickly, so a finger feels the tap land; it springs back on release. Reduced motion keeps the colour only. */
+/* The ☰ + name button follows the inset-control ladder, plus a small press shrink. */
 .phone-name-button {
   transition: background-color var(--dur-hover) var(--ease-reveal), transform 120ms var(--ease-out);
 }
@@ -2072,36 +1401,18 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   .phone-name-button:active { transform: none; }
 }
 
-/* Round 4 (Destin: "lights can probably fade away in expanded view"): the
-   list itself shows every session's status while it is open. */
+/* The open list shows statuses itself. */
 .session-name-stack:has([data-menu-open]) .session-lights { opacity: 0; }
 
-/* WHY (overview deck V-5, Destin 2026-11-14: "names should be truncated with ... if too long to
-   fit"): everywhere else a long pill name fades out, because the label's width animates and an
-   ellipsis would jump mid-animation. The narrow bar shows ONE name that never animates, so here
-   it ends in "…" instead of a fade. */
+/* The phone bar shows one name that never animates, so it ends in "…" not a fade. */
 .session-name-stack .session-pill__label { -webkit-mask-image: none; mask-image: none; }
 .session-name-stack .session-pill__name { width: auto; padding-right: 0; overflow: hidden; text-overflow: ellipsis; }
 
-/* Phone pill row, round 3 (Destin: "every single element in that bottom row
-   appears to have a unique style/size/height/roundness"). Every chip in the
-   compact row gets ONE shape: same height, corner, padding, text size. A chip
-   keeps only its colour where the colour means something (model brand,
-   permission mode, a helper that needs you). The class is set on the phone
-   layout's pill row (StatusBar `compact`). */
+/* Phone pill row: one shape for every chip; colour only where it means something. */
 .status-row-uniform .border,
 .status-pencil-uniform {
-  /* Round 4 (Destin: "the spacing is very weird … compared to the
-     journal/inbox/etc chips"): the shortcut chips' own measures — rounded-md,
-     px-2.5 (QuickChips.tsx) — so the two rows line up. WHY 2rem, not 1.5rem
-     (rebase onto master, 2026-11-11): master made the chips finger-sized (h-8)
-     on every touch screen AND every narrow window (device.ts fingerSized()), and
-     this row only exists in a narrow window, so the chips there are always h-8. */
-  /* WHY 1.25rem now (record deck R-3, 2026-11-14): Destin, "making the chips vertically
-     shorter/smaller. by a lot". 32px -> 20px; the row no longer matches the shortcut chips'
-     height, and a 20px pill is under finger size (master's fingerSized() asks h-8). */
-  /* Round 6 (Destin: "just a smidge taller so everything is still touch friendly"): 24px, the
-     same as the quick chips in this row's practice layout. */
+  /* The shortcut chips' measures, so the rows line up. */
+  /* 24px: still touch friendly. */
   height: 1.5rem;
   min-width: 1.5rem;
   border-radius: var(--radius-md, 12px);
@@ -2115,27 +1426,16 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   box-sizing: border-box;
 }
 
-/* The status row's pencil is a square, not a labelled pill (round 6, Destin: "the edit icon is
-   broken"): the shared side padding left a 20px-wide box ~4px of room for its picture. */
+/* The pencil is square: shared side padding left no room for its icon. */
 .status-pencil-uniform { width: 1.5rem; padding: 0; }
 
-/* Session strip dropdown — row stagger entrance.
-   Uses transform: none in `to` (not translateY(0)) so fill-mode: both
-   doesn't leave a persistent compositing layer on each row.
-   Rows don't have backdrop-filter, so transform during animation is safe. */
+/* Row stagger. `to` is `none` so no layer is left behind. */
 @keyframes row-fade-in {
   from { opacity: 0; transform: translateY(-4px); }
   to   { opacity: 1; transform: none; }
 }
 
-/* Hover hint entrance.
-   WHY it exists (Destin, live deck L-3, 2026-09-10): sweeping the pointer along
-   a row of chips made hints pop in and out instantly, because a neighbour opens
-   with no wait once the row is warm. He asked for "slightly more of a delay/fade
-   in when moving across buttons next to each other" — the short warm delay is in
-   Tooltip.tsx, and this is the fade half. No transform: the bubble is a
-   .layer-surface, which can carry a backdrop-filter, and animating transform on
-   one forces a compositing layer per hint. */
+/* Tooltip fade (the warm delay is in Tooltip.tsx). No transform: it would force a layer on a blurred surface. */
 @keyframes tooltip-in {
   from { opacity: 0; }
   to   { opacity: 1; }
@@ -2143,8 +1443,7 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
 
 .tooltip-in { animation: tooltip-in 110ms ease-out both; }
 
-/* Both gates, per the design guide: the app's own Reduce visual effects toggle
-   AND the OS preference. */
+/* Both gates. */
 [data-reduced-effects] .tooltip-in { animation: none; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2170,13 +1469,13 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   }
 }
 
-/* Yellow glow pulse for version pill when update is available */
+/* Update-available pulse. */
 @keyframes version-glow {
   0%, 100% { box-shadow: 0 0 4px rgba(234, 179, 8, 0.3); }
   50% { box-shadow: 0 0 10px rgba(234, 179, 8, 0.6); }
 }
 
-/* Touch device: make hover-revealed elements always visible */
+/* Touch: hover-revealed stays visible. */
 @media (pointer: coarse) {
   .group:hover .hover-reveal,
   .group\/row:hover .hover-reveal {
@@ -2184,9 +1483,7 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   }
 }
 
-/* Flowing keyword animation — applied to ultrathink / ultraplan / plan /
-   brainstorm in the chat input overlay and user bubbles. Colors pull from
-   the active theme so every theme gets a coherent look. */
+/* Flowing keyword animation (ultrathink, plan…), themed. */
 @keyframes flowing-word-pan {
   0%   { background-position: 0% 50%; }
   100% { background-position: 200% 50%; }
@@ -2203,40 +1500,16 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
           background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  /* Perf: plays twice on appearance, then settles — NOT infinite.
-     This animates background-position, which no compositor trick can make
-     cheap: the text has to be re-rasterized on the main thread every frame.
-     Both escapes were measured and both failed — `will-change: background-
-     position` gave 43.0% vs 43.8%, and forcing a real layer with
-     `will-change: transform` gave 65.9% vs 66.1%. steps() quantization (the
-     fix used for the opacity animations, see .animate-pulse) helps less here
-     because this property is main-thread painted — steps(24) still measured
-     ~40% — so for this effect the right shape is: play, then STOP.
-     One visible keyword cost ~44-66% of one CPU core, forever, and a chat
-     full of user messages is the app's most common state.
-     Two iterations keeps what the effect is actually for — drawing the eye to
-     a keyword as the message arrives — and then stops, at which point the cost
-     is exactly zero. `fill-mode` is deliberately left at `none` so it settles
-     back to the static start gradient, which is legible (screenshot-checked).
-     See docs/archive/investigations/2026-07-30-idle-cpu-burn.md */
+  /* Plays twice then stops, never infinite: background-position repaints text on the main thread every frame (~44-66% of
+     a core per keyword); will-change and steps() barely help. docs/archive/investigations/2026-07-30-idle-cpu-burn.md */
   animation: flowing-word-pan 3s linear 2;
-  /* NOTE: font-weight intentionally omitted here. In the chat input mirror the
-     keyword renders bolder than the same characters in the transparent
-     textarea above it, which widens the keyword in the mirror only and
-     pushes every following character off the caret. Bold is scoped to the
-     user bubble rule below, where there's no textarea layered over it. */
+  /* No font-weight here: bold in the input mirror would push the caret out of line. */
 }
-/* Perf: the gradient pan repaints every frame, forever, for every keyword in
-   scrollback. Pause it while the bubble is scrolled out of view — ChatView's
-   IntersectionObserver removes `.in-view` from offscreen timeline entries on
-   every theme. The chat-input mirror isn't inside a timeline entry, so the
-   keyword being typed keeps animating. */
+/* Pause off screen. The input mirror is not a timeline entry, so typing still animates. */
 .timeline-entry:not(.in-view) .flowing-word {
   animation-play-state: paused;
 }
-/* Inside user bubble the surface is bg-accent, so --accent disappears into
-   the background. Flow between on-accent shades instead. Bold is safe here
-   because user bubbles have no layered textarea — nothing to stay in sync with. */
+/* --accent vanishes on an accent bubble. Bold is safe here (no textarea over it). */
 .user-bubble .flowing-word {
   background-image: linear-gradient(
     90deg,
@@ -2246,82 +1519,34 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   );
   font-weight: 600;
 }
-/* Stop the keyword gradient when motion is reduced, by OS preference or by the
-   app's own Reduced Effects setting.
-   This one matters most for CPU: `flowing-word-pan` animates background-position,
-   which is NOT a compositable property, so unlike opacity/transform animations it
-   cannot be fixed by layer promotion (`will-change` was measured at 43.0% vs 43.8%
-   — no help). The text repaints on the renderer main thread every frame, and a
-   single visible keyword measured ~43% of one CPU core on a 180Hz panel.
-   `.timeline-entry:not(.in-view)` already pauses offscreen keywords; this covers
-   the on-screen ones, which is the app's most common state (a chat full of user
-   messages). See docs/archive/investigations/2026-07-30-idle-cpu-burn.md.
-   Duplicated selector rather than one rule because CSS cannot combine an
-   attribute selector with a media query — see the Reduced Effects note above
-   .model-load-track. */
+/* Stop for reduced motion, either gate. */
 [data-reduced-effects] .flowing-word { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .flowing-word { animation: none; }
 }
 
-/* Fix: the chat input's <textarea> has color:transparent so the flowing-
-   keyword mirror div shows through. But browsers override color:transparent
-   during selection — selected textarea text paints in the selection fg
-   color and you'd see a second copy of the text on top of the mirror.
-   Force selected text to stay transparent; keep an accent-tinted selection
-   rectangle so highlighting is still visible over the mirror. */
+/* Selection would paint the transparent textarea's text over the mirror: keep it transparent. */
 .input-bar-textarea::selection {
   color: transparent;
   -webkit-text-fill-color: transparent;
   background: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Framed-shell layout — artifact drawer integration (Task 6.2)
-
-   When the Session Drawer is open, the chat region and drawer sit side by
-   side in a horizontal row.  Thin edge strips (--frame-edge wide) filled
-   with --panel create the "picture frame" effect: the panel color from the
-   HeaderBar/StatusBar visually extends down the left edge, between the two
-   panes, and down the right edge so the chat and drawer appear inset.
-
-   Floating themes opt out via [data-theme-layout='floating'] — edge fills
-   are hidden and the shell background becomes transparent, so wallpaper or
-   glassmorphism themes still show through correctly.
-   ═══════════════════════════════════════════════════════════════════════════ */
+/* ═══ Framed shell: with the drawer open, thin --frame-edge strips of panel make a picture frame around the panes.
+   Floating themes hide them. ═══ */
 
 :root {
   --chat-float-gap: 0.375rem; /* the shared stack gap above the input bar — see .chat-scroll */
   --input-edge-inset: 0px;
   --frame-edge: 10px;
   --frame-corner: 12px;
-  /* WHY --edge-card: fills barely differ between layers on every theme (measured), so the outline carries it; theme --edge-dim vanished on glass themes. Less fg than --edge-strong so cards never read as buttons. */
+  /* Fills barely differ between layers, so the outline carries cards; less fg than --edge-strong so they are not read as
+     buttons. */
   --edge-card: color-mix(in srgb, var(--edge) 82%, var(--fg) 18%);
-  --edge-strong: color-mix(in srgb, var(--edge) 65%, var(--fg) 35%); /* outline border visible on every theme — glass packs' own --edge can near-vanish over their wallpaper */
-  /* ── Motion vocabulary (2026-08-31; Destin picked "Soft" 2026-09-02) ──
-     Three curves and three durations, so related motion in the session
-     strip and on session switch reads as one decision instead of six.
-       --ease-reveal  a plain ease, for things that OPEN: a name revealing,
-                      a hover, a colour. Gentle start, gentle stop.
-       --ease-out     decelerates fast, for things that must LEAD: a wide
-                      neighbour stepping aside for a dragged pill, a hover
-                      scaling up, the All Sessions menu dropping in. (A DOT
-                      stepping aside does not animate at all — it is hidden
-                      while it moves; see .session-pill--veiled.)
-       --ease-settle  a released pill gliding the last few px home.
-     NO OVERSHOOT on any width-like property: a spring on the pill sent the
-     whole row past its destination and back ("much too bouncy/aggressive").
-     Overshoot is allowed on the switch arrival's transform (see
-     @keyframes switch-arrival), which is why its curve is not a token here.
-
-     Deliberately in this theme-independent :root block, NOT in the
-     `[data-theme=...]` palette blocks above: a community theme that only
-     redefines colors must not be able to accidentally drop the app's motion.
-
-     These are for TRANSIENT, gesture-triggered motion only (a click, a
-     hover-in, a session switch). Anything that animates perpetually keeps
-     steps() timing — see the frame-budget note at the top of this file and
-     tests/animation-css-budget.test.ts. */
+  --edge-strong: color-mix(in srgb, var(--edge) 65%, var(--fg) 35%); /* Visible on every theme. */
+  /* ── Motion vocabulary. --ease-reveal: things that open. --ease-out: things that must lead. --ease-settle: a released
+     pill. No overshoot on width-like properties. In this theme-independent block so a colour-only theme cannot drop it.
+     Transient motion only; perpetual keeps steps(). ── */
   --ease-reveal: cubic-bezier(0.25, 0.1, 0.25, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-settle: cubic-bezier(0.25, 0.1, 0.25, 1);
@@ -2331,49 +1556,15 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   /* A phone page push (the menu and the places it opens): globals.css → "Phone pages". */
   --phone-page-ms: 300ms;
   --phone-page-ease: cubic-bezier(0.32, 0.72, 0, 1);
-  /* Bottom chrome height INCLUDING the soft keyboard. The chrome-glass cutout
-     polygon is anchored to the bottom of the layout viewport, which does not
-     shrink when the keyboard opens (interactive-widget=resizes-visual) — so a
-     cutout using --bottom-chrome-height alone stayed at the window bottom while
-     .bottom-float translated up by --vvp-offset, visually detaching the input
-     and status bars from the frame. Use this anywhere the cutout geometry must
-     follow the lifted chrome. Do NOT fold --vvp-offset into
-     --bottom-chrome-height itself: .chat-scroll and .jump-to-bottom already add
-     it explicitly and would double-count. */
+  /* Includes the keyboard, for the frame cutout. Do NOT fold --vvp-offset into --bottom-chrome-height: others add it
+     themselves. */
   --bottom-chrome-total: calc(var(--bottom-chrome-height, 5rem) + var(--vvp-offset, 0px));
-  /* Width of the framed-shell's right pane (artifact drawer OR game pane).
-     The artifact drawer uses the 480px default; App overrides it to a narrower
-     value when the game pane is the active right pane. Referenced by both
-     .drawer-pane (width) and chrome-glass--drawer-open (cutout offset) so the
-     frosted-chrome cutout always matches the actual pane width.
-     User-resized drawer widths arrive via --drawer-width on <html>
-     (ThemeProvider / drawer-width.ts) — App.tsx points --right-pane-width at
-     it when the artifact drawer is the active right pane. */
+  /* Right pane width (drawer or games); used by .drawer-pane and the cutout so they match. */
   --right-pane-width: 480px;
 }
 
-/* ─── Single chrome-glass surface ─────────────────────────────────────
-   ONE element provides the chrome surface (panel color, plus backdrop
-   blur in wallpaper themes) for the entire framed-shell. Mix-blend-mode
-   cutouts inside punch out a rounded-rectangle hole at the chat-pane
-   position (and another at drawer-pane when open). This replaces the
-   prior tiled-elements design (header-bar / frame-edge / frame-divider
-   / drawer-pane / corner-pseudos each carrying their own translucent
-   panel + backdrop-filter), which produced visible seams at non-integer
-   zoom levels — subpixel-overlap regions composited darker (double
-   translucent + double blur), subpixel-gap regions showed sharp
-   wallpaper bleed-through. One element = one backdrop-filter = one
-   uniform tone across the entire chrome.
-
-   z-index: 10 keeps chrome-glass ABOVE chat content (so its backdrop-
-   filter blurs the chat content scrolling under the chrome — the
-   frosted-glass effect we want) but BELOW the interactive chrome bars
-   at z-20 (HeaderBar, InputBar, StatusBar — they paint their buttons
-   on top of the chrome surface).
-
-   Floating chrome themes (full or partial) hide chrome-glass; their
-   header/input/status pills carry their own bg + backdrop-filter,
-   since there's no continuous frame chrome to merge into. */
+/* ─── The single chrome-glass surface: ONE element with ONE backdrop-filter for the framed chrome (tiled ones showed
+   seams at non-integer zoom). z-10: above chat so it blurs it, below the z-20 bars. Floating chrome hides it. ─── */
 .chrome-glass {
   position: absolute;
   inset: 0;
@@ -2381,97 +1572,57 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   pointer-events: none;
   background-color: var(--panel);
 
-  /* --chat-right-offset is the distance from the window's right edge to
-     the right edge of the chat-pane cutout. It's --frame-edge by default
-     (chat extends to the right outer chrome strip) and grows when the
-     drawer is open to leave room for the drawer + frame-divider. The
-     polygon below references it instead of hard-coding which edge to
-     use, so the drawer-open variant only has to redeclare this var. */
+  /* Right edge of the chat cutout; grows with the drawer. */
   --chat-right-offset: var(--frame-edge);
 
-  /* clip-path: polygon() defines the chrome donut shape directly.
-     Outer rectangle (clockwise) + inner rounded rectangle (counter-
-     clockwise) uses CSS's default nonzero fill rule to "subtract" the
-     inner from the outer — chrome-glass renders only in the donut
-     region around the chat-pane. backdrop-filter (applied via theme-
-     engine) only takes effect where chrome-glass actually renders, so
-     the chat-pane area shows the wallpaper sharp.
-
-     Each inner corner is approximated with 3 intermediate points on the
-     quarter-circle arc using CSS cos()/sin() (Chromium 111+). 5 points
-     per corner total (2 endpoints shared with adjacent sides + 3
-     intermediates at 22.5° steps) is visually smooth at --frame-corner
-     = 12px without bloating the polygon list.
-
-     For drawer-pane's rounded corners: we DON'T add a second cutout
-     here. Drawer-pane has its own border-radius and sits on top of
-     chrome-glass (in the chrome region, not inside the chat cutout).
-     Where drawer-pane's rounded corners "cut into" the rectangle,
-     drawer-pane doesn't paint — chrome-glass shows through with the
-     same panel + blur as the rest of the chrome, naturally wrapping
-     the drawer.
-
-     This replaced an earlier mix-blend-mode: destination-out approach
-     that was a bad diagnosis — destination-out is a Porter-Duff
-     compositing operator, NOT a CSS mix-blend-mode value, so the
-     browser silently ignored it and the "cutout" black background
-     rendered straight through. */
+  /* The donut: outer rectangle clockwise, inner rounded one counter-clockwise (nonzero fill), corners as arc points. No
+     second cutout for the drawer: it sits on top with its own radius. (mix-blend-mode destination-out does not exist.) */
   clip-path: polygon(
-    /* OUTER rectangle, clockwise */
+    /* outer, clockwise */
     0 0, 100% 0, 100% 100%, 0 100%, 0 0,
 
-    /* INNER rounded rectangle, counter-clockwise */
-    /* top side, right end (to the left of TR corner radius) */
+    /* inner, counter-clockwise */
+    /* top side, right end */
     calc(100% - var(--chat-right-offset) - var(--frame-corner)) var(--top-chrome-height, 3rem),
-    /* top side, left end (to the right of TL corner radius) */
+    /* top side, left end */
     calc(var(--frame-edge) + var(--frame-corner)) var(--top-chrome-height, 3rem),
 
-    /* TL corner arc, intermediate points at 247.5°, 225°, 202.5° */
+    /* TL arc */
     calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(247.5deg))) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(247.5deg))),
     calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(225deg))) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(225deg))),
     calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(202.5deg))) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(202.5deg))),
 
-    /* left side, top end (below TL corner radius) */
+    /* left side, top */
     var(--frame-edge) calc(var(--top-chrome-height, 3rem) + var(--frame-corner)),
-    /* left side, bottom end (above BL corner radius) */
+    /* left side, bottom */
     var(--frame-edge) calc(100% - var(--bottom-chrome-total) - var(--frame-corner)),
 
-    /* BL corner arc, intermediates at 157.5°, 135°, 112.5° */
+    /* BL arc */
     calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(157.5deg))) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(157.5deg) - 1)),
     calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(135deg))) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(135deg) - 1)),
     calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(112.5deg))) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(112.5deg) - 1)),
 
-    /* bottom side, left end (to the right of BL corner radius) */
+    /* bottom, left end */
     calc(var(--frame-edge) + var(--frame-corner)) calc(100% - var(--bottom-chrome-total)),
-    /* bottom side, right end (to the left of BR corner radius) */
+    /* bottom, right end */
     calc(100% - var(--chat-right-offset) - var(--frame-corner)) calc(100% - var(--bottom-chrome-total)),
 
-    /* BR corner arc, intermediates at 67.5°, 45°, 22.5° */
+    /* BR arc */
     calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(67.5deg) - 1)) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(67.5deg) - 1)),
     calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(45deg) - 1)) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(45deg) - 1)),
     calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(22.5deg) - 1)) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(22.5deg) - 1)),
 
-    /* right side, bottom end (above BR corner radius) */
+    /* right side, bottom */
     calc(100% - var(--chat-right-offset)) calc(100% - var(--bottom-chrome-total) - var(--frame-corner)),
-    /* right side, top end (below TR corner radius) */
+    /* right side, top */
     calc(100% - var(--chat-right-offset)) calc(var(--top-chrome-height, 3rem) + var(--frame-corner)),
 
-    /* TR corner arc, intermediates at -22.5°, -45°, -67.5° */
+    /* TR arc */
     calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(-22.5deg) - 1)) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(-22.5deg))),
     calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(-45deg) - 1)) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(-45deg))),
     calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(-67.5deg) - 1)) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(-67.5deg))),
 
-    /* Explicit close back to inner start (TR arc end at -90°, = top side
-       right end = first inner point above). Without this, the implicit
-       polygon close jumps from the last TR intermediate directly to (0,0),
-       which leaves a stray diagonal segment that distorts the TR arc
-       visually. The other three corners get away without an explicit
-       closer because their arc endpoints are already in the polygon list
-       as the start of the next side; TR's endpoint is the inner start,
-       which appears at the TOP of the list, not the bottom — so we
-       repeat it here. The implicit close from this point back to (0,0)
-       exactly cancels the forward connector (0,0)→(R-C,T) at the top of
-       the inner section in winding-number terms. */
+    /* Repeat the inner start: TR's end point is listed at the top, and the implicit close would leave a stray diagonal. */
     calc(100% - var(--chat-right-offset) - var(--frame-corner)) var(--top-chrome-height, 3rem)
   );
 }
@@ -2483,137 +1634,49 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   display: none;
 }
 
-/* 'float' chrome deliberately does NOT take the `display: none` above.
-   `display: none` does not stop the element PAINTING here: the browser promotes
-   an element carrying a clip-path to its own stacking context, and in the
-   workbench it leaked a visible hairline down the right edge of the window
-   (measured 2026-09-20). It also has to stay in the tree, because chrome-glass
-   owns the `--top-chrome-bottom` / `--bottom-chrome-height` custom properties
-   that the header veil and every chat float read.
-   Instead the donut simply stops painting: the same clip-path with all four
-   strips collapsed onto the top edge. Nothing is drawn, nothing is promoted,
-   and no variable the rest of the layout depends on moves.
-   The rest of this mode is in styles/float-chrome.css. */
-[data-chrome-style='float'] .chrome-glass,
-[data-chrome-style='float'] .app-mockup .chrome-glass {
+/* 'float' does NOT use display:none: the clip-path element is promoted and leaked a hairline, and it owns
+   --top-chrome-bottom / --bottom-chrome-height that others read. The donut is collapsed instead. */
+[data-chrome-style='float'] .chrome-glass {
   background-color: transparent !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   clip-path: polygon(0 0, 100% 0, 100% 0, 0 0);
 }
 
-/* When a right pane (artifact drawer OR game pane) is open, the chat
-   cutout's right edge shifts left to leave room for: outer right frame-edge +
-   pane width + frame-divider = 2*frame-edge + --right-pane-width. The polygon
-   shape stays identical (rounded corners and all) — only --chat-right-offset
-   changes. The pane's own border-radius creates its rounded corners;
-   chrome-glass shows through where those rounded edges cut into the
-   rectangle. */
+/* With a right pane open only the offset changes: 2*frame-edge + --right-pane-width. */
 .chrome-glass--drawer-open {
   --chat-right-offset: calc(var(--frame-edge) * 2 + var(--right-pane-width, 480px));
 }
 
-/* ─── Terminal-view frame insets (computer terminal layout only) ─────────
-   Scoped to [data-term-layout="computer"] (device.ts: the computer app and, since 2026-11-10, a mouse laptop's
-   browser) because the bottom-chrome collapse below happens only there (App.tsx, phoneTerminalLayout());
-   on a phone or touch browser the input bar stays visible in terminal view, so
-   --bottom-chrome-height is a real measured height and must not be overridden.
-
-   TOP inset: Claude Code wipes the screen (\e[2J) and repaints its UI from
-   row 1 with absolute cursor positioning, so a new session's banner always
-   renders at the top of the viewport — which sat behind the overlaid header.
-   Start the terminal viewport below the header instead. Applied in BOTH views
-   (TerminalView reads --terminal-top-inset directly) so the terminal keeps one
-   stable size — a view-gated inset would resize the PTY on every toggle and
-   ConPTY would re-emit its buffer (duplicated chrome). = header height.
-   BOTTOM edge: in chat view the ~5rem input+status chrome holds the donut's
-   bottom cutout well above the window bottom, so the frame reads as closed. In
-   terminal view the bottom chrome collapses to 0 (App.tsx sets the bottom
-   wrapper to width:0/height:0), so --bottom-chrome-height measures 0 and the
-   cutout runs to 100% — the left/right edges dead-end at the window bottom with
-   no closing edge. Give the donut a --frame-edge-thick bottom strip so the
-   bottom matches the sides, and inset the terminal content by the same amount
-   so xterm's last row isn't painted over. Floating-chrome themes have no frame
-   chrome (chrome-glass is display:none), so they opt out of the bottom strip. */
-/* WHY the TOP inset is on every platform, not only Electron (Destin, 2026-11-03: "the top of the terminal in a new
-   session on the phone seems to sink under the header a bit in a way i think we've resolved on pc"): the phone and a
-   remote browser overlay the same header, and measured on a Z Flip7 the terminal started at y=0 under a 40px header.
-   Only the BOTTOM collapse below is Electron-only; the top inset never depended on it. */
+/* ─── Terminal-view frame insets (computer terminal layout only: elsewhere the input bar stays visible). TOP: Claude
+   Code repaints from row 1, which sat under the header; applied in BOTH views so the terminal never resizes on toggle
+   (ConPTY re-emits its buffer). BOTTOM: the chrome collapses to 0, leaving the frame open, so the donut gets a
+   --frame-edge strip and the grid is inset by it. ─── */
+/* The TOP inset is on every platform; only the bottom collapse is computer-only. */
 html {
   --terminal-top-inset: var(--top-chrome-bottom, 3rem);
 }
-/* SIDE inset: framed themes paint --frame-edge-wide chrome strips down the left
-   and right (via chrome-glass). The chat pane is inset by those edges through
-   the framed-shell flex layout, but the terminal is a separate full-width layer,
-   so its edge columns get clipped by the strips. Inset the terminal content by
-   --frame-edge on framed themes to match. Theme-driven (not view-driven) so the
-   terminal stays one width across chat/terminal toggles — no ConPTY reflow.
-   Floating themes have no side chrome, so they keep the default 0. */
+/* SIDE inset on framed themes, so edge columns are not clipped. Theme-driven, so no reflow on toggle. */
 html[data-term-layout="computer"] body:not([data-chrome-style="floating"]):not([data-input-style="floating"]) {
   --terminal-side-inset: var(--frame-edge);
-  /* BOTTOM inset (theme-driven like --terminal-side-inset, NOT view-gated):
-     lifts the xterm grid above the bottom frame strip on framed themes so the
-     last row isn't painted under chrome-glass's donut edge. Set in BOTH views
-     so the terminal is one stable height across chat/terminal toggles — a
-     view-gated inset would resize the PTY per toggle and ConPTY would re-emit
-     its buffer. In chat view the terminal is visibility:hidden anyway, so the
-     extra 10px is invisible. Consumed by TerminalView's container `bottom`.
-     NOTE: a plain .app-content margin-bottom does NOT work here — TerminalView
-     + TerminalRightSlot are position:absolute; inset:0, anchored to .app-
-     content's PADDING box, so a margin never moves them (the strip stayed
-     hidden under xterm — the original 9d886d95 fix targeted the wrong
-     mechanism). Floating themes have no bottom strip → 0. */
+  /* BOTTOM inset, both views. A margin on .app-content does not work: TerminalView is absolute inside its padding box. */
   --terminal-bottom-inset: var(--frame-edge);
 }
 html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   --bottom-chrome-height: var(--frame-edge);
-  /* ALSO override --bottom-chrome-total here. The base rule only sets
-     --bottom-chrome-height, expecting the base --bottom-chrome-total (defined
-     at :root scope as calc(--bottom-chrome-height + --vvp-offset)) to pick the
-     new height up. It does NOT: the inline `--bottom-chrome-height: 0px` that
-     useChromeMeasurements writes on <html> in terminal view (the bottom bar
-     collapses to height 0) is the value --bottom-chrome-total's var()
-     substitution resolves against, so the donut's bottom edge computed to
-     calc(0px + 0px) and the bottom frame strip never painted — the left/right
-     edges dead-ended at the window bottom (verified via CDP 2026-07-21:
-     --bottom-chrome-height computed 10px while --bottom-chrome-total computed
-     calc(0px + 0px) on the same element). Setting both vars at the SAME
-     specificity on the SAME element makes the substitution resolve 10px. */
+  /* Set --bottom-chrome-total too, on the SAME element: inherited from :root it resolves against the inline 0px and the
+     bottom strip never paints. */
   --bottom-chrome-total: calc(var(--frame-edge) + var(--vvp-offset, 0px));
 }
-/* Welcome screen's bare frame (P-6): same donut as terminal view — header on
-   top, --frame-edge strips down the sides, and a bottom band. Without this
-   the polygon would reserve the 5rem --bottom-chrome-height fallback for an
-   input bar the welcome screen doesn't have, painting a thick empty band.
-   Both vars set on the same element for the same substitution reason as the
-   terminal rule above. Not gated on platform: Android/remote have no window
-   chrome but do have the frame, exactly as their terminal view does.
-   BOTTOM BAND = HEADER HEIGHT (Destin 2026-08-27: "make the bottom border the
-   same width as the top border"). The welcome screen has no input bar, so the
-   only thing closing the frame at the bottom is this strip; at --frame-edge
-   (10px) it read as a hairline under a ~48px header and the frame looked
-   lopsided. --top-chrome-height is published on <html> by useChromeMeasurements
-   from the same headerRef this branch renders, so the band tracks the header
-   whatever a theme sizes it to. NOT --top-chrome-bottom: that includes a
-   floating header pill's margin, and floating-chrome themes hide chrome-glass
-   entirely, so there is no band to match there anyway. */
+/* Welcome screen: same donut with a bottom band as tall as the header (--top-chrome-height, not -bottom). Both vars here
+   for the same substitution reason. */
 .chrome-glass--bare {
   --bottom-chrome-height: var(--top-chrome-height, 3rem);
   --bottom-chrome-total: calc(var(--top-chrome-height, 3rem) + var(--vvp-offset, 0px));
 }
 
-/* ─── Terminal-view right-slot overlay (Bug #2) ──────────────────────────
-   TerminalRightSlot renders a framed-shell clone over the terminal so the
-   artifact drawer / game pane are visible in terminal view (their real home
-   in ChatView's framed-shell is hidden there). It sits inside .app-content and
-   spans it via inset:0; its opaque .drawer-pane paints above chrome-glass
-   (z 11 vs 10), so the chrome-glass bottom strip reads around the drawer's
-   own bottom edge — the drawer doesn't need the xterm grid's bottom inset.
-   The container + empty chat-pane spacer are
-   click-through so the terminal underneath stays interactive; only the
-   .drawer-pane takes pointer events. No z-index on the shell: the drawer-pane
-   keeps its base z-index:11 so it paints above chrome-glass (z 10) and the
-   terminal, exactly like the chat-view drawer. */
+/* ─── TerminalRightSlot: a framed-shell clone over the terminal for the drawer / games pane. Click-through except
+   .drawer-pane, which keeps z 11. ─── */
 .terminal-panel-shell {
   position: absolute;
   inset: 0;
@@ -2632,12 +1695,7 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   pointer-events: auto;
 }
 
-/* Framed-shell: flex row that holds chat-pane + optional drawer-pane.
-   Fills the available height inside ChatView's absolute wrapper.
-   Container is TRANSPARENT so theme wallpapers / gradients / glassmorphism
-   show through where the chat-pane sits. The actual frame chrome is painted
-   by the .frame-edge / .frame-divider / .drawer-pane children, which are
-   opaque. */
+/* Chat pane + optional drawer. Transparent so wallpaper shows. */
 .framed-shell {
   background: transparent;
   display: flex;
@@ -2647,61 +1705,35 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   overflow: hidden;
 }
 
-/* Frame edges + divider — flex layout spacers ONLY. Width is preserved
-   (so chat-pane and drawer-pane are sized to fit inside the cutouts),
-   but no background or backdrop-filter. The visible chrome surface comes
-   from .chrome-glass behind. The previous design painted these as
-   translucent panel + their own backdrop-filter, but compositing
-   multiple translucent + blurred elements introduced subpixel-boundary
-   seams at non-100% zoom — the chrome-glass refactor moved the entire
-   chrome to a single backdrop-filter element to eliminate that. */
+/* Spacers only: width, no background or blur (.chrome-glass is the chrome). */
 .framed-shell > .frame-edge,
 .framed-shell > .frame-divider {
   width: var(--frame-edge);
   flex-shrink: 0;
 }
 
-/* Chat pane — occupies remaining width. NO explicit background: the
-   wallpaper / gradient layer (rendered via WallpaperBackdrop behind ChatView)
-   shows through. Individual chat-message components paint their own
-   backgrounds on top of that. */
+/* No background: the wallpaper shows. */
 .framed-shell > .chat-pane {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   position: relative;
-  /* Column so the chat find row (.find-row, P-14) can sit in flow above the
-     scroll container and hand it the remaining height (.chat-scroll is
-     flex-1 min-h-0). Every other child of the pane is position:absolute
-     (empty-state hint, queued strip, the corner pseudos), so nothing else
-     changes. */
+  /* Column so the find row sits in flow above the scroller. */
   display: flex;
   flex-direction: column;
 }
 
-/* Chat find row (Ctrl+F, P-14): a browser-style strip above the messages
-   rather than a card floating over them. The header is absolute over the top
-   of the pane, so the row starts at the header's bottom — --top-chrome-bottom
-   (window y of the header's bottom edge), not -height, so a floating header
-   pill's own top margin is cleared too; same var the empty-state hint and
-   .drawer-pane use. On wallpaper themes it takes the header's translucency
-   so it reads as part of the chrome rather than an opaque bar over the
-   picture. */
+/* Ctrl+F find row, a strip under the header (--top-chrome-bottom clears a floating pill's margin). */
 .chat-pane > .find-row {
   margin-top: var(--top-chrome-bottom, 3rem);
 }
 [data-chrome-style='floating'] .chat-pane > .find-row,
 [data-input-style='floating'] .chat-pane > .find-row {
-  /* 6px breathing room under the floating pill — matches .drawer-pane. */
+  /* 6px under the floating pill, as .drawer-pane. */
   margin-top: calc(var(--top-chrome-bottom, 3rem) + 6px);
 }
-/* The lane itself paints nothing (the pill inside carries the panel colour and
-   border), so a wallpaper shows through around the pill exactly as it does
-   around a floating one. */
-/* While the row is open the scroll container starts BELOW it, not under the
-   header, so the header-clearing padding-top (and the matching scrollbar-track
-   inset) would be dead space above the first message. Two classes so this
-   beats the single-class .chat-scroll rules without !important. */
+/* The lane paints nothing; the pill inside does. */
+/* With the find row open the scroller starts below it, so no header padding. Two classes, no !important. */
 .chat-scroll.chat-scroll--below-find-row {
   padding-top: 0.5rem;
 }
@@ -2709,32 +1741,12 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   margin-top: 0;
 }
 
-/* Rounded-inset corner pieces. ::before is a thin strip at the top of the
-   pane (just below absolute HeaderBar), ::after a matching strip at the
-   bottom (just above the bottom chrome). Each strip's background is a
-   uniform fill (var(--panel), color-mixed translucent on wallpaper themes),
-   but the strip's MASK clips it to two 12x12 wedges at the left + right
-   ends — leaving the middle of the strip fully cut out. backdrop-filter
-   is then applied via theme-engine.ts on wallpaper themes, the same way
-   it's applied to .header-bar / .status-bar / .frame-edge. Because the
-   masked-out middle has no rendered pixels, no backdrop blur appears
-   there — chat content underneath stays sharp. The wedge areas read as
-   panel-colored corners that visually wrap around a rounded inner
-   window. z-index 1 keeps them above pane content but below absolute
-   HeaderBar (z-20) which still covers any actual chrome region.
-   Gated to framed chrome: floating-chrome / floating-input themes get
-   the drawer-as-pill treatment instead, with its own border-radius. */
+/* Rounded corner pieces (framed only): strips masked to two 12px wedges. */
 .framed-shell > .chat-pane::before,
 .framed-shell > .chat-pane::after,
 .framed-shell > .drawer-pane::before,
 .framed-shell > .drawer-pane::after {
-  /* Disabled: chrome-glass cutout border-radius now provides the rounded
-     inner corners. These pseudos created their own translucent panel +
-     backdrop-filter wedges that subpixel-overlapped with neighbouring
-     chrome elements at non-100% zoom; the chrome-glass refactor moved
-     the whole chrome to a single backdrop-filter element. Left as
-     `display: none` (vs deleted) so floating-chrome themes can still
-     opt back in via their own rule if needed. */
+  /* Disabled (.chrome-glass rounds the corners); kept so floating themes could opt back in. */
   display: none;
 }
 
@@ -2745,14 +1757,7 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent);
 }
 
-/* TOP corner mask — clips the strip to two 12x12 wedges at left/right.
-   Each mask radial-gradient inverts the radial pattern: BLACK (visible)
-   in the outer wedge area, TRANSPARENT inside the rounded curve. With
-   two gradients positioned at left/right ends + no-repeat, the middle of
-   the strip has no mask coverage = mask alpha 0 = nothing renders.
-   Quirk: -webkit-mask-image is required for Safari/Chromium parity;
-   modern Chrome supports `mask` but with a webkit-prefix the rule
-   doesn't break older builds. */
+/* TOP corner mask. */
 .framed-shell > .chat-pane::before,
 .framed-shell > .drawer-pane::before {
   mask-image:
@@ -2767,8 +1772,7 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   -webkit-mask-size: var(--frame-corner) var(--frame-corner);
 }
 
-/* BOTTOM corner mask — mirrored geometry: gradient circles centered at
-   the top edge of the swatch so the wedge sits in the lower portion. */
+/* BOTTOM corner mask, mirrored. */
 .framed-shell > .chat-pane::after,
 .framed-shell > .drawer-pane::after {
   mask-image:
@@ -2783,21 +1787,13 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   -webkit-mask-size: var(--frame-corner) var(--frame-corner);
 }
 
-/* Top/bottom positioning — chat-pane and drawer-pane diverge here because
-   chat-pane still spans the full framed-shell height (so chat content can
-   scroll behind the absolute chrome), while drawer-pane is margin-clipped
-   to the visible mid-region (no overlap with chrome — see comment on
-   .drawer-pane above). The pseudo's `top` is measured relative to its
-   parent's content box, so for chat-pane we offset by the chrome height,
-   and for drawer-pane we anchor at 0 (already at the chrome boundary). */
+/* chat-pane spans full height, so its pseudo offsets by the chrome height. */
 .framed-shell > .chat-pane::before { top: var(--top-chrome-height, 3rem); }
 .framed-shell > .chat-pane::after  { bottom: var(--bottom-chrome-height, 5rem); }
 .framed-shell > .drawer-pane::before { top: 0; }
 .framed-shell > .drawer-pane::after  { bottom: 0; }
 
-/* Floating-chrome themes: drawer is a self-contained rounded pill, and
-   chat-pane doesn't have continuous chrome to round against, so suppress
-   the corner pseudos entirely. */
+/* Floating drawer is its own pill: no corner pieces. */
 [data-chrome-style='floating'] .framed-shell > .chat-pane::before,
 [data-chrome-style='floating'] .framed-shell > .chat-pane::after,
 [data-chrome-style='floating'] .framed-shell > .drawer-pane::before,
@@ -2809,13 +1805,7 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   display: none;
 }
 
-/* Drawer pane — fixed width, sits inside its chrome-glass cutout in
-   framed mode. The cutout (defined on .chrome-glass) punches out the
-   chrome donut at this position; drawer-pane's own opaque --inset
-   background fills the cutout area. Margin-top/bottom keep the pane
-   aligned with the cutout vertically (= visible chrome boundary).
-   border-radius matches the cutout's --frame-corner so the drawer's
-   visible corners follow the same rounded shape. */
+/* Fixed width inside its place in the frame. */
 .framed-shell > .drawer-pane {
   width: var(--right-pane-width, 480px);
   flex-shrink: 0;
@@ -2824,26 +1814,13 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   margin-bottom: var(--bottom-chrome-height, 5rem);
   overflow: hidden;
   position: relative;
-  /* z-index: 11 puts the drawer ABOVE chrome-glass (z 10) so its opaque
-     --inset background covers chrome-glass in the drawer interior. The
-     chrome-glass polygon clip-path only cuts out the chat-pane region,
-     so without this promotion chrome-glass would paint over drawer-pane
-     entirely. (Adding a second cutout for the drawer in chrome-glass's
-     polygon would also work, but at the cost of ~20 more polygon
-     points; z-index is cheaper and equivalent visually.) */
+  /* Above .chrome-glass (z 10), whose clip-path only cuts the chat hole. */
   z-index: 11;
-  /* Rounded corners — drawer-pane sits on top of chrome-glass in the
-     chrome region (no chat-pane-style cutout for drawer; chrome-glass
-     paints chrome behind drawer-pane). Where drawer-pane's border-
-     radius cuts into its rectangular bounds, drawer-pane doesn't
-     paint and chrome-glass shows through — naturally wrapping the
-     drawer with the same chrome surface as the rest of the frame. */
+  /* Where the radius cuts in, .chrome-glass shows through and wraps the drawer. */
   border-radius: var(--frame-corner);
 }
 
-/* Artifact viewer find-in-document (ContentFindBar). The CSS Custom Highlight
-   API paints these without touching the DOM — all matches get a translucent
-   accent wash; the current match is a solid accent block. */
+/* Find-in-document highlights (CSS Custom Highlight API). */
 ::highlight(artifact-find) {
   background-color: color-mix(in srgb, var(--accent) 30%, transparent);
 }
@@ -2851,9 +1828,7 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   background-color: var(--accent);
   color: var(--on-accent);
 }
-/* Chat-timeline find (Ctrl+F over message history). Distinct highlight name
-   from the artifact viewer so the two find bars never clobber each other's
-   ranges on the global CSS.highlights registry. */
+/* A separate name so the two find bars do not clobber each other. */
 ::highlight(chat-find) {
   background-color: color-mix(in srgb, var(--accent) 30%, transparent);
 }
@@ -2862,11 +1837,7 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   color: var(--on-accent);
 }
 
-/* Expand-in-place: the artifact drawer grows to fill the framed-shell content
-   region. The chat pane + divider are hidden and the drawer-pane flexes to
-   fill, but the drawer-pane keeps its top/bottom chrome-height margins, so the
-   absolute HeaderBar + InputBar chrome stay exactly where they are — the panel
-   just gets wider, it does NOT become a separate fullscreen overlay. */
+/* Expanded drawer: it widens and keeps the chrome margins; not a fullscreen overlay. */
 .framed-shell.drawer-expanded > .chat-pane,
 .framed-shell.drawer-expanded > .frame-divider {
   display: none;
@@ -2876,16 +1847,7 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   flex: 1 1 auto;
 }
 
-/* Floating chrome override — gated on chrome-style="floating" (full
-   floating chrome) OR input-style="floating" (partial: floating input
-   pill over a default header, e.g. devils-garden). A prior version
-   used [data-theme-layout='floating'] (from layout['frame-style']),
-   but no theme populates that field, so the rule never fired on real
-   themes. When any chrome element is a floating pill the drawer can't
-   visually merge with continuous chrome — there isn't any — so it
-   becomes a single self-contained rounded panel matching the floating
-   pill aesthetic instead. The frame edges + divider drop out for the
-   same reason: there's no continuous frame to paint into. */
+/* Floating (chrome-style or input-style): the drawer is one rounded panel; no frame edges or divider. */
 [data-chrome-style='floating'] .framed-shell > .frame-edge,
 [data-chrome-style='floating'] .framed-shell > .frame-divider,
 [data-input-style='floating'] .framed-shell > .frame-edge,
@@ -2895,32 +1857,18 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
 
 [data-chrome-style='floating'] .framed-shell > .drawer-pane,
 [data-input-style='floating'] .framed-shell > .drawer-pane {
-  /* Position the drawer pill below the header and above the bottom chrome
-     with a visible gap. --top-chrome-bottom is the y-coordinate of the
-     rendered bottom edge of the header (in window space) — using rect.bottom
-     instead of just height correctly accounts for the floating header's own
-     margin-top (6px in chrome-style='floating' themes). Adding a 6px gap on
-     top of that gives breathing room between the floating header pill and
-     the drawer pill. Bottom mirror uses the existing --bottom-chrome-height
-     since the bottom wrapper is anchored to bottom: 0 and its height alone
-     captures the full vertical space it occupies. */
+  /* 6px below the header's bottom edge (includes a floating header's margin). */
   margin-top: calc(var(--top-chrome-bottom, 3rem) + 6px);
   margin-bottom: calc(var(--bottom-chrome-height, 5rem) + 6px);
   margin-right: 8px;
   padding-top: 0;
   padding-bottom: 0;
-  /* Glassmorphic surface — wallpaper themes still get backdrop-filter
-     injected by theme-engine.ts for .header-bar / .status-bar / etc.,
-     and chat-bubble (.bg-inset) translucency comes from --bubble-opacity.
-     Match the bubble look so the floating drawer reads as "one of the
-     floating surfaces" instead of an opaque rectangle. Solid floating
-     themes (no wallpaper) fall back to opaque --inset via the base
-     .bg-inset rule. */
+  /* Matches the bubble look on floating themes. */
   background-color: var(--inset);
   border-radius: var(--radius-lg);
   border: 1px solid var(--edge);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
-  /* clip aside's internal border-l so it doesn't poke past the rounded edge */
+  /* Clip the aside's left border. */
   overflow: hidden;
 }
 
@@ -2929,23 +1877,13 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   background-color: color-mix(in srgb, var(--inset) calc(var(--bubble-opacity, 1) * 100%), transparent);
 }
 
-/* Expanded floating drawer: keep a LEFT gap matching the 8px right margin.
-   When expanded, the chat pane is hidden and the drawer flexes to fill the
-   whole width. In framed themes the frame edges provide the left inset, but
-   floating themes have no edges — without this the pill runs flush to the
-   left screen edge while keeping its 8px right gap (asymmetric). Mirror the
-   right margin so both sides breathe equally. */
+/* Expanded: keep a left gap matching the right 8px. */
 [data-chrome-style='floating'] .framed-shell.drawer-expanded > .drawer-pane,
 [data-input-style='floating'] .framed-shell.drawer-expanded > .drawer-pane {
   margin-left: 8px;
 }
 
-/* Narrow-screen (phone / narrow window) responsive collapse (Task 6.3)
-   Below 700px the side-by-side layout doesn't fit:
-   - Frame edge/divider strips are hidden (no room for decorative chrome)
-   - When the drawer is open (.drawer-open modifier set by ChatView), the chat
-     pane slides out and the drawer fills the full width (stack navigation model)
-   - When no drawer is open the chat pane is shown normally (default flex-1) */
+/* Under 700px: no frame strips; an open drawer fills the width (stack navigation). */
 @media (max-width: 700px) {
   .framed-shell > .frame-edge,
   .framed-shell > .frame-divider {
@@ -2955,16 +1893,8 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
     display: none;
   }
 
-  /* The artifact and game panes had NO left/right frame border here. The edge
-     strips above are flex spacers that hold the panes clear of the chrome-glass
-     frame behind them; with those hidden and width:100%, .drawer-pane (z-index
-     11, above chrome-glass at z 10) ran edge to edge and painted straight over
-     both borders.
-     Own margins rather than un-hiding the spacers, because the two shells
-     disagree: ChatView's framed-shell has leading and trailing .frame-edge
-     elements, TerminalRightSlot's clone has none. Margins frame the pane
-     identically in both; restoring the spacers would have fixed chat view and
-     left terminal view exactly as broken. */
+  /* Hidden spacers would let panes paint over the frame border, so the panes get margins (ChatView and TerminalRightSlot
+     differ). */
   .framed-shell > .drawer-pane {
     flex: 1;
     width: auto;
@@ -2972,27 +1902,18 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
     margin-right: var(--frame-edge);
   }
 
-  /* Same problem on the plain chat screen: with the edge spacers hidden the
-     chat pane spans the full width and its content sits UNDER chrome-glass's
-     10px border instead of beside it (chrome-glass is z 10, chat-pane isn't
-     promoted, so the chrome wins and clips the content edges). Inset it to
-     match. Not applied to the terminal spacer variant — the terminal is a
-     separate full-width layer with its own --terminal-side-inset. */
+  /* Same for the chat pane (not the terminal spacer). */
   .framed-shell > .chat-pane:not(.terminal-panel-spacer) {
     margin-left: var(--frame-edge);
     margin-right: var(--frame-edge);
   }
 
-  /* The pane collapsing to 100% was only half the fix. Its child <aside>
-     (SessionDrawer) kept a hard w-[--right-pane-width] of 480px, so inside a
-     390px pane with overflow:hidden the right ~90px — including the drawer's
-     own toolbar — was clipped off-screen and unreachable. Follow the pane. */
+  /* The aside had a fixed 480px: follow the pane. */
   .framed-shell > .drawer-pane .drawer-aside {
     width: 100%;
   }
 
-  /* Stack navigation inside the drawer: the file list and the file content
-     stop sharing the row. Whichever one is active gets the full width. */
+  /* List and content take turns at full width. */
   .drawer-body[data-list-open='true'] > .drawer-list {
     width: 100%;
     border-right: none;
@@ -3004,47 +1925,20 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
     display: none;
   }
 
-  /* The resize handle is a 6px cursor:col-resize strip with a hover tint —
-     meaningless and undraggable on touch, and there's no width to drag when
-     the drawer is full-bleed anyway. */
+  /* The resize handle is useless on touch. */
   .drawer-aside > .cursor-col-resize {
     display: none;
   }
 
-  /* No chat cutout at all while a right pane is open here, because the chat
-     pane it exists to frame is display:none. chrome-glass paints the full
-     rectangle instead; .drawer-pane covers the middle with its own opaque
-     background (z 11), and its border-radius lets the chrome show through at
-     the corners — the same way the drawer is framed on desktop.
-
-     This replaces a --chat-right-offset: 0px override that was wrong twice
-     over: it cut the hole all the way to the window's right edge, erasing the
-     right border while the polygon's hard-coded left edge kept the left one,
-     which is the asymmetry Destin spotted. (The offset it replaced was worse
-     still — 2*frame-edge + 480px exceeded 100% below 480px and drove the
-     polygon's x coordinates negative.) */
+  /* No chat cutout while a pane covers the chat: paint the whole rectangle (an offset override broke the right border). */
   .chrome-glass--drawer-open {
     clip-path: none;
   }
 }
 
 
-/* ── .doc-html — converted-document body styling (DocxView) ─────────────────
-   mammoth converts .docx to plain semantic HTML (h1/p/ul/table…). Tailwind's
-   preflight strips all element defaults, so without these rules a Word doc
-   renders as an unstyled wall of same-size text. Token-driven (no dark: /
-   prefers-color-scheme — theming follows data-theme like everything else),
-   mirroring MarkdownContent's heading/list/table look so docs read like the
-   app's own markdown rendering. */
-/* Doc comments (mockup): a commented spreadsheet cell. Excel marks a cell
-   comment with a small triangle in the cell's top-right corner; this is that
-   mark. Fixed Office red, NOT the theme accent: the sheet's "paper" is always
-   light (sheet-theme.ts — it keeps Excel's own green selection for the same
-   reason), and a pale accent such as Midnight's grey would vanish on it.
-   Muted grey once resolved. A background-image, not a pseudo-element or
-   border, so it sits on top of the cell's own fill without changing its size
-   or clashing with the selection outline. Classes are added/removed by
-   components/comments/use-quote-marks.ts. */
+/* Commented spreadsheet cell: Office's corner triangle, fixed red (the sheet paper is always light), grey once resolved.
+   A background-image so it does not change the cell's size. */
 .comment-cell-mark {
   cursor: pointer;
   background-image: linear-gradient(225deg, #d13438 0 7px, transparent 7px);
@@ -3073,21 +1967,13 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
 .doc-html img { max-width: 100%; height: auto; }
 .doc-html blockquote { border-left: 2px solid var(--edge); padding-left: 0.75rem; margin: 0.75rem 0; color: var(--fg-dim); font-style: italic; }
 
-/* Fix: opening the artifact list panel (SessionDrawer) animates the content
-   pane narrower over 200ms, reflowing whatever's scrolled inside it. Chromium's
-   default scroll anchoring then "corrects" scrollTop to compensate — firing a
-   real scroll event with zero user input, which SessionDrawer's
-   engage-to-collapse listener reads as "user scrolled" and closes the list it
-   just opened. Only happens when scrolled away from the top (nothing to
-   anchor to at position 0), matching the reported repro exactly. Disabling
-   anchoring on the pane and everything inside it removes the spurious event
-   at the source instead of trying to filter it out after the fact. */
+/* Scroll anchoring "corrected" scrollTop while the drawer animated and closed the list it had just opened: disable it. */
 .artifact-content-pane,
 .artifact-content-pane * {
   overflow-anchor: none;
 }
 
-/* Specialists 1c: the status-bar chip's "Jump" flashes the target Task card. */
+/* The Specialists chip's "Jump" flash. */
 @keyframes specialist-jump-flash {
   0% { box-shadow: 0 0 0 0 var(--accent); }
   30% { box-shadow: 0 0 0 3px var(--accent); }
@@ -3095,21 +1981,13 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
 }
 .specialist-jump-flash { animation: specialist-jump-flash 1.5s ease-out; }
 
-/* Voice prompting — the mic while it listens (deck Q-3: "an obvious glowing state").
-   A soft ring breathes out of the accent-filled button once every 1.4 s. The ring is a
-   box-shadow (compositor-friendly, no layout). Reduced Effects and the OS preference
-   both replace the breathing with one still ring — the state must stay obvious, only
-   the motion goes. Keep the two bodies identical when editing either. */
+/* Listening mic ring; one still ring under reduced motion. Keep the two bodies identical. */
 @keyframes voice-pulse {
   0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
   100% { box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent) 0%, transparent); }
 }
-/* steps(10): a smooth ring would make Chromium present a frame at the full refresh
-   rate the whole time the mic is open (~30% of a core at 180 Hz, measured 2026-07-30);
-   ten discrete ring sizes read as a breath and cost a tenth of the frames.
-   NOT the shipping motion — this is round-2 alternative A, reachable only through
-   the workbench's compare registry. What ships is motion B, the level ring in
-   VoiceButton.tsx. Pinned by tests/animation-frame-budget.test.ts. */
+/* steps(10) for frame cost. Not shipping (workbench compare only; VoiceButton.tsx has the real one).
+   tests/animation-frame-budget.test.ts. */
 .voice-mic-on { animation: voice-pulse 1.4s steps(10) infinite; }
 [data-reduced-effects] .voice-mic-on {
   animation: none;
@@ -3121,32 +1999,21 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
   }
 }
-/* The four loudness bars beside the listening mic. Height follows the level ten
-   times a second; the short transition smooths the steps without lagging speech.
-   steps(3), not linear (whole-branch review F3): this is a SHIPPING animation that
-   runs continuously the whole time the mic is open, and a linear transition
-   retriggered every 100 ms is exactly the "smoothly-animating element" the
-   2026-07-30 idle-CPU investigation measured at ~30% of a core at 180 Hz. Three
-   presented frames per step still reads as a glide at these sizes and costs a
-   fraction of the frames. Pinned by tests/animation-frame-budget.test.ts. */
+/* Loudness bars: steps(3), as a smooth transition retriggered every 100ms costs ~30% of a core. Same test. */
 .voice-bar { transition: height 90ms steps(3); }
-/* Round-2 motion C: the recording dot — also NOT shipping (workbench only).
-   steps(2) = on, off — two presented frames a cycle. */
+/* Workbench-only recording dot. */
 @keyframes voice-blink { 0% { opacity: 1; } 100% { opacity: 0.15; } }
 .voice-rec-dot { animation: voice-blink 1.2s steps(2) infinite; }
 [data-reduced-effects] .voice-rec-dot { animation: none; }
 @media (prefers-reduced-motion: reduce) { .voice-rec-dot { animation: none; } }
 
-/* Stop button: a soft glow that swells and settles while the turn is working. `.stop-live` is
-   only on the button while useTurnIsWorking() is true, so stuck turns and permission asks get a
-   still button. Stepped, because smooth looping motion measured ~30% of a core at 180 Hz. */
+/* Stop button glow while a turn is working (not for stuck or permission waits). Stepped for cost. */
 @keyframes stop-glow {
   0%, 100% { box-shadow: 0 0 2px 0 color-mix(in srgb, var(--accent) 35%, transparent); }
   50%      { box-shadow: 0 0 8px 1px color-mix(in srgb, var(--accent) 55%, transparent); }
 }
 .stop-live--glow { animation: stop-glow 2.2s steps(12) infinite; }
-/* Reduced Effects and the OS preference: no motion, one still ring, so the button still reads
-   as "working". Keep the two bodies identical. */
+/* Reduced motion: one still ring. Keep the two bodies identical. */
 [data-reduced-effects] .stop-live {
   animation: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
@@ -3158,26 +2025,9 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   }
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Screens in floating chrome — the page view and Project View (2026-09-17)
-
-   A screen is a fixed sheet: a band (ScreenBand, the app's own .header-bar so
-   floating themes already turn it into their pill) over one or two panes. In
-   framed themes the sheet is --panel and the panes are --canvas cards, like
-   the chat pane and the drawer. In FLOATING chrome the chat shows the
-   wallpaper around detached glass pills, and a solid --panel sheet covered it
-   (Destin, 2026-09-17: "we need to make this work with floating themes like
-   halftone dimension"). Here the sheet goes transparent and the panes become
-   glass, on the same recipe the floating header pill uses: --panel at
-   --panels-opacity, a 1px --edge border, and the blur theme-engine injects
-   for .panel-glass.
-
-   data-screen-frame is the design round's variant switch (workbench-mode.ts →
-   workbenchScreenFrame); the app always renders `cards`.
-   ═══════════════════════════════════════════════════════════════════════════ */
-/* The body under the band: the panes sit in it with the frame edge as gutter
-   and gap, like the chat pane and the drawer in a chat session. Declared here
-   (not inline) so the floating rule below can change one side of it. */
+/* ═══ Screens (page view, Project View): a band over panes. Floating chrome: the sheet is transparent and panes are
+   glass like the header pill. data-screen-frame is a design-round switch; the app renders `cards`. ═══ */
+/* The body under the band (not inline, so the floating rule can change one side). */
 .screen-body {
   gap: var(--frame-edge, 10px);
   padding: 0 var(--frame-edge, 10px) var(--frame-edge, 10px);
@@ -3185,18 +2035,12 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
 [data-chrome-style='floating'] .screen-view {
   background-color: transparent !important;
 }
-/* …which only works if the chat column under the sheet is not painted: the
-   wallpaper (#theme-bg, z-index -1) must be what the glass samples. visibility
-   rather than display so the column keeps its layout, its observers and the
-   terminal's size while the screen is up. Framed themes keep the column: the
-   sheet is opaque there and hiding would only cost a repaint on the way back. */
+/* The glass must sample the wallpaper, so hide the chat column under a floating screen (visibility keeps layout and
+   terminal size). */
 [data-chrome-style='floating'] [data-screen-open='true'] {
   visibility: hidden;
 }
-/* The band's pill has an 8px side margin; the panes take the same gutter so
-   their edges line up with the pill's, and the SAME 8px between the pill and
-   the panes — one number for every gap around a card (Destin, 2026-09-17: the
-   6px the chat's drawer pill uses read as cramped next to the 8px gutters). */
+/* One 8px gap around every card, matching the band's pill. */
 [data-chrome-style='floating'] .screen-view .screen-body {
   --frame-edge: 8px;
   padding-top: var(--frame-edge);
@@ -3209,12 +2053,11 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
 [data-wallpaper] [data-chrome-style='floating'] .screen-pane {
   background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent);
 }
-/* WHY: "Show theme background behind pages" off → the frame behind a page or Office is solid (Destin, 2026-10-05) */
+/* "Show theme background behind pages" off: solid frame. */
 [data-wallpaper][data-pages-solid] [data-chrome-style='floating'] .screen-pane--frame { background-color: var(--canvas); }
-/* A page's own document paints --canvas inside the frame, so the frame's
-   glass only shows around it while a page loads or none is picked. */
+/* A page paints --canvas inside its frame; the glass shows only while loading. */
 
-/* sheet — one card, a divider down the middle instead of a gutter. */
+/* sheet: one card, divider instead of a gutter. */
 [data-chrome-style='floating'] .screen-view[data-screen-frame='sheet'] .screen-body {
   gap: 0;
 }
@@ -3229,14 +2072,13 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   border-left: 1px solid var(--edge);
 }
 
-/* rail — the list sits straight on the wallpaper; only the page is a card. */
+/* rail: the list sits on the wallpaper; only the page is a card. */
 [data-chrome-style='floating'] .screen-view[data-screen-frame='rail'] .screen-pane--panel {
   background-color: transparent;
   border-color: transparent;
 }
 
-/* bleed — the page runs edge to edge under the pill (no gutters, no corner)
-   and the panel floats inside it as a card. */
+/* bleed: the page runs under the pill; the panel floats inside. */
 [data-chrome-style='floating'] .screen-view[data-screen-frame='bleed'] .screen-body {
   --frame-edge: 0px;
   padding: 0;
@@ -3257,16 +2099,12 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   z-index: 1;
   box-shadow: 0 8px 32px rgba(0, 0, 0, var(--shadow-strength, 0.15));
 }
-/* The page itself starts to the right of the floating panel (its width, 15rem,
-   plus the 8px gutter each side) so the panel never covers page content. */
+/* Start the page right of the floating panel (15rem plus gutters). */
 [data-chrome-style='floating'] .screen-view[data-screen-frame='bleed'] .screen-pane--panel ~ .screen-pane--frame > * {
   left: calc(15rem + 16px);
 }
 
-/* "Ask about this" chip ↔ its source text (use-ref-source-highlight.ts).
-   Hovering a chip washes the source in the accent; clicking scrolls to it
-   and flashes a stronger wash. Text colour untouched so it stays readable
-   in every theme. */
+/* "Ask about this" chip and its source text (use-ref-source-highlight.ts). */
 ::highlight(ref-source-hover) {
   background-color: color-mix(in srgb, var(--accent) 30%, transparent);
 }
@@ -3274,7 +2112,7 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   background-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-/* A window narrower than any phone (the 320px buddy): a popup's title wraps instead of being cut off. */
+/* Narrower than any phone: popup titles wrap. */
 @media (max-width: 340px) {
   .dialog-header h2 { white-space: normal; overflow-wrap: break-word; }
 }

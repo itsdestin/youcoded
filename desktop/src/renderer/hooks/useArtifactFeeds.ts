@@ -1,5 +1,4 @@
-// The transcript feed's second readers: files a chat writes go into the session's file list, and a file it sends
-// for display opens the panel.
+// The transcript feed's second readers: written files join the session's file list; a sent-for-display file opens the panel.
 import { guardDirtyEditor } from '../components/artifact-views/dirty-editor-guard';
 import React, { useEffect, useRef } from 'react';
 import { useChatDispatch } from '../state/chat-context';
@@ -19,15 +18,12 @@ export function useArtifactFeeds({ registry, artifactState, dispatchArtifact, fo
   focusedSessionIdRef: { current: string | null };
 }) {
   const dispatch = useChatDispatch();
-  // Ref mirror of artifact state so the (once-registered) tool-use handler can
-  // dedup Read-tracking against the session's already-known artifacts without
-  // re-subscribing on every reducer tick.
+  // Ref mirror for the once-registered handler.
   const artifactStateRef = useRef(artifactState);
   useEffect(() => { artifactStateRef.current = artifactState; }, [artifactState]);
 
   useEffect(() => {
-    // Records the files Claude writes inside a chat's folder (never outside it) and refreshes that chat's file list once per
-    // burst (state/artifact-tool-use-tracker.ts). The event carries no folder, so it is read from the registry.
+    // Only writes inside the chat's folder; one refresh per burst. The event carries no folder, so it comes from the registry.
     const artifactTracker = createArtifactToolUseTracker({
       getSessions: () => registry.get().sessions,
       getSessionArtifacts: (sessionId) => artifactStateRef.current.sessionArtifacts[sessionId] ?? [],
@@ -42,14 +38,13 @@ export function useArtifactFeeds({ registry, artifactState, dispatchArtifact, fo
       artifactTracker.handle(event);
     });
 
-    // A SendUserFile result asking to be shown opens the panel once per reply: the focused chat on desktop only, never for
-    // replayed history, never over unsaved edits.
+    // Opens the panel once per reply: focused desktop chat only, never for replayed history or over unsaved edits.
     const deliverableAutoOpen = createDeliverableAutoOpen({
       getFocusedSessionId: () => focusedSessionIdRef.current,
       canAutoOpen: () => getPlatform() === 'electron' && !window.matchMedia?.(NARROW_VIEWPORT_QUERY).matches,
       guard: guardDirtyEditor,
       open: (sid, path) => {
-        // Nobody clicked, so the panel waits for the lookup and stays closed on a miss rather than opening empty.
+        // Nobody clicked: stay closed on a lookup miss.
         void openFilepath(
           { state: artifactStateRef.current, dispatch: dispatchArtifact },
           sid,
