@@ -1,27 +1,12 @@
 name: iPhone cable copy
 
-# TEST TOOLING. Builds the iPhone app signed for ONE registered test iPhone, so it can be installed over a USB
-# cable from the development laptop with no TestFlight wait and nobody tapping Update (Destin, 2026-12-11, asked
-# what would let development run without him; every TestFlight build needed his hands on the phone).
-#
-# A build is requested with "Run workflow", or by scripts/ios-cable/ship.sh (workspace repo), from any branch the
-# `ios-test-builds` environment allows (work branches and master). The finished app is kept as a workflow
-# file for 3 days, ENCRYPTED: this repository is public, anyone signed in to GitHub can download its workflow
-# files, and the app carries the test iPhone's hardware ID inside its signing profile.
-#
-# WHY its own environment, `ios-test-builds`, not `macos-signing` (Destin, 2026-12-21): work branches hold unfinished
-# and AI-written code, so they get a separate Apple key with the Developer role, which can sign a test copy but cannot
-# upload to TestFlight. The publishing key stays in `macos-signing`, open only to master and v* tags.
-# What this needs in the `ios-test-builds` environment (APPLE_TEAM_ID, APPLE_API_ISSUER and APPLE_IOS_API_KEY_ID as
-# variables, APPLE_IOS_API_KEY_BASE64 as a secret, as ios-testflight.yml documents, but for the Developer key), plus:
-#   IOS_TEST_DEVICE_UDID  (secret)    the test iPhone's hardware ID. WHY a secret: GitHub prints every plain variable a
-#                                     step is given, and these logs are public (found 2026-12-16).
-#   IOS_CABLE_PASSPHRASE  (secret)    the phrase the app file is encrypted with; the laptop holds the same phrase
-# The phone itself needs Developer Mode on (Settings > Privacy & Security), or iOS refuses to open the app.
-#
-# This stays: Destin, 2026-12-11, "we should still retain those tools for our own use ... most future
-# development/updates/etc will be built autonomously this way". It builds OUR copy only; nothing it makes is
-# ever given to outside testers or the App Store.
+# TEST TOOLING: builds the app for one registered test iPhone to install over USB
+# (scripts/ios-cable/ship.sh). The app file is ENCRYPTED: this repo is public and the file carries the
+# phone's hardware ID. `ios-test-builds` has a Developer-role key that cannot upload to TestFlight,
+# because work branches run here; the publishing key stays in `macos-signing`.
+# Environment needs: APPLE_TEAM_ID, APPLE_API_ISSUER, APPLE_IOS_API_KEY_ID (variables);
+# APPLE_IOS_API_KEY_BASE64, IOS_CABLE_PASSPHRASE, IOS_TEST_DEVICE_UDID (secrets: logs are public).
+# The phone needs Developer Mode on.
 
 on:
   workflow_dispatch:
@@ -91,10 +76,8 @@ jobs:
           (umask 077 && printf '%s' "$APPLE_API_KEY_BASE64" | base64 --decode > "$KEY")
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER")
 
-          # Apple signs a development copy only for iPhones registered on the team. WHY look first, then register only
-          # if missing: this job's Developer-role key may read the team's devices but not add one (403 FORBIDDEN_ERROR,
-          # 2026-12-21); the test iPhone is already registered, so a run normally never asks. A new test phone is
-          # added once by an Admin in the developer site. The hardware ID is never printed.
+          # Look before registering: the Developer-role key may read devices but not add one. An Admin adds a
+          # new test phone once. The hardware ID is never printed.
           KEY="$KEY" node -e '
             const crypto = require("crypto"), fs = require("fs");
             const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");

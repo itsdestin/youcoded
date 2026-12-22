@@ -1,20 +1,13 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useOnRemoteReconnect } from './useOnRemoteReconnect';
 
-/** While somebody is using a screen, the computer hears about it at most this often. It forgets them after three minutes. */
+/** Presence pings at most this often; the computer forgets after three minutes. */
 export const PRESENCE_PING_MS = 10_000;
-// WHY no 'scroll': the chat scrolls itself while a reply streams, which would keep an empty chair "reading" for ever. Every way a
-// person scrolls (wheel, touch, keys, dragging the bar) is already here.
+// No 'scroll': the chat scrolls itself while streaming.
 const INPUTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'touchmove'] as const;
 
-/**
- * Tells the computer which conversation this screen has in front and that the person is using it (card #232). The computer alone
- * decides what counts as read (main/reply-attention.ts); this only reports. Runs in the main window, the buddy and on a phone.
- *
- * `sessionId` is null when no conversation can be read here: none is open, or something fills the screen over it.
- *
- * Cost: nothing re-renders; the listeners are passive and exist only while the page is visible; a moving mouse is one comparison.
- */
+/** Reports which conversation is in front and that the person is using it; the computer decides what counts as read
+*  (main/reply-attention.ts). Null when none can be read. Passive listeners, only while visible. */
 export function usePresenceReport(sessionId: string | null): void {
   const current = useRef(sessionId);
   const lastPing = useRef(-Infinity);
@@ -25,8 +18,7 @@ export function usePresenceReport(sessionId: string | null): void {
     });
   }, []);
 
-  // Changing conversation is something the person did, or something they are now looking at — but only a visible page can say so.
-  // `input` stays false: a conversation can also change by itself (one closes), and the click that changed it was already reported.
+  // A conversation change is reported only by a visible page, with `input` false (it can change by itself).
   const mounted = useRef(false);
   useEffect(() => {
     current.current = sessionId;
@@ -38,7 +30,7 @@ export function usePresenceReport(sessionId: string | null): void {
     let at = '';
     const onInput = (e: Event) => {
       if (e.type === 'pointermove') {
-        // A browser reports a "move" when the page shifts under a still mouse. Only a mouse that went somewhere counts.
+        // Browsers report a "move" when the page shifts under a still mouse.
         const now = `${(e as PointerEvent).screenX},${(e as PointerEvent).screenY}`;
         const first = at === '';
         if (now === at) return;
@@ -51,27 +43,25 @@ export function usePresenceReport(sessionId: string | null): void {
     const listen = (on: boolean) => {
       if (on === listening) return;
       listening = on;
-      // capture: a menu that stops a key must not hide that somebody pressed it.
+      // capture: a menu that stops a key must not hide the press.
       for (const type of INPUTS) {
         if (on) window.addEventListener(type, onInput, { capture: true, passive: true });
         else window.removeEventListener(type, onInput, { capture: true });
       }
     };
-    // Coming back to the screen counts as using it, and asks for the current lights (`hello`): the computer may have had nobody to tell.
+    // Coming back counts as use, and asks for current lights (`hello`).
     const onVisible = () => {
       const visible = document.visibilityState === 'visible';
       listen(visible);
       send(visible, visible);
     };
-    // WHY a page that has just loaded is NOT somebody (review F3): it also loads by itself, after a crash, an update or a restart, and
-    // would clear every blue light on it for an empty chair. The person's first move or touch says it.
+    // A just-loaded page is not somebody: it also loads after a crash or update.
     listen(document.visibilityState === 'visible');
     send(false, true);
     document.addEventListener('visibilitychange', onVisible);
     return () => { document.removeEventListener('visibilitychange', onVisible); listen(false); };
   }, [send]);
 
-  // A phone that lost its line is a new screen to the computer: say everything again.
-  // WHY only with a recent touch: a line that drops and returns by itself all night is nobody reading.
+  // A reconnecting phone is a new screen; say it all again, but only after a recent touch.
   useOnRemoteReconnect(() => send(document.visibilityState === 'visible' && Date.now() - lastPing.current < PRESENCE_PING_MS * 2, true));
 }

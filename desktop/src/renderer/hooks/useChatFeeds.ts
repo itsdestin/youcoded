@@ -1,5 +1,5 @@
-// Everything the computer streams into a conversation: hook events, transcript events (batched into frames), the
-// record's live facts, and helper, shell and Antigravity updates. Registered once, for the life of the window.
+// Everything the computer streams into a conversation: hook events, transcript events (batched per frame), live facts,
+// helper, shell and Antigravity updates. Registered once per window.
 import { useEffect } from 'react';
 import { type ModelAlias } from '../components/StatusBar';
 import { useChatDispatch, useChatStore } from '../state/chat-context';
@@ -21,23 +21,20 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
   const dispatch = useChatDispatch();
   const chatStore = useChatStore();
   useEffect(() => {
-    // A helper's record changed (status, steps, notes), shown on the card that launched it. MUST mirror useBuddyFeed.ts. Unlike
-    // most `on.X` calls here, this one returns its own unsubscribe.
+    // Helper record changes. MUST mirror useBuddyFeed.ts. Returns its own unsubscribe.
     const specialistHandler = window.claude.on.specialistEvent((event) => {
       if (event.kind === 'run') {
         dispatch({ type: 'SPECIALIST_RUN_CHANGED', sessionId: event.sessionId, run: event.run });
       }
     });
 
-    // G-1: a background command's run record changed — lands on its Bash card.
-    // MUST mirror useBuddyFeed.ts. WHY the flush: same drop class as the hook
-    // handler below — this dispatches immediately, its card's own tool-use may not.
+    // Background command records. MUST mirror useBuddyFeed.ts.
     const shellHandler = window.claude.on.shellEvent((event) => {
       flushTranscriptActions();
       dispatch({ type: 'SHELL_RUN_CHANGED', sessionId: event.sessionId, run: event.run });
     });
 
-    // Antigravity side updates (usage, commands, mode, plan, context-restored). WHY flush first: a note dispatches immediately, its transcript lines may not have.
+    // Antigravity side updates. Flush first: they dispatch at once, their transcript lines may not have.
     const agySideOff = window.claude.on.agySideUpdate?.((event) => {
       flushTranscriptActions();
       handleAgySideUpdate(event, dispatch);
@@ -45,37 +42,36 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
 
     const hookHandler = window.claude.on.hookEvent((event) => {
       applyHookEvent(event, dispatch, (a) => {
-        // A desktop window must not say "Answered on the computer", but must still clear the card: a phone's answer can get lost.
+        // A desktop must clear the card silently (a phone's answer can get lost), never say "Answered on the computer".
         if (a.type === 'PERMISSION_RESOLVED_ELSEWHERE' && !isRemoteMode()) a.silent = true;
       });
-      // First hook event for a session = Claude is initialized
+      // First hook event = Claude is initialized.
       if (event.sessionId && !registry.get().started.has(event.sessionId)) {
         registry.dispatch({ type: 'started', ids: [event.sessionId] });
-        // Broadcast so other devices transition out of Initializing too
+        // So other devices leave Initializing too.
         window.claude?.remote?.broadcastAction({ type: '_SESSION_INITIALIZED', sessionId: event.sessionId });
       }
     });
 
-    // Transcript events arriving within one frame become one render (state/transcript-batch.ts). dispatchMany notifies once.
+    // Events within a frame become one render (state/transcript-batch.ts).
     const transcriptBatcher = installTranscriptBatcher(chatStore.dispatchMany);
 
-    // WHY one translator and one route: every transcript action goes through the frame batcher in arrival order, or a later one
-    // (a /clear) could draw above an earlier one. Only what is this window's own stays here.
+    // Everything goes through the batcher in arrival order, or a later action (/clear) draws above an earlier one.
     const transcriptRouteDeps = {
       batcher: transcriptBatcher,
-      // Did THIS window just run /compact? (A native automatic compaction needs no flag.)
+      // Did THIS window run /compact?
       compactionPending: (sid: string) => !!chatStore.getState().get(sid)?.compactionPending,
-      // Claude Code's statusline reading: the marker's "after" figure when the event has none.
+      // The marker's "after" figure when the event has none.
       fallbackContextTokens: (sid: string) => statusDataRef.current.sessionStatsMap[sid]?.contextUsedTokens ?? null,
     };
-    // The listener itself is shared with the buddy (state/screen-feed.ts); `onLiveActivity` is the main window's first-page nudge.
+    // Shared with the buddy (state/screen-feed.ts).
     const transcriptOff = attachTranscriptFeed({
       ...transcriptRouteDeps,
       onLiveActivity: (sid) => firstPages.noteLiveActivity(sid),
     });
 
-    // The computer's shared lines (waiting messages, model label, dividers, compacting, prompt cards). Screens draw them and
-    // infer none; only an older computer with no record still infers (capabilities.sessionRecord).
+    // The computer's shared lines (queue, model label, dividers, compacting, prompt cards). Only a computer without
+    // capabilities.sessionRecord still infers them.
     const liveOff = attachSessionLiveFeed({
       batcher: transcriptBatcher,
       contextTokens: (sid) => statusDataRef.current.sessionStatsMap[sid]?.contextUsedTokens ?? null,
@@ -84,20 +80,17 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
       setSessionModel: (sid, model) => registry.dispatch({ type: 'patch', id: sid, patch: { model } }),
     });
 
-    // Sent after each fill: any card still waiting but not named was answered while this screen could not see it, and is marked
-    // "answered elsewhere", never failed.
+    // After each fill: a waiting card it does not name was answered elsewhere, never failed.
     const hookReplayCompleteOff = (window.claude.on as any).hookReplayComplete?.((p: { sessionId: string; pendingRequestIds: string[] }) => {
       if (!p?.sessionId) return;
       dispatch({ type: 'PERMISSION_REPLAY_COMPLETE', sessionId: p.sessionId, pendingRequestIds: Array.isArray(p.pendingRequestIds) ? p.pendingRequestIds : [] });
     });
-    // The dev workbench only (workbench/seed-chat.ts): fixture timelines built through the real reducer, handed in whole. No real bridge
-    // declares it.
+    // Dev workbench only (workbench/seed-chat.ts).
     const seedChatOff = (window.claude.on as any).seedChat?.((payload: any) => { dispatch({ type: 'CHAT_STATE_SEEDED', sessions: payload }); });
 
     return () => {
       transcriptBatcher.dispose();
       window.claude.off('hook:event', hookHandler);
-      // specialistEvent and shellEvent hand back their own unsubscribe, not a listener for off().
       specialistHandler();
       shellHandler();
       agySideOff?.();
@@ -108,7 +101,7 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
     };
   }, [dispatch]);
 
-  // A native chat's permission mode, from any screen. Always applied: it corrects the "ask" fallback.
+  // A native chat's permission mode; always applied, correcting the "ask" fallback.
   useEffect(() => {
     const off = window.claude.native?.onPermissionMode?.((e) => {
       if (!e?.sessionId || !NATIVE_MODES.includes(e.mode as NativePermissionMode)) return;
@@ -117,7 +110,7 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
     return off;
   }, []);
 
-  // Whether a native chat's local model is loading, loaded, asleep or unloaded, for its loading bar.
+  // Local model loading state, for the loading bar.
   useEffect(() => {
     const off = window.claude.native?.onModelState?.((s: any) => {
       if (!s?.sessionId || !s?.modelId || !s?.state) return;
@@ -134,7 +127,7 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
     return () => { off?.(); };
   }, []);
 
-  // What the chat was given, pushed as it opens or resumes: every chat shows the line, even when everything fit.
+  // What the chat was given, pushed on open or resume.
   useEffect(() => {
     const off = window.claude.native?.onSessionContext?.((e: any) => {
       if (!e?.sessionId) return;

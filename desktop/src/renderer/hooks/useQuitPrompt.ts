@@ -2,8 +2,7 @@
 import { useState, useEffect, useCallback } from 'react';
 
 export function useQuitPrompt() {
-  // The computer asks when a window with running chats is closed (or on restart to update). `requestId` matches the answer to
-  // its question.
+  // Asked on close with running chats, or on restart to update; `requestId` pairs the answer.
   const [quitPrompt, setQuitPrompt] = useState<{ requestId: string; sessions: number; reason?: 'update' } | null>(null);
   useEffect(() => {
     const api = window.claude.window;

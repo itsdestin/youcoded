@@ -1668,7 +1668,7 @@ describe('openrouter:* sign-in channel parity', () => {
 
   it('supported is set on every surface: on in preload and the workbench, off over remote', () => {
     expect(bridgeSource('preload')).toMatch(/openrouter:\s*\{\s*supported: process\.env\.YOUCODED_NATIVE !== '0'/);
-    expect(read('src', 'renderer', 'dev', 'workbench', 'mock-shim.ts')).toMatch(/const openrouter = \{[\s\S]*?supported: true,/);
+    expect(read('src', 'renderer', 'dev', 'workbench', 'mock', 'accounts.ts')).toMatch(/const openrouter = \{[\s\S]*?supported: true,/);
     expect(bridgeSource('shim')).toMatch(/openrouter:\s*\{\s*supported: false,/);
   });
 });
@@ -1756,7 +1756,7 @@ describe('chatgpt:* channel parity', () => {
     // on every surface — undefined hides the card in the workbench and on the
     // acceptance deck for a tooling reason.
     expect(bridgeSource('preload')).toMatch(/chatgpt:\s*\{\s*supported: process\.env\.YOUCODED_CHATGPT !== '0'/);
-    expect(read('src', 'renderer', 'dev', 'workbench', 'mock-shim.ts')).toMatch(/const chatgpt = \{[\s\S]*?supported: true,/);
+    expect(read('src', 'renderer', 'dev', 'workbench', 'mock', 'accounts.ts')).toMatch(/const chatgpt = \{[\s\S]*?supported: true,/);
     // WHY: visibility follows the host's account capability now; local Android
     // sign-in and remote read-only visibility are exercised in remote-shim-connection.
     expect(bridgeSource('shim')).toMatch(/chatgpt:\s*\{\s*get supported\(\): boolean \{ return .*capabilities\?\.chatgptAccount === true;/);
@@ -1801,7 +1801,7 @@ describe('claude-code:status channel parity', () => {
   });
 
   it('the workbench mock answers it, so no review shot greys out its own models', () => {
-    expect(read('src', 'renderer', 'dev', 'workbench', 'mock-shim.ts'))
+    expect(read('src', 'renderer', 'dev', 'workbench', 'mock', 'accounts.ts'))
       .toMatch(/const claudeCode = \{ status:/);
   });
 
@@ -1814,7 +1814,7 @@ describe('claude-code:status channel parity', () => {
     // come back is a sign-in reader pointed at it.
     for (const f of [
       ['src', 'renderer', 'components', 'model', 'availability.ts'],
-      ['src', 'renderer', 'components', 'ModelProvidersPopup.tsx'],
+      ['src', 'renderer', 'components', 'ModelProviderBlocks.tsx'],
     ]) {
       // The bridge ACCESS, not the word — both files name the old signal in
       // their comments so the next reader knows why it went.

@@ -1,9 +1,6 @@
 // desktop/src/main/conversations/service.ts
-// Composition root for the Conversation Store (design §1–§2). Module singleton
-// like sync-spaces/service.ts. Owns: the store instance, live transcript-event
-// intake (debounced activity upserts; prompt mirror+push on turn-complete),
-// title/flag write-through, the startup + periodic reconciler, and the
-// materialize-on-synced subscription.
+// Composition root and module singleton for the Conversation Store: live transcript-event intake,
+// title/flag write-through, the reconciler, and materialize-on-synced.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -18,9 +15,7 @@ import { mirrorIn, materializeOut } from './transcript-mirror';
 import { publishHandoffTranscript, importHandoffTranscript, type Publication, type FreshnessCheck } from './handoff-transcript';
 import type { TransferContext } from './handoff-receipt';
 import { reconcile } from './reconciler';
-// Fix (fork hold): read from the leaf module, NOT from ./slug-repair — that
-// module imports getConversationStore from THIS file, so importing it back
-// here would be a cycle. See heldForkIds' WHY in slug-repair-state.ts.
+// From the leaf module: ./slug-repair imports this file, so importing it here would cycle.
 import { heldForkIds } from './slug-repair-state';
 import { laneMatches } from './lane-guards';
 import { containedTranscriptPath } from './transcript-path';
@@ -35,45 +30,27 @@ import { PROVIDER_CAPS, isSessionProvider } from '../../shared/session-capabilit
 import type { SpaceSyncEvent } from '../sync-spaces/types';
 
 const ACTIVITY_DEBOUNCE_MS = 5_000;
-const RECONCILE_INTERVAL_MS = 30 * 60_000; // slow tick; the startup scan is the load-bearing one
-// Bug 2 Part 2: session-exit fires BEFORE the PTY worker actually dies,
-// so CC may still be flushing its final turn to the local transcript. Before the
-// targeted materialize copies a peer's version over the local file, wait for the
-// local file to stop growing — two equal-size stats this far apart = CC done.
+const RECONCILE_INTERVAL_MS = 30 * 60_000; // the startup scan is the load-bearing one
+// session-exit fires before CC finishes flushing: two equal sizes this far apart mean it is done.
 const QUIESCE_PROBE_MS = 750;   // gap between size probes
-export const QUIESCE_MAX_MS = 6_000;   // give up waiting; skip this round (reconciler/startup sweep catch up)
-// Handoff sync budget: how long flushSessionToSpace waits for the final turn's push
-// to actually land before giving up (and letting the push continue in the background).
-// COUPLED to the requester's takeover poll budget (MAX_MS in takeover.ts): that budget
-// must exceed QUIESCE_MAX_MS + HANDOFF_SYNC_TIMEOUT_MS or a healthy handoff trips the
-// force dialog. Keep all three constants in sync if you change one.
+export const QUIESCE_MAX_MS = 6_000;   // give up waiting and skip this round
+// How long flushSessionToSpace waits for the final turn's push. takeover.ts's poll budget must
+// exceed QUIESCE_MAX_MS + this, or a healthy handoff trips the force dialog: change them together.
 export const HANDOFF_SYNC_TIMEOUT_MS = 15_000;
 
 interface SessionCtx {
   cwd: string;
-  // The session-runtime axis (design §4.0 — NOT model-provider, which
-  // native-session-host.ts already calls `provider`; hence `sessionProvider`
-  // everywhere in this module to avoid entrenching that name collision).
+  // The session runtime, not the model provider, hence `sessionProvider` throughout this module.
   provider: SessionProvider;
-  // Stashed by noteModelUsed when no record exists yet to attach it to
-  // directly; folded into the NEXT transcript-event upsert (see
-  // noteTranscriptEvent). Never used to seed a record on its own.
+  // From noteModelUsed before a record exists; rides the next transcript upsert, never seeds one.
   pendingModelRef?: PortableModelRef;
 }
 
 let store: ConversationStore | null = null;
-// Session name OWNERSHIP (who chose the name). Deliberately a SECOND store:
-// see naming-store.ts for why it cannot be fields on ConversationRecord.
-// It shares the conversation store's lifecycle but not its record shape,
-// its healer or its activity-ranked merge.
+// Name ownership is a separate store (see naming-store.ts).
 let namingStore: NamingStore | null = null;
-// WHY: IPC meta handlers go live (main.ts:745) before the store starts
-// (main.ts:1701, fire-and-forget), so a tag/flag/note set in that boot window
-// used to vanish while the store?. chains silently no-op'd — the IPC handler
-// still answered ok:true (the 2026-07-19 incident class, for the
-// store-availability dimension). metaWrite buffers a write made while
-// 'starting', flushes buffered writes in arrival order once the store settles
-// into 'ready' or 'unavailable', and answers honestly either way.
+// WHY: IPC meta handlers are live before the store starts, so writes made while 'starting' are
+// buffered and flushed in arrival order, answering honestly once it is ready or unavailable.
 export type MetaWriteResult = { ok: boolean };
 let storePhase: 'starting' | 'ready' | 'unavailable' = 'starting';
 const pendingMetaWrites: Array<{ run: () => Promise<void>; resolve: (r: MetaWriteResult) => void }> = [];
@@ -86,11 +63,7 @@ async function metaWrite(run: () => Promise<void>): Promise<MetaWriteResult> {
   return new Promise((resolve) => pendingMetaWrites.push({ run, resolve }));
 }
 
-// Drains whatever is currently queued, resolving each in ARRIVAL order. Called
-// once the store settles (ready or unavailable) so boot-window writes get an
-// honest answer instead of hanging forever. Items that arrive AFTER this call
-// starts (rare — nothing awaits mid-drain except the store call itself) simply
-// queue for the next settle.
+// Resolve queued writes in arrival order, so boot-window writes never hang.
 async function settlePendingMetaWrites(): Promise<void> {
   const drained = pendingMetaWrites.splice(0);
   for (const w of drained) {
@@ -100,30 +73,18 @@ async function settlePendingMetaWrites(): Promise<void> {
 }
 let projectsDir = '';
 let topicsDir = '';
-// Test-only override of the ~/.youcoded parent root (startConversationStore's nativeHomeRoot).
+// Test-only override of the ~/.youcoded parent.
 let nativeHomeRootOpt: string | undefined;
 let device = '';
 let unsubscribe: (() => void) | null = null;
 let reconcileTimer: NodeJS.Timeout | null = null;
-// Fix: the slug repair must not race the sweeps — see the WHY at the
-// pauseSweeps export. While paused, any trigger (startup kick, the 30-min tick,
-// a Personal 'synced' event) records a pending request instead of running.
-// pauseDepth is a COUNTER, not a flag (review fix, MINOR): a second pauser
-// calling pauseSweeps() while the first pause is still active must not have
-// its resumeSweeps() lift the gate out from under the first caller — only
-// the pauser that brings the depth back to 0 actually resumes.
+// While paused (slug repair), sweep triggers are recorded as pending. A counter, not a flag, so one
+// pauser's resume cannot lift another's pause.
 let pauseDepth = 0;
 let reconcilePending = false;
 let materializePending = false;
-// Fix: called by main.ts around the one-shot slug repair, BEFORE it runs.
-// WHY: the reconciler snapshots every record at its start (reconciler.ts
-// list() preload) and then walks directories for seconds; if the repair
-// rewrites records / moves files mid-walk, that stale snapshot mirrors files
-// back into buckets the repair just retired, and a concurrent materialize
-// sweep re-creates a quarantined local copy from the pre-repair space record.
-// Observed 2026-08-15 on real data: 8 space files + 1 local file resurrected
-// this way. Pausing turns those triggers into one deferred run AFTER the
-// repair, so the sweeps operate on repaired records instead of stale ones.
+// WHY: main.ts wraps the one-shot slug repair in these. A sweep running on a stale record snapshot
+// re-creates files and local copies the repair just moved or quarantined.
 export function pauseSweeps(): void { pauseDepth++; }
 export function resumeSweeps(): void {
   if (pauseDepth > 0) pauseDepth--;
@@ -131,20 +92,14 @@ export function resumeSweeps(): void {
   if (reconcilePending) { reconcilePending = false; runReconcile(); }
   if (materializePending) { materializePending = false; void materializeSweep(); }
 }
-// Desktop hook wiring resolves the CLAUDE session id before calling in, so the
-// map is keyed by claude id (matches the store's record id). cwd is learned via
-// noteSessionStarted; events for never-announced sessions still upsert (the live
-// path corrects projectName/originalPath the next time the session runs here).
+// Keyed by the claude session id (the record id). Events for unannounced sessions still upsert.
 const sessions = new Map<string, SessionCtx>();
 const pendingActivity = new Map<string, NodeJS.Timeout>();
 
 export function getConversationStore(): ConversationStore | null { return store; }
 
-// In-main notification that a conversation's user-visible metadata changed
-// (flag, tag, or note). SESSION_META_CHANGED is a webContents.send to the
-// RENDERER only — nothing in main could react to it, which the chatsearch index
-// needs so a tag applied in-app is visible to the CLI before the next launch.
-// Same Set-based shape as onSyncSpacesEvent.
+// In-main metadata-change notification (SESSION_META_CHANGED only reaches the renderer); the
+// chatsearch index needs it.
 const metaChangedListeners = new Set<() => void>();
 
 export function onConversationMetaChanged(cb: () => void): () => void {
@@ -154,7 +109,7 @@ export function onConversationMetaChanged(cb: () => void): () => void {
 
 export function emitConversationMetaChanged(): void {
   for (const cb of metaChangedListeners) {
-    // One bad listener must never break a metadata write.
+    // One bad listener must not break a metadata write.
     try { cb(); } catch { /* listener errors are not the writer's problem */ }
   }
 }
@@ -162,24 +117,16 @@ export function emitConversationMetaChanged(): void {
 export async function startConversationStore(opts?: {
   conversationsRoot?: string; namesRoot?: string; projectsDir?: string; topicsDir?: string; device?: string;
   nativeHomeRoot?: string;  // tests only — production reads ~/.youcoded
-  // Fix: main.ts passes true so the startup reconcile/materialize kicks below
-  // land as PENDING instead of running, giving the one-shot slug repair a
-  // clean window before the sweeps see any records. Default false/absent
-  // keeps every existing caller's behavior unchanged.
+  // Startup kicks land as pending until the slug repair calls resumeSweeps().
   pauseSweeps?: boolean;
 }): Promise<void> {
-  // Idempotent start (review fix 4): a second start without a stop would leak
-  // the first onSyncSpacesEvent subscription (duplicate materialize sweeps
-  // forever) and the first periodic interval. Tearing down first keeps the
-  // module a true singleton regardless of how callers sequence start/stop.
+  // A second start without a stop would leak the subscription and the interval.
   stopConversationStore();
   const personalRoot = getManagedRoots()?.personalRoot;
   const root = opts?.conversationsRoot
     ?? (personalRoot ? path.join(personalRoot, 'Conversations') : null);
   if (!root) {
-    // Managed roots unavailable — the store stays off this launch. Any writes
-    // buffered while phase was 'starting' get an honest ok:false rather than
-    // hanging forever waiting for a store that will never come up.
+    // No managed roots: store stays off; answer buffered writes ok:false.
     storePhase = 'unavailable';
     await settlePendingMetaWrites();
     return;
@@ -189,50 +136,27 @@ export async function startConversationStore(opts?: {
   nativeHomeRootOpt = opts?.nativeHomeRoot;
   device = opts?.device ?? os.hostname();
   store = createConversationStore(root);
-  // Sibling of Conversations, never inside it — older clients scan and
-  // rewrite that directory and would drop what they do not recognise.
+  // Sibling of Conversations: older clients rewrite what is inside it.
   namingStore = createNamingStore(
     opts?.namesRoot ?? (personalRoot ? path.join(personalRoot, 'ConversationNames') : path.join(root, '..', 'ConversationNames')),
   );
   storePhase = 'ready';
   await settlePendingMetaWrites();
 
-  // Carry-forward 3: subscribe ONCE and hold the unsubscribe. The listener Set
-  // dedups identical fn refs, but a fresh closure each start would still leak.
+  // Subscribe once and hold the unsubscribe.
   unsubscribe = onSyncSpacesEvent((e: SpaceSyncEvent) => {
-    // Personal-space updates carry new/updated transcripts — sweep them out to
-    // the CC projects dir so a session that ran on another device is resumable
-    // here. Non-personal / non-updated events are ignored (the 'hub' sentinel
-    // and project spaces never materialize conversations).
+    // Sweep synced transcripts into the CC projects dir so another device's session resumes here.
     if (e.type === 'synced' && e.spaceId === 'personal' && e.updated) void materializeSweep();
   });
 
-  // Fix: pause BEFORE the detached kicks below, so the caller's post-repair
-  // resumeSweeps() sees this run's startup reconcile/materialize as pending
-  // work rather than having already fired against pre-repair records.
+  // Pause BEFORE the detached kicks below.
   if (opts?.pauseSweeps) pauseSweeps();
 
-  // Carry-forward 2: kick the reconciler DETACHED. The first-ever run mirrors
-  // potentially GBs of transcripts (serial copies); awaiting it here would block
-  // app startup. runReconcile swallows its own failures.
+  // Detached: the first run may mirror GBs and must not block startup.
   runReconcile();
 
-  // Catch-up materialize on startup (2026-07-13 two-device dogfood fix, Part 1).
-  // The space->local sweep is otherwise ONLY triggered by a fresh Personal
-  // 'synced+updated' event (see the subscription above). So a PEER device's
-  // transcript that already landed in this device's local space during a PREVIOUS
-  // run — either while its session was still guarded, or before this store was
-  // watching — was never written into the local Claude Code projects dir the app
-  // resumes from. Result: the conversation looked permanently stale on this
-  // device (the continuation sat in the space, unseen). Running one sweep at
-  // startup applies any already-synced peer version on launch. Detached +
-  // never-throws, exactly like runReconcile above.
-  //
-  // Scope: this is the INBOUND-on-startup catch-up ONLY. Releasing the live guard
-  // and re-sweeping the moment a session CLOSES (so a peer version applies without
-  // needing a restart) is deferred to Plan 2b — it needs leases to be safe (see
-  // the guard comment inside materializeSweep for why materializing over a live
-  // transcript is dangerous without single-writer guarantees).
+  // Catch-up materialize: peer transcripts synced during a previous run are otherwise never written
+  // to the local projects dir, since only a fresh 'synced' event sweeps.
   void materializeSweep();
 
   reconcileTimer = setInterval(() => { runReconcile(); }, RECONCILE_INTERVAL_MS);
@@ -246,23 +170,13 @@ export function stopConversationStore(): void {
   pendingActivity.clear();
   sessions.clear();
   handoffPins.clear(); // restarting the store invalidates pending admission owners
-  // Fix (review, MINOR): this module is a true singleton (idempotent restart
-  // calls this first — see startConversationStore's comment) — a pause left
-  // dangling from a PRIOR store's slug-repair run (or a caller that paused
-  // and never resumed) must not silently carry into the next start and stick
-  // every future sweep trigger in "pending" forever.
+  // A leftover pause must not stick the next start's sweeps in "pending".
   namingStore = null;
   pauseDepth = 0;
   reconcilePending = false;
   materializePending = false;
-  // WHY: only settle pending meta writes when a store was ACTUALLY running.
-  // startConversationStore calls this unconditionally first (idempotent
-  // teardown) even on the very first-ever start, when writes may already be
-  // buffered waiting for THAT SAME call to bring the store up — settling them
-  // ok:false here would fail them moments before they'd have succeeded. A real
-  // stop of a RUNNING store (app quit, or an explicit restart) is different:
-  // nothing is coming to flush the queue on its own, so anything still pending
-  // must not hang its caller forever.
+  // WHY: settle queued writes only if a store was running. start() calls this first, while writes
+  // queued for that same start are still waiting.
   const hadStore = store !== null;
   store = null;
   storePhase = 'starting';
@@ -273,30 +187,16 @@ export function noteSessionStarted(claudeSessionId: string, cwd: string, session
   sessions.set(claudeSessionId, { cwd, provider: sessionProvider });
 }
 
-// <root>/<sessionProvider>/transcripts/<projectKey>/<id>.jsonl — the durable
-// space copy. projectKey is the portable project name (basename of cwd),
-// matching the reconciler's transcriptRef convention (NOT the CC slug).
-// sessionProvider is now a REQUIRED param (design D3) so every call site names
-// its lane explicitly — 'claude' and 'native' transcripts live in disjoint
-// lanes under the space root (design §4.1 item 2 / §4.2 in the M2 plan).
+// The durable space copy. projectKey is basename(cwd), matching the reconciler's transcriptRef
+// (not the CC slug). sessionProvider is required: each lane is separate.
 function spaceTranscriptPath(projectKey: string, sessionId: string, sessionProvider: SessionProvider): string {
   return path.join(store!.root(), sessionProvider, 'transcripts', projectKey, `${sessionId}.jsonl`);
 }
-// SECURITY: transcriptRef arrives from synced peer records (and is reachable over
-// remote WS). Joining it unchecked would let a crafted record read/write outside
-// the space root. Same refuse-on-escape stance as providerDir/recordPath in
-// conversation-store.ts. Exported for tests.
+// SECURITY: transcriptRef arrives from synced peers; containedTranscriptPath refuses escapes.
 export { containedTranscriptPath } from './transcript-path';
-// The on-disk transcript path for this session, on THIS device.
-// 'claude' -> ~/.claude/projects/<ccProjectSlug(cwd)>/<id>.jsonl (CC's own convention).
-// 'native' -> ~/.youcoded/sessions/<nativeStoreSlug(cwd)>/<id>.jsonl — mirrors
-// NativeHome's sessionFilePath() exactly (the FROZEN app-private rule —
-// raw slug, NOT ccProjectSlug's drive-letter uppercasing — see
-// harness/session-store.ts's slug-divergence comment for why the two
-// deliberately diverge).
-// 'antigravity' -> ~/.youcoded/antigravity-sessions/<nativeStoreSlug(cwd)>/<id>.jsonl, AgyStore's own lane (agy/store.ts says why it
-// is a sibling of `sessions/` and not inside it: NativeHome would list it as a native session).
-// Exported for tests/conversations-service.test.ts (the path rules are the contract).
+// This device's transcript path for a session.
+// native mirrors NativeHome's sessionFilePath() (raw slug, not ccProjectSlug's drive-letter casing).
+// antigravity is a sibling of `sessions/` so NativeHome does not list it as native.
 export function localJsonlPath(cwd: string, sessionId: string, sessionProvider: SessionProvider): string {
   switch (sessionProvider) {
     case 'native': {
@@ -309,13 +209,7 @@ export function localJsonlPath(cwd: string, sessionId: string, sessionProvider: 
   }
 }
 
-// ConversationRecord.provider is typed SessionProvider | string (string-open
-// for future providers, store-core.ts) — narrow it defensively for path
-// building so a foreign/corrupt provider string can't reach fs.join with an
-// unexpected segment. Defaults to 'claude' (today's only real bucket besides
-// 'native').
-// WHY: a pending exact import and its startup must fence late ordinary materialize
-// commits, not just the handoff import. The owner releases only after startup.
+// WHY: a pending exact import and its startup must fence late ordinary materialize commits too.
 const handoffPins = new Map<string, symbol>();
 export function pinHandoffDestination(id: string): { release: () => void; active: () => boolean } | null {
   if (handoffPins.has(id)) return null;
@@ -326,17 +220,13 @@ export function pinHandoffDestination(id: string): { release: () => void; active
   };
 }
 
-// WHY strict (was: `native` → native, EVERYTHING ELSE → claude): a stored record of any other
-// provider was silently read through Claude's lane. A record naming a provider this build does not
-// know is refused; callers skip it rather than guess.
+// Unknown providers are refused, never read through Claude's lane; callers skip the record.
 export function asSessionProvider(provider: string): SessionProvider {
   if (!isSessionProvider(provider)) throw new Error(`Unsupported conversation provider: ${provider}`);
   return provider;
 }
 
-// Fire-and-forget store write with carry-forward 1 baked in: upsert can reject
-// on lock timeout, and an uncaught rejection in Electron main is fatal-ish noise.
-// The reconciler catches up whatever a dropped write missed.
+// Catch the lock-timeout rejection; the reconciler catches up a dropped write.
 function safeUpsert(input: Parameters<ConversationStore['upsert']>[0]): void {
   store?.upsert(input).catch(() => { /* lock contention — reconciler catches up */ });
 }
@@ -345,29 +235,22 @@ export function noteTranscriptEvent(claudeSessionId: string, ev: TranscriptEvent
   if (!store) return;
   const ctx = sessions.get(claudeSessionId);
   const upsertNow = () => {
-    // Carry-forward 4: clear any pending debounce for this session before the
-    // immediate write, so a stale timer can't fire a redundant older upsert 5s
-    // later.
+    // Clear the pending debounce so a stale upsert cannot fire later.
     const t = pendingActivity.get(claudeSessionId);
     if (t) { clearTimeout(t); pendingActivity.delete(claudeSessionId); }
     safeUpsert({
       id: claudeSessionId,
       provider: sessionProvider,
-      // Metadata fields are LOCAL TRUTH in the store's merge; omit them (leave
-      // undefined) when no cwd is known so we never overwrite a real value with ''.
+      // Leave undefined without a cwd so a real value is never overwritten with ''.
       projectName: ctx ? path.basename(ctx.cwd) : undefined,
       originalPath: ctx?.cwd,
-      // ev.timestamp is a Date.now() ms number stamped by the watcher (NOT the
-      // JSONL time), so new Date(...) is safe.
+      // ev.timestamp is the watcher's Date.now() ms, not the JSONL time.
       lastActive: new Date(ev.timestamp).toISOString(),
       device,
       transcriptRef: ctx
         ? `${sessionProvider}/transcripts/${path.basename(ctx.cwd)}/${claudeSessionId}.jsonl`
         : undefined,
-      // Fold-in (design note): a model noted via noteModelUsed before this
-      // session had a record to attach to rides here instead of being lost —
-      // never sent as a standalone write (see noteModelUsed's own comment for
-      // why a model-only upsert would be the §3.2 phantom shape).
+      // Never written on its own: see noteModelUsed.
       lastUsedModel: ctx?.pendingModelRef,
     });
   };
@@ -376,24 +259,18 @@ export function noteTranscriptEvent(claudeSessionId: string, ev: TranscriptEvent
     upsertNow();
     if (ctx && PROVIDER_CAPS[sessionProvider].syncsTranscript) {
       const key = path.basename(ctx.cwd);
-      // Mirror the fresh local transcript into the durable space copy so it
-      // rides the personal-space sync, THEN nudge the sync — chained (not
-      // parallel) so the nudge can never fire while the copy is still in
-      // flight and push the space's PREVIOUS (pre-copy) size. Both halves are
-      // best-effort: the reconciler re-mirrors, and the 120s poll covers a
-      // missed nudge.
+      // Mirror, THEN nudge sync (chained), or the push could carry the pre-copy size.
       void mirrorIn({
         localJsonlPath: localJsonlPath(ctx.cwd, claudeSessionId, sessionProvider),
         spaceTranscriptPath: spaceTranscriptPath(key, claudeSessionId, sessionProvider),
       }).catch(() => { /* best-effort; the reconciler catches up */ }).then(() => {
         Promise.resolve(syncSpacesSyncNow('personal')).catch(() => { /* the poll covers a miss */ });
-      }).catch(() => { /* review round 1: a synchronous throw inside the .then above must not become an unhandled rejection */ });
+      }).catch(() => { /* a synchronous throw above must not become an unhandled rejection */ });
     }
     return;
   }
 
-  // Chatty events (assistant-text / tool-use / thinking / …) debounce to one
-  // activity upsert per quiet window — a turn can emit dozens.
+  // Chatty events debounce to one upsert per quiet window.
   if (!pendingActivity.has(claudeSessionId)) {
     const t = setTimeout(upsertNow, ACTIVITY_DEBOUNCE_MS);
     t.unref?.();
@@ -401,43 +278,29 @@ export function noteTranscriptEvent(claudeSessionId: string, ev: TranscriptEvent
   }
 }
 
-// The raw title writer. setTitle is timestamp-less — it never fabricates
-// activity. Two callers: setManualSessionName below, projecting a name the
-// user typed so every existing reader (Resume Browser, chatsearch, remote,
-// older clients on other devices) shows it; and noteAutomaticTitle, which
-// adds the ownership gate. Generated titles must use THAT one.
+// Raw, timestamp-less title writer (the manual-name projection). Generated titles must use
+// noteAutomaticTitle.
 export function noteTitleChanged(claudeSessionId: string, title: string, sessionProvider: SessionProvider): Promise<MetaWriteResult> {
   return metaWrite(() => store!.setTitle(sessionProvider, claudeSessionId, title));
 }
 
 /**
- * The AUTOMATIC title write. Identical to noteTitleChanged except that it
- * refuses when the user has named this conversation by hand — which is the
- * "a name you chose is never replaced" promise, enforced at the disk write so
- * a future automatic writer cannot forget it. Every generated-title path must
- * use this; noteTitleChanged stays the raw writer for the manual projection.
- *
- * A caller that ALSO paints the live pill must check ownership itself before
- * broadcasting: this refuses the write, it cannot un-send a broadcast.
+ * The automatic title write: refuses when the user named the conversation by hand. A caller that
+ * also paints the live pill must check ownership itself before broadcasting.
  */
 export async function noteAutomaticTitle(
   claudeSessionId: string, title: string, sessionProvider: SessionProvider,
 ): Promise<MetaWriteResult> {
   if (await isSessionNameOwned(sessionProvider, claudeSessionId)) return { ok: true };
-  // Remember it as THE automatic name as well as writing the projection: it is
-  // what Use automatic name puts back, immediately, instead of leaving the row
-  // on the manual name until the next review comes round.
+  // Also stored as `auto`, which "Use automatic name" restores.
   await mutateNamingRecord(sessionProvider, claudeSessionId, (cur) => (
     cur.manual ? cur : { ...cur, auto: title, autoAt: new Date().toISOString() }
   )).catch(() => null);
   return noteTitleChanged(claudeSessionId, title, sessionProvider);
 }
 
-/* ── Session name ownership ──────────────────────────────────────────────
- * The naming sidecar is the authority on WHO chose a conversation's name;
- * ConversationRecord.title is kept as the compatibility projection so every
- * existing reader (Resume Browser, chatsearch, remote, older clients on other
- * devices) shows the right text without knowing this store exists.
+/* ── Session name ownership ──
+ * The naming record says who chose a name; ConversationRecord.title is its compatibility projection.
  */
 
 /** The ownership record, or null when there is none / the store is off. */
@@ -463,25 +326,14 @@ export async function isSessionNameOwned(
   return isManuallyNamed(await getNamingRecord(sessionProvider, sessionId));
 }
 
-/**
- * The name to show, given whatever the caller already had. Manual name wins,
- * then the stored automatic name, then the caller's fallback — so a session
- * with no ownership record looks exactly as it did before this store existed.
- */
+/** Manual name, else stored automatic name, else `fallback`. */
 export async function resolveSessionName(
   sessionProvider: SessionProvider, sessionId: string, fallback: string,
 ): Promise<{ name: string; manual: boolean }> {
   return effectiveName(await getNamingRecord(sessionProvider, sessionId), fallback);
 }
 
-/**
- * Save a name the user typed. Refuses blank input: clearing is a separate,
- * explicitly-chosen action, so an accidental Save on an empty box must not
- * silently hand the conversation back to automatic naming.
- *
- * Saving the SAME text still establishes ownership — that is the point of the
- * button for someone who likes the generated name and wants it to stop moving.
- */
+/** Save a typed name. Refuses blank input; saving the same text still takes ownership. */
 export async function setManualSessionName(
   sessionProvider: SessionProvider, sessionId: string, raw: string,
 ): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
@@ -496,34 +348,18 @@ export async function setManualSessionName(
   } catch {
     return { ok: false, error: 'Could not save — conversation storage is not available on this device.' };
   }
-  // Project into the record AFTER ownership is durable, so a crash between the
-  // two leaves the user owning the name rather than owning nothing.
+  // After ownership is durable, so a crash between leaves the user owning the name.
   await metaWrite(() => store!.setTitle(sessionProvider, sessionId, name));
   return { ok: true, name };
 }
 
 
-// C1: resolve which store bucket a meta write lands in. `knownNative` is the
-// caller's SYNCHRONOUS isNativeSessionId(id) result — true only when the record
-// is live now or on-disk here. When false the bucket is decided by probing the
-// store's native bucket: a store-only native browse row (record synced, its
-// transcript not yet materialized on this device — Task 5) is STILL native, but
-// isNativeSessionId can't see it (session-store.ts has() is live/on-disk only).
-// Without this probe, tagging/noting such a row wrote provider 'claude', seeding
-// a phantom claude/<id>.json (blank transcriptRef, EPOCH lastActive) that syncs
-// out, shadows the real native record in materializeOne, and litters browse with a ghost row.
-//
-// Probed INSIDE the metaWrite thunk (which runs only once storePhase==='ready',
-// so `store` is non-null) rather than at handler entry. That closes the boot
-// window: a write made before startConversationStore finishes is buffered while
-// the store is still null; deriving the provider up front would default to
-// 'claude' and flush a native id into the wrong bucket at settle time. Deferring
-// the probe to flush time re-derives it correctly against the now-live store.
+// Which bucket a meta write lands in. `knownNative` (isNativeSessionId) misses a synced native row
+// not yet materialized here, and writing it as claude seeds a phantom record that shadows it.
+// Call inside the metaWrite thunk: at boot the store does not exist yet.
 async function providerForWrite(id: string, knownNative: boolean): Promise<SessionProvider> {
   if (knownNative) return 'native';
-  // WHY probe every store-owned bucket before the 'claude' fallback: an Antigravity record written
-  // through the old two-way probe landed in a phantom claude/<id>.json. 'claude' stays the LAST,
-  // deliberate answer (the unprobed bucket is Claude's), not the answer for "anything else".
+  // Probe each other store-owned bucket; 'claude' is the deliberate last answer.
   for (const bucket of ['native', 'antigravity'] as const) {
     try { if (await store!.get(bucket, id)) return bucket; } catch { /* benign: an unreadable bucket just means this record is not there; the probe moves on and 'claude' stays the documented last answer */ }
   }
@@ -545,19 +381,8 @@ export function noteSessionNote(claudeSessionId: string, note: string, knownNati
 }
 
 /**
- * Stash the model a session just used on its ctx, and — if a record for this
- * id ALREADY exists — upsert lastUsedModel right away so the resume selector
- * shows it without waiting for the next transcript event. When no ctx exists
- * (the session never announced itself via noteSessionStarted) there is
- * nowhere safe to stash the ref or a provider to write under, so this is a
- * no-op — a session that's actually running will have announced by now.
- *
- * NEVER seeds a record on its own: an upsert carrying only `lastUsedModel`
- * (no lastActive) on a session with no existing record would be exactly the
- * §3.2 phantom shape (blank transcriptRef, EPOCH lastActive, synced
- * everywhere) that nothing ever deletes. When no
- * record exists yet, the ref rides the NEXT transcript-event upsert instead
- * (see noteTranscriptEvent's ctx.pendingModelRef fold-in).
+ * Stash the session's model and upsert it only if a record already exists. NEVER seeds one: a
+ * model-only record is a blank phantom that syncs everywhere and nothing deletes.
  */
 export function noteModelUsed(sessionId: string, ref: PortableModelRef): void {
   const ctx = sessions.get(sessionId);
@@ -567,43 +392,29 @@ export function noteModelUsed(sessionId: string, ref: PortableModelRef): void {
   if (!s) return;
   void s.get(ctx.provider, sessionId)
     .then((rec) => {
-      if (!rec) return; // no record yet — rides the next transcript upsert instead
+      if (!rec) return;
       return s.upsert({ id: sessionId, provider: ctx.provider, lastUsedModel: ref });
     })
     .catch(() => { /* best-effort; the next transcript upsert folds it in anyway */ });
 }
 
-// resolveLocalProject (originalPath → managed-by-name → saved-by-basename) lives
-// in ./resolve-local-project so the Resume Browser can reuse the IDENTICAL logic
-// — see buildLocalProjectResolver below and session-browser.ts. The managed/saved
-// lookups are HOISTED by callers (review fix 2): on a secondary device where
-// originalPath never exists, per-record readdir + JSON reads made the sweep
-// O(records × disk-reads) on EVERY remote turn.
+// Callers hoist the managed/saved-folder reads once per sweep rather than per record.
 
-/**
- * Build a resolver bound to THIS device's managed projects + saved folders, so
- * a caller (the Resume Browser) resolves a synced record to the SAME local
- * folder the materialize sweep does. Built ONCE per browse — the managed/saved
- * reads are cheap but not per-record. Cross-OS safe: a foreign-OS originalPath
- * that doesn't exist here is skipped in favor of the name/basename fallbacks.
- */
+/** Resolver bound to this device's projects and saved folders, matching the materialize sweep.
+ *  Build once per browse. */
 export function buildLocalProjectResolver(): (rec: { projectName: string; originalPath: string }) => Promise<string | null> {
   const managed = new Map<string, string>(
     (getManagedRoots()?.listProjects() ?? []).map((p) => [p.name, p.path]),
   );
   let saved: Array<{ path: string }> = [];
   try { saved = readFolders(); } catch { /* saved folders unreadable */ }
-  // One existence cache per resolver (= per browse): records share project folders.
+  // One existence cache per browse.
   const existsCache = new Map<string, Promise<boolean>>();
   return (rec) => resolveLocalProject(rec, managed, saved, existsCache);
 }
 
-// Task 8: list BOTH provider buckets so the sweep covers native/ records too.
-// WHY not 'antigravity': its conversations are not copied between computers (PROVIDER_CAPS.syncsTranscript), so there is nothing to bring here.
-// Per-provider try/catch (not one try around both calls) so a hiccup listing
-// one bucket (e.g. a corrupt file in claude/) can't starve the other — same
-// per-record isolation philosophy as the materializeOut try/catch below, one
-// level up.
+// Both synced buckets (antigravity conversations are not copied between computers). One try per
+// bucket so a bad one cannot starve the other.
 async function listAllProviders(s: ConversationStore): Promise<ConversationRecord[]> {
   const out: ConversationRecord[] = [];
   for (const p of ['claude', 'native'] as const) {
@@ -612,91 +423,60 @@ async function listAllProviders(s: ConversationStore): Promise<ConversationRecor
   return out;
 }
 
+/** Checks a synced record passes before its transcript may overwrite a local one; null refuses
+ *  (unknown provider, ref outside its lane, or escaping the space folder). */
+function materializeSource(s: ConversationStore, rec: ConversationRecord): { sessionProvider: SessionProvider; src: string } | null {
+  let sessionProvider: SessionProvider;
+  try { sessionProvider = asSessionProvider(rec.provider); }
+  catch { console.warn('[conversations] refused record with unsupported provider', rec.id); return null; }
+  if (!laneMatches(sessionProvider, rec.transcriptRef)) {
+    console.warn('[conversations] refused transcriptRef lane mismatch', rec.id);
+    return null;
+  }
+  const src = containedTranscriptPath(s.root(), rec.transcriptRef);
+  if (!src) { console.warn('[conversations] refused transcriptRef escaping space root', rec.id); return null; }
+  return { sessionProvider, src };
+}
+
 async function materializeSweep(): Promise<void> {
-  // Fix: quiesced for the slug repair — see pauseSweeps' WHY. Return before
-  // any I/O; resumeSweeps() re-fires this exact call once the pause lifts.
+  // Paused: resumeSweeps() re-fires.
   if (pauseDepth > 0) { materializePending = true; return; }
-  // WHY a wrapper: the sweep has several early exits; timing the whole body
-  // from one place keeps the perf marks honest without touching its logic.
   perfMark('bg:materialize:start');
   try { await materializeSweepBody(); } finally { perfMark('bg:materialize:done'); }
 }
 
 async function materializeSweepBody(): Promise<void> {
-  // Capture the store (review fix 3): stop() mid-sweep nulls the module field,
-  // and every use below an await would otherwise become a swallowed TypeError.
+  // Capture: stop() mid-sweep nulls the module field.
   const s = store;
   if (!s) return;
   const records = await listAllProviders(s);
-  // Hoist the project lookups once per sweep (review fix 2) — see
-  // resolveLocalProject's comment for why per-record IO was a real cost.
+  // Once per sweep, not per record.
   const managed = new Map<string, string>(
     (getManagedRoots()?.listProjects() ?? []).map((p) => [p.name, p.path]),
   );
   let saved: Array<{ path: string }> = [];
   try { saved = readFolders(); } catch { /* saved folders unreadable */ }
-  // Fix (fork hold): read ONCE per sweep, not per record — a surfaced fork
-  // (slug-repair.ts §6.0 Case C) must be frozen out of this direction until a
-  // human resolves it; see heldForkIds' WHY in slug-repair-state.ts.
+  // Read once; a surfaced fork (slug-repair.ts) stays frozen until a human resolves it.
   const heldForks = heldForkIds();
-  // WHY resolved up front, bounded (2026-10-22 freeze hunt): this used to be one blocking existsSync
-  // per record (~2,600 per sweep). Now the distinct paths are probed off the main thread, a few at a
-  // time, before the loop; the loop below then just looks the answer up. Same result per record.
+  // Probe project folders off the main thread up front, bounded.
   const existsCache = new Map<string, Promise<boolean>>();
   const resolvedLocals = await mapLimit(records, 16, (rec) =>
     rec.transcriptRef ? resolveLocalProject(rec, managed, saved, existsCache) : Promise.resolve(null));
   for (const [recIndex, rec] of records.entries()) {
     if (!rec.transcriptRef) continue; // no durable copy to materialize from
     if (heldForks.has(rec.id)) continue; // fork hold — frozen until resolved
-    // The record IS the truth for provider (not a param) — see
-    // asSessionProvider's comment.
-    // WHY try/catch: asSessionProvider now REFUSES an unknown provider; one odd record must skip, not abort the sweep.
-    let sessionProvider: SessionProvider;
-    try { sessionProvider = asSessionProvider(rec.provider); }
-    catch { console.warn('[conversations] refused record with unsupported provider', rec.id); continue; }
-    // Lane assertion (D5, never cross-materialize): a record's transcriptRef
-    // must live under ITS OWN provider's lane. Checked before the containment
-    // guard below — it's a pure string check on the record's own fields (no
-    // IO either way), so a mislabeled-but-otherwise-well-formed ref is caught
-    // here first; containment still runs unconditionally after for whatever
-    // survives, since matching the lane prefix alone doesn't rule out
-    // traversal inside it.
-    if (!laneMatches(sessionProvider, rec.transcriptRef)) {
-      console.warn('[conversations] refused transcriptRef lane mismatch', rec.id);
-      continue;
-    }
-    // SECURITY: refuse before any other work — see containedTranscriptPath.
-    const src = containedTranscriptPath(s.root(), rec.transcriptRef);
-    if (!src) { console.warn('[conversations] refused transcriptRef escaping space root', rec.id); continue; }
-    // Review fix 1: NEVER materialize over a LIVE session's transcript.
-    // For CLAUDE, without leases a same-conversation-on-two-devices
-    // pull would replace the JSONL Claude Code is actively appending to —
-    // Windows EPERM containment is unreliable (libuv opens with
-    // FILE_SHARE_DELETE), and on POSIX the rename always succeeds: CC keeps
-    // appending to the unlinked inode, the TranscriptWatcher's path-read never
-    // grows, chat view freezes, and local turns are lost when the handle
-    // closes.
-    // For NATIVE, the SAME guard is kept for a DIFFERENT reason (design §5):
-    // there is no long-lived fd — appendSessionLine (native-home.ts) opens the
-    // file by path on every call — so the CC inode-detach failure mode above
-    // does not apply. Instead, a mid-session materializeOut here would
-    // silently REDIRECT the native session's subsequent appends onto the
-    // freshly-materialized (space) file, interleaving space content with live
-    // local appends. Same guard, different failure mode.
-    // Accepted caveat: nothing removes entries from `sessions` on session
-    // exit, so an ended session stays guarded until restart — fine for 2a
-    // because mirrorIn keeps the space current from the fresher local side; a
-    // noteSessionEnded refinement lands with leases in 2b.
+    const source = materializeSource(s, rec);
+    if (!source) continue; // one odd record is skipped, never aborts the sweep
+    const { sessionProvider, src } = source;
+    // NEVER materialize over a live session's transcript. Claude: the rename unlinks the inode CC is
+    // appending to (POSIX; Windows containment is unreliable), so later turns are lost. Native: it
+    // opens by path per append, so local turns would interleave with the space copy.
+    // noteSessionEnded lifts the guard.
     if (sessions.has(rec.id) || handoffPins.has(rec.id)) continue;
     const local = resolvedLocals[recIndex];
     if (!local) continue;
     try {
-      // WHY shouldCommit (review round 1): the check above and the rename
-      // inside materializeOut are no longer adjacent — several threadpool
-      // steps run between them, and a resume (SessionStart re-acquiring this
-      // id, or a takeover) can land in that gap. Re-checking liveness right
-      // before the rename closes it; see materializeOut's WHY for the full
-      // shape.
+      // WHY shouldCommit: a resume can land between the check above and the rename.
       await materializeOut({
         spaceTranscriptPath: src,
         localJsonlPath: localJsonlPath(local, rec.id, sessionProvider),
@@ -706,59 +486,34 @@ async function materializeSweepBody(): Promise<void> {
   }
 }
 
-// Bug 2 Part 2: called from the session-exit IPC handler when a
-// CLAUDE session ends. Releases the per-session materialize guard `sessions` sets
-// (so the record stops being skipped by materializeSweep) AND applies any peer
-// version immediately — no app restart needed, which was the Bug-2 symptom. The
-// companion lease release lands in Task 8.
+// Session exit releases the materialize guard and applies any peer version at once.
 export function noteSessionEnded(claudeSessionId: string): void {
   const ctx = sessions.get(claudeSessionId);
-  sessions.delete(claudeSessionId); // release the materialize guard FIRST — even if the rest bails
+  sessions.delete(claudeSessionId); // release the guard first, even if the rest bails
   if (!store) return;
-  // The targeted materialize is gated on the local transcript being quiescent
-  // (CC may still be flushing) and never full-scans — see materializeOne.
+  // Gated on the local transcript being quiescent (see materializeOne).
   if (!handoffPins.has(claudeSessionId))
     void materializeOne(claudeSessionId, ctx?.cwd).catch(() => { /* never reject in main */ });
 }
 
-// Targeted equivalent of materializeSweep for ONE session: resolve its local
-// project, wait for the local transcript to go quiescent, then pull a larger peer
-// version over it (grow-only, same as the sweep). Isolated so an ended session
-// applies a peer edit without waiting for the 30-min reconcile tick.
-//
-// Plan 2b Task 9: EXPORTED and renamed from materializeEndedSession because the
-// REQUESTER-side takeover flow reuses it — after a holder releases a lease, the
-// requester pulls the peer's final turn into the local CC transcript with this.
-// For the requester there's no live local session (sessions.has(id) is false and
-// the local file is stale/absent), so it quiesces immediately; cwd is undefined
-// so it resolves the project via resolveLocalProject.
+// materializeSweep for ONE session: wait for quiescence, then grow-only pull. The takeover
+// requester also calls it to pull the holder's final turn, with no cwd.
 export async function materializeOne(id: string, cwd?: string): Promise<void> {
   const s = store; if (!s) return;
-  // Fix (fork hold): a surfaced fork must be frozen out of this direction
-  // until a human resolves it — see heldForkIds' WHY in slug-repair-state.ts.
-  // Checked before any I/O (quiescence wait, project resolution) below.
+  // A held fork is checked before any I/O.
   if (heldForkIds().has(id) || handoffPins.has(id)) {
-    // Fix (review, MINOR): a takeover attempt silently doing nothing against
-    // a held session was undiagnosable — this line makes it visible that the
-    // no-op was the hold, not a bug.
+    // Logged so a silent takeover no-op is diagnosable.
     log('INFO', 'ConversationStore', 'materialize skipped: fork held', { id });
     return;
   }
-  // Task 8: try 'claude' first, then 'native' — a UUID can't legitimately
-  // exist in both buckets, so the first hit IS the record (no need to read
-  // both on the common path). Each lookup is isolated: a rejecting get() on
-  // one bucket doesn't stop us from trying the other.
+  // Each lookup is isolated.
   let rec: ConversationRecord | null = null;
   try { rec = await s.get('claude', id); } catch { rec = null; }
   if (!rec) {
     try { rec = await s.get('native', id); } catch { rec = null; }
   }
-  // C1: a claude-bucket record with an EMPTY transcriptRef for an id that ALSO
-  // exists in the native bucket is a phantom shadowing the real native record
-  // (the C1 misroute seeds exactly this shape). The claude-first lookup above
-  // would find the phantom, hit the `!rec.transcriptRef` early-return below, and
-  // silently no-op the requester's targeted pull. Prefer the native record when
-  // it's the one carrying a transcript.
+  // An empty-ref claude record can be a phantom shadowing the real native one, which would make this
+  // pull silently no-op. Prefer the native record when it carries a transcript.
   if (rec && !rec.transcriptRef && rec.provider === 'claude') {
     let nativeRec: ConversationRecord | null = null;
     try { nativeRec = await s.get('native', id); } catch { nativeRec = null; }
@@ -768,25 +523,10 @@ export async function materializeOne(id: string, cwd?: string): Promise<void> {
     }
   }
   if (!rec?.transcriptRef) return;
-  // The record IS the truth for provider (not a param) — see
-  // asSessionProvider's comment.
-  let sessionProvider: SessionProvider;
-  try { sessionProvider = asSessionProvider(rec.provider); }
-  catch { console.warn('[conversations] refused record with unsupported provider', rec.id); return; }
-  // Lane assertion (D5, never cross-materialize) — see the identical check +
-  // WHY in materializeSweep. Runs before the containment guard for the same
-  // reason: pure field check, no IO, catches a mislabeled ref first.
-  if (!laneMatches(sessionProvider, rec.transcriptRef)) {
-    console.warn('[conversations] refused transcriptRef lane mismatch', rec.id);
-    return;
-  }
-  // SECURITY: refuse before any other work (quiescence wait, local resolution)
-  // — see containedTranscriptPath.
-  const src = containedTranscriptPath(s.root(), rec.transcriptRef);
-  if (!src) { console.warn('[conversations] refused transcriptRef escaping space root', rec.id); return; }
-  // Resolve the local project. On the common path cwd is known (learned via
-  // noteSessionStarted), so only pay for the managed/saved-folder reads on the
-  // cwd miss (a session that ended without ever being announced here).
+  const source = materializeSource(s, rec);
+  if (!source) return;
+  const { sessionProvider, src } = source;
+  // Read managed/saved folders only when cwd is unknown.
   let local = cwd;
   if (!local) {
     const managed = new Map<string, string>((getManagedRoots()?.listProjects() ?? []).map((p) => [p.name, p.path]));
@@ -796,32 +536,25 @@ export async function materializeOne(id: string, cwd?: string): Promise<void> {
   }
   if (!local) return;
   const localPath = localJsonlPath(local, id, sessionProvider);
-  // Quiescence: if it never stabilizes before QUIESCE_MAX_MS, CC is still
-  // flushing — SKIP this round (never rename over a transcript CC still has open:
-  // POSIX detaches the inode and CC keeps appending to it → chat freeze + lost
-  // turns). The reconciler/startup sweep catch up once the local file is quiet.
-  if (!(await waitForQuiescence(localPath))) return; // timed out still growing — skip, do NOT materialize
-  // Re-opened during the wait — the live guard wins; do NOT touch the transcript
-  // CC is now appending to (the sweep's live-session invariant).
+  // Still growing at the timeout: CC is flushing, so SKIP. Renaming over an open transcript
+  // detaches its inode and loses turns.
+  if (!(await waitForQuiescence(localPath))) return;
+  // Re-opened during the wait: the live guard wins.
   if (sessions.has(id)) return;
   try {
-    // WHY shouldCommit: same gap as materializeSweep above — a resume
-    // (takeover.ts:220 resumes right after this call) can land between the
-    // check above and the rename.
+    // WHY shouldCommit: a resume (takeover.ts) can land between the check above and the rename.
     await materializeOut({ spaceTranscriptPath: src, localJsonlPath: localPath, shouldCommit: () => !sessions.has(id) && !handoffPins.has(id) });
   } catch { /* grow-only copy failed — startup sweep catches up */ }
 }
 
-// Poll the local transcript size until it holds steady across one probe interval.
-// Returns true if it went quiescent, false on timeout (still growing at
-// QUIESCE_MAX_MS). Shared by materializeOne (space->local direction:
-// skip on timeout) and flushSessionToSpace (local->space direction: push anyway).
+// True once the size holds steady across a probe interval; false if still growing at the timeout.
+// space->local callers skip on false; local->space pushes anyway.
 async function waitForQuiescence(localPath: string): Promise<boolean> {
   const started = Date.now();
   let prev = -1;
   while (Date.now() - started < QUIESCE_MAX_MS) {
     let size = 0;
-    try { size = fs.statSync(localPath).size; } catch { size = 0; } // absent local is quiescent (size 0 stable)
+    try { size = fs.statSync(localPath).size; } catch { size = 0; } // absent counts as quiescent
     if (size === prev) return true;
     prev = size;
     await new Promise((r) => setTimeout(r, QUIESCE_PROBE_MS));
@@ -829,10 +562,8 @@ async function waitForQuiescence(localPath: string): Promise<boolean> {
   return false;
 }
 
-// Task 3 supplies the captured watcher/host path AND its project cwd and a
-// proven stop + mapping predicate. publishHandoffTranscript binds that project
-// to this freshly fetched record's local originalPath and mirror lane; this
-// seam cannot infer finality or project identity from ordinary flush/cwd guesses.
+// The caller supplies the writer's path, project cwd and a proven stop; finality and project
+// identity are never inferred from flush or cwd guesses here.
 export async function publishStoppedHandoff(
   context: TransferContext,
   writer: { provider: TransferContext['provider']; sessionId: string; transcriptPath: string; projectCwd: string },
@@ -845,20 +576,18 @@ export async function publishStoppedHandoff(
   if (!record) return { status: 'incomplete', reason: 'record absent' };
   return publishHandoffTranscript({ context, writer, stopped, currentWriter, record,
     conversationsRoot: s.root(), personalRoot: path.dirname(s.root()),
-    // WHY only two homes: a handoff carries only a Claude Code or native chat (TransferContext.provider is 'claude' | 'native'), so not native means Claude's projects folder.
+    // TransferContext.provider is 'claude' | 'native', so not native means Claude's folder.
     runtimeRoot: context.provider === 'native' ? path.join(new NativeHome(nativeHomeRootOpt).root, 'sessions') : projectsDir,
     resolveRecord: () => s.get(context.provider, context.sessionId),
   });
 }
 
-// WHY: a published local receipt is not delivery. Bound the existing Personal
-// transport after publication; the requester independently confirms its bytes.
+// A published local receipt is not delivery: bound a push after publication.
 export async function syncPublishedHandoff(): Promise<void> {
   await syncSpacesSyncNowAwaited('personal', HANDOFF_SYNC_TIMEOUT_MS);
 }
 
-// WHY: the resumed runtime must consume the project Task 2 validated; untrusted
-// caller cwd cannot select another transcript after its import was confirmed.
+// WHY: the resume must use the validated project; an untrusted caller cwd cannot select one.
 export async function resolveHandoffProject(context: TransferContext): Promise<string | null> {
   const s = store;
   if (!s || heldForkIds().has(context.sessionId) || sessions.has(context.sessionId)) return null;
@@ -874,14 +603,13 @@ export async function resolveHandoffProject(context: TransferContext): Promise<s
 export async function resolveSavedHandoffProject(context: TransferContext): Promise<string | null> {
   const project = await resolveHandoffProject(context);
   if (!project) return null;
-  // WHY: a native resume with a supplied binding can otherwise silently create
-  // a blank writer under the old id when its saved transcript is missing.
+  // WHY: a native resume with a binding would silently create a blank writer if the transcript is
+  // missing.
   const file = localJsonlPath(project, context.sessionId, context.provider);
   try { return fs.lstatSync(file).isFile() ? project : null; } catch { return null; }
 }
 
-// Task 4 owns the pin for the entire import + runtime startup. A different
-// owner cannot use this method to replace an already live transcript.
+// The caller holds the pin for the whole import and startup; a live transcript is never replaced.
 export async function importConfirmedHandoff(context: TransferContext, pinActive: () => boolean, mayCommit: () => boolean): Promise<FreshnessCheck> {
   const s = store;
   if (!s || heldForkIds().has(context.sessionId) || !handoffPins.has(context.sessionId) || !pinActive())
@@ -896,93 +624,59 @@ export async function importConfirmedHandoff(context: TransferContext, pinActive
   const allowed = () => handoffPins.has(context.sessionId) && !sessions.has(context.sessionId) &&
     !heldForkIds().has(context.sessionId) && pinActive() && mayCommit();
   return importHandoffTranscript({ context, record, conversationsRoot: s.root(), personalRoot: path.dirname(s.root()),
-    // WHY only two homes: a handoff carries only a Claude Code or native chat (TransferContext.provider is 'claude' | 'native'), so not native means Claude's projects folder.
+    // TransferContext.provider is 'claude' | 'native', so not native means Claude's folder.
     runtimeRoot: context.provider === 'native' ? path.join(new NativeHome(nativeHomeRootOpt).root, 'sessions') : projectsDir,
     destination: localJsonlPath(projectPath, context.sessionId, context.provider), projectPath, mayCommit: allowed,
     resolveRecord: () => s.get(context.provider, context.sessionId),
   });
 }
 
-// Holder-side takeover step 4-5: after the holder interrupts,
-// wait for CC to finish flushing the interrupted turn, then push the local
-// transcript into the space so the REQUESTER pulls the FINAL turn. mirrorIn
-// (local->space) is grow-only and never touches CC's open local file, so pushing
-// even on a quiescence TIMEOUT is safe (unlike materializeOne's
-// space->local direction, which must skip on timeout to avoid clobbering the file
-// CC still has open).
+// Holder side of a takeover: wait for the flush, then push the final turn into the space. mirrorIn
+// is grow-only and never touches CC's open file, so pushing after a timeout is safe.
 export async function flushSessionToSpace(claudeSessionId: string): Promise<void> {
   const s = store; if (!s) return;
   const ctx = sessions.get(claudeSessionId);
-  if (!ctx) return; // no cwd known — can't locate the transcript
+  if (!ctx) return; // no cwd, so no transcript path
   if (!PROVIDER_CAPS[ctx.provider].syncsTranscript) return; // this kind of chat stays on its own computer
   const key = path.basename(ctx.cwd);
   const localPath = localJsonlPath(ctx.cwd, claudeSessionId, ctx.provider);
-  await waitForQuiescence(localPath); // best-effort wait; push regardless of the result
-  // MIRROR-BEFORE-RELEASE is load-bearing (see below): this copy must be
-  // AWAITED, not fire-and-forget, or the sync barrier just below could run
-  // before the transcript actually lands in the space.
+  await waitForQuiescence(localPath); // best-effort; push regardless
+  // MIRROR-BEFORE-RELEASE: await the copy, or the push below could run before it lands.
   try { await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spaceTranscriptPath(key, claudeSessionId, ctx.provider) }); }
   catch { /* best-effort; the reconciler re-mirrors */ }
-  // MIRROR-BEFORE-RELEASE is load-bearing: genuinely AWAIT the push so the final
-  // turn is in the space before the requester pulls. syncSpacesSyncNow would be
-  // fire-and-forget here (resolves before git runs) — the awaitable variant is what
-  // makes the barrier real. Bounded by HANDOFF_SYNC_TIMEOUT_MS so a slow network
-  // can't wedge the handoff.
+  // MIRROR-BEFORE-RELEASE: genuinely await the push (syncSpacesSyncNow resolves before git runs),
+  // bounded so a slow network cannot wedge the handoff.
   try { await syncSpacesSyncNowAwaited('personal', HANDOFF_SYNC_TIMEOUT_MS); } catch { /* the poll covers a miss */ }
 }
 
-// WHY one chain for every reconciler-driven mirror (2026-09-10): the reconciler
-// calls mirror() for EVERY transcript it scans, at startup and on each interval
-// tick. When mirrorIn was synchronous those copies ran one after another; now
-// async, fire-and-forget would start them all at once, and on a first run or a
-// long offline catch-up a few large copies fill all 4 libuv threads for seconds —
-// queueing live chat updates (tailer reads), Resume Browser reads, lease writes
-// and dns lookups behind them. Chaining restores one-at-a-time. Module-level (not
-// per run) so a new 30-minute pass also queues behind an unfinished earlier one.
-// Turn-complete and flush mirrors do NOT use this chain — they stay independent.
+// WHY one chain for reconciler mirrors: started all at once, large copies fill the libuv threads and
+// stall live chat reads and lease writes. Module-level, so a new pass queues behind the last.
+// Turn-complete and flush mirrors stay independent.
 let reconcileMirrorTail: Promise<unknown> = Promise.resolve();
 
 function runReconcile(): void {
-  // Fix: quiesced for the slug repair — see pauseSweeps' WHY. resumeSweeps()
-  // re-fires this exact call once the pause lifts.
+  // Paused: resumeSweeps() re-fires.
   if (pauseDepth > 0) { reconcilePending = true; return; }
   if (!store) return;
   const s = store;
-  // Known folders let the reconciler recover the EXACT project name for a CC slug
-  // instead of the lossy last-segment truncation, so a bare-`claude` session in a
-  // hyphenated folder ('youcoded-dev') gets the same projectKey the live path
-  // uses — no orphan duplicate transcript, no cross-device materialize gap. Built
-  // fresh per run (one readdir + one JSON read every 30 min — cheap).
+  // Known folders recover exact project names for CC slugs, avoiding orphan duplicate transcripts.
   const knownFolders: string[] = [
     ...(getManagedRoots()?.listProjects() ?? []).map((p) => p.path),
   ];
   try { knownFolders.push(...readFolders().map((f) => f.path)); }
   catch { /* saved folders unreadable — managed projects still cover most cases */ }
-  // Fix (fork hold): read ONCE per reconcile run, not per mirror() call — a
-  // surfaced fork must be frozen out of the local->space direction too; see
-  // heldForkIds' WHY in slug-repair-state.ts.
+  // A held fork is frozen in this direction too. Read once per run.
   const heldForks = heldForkIds();
-  // WHY: the startup reconcile (and the copies it queues) is detached, so the
-  // perf rig can only see how long it runs — and what it overlaps — by marks.
+  // Marks for the perf rig: the run is detached.
   perfMark('bg:reconcile:start');
   void reconcile({
     projectsDir, topicsDir, store: s, device, knownFolders,
-    // Production mirror closure: the reconciler stays free of transcript-mirror
-    // + the Conversations root. Best-effort — a throw here must not abort the scan.
+    // Best-effort: a throw must not abort the scan.
     mirror: (localPath: string, projectKey: string, sessionId: string) => {
       if (heldForks.has(sessionId)) return; // fork hold — frozen until resolved
-      // WHY hardcoded 'claude': the reconciler scans ~/.claude/projects only
-      // — it is CC-only by definition, not a stopgap (reconciler.ts:115,182,188
-      // are the same call, kept for the same reason).
-      // WHY .catch not try/catch: this closure's type is `=> void` (safeMirror
-      // in reconciler.ts wraps the call in a synchronous try/catch that can no
-      // longer see an async rejection) — the reconciler never depended on the
-      // copy's completion, so .catch is the fire-and-forget best-effort.
-      // WHY queued on reconcileMirrorTail: see its declaration above — reconciler
-      // copies run one at a time. The .catch sits on the chain itself, so one
-      // failed copy never stops the copies queued after it. The destination is
-      // resolved NOW (not inside .then) so a bad path still throws synchronously
-      // into safeMirror's try/catch, exactly as before.
+      // 'claude' only: the reconciler scans CC's projects dir.
+      // .catch on the chain: safeMirror cannot see an async rejection, and one failure must not
+      // stop later copies. dest is resolved now so a bad path still throws synchronously.
       const dest = spaceTranscriptPath(projectKey, sessionId, 'claude');
       reconcileMirrorTail = reconcileMirrorTail
         .then(() => mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: dest }))

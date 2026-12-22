@@ -1,22 +1,163 @@
-// desktop/src/renderer/components/development/ContributePopup.tsx
-//
-// The entry point for "Contribute to YouCoded". Everything it does now lives in
-// ContributionDesign; this file is the name the rest of the app imports.
-//
-// HISTORY (2026-09-10): this used to hold a second, legacy screen that cloned into
-// a fixed ~/youcoded-dev via dev:install-workspace, pulled into that folder if it
-// recognised the remote, and offered only "Done" when anything failed. It was
-// replaced feature for feature — progress, the finished path, opening the project —
-// by a setup that never touches an existing folder (contract R9), keeps running when
-// you close the dialog (R10), and says why it stopped. The legacy screen was deleted
-// rather than left unreachable behind a green suite.
-import { ContributionDesign } from './ContributionDesign';
+import { useEffect, useState } from 'react';
+import { Button, Callout, CARD_LEVEL_1, Dialog, LoadingState } from '../ui';
+import { networkOnlineNow } from '../../hooks/useNetworkOnline';
+import type { ReactNode } from 'react';
+import { useEscClose } from '../../hooks/use-esc-close';
+import { plainMessage } from '../../utils/ipc-error';
+import { ContributionWalkthrough } from './ContributionWalkthrough';
 
-interface Props {
-  open: boolean;
-  onClose: () => void;
-}
+type Phase = 'idle' | 'setting-up' | 'ready' | 'failed' | 'open-failed';
 
-export function ContributePopup(props: Props) {
-  return <ContributionDesign {...props} />;
+/**
+ * A ticket handed over from "Let your assistant try to fix it". `initialInput` starts the new
+ * conversation; `onStarted` lets the ticket show that the assistant began.
+ */
+export type ContributionHandover = { title: string; kind: 'bug' | 'feature'; initialInput: string; onStarted: () => void };
+
+export function ContributePopup({ open, onClose, handover, screen = 'settings/development/contribute' }: {
+  open: boolean; onClose: () => void; handover?: ContributionHandover;
+  /** Opened from a ticket, this is the ticket flow's next step, so the photo-only build marks it
+   *  as the ticket screen's state (screens/settings.ts). */
+  screen?: string;
+}) {
+  useEscClose(open, onClose);
+  // Only for wording a failed download: "no network" only when the computer says so.
+  const online = networkOnlineNow();
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [error, setError] = useState('');
+  const [path, setPath] = useState('');
+
+  // Setup runs in the main process and survives closing this dialog ("you can close this"), so the
+  // status is read on open.
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    // Optional-chained: runs on mount, so a caller without the bridge must not crash the dialog.
+    // Polls while running: a reopened dialog has no setupWorkspace promise to wait on.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = () => {
+      const status = window.claude?.dev?.setupStatus?.();
+      if (!status) return;
+      void status.then(s => {
+        if (!live || s.state === 'idle') return;
+        setPath(s.path ?? '');
+        setError(s.error ?? '');
+        setPhase(s.state === 'running' ? 'setting-up' : s.state);
+        if (s.state === 'running') timer = setTimeout(read, 1000);
+      }).catch(() => {/* a status read that fails leaves the normal start screen */});
+    };
+    read();
+    return () => { live = false; if (timer) clearTimeout(timer); };
+  }, [open]);
+
+  const setup = async () => {
+    setPhase('setting-up');
+    setError('');
+    try {
+      const r = await window.claude.dev.setupWorkspace();
+      // From a ticket the button said "Download and start", so a finished download starts the conversation.
+      if (r.ok && handover) { setPath(r.path); await openProject(r.path); return; }
+      if (r.ok) { setPath(r.path); setPhase('ready'); }
+      // The reason comes from the failed operation, never a guess (docs/error-message-standards.md).
+      else { setError(r.error); setPhase('failed'); }
+    } catch (e: unknown) {
+      // Without the catch a rejection leaves the progress state up for ever.
+      // plainMessage: the bridge's raw `remote-unsupported: <channel>` means nothing to anyone.
+      setError(plainMessage(e, 'Setup could not finish.'));
+      setPhase('failed');
+    }
+  };
+
+  // The status outlives the dialog, so acknowledging a finished outcome is what ends it; else every
+  // later open shows the same old failure.
+  const dismiss = () => {
+    void window.claude.dev.clearSetupStatus?.().catch(() => {});
+    onClose();
+  };
+
+  const openProject = async (at: string = path) => {
+    try {
+      await window.claude.dev.openSessionIn(handover ? { cwd: at, initialInput: handover.initialInput } : { cwd: at });
+      if (handover) { void window.claude.dev.clearSetupStatus?.().catch(() => {}); handover.onStarted(); return; }
+      dismiss();
+    } catch (e: unknown) {
+      // Its own phase: 'failed' would retry setup and clone a second ~1GB workspace.
+      setError(plainMessage(e, 'It could not be opened.'));
+      setPhase('open-failed');
+    }
+  };
+
+  // ── Words ──────────────────────────────────────────────────────────────────
+  // Every state says what happens on THEIR computer, how big it is, and what comes next.
+  // The size is dev-tools.ts's own estimate.
+  const forTicket = !!handover;
+  const lead = forTicket
+    ? <>Your assistant will work on “{handover.title}” in its own copy of YouCoded’s code. Your ticket isn’t sent unless you send it.</>
+    : <>You don’t need to know how to code. Describe a change, and your assistant makes it in its own copy of YouCoded’s code.</>;
+  const facts: ReactNode[] = [
+    'The first time, this downloads YouCoded’s code — about 1 GB, so a few minutes. After that, the same copy is reused.',
+    'Your installed app and your own files don’t change.',
+    forTicket ? 'Then a new conversation opens with your ticket already in it.' : 'Then you can open it as a new conversation and describe your idea.',
+  ];
+  const back = forTicket
+    ? <Button variant="secondary" className="w-full py-2.5" onClick={onClose}>Back to ticket</Button>
+    : null;
+
+  return <Dialog screen={screen} open={open} onClose={onClose} size="panel" title={forTicket ? (handover.kind === 'bug' ? 'Let your assistant try to fix it' : 'Let your assistant try to build it') : 'Contribute to YouCoded'}>
+    <div className="space-y-4">{/* No p-4: the Dialog body already pads. */}
+
+      {/* One card: a small popup with a single card needs no label. */}
+      {phase === 'idle' && <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+        <p className="text-xs text-fg-2 leading-relaxed">{lead}</p>
+        <ul className="list-disc ml-4 space-y-1 text-xs text-fg-2 leading-relaxed">{facts.map((f, i) => <li key={i}>{f}</li>)}</ul>
+        {!forTicket && <ContributionWalkthrough />}
+        {/* Full width. It must never reach the legacy installer (pinned by DevelopmentDesign.test.tsx). */}
+        <div className="flex flex-col gap-2">
+          <Button className="w-full py-2.5" onClick={setup}>{forTicket ? 'Download and start' : 'Download YouCoded’s code'}</Button>
+          {back}
+        </div>
+      </div>}
+
+      {phase === 'setting-up' && <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
+        <LoadingState verb="Downloading" what="YouCoded’s code" variant="inline" />
+        {/* Honest: the download runs in the main process and its status is re-read on open. */}
+        <p className="text-xs text-fg-2">About 1 GB, so this can take a few minutes. You can {forTicket ? 'go back to your ticket' : 'close this'} — the download keeps going{forTicket ? '' : ', and you’ll find it here when you come back'}.</p>
+        {back}
+      </div>}
+
+      {phase === 'ready' && <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+        <p className="text-sm text-fg">YouCoded’s code is ready on this computer.</p>
+        <p className="text-xs text-fg-2">{forTicket
+          ? 'A new conversation opens with your ticket in it, and your assistant starts working on it.'
+          : <>It’s in your projects, at <code className="text-2xs">{path}</code>. Nothing else on your computer changed.</>}</p>
+        <div className="flex flex-col gap-2">
+          {/* openSessionIn: a finished setup must OPEN the project, not just close the dialog. */}
+          <Button className="w-full py-2.5" onClick={() => void openProject()}>{forTicket ? 'Start' : 'Open it'}</Button>
+          {back ?? <Button variant="secondary" className="w-full py-2.5" onClick={dismiss}>Not now</Button>}
+        </div>
+      </div>}
+
+      {/* A failure replaces the buttons it came from, inside the card it is about. */}
+      {/* Plain words first, the raw reason folded under Details: operation output is for a bug report. */}
+      {phase === 'open-failed' && <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+        <p className="text-sm text-fg">YouCoded’s code is ready on this computer.</p>
+        {/* Details sits inside the error box. */}
+        <Callout tone="danger" actionsPlacement="below" details={error ?? undefined} actions={<>
+          {back && <Button size="sm" variant="secondary" onClick={onClose}>Back to ticket</Button>}
+          <Button size="sm" onClick={() => void openProject()}>Try again</Button>
+        </>}>The new conversation didn’t open. The code is still on this computer, so trying again picks up where this left off.</Callout>
+      </div>}
+
+      {phase === 'failed' && <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+        <p className="text-xs text-fg-2 leading-relaxed">{lead}</p>
+        <Callout tone={online ? 'danger' : 'warning'} actionsPlacement="below" details={error ?? undefined} actions={<>
+          {back && <Button size="sm" variant="secondary" onClick={onClose}>Back to ticket</Button>}
+          <Button size="sm" onClick={setup}>Try again</Button>
+        </>}>{online
+          ? 'The download didn’t finish. Nothing was left behind, so trying again starts cleanly.'
+          : 'This computer isn’t connected to a network, so the download couldn’t start.'}</Callout>
+      </div>}
+
+    </div>
+  </Dialog>;
 }

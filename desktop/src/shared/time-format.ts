@@ -1,13 +1,5 @@
-// Hand-rolled clock/day formatting for reset times. Shared between main and
-// renderer; keep free of Node/Electron/browser-only imports.
-//
-// WHY hand-rolled instead of `toLocaleTimeString`: that call follows the
-// computer's locale, so a UK, German or Japanese machine prints "18:43" where
-// a US one prints "6:43 PM". The status bar chip has always used the fixed
-// 12-hour form below; the ChatGPT limit card used to use the locale call, so
-// on a non-US machine the card would have said "(Resets @ 18:43)" beside a
-// chip saying "6:43pm" (review of T1, 2026-09-05). Both now format here, so
-// they cannot drift.
+// Clock and day formatting for reset times, shared by main and renderer. Hand-rolled because `toLocaleTimeString` follows
+// the locale ("18:43"), which would disagree with the status chip's "6:43pm".
 
 /** "6:43pm" — the status bar's reset format. */
 export function formatTime12(d: Date): string {
@@ -18,9 +10,7 @@ export function formatTime12(d: Date): string {
   return `${h}:${m.toString().padStart(2, '0')}${ampm}`;
 }
 
-/** Full day names. Used by BOTH the status bar's 7-day chip and the ChatGPT
- *  limit card, so the two read identically side by side — the three-letter
- *  variant was removed on 2026-09-05 when Destin chose the long form. */
+/** Full day names, used by both the status bar's 7-day chip and the ChatGPT limit card. */
 export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export function formatDayLong(d: Date): string {
   return DAY_NAMES[d.getDay()];

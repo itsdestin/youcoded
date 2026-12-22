@@ -5,10 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Pins what counts as "Tailscale is on" for the Connect to Desktop screen (Destin, 2026-11-10). */
+/** What counts as "Tailscale is on". */
 class TailscaleProbeTest {
     @Test fun `a VPN connection with a Tailscale address is on`() {
-        // Destin's Flip with Tailscale on, as the phone reported it.
+        // A real phone with Tailscale on, as it reported.
         assertTrue(TailscaleProbe.looksOn(listOf(Held("wlan0", "192.168.0.64"), Held("tun0", "100.64.0.72"))))
         assertTrue(TailscaleProbe.looksOn(listOf(Held("tun1", "100.64.0.1"))))
     }

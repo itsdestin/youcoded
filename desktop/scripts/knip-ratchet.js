@@ -1,28 +1,7 @@
 #!/usr/bin/env node
-// knip-ratchet.js — `npm run knip`. Runs knip and RATCHETS its two warning-level
-// counts (unused exports, unused exported types) against knip-baseline.json.
-//
-// WHY THIS EXISTS (2026-09-16, simplification audit §7 G1): knip's `exports`
-// and `types` categories are warnings, so CI exited 0 while the unused-export
-// count grew from 77 to 136 in six weeks. Nobody had to clean anything up and
-// nobody noticed. Flipping them to "error" would demand a big-bang cleanup of
-// ~325 findings first, which is exactly the gate nobody ships. A RATCHET is the
-// third option: today's counts are the ceiling, a change that adds a finding
-// fails, and a change that removes one is asked to lower the ceiling so the
-// number can only go down.
-//
-// What it does, in order:
-//   1. runs knip with `--reporter json` (one knip run, not two — it is ~10s)
-//   2. prints every finding in a compact human-readable form, because the JSON
-//      reporter replaces knip's own output and the point of the tool is that
-//      someone reads the findings
-//   3. exits non-zero if knip did (an error-severity category: files, unresolved,
-//      duplicates, dependencies, unlisted, binaries — see knip.jsonc → rules)
-//   4. exits non-zero if `exports` or `types` is ABOVE the baseline
-//   5. passes, but says so, if either is BELOW the baseline — lower the number
-//      in knip-baseline.json in the same commit; that is the ratchet clicking
-//
-// Extra arguments are passed through to knip (`npm run knip -- --production`).
+// `npm run knip`: runs knip and ratchets the two warning counts (unused exports, unused types)
+// against knip-baseline.json. Above the baseline fails; below asks you to lower it in the same
+// commit. Errors fail as in knip. Extra arguments pass through.
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');

@@ -1,51 +1,22 @@
-// Terminal feeder — the renderer's half of PTY flow control (2026-10-04).
-//
-// THE PROBLEM IT SOLVES: xterm.js keeps an internal queue of text it has been handed but has not yet
-// parsed, and once that queue passes ~50 million characters it DISCARDS new input ("write data
-// discarded"). The app used to hand it everything the program printed, instantly, with no way for the
-// program to slow down, so a `cat` of a huge file lost most of its output — including the final lines
-// and the prompt.
-//
-// HOW: every write reports back when xterm has finished parsing it (`terminal.write(data, callback)`).
-// This module turns each such callback into an acknowledgement (`ack(chars)`) that travels
-// renderer -> main -> pty-worker.js, where it releases a brake on the program (see the flow-control
-// block at the top of pty-worker.js). So at most ~1 M characters are ever waiting here — far below
-// xterm's limit — and the program is held back by the kernel, as it would be on a slow real terminal.
-//
-// HIDDEN TERMINALS: xterm keeps parsing a terminal nobody is looking at (the buffer must stay current for
-// the attention classifier and for when you switch back), and parsing was measured to cost as much as a
-// visible one (~27% of the window's main thread per MB/s). So a hidden terminal is given a spending
-// allowance: a burst of HIDDEN_BURST characters passes at full speed (a Claude Code redraw, a normal
-// build log) and a SUSTAINED stream is fed at HIDDEN_RATE per second. The rest waits here, bounded by the
-// same brake upstream, and is acknowledged only once actually parsed — so a hidden flooding program is
-// slowed instead of eating the window. The moment the terminal becomes visible everything queued is
-// written. Nothing is ever dropped.
-//
-// A WINDOW THAT IS HIDDEN OR MINIMISED (document.hidden) is different from a hidden terminal: the browser
-// stretches every timer to ~1 s there, and xterm's parse loop is timer-driven, so its "drawn" confirmations
-// would arrive a few per second and the braked program (and a phone watching it) would crawl. Nobody can see
-// that window, so the confirmations cannot be trusted to pace anything: the feeder confirms on RECEIPT
-// instead (the program runs at full speed, as before the brake existed), keeps the newest DOC_HIDDEN_CAP
-// characters it has not yet handed to xterm (older ones are dropped — scrollback eviction, a flood past that
-// size would have scrolled them off anyway) and writes them as time allows. Coming back to the window
-// writes the rest at once. Memory stays bounded either way.
-//
-// This only applies where the brake actually exists: the desktop's own window. A remote browser / the
-// phone app has no brake (and a hidden queue there would just grow), so it writes straight through.
+// The renderer's half of PTY flow control. xterm DISCARDS input once ~50M characters are
+// unparsed, so each parsed write is acked (renderer → main → pty-worker.js, which brakes the
+// program): about 1M at most waits here. Nothing is dropped, except:
+// - HIDDEN TERMINAL: parsing costs as much unseen, so it gets a burst, then HIDDEN_RATE; the
+//   rest waits (braking the program) and is written at once when shown.
+// - HIDDEN/MINIMISED WINDOW: timers stretch to ~1s and xterm's callbacks would crawl, so ack
+//   on RECEIPT, keep the newest DOC_HIDDEN_CAP and write as time allows.
+// Only the desktop window has the brake; a remote browser or phone writes straight through.
 
 import { trimOldest, type TrimMemo } from '../../shared/pty-trim';
 
 export const HIDDEN_RATE = 512 * 1024;      // characters per second, sustained, while hidden
 export const HIDDEN_BURST = 1024 * 1024;    // characters that pass instantly after a quiet spell
 const HIDDEN_TICK_MS = 50;           // how often a backlog is topped up
-// Safety valve: the brake upstream already bounds the backlog to ~1 M, so this only trips if that
-// ever stops being true (a non-owner window that is never braked). Past it, write everything through
-// rather than let a queue grow without bound.
+// Safety valve if a window is never braked: past this, write through.
 export const HIDDEN_QUEUE_MAX = 4 * 1024 * 1024;
-// Window hidden/minimised: newest characters kept un-drawn (~50-100k lines, well past xterm's scrollback).
+// Hidden window: newest characters kept (well past xterm's scrollback).
 export const DOC_HIDDEN_CAP = 4 * 1024 * 1024;
-// Most text handed to xterm and not yet parsed while we throttle: xterm's own parse loop is timer-driven (slow in a
-// hidden window), and it discards input past ~50 M pending, so never feed it more than this ahead of its callbacks.
+// Never feed xterm more than this ahead of its callbacks while throttled.
 const XTERM_PENDING_MAX = 2 * 1024 * 1024;
 
 export interface TerminalFeederOptions {
@@ -58,10 +29,8 @@ export interface TerminalFeederOptions {
   isDocHidden?(): boolean;
   /** Is the terminal this feeder writes to still alive? A pump whose terminal is gone stops and releases what it owes. */
   isAlive?(): boolean;
-  /**
-   * Text was cut from a hidden window's backlog and the window is visible again with the backlog written: a program
-   * that redraws with relative cursor moves (Claude Code) needs one full repaint (the caller nudges the PTY size).
-   */
+  /** Text was cut from a hidden window's backlog and it is visible again: cursor-relative
+  *  redraws need one full repaint (caller nudges the PTY size). */
   onRepaintNeeded?(): void;
   /** False where there is no upstream brake (remote browser, phone app): never hold anything back. */
   throttleHidden: boolean;
@@ -91,7 +60,7 @@ function watchDocument(onChange: () => void): () => void {
   feeders.add(onChange);
   if (!docListener && typeof document !== 'undefined') {
     docListener = true;
-    // One listener for every terminal: not one per hidden terminal.
+    // One listener for every terminal.
     document.addEventListener('visibilitychange', () => feeders.forEach((f) => f()));
   }
   return () => feeders.delete(onChange);
@@ -125,9 +94,9 @@ export function createTerminalFeeder(opts: TerminalFeederOptions): TerminalFeede
     inXterm += n;
     opts.write(data, () => {
       inXterm = Math.max(0, inXterm - n);
-      // xterm caught up: more of a throttled backlog may go in (its callbacks, unlike our timers, are not ours to rely on).
+      // xterm caught up: feed more of a throttled backlog (callbacks fire even when timers do not).
       if (!disposed && queue.length && (docHidden() || opts.isHidden())) pump();
-      // After dispose() or payAll() everything owed was already released in one go; do not release it twice.
+      // dispose()/payAll() already released everything owed.
       if (disposed || paid || epoch !== paidEpoch) return;
       outstanding -= n;
       opts.ack(n);
@@ -152,7 +121,7 @@ export function createTerminalFeeder(opts: TerminalFeederOptions): TerminalFeede
     if (trimmedSinceShown && !queue.length && !docHidden() && !opts.isHidden()) { trimmedSinceShown = false; opts.onRepaintNeeded?.(); }
   };
 
-  // Confirm upstream everything not yet confirmed (the window just went out of sight).
+  // Ack everything outstanding.
   const payAll = () => {
     const owed = outstanding + queuedUnpaid;
     for (const it of queue) it.paid = true;
@@ -161,11 +130,11 @@ export function createTerminalFeeder(opts: TerminalFeederOptions): TerminalFeede
     if (owed > 0) opts.ack(owed);
   };
 
-  // Feed as much of the backlog as the allowance (and xterm's own backlog) permits. Runs from push() and from xterm's
-  // callbacks as well as from the timer: a hidden window's timers can be stretched to once a minute, IPC events are not.
+  // Feed what the allowance and xterm's backlog permit. Also driven by push() and callbacks:
+  // a hidden window's timers can stretch to a minute.
   const pump = () => {
     if (disposed) return;
-    // The terminal is gone (disposed without us being told): stop for good — no 50 ms retry loop, nothing left owed.
+    // Terminal gone: stop, leaving nothing owed.
     if (opts.isAlive && !opts.isAlive()) { api.dispose(); return; }
     if (!opts.isHidden() && !docHidden()) { drainAll(); return; }
     refill();
@@ -173,7 +142,7 @@ export function createTerminalFeeder(opts: TerminalFeederOptions): TerminalFeede
       const it = queue[0];
       const head = it.s;
       let take = Math.min(head.length, Math.floor(tokens));
-      // Never cut between the two halves of a surrogate pair (xterm would draw two broken halves).
+      // Never split a surrogate pair.
       if (take < head.length) {
         const c = head.charCodeAt(take - 1);
         if (c >= 0xd800 && c <= 0xdbff) take += 1;
@@ -211,12 +180,12 @@ export function createTerminalFeeder(opts: TerminalFeederOptions): TerminalFeede
     push(data: string) {
       if (disposed || data.length === 0) return;
       if (opts.throttleHidden && docHidden()) {
-        // Window out of sight: confirm on receipt (see the header), keep only the newest DOC_HIDDEN_CAP.
+        // Window out of sight: ack on receipt, keep the newest DOC_HIDDEN_CAP.
         if (!docWasHidden) { docWasHidden = true; payAll(); }
         opts.ack(data.length);
         enqueue(data, true);
         if (queuedChars > DOC_HIDDEN_CAP) {
-          // Keep the newest: cut at a line start outside any escape sequence and restore the terminal's sticky modes.
+          // Cut at a line start outside escape sequences, restoring sticky modes.
           const r = trimOldest(queue, DOC_HIDDEN_CAP, Math.floor(DOC_HIDDEN_CAP * 0.75), trimMemo);
           queuedChars += r.added - r.removed;
           if (r.repaint) trimmedSinceShown = true;   // only repainting output (relative moves / alt screen) needs the program to repaint
@@ -226,8 +195,7 @@ export function createTerminalFeeder(opts: TerminalFeederOptions): TerminalFeede
       }
       if (docWasHidden) { docWasHidden = false; }
       if (!opts.throttleHidden || !opts.isHidden()) {
-        // Visible: straight through, exactly as before (no added latency). Anything left over from a
-        // hidden spell goes first so the text stays in order.
+        // Visible: straight through, after any hidden leftover so order holds.
         if (queue.length) drainAll();
         writeNow(data, false);
         return;

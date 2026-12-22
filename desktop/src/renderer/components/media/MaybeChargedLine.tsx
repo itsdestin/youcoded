@@ -1,11 +1,11 @@
-// The "may have been charged" line (card #267, design deck row maybe-charged). Shared by a picture or video that failed after the request left and by a video job
-// that ended without a verdict.
+// The "may have been charged" line, shared by a picture or video that failed after the request left and by a video
+// job that ended without a verdict.
 import { useCallback, useState } from 'react';
 import { Button } from '../ui';
 import { canClearUnconfirmed, clearUnconfirmedCharge } from './media-actions';
 import type { MaybeCharged } from './media-result';
 
-/** The "may have been charged" line. FIXED-BY-DECK (maybe-charged): says so, with Clear. Clear exists only when main can clear that charge. */
+/** Says so, with Clear. Clear exists only when main can clear that charge. */
 export function MaybeChargedLine({ sessionId, mc }: { sessionId: string; mc: MaybeCharged }) {
   const [cleared, setCleared] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -15,7 +15,7 @@ export function MaybeChargedLine({ sessionId, mc }: { sessionId: string; mc: May
     setBusy(true); setFailed(false);
     const r = await clearUnconfirmedCharge(sessionId, mc.chargeId);
     setBusy(false);
-    // WHY 'gone' counts as cleared: someone else already cleared it, which is the result asked for. Anything else is a real failure, said so.
+    // 'gone' counts as cleared: someone else did it. Anything else is a real failure.
     if (r === 'failed') setFailed(true); else setCleared(true);
   }, [sessionId, mc.chargeId]);
   if (cleared) return null;

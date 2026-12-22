@@ -1,18 +1,7 @@
-// popup-scenarios.mjs — the situations capture-popup-corpus.mjs records.
-//
-// Each one says, step by step, what the driver types and what the screen is
-// TRULY showing afterwards: 'none' (Claude Code's message box is live — a chat
-// send lands there), 'popup' (a Claude Code pop-up holds the keyboard — a chat
-// send would be swallowed or answer it). Look-alikes matter as much as real
-// pop-ups: replies that QUOTE menus, numbered lists, footers, a tool running.
-//
-// Step fields: keys (typed as one write; `type: true` = one key at a time),
-// state + note (the truth from here on), waitFor (regex: wait for it, and date
-// the state from when it was drawn), gone (regex: wait for it to leave),
-// pending (unscored transition), wait (ms), resize [cols, rows].
-// Scenario fields: args, cfg (~/.claude.json extras), settings (settings.json),
-// files (project), env, cols/rows, auth ('fake' default | 'real' | 'none'),
-// script (stand-in API turns, see fake-anthropic.mjs).
+// What capture-popup-corpus.mjs records: what is typed and what is truly on screen after each step
+// ('none' = message box live, 'popup' = holds the keyboard). Include look-alikes.
+// Step: keys, type (one key at a time), state + note, waitFor, gone (regexes), pending, wait (ms), resize.
+// Scenario: args, cfg, settings, files, env, cols/rows, auth ('fake'|'real'|'none'), script.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -220,7 +209,7 @@ const BASE = [
     steps: [
       ...sendMessage('hi'), { waitFor: 'two', state: 'none', note: 'after reply' }, { wait: 800 },
       { keys: '\u000f', pending: true, note: 'ctrl+o' },
-      // Verified 2026-09-29: text + Enter typed here is dropped, nothing sent.
+      // Text + Enter here is dropped.
       { waitFor: 'Showing detailed transcript', state: 'modal', note: 'transcript view' },
       { wait: 1200 },
       { keys: '\u000f', pending: true },
@@ -402,7 +391,7 @@ const BASE = [
   { name: 'slash-theme', description: '/theme (menu with a diff preview inside)', steps: slash('theme', 'Choose the text style') },
   { name: 'slash-login', description: '/login (menu)', steps: slash('login', 'Select login method') },
   { name: 'slash-help', description: '/help (tabs, shortcut table)', steps: slash('help', 'for shell mode') },
-  // 2.1.326 renamed the panel's "Total cost" row to "Estimated cost" (drift run 2026-11-17).
+  // The panel's "Total cost" row is "Estimated cost" from 2.1.326.
   { name: 'slash-usage', description: '/usage (information panel)', steps: slash('usage', '(Total|Estimated) cost') },
   { name: 'slash-effort', description: '/effort (slider)', steps: slash('effort', 'Faster') },
   { name: 'slash-memory', description: '/memory (menu)', steps: slash('memory', 'Auto-memory') },
@@ -563,7 +552,7 @@ const BASE = [
     description: '← on an empty message box opens the agents view: its box starts a NEW background session',
     steps: [
       { keys: '\u001b[D', pending: true, note: 'left arrow' },
-      // Verified 2026-09-29: text + Enter here is a task for a new session.
+      // Text + Enter here is a task for a new session.
       { waitFor: 'describe a task for a new session|enter to return', state: 'modal', note: 'agents view' },
       { wait: 1500 },
       { keys: ESC, pending: true },
@@ -609,11 +598,8 @@ const BASE = [
       { waitFor: BOX, state: 'none', note: 'after answering' }, { wait: 1500 },
     ],
   },
-  // WHY these two (2026-12-10): from Claude Code 2.1.339/2.1.340 a pop-up that opens while the person has a draft no longer
-  // replaces the message box. It waits ABOVE the live box ("Send or clear your message to answer"; fullscreen plan
-  // approval only says "Claude has a question for you…"), and the app must still call it a pop-up (cc-input-focus.ts,
-  // QUESTION_BEHIND_DRAFT). Footers went lower-case in the same releases, hence the [Ee] classes. Meaningful from 2.1.340 on:
-  // on 2.1.337 and earlier the pop-up holds the keyboard and the Enter answers it.
+  // From Claude Code 2.1.340 a pop-up opening over a draft waits above the live box; the app must still
+  // call it a pop-up (cc-input-focus.ts, QUESTION_BEHIND_DRAFT). Footers went lower-case, hence [Ee].
   {
     name: 'popup-over-draft-send',
     description: 'a permission pop-up waits behind a draft; the draft is sent, then the pop-up takes the keyboard',
@@ -690,11 +676,8 @@ const BASE = [
   },
 ];
 
-// ── Variants ────────────────────────────────────────────────────────────────
-// Destin's own Claude Code runs the FULLSCREEN renderer (settings `tui`) with
-// YouCoded's status line — a different layout (pop-ups get a ▔ top edge, no
-// scrollback, the status line under the box). Every scenario is also recorded
-// that way, as `fs-<name>`.
+// ── Variants ──
+// Each scenario is also recorded as `fs-<name>`: fullscreen renderer plus YouCoded's status line.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const YOUCODED_STATUSLINE = fs.readFileSync(path.join(here, '..', 'hook-scripts', 'statusline.sh'), 'utf8');
 

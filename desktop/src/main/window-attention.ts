@@ -26,8 +26,10 @@ export function createWindowAttention(getBuddy: () => AttentionBuddy | null) {
     for (const byWin of reports.values()) {
       for (const [sid, state] of byWin) {
         perSession[sid] = state;
-        // 'ok' and 'session-died' are passive; anything else, or a pending approval, needs the person.
-        if (state.awaitingApproval || (state.attentionState !== 'ok' && state.attentionState !== 'session-died')) anyNeedsAttention = true;
+        // An error's light is amber until seen; any other colour means the person has seen it.
+        if (state.attentionState === 'error' && state.status && state.status !== 'red' && state.status !== 'amber' && !state.awaitingApproval) continue;
+        // 'ok' and 'session-died' are passive. Red also covers what the chat itself does not count: a Browser card, a notice in the terminal.
+        if (state.status === 'red' || state.awaitingApproval || (state.attentionState !== 'ok' && state.attentionState !== 'session-died')) anyNeedsAttention = true;
       }
     }
     return { anyNeedsAttention, perSession };

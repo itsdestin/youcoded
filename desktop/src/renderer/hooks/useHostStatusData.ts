@@ -1,5 +1,4 @@
-// The computer's status push (every 10 s) and the first read of its sync warnings, held for the status bar, the
-// badges and the feeds. An identical push is dropped here, so an idle app draws nothing.
+// The computer's status push (every 10s) and first sync warnings. An identical push is dropped, so an idle app draws nothing.
 import { useState, useEffect, useRef } from 'react';
 import { useChatDispatch } from '../state/chat-context';
 import { pruneExpiredUsage } from '../state/usage-snapshot';
@@ -25,9 +24,9 @@ interface SessionStats {
 
 interface StatusDataState {
   usage: any;
-  /** The ChatGPT plan's usage windows, shown only for a chat billed to that plan. */
+  /** ChatGPT plan usage, only for a chat billed to it. */
   chatgptUsage: any;
-  /** The Antigravity plan's limits, one entry per model group (shared/agy-usage.ts). */
+  /** Antigravity plan limits per model group (shared/agy-usage.ts). */
   agyUsage: AgyUsage | null;
   announcement: any;
   updateStatus: any;
@@ -35,17 +34,17 @@ interface StatusDataState {
   contextMap: Record<string, number>;
   gitBranchMap: Record<string, string>;
   sessionStatsMap: Record<string, SessionStats>;
-  // The computer's word on which chats need attention, used for chats this screen holds no messages of.
+  // The computer's attention word, for chats this screen holds no messages of.
   attentionMap: Record<string, string>;
   syncWarnings: SyncWarning[] | null;
   lastSyncEpoch: number | null;
   syncInProgress: boolean;
-  /** Backups a copy is running for right now; only the desktop backend sends it (absent = none). */
+  /** Backups copying now; desktop only. */
   copyingBackendIds?: string[];
   backupMeta: any;
 }
 
-/** Keep the previous list when the new one has the same ids (so an unchanged push redraws nothing); [] when absent. */
+/** Keep the previous list when unchanged; [] when absent. */
 function sameIds(prev: string[] | undefined, next: unknown): string[] {
   const n = Array.isArray(next) ? (next as string[]) : [];
   const p = prev ?? NO_IDS;
@@ -62,33 +61,27 @@ export function useHostStatusData() {
     syncWarnings: [],
     lastSyncEpoch: null, syncInProgress: false, backupMeta: null,
   });
-  // Read by feeds registered once, which need today's numbers and not the ones at mount.
+  // Feeds registered once read today's numbers through this.
   const statusDataRef = useRef(statusData);
   statusDataRef.current = statusData;
 
-  // Remote attention diffing: tracks the last-seen attentionMap from status:data
-  // so we only dispatch ATTENTION_STATE_CHANGED when a session's state actually flips.
+  // Last attentionMap, to dispatch only on change.
   const prevAttentionRef = useRef<Record<string, string>>({});
-  // Perf: last status:data payload (serialized). Main pushes every 10s even
-  // when nothing changed; without this guard the unconditional setStatusData
-  // re-rendered the whole app tree at idle, forever.
+  // Main pushes every 10s unchanged; without this the whole app re-renders at idle.
   const lastStatusJsonRef = useRef<string | null>(null);
-  // Whether the last push carried ChatGPT usage. A flip is the one app-wide sign of signing in or out: the sign-in finishes in a
-  // browser tab, often after the Settings card that would notice has closed.
+  // A flip is the one app-wide sign of signing in or out of ChatGPT (it finishes in a browser).
   const hadChatGptUsageRef = useRef(false);
 
   useEffect(() => {
     const statusHandler = window.claude.on.statusData((data) => {
-      // Skip byte-identical payloads. Safe to skip the attention diff below
-      // too: an identical payload implies an identical attentionMap, which
-      // was already folded into prevAttentionRef when first seen.
+      // An identical payload also means an identical attentionMap.
       const json = JSON.stringify(data);
       if (json === lastStatusJsonRef.current) return;
       lastStatusJsonRef.current = json;
       noteAgyNotice(data.agyNotice);
       noteAgyUsage(data.agyUsage); // WHY here: main sends status only when it changes, so a Settings card opened later reads the held copy
       const chatgptUsage = pruneExpiredUsage(data.chatgptUsage);
-      // The account changed, so anything naming a chat's plan must look again.
+      // The account changed: chats' plan names must be re-read.
       const hasChatGptUsage = chatgptUsage != null;
       if (hasChatGptUsage !== hadChatGptUsageRef.current) {
         hadChatGptUsageRef.current = hasChatGptUsage;
@@ -96,7 +89,7 @@ export function useHostStatusData() {
       }
       setStatusData((prev) => ({
         ...prev,
-        // A window past its reset time is stale, not current — see pruneExpiredUsage.
+        // A window past its reset is stale (pruneExpiredUsage).
         usage: pruneExpiredUsage(data.usage),
         chatgptUsage,
         agyUsage: data.agyUsage ?? null,
@@ -105,7 +98,6 @@ export function useHostStatusData() {
         syncWarnings: Array.isArray(data.syncWarnings) ? data.syncWarnings : [],
         lastSyncEpoch: data.lastSyncEpoch ?? prev.lastSyncEpoch,
         syncInProgress: data.syncInProgress ?? prev.syncInProgress,
-        // WHY the identity check: this push lands every 10 s; a fresh [] each time would redraw the status bar for nothing.
         copyingBackendIds: sameIds(prev.copyingBackendIds, data.copyingBackendIds),
         backupMeta: data.backupMeta ?? prev.backupMeta,
         contextMap: data.contextMap || prev.contextMap,
@@ -114,7 +106,7 @@ export function useHostStatusData() {
         attentionMap: data.attentionMap || prev.attentionMap,
       }));
 
-      // Diff attentionMap and dispatch per-session when state flips.
+      // Dispatch attention flips.
       const incoming = (data?.attentionMap ?? {}) as Record<string, string>;
       const prev = prevAttentionRef.current;
       for (const [sessionId, state] of Object.entries(incoming)) {
@@ -131,7 +123,7 @@ export function useHostStatusData() {
     return () => { window.claude.off('status:data', statusHandler); };
   }, [dispatch]);
 
-  // Sync warnings are read once at launch for the danger badge; status pushes carry them after that.
+  // Sync warnings once at launch; status pushes carry them after.
   useEffect(() => {
     const claude = window.claude;
     if (!claude?.sync?.getStatus) return;

@@ -1,52 +1,27 @@
-// Rebuild ModelMessages from persisted transcript events. This is
-// the RESUME path's history reconstruction — it turns the on-disk transcript
-// (as SessionStore.readEvents returns it, i.e. streaming deltas already
-// coalesced to one assistant-text/assistant-thinking event per partId) back
-// into the ModelMessage[] the driver would have accumulated live.
-//
-// Grouping MUST mirror the driver's live pushes EXACTLY (harness-session.ts:
-// send()/assistantMessage()/toolResultPart()) — the deep-equal test in
-// tests/harness-history-rebuild.test.ts is the ARBITER of every grouping choice:
-//   - consecutive assistant-text events (coalesced into ONE text part) + the
-//     tool-use events that follow them form ONE assistant message
-//     ({role:'assistant', content:[text?, ...calls]}),
-//   - the tool-results that follow form ONE tool message,
-//   - a user-message flushes everything before it.
-// A tool-result arriving flushes the open assistant message (this is what keeps
-// step 2's text from merging into step 1's assistant message); an assistant-text
-// or tool-use arriving flushes any open tool-results.
-//
-// Deliberately NOT reconstructed: readRegistry (read-before-edit fingerprints), the
-// todo list, and the tracked shell cwd — those are per-session RUNTIME state,
-// never persisted, and seedHistory() clears them on resume (the reset-on-resume
-// ruling, spec §2.5). A resumed session's Bash therefore starts at the root again.
-// assistant-thinking / compact-summary / session-error never entered model
-// history live either, so they're skipped here too.
+// Rebuild ModelMessages from persisted transcript events (resume). Grouping must mirror the live
+// driver's pushes exactly; tests/harness-history-rebuild.test.ts's deep-equal is the arbiter.
+// Consecutive assistant text plus following tool-uses make one assistant message, their results one
+// tool message. readRegistry, todos and shell cwd are runtime state, not rebuilt.
 import * as path from 'path';
 import { looseData, type TranscriptEvent } from '../../shared/types';
 import type { ModelMessage, TextPart, ToolCallPart, ToolResultPart } from 'ai';
 import { markAppGenerated } from './compaction';
 import { validatedDeltaReferences } from './session-store';
 import { compactionSourceDigest } from './compaction-record';
-// Pure string helpers and a type only — the READER itself stays injected.
+// Pure helpers only; the image reader stays injected.
 import { imageNote, downscaledNote, deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, type ImageReadResult } from './image-support';
 
-// WHY: missing persistence proves neither cancellation nor execution failure.
-// A tool may have changed disk before its result was lost; never invite blind retry.
+// Missing persistence proves neither cancellation nor failure: never invite a blind retry.
 const CRASH_UNPAIRED_TEXT = 'Recovery: no saved result; completion unknown. This call may have run; inspect current state before retrying.';
 
-/** Re-reads a persisted image path at rebuild time. Injected (not imported) so
- *  the module stays pure and tests need no filesystem. Production passes a
- *  closure over image-support.readImageFromDisk with the SESSION's limits, so a
- *  reopen refuses exactly what the live driver refused. #290 follow-up fix 2. */
+// Injected to keep the module pure. Production passes the SESSION's image limits, so a reopen
+// refuses what the live driver refused.
 export type RebuildImageReader = (absPath: string) => ImageReadResult;
 
-/** Restore only from a checkpoint whose cut can be proven against the persisted
- * events. New coalesced parts carry validated UUID/range witnesses; legacy parts
- * without them can prove only their anchor, never an inferred later delta. */
-/** Thinking rebuilt from the saved chat (plan §1d rule 7). Plain-text thinking only: signed thinking cannot
- *  come back from the public transcript, and `plain-fill` adds the single space DeepSeek/Kimi want on a
- *  tool-calling turn that had none (rule 5). Absent = today's rebuild, which drops all thinking. */
+/** Restore only from a checkpoint whose cut the persisted events can prove; legacy coalesced parts
+ * prove only their anchor. */
+/** Plain-text thinking only (signed thinking cannot come from the public transcript);
+ * `plain-fill` adds the space DeepSeek/Kimi want on a tool-calling turn. Absent = thinking dropped. */
 export interface RebuildThinking { reasoning: 'plain' | 'plain-fill' }
 
 export function restorePortableHistory(events: TranscriptEvent[], readImage?: RebuildImageReader,
@@ -63,16 +38,14 @@ export function restorePortableHistory(events: TranscriptEvent[], readImage?: Re
     const index = positions.get(value.anchorUuid);
     if (index === undefined) return -1;
     const anchor = active[index];
-    // WHY the loose view (M5): the anchor is a disk event whose type is only
-    // compared to the (also untrusted) record at runtime, so it is not narrowed.
+    // Disk event, untrusted.
     const anchorData = looseData(anchor);
     if (anchor.type !== value.type || !anchor.uuid ||
         (anchorData.partId == null ? value.partId !== undefined :
           value.partId !== String(anchorData.partId))) return -1;
     const coalesced = (anchor.type === 'assistant-text' || anchor.type === 'assistant-thinking') && anchorData.partId != null;
     const length = coalesced ? String(anchorData.text ?? '').length : JSON.stringify(anchor.data ?? {}).length;
-    // A cut can only start/end at a whole persisted part boundary. The exact
-    // delta reference is checked against disk witnesses, not a guessed offset.
+    // A cut may only start or end at a whole persisted part, checked against disk witnesses.
     if (value.start < 0 || value.end !== length || value.start >= value.end ||
         (full && value.start !== 0)) return -1;
     if (coalesced) {
@@ -112,10 +85,8 @@ export function restorePortableHistory(events: TranscriptEvent[], readImage?: Re
     const suffix = [...active.slice(from, i), ...active.slice(i + 1)]
       .filter(e => e.type !== 'compact-summary');
     const rebuilt = rebuildHistoryWithOrigins(suffix, readImage, thinking);
-    // WHY: pairing repairs in the retained suffix do not invalidate this
-    // already-proven summary/cut. Rejecting it resurrects the entire retired
-    // history and can overflow context. Keep repaired origins null: future
-    // capture/compaction must still prove its own cut, not cite invented events.
+    // Pairing repairs in the retained suffix keep this cut valid (rejecting it would resurrect the
+    // retired history and overflow context). Repaired origins stay null.
     const summary = markAppGenerated({ role: 'user', content: `[Earlier conversation summary]\n${marker.data.summary}` } as ModelMessage);
     return { messages: [summary, ...rebuilt.messages], origins: [[marker.uuid], ...rebuilt.origins],
       eventUuids: [marker.uuid, ...suffix.map(e => e.uuid).filter((uuid): uuid is string => typeof uuid === 'string' && !!uuid)],
@@ -124,9 +95,8 @@ export function restorePortableHistory(events: TranscriptEvent[], readImage?: Re
   return null;
 }
 
-/** A retry tombstone names only parts of its current model step. Walk backward
- * to the last turn/tool-result boundary, never erase a replacement with the
- * same partId emitted after the tombstone. Legacy logs have no tombstone. */
+// A retry tombstone retires only the current step: walk back to the last turn or tool-result
+// boundary, never past a same-partId replacement that follows it.
 function withoutDiscardedRetryParts(events: TranscriptEvent[]): TranscriptEvent[] {
   const removed = new Set<number>();
   let stepStart = 0;
@@ -147,10 +117,7 @@ function withoutDiscardedRetryParts(events: TranscriptEvent[]): TranscriptEvent[
   return events.filter((_, index) => !removed.has(index));
 }
 
-/** Exactly the picture paths rebuildHistory would read for these events — the same events (retries it drops are dropped,
- *  and the rebuild also reads those before a context clear, which it then discards) and the same fields (a user message's model copies when it has them, else its
- *  attachments; a tool result's images) — so the resume path's preload (image-support preloadImages) reads no file the
- *  rebuild would not, and holds no extra originals in memory. */
+// Exactly the picture paths rebuildHistory reads, so the resume preload holds no extra originals.
 export function rebuildImagePaths(events: TranscriptEvent[]): string[] {
   const stream = withoutDiscardedRetryParts(events);
   const out: string[] = [];
@@ -175,8 +142,7 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
                                collectedOrigins?: Array<string[] | null>, thinking?: RebuildThinking): ModelMessage[] {
   const out: ModelMessage[] = [];
   const stream = withoutDiscardedRetryParts(events);
-  // WHY only thinking AFTER the last model switch: thinking written by another model must not be read as
-  // this one's own (plan §1d rule 2). The resumed session runs the model of the last switch.
+  // Only thinking after the last model switch: another model's thinking must not read as this one's.
   const lastSwitch = stream.reduce((last, e, i) => e.type === 'model-switch' ? i : last, -1);
   let pendingThinking = ''; let pendingThinkingUuids: string[] = [];
   const origins: Array<string[] | null> = [];
@@ -185,16 +151,11 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
   let toolResults: ToolResultPart[] = [];
   let toolOriginUuids: string[] = [];
   const flushAssistant = () => {
-    // Mirror the live push's emptiness rule (harness-session.ts `stepHasText`):
-    // a message of whitespace-only text and no tool calls never entered history
-    // live — a whitespace step is skipped, as is a whitespace interrupted
-    // partial — so its persisted deltas must not rebuild into one either.
-    // (Combined branch: a skipped blank message pushes no origin either, so
-    // messages and origins stay index-aligned for compaction's portable cut.)
+    // As live: a whitespace-only message with no calls never entered history. It pushes no origin
+    // either, so messages and origins stay aligned.
     const blank = assistantParts.every((p) => p.type === 'text' && p.text.trim().length === 0);
     if (assistantParts.length && !blank) {
-      // Thinking goes in front of the step's text and calls, and only when something real follows it
-      // (the same rule the live keeper applies to a cut-off step).
+      // Thinking is kept only when something real follows it.
       if (thinking && pendingThinking.trim()) {
         assistantParts = [{ type: 'reasoning', text: pendingThinking }, ...assistantParts];
         assistantOriginUuids = [...pendingThinkingUuids, ...assistantOriginUuids];
@@ -219,24 +180,17 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
       case 'user-message': {
         flushAssistant(); flushResults();
         const text = String(e.data?.text ?? '');
-        // Mirror beginTurn's live push exactly (imagePartsFor): text, then the
-        // pictures that are readable AND within the session's limits, then a
-        // basename note per picture that is not — so a reopen can never smuggle
-        // an over-limit picture back into the request, and the model is told
-        // about each one it lacks. The MODEL's paths win (modelAttachments: a
-        // prepared copy where one was made). No reader (pure/legacy call) means
-        // today's exact plain-string shape.
+        // As live: text, readable within-limit pictures, then a note per missing one. The model's
+        // prepared copies win. No reader means a plain string.
         const paths = Array.isArray(e.data?.modelAttachments) ? (e.data.modelAttachments as string[])
           : Array.isArray(e.data?.attachments) ? (e.data.attachments as string[]) : [];
-        // WHY originalSizes (persisted by userMessageData): a prepared copy gets the
-        // same "[image downscaled: …]" note it got live, from the stored original
-        // size and the derivative's bytes the reader returns — no extra file read.
+        // originalSizes gives a prepared copy the same "downscaled" note as live.
         const originals = Array.isArray(e.data?.attachments) ? (e.data.attachments as string[]) : [];
         const sizes = Array.isArray(e.data?.originalSizes) ? (e.data.originalSizes as unknown[]) : [];
         const files: Array<{ type: 'file'; mediaType: string; data: Buffer }> = [];
         const notes: Array<{ type: 'text'; text: string }> = [];
         if (readImage) for (const [i, p] of paths.entries()) {
-          // Pictures only (same rule as imagePartsFor): a PDF/text attachment is skipped silently, as today.
+          // PDF/text attachments are skipped silently.
           if (!deliverableImageMediaType(p) && !UNDELIVERABLE_IMAGE_EXTENSIONS.has(path.extname(p).toLowerCase())) continue;
           const img = readImage(p);
           const size = sizes[i] as { width?: unknown; height?: unknown } | null | undefined;
@@ -256,15 +210,9 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
         break;
       }
       case 'assistant-text': {
-        // A pending tool-result block closes before new assistant text opens.
+        // Close pending tool results before new text.
         flushResults();
-        // Coalesce CONSECUTIVE text parts. The driver concatenates all of a
-        // step's streamed text into ONE text part (assistantMessage), but the
-        // store persists one assistant-text event per partId — so a step that
-        // streamed two text blocks arrives here as two events. Merging them back
-        // into a single part restores the exact shape the driver pushed live
-        // (the deep-equal contract). A tool-use/tool-result between two text
-        // events breaks the "consecutive" run, matching the live grouping.
+        // Consecutive text events (one per partId) merge into the one part the driver pushed.
         const text = String(e.data?.text ?? '');
         const last = assistantParts[assistantParts.length - 1];
         if (last && last.type === 'text') last.text += text;
@@ -287,8 +235,7 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
         assistantOriginUuids.push(e.uuid);
         break;
       case 'tool-result': {
-        // Close the assistant(tool-call) message this result answers — this
-        // flush is what prevents the NEXT step's text from merging into it.
+        // Flush so the next step's text cannot merge into this call's message.
         flushAssistant();
         toolOriginUuids.push(e.uuid);
         const base = String(e.data?.toolResult ?? '');
@@ -297,34 +244,20 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
           toolResults.push({ type: 'tool-result', toolCallId: String(e.data?.toolUseId ?? ''), toolName: String(e.data?.toolName ?? ''), output: { type: 'text', value: base } });
           break;
         }
-        // Tool-delivered images (e.g. Read on a picture) are re-read from disk
-        // at rebuild time — events carry paths, not binary. A vanished
-        // or undeliverable file becomes a NAMED note in the text, never a
-        // silent dangling reference: the model must not go on believing it
-        // holds a picture that isn't there (the failure class this milestone
-        // exists to eliminate). A changed file is re-read as-is: current
-        // pixels beat none. Multiple images degrade independently, so a
-        // partially-available result still delivers whatever IS readable.
+        // Images are re-read from disk; a missing or undeliverable one becomes a named note so the
+        // model never believes it holds it.
         let text = base;
         const files: Array<{ type: 'file'; mediaType: string; data: { type: 'data'; data: Buffer }; filename: string }> = [];
-        // The live driver's model-facing names (a prepared derivative's ORIGINAL basename).
+        // The live driver's names for prepared derivatives.
         const labels = Array.isArray(e.data?.imageLabels) ? (e.data.imageLabels as string[]) : [];
         for (const p of imagePaths) {
-          // Fix 3 (2026-08-11 review): identical derivation to resolveToolImages
-          // in harness-session.ts — the persisted label, else the file's own
-          // basename, never the tool's name. If these two ever disagree, a
-          // resumed session labels images differently from a live one.
-          // Importing `path` here (pure string manipulation) doesn't compromise
-          // this module's purity rule — that rule is specifically about the
-          // IMAGE READER staying injected, not about avoiding stdlib utilities.
+          // Same derivation as deliverToolImages (tool-images.ts).
           const label = labels[imagePaths.indexOf(p)] ?? path.basename(p);
           const img = readImage(p);
           if (img.ok) files.push({ type: 'file', mediaType: img.mediaType, data: { type: 'data', data: img.data }, filename: label });
-          // WHY the shared note: an over-limit picture (now over the session's
-          // limits, e.g. after a model switch) must be refused on reopen with the
-          // exact text the live driver writes — never sent back to the provider.
+          // Same note the live driver writes.
           else if (img.reason === 'oversized') text += `\n${imageNote({ kind: 'oversized', label, width: img.width ?? 0, height: img.height ?? 0 })}`;
-          // The label, never `p`: a prepared derivative's path is the hashed cache file.
+          // `label`, not `p`: a derivative's path is the hashed cache file.
           else text += `\n[image no longer available: ${label}]`;
         }
         toolResults.push({
@@ -337,27 +270,16 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
       case 'user-interrupt':
         flushAssistant(); flushResults();
         break;
-      // /clear's CONTEXT BARRIER (M3 item 2). Everything before it is dropped
-      // from the REBUILT model history — the on-disk events are untouched and
-      // still replay into the visible timeline, which is the whole point of the
-      // barrier design: the conversation stays readable, the model's memory does
-      // not. Discarding the in-progress accumulators too (rather than flushing
-      // them) is deliberate: a half-built assistant message from before the
-      // barrier must not survive into the post-barrier history, and dropping an
-      // unpaired tool-call here is safe because nothing after the barrier can
-      // reference it.
-      // A user-invoked skill enters model history as its INSTRUCTIONS, exactly as
-      // it did live. Rendering is a separate concern (a compact card); without
-      // this a resumed session would replay a turn whose opening move has no cause.
+      // A user-invoked skill enters history as its instructions, as live.
       case 'skill-invoked':
-        // WHY: skill instructions are user-role barriers too; pending calls and
-        // results must close before them, never pair across the instructions.
+        // A user-role barrier: calls and results must not pair across it.
         flushAssistant(); flushResults();
         if (e.data.body) {
           out.push(markAppGenerated({ role: 'user', content: e.data.args ? `${e.data.body}\n\n${e.data.args}` : e.data.body }));
           origins.push([e.uuid]);
         }
         break;
+      // /clear's barrier: drop model history (disk events stay visible); accumulators are discarded.
       case 'context-clear':
         out.length = 0;
         origins.length = 0;
@@ -365,17 +287,14 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
         toolResults = []; toolOriginUuids = [];
         break;
       default:
-        // assistant-thinking, compact-summary, session-error, and any unknown
-        // future type never enter model history in Plan A.
+        // Other types never enter model history.
         break;
     }
   }
   flushAssistant(); flushResults();
   const repaired = backfillUnpairedToolCalls(out);
   if (collectedOrigins) {
-    // WHY: crash backfills create tool-result messages with no event, or replace
-    // a partially covered tool message. Mark those as unbacked, never invent a
-    // replay reference for them; unchanged messages retain object identity.
+    // Crash backfills have no event: leave them unbacked, never invent a reference.
     const byMessage = new Map(out.map((message, index) => [message, origins[index]]));
     collectedOrigins.push(...repaired.map(message => byMessage.get(message) ?? null));
   }
@@ -383,28 +302,14 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
 }
 
 /**
- * Guarantee the provider invariant: in the rebuilt history, every assistant
- * tool-call part is IMMEDIATELY followed by a tool message covering its
- * toolCallId. A persisted transcript can violate this two ways, both from a
- * process death mid-execution (a wide window while Bash/Edit runs):
- *   - TRUNCATED TAIL: the stream ends on an unpaired tool-use (result never
- *     persisted). Left alone, the final assistant message ends on a dangling
- *     tool-call and the first resumed send() 400s from real providers.
- *   - MID-STREAM ORPHAN: after a crash the session was resumed and MORE events
- *     appended, so an unpaired tool-use sits in the MIDDLE (assistant tool-call
- *     directly followed by a user-message) — the store is never healed.
- * Failed writes can also persist outputs without calls, or duplicate outputs.
- * Drop those model-facing outputs rather than inventing missing tool inputs.
- * Synthesize a completion-unknown recovery result for each unpaired call;
- * source transcript events remain untouched in both directions.
+ * Every assistant tool-call must be immediately followed by a result (providers 400 otherwise). A
+ * crash can leave a dangling or mid-stream orphan call, and failed writes orphan or duplicate
+ * results: drop those, and synthesize a completion-unknown result per unpaired call. The
+ * transcript itself is never changed.
  */
-/** Whether any assistant tool-call is NOT immediately followed by a tool
- *  message answering it — the shape every provider rejects. The same test
- *  backfillUnpairedToolCalls repairs, exposed so a history that did not come
- *  through rebuildHistory (the private accepted-history checkpoint) can be
- *  refused instead of resumed into a permanent 400. */
+// The same test backfillUnpairedToolCalls repairs, so a private checkpoint can be refused.
 export function hasUnpairedToolCalls(messages: ModelMessage[]): boolean {
-  // The repair returns the identical message objects when nothing was missing.
+  // The repair returns identical objects when nothing was missing.
   const repaired = backfillUnpairedToolCalls(messages);
   return repaired.length !== messages.length || repaired.some((m, i) => m !== messages[i]);
 }
@@ -413,9 +318,7 @@ function backfillUnpairedToolCalls(messages: ModelMessage[]): ModelMessage[] {
   const out: ModelMessage[] = [];
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i];
-    // WHY: failed disk writes can lose the call while retaining its output.
-    // Only the immediately preceding assistant group may authorize results;
-    // never fabricate missing inputs or change the persisted transcript.
+    // Only the immediately preceding assistant group may authorize results.
     if (msg.role === 'tool') continue;
     out.push(msg);
     if (msg.role !== 'assistant' || !Array.isArray(msg.content)) continue;
@@ -429,8 +332,7 @@ function backfillUnpairedToolCalls(messages: ModelMessage[]): ModelMessage[] {
     const valid: ToolResultPart[] = [];
     if (nextIsTool) {
       for (const p of next.content as ToolResultPart[]) {
-        // WHY: parallel groups can contain both good and orphan/duplicate
-        // outputs. Consume each expected ID once and keep valid parts intact.
+        // Consume each expected id once and keep valid parts.
         if (p.type !== 'tool-result' || !expected.has(p.toolCallId) || covered.has(p.toolCallId)) continue;
         covered.add(p.toolCallId);
         valid.push(p);
@@ -443,14 +345,12 @@ function backfillUnpairedToolCalls(messages: ModelMessage[]): ModelMessage[] {
       output: { type: 'text', value: CRASH_UNPAIRED_TEXT },
     }));
     if (nextIsTool) {
-      // WHY: unchanged messages retain identity (and their backed origins).
-      // A filtered or backfilled message is new, so its origin becomes null.
+      // Unchanged messages keep identity (and origin); altered ones become unbacked.
       out.push(valid.length === next.content.length && !synthetic.length
         ? next : { role: 'tool', content: [...valid, ...synthetic] });
       i++;
     } else {
-      // No tool message follows (truncated tail, or the tool-call sits right
-      // before a user-message) — insert a fresh tool message to pair it.
+      // No tool message follows: insert one.
       out.push({ role: 'tool', content: synthetic });
     }
   }

@@ -1,5 +1,5 @@
-// What Read aloud actually says (card 267 task 9). The words come from the message as drawn, so what is read is what is seen.
-// A code block and a table are not read out: reading symbols aloud is noise, so each is replaced by a short spoken note.
+// What Read aloud says, taken from the message as drawn. A code block and a table are replaced by a short
+// spoken note: reading symbols aloud is noise.
 
 import type { BasicLang } from '../../../shared/tts-types';
 
@@ -20,7 +20,7 @@ export function speakableFromElement(el: HTMLElement): string {
     if (n.nodeType === Node.TEXT_NODE) { out.push(n.textContent ?? ''); return; }
     if (n.nodeType !== Node.ELEMENT_NODE) return;
     const e = n as HTMLElement;
-    // WHY these never speak: the chip and menus are not part of the message, and a collapsed tool card is not prose.
+    // The chip, menus and collapsed tool cards are not prose.
     if (e.hasAttribute('data-no-read') || e.tagName === 'SCRIPT' || e.tagName === 'STYLE' || e.tagName === 'BUTTON') return;
     if (e.tagName === 'PRE') { out.push(`\n${CODE_NOTE}\n`); return; }
     if (e.tagName === 'TABLE') { out.push(`\n${TABLE_NOTE}\n`); return; }
@@ -37,8 +37,8 @@ export function sentencesOf(text: string): string[] {
   for (const line of text.split(/\n+/)) {
     const t = line.replace(/\s+/g, ' ').trim();
     if (!t) continue;
-    // A full stop only ends a sentence when a capital, a quote or the end follows it: "e.g. this" and "3.50" stay whole.
-    // Capitals of every alphabet (É, Я), Spanish's opening marks, and Hindi, which has no capitals and ends sentences with its own bar.
+    // A full stop ends a sentence only before a capital of any alphabet, a quote, a Spanish opening mark or
+    // Devanagari (no capitals, its own bar), so "e.g. this" and "3.50" stay whole.
     const parts = t.split(/(?<=[.!?।]["'”»)\]]?)\s+(?=["'“«(\[¿¡]*[\p{Lu}\p{Script=Devanagari}0-9])/u);
     for (const p of parts) if (p.trim()) out.push(p.trim());
   }

@@ -1,9 +1,5 @@
-// Phone places (2026-12-10, youcoded-dev docs/active/design/2026-12-10-phone-places): Projects, Pages, pinned pages and
-// Games on a phone are pages of the ☰ menu (Destin, 2026-12-10: "styled after the youcoded/session menu page with similar
-// buttons and top header spacing/margins/font size/etc."; design e picked the same day).
-//
-// Reused, not new: the head is the menu's (`dialog-header`, min-h-12 px-3 py-2, the shared ✕); the foot is the menu's own
-// tab bar (ScreenMenuFooter). The ✕ and the phone's back-swipe go back to the chat.
+// Phone places: Projects, Pages, pinned pages and Games drawn as pages of the ☰ menu, reusing
+// its head and tab bar (ScreenMenuFooter). ✕ and the phone's back-swipe return to the chat.
 import React, { useEffect, useRef } from 'react';
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { DialogBackButton } from '../ui/Dialog';
@@ -27,33 +23,28 @@ export function PhonePlaceTop({ title, onClose, onBack, extra }: { title: React.
   const noChatYet = usePhoneNoChatYet();
   return (
     <div className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2 select-none">
-      {/* WHY -my-0.5 with ‹ (Destin, 2026-12-10: "the top margin … is broken"): the 36px ‹ made this head 52px, 4px taller
-          than the menu's, so its line and everything under it sat lower on Games' inner pages than on the menu. */}
+      {/* -my-0.5 with ‹: the 36px button would otherwise make this head 4px taller than the menu's. */}
       <div className={`flex items-center gap-1 min-w-0 ${onBack ? '-ml-1.5 -my-0.5' : ''}`}>
         {onBack && <DialogBackButton page onClick={onBack} />}
-        {/* text-xl: a capitalised title at the menu logo's height (the logo is 24px lowercase, whose small letters
-            stand as tall as 20px capitals). */}
+        {/* text-xl: a capitalised title at the height of the menu's lowercase 24px logo. */}
         <h2 className="text-xl font-semibold text-fg truncate">{title}</h2>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         {extra}
-        {/* Hidden until the first chat exists (Destin, 2026-12-13: "its confusing/misleading to have an X that doesnt
-            work"): there is no chat to go back to (phone-first-session.tsx). */}
+        {/* Hidden until the first chat exists: there is nothing to go back to. */}
         {!noChatYet && <CloseButton onClick={onClose} label="Back to chat" />}
       </div>
     </div>
   );
 }
 
-/** The phone's tab bar under a screen (ScreenMenuFooter: Sessions, Projects, Pages, Settings, and the pull-up drawer
- *  with Games and the pinned pages), the very tiles of the ☰ menu (Destin, 2026-12-10: "they should use the same
- *  buttons"). `current` lights this screen's tab. `floating` pins it to the screen's foot when the host column cannot
- *  take it as a last child (ScreenBand is at the top of Projects and Pages); it then tells the screen its height. */
+/** The phone's tab bar under a screen: the same tiles as the ☰ menu. `current` lights this screen's
+ *  tab; `floating` pins it to the foot when the host column cannot take it as a last child, and
+ *  then tells the screen its height. */
 export function PhonePlaceFoot({ current, settingsBadge, settingsDangerBadge, floating = false }: { current: PhoneTab | null; settingsBadge?: boolean; settingsDangerBadge?: boolean; floating?: boolean }) {
   const game = useGameState();
-  // WHY z-10: the place's screen (fixed, z-40) is its own stacking layer, so 10 is enough to sit above the place's
-  // own content; a z-index above 30 made it count as a separate popup that Escape should close on its own.
-  // WHY measured: one write per resize (performance rule 6), so the screen leaves exactly the foot's room.
+  // z-10 is enough inside the place's z-40 layer; above 30 it would count as a popup Escape closes.
+  // Measured so the screen leaves exactly the foot's room (one write per resize).
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current; if (!floating || !el) return;
@@ -63,10 +54,8 @@ export function PhonePlaceFoot({ current, settingsBadge, settingsDangerBadge, fl
     return () => { ro.disconnect(); root.style.removeProperty('--place-foot-h'); };
   }, [floating]);
   return (
-    // WHY no fill of its own, floating or not (Destin, 2026-12-14: the drawer "has a solid background that stays where it
-    // is, and dragging up makes the top half see through"): a solid block here stayed put while the bar rose out of it.
-    // The screen leaves this foot its room (--place-foot-h), so nothing sits under it when it is down, and the page surface
-    // behind (globals.css → "The phone page surface") is the same one every tab has.
+    // No fill of its own: a solid block would stay put while the drawer rises out of it. The screen
+    // leaves --place-foot-h of room, and the phone page surface (globals.css) is behind it.
     <div ref={ref}
       className={`phone-place-foot shrink-0 flex flex-col ${floating ? 'phone-place-foot--floating fixed inset-x-0 bottom-0 z-10' : ''}`}>
       {/* The open/toggle handlers are unused here: every tile goes through the tab navigator (phone-tabs.ts). */}
@@ -80,16 +69,11 @@ export function PhonePlaceFoot({ current, settingsBadge, settingsDangerBadge, fl
 const PLACE_OUT_MS = 300;
 
 /**
- * Swipe a phone screen away to the left, back to the chat (Destin, 2026-12-10: "the swipe out back to chat also needs
- * to work from settings/projects/pages etc."). The same gesture as the ☰ menu's (usePhoneMenuSwipe): the screen
- * follows a finger dragged left; a release past a third of the way, or a flick, finishes the slide and shows the chat;
- * anything less springs back.
- * WHY one listener on the document, not handlers on each screen: the screens are drawn by four components holding
- * their state in three places; phone-tabs' navigator already knows how to close them all ('chat').
- * Not claimed: a touch on something that scrolls sideways (.scroll-mask-x), on a text box or slider, inside a page's
- * own frame, or inside a running game (games use swipes themselves). A mostly up-and-down move stays the list's scroll.
- * `data-phone-swipe` on the page lets globals.css keep sideways touches from the iPhone's web engine on these screens.
- */
+* Swipe a phone screen away to the left, back to the chat; same gesture as usePhoneMenuSwipe.
+* One document listener because the screens are drawn by four components; phone-tabs' 'chat' closes them all.
+* Not claimed: sideways scrollers (.scroll-mask-x), text boxes, sliders, a page's frame, a running game.
+* `data-phone-swipe` lets globals.css keep sideways touches from the iPhone's web engine.
+*/
 export function usePhonePlaceSwipe(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return;
@@ -100,20 +84,16 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
       g = null;
       if (e.pointerType === 'mouse' || !e.isPrimary) return;
       const t = e.target as Element | null;
-      // WHY [data-swipe-away] (Destin, 2026-12-14, build 28: "swipe to close still isnt working from games or marketplace"):
-      // Marketplace and Library are plain fixed pages, not .screen-view, so the swipe never matched them.
+      // [data-swipe-away]: Marketplace and Library are plain fixed pages, not .screen-view.
       const el = t?.closest?.('.screen-view, .phone-page-shell, [data-swipe-away]') as HTMLElement | null;
       if (!el || el.classList.contains('invisible')) return;
       // Settings stays mounted while closed, parked off-screen to the right: only an open one can be swiped.
       if (el.classList.contains('phone-page-shell') && !el.classList.contains('translate-x-0')) return;
       if (t!.closest('.scroll-mask-x, input, textarea, select, [contenteditable="true"], [role="slider"], iframe, canvas')) return;
-      // WHY only while a game is open: a running game uses sideways swipes itself, but the Games LIST has none, so it swipes
-      // away like every other page (ArcadeShell marks its root data-game-open while a game is open).
+      // A running game uses sideways swipes itself (ArcadeShell marks data-game-open); the Games list swipes away.
       if (t!.closest('[data-game-open]') && !t!.closest('.dialog-header')) return;
-      // WHY the dimming layer too (Destin, 2026-12-11: "a weird flicker after sliding settings closed"): Settings dims
-      // the chat behind it, and that layer only began its 300ms fade once the slide was over, so the chat came into
-      // view dark and then brightened. It now clears in step with the finger.
-      // Found by position (SettingsPanel draws it just before the panel), not by a class of its own.
+      // Settings dims the chat behind it; that layer clears in step with the finger, else the chat
+      // appears dark and then brightens. Found by position: SettingsPanel draws it just before the panel.
       const before = el.classList.contains('phone-page-shell') ? el.previousElementSibling as HTMLElement | null : null;
       const dim = before?.classList.contains('layer-scrim') ? before : null;
       g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, el, dim, raf: 0, trail: [] };
@@ -166,11 +146,8 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
         // goPhone marks a tab switch, so the screen's own closing slide (to the right) does not play after this one.
         if (past) goPhone('chat');
         if (!past) { clear(); return; }
-        // WHY wait for the screen to be really closed, not for two frames (Destin, 2026-12-11, build 30: Settings
-        // "still briefly flickers back on screen after being swiped closed"): only this swipe's own offset keeps the
-        // screen off to the left. On a phone the app can take longer than two frames to mark the screen closed, and
-        // taking the offset away before that put an open Settings back on screen for a moment. So the offset stays
-        // until the screen is gone (removed, hidden, or parked off-screen), with a one-second limit.
+        // Wait until the screen is really closed before dropping the offset: a phone can take more than
+        // two frames, which flashes an open Settings back. Gone, hidden or parked; one-second limit.
         const t0 = performance.now();
         const gone = () => !el.isConnected || el.classList.contains('invisible') || el.classList.contains('translate-x-full');
         const wait = () => { if (gone() || performance.now() - t0 > 1000) clear(); else requestAnimationFrame(wait); };

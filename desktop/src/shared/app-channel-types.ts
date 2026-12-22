@@ -1,13 +1,6 @@
-// app-channel-types.ts — the request/response rows of the last channels to enter the table (one-core R3-8): the
-// document comments, themes and appearance, games and the arcade, zoom, the small phone singles (platform, commands,
-// ui action), the shell pieces (open, dialog, clipboard, performance, attention), and the computer-only families
-// (window, detach and drag, buddy, integrations, the remote-access admin, voice, social, transcript replay).
-//
-// WHY a file of its own (2026-10-01 one-core R3-8): backend-contract.ts is at its line budget; like
-// files-channel-types.ts, ChannelTypes extends this so a row is still found by name through ChannelTypes.
-// Pushes (docComments:changed, appearance:sync, ui:action:received ...) are not rows: they have no request.
-//
-// Answers are derived from the function that makes them where one exists, so the type cannot drift from it.
+// Request/response rows of the document-comment, theme, game, zoom, phone, shell and computer-only channels.
+// ChannelTypes (backend-contract.ts) extends this. Pushes are not rows: they have no request.
+// Answers are derived from the function that makes them where one exists, so the type cannot drift.
 // Functions are imported as TYPES only (shared/ never loads main/).
 import type { RemoteConfig } from '../main/remote-config';
 import type { listWithState, IntegrationInstaller } from '../main/integration-installer';
@@ -51,7 +44,7 @@ export interface AppChannelTypes {
   'appearance:broadcast': { request: Record<string, unknown>; response: Nothing };
 
   // ── Game favorites, presence incognito, the arcade ──
-  // The computer sends the bare list / flag; a phone sends { favorites } or the bare value — the entry reads both.
+  // The computer sends the bare list / flag; a phone sends { favorites } or the bare value: the entry reads both.
   'favorites:get': { request: void; response: unknown[] };
   'favorites:set': { request: unknown[] | { favorites: unknown[] }; response: boolean };
   'game:getIncognito': { request: void; response: boolean };
@@ -62,7 +55,7 @@ export interface AppChannelTypes {
   'arcade:room-ticket': { request: { game: string; room: string }; response: Answer<ArcadeOps['roomTicket']> | ArcadeUnavailable };
   'arcade:records': { request: { game?: string }; response: Answer<ArcadeOps['records']> | ArcadeUnavailable };
 
-  // ── Zoom (the computer's window; a phone paired to it may drive it too, as before) ──
+  // ── Zoom (the computer's window; a paired phone may drive it too) ──
   'zoom:in': { request: void; response: number };
   'zoom:out': { request: void; response: number };
   'zoom:reset': { request: void; response: number };
@@ -101,7 +94,7 @@ export interface AppChannelTypes {
   'window:maximize': { request: void; response: Nothing };
   'window:close': { request: void; response: Nothing };
   'window:set-traffic-light-pos': { request: { pos: { x: number; y: number } | null }; response: Nothing };
-  // The active theme's icon bundle, or null for the app's own (brand rounds 27–31; main/theme-icon-swap.ts).
+  // The active theme's icon bundle, or null for the app's own.
   'window:set-icon': { request: { icons: ThemeIconSet | null }; response: Nothing };
   'window:get-id': { request: void; response: number };
   'window:get-directory': { request: void; response: unknown };
@@ -119,7 +112,7 @@ export interface AppChannelTypes {
   'session:drop-resolve': { request: void; response: { targetWindowId: number | null } };
 
   // ── The buddy ──
-  // `style` (2026-10-02, taskbar-icon buddy): omitted = keep whatever style the buddy has. Renderer input, validated in main.
+  // `style` omitted = keep whatever style the buddy has. Renderer input, validated in main.
   'buddy:show': { request: { style?: BuddyStyle } | undefined; response: BuddyShowResult };
   'buddy:hide': { request: void; response: Nothing };
   'buddy:toggle-chat': { request: void; response: Nothing };

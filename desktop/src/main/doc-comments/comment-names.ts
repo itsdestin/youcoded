@@ -1,5 +1,5 @@
-// How a comment's author and a reply's id are spelled, for the Word, Excel and live-editor paths.
-// Dependency-free: live-comments.ts loads at startup.
+// Comment author and reply-id spelling for the Word, Excel and live-editor paths. Dependency-free:
+// live-comments.ts loads at startup.
 import type { CommentAuthor } from '../../shared/doc-comments-types';
 
 /** The author name written into a file for a comment made here. */

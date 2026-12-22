@@ -8,8 +8,8 @@ export function isAdminApprovalScope(value: unknown): value is AdminApprovalScop
   return value === 'command' || value === 'full-auto' || value === 'session';
 }
 
-/** WHY: reuse existing exact-command approvals; only the broader Full Auto
- * choice needs a distinct, mode-gated subject. Session consent never goes to disk. */
+/** Reuses exact-command approvals; only the broader Full Auto choice needs a
+ * distinct, mode-gated subject. Session consent never goes to disk. */
 export function adminRuleFor(scope: AdminApprovalScope, command: string): PermissionRule | null {
   if (scope === 'session' || (scope === 'command' && runsWhatComesIn(command))) return null; // `sudo bash` runs whatever it is given
   return scope === 'full-auto'

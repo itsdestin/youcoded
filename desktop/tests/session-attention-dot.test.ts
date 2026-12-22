@@ -12,11 +12,11 @@ describe('attention dot colour', () => {
   it('"stuck" stays AMBER — it is the "I do not know" state', () => {
     expect(attentionDotColor('stuck')).toBe('amber');
   });
-  it('a dead session is RED — the turn is over and the user must act', () => {
-    expect(attentionDotColor('session-died')).toBe('red');
+  it('a dead session is amber: nothing waits for an answer', () => {
+    expect(attentionDotColor('session-died')).toBe('amber');
   });
-  it('a provider error is RED for the same reason', () => {
-    expect(attentionDotColor('error')).toBe('red');
+  it('a reply that failed adds no colour of its own: the computer says whether it was seen', () => {
+    expect(attentionDotColor('error')).toBe(null);
   });
   it('"ok" contributes no colour', () => {
     expect(attentionDotColor('ok')).toBeNull();

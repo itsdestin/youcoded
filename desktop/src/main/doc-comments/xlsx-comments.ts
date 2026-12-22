@@ -151,9 +151,7 @@ export function resolveRelTarget(baseDir: string, target: string): string {
   return out.join('/');
 }
 
-/** The inverse of `resolveRelTarget`: expresses `toPath` as a path relative
- *  to `fromDir`, the shape a NEW `Relationship`'s own `Target` attribute
- *  needs. */
+/** The inverse of `resolveRelTarget`, for a new Relationship's `Target`. */
 function relativizeTarget(fromDir: string, toPath: string): string {
   const fromParts = fromDir.split('/').filter(Boolean);
   const toParts = toPath.split('/').filter(Boolean);
@@ -804,9 +802,7 @@ function resolveOrCreatePerson(archive: XlsxArchive, author: CommentAuthor): str
   return id;
 }
 
-// -----------------------------------------------------------------------
-// Thread lookup — root/reply element helpers, shared by read and write.
-// -----------------------------------------------------------------------
+// ---- Thread lookup ----
 
 function isRootThreadedComment(el: Element): boolean {
   return !el.getAttribute('parentId');
@@ -870,9 +866,7 @@ async function resolveXlsxThreadTarget(
     if (!ctxResult.ok) {
       // A broken or oversized archive stops here; it is not the same as a missing part.
       if (ctxResult.error === 'archive-too-large' || ctxResult.error === 'invalid-xlsx') return { ok: false, error: ctxResult.error };
-      // 'invalid-selector' here means the worksheet part itself is missing —
-      // fall through to the workbook-wide scan below rather than failing
-      // outright, since the hint is only ever a locate-first shortcut.
+      // 'invalid-selector' means the sheet part is missing: the hint is only a shortcut, so scan below.
     } else {
       const ctx = ctxResult.ctx;
       if (ctx.ambiguous) return { ok: false, error: 'ambiguous-comment-wiring' };
@@ -937,9 +931,7 @@ async function resolveWorksheetForSelector(
   }
   const ctxResult = await getWorksheetContext(archive, sheetMeta);
   if (!ctxResult.ok) {
-    // Same hard-stop reasoning as resolveXlsxThreadTarget above: neither
-    // 'archive-too-large' nor 'invalid-xlsx' means "part missing," so neither
-    // gets reinterpreted as 'invalid-selector'.
+    // As above: neither error means the part is missing.
     if (ctxResult.error === 'archive-too-large' || ctxResult.error === 'invalid-xlsx') return ctxResult;
     return { ok: false, error: 'invalid-selector' };
   }
@@ -1049,9 +1041,7 @@ function cleanupEmptyCommentPartsIfNeeded(archive: XlsxArchive, ctx: WorksheetCo
   }
   ctx.relsChanged = true;
 
-  // The shared `vml` Default extension entry in [Content_Types].xml is left
-  // alone — it may still be needed by another worksheet's own vmlDrawing
-  // part; only the two per-worksheet Overrides this sheet minted are removed.
+  // The shared `vml` Default entry stays (other sheets may need it); only this sheet's Overrides go.
   for (const el of elementsByTag(archive.contentTypesDoc, 'Override')) {
     const name = el.getAttribute('PartName');
     if (name === `/${ctx.commentsPartPath}` || name === `/${ctx.threadedPartPath}`) {
@@ -1064,9 +1054,7 @@ function cleanupEmptyCommentPartsIfNeeded(archive: XlsxArchive, ctx: WorksheetCo
   legacyDrawingEl?.parentNode?.removeChild(legacyDrawingEl as unknown as Node);
   ctx.worksheetChanged = true;
 
-  // Nulled so `serializeXlsxArchive`'s own `ctx.commentsDoc && ctx.commentsPartPath`-
-  // shaped gates never try to write a part this function just removed from
-  // the zip outright.
+  // Nulled so serialization does not write back a part just removed.
   ctx.commentsPartPath = null;
   ctx.vmlPartPath = null;
   ctx.threadedPartPath = null;
@@ -1344,8 +1332,7 @@ async function mutateAddXlsxComment(
   args: { selector: CommentSelector; text: string; author: CommentAuthor }
 ): Promise<XlsxMutateResult<{ bytes: Buffer; id: string; text: string }>> {
   if (args.selector.kind !== 'cell') return { ok: false, error: 'invalid-selector' };
-  // Illegal XML characters (they arrive by paste) are dropped rather than refused. The stripped text is
-  // both written and returned.
+  // Illegal XML characters are stripped; the stripped text is written and returned.
   const text = stripIllegalXmlChars(args.text);
   const loaded = await loadXlsxArchiveForWrite(currentBytes);
   if (!loaded.ok) return loaded;
@@ -1384,7 +1371,7 @@ async function mutateReplyToXlsxComment(
   currentBytes: Buffer,
   args: { id: string; text: string; author: CommentAuthor }
 ): Promise<XlsxMutateResult<{ bytes: Buffer; reply: CommentReply }>> {
-  // WHY strip rather than refuse: same as Add — see its own comment there.
+  // Stripped, as in Add.
   const text = stripIllegalXmlChars(args.text);
   const loaded = await loadXlsxArchiveForWrite(currentBytes);
   if (!loaded.ok) return loaded;
@@ -1545,9 +1532,7 @@ async function mutateDeleteXlsxComment(
   return { ok: true, bytes };
 }
 
-/** Delete build: removes ONE reply and rebuilds the placeholder from what's
- *  left — never touches the root, other replies, or the VML shape/legacy
- *  `<comment>`'s own existence (the thread itself still has its root). */
+/** Removes one reply and rebuilds the placeholder; the root and VML shape stay. */
 async function mutateDeleteXlsxReply(
   currentBytes: Buffer,
   args: { id: string; replyId: string }

@@ -1,11 +1,7 @@
-// The media money card, drawn in the chat from the `media-ask` session fact (card #267, design §4; approved pictures
-// design3-media-approval-b-header*, design3-media-limit-card-ask-slim).
-//
-// WHY it goes THROUGH ToolCard's own ask frame (the Browser's precedent, BrowserAskCard.tsx): Destin (2026-11-18) rejected a look-alike
-// card — "just use normal approval card styling". So there is no frame, button or colour of its own here; this file only supplies the words and
-// sends the answer to media:answer instead of the permission socket.
-// WHY the card sends only {askId, choice, maker?, newLimit?}: main keeps the real price and the offered makers/limits next to the ask and ignores
-// anything a screen says about them, so this component never sends a price or a list.
+// The media money card, drawn from the `media-ask` session fact through ToolCard's own ask frame (as
+// BrowserAskCard): no frame, button or colour of its own; only the words, answering to media:answer.
+// It sends only {askId, choice, maker?, newLimit?}: main keeps the real price and offers and ignores anything
+// a screen says about them.
 import { memo, useCallback, useMemo, useState } from 'react';
 import type { MediaAskFact, MediaAnswerRequest } from '../../../shared/media-types';
 import type { ToolCallState } from '../../../shared/types';
@@ -27,10 +23,9 @@ async function send(req: MediaAnswerRequest): Promise<boolean> {
   const r = await (window as any).claude.media.answer(req);
   // "no such ask" = someone else (another window, the phone) answered first: the card is about to clear, so this is not a failure to report.
   if (r?.ok || r?.error === 'no such ask') return true;
-  // WHY throw (R1): a refused answer used to return false, which ToolCard drops silently, so the buttons came back as if nothing happened and the card
-  // looked dead. A throw keeps the card answerable; ToolCard shows the reason carried on it.
+  // Throw, not false: ToolCard drops a false silently and the card looks dead. A throw keeps it answerable.
   const why = typeof r?.error === 'string' ? r.error : 'the answer was not accepted';
-  // WHY `refusal`: ToolCard shows main's reason instead of "couldn't confirm your answer reached the session" (which would be wrong: it did reach, and was refused).
+  // `refusal`: ToolCard shows main's reason, not "couldn't confirm your answer reached the session".
   throw Object.assign(new Error(why), { refusal: why });
 }
 
@@ -42,7 +37,7 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
   const [newLimit, setNewLimit] = useState<number | undefined>(options[0]);
   const maker = makers.find((m) => m.id === makerId) ?? makers[0];
 
-  // WHY memoised: ToolCard is a memo component; fresh objects every render would redraw it for nothing and reset its focus ring.
+  // Memoised: ToolCard is memo'd; fresh objects would redraw it and reset its focus ring.
   const tool = useMemo<ToolCallState>(() => ({
     toolUseId: `media-ask-${ask.id}`, toolName: 'MediaAsk', input: {}, status: 'awaiting-approval',
     // 'native-' makes the shared card treat it as native (it has no Claude Code suggestions to go on); the money branch ignores it otherwise.
@@ -52,7 +47,7 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
   const answerFor = useCallback((d: Decision): Promise<boolean> => {
     const deny = d?.decision?.behavior === 'deny';
     if (ask.kind === 'limit') {
-      // WHY a Continue with nothing picked sends nothing (R8): it used to decline silently. The button is switched off in that case, so this is a backstop.
+      // The button is off with nothing picked; this is a backstop, never a silent decline.
       if (!deny && newLimit === undefined) return Promise.resolve(false);
       return send(deny ? { askId: ask.id, choice: 'decline' } : { askId: ask.id, choice: 'approve', newLimit });
     }
@@ -65,7 +60,7 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
       const chatgpt = ask.kind === 'chatgpt-only';
       return {
         label: approveLabel(ask), question: noticeText(ask.kind, ask.media),
-        // MOCKUP wording kept: "Connect a provider", "Open chatgpt.com", "Not now". The primary button goes to Cloud providers; either answer clears the notice (main).
+        // The primary button goes to Cloud providers; either answer clears the notice (main).
         money: { approve: 'Connect a provider', approveVariant: 'primary' as const, decline: chatgpt ? 'Open chatgpt.com' : 'Not now' },
         answer: async (d: Decision) => {
           const connect = d?.decision?.behavior !== 'deny';
@@ -78,36 +73,36 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
     if (ask.kind === 'limit' && ask.limit) {
       return {
         label: LIMIT_LABEL, question: limitSentence(ask.limit.limitUsd),
-        // R8: nothing to raise it to = Continue off, a plain sentence saying so, and no empty dropdown. Stop still works.
+        // Nothing to raise it to: Continue off, a sentence saying so, no empty dropdown. Stop still works.
         note: options.length === 0 ? NO_HIGHER_LIMIT : undefined,
         money: {
           approve: 'Continue', decline: 'Stop', approveDisabled: options.length === 0,
-          // MOCKUP wording kept: "Raise to $10". Only the limits the card was sent are offered.
+          // Only the limits the card was sent are offered.
           lead: options.length === 0 ? undefined : <Select size="sm" options={options.map((o) => ({ value: String(o), label: `Raise to ${limitText(o)}` }))} value={String(newLimit ?? '')}
             onChange={(v) => setNewLimit(Number(v))} className="w-36" aria-label="New limit" />,
         },
         answer: answerFor,
       };
     }
-    // WHY two static class strings (the design lint cannot check a built one): w-80 in the card's top line, full width under the request on a phone.
+    // Two static class strings (the design lint cannot check a built one).
     const picker = (wide: boolean) => wide
       ? <Select size="sm" options={makers.map((m) => ({ value: m.id, label: makerOptionLabel(m) }))} value={makerId} onChange={setMakerId} className="w-80" aria-label="Who makes it" />
       : <Select size="sm" options={makers.map((m) => ({ value: m.id, label: makerOptionLabel(m) }))} value={makerId} onChange={setMakerId} aria-label="Who makes it" />;
     return {
       label: approveLabel(ask),
-      // WHY the picker moves under the request at phone width (approved design5-media-phone-adjusted): 320px ran past the card.
+      // At phone width the picker moves under the request: 320px ran past the card.
       detail: narrow || makers.length === 0 ? undefined : <span className="flex items-center gap-1.5"><span>·</span>{picker(true)}</span>,
       question: `“${ask.prompt}”`,
       body: ask.edit || (narrow && makers.length > 0) ? (
         <div className="flex flex-col gap-2">
           {ask.edit && <EditThumb sessionId={sessionId} edit={ask.edit} />}
-          {/* WHY the folder: a picture from outside the chat's project is about to leave this computer; the person must see where it lives, not only its name. */}
+          {/* A picture from outside the project is about to leave this computer: show where it lives. */}
           {ask.edit?.outside && ask.edit.folder && <p className="text-3xs text-fg-muted break-all">From outside this project: {ask.edit.folder}</p>}
           {narrow && makers.length > 0 && picker(false)}
         </div>
       ) : undefined,
       note: approveNote(maker, ask.limit?.limitUsd, ask.media, !ask.edit?.outside),
-      // WHY no Allow for this chat on an outside picture: the main process asks for every such file, so the button could never apply and would only mislead.
+      // No Allow for this chat on an outside picture: main asks for every such file anyway.
       money: { approve: 'Approve', decline: 'Decline', ...(ask.edit?.outside ? {} : { chat: 'Allow for this chat' }) },
       answer: answerFor,
     };
@@ -121,15 +116,15 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
   );
 });
 
-/** The small copy of the picture being changed (approved S-edit: a thumbnail under the request). WHY it is read by media id through media:read: the fact carries
- *  no path, and a window never opens one. A picture that cannot be shown is named in words, never a broken box. */
+/** Thumbnail of the picture being changed, read by media id: the fact carries no path and a window never
+ *  opens one. One that cannot be shown is named in words, never a broken box. */
 function EditThumb({ sessionId, edit }: { sessionId: string; edit: { name: string; mediaId?: string } }) {
   return edit.mediaId ? <EditThumbPicture sessionId={sessionId} name={edit.name} mediaId={edit.mediaId} /> : <p className="text-3xs text-fg-muted">Changing {edit.name}</p>;
 }
 function EditThumbPicture({ sessionId, name, mediaId }: { sessionId: string; name: string; mediaId: string }) {
   const load = useMediaFile(sessionId, mediaId);
   if (load.state === 'ready' && load.media.src) return <img src={load.media.src} alt={name} className="h-14 w-18 rounded-md object-cover" />;
-  // Fixed size while loading, so nothing moves when it arrives (rule 12).
+  // Fixed size while loading, so nothing moves (rule 12).
   if (load.state === 'loading') return <div role="status" aria-label="Loading the picture" className="h-14 w-18 rounded-md bg-well animate-pulse" />;
   return <p className="text-3xs text-fg-muted">Changing {name}</p>;
 }

@@ -13,7 +13,7 @@
 // Latent on master — Plan C doesn't touch the watchdog. Local models simply
 // violate the timing assumptions it was tuned to (fast cloud providers).
 import { describe, it, expect } from 'vitest';
-import { prefillBudgetMs, StreamStallError } from '../src/main/harness/harness-session';
+import { prefillBudgetMs, StreamStallError } from '../src/main/harness/step-stream';
 
 describe('prefillBudgetMs — time-to-first-token scales with the prompt', () => {
   it('gives a ROADMAP-sized prompt far more than the 75s that killed the turn', () => {

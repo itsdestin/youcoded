@@ -1,10 +1,6 @@
-// The media money card's book (card 267, design §4): publishes the `media-ask` session fact, keeps ONE open ask per
-// chat (the rest wait their turn), and clears the fact on every way out.
-//
-// WHY main keeps its own copy of what was offered (makerIds, limitOptions): an answer from a screen is only ever a
-// CHOICE among those; a price, a maker list or a limit sent back by a renderer is never read.
-// WHY answers are idempotent by ask id: two windows (or a window and a phone) can press at once; the first wins and the
-// second gets "no such ask", so there is exactly one effect.
+// The media money card: the `media-ask` session fact, ONE open ask per chat (rest queued), cleared on every way out.
+// Security: an answer is only a choice among what main offered; a renderer's price, maker list or limit is never read.
+// Answers are idempotent by ask id: two windows may press at once.
 import { randomUUID } from 'crypto';
 import type { MediaAnswerRequest, MediaAnswerResult, MediaAskFact } from '../../shared/media-types';
 
@@ -19,19 +15,19 @@ export type AskOutcome =
 
 export interface AskSpec {
   fact: Omit<MediaAskFact, 'id' | 'at'>;
-  /** The maker ids the card offers; an answer's `maker` must be one of them. */
+  /** An answer's `maker` must be one of these. */
   makerIds?: string[];
-  /** The limits the card offers; a Continue answer's `newLimit` must be one of them. */
+  /** A Continue answer's `newLimit` must be one of these. */
   limitOptions?: number[];
-  /** Checked when this ask's turn comes: true = no card (Allow for this chat was pressed while it waited). */
+  /** Checked when the ask's turn comes: true = no card. */
   skip?: () => boolean;
-  /** Called SYNCHRONOUSLY when this ask is answered, before the next queued ask is looked at (so an "Allow for this chat" is seen by it). */
+  /** Called synchronously on answer, before the next queued ask is looked at. */
   onAnswered?: (o: Extract<AskOutcome, { kind: 'answered' }>) => void;
   signal?: AbortSignal;
 }
 
 export interface MediaAsksDeps {
-  /** Publish the fact (null = nothing is waiting). The caller turns it into a session:live event. */
+  /** Null = nothing waiting. */
   publish: (sessionId: string, ask: MediaAskFact | null) => void;
   now?: () => number;
   timeoutMs?: number;
@@ -59,13 +55,12 @@ export class MediaAsks {
   }
   private drop(sessionId: string, c: ChatAsks): void { if (!c.open && !c.queue.length) this.chats.delete(sessionId); }
 
-  /** Wait for the person. Resolves once; never rejects. */
+  /** Resolves once; never rejects. */
   ask(sessionId: string, spec: AskSpec): Promise<AskOutcome> {
     return new Promise<AskOutcome>((resolve) => {
       if (spec.signal?.aborted) { resolve({ kind: 'withdrawn', reason: 'abort' }); return; }
       const e: Entry = { id: 'ma_' + randomUUID(), spec, resolve, notice: false };
-      // WHY: a notice (no provider / ChatGPT only) has nothing to answer, so it must never hold the one open slot against a paid ask.
-      // Done BEFORE fetching the chat book: finishing the notice can drop an empty book, and the new ask must go in a live one.
+      // A notice must not hold the slot against a paid ask. Done before fetching the book: finishing it can drop an empty book.
       const stale = this.chats.get(sessionId)?.open;
       if (stale?.notice) this.finish(sessionId, stale, { kind: 'withdrawn', reason: 'transcript' });
       const c = this.chat(sessionId);
@@ -78,7 +73,7 @@ export class MediaAsks {
     });
   }
 
-  /** A card with nothing to approve (no provider / ChatGPT only). Shown once; never blocks; never stacks on a money card. */
+  /** A card with nothing to approve: shown once, never blocks or stacks on a money card. */
   notice(sessionId: string, fact: Omit<MediaAskFact, 'id' | 'at'>): void {
     const c = this.chat(sessionId);
     if (c.open) { this.drop(sessionId, c); return; }
@@ -96,7 +91,7 @@ export class MediaAsks {
       if (e.spec.skip?.()) { this.cleanup(e); e.resolve({ kind: 'skipped' }); continue; }
       c.open = e;
       e.fact = { ...e.spec.fact, id: e.id, at: this.now() };
-      // WHY the timer starts here: a queued ask has not been shown, so it must not time out unseen.
+      // A queued ask must not time out unseen.
       e.timer = setTimeout(() => this.finish(sessionId, e, { kind: 'timeout' }), this.timeoutMs);
       (e.timer as any)?.unref?.();
       this.deps.publish(sessionId, e.fact);
@@ -110,7 +105,7 @@ export class MediaAsks {
     if (e.onAbort) e.spec.signal?.removeEventListener('abort', e.onAbort);
   }
 
-  /** Resolve one entry (open or queued) and, if it was the open one, clear the fact and bring in the next. */
+  /** Resolve one entry; if it was open, bring in the next. */
   private finish(sessionId: string, e: Entry, outcome: AskOutcome): void {
     const c = this.chats.get(sessionId);
     if (!c) return;
@@ -127,7 +122,7 @@ export class MediaAsks {
     if (wasOpen) this.pump(sessionId); else this.drop(sessionId, c);
   }
 
-  /** Stop, a new transcript (/clear) or the session ending: withdraw the open card and everything waiting behind it. */
+  /** Stop, /clear or session end: withdraw the open card and the queue. */
   clearChat(sessionId: string, reason: Exclude<WithdrawReason, 'abort'>): void {
     const c = this.chats.get(sessionId);
     if (!c) return;
@@ -139,7 +134,7 @@ export class MediaAsks {
     if (hadOpen) this.deps.publish(sessionId, null);
   }
 
-  /** The card a screen answered. Validated only against what main stored; a second answer for the same id gets "no such ask". */
+  /** Validated only against what main stored. */
   answer(req: MediaAnswerRequest): MediaAnswerResult {
     if (!req || typeof req.askId !== 'string') return { ok: false, error: 'no such ask' };
     let found: { sessionId: string; e: Entry } | null = null;
@@ -168,6 +163,5 @@ export class MediaAsks {
     return { ok: true };
   }
 
-  /** The ask id currently open for a chat (tests and the runner's bookkeeping). */
   openAskId(sessionId: string): string | null { return this.chats.get(sessionId)?.open?.id ?? null; }
 }

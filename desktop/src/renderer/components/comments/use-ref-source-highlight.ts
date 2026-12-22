@@ -1,18 +1,7 @@
-// useRefSourceHighlight — lights up the text an "Ask about this" chip came
-// from (Destin, 2026-09-24: "i should be able to click the chip and have it
-// focus/highlight the originating text in some way. should be hover
-// sensitive as well"). Mounted once per open commentable file
-// (CommentableDocument), in both Reading and Comments mode.
-//
-//   hover a chip  → the source text gets a soft accent wash, no scrolling
-//   click a chip  → scrolled into view (centred) and a stronger wash that
-//                   fades after FLASH_MS
-//   click when the file is closed → compose-ref.ts opens it and leaves a
-//                   pending jump, taken here once the content has loaded
-//
-// WHY the CSS Custom Highlight API (like ContentFindBar): it paints a Range
-// without touching the DOM, so it can never fight the comment <mark>s
-// use-quote-marks.ts wraps into the same text.
+// Lights up the text an "Ask about this" chip came from, per open commentable file:
+// hover washes it; click scrolls and flashes; a click on a closed file's chip leaves a pending
+// jump (compose-ref.ts). Uses the CSS Custom Highlight API, which paints a Range without
+// touching the DOM, so it can't fight use-quote-marks.ts's <mark>s.
 import { useEffect, type RefObject } from 'react';
 import { findQuote, cellSelector } from './use-quote-marks';
 import { commentsForPath } from '../../state/doc-comments-store';
@@ -22,17 +11,13 @@ import { revealSheet } from './sheet-reveal';
 export const HOVER_NAME = 'ref-source-hover';
 export const FLASH_NAME = 'ref-source-flash';
 export const FLASH_MS = 1800;
-// A just-opened file renders its content asynchronously (bytes → parse →
-// render), so a pending jump retries until the text exists or it expires.
+// A just-opened file renders asynchronously, so a pending jump retries.
 const PENDING_RETRY_MS = 150;
 const PENDING_TRIES = 30;
 
-// Exported for a direct test of the summary-chip hover fix (F3, T7 review) —
-// avoids needing a `CSS.highlights`/`Highlight` polyfill just to observe which
-// ranges this function computes.
+// Exported for tests, which then need no CSS.highlights polyfill.
 export function rangeFor(root: HTMLElement, ref: ComposeRef, projectRoot?: string): Range | Range[] | null {
-  // Ask Your Assistant's summary chip covers several comments: one range each
-  // (review deck R-5).
+  // The summary chip covers several comments: one range each.
   if (ref.commentIds?.length && ref.path) {
     const ids = new Set(ref.commentIds);
     const ranges = commentsForPath(ref.path, projectRoot)
@@ -41,10 +26,7 @@ export function rangeFor(root: HTMLElement, ref: ComposeRef, projectRoot?: strin
       .filter((r): r is Range => !!r);
     return ranges.length ? ranges : null;
   }
-  // F3 (T7 review): a SENT summary chip decodes with no `commentIds` at all —
-  // the wire format never carries ids (§6.2's own reasoning) — so the branch
-  // above never fires for it and hover used to highlight nothing. Recover
-  // "every currently open comment on this path" from the live store instead.
+  // A SENT summary chip decodes with no ids (the wire text has none): use every open comment.
   if (isSummaryChipRef(ref) && ref.path) {
     const path = ref.path;
     const ranges = commentsForPath(path, projectRoot)
@@ -64,9 +46,7 @@ function singleRange(root: HTMLElement, ref: ComposeRef): Range | null {
     r.selectNodeContents(cellEl);
     return r;
   }
-  // Chips sent before refs carried their quote only have the label
-  // (“truncated quote…”) — its text is still a prefix of the source, so
-  // search for that rather than doing nothing.
+  // A chip without a quote only has its label (“truncated quote…”), still a prefix of the source.
   const quote = ref.quote ?? ref.label.replace(/^“|”$/g, '').replace(/…$/, '');
   if (!quote.trim()) return null;
   const hit = findQuote(root, quote);
@@ -103,11 +83,10 @@ export function useRefSourceHighlight(contentRef: RefObject<HTMLElement | null>,
     };
     const onHover = (e: Event) => {
       const ref = (e as CustomEvent<{ ref: ComposeRef | null }>).detail?.ref;
-      // A chat chip is chat-ref-highlight.ts's to paint — clearing here would
-      // wipe its highlight (both use the same highlight names).
+      // Chat chips are chat-ref-highlight.ts's; clearing here would wipe its highlight
+      // (same highlight names).
       if (ref && ref.kind !== 'doc') return;
-      // Another file's chip — leave the highlight alone (a second open viewer
-      // of that file may be the one painting it).
+      // Another file's chip: a second open viewer may be painting it.
       if (ref && ref.path !== path) return;
       const root = contentRef.current;
       paint(HOVER_NAME, ref && root ? rangeFor(root, ref, projectRoot) : null);
@@ -116,8 +95,7 @@ export function useRefSourceHighlight(contentRef: RefObject<HTMLElement | null>,
       const detail = (e as CustomEvent<{ ref?: ComposeRef; handled?: boolean }>).detail;
       const root = contentRef.current;
       if (!detail?.ref || !root || detail.ref.path !== path) return;
-      // Handled even if the text is gone: the file IS open, so compose-ref
-      // must not try to open it again.
+      // Handled even if the text is gone: the file IS open, so don't open it again.
       detail.handled = true;
       const ref = detail.ref;
       const range = rangeFor(root, ref, projectRoot);

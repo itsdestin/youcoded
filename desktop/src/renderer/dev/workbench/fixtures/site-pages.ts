@@ -3,8 +3,7 @@ import type { PageDocument, PageFetchResult } from '../../../../shared/pages-typ
 import { seedPages } from './pages';
 
 export function seedSitePages(): PageDocument[] {
-  // WHY: never mutate MONEY_PAGE or the house's shared seed; screenshot and internal
-  // review scenarios must retain their original labels and approval states.
+  // Never mutate MONEY_PAGE or the shared house seed: review scenarios need their original states.
   const pages = structuredClone(seedPages());
   const home = pages.find((p) => p.id === 'page-home')!;
   const money = pages.find((p) => p.id === 'page-money')!;

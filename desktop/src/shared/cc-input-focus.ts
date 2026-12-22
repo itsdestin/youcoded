@@ -1,32 +1,22 @@
-// cc-input-focus.ts — where does a keystroke typed into Claude Code go right
-// now: into its ordinary message box, or into something else?
+// Where does a keystroke typed into Claude Code go right now: its message box, or something else?
 //
-// WHY: the app types chat messages (and a lost-message Enter) into the PTY. If
-// a Claude Code pop-up has the keyboard, the message is swallowed — or its
-// Enter answers the pop-up. The hook system reports ordinary permission asks,
-// but Claude Code has ~90 dialogs and keeps adding more (the auto-mode setup
-// offer, a classifier-billing notice that opened mid-reply, …) that no hook
-// reports. Recognising them by title needs a code change for every new one;
-// this reads the SHAPE instead: every pop-up replaces the message box, and a
-// reply that merely quotes a menu leaves the box in place.
+// WHY: the app types messages (and a lost-message Enter) into the PTY; a pop-up with the keyboard swallows them or
+// lets the Enter answer it. Hooks report only ordinary permission asks, so this reads the SHAPE instead: every
+// pop-up replaces the message box, and a reply merely quoting a menu leaves the box in place.
 //
-// WHERE IT RUNS (one-core sync with master, 2026-10-01): in shared/ so the computer's main process (main/session-screens.ts, which reads every
-// Claude Code terminal and publishes this verdict to every screen: window and phone alike) and the Android app's own runtime (which has no such
-// host and reads its own terminal in the renderer) decide with the SAME code.
+// In shared/ so main (main/session-screens.ts, publishing to every screen) and the Android runtime (reading its own
+// terminal in the renderer) decide with the SAME code.
 //
-// Measured, not guessed: tests/popup-detector-bench.test.ts replays 104 real
-// captures (classic and fullscreen renderer, YouCoded's status line, the
-// stand-in API and real Sonnet turns) and requires this to call every moment
-// correctly. test-conpty/check-popup-drift.mjs repeats that against each new
-// Claude Code release (.github/workflows/cc-popup-drift.yml).
+// Pinned by tests/popup-detector-bench.test.ts (real captures); test-conpty/check-popup-drift.mjs repeats it against
+// each new Claude Code release (.github/workflows/cc-popup-drift.yml).
 
 export type InputFocus =
   /** Claude Code's ordinary message box — a send lands there. */
   | { kind: 'message-box' }
   /** A pop-up, dialog or full-screen view holds the keyboard (the box is gone). */
   | { kind: 'popup'; heading: string }
-  /** The box is drawn but the keyboard belongs to another mode: history
-   *  search (ctrl+r), or the agents view (←), whose box starts a NEW session. */
+  /** The box is drawn but another mode has the keyboard: history search (ctrl+r), or the agents view (←), whose
+   *  box starts a NEW session. */
   | { kind: 'other-view'; view: 'history-search' | 'agents' }
   /** Nothing readable (no terminal yet, blank screen) — no verdict. */
   | { kind: 'unknown' };
@@ -34,46 +24,33 @@ export type InputFocus =
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;?]*[a-zA-Z]/g;
 
-/** A full-width rule drawn at column 0 — the edges of Claude Code's message
- *  box, and the top edge of a classic-renderer pop-up. Rules inside replies,
- *  code blocks and pop-up bodies are indented, so they never match. */
-// 10, not more: a phone-width terminal draws a short box (review F11).
+/** A full-width rule at column 0: the edges of the message box and a classic pop-up's top. Rules in replies and
+ *  pop-up bodies are indented. */
+// 10, not more: a phone-width terminal draws a short box.
 const EDGE = /^[─━]{10,}\s*$/;
-/** The same box edge when the draft is too tall for the box: Claude Code writes how many lines are scrolled away into
- *  it, `─── ↑ 5 more ───…`, `─── ↓ 2 more ───…` or both joined by ` · ` (cc-dependencies.md, "the message-box shape").
- *  WHY (2026-11-17, a long first message stuck "Paused"): a new chat's hidden terminal is 80×24, where ~230+ characters
- *  overflow the box; the labelled edges failed EDGE, so the live box read as a pop-up and the queue never pressed Enter. */
+/** The box edge when the draft is taller than the box: `─── ↑ 5 more ───`, `↓ 2 more`, or both (cc-dependencies.md,
+ *  "the message-box shape"). WHY: in an 80×24 terminal ~230+ characters overflow, and missing this reads the live
+ *  box as a pop-up, so the queue never presses Enter. */
 const MORE_EDGE = /^[─━]+ [↑↓] \d+ more(?: · ↓ \d+ more)? [─━]{10,}\s*$/;
 const isEdge = (row: string) => EDGE.test(row) || MORE_EDGE.test(row);
 
-/** The first row inside the message box: Unicode/ASCII prompt, or bash mode's "!".
- * WHY: a Windows desktop launch without a Unicode-terminal environment draws
- * `>` (observed CC 2.1.302), not `❯`. The enclosing two rules still establish
- * a message box; a bare quote or indented menu arrow is never enough. */
+/** The first row inside the box: prompt glyph, or bash mode's "!". A Windows launch without a Unicode terminal
+ *  draws `>`. The enclosing rules still have to establish a box; a bare quote or menu arrow is not enough. */
 const INPUT_ROW = /^(❯|>|!)(\s|$)/;
 
-// Modes that keep a box on screen but take the keyboard away from the
-// message. Wording, unavoidably — the box looks identical — so the drift check
-// captures both every day and fails if this stops matching.
+// Modes that keep a box on screen but take the keyboard. Wording-based (the box looks identical), so the drift
+// check captures both.
 const HISTORY_SEARCH = /^\s*search prompts:/m;
 const AGENTS_VIEW = /enter to return · space to reply|describe a task for a new session/;
 
-/** A question Claude Code is holding back while the person has text in the box (CC 2.1.339/2.1.340+). The box stays live —
- *  typing still lands in it — but a pop-up is waiting above it, drawn with one of these lines right over the box:
- *    "Send or clear your message to answer · ctrl+s to stash"   (permission, question, plan, edit; classic and fullscreen)
- *    "You can answer in a moment"                                (~0.7 s after the draft is sent, before the pop-up takes the keyboard)
- *    "Claude has a question for you. It shows once you send or clear what you're typing."  (fullscreen plan approval)
- *  WHY it counts as a pop-up (2026-12-10, daily drift check "sends may be refused or lost"): until 2.1.337 every pop-up
- *  replaced the box, so "box on screen" meant "free to send". Now a send would join the draft and wait behind an unanswered
- *  question, and the chat would show no notice that Claude Code is waiting. Treated as a pop-up, sends are held back with
- *  the usual "Claude Code is waiting on something" notice. No card is offered: the options have no cursor and the box sits
- *  under them, so the card reader (ink-select-parser) refuses them — a keystroke answer would land in the draft. */
+/** A question Claude Code (2.1.339+) holds behind the person's draft: the box stays live but a pop-up waits above,
+ *  announced by one of these lines over the box. Counts as a pop-up, or a send would join the draft behind an
+ *  unanswered question with no notice. No card: the options have no cursor, so a keystroke would hit the draft. */
 const QUESTION_BEHIND_DRAFT = /send or clear your message to answer|you can answer in a moment/i;
-/** The fullscreen plan-approval line, which has no pop-up under it. Matched at column 0 only: a reply's rows start with "● "
- *  or are indented, and the person's own messages start with "❯ ", so only Claude Code's own line can start there. */
+/** The fullscreen plan-approval line, with no pop-up under it. Column 0 only: reply rows start "● " or are
+ *  indented, and the person's own messages start "❯ ". */
 const PLAN_BEHIND_DRAFT = /^Claude has a question for you\b/;
-/** How many rows above the box's top edge the line may sit (a fullscreen status row can come between; a narrow terminal
- *  wraps the line onto two rows, so the rows are read joined). */
+/** How many rows above the box's top edge the line may sit (a status row can intervene; narrow terminals wrap it). */
 const QUESTION_BEHIND_DRAFT_ROWS = 4;
 /** A reply or tool row of the conversation. None sits between a pop-up's own top edge and the box. */
 const CONVERSATION_ROW = /^\s*[●⎿]/;
@@ -86,20 +63,17 @@ function rowsOf(screen: string): string[] {
 }
 
 /**
- * Is the LAST column-0 rule on screen the bottom edge of the message box?
- * That is: the nearest column-0 rule above it has the input row directly under
- * it. Nothing is assumed about the rows BELOW the box — the slash-command and
- * @-file suggestion lists hang 20+ rows there, and status lines sit there.
- * A classic pop-up draws ONE column-0 rule with its indented body under it; a
- * fullscreen pop-up draws a ▔ edge and no rule at all.
+ * Is the LAST column-0 rule the message box's bottom edge? I.e. the nearest column-0 rule above it has the input row
+ * directly under it. Rows BELOW the box are unconstrained (suggestion lists hang 20+ rows). A classic pop-up draws
+ * one column-0 rule; a fullscreen pop-up a ▔ edge and none.
  */
 function boxAt(rows: string[]): number {
   let last = -1;
   for (let i = rows.length - 1; i >= 0; i--) if (isEdge(rows[i])) { last = i; break; }
   if (last < 0) return -1;
-  // A tall multi-line draft sits between the rules — look well up (F11).
+  // A tall multi-line draft sits between the rules : look well up.
   for (let i = last - 1; i >= Math.max(0, last - 200); i--) {
-    // An "↑ N more" top edge has scrolled the input row away; it is still the box (MORE_EDGE — why).
+    // An "↑ N more" top edge has scrolled the input row away; it is still the box.
     if (isEdge(rows[i])) return i + 1 < last && (INPUT_ROW.test(rows[i + 1]) || rows[i].includes('↑')) ? last : -1;
   }
   return -1;
@@ -117,14 +91,10 @@ function headingOf(rows: string[]): string {
 }
 
 /**
- * A question waiting behind the person's draft (QUESTION_BEHIND_DRAFT — why): its heading ('' when none is readable),
- * or null when there is none. Read from the few rows directly above the box's top edge, never the box itself (a draft
- * could contain the words), and only with proof that it is Claude Code's own line, not a reply quoting it:
- *  - the pop-up hint needs the pop-up itself — its own column-0 top edge above, with no reply or tool row between that
- *    edge and the box (a reply quoting the words has no such edge over it);
- *  - the fullscreen plan line must start at column 0, where no reply or message row starts.
- * WHY the proof (fresh review, 2026-12-10): the first version read the words alone, so a reply quoting
- * "Send or clear your message to answer" just above the box held every send until the reply scrolled away.
+ * A question waiting behind the person's draft: its heading ('' if unreadable), or null. Read only from the rows
+ * above the box (a draft could contain the words), with proof it is Claude Code's own line, or a quoting reply holds
+ * every send: the pop-up hint needs its own column-0 top edge above with no reply/tool row between; the fullscreen
+ * plan line must start at column 0.
  */
 function questionBehindDraft(rows: string[], bottom: number): string | null {
   let top = bottom - 1;
@@ -151,8 +121,7 @@ export function readInputFocus(screen: string | null | undefined): InputFocus {
   if (box < 0) return { kind: 'popup', heading: headingOf(rows) };
   const waiting = questionBehindDraft(rows, box);
   if (waiting !== null) return { kind: 'popup', heading: waiting };
-  // Only the rows under the box (status line) and the box itself say which
-  // mode owns it; history above could quote these phrases.
+  // Only the box and the status rows below say which mode owns it; history above could quote these phrases.
   const tail = rows.slice(Math.max(0, box - 2), box + 8).join('\n');
   if (HISTORY_SEARCH.test(tail)) return { kind: 'other-view', view: 'history-search' };
   if (AGENTS_VIEW.test(tail)) return { kind: 'other-view', view: 'agents' };
@@ -160,9 +129,8 @@ export function readInputFocus(screen: string | null | undefined): InputFocus {
 }
 
 /**
- * The text in Claude Code's ordinary message box, or null when the box is not on screen (or is in bash mode: what is typed
- * there would run as a shell command). WHY here: one reader of the box's shape, with every edge and prompt form above
- * (phone-width rules, "↑ N more" edges, the Windows `>` prompt), for the code that types into it (workflow-stop-driver.ts).
+ * The text in the message box, or null when it is not on screen or is in bash mode (typing there runs a shell
+ * command). Here so there is one reader of the box's shape, for workflow-stop-driver.ts.
  */
 export function messageBoxText(screen: string): string | null {
   const rows = rowsOf(screen);

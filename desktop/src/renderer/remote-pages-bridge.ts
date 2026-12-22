@@ -1,16 +1,9 @@
-// The remote shim's `window.claude.pages`: the same shape as preload's, over
-// the shim's WebSocket. Moved out of remote-shim.ts (at its line budget) when
-// the live socket arrived.
-//
-// WHY the shim tracks live sockets itself: a socket lives on the computer, and
-// when THIS browser's connection to the computer drops, the computer closes
-// every socket this client owned (its drop() handler) and cannot tell us. So the
-// shim tells the page side the truth — each live socket reports 'closed'.
+// The remote shim's `window.claude.pages`, same shape as preload's. The shim tracks live sockets itself: when this
+// browser's connection drops, the computer closes them and cannot say so, so each is reported 'closed'.
 import type { PageSocketEvent, PagesBridge } from '../shared/pages-types';
 
 type Invoke = (type: string, payload?: any, opts?: { timeoutMs?: number }) => Promise<any>;
-/** WHY so long: a save that "timed out" while still uploading would be sent again on top of itself.
- *  A dropped connection still fails it at once. */
+/** Long, or a save still uploading "times out" and is sent again. A dropped connection still fails at once. */
 const SAVE_TIMEOUT = { timeoutMs: 10 * 60_000 };
 type Listen = (channel: string, cb: (...args: any[]) => void) => (...args: any[]) => void;
 type Unlisten = (channel: string, cb: (...args: any[]) => void) => void;
@@ -29,20 +22,17 @@ export function createRemotePagesBridge(invoke: Invoke, addListener: Listen, rem
       const handler = addListener('pages:changed', (pages: any) => cb(pages));
       return () => removeListener('pages:changed', handler);
     },
-    // Phase 2. Approving from here may only REUSE a key already saved on the
-    // desktop; the host refuses pasted key material from a remote caller, so
-    // the rule holds even if this file is bypassed entirely.
+    // A remote approval may only REUSE a saved key; the host refuses pasted key material.
     approve: (id: string, keys: Record<string, string>, addresses?: Record<string, string>) => invoke('pages:approve', { id, keys, addresses }),
     removeConnection: (id: string, connectionId: string) => invoke('pages:remove-connection', { id, connectionId }),
     refresh: (id: string) => invoke('pages:refresh', { id }),
     savedKeys: () => invoke('pages:saved-keys'),
     deleteSavedKey: (service: string, address: string) => invoke('pages:delete-saved-key', { service, address }),
-    // The request runs on the desktop, with the desktop's credential; only
-    // the redacted answer crosses the socket.
+    // Runs on the desktop with its credential; only the redacted answer crosses.
     fetch: (id: string, request: any) => invoke('pages:fetch', { id, request }),
-    // Desktop only: the computer refuses it from a phone (a bank sign-in opens a browser there).
+    // Desktop only: a bank sign-in opens a browser.
     plaid: (id: string, request: any) => invoke('pages:plaid', { id, request }),
-    // Desktop only: the computer refuses both from a phone (a program runs with the computer account's full access).
+    // Desktop only: a program runs with full access.
     runProgram: (id: string, file: string, input: string) => invoke('pages:run-program', { id, file, input }),
     stopPrograms: (id: string) => invoke('pages:stop-programs', { id }),
     socketOpen: async (req) => {
@@ -53,7 +43,7 @@ export function createRemotePagesBridge(invoke: Invoke, addListener: Listen, rem
     socketSend: (req) => invoke('pages:socket-send', req),
     socketClose: (req) => { live.delete(req.socket); return invoke('pages:socket-close', req); },
     socketPing: (req) => invoke('pages:socket-ping', req),
-    // Camera video: the same route; its events arrive on the socket-event push.
+    // Camera video events arrive on the socket-event push.
     videoStart: async (req) => {
       const r = await invoke('pages:video-start', req);
       if (r?.ok) live.add(r.video);
@@ -66,14 +56,11 @@ export function createRemotePagesBridge(invoke: Invoke, addListener: Listen, rem
 
   return {
     bridge,
-    /** A `pages:socket-event` push from the computer. */
     push(event: PageSocketEvent): void {
       if ((event?.kind === 'state' && event.state === 'closed') || event?.kind === 'video-stopped') live.delete(event.socket);
       tell(event);
     },
-    /** This browser's connection to the computer dropped. */
     connectionLost(): void {
-      // Sockets and videos share this set; a video id starts with "lv_" (page-live-video.ts).
       for (const socket of [...live]) tell(socket.startsWith('lv_') ? { socket, kind: 'video-stopped', why: 'Lost the connection to your computer.' } : { socket, kind: 'state', state: 'closed', why: 'Lost the connection to your computer.' });
       live.clear();
     },

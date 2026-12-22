@@ -1,12 +1,10 @@
 import { ChatMessage, ToolCallState, ToolGroupState, type AttentionState, type SpecialistRunView, type ShellRunView, type PageCursor, type TranscriptEvent, type SessionContext, type SessionContextSkill, type SessionContextText, type FloorStop, type InjectedMeta } from '../../shared/types';
 import { emptyTotals, type SessionTotals } from './session-totals';
 import type { QueuedItem } from '../../shared/session-live-types';
-// Re-export so test files and future consumers can import these types from
-// chat-types directly, without reaching into the shared/types boundary.
+// Re-exported so importers need not reach into shared/types.
 export type { ToolCallState, AttentionState };
 
-/** One answer on a parser-detected prompt card (serialized: remote clients and
- *  Android receive the same shape). */
+/** One answer on a parser-detected prompt card; remote clients and Android receive the same shape. */
 interface PromptButtonSpec {
   label: string;
   input: string;
@@ -18,54 +16,39 @@ export interface InteractivePrompt {
   promptId: string;
   title: string;
   description?: string; // Contextual text explaining the prompt (e.g., resume trade-offs)
-  // `input` is the keystroke(s) that pick this option — a bare digit for CC's
-  // numbered menus. `submitInput` is a rare SECOND write (older builds' state
-  // only; nothing in this build creates it); arrows and `\r` must never share one write.
-  // `pick` = a menu with no printed numbers: answered by verified navigation
-  // (state/ink-menu-driver.ts), never by a fixed keystroke. See
-  // parser/ink-select-parser.menuToButtons.
+  // `input` is the keystroke(s) that pick this option. `submitInput` is a rare second
+  // write (only older builds' state has it): arrows and `\r` must never share one write.
+  // `pick` = a menu with no printed numbers, answered by verified navigation
+  // (state/ink-menu-driver.ts), never a fixed keystroke.
   buttons: PromptButtonSpec[];
-  /** The button Claude Code itself highlights (its ❯ cursor) when the card
-   *  appears — where the card's keyboard focus starts, so Enter means what it
-   *  means in the terminal. Absent = the card's own rule (recommended, else first). */
+  /** The button Claude Code highlights (its ❯ cursor): where keyboard focus starts, so
+   *  Enter means what it means in the terminal. Absent = recommended, else first. */
   defaultIndex?: number;
   completed?: string; // label of the selected option, if completed
 }
 
-// Sentinel promptId for the "See previous messages" affordance. It rides the
-// `prompt` timeline kind so ChatView can render it, but it is NOT an interactive
-// menu waiting on the user — so the pty-input send gate must NOT treat it as a
-// pending interaction (see hasPendingInteraction). One constant, four call
-// sites (chat-reducer push + filter, ChatView render, pty-input-gate skip), so
-// the magic string can't drift. Fix 2026-07-17: it was silently locking chat on
-// every resumed session.
+// promptId of the "See previous messages" row. It uses the `prompt` timeline kind but
+// waits on nothing, so the pty-input send gate must skip it or chat locks on resume.
 export const HISTORY_EXPAND_PROMPT_ID = '_history_expand';
 
 // --- Assistant turn types ---
 
 export type AssistantTurnSegment =
   | { type: 'text'; content: string; messageId: string;
-      // Native runtime streams text as per-token deltas merged by partId
-      // (same semantics as reasoning). CC's transcript path sends whole
-      // blocks with no partId — those keep appending as separate segments.
+      // Native streams per-token deltas merged by partId. Claude Code sends whole blocks
+      // with no partId, which append as separate segments.
       partId?: string; sourceUuid?: string; sourceTimestamp?: number; lastSourceUuid?: string; lastSourceTimestamp?: number;
-      /** Claude Code's error label when CC wrote this text itself (card #236). */
+      /** Claude Code's error label when it wrote this text itself. */
       apiError?: string }
-  // Reasoning / extended-thinking content with a text payload. The native
-  // harness (Phase 2) streams these for thinking models; CC's transcript
-  // path may also carry thinking text in future. Rendered as a collapsible
-  // disclosure attached to the next text bubble. Reasoning streams as
-  // per-token deltas merged into one segment by partId — UNLIKE the text
-  // path, which appends each whole block as its own segment.
+  // Reasoning is collapsed above the next text bubble. Its deltas merge into one
+  // segment by partId.
   | { type: 'reasoning'; content: string; messageId: string; partId?: string;
       sourceUuid?: string; sourceTimestamp?: number; lastSourceUuid?: string; lastSourceTimestamp?: number }
   | { type: 'tool-group'; groupId: string }
-  // WHY: a divider can occur inside one still-running logical reply. Keeping
-  // its position in the segment stream prevents later output overtaking it.
+  // A divider can fall inside a running reply: keeping it in the segment stream
+  // stops later output overtaking it.
   | { type: 'system-marker'; marker: SystemMarker }
-  // Plan mode: ExitPlanMode tool's `input.plan` surfaced as its own bubble so
-  // users see the full plan markdown in chat, not just the approval buttons.
-  // Linked to the tool via toolUseId so the reducer can dedup across re-emits.
+  // ExitPlanMode's `input.plan` as its own bubble. toolUseId dedups re-emits.
   | { type: 'plan'; messageId: string; toolUseId: string; content: string; planFilePath?: string; allowedPrompts?: unknown };
 
 export interface TurnUsage {
@@ -73,41 +56,31 @@ export interface TurnUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheCreationTokens: number;
-  /** Native runtime only: output tokens / stream seconds (from turn-complete).
-   *  Absent for CC turns. Feeds the StatusBar native speed chip (Task 12). */
+  /** Native only: output tokens / stream seconds, for the status bar's speed chip. */
   tokensPerSecond?: number;
-  /** Native runtime only: the session's REAL context window (resolved in main,
-   *  Task 4/5), carried on the turn-complete payload. Feeds the StatusBar native
-   *  context % chip (Task 12). Constant per session; absent for CC turns. */
+  /** Native only: the session's real context window. Constant per session. */
   contextLength?: number | null;
-  /** Native runtime only: tokens OCCUPYING the window after this turn (last
-   *  step's prompt + its output). Drives the context pill; inputTokens cannot,
-   *  because it sums across steps and re-counts history each time. */
+  /** Native only: tokens occupying the window after this turn (last step's prompt + output).
+   *  inputTokens cannot stand in: it sums across steps and re-counts history. */
   contextUsedTokens?: number;
-  /** Transient harness measurement, not a completed transcript. Missing context
-   *  cannot use the legacy in+out fallback on this cumulative progress. */
+  /** A live measurement, not a completed transcript: missing context must not fall back
+   *  to in+out, which is cumulative here. */
   liveProgress?: true;
-  /** Native runtime only: USD for THIS turn, priced in main at the model that
-   *  ran it (spec §5). null = the model has no published price; ABSENT = no
-   *  pricing information at all (a CC turn). Without this field a priced turn
-   *  could not reach the session totals at all — App.tsx forwards the whole
-   *  usage object, so widening the TYPE is what lets the number through. */
+  /** Native only: USD for this turn. null = the model has no published price; absent =
+   *  no pricing information (a Claude Code turn). */
   costUsd?: number | null;
-  /** Native runtime only: the turn ran on a model that costs nothing (a local
-   *  engine, or a rate card of zeroes). Distinct from an absent costUsd —
-   *  see session-totals.ts's anyFree/anyUnpriced. */
+  /** Native only: the model costs nothing to run. Distinct from an absent costUsd. */
   free?: boolean;
 }
 
 export interface AssistantTurn {
   id: string;
   segments: AssistantTurnSegment[];
-  /** WHY: explicit source rows keep in-turn chunks on the correct side of inline cards. */
+  /** Source rows keep in-turn chunks on the correct side of inline cards. */
   presentationReferences?: boolean;
   /** Exact terminal source identity for boundaries discovered in overlapping pages. */
   sourceCompletionUuid?: string;
-  /** Epoch ms of the LATEST event in this reply (set by its first, moved forward by each later one —
-   *  `touchTurnTime` in turn-time.ts). The time shown under the reply. */
+  /** Epoch ms of the latest event in this reply (`touchTurnTime`): the time shown under it. */
   timestamp?: number;
   /** Only set when stop_reason is non-end_turn (max_tokens, refusal, etc.). Null for normal completions. */
   stopReason: string | null;
@@ -119,14 +92,10 @@ export interface AssistantTurn {
   anthropicRequestId: string | null;
 }
 
-/** The single definition of "a stopReason worth surfacing" — `end_turn` is the
- *  normal completion and carries no signal. Lives HERE (not in a component) so
- *  the reducer's turn-complete mint gate and the render gates below share one
- *  predicate: a minted turn the gates drop, or a droppable turn that mints,
- *  is exactly the divergence that shipped the empty_response footer as dead
- *  code once (PR #324 review). */
-/** Endings where the task is not done and the chat offers Keep going (the same row as the step limit):
- *  the step limit, a reply cut off at its length limit, thinking that used the whole allowance, an empty reply. */
+/** `end_turn` is the normal ending and carries no signal. Shared by the reducer's
+ *  turn-creating gate and the render gates so the two cannot diverge. */
+/** Endings where the task is not done and the chat offers Keep going: the step limit, a reply
+ *  cut off at its length limit, thinking that used the whole allowance, an empty reply. */
 export function canKeepGoing(reason: string | null | undefined): boolean {
   return reason === 'max_steps' || reason === 'max_tokens' || reason === 'thinking_exhausted' || reason === 'empty_response';
 }
@@ -134,18 +103,14 @@ export function canKeepGoing(reason: string | null | undefined): boolean {
 export function abnormalStopReason(reason: string | null | undefined): boolean {
   return !!reason && reason !== 'end_turn';
 }
-/** Timeline render gate shared by ChatView (main window and buddy): a segment-less
- *  turn renders only when it carries
- *  an abnormal stopReason — its footer row is the whole fix for the
- *  empty_response bug (a fully-contentless turn must not end in unexplained
- *  silence). All other segment-less turns drop. */
+/** A segment-less turn renders only with an abnormal stopReason: its footer is all
+ *  that keeps an empty reply from ending in silence. */
 export function shouldRenderAssistantTurn(turn: AssistantTurn | undefined): turn is AssistantTurn {
   if (!turn) return false;
   return turn.segments.length > 0 || abnormalStopReason(turn.stopReason);
 }
 
-// Snapshot of session stats + rate limits captured when /cost or /usage was typed.
-// Point-in-time — never auto-updates. The live view lives in the status bar.
+// Snapshot of stats and limits taken when /cost or /usage was typed; never updates.
 export interface UsageSnapshot {
   entryId: string;              // stable id so re-renders don't duplicate
   timestamp: number;
@@ -162,83 +127,47 @@ export interface UsageSnapshot {
   linesRemoved: number | null;
   /** Edits too large to count, left out of the two numbers above; only when those are the app's own count. Absent = none. */
   largeChangesLeftOut?: number;
-  /** Utilization of the Claude SUBSCRIPTION, as a PERCENT (0-100) — the unit
-   *  the cache file uses (~/.claude/.usage-cache.json → "utilization": 42) and
-   *  the unit the status bar prints. NOT a 0-1 ratio. */
+  /** Claude subscription use as a PERCENT (0-100), as in ~/.claude/.usage-cache.json. */
   fiveHourUtilization: number | null;
   fiveHourResetsAt: string | null;
   sevenDayUtilization: number | null;
   sevenDayResetsAt: string | null;
-  /** Plan windows that are neither 5 hours nor 7 days long, each with its
-   *  length in minutes (a free ChatGPT plan reports one 30-day window and no
-   *  others — words deck W-2 = a, 2026-09-05). Absent, not empty, when the
-   *  plan has none; the card draws them after the two bars above. */
+  /** Plan windows that are neither 5 hours nor 7 days (a free ChatGPT plan reports only a
+   *  30-day one). Absent, not empty, when there are none. */
   otherWindows?: Array<{ utilization: number; resets_at: string; minutes: number }>;
-  /** Whose windows the four fields above are: the Claude subscription (the
-   *  default, and the only plan before 2026-09-04) or the ChatGPT plan a
-   *  native session is bound to, or the Antigravity plan's limits for the chat's
-   *  group of models. The card names the plan in its scope line. */
+  /** Whose limits the four fields above are; the card names the plan. */
   subscriptionPlan?: 'claude' | 'chatgpt' | 'antigravity';
 
-  // --- Native (YouCoded-runtime) sessions (spec §10) ---
-  // A native session runs no Claude Code statusline, so the fields above are
-  // filled from this app's own per-turn accounting instead. These three say
-  // where the numbers came from and how complete they are, so the card can be
-  // honest about both rather than guessing.
+  // Native sessions run no Claude Code statusline: the figures above come from the
+  // app's own totals, and these say how complete they are.
 
-  /** True when the session figures above came from this app's own per-turn
-   *  totals rather than from Claude Code's statusline. Gates the "Counts this
-   *  session so far, including specialists." sentence — a promise this app can
-   *  only make about numbers it counted itself. */
+  /** The figures are the app's own count, not Claude Code's statusline. */
   countsFromSessionTotals?: boolean;
-  /** True when some counted work ran on a METERED model whose provider
-   *  publishes no rate, so the cost above (if any) leaves that work out.
-   *  Distinct from work that is FREE to run — a local model has nothing to
-   *  charge, which is not the same as a missing price and must never be
-   *  worded as one. */
+  /** Some metered work has no published price, so the cost omits it. Free (local) work
+   *  is not a missing price and must never be worded as one. */
   costIsPartial?: boolean;
   /** How many specialist runs are folded into the session figures. */
   specialistRuns?: number;
 }
 
-// Step 3 (2026-08-17, broadened "context transparency"): what the native harness
-// began the session with — a full accounting of the assistant's starting
-// context, truncated or not. The session-start panel renders this at the top of
-// every session (local or cloud), so the user can see the system prompt,
-// project instructions (as truncated), skills, and tools the assistant was
-// given — with outlinks to the real files.
-//
-// Every "was there a truncation" question is answered by a sub-field: an
-// all-null record is a session that started with everything fully loaded.
-//
-// This REPLACES the truncation-only record (2026-08-17 v1): the banner could
-// only say "something was cut". The panel can account for everything, and
-// truncation falls out naturally as the difference between the raw file and the
-// truncated copy shown.
-// MOVED to shared/types.ts on 2026-09-10, when main started building it: the
-// harness is the only thing that knows what a session was given, and a renderer
-// type main has to import is the wrong way round. Re-exported here so the
-// components that already import it from chat-types keep working.
+// What the session started with (system prompt, instructions, skills, tools), drawn
+// by the session-start panel. All-null truncation fields = nothing was cut.
 export type { SessionContext, SessionContextSkill, SessionContextText };
 
-// Thin divider entry — shown when a slash command produced a side-effect
-// worth marking in the conversation history (e.g. /clear, /compact).
-// Permanent so the user can scroll back and see that "these messages end here."
+// Thin divider recording a command's side effect (/clear, /compact). Permanent.
 export interface SystemMarker {
   id: string;
   timestamp: number;
   label: string;                                // e.g. "Conversation cleared"
   variant?: 'clear' | 'compact' | 'info' | 'model'; // For styling hooks
-  // Optional long-form text the marker can reveal on click. Currently only
-  // set on compact markers — the actual conversation summary CC produced.
+  // Text the marker reveals on click; set only on compact markers.
   summary?: string;
   // Native compaction only: the user message that opens the kept recent tail
   // (null = unknown). Present → archive-boundary.ts dims only entries above it.
   retainedFromUuid?: string | null;
 }
 
-// /copy [N] picker — shown inline when the Nth assistant turn has multiple
-// copyable units (full response + code blocks). Temporary; removed on click or cancel.
+// /copy [N] picker for a turn with several copyable pieces. Removed on click or cancel.
 export interface CopyPickerOption {
   id: string;
   label: string;       // e.g. "Full response", "Code block 1 (python)"
@@ -247,40 +176,19 @@ export interface CopyPickerOption {
 }
 
 export type TimelineEntry =
-  // pending: true means the bubble was added optimistically by USER_PROMPT and
-  // is waiting for a matching TRANSCRIPT_USER_MESSAGE to confirm. When transcript
-  // catches up, it consumes the oldest matching pending entry (clears the flag)
-  // rather than dedup'ing via content-match against the last 10 entries (which
-  // silently dropped legitimate rapid-fire duplicates like "yes yes yes").
-  // Task 12: a queued send NO LONGER writes a timeline entry at all (see
-  // SessionChatState.queuedMessages below) — a queued message only ever joins
-  // the timeline via TRANSCRIPT_USER_MESSAGE's no-pending-match fallback, which
-  // appends it at the true (end-of-timeline) position once the host actually
-  // drains it. This replaces the Task 3/11 `queued`/`queueId` fields, which
-  // let a queued bubble render mid-timeline at enqueue time — landing above
-  // content from the still-streaming prior turn ("assistant responding to
-  // itself"). See docs/active — Task 12 brief.
-  // `injected` (2026-08-16): set when the host, not the user, wrote this
-  // user-role turn — today only 'specialist-report' (a background specialist's
-  // delivered report, or a host follow-up note, harness-session.ts runNotice).
-  // ChatView (main window and buddy) draw such an entry as a compact, collapsed
-  // SpecialistReportCard — never as the user's own bubble and never as a
-  // full-width message: the text is what the PARENT MODEL reads, and putting
-  // it in the chat as anyone's words showed text nobody actually said
-  // (Destin, 1b hands-on: "these reports just shouldn't be rendering at all
-  // in chat … should only register as a task completion toolcard").
-  // `injectedMeta` is the structured header (who/what/status/steps).
-  // `uuid` (remote access batch 2): the transcript line this entry was confirmed or
-  // created from. A hydrate uses it to tell an echo the phone has not applied yet from
-  // older history the two copies simply loaded to different depths.
-  // `sendId` / `sendNote` (one-core R5-4b): the screen's id for a message it sent, and what it knows about whether the computer got it while no echo has
-  // arrived (`unsure` = could not tell, `not-sent` = the computer's record shows it never arrived). Both are dropped when the transcript confirms the
-  // bubble, so a note can never outlive the doubt it describes.
-  // `sendTransport: 'queue'` = a Claude Code send handed to the host queue (never given the terminal's retry Enter); `boundUuid` = the transcript line the
-  // host says it became, so the bubble is confirmed by identity even when Claude Code recorded different words.
-  // `sendStale` (2026-11-18): the screen gave up waiting for this bubble's echo (stale-sends.ts). It stays pending, so a late echo still
-  // confirms it, but it is no longer held at the bottom under every later reply (appendAbovePending). `sentAfterTurn`: the reply it was
-  // drawn after ('' = none), where a settled bubble goes back to (local-user-message.ts).
+  // `pending`: added by USER_PROMPT, confirmed by the oldest matching transcript user
+  // message (not by content-matching recent entries, which drops repeated sends).
+  // A queued send writes no timeline entry: it joins at the end when the host drains it.
+  // `injected`: the host wrote this user-role turn (e.g. 'specialist-report'); it draws as
+  // a collapsed report card, never as the user's words. `injectedMeta` is its header.
+  // `uuid`: the transcript line that confirmed or created the entry; a hydrate uses it to
+  // tell an unapplied echo from older history.
+  // `sendId`/`sendNote`: this screen's id for the send, and whether the computer got it
+  // (`unsure` | `not-sent`). Both drop when the transcript confirms.
+  // `sendTransport: 'queue'`: handed to the host queue (never gets the retry Enter);
+  // `boundUuid`: the transcript line it became, so it confirms by identity.
+  // `sendStale`: the screen stopped waiting for the echo; still pending, but no longer held
+  // at the bottom. `sentAfterTurn`: the reply it was drawn after ('' = none).
   | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string }
   | { kind: 'assistant-turn'; turnId: string; afterMarkerId?: string }
   | { kind: 'prompt'; prompt: InteractivePrompt }
@@ -288,23 +196,19 @@ export type TimelineEntry =
   | { kind: 'usage-card'; snapshot: UsageSnapshot }
   // Thin "Conversation cleared" / "Compacted" dividers
   | { kind: 'system-marker'; marker: SystemMarker }
-  // A user-invoked skill (/skill-name). Renders as the compact card the assistant
-  // side already uses for the Skill tool — NOT as a user bubble, because the
-  // instructions can run to tens of thousands of characters. `skillPath` makes
-  // the card open the real SKILL.md in the artifact viewer.
+  // A /skill-name invocation: a compact card, not a user bubble, since the instructions
+  // can be huge. `skillPath` opens the real SKILL.md.
   | { kind: 'skill-invocation'; id: string; skillId: string; displayName: string; args?: string; skillPath?: string; timestamp: number }
   // Spinner card while /compact (or resume-from-summary) is running
   | { kind: 'compacting'; id: string; startedAt: number }
   // /copy picker when the target turn has multiple copyable blocks
   | { kind: 'copy-picker'; id: string; options: CopyPickerOption[] }
-  // "Couldn't compact / clear this conversation" card (waiting-notice T4). DATA ONLY: the words and the Try again button are drawn
-  // by the renderer from `op`, so the entry holds nothing that cannot be serialised. `detail` is the computer's own reason, shown only
-  // folded under "Details". On screen only: it is never written to the record and never copied between screens (serializeChatState).
+  // "Couldn't compact / clear" card. Data only (serializable): words and buttons come from
+  // `op`. On screen only: never recorded or copied between screens.
   | { kind: 'control-failure'; id: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string; clearsBefore?: string[] };
 
 export type ControlFailureOp = 'compact' | 'clear';
-/** The two compact failures with their own approved sentence, and `unanswered` (a clear whose answer never came, so nobody can say
- *  whether it worked); anything else is the plain "Couldn't …" line. */
+/** `unanswered`: a clear whose answer never came. Anything else gets the plain "Couldn't …" line. */
 export type ControlFailureWhy = 'summary-failed' | 'interrupted' | 'unanswered';
 /** The "Conversation cleared" lines a screen holds. */
 export const clearMarkerIds = (timeline: readonly TimelineEntry[]): string[] =>
@@ -318,7 +222,7 @@ export interface SessionChatState {
   isThinking: boolean;
   /** Live native request accounting only; never serialized or added to totals. */
   inProgressUsage: TurnUsage | null;
-  /** Host event timestamp watermark for progress/terminal/heartbeat ordering. Infinity closes an unstamped terminal lane until a recorded new user turn. */
+  /** Host event time watermark for ordering progress/terminal/heartbeat. Infinity closes an unstamped terminal lane until a recorded new user turn. */
   usageProgressAt: number;
   /** Progress heartbeat identity is separate from durable transcript seenUuids. */
   usageProgressUuid: string | null;
@@ -333,214 +237,91 @@ export interface SessionChatState {
   /** Tool IDs belonging to the current active turn — cleared on turn end */
   activeTurnToolIds: Set<string>;
   /**
-   * Drives the chat-view "is something wrong?" banner. Default 'ok' means
-   * render the normal ThinkingIndicator (when isThinking). Anything else
-   * surfaces an AttentionBanner with state-specific copy. Set by the
-   * computer's screen reading (main/session-screens.ts) or by SESSION_PROCESS_EXITED.
+   * Drives the "is something wrong?" banner; 'ok' shows the normal ThinkingIndicator.
    * Reset to 'ok' on any transcript activity or endTurn().
    */
   attentionState: AttentionState;
-  /**
-   * Human-readable provider error backing the 'error' AttentionBanner —
-   * native sessions only. Set by NATIVE_SESSION_ERROR (from a 'session-error'
-   * transcript event), cleared by endTurn() and by the next USER_PROMPT.
-   */
+  /** Provider error text for the 'error' banner (native only). Cleared by endTurn() and the next USER_PROMPT. */
   errorMessage: string | null;
-  /**
-   * Which known failure `errorMessage` is, when main could tell (e.g.
-   * 'openrouter-key-rejected', 'openrouter-credit-short'). WHY: the banner picks
-   * its action button from this instead of pattern-matching the sentence —
-   * optional and additive like sync's `errorCode`, so a message without one
-   * still renders as it always did. Set and cleared alongside errorMessage.
-   */
+  /** Which known failure errorMessage is (e.g. 'openrouter-key-rejected'), so the banner picks
+   *  its button without matching the sentence. Set and cleared with errorMessage. */
   errorCode: string | null;
-  /**
-   * What KIND of failure (temporary | account | too-long | blocked | unknown,
-   * main/providers/provider-failure.ts), so the card offers the right way
-   * forward. Native only; null from an older host. Set/cleared with errorCode.
-   */
+  /** Kind of failure (temporary | account | too-long | blocked | unknown). Native only; null from an older host. */
   errorKind: string | null;
-  /**
-   * Native sessions only. Set when the streaming watchdog detects the provider
-   * has gone silent (no chunk for ~60s). Drives ThinkingIndicator's "This is
-   * taking a while… Retrying in Ns" countdown. `willRetry` is true when the
-   * harness will auto-retry the stalled step at countdown-end (nothing had
-   * streamed yet), false when it will surface a session-error instead. Set by a
-   * `stallWarning`-bearing TRANSCRIPT_THINKING_HEARTBEAT; cleared (→ null) by any
-   * subsequent activity (a plain heartbeat, reasoning/text delta) and by endTurn().
-   */
+  /** Native only: the provider has gone silent. Drives the retry countdown; `willRetry` is true
+   *  when the harness will retry the step itself. Cleared by any later activity and endTurn(). */
   stallWarning: { retryInMs: number; willRetry: boolean; reason?: string } | null;
-  /** When the stalled card was first shown, on THIS client's clock — the
-   *  count-up's origin. Null whenever the turn is not parked. Stamped on the
-   *  first `stalled` heartbeat and left alone by later ones, so the elapsed
-   *  time never resets while the card is up. */
+  /** When the stalled card first showed, on this client's clock. Later heartbeats leave it alone. */
   stalledSince: number | null;
-  /** Helper run records that arrived before their card existed, keyed by the
-   *  helper's childId (latest record only). Applied the moment a matching card
-   *  appears — see chat-reducer.ts `applyParkedSpecialistRuns`. Transient:
-   *  never serialized; absent means nothing is waiting. */
+  /** Helper run records that arrived before their card, by childId (latest only). Never serialized. */
   parkedSpecialistRuns?: Map<string, SpecialistRunView>;
-  /** Native background-shell records that arrived before their Bash card existed,
-   *  keyed by the launching toolUseId (latest only) — the shell twin of
-   *  `parkedSpecialistRuns` (audit D1: they used to be dropped, so a card on an
-   *  older page never learned its command had ended). Applied by
-   *  chat-reducer.ts `applyParkedShellRuns`. Transient: never serialized. */
+  /** Background-shell records that arrived before their Bash card, by toolUseId (latest only):
+   *  an older history page may hold the card. Never serialized. */
   parkedShellRuns?: Map<string, import('../../shared/types').ShellRunView>;
   /**
-   * Native runtime: the model is READING the prompt (prefill), not hanging. Set
-   * by a `promptProcessing`-bearing heartbeat and cleared the moment prefill ends
-   * — by the first assistant text or reasoning, by a new user turn, and by
-   * endTurn() — so it lives exactly as long as the pre-first-token wait. It
-   * deliberately SURVIVES a stall-warning heartbeat, because that warning is
-   * about this prefill and nulling it would blank the progress readout at the
-   * moment the user most needs to see it advancing.
-   *
-   * (This comment used to claim "cleared by any other event", which was never
-   * true: only two reducer cases ever wrote the field. The stale value resurfaced
-   * mid-generation. Corrected with the fix, 2026-07-28.) Local models can spend
-   * minutes here on a long prompt, and an idle spinner is indistinguishable from
-   * a hang — which is what made the stall watchdog's false alarm so alarming.
+   * Native: the model is reading the prompt (prefill), which can take minutes locally. Cleared by
+   * the first text or reasoning, a new user turn and endTurn(). It survives a stall-warning
+   * heartbeat, which is about this same prefill.
    */
   promptProcessing: { promptTokens: number; budgetMs: number; source?: 'prompt' | 'tool-output'; processed?: number; cached?: number; etaMs?: number | null; timeMs?: number } | null;
-  /**
-   * When visible assistant OUTPUT last arrived (text or reasoning delta) — as
-   * distinct from lastActivityAt, which any event bumps. The thinking indicator
-   * hides while this is fresh: a bubble filling with tokens already proves the
-   * model is alive, and a spinner next to it is noise. null until the first
-   * output of the session.
-   */
+  /** When visible output last arrived (any event bumps lastActivityAt). The thinking indicator
+   *  hides while this is fresh. null until the first output. */
   lastOutputAt: number | null;
-  /**
-   * Wall-clock of the last non-spinner buffer change (set by classifier).
-   * Used to distinguish "spinner is ticking but nothing else is changing"
-   * from "buffer is actively producing new output."
-   */
+  /** Last non-spinner buffer change: tells a ticking spinner from real output. */
   lastBufferActivityAt: number;
-  /**
-   * Compaction in flight — set by /compact (typed or resume-from-summary click),
-   * cleared by the compact summary OR first turn-complete after pending was set
-   * (resume-from-summary writes to a NEW file).
-   * Holds the pre-compaction contextTokens count so COMPACTION_COMPLETE can compute
-   * how much was freed.
-   */
+  /** Compaction in flight; cleared by the compact summary or the first turn-complete after it
+   *  (resume-from-summary writes a new file). Holds the pre-compaction token count. */
   compactionPending: { id?: string; startedAt: number; beforeContextTokens: number | null; awaitsResult?: boolean; hostOwned?: boolean } | null;
   /**
-   * Native sessions only. Tokens occupying the model's window after the last
-   * HISTORY REWRITE that happened outside a turn — a /compact or a /clear.
-   *
-   * WHY it exists: the native context gauge is derived from the usage stamped on
-   * the last COMPLETED turn, and neither of those two runs a turn. The chip
-   * therefore kept showing the pre-compaction window until the user happened to
-   * send another message, and after /clear it could sit at "3% remaining" over an
-   * empty conversation (Destin, 2026-09-16). The harness re-bases its own figure
-   * and ships it on the rewrite's event; this holds it until a real measurement
-   * replaces it.
-   *
-   * Cleared by TRANSCRIPT_TURN_COMPLETE: a completed turn carries a MEASURED
-   * prompt-token count, which always beats a re-based one, so the override must
-   * not outlive the first turn after the rewrite.
+   * Native only: window occupancy after a /compact or /clear. Neither runs a turn, so the gauge
+   * (read from the last turn's usage) would stay stale. Cleared by the next turn-complete, whose
+   * measured count wins.
    */
   contextUsedOverride: number | null;
-  /**
-   * Native (local-model) sessions only. Residency of the session's bound model,
-   * pushed from main (native:model-state). Drives ChatView's ModelLoadingBar:
-   * 'sleeping'/'unloaded' → "Model unloaded to save memory · [Reload model]";
-   * 'loading' → the loading indicator (size + spinner). null = not a native
-   * session (or state not yet known). Separate from attentionState on purpose —
-   * this is engine model residency, not turn/thinking state.
-   */
+  /** Native only: the bound model's memory residency, for ChatView's loading bar. null = unknown
+   *  or not native. Separate from attentionState: it is engine state, not turn state. */
   modelState: import('../../shared/engine-types').EngineModelState | null;
   /** Bound model id + size for the banner copy (from native:model-state). */
   modelInfo: { modelId: string; sizeBytes: number | null } | null;
-  /** While modelState==='loading': bytes resident in RAM so far, for the
-   *  "N GB / M GB" progress bar. null when not loading / progress unavailable. */
+  /** While loading: bytes resident so far; null when unavailable. */
   modelLoadedBytes: number | null;
   /** While loading with no byte measurement: past loads' duration here (ms). */
   modelLoadExpectedMs: number | null;
-  /** True once this session's model has been seen fully 'loaded' at least once.
-   *  Distinguishes "unloaded because it slept after use" (→ show the Reload
-   *  prompt) from "unloaded because it hasn't finished its FIRST load yet" (a
-   *  fresh session eager-loading → show the loading bar, never a reload prompt).
-   *  Without this, a brand-new session flashes "Model unloaded · Reload" in the
-   *  race window before the eager load flips the poll to 'loading'. */
+  /** The model has been fully loaded once. Separates "slept after use" (offer Reload) from
+   *  "first load not finished" (show loading, never a reload prompt). */
   modelEverResident: boolean;
-  /**
-   * UUIDs of transcript lines already applied to the timeline — the dedup key
-   * for the two append-prone event types (TRANSCRIPT_USER_MESSAGE and
-   * TRANSCRIPT_ASSISTANT_TEXT). A renderer-crash reload replays every session's
-   * transcript from disk WHILE the live transcript:event stream is still
-   * delivering; an event present in both streams must collapse to one entry.
-   * (tool-use/result/turn-complete are absorbed by Map.set on toolUseId and
-   * don't need this.) CC lines carry a stable uuid; native events each get a
-   * fresh randomUUID, so this never collapses distinct native streaming deltas
-   * — only a genuine replay/live overlap of the identical event.
-   */
-  /**
-   * Perf cycle 2 — paged history. `cursor` is the opaque handle for the NEXT
-   * (older) page; `hasMore` false means the beginning of the conversation is on
-   * screen; `loading` is the one-in-flight-page guard that makes paging
-   * idempotent (a second request for the same page can never start).
-   */
+  /** Paged history: `cursor` fetches the next older page; `loading` allows one request at a time. */
   history: { cursor: PageCursor | null; hasMore: boolean; loading: boolean; hydrated?: boolean };
+  /** Transcript line uuids already applied: the dedup key for user and assistant text, which a
+   *  crash reload delivers twice (replay and live). Native deltas each get a fresh uuid. */
   seenUuids: Set<string>;
   /**
-   * Task 12: messages the native host FIFO'd behind an in-flight turn
-   * (NativeSendResult status 'queued'), rendered by QueuedMessagesStrip
-   * docked at the bottom of the chat area — NOT in the timeline (see
-   * TimelineEntry's 'user' arm WHY comment for the bug this replaces).
-   * A queued message leaves this list one of two ways: (1) the host drains
-   * it and TRANSCRIPT_USER_MESSAGE's no-pending-match fallback removes the
-   * oldest content-matching entry as it appends the confirmed timeline entry
-   * (chat-reducer.ts), or (2) the strip's Cancel/Edit invokes
-   * native:queue-remove and dispatches QUEUED_MESSAGE_REMOVED directly (on
-   * both the success AND too-late paths — see App.tsx handleCancelQueued/
-   * handleEditQueued). content is the same display string the bubble would
-   * have shown, so the drain-side removal can content-match it.
+   * Messages the native host queued behind a running turn, shown in the strip, not the timeline.
+   * One leaves when its transcript user message arrives (oldest content match) or the strip's
+   * Cancel/Edit removes it. `content` is the display string, for that match.
    */
   queuedMessages: QueuedItem[];
-  /**
-   * The model the computer last said this session switched to, until a reply proves it (one-core R5-4a). WHY: the chip's model was worked
-   * out from the newest assistant turn, so every screen but the one that picked a model showed the old one until the next reply.
-   * The host now announces `/model` and picker changes (`session:live`, kind `model`); this holds the announcement and
-   * `useActiveSessionModel` prefers it. `turnId` is the turn in flight when it arrived (null when idle): that turn's remaining text
-   * still carries the OLD model and must not undo the announcement; the first reply of a LATER turn replaces it with the model that
-   * really answered. Not serialized: it describes the live session only.
-   */
+  /** The model the computer last announced, until a reply proves it: without it every screen but
+   *  the picking one shows the old model. `turnId` is the turn then in flight, whose remaining
+   *  text still carries the old model. Not serialized. */
   modelAnnounced: { model: string; turnId: string | null } | null;
 
-  /** Session-so-far totals for the status bar and /usage (spec §2). Accumulated
-   *  as events arrive rather than walked on demand — see session-totals.ts for
-   *  why, and for exactly what is counted. */
+  /** Session-so-far totals for the status bar and /usage; see session-totals.ts. */
   totals: SessionTotals;
-  /**
-   * Step 3 (2026-08-17, broadened): the session's STARTING context — model,
-   * window, system prompt, project instructions (as truncated), skills, tools,
-   * dropped MCP servers. Null = the host hasn't reported it yet. Lives here
-   * (not a timeline entry) so it survives resume — the accounting is a fact
-   * about the session's prompt, which is rebuilt on resume. Set by the
-   * SESSION_CONTEXT action (native session start / resume). Drives the
-   * session-start context panel + the "Context was trimmed" banner.
-   */
+  /** The session's starting context, for the panel and the "Context was trimmed" banner.
+   *  Not a timeline entry, so it survives resume. */
   sessionContext: SessionContext | null;
-  /**
-   * Claude Code background-task end states seen so far, keyed by BOTH the
-   * launching toolUseId and each task id. WHY kept apart from the cards
-   * (2026-09-24): history arrives newest page first, so a helper's "finished"
-   * notice is often read before the older page holding the card that launched
-   * it. The launch receipt looks here and settles at once instead of spinning
-   * forever. Seeded into and merged out of each page's scratch replay the same
-   * way seenUuids is. Tiny — one entry per background task.
-   */
+  /** Claude Code background-task end states, by launching toolUseId and by task id. Kept apart
+   *  from cards: history loads newest first, so "finished" is often read before its card. */
   ccBackgroundOutcomes: Record<string, import('../../shared/types').CcBackgroundRun>;
-  /** The "Background" chip's list: every background command / watcher of this
-   *  session, independent of which cards are loaded. See state/background-commands.ts. */
+  /** The "Background" chip's list, independent of which cards are loaded. */
   backgroundCommands: import('./background-commands').BackgroundCommands;
   /** The Browser's open approval card for this conversation (host's `session:live browser-ask`); a phone draws its card from this. Absent = none. */
   browserAsk?: import('../../shared/browser-types').BrowserPrompt | null;
-  /** The media money card this conversation is waiting on (host's `session:live media-ask`, card #267), or null/absent = none. Every window and a phone draw the same card from it. */
+  /** The media cost card this conversation is waiting on; null/absent = none. */
   mediaAsk?: import('../../shared/media-types').MediaAskFact | null;
-  /** What became of each message Claude sent to another session, by SendMessage's `msg_id` (state/peer-delivery-fact.ts).
-   *  A map, not a field on the card: a newer history page's notice can arrive before the older page holding the card. Absent = none. */
+  /** What became of each message Claude sent another session, by `msg_id`. A map, not a card
+   *  field: the notice can load before the card. */
   peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
   /** Each workflow's latest progress, by its Workflow call's id (host's `session:live workflow`). Live only: a finished
    *  workflow's card reads its result from ccBackground. Absent = none seen. */
@@ -570,7 +351,7 @@ export function createSessionChatState(): SessionChatState {
     errorKind: null,
     stallWarning: null,
     stalledSince: null,
-    promptProcessing: null,
+    promptProcessing: null, // deliberately not saved: progress of a request in flight
     lastOutputAt: null,
     lastBufferActivityAt: 0,
     compactionPending: null,
@@ -593,12 +374,9 @@ export function createSessionChatState(): SessionChatState {
 
 export type ChatAction =
   | { type: 'RESET' }
-  // Replaces the entire ChatState Map with a deserialized snapshot. Fired once
-  // per remote-access connect so browser clients get the full chat history
-  // immediately rather than rebuilding it from replayed transcript events.
   /** Dev workbench only (workbench/seed-chat.ts): timelines built by replaying fixtures, handed in whole. */
   | { type: 'CHAT_STATE_SEEDED'; sessions: SerializedChatState }
-  /** A session is about to be filled from a fresh page (main/session-open.ts): start it over, keeping rows this screen queued. */
+  /** A session is about to be filled from a fresh page: start it over, keeping rows this screen queued. */
   | { type: 'SESSION_FILL_RESET'; sessionId: string }
   /** /compact or /clear failed after it ran: draw the failure card in this chat (replaces an earlier card for the same op). */
   /** `clearsBefore` (with `unanswered`): the clear lines already there when it was asked for; any other one that arrives is its answer. */
@@ -609,25 +387,22 @@ export type ChatAction =
   | { type: 'SESSION_WORKING_SYNCED'; sessionId: string; working: boolean }
   | { type: 'SESSION_INIT'; sessionId: string }
   | { type: 'SESSION_REMOVE'; sessionId: string }
-  /** A past chat read on the phone became a running chat (App, past tab): its timeline moves to the new
-   *  session's id as it is, so the screen does not empty and refill (Destin, 2026-12-07: "the transition
-   *  from resumable to active should feel pretty much seamless"). */
+  /** A past chat on the phone became a running chat: its timeline moves to the new id, so the
+   *  screen does not empty and refill. */
   | { type: 'SESSION_STATE_MOVE'; from: string; to: string }
   | {
       type: 'USER_PROMPT';
       sessionId: string;
       content: string;
       timestamp: number;
-      // Exact attached-file paths (see ChatMessage.attachments) — lets the
-      // bubble render pills for paths with spaces that regex detection misses.
+      // Attached-file paths, so paths with spaces still render as pills.
       attachments?: string[];
-      /** This screen's id for the send (one-core R5-4b), so the bubble can say whether the computer got it. */
+      /** This screen's id for the send, so the bubble can say whether the computer got it. */
       sendId?: string;
       /** Direct/uncertain sends must never receive the terminal's automatic Enter retry. */
       sendTransport?: 'direct' | 'pty' | 'queue';
-      /** The bubble only, no turn: a past chat's first message, drawn before the chat is running (Destin,
-       *  2026-12-07: "the thinkign spinner definitely doesn't make sense to show if the session isnt active").
-       *  The restarted chat's real send of the same sendId starts the turn. */
+      /** Draw the bubble without starting a turn: a past chat's first message, before the chat runs.
+       *  The later real send of the same sendId starts the turn. */
       noTurn?: boolean;
     }
   | { type: 'SEND_TRANSPORT'; sessionId: string; sendId: string; transport: 'direct' | 'pty' }
@@ -642,16 +417,16 @@ export type ChatAction =
       note: 'unsure' | 'not-sent';
     }
   | {
-      // What the computer's record said about an unconfirmed send (one-core R5-4b): `unsure`, `not-sent`, or null (it was received: no note).
+      // `unsure`, `not-sent`, or null (received: no note).
       type: 'SEND_NOTE';
       sessionId: string;
       sendId: string;
       note: 'unsure' | 'not-sent' | null;
-      /** With note null: the person pressed Dismiss — hide the note, keep the bubble, and never re-add an "unsure" one. */
+      /** With note null: Dismiss. Hide the note, keep the bubble, never re-add an "unsure" one. */
       dismissed?: true;
     }
   | {
-      // The screen stopped waiting for these sent bubbles' echo (stale-sends.ts): each is settled, noted or released from the bottom.
+      // The screen stopped waiting for these bubbles' echo.
       type: 'SENDS_STALE';
       sessionId: string;
       /** `message.id` of each stale bubble (not every bubble has a sendId). */
@@ -660,14 +435,13 @@ export type ChatAction =
       now: number;
     }
   | {
-      // "Send again": the unconfirmed bubble goes, and the same words go out as a new send with its own bubble (one-core R5-4b).
+      // "Send again": the unconfirmed bubble goes and the same words go out as a new send.
       type: 'SEND_DISCARD';
       sessionId: string;
       sendId: string;
     }
   | {
-      // One-core R5-4a: the host's queue of waiting messages as it is NOW (a snapshot, `session:live` kind `queue`). Replaces the list, so a
-      // screen that missed a change, a screen that did not send the message and a screen that reconnected all end up showing the same rows.
+      // The host's whole queue as it is now; replaces the list, so every screen converges.
       type: 'QUEUE_SYNCED';
       sessionId: string;
       queue: QueuedItem[];
@@ -679,20 +453,19 @@ export type ChatAction =
       at?: number;
     }
   | {
-      // The host took back a "Model switched to X" divider because Claude Code refused the switch (one-core R5-4a review).
+      // Claude Code refused a model switch: take back the "Model switched to X" divider.
       type: 'MODEL_SWITCH_RETRACT';
       sessionId: string;
       markerId: string;
     }
   | {
-      // One-core R5-4a: the host announced a model change (`session:live` kind `model`); see SessionChatState.modelAnnounced.
+      // The host announced a model change; see SessionChatState.modelAnnounced.
       type: 'MODEL_ANNOUNCED';
       sessionId: string;
       model: string;
     }
   | {
-      // Antigravity (slice 2b): one quiet system note in the existing divider-note shape (SystemMarker): the plan, or "context restored".
-      // A note with the same markerId is REPLACED in place (the plan updates as agy revises it), never repeated.
+      // Antigravity system note (plan, "context restored"). Same markerId replaces in place.
       type: 'AGY_NOTE';
       sessionId: string;
       markerId: string;
@@ -700,9 +473,8 @@ export type ChatAction =
       label: string;
     }
   | {
-      // Antigravity (slice 2b): a message sent while a turn is running waits in the existing queue strip, drawn from THIS screen (renderer-local,
-      // like the legacy native FIFO rows: no sendEpoch). The recorded user line removes it by content (TRANSCRIPT_USER_MESSAGE) and the bubble
-      // lands where the transcript puts it; a refused send removes it with QUEUED_MESSAGE_REMOVED.
+      // Antigravity: a message sent mid-turn waits in the queue strip, drawn from this screen only.
+      // The recorded user line removes it by content; a refused send uses QUEUED_MESSAGE_REMOVED.
       type: 'QUEUED_MESSAGE_ADDED';
       sessionId: string;
       queueId: string;
@@ -711,22 +483,15 @@ export type ChatAction =
       attachments?: string[];
     }
   | {
-      // Task 12 (replaces QUEUED_PROMPT_CANCELED): removes a queuedMessages
-      // entry by queueId. Dispatched from the strip's Cancel/Edit handlers on
-      // BOTH outcomes of native:queue-remove — true (the id was found and
-      // removed on the host) and false (too late: the host already drained
-      // it) — so the strip row doesn't linger once removeQueued has run
-      // either way; on the false path the row's counterpart timeline entry is
-      // about to be (or already was) appended by TRANSCRIPT_USER_MESSAGE.
-      // No-op if the id isn't present (already removed, or never existed).
+      // Sent for both outcomes of native:queue-remove (removed, or already drained) so the strip
+      // row never lingers. No-op for an unknown id.
       type: 'QUEUED_MESSAGE_REMOVED';
       sessionId: string;
       queueId: string;
     }
   | {
-      // Antigravity: the send's answer came back 'delivered' for a message that waited in the strip. If its recorded line has not already removed the
-      // row (and drawn the bubble), the row becomes the pending bubble now, so a delivered message is NEVER left without a bubble; if the line did
-      // arrive first, the row is already gone and this does nothing.
+      // Antigravity: a waiting message was delivered. If its recorded line has not drawn the bubble
+      // yet, the row becomes the pending bubble now, so it is never without one.
       type: 'QUEUED_MESSAGE_SETTLED';
       sessionId: string;
       queueId: string;
@@ -736,20 +501,20 @@ export type ChatAction =
       attachments?: string[];
     }
   | {
-      // Antigravity: main stamped this user line at send time and agy then refused the message (`message-undelivered`): take that bubble back.
+      // Antigravity refused a message already stamped as a user line: take the bubble back.
       type: 'USER_LINE_RETRACTED';
       sessionId: string;
       uuid: string;
     }
-  /** The host's `session:live workflow`: a running workflow's progress (state/workflow-progress-fact.ts). */
+  /** A running workflow's progress. */
   | { type: 'WORKFLOW_PROGRESS'; sessionId: string; toolUseId: string; progress: import('../../shared/workflow-plan').WorkflowProgress }
-  /** The host's `session:live running-work`: what runs in the background now (state/running-work-fact.ts). */
+  /** What runs in the background now. */
   | { type: 'RUNNING_WORK_CHANGED'; sessionId: string; work: import('../../shared/running-work').RunningWork }
-  /** Claude Code's notice of what became of a message Claude sent to another session (state/peer-delivery-fact.ts). */
+  /** What became of a message Claude sent to another session. */
   | { type: 'PEER_DELIVERY'; sessionId: string; msgId: string; state: import('../../shared/peer-delivery').PeerDeliveryState }
-  /** The host's `session:live browser-ask`: the Browser's card for this conversation, or null once it closes. */
+  /** The Browser's approval card, or null once it closes. */
   | { type: 'BROWSER_ASK_CHANGED'; sessionId: string; prompt: import('../../shared/browser-types').BrowserPrompt | null }
-  /** The host's `session:live media-ask`: the money card for this conversation, or null once it is answered, stopped or withdrawn. */
+  /** The media cost card, or null once it is answered, stopped or withdrawn. */
   | { type: 'MEDIA_ASK_CHANGED'; sessionId: string; ask: import('../../shared/media-types').MediaAskFact | null }
   | {
       type: 'SHOW_PROMPT';
@@ -772,17 +537,13 @@ export type ChatAction =
       promptId: string;
     }
   | {
-      // Process exited — main-process session-exit event forwarded via IPC.
-      // Reducer decides whether to surface 'session-died' based on exitCode
-      // and whether a turn was in flight.
+      // The reducer decides from exitCode and turn-in-flight whether to show 'session-died'.
       type: 'SESSION_PROCESS_EXITED';
       sessionId: string;
       exitCode: number;
     }
   | {
-      // Native runtime only: the session's bound model's residency changed
-      // (loaded/loading/sleeping/unloaded), pushed from main. Drives the
-      // ModelLoadingBar (unloaded-to-save-memory + [Reload model], loading UI).
+      // Native only: model residency changed.
       type: 'NATIVE_MODEL_STATE_CHANGED';
       sessionId: string;
       state: import('../../shared/engine-types').EngineModelState;
@@ -792,10 +553,7 @@ export type ChatAction =
       loadExpectedMs?: number | null;
     }
   | {
-      // Native runtime only: a provider/stream failure ended the turn.
-      // Reducer runs endTurn() then overrides attentionState to 'error' and
-      // stashes the message for the AttentionBanner. Fired from a
-      // 'session-error' transcript event (App.tsx / useBuddyFeed.ts).
+      // Native only: a provider or stream failure ended the turn ('session-error' transcript event).
       type: 'NATIVE_SESSION_ERROR';
       sessionId: string;
       message: string;
@@ -805,79 +563,56 @@ export type ChatAction =
       errorCode?: string;
       /** The session-error event's optional `errorKind` (see SessionChatState). */
       errorKind?: string;
-      /** The failing event's uuid, for the totals dedup in the reducer. Optional
-       *  because the two non-App dispatchers — the workbench fixture loader and
-       *  a renderer test — raise this condition without an event to name. */
+      /** The failing event's uuid, for totals dedup; some dispatchers have no event. */
       uuid?: string;
       /** What the failed turn had already spent — same contract as
        *  TRANSCRIPT_INTERRUPT's. */
       usage?: TurnUsage;
     }
   | {
-      // Step 3 (2026-08-17, broadened): the session's STARTING context, reported
-      // by the native harness on session start/resume. Sets
-      // SessionChatState.sessionContext — the session-start panel + the
-      // "Context was trimmed" banner both render from it. null = host hasn't
-      // reported yet (or reported a fully-loaded session).
+      // The session's starting context, sent on start/resume. null = not reported.
       type: 'SESSION_CONTEXT';
       sessionId: string;
       context: SessionContext | null;
     }
   | {
-      // Plan 2b: another device took over this session's lease. The holder side
-      // ends the local turn cleanly (endTurn — attention resets to 'ok', NOT a
-      // terminal error state). As of the "Moved Gate" follow-up (2026-07-14) this
-      // no longer appends a timeline marker — the session is destroyed immediately
-      // after, which would wipe any marker. The user-facing surface is App.tsx's
-      // MovedGate, driven off the enriched 'session:moved' push. `device` is the
-      // new holder's label (may be absent → generic "another device").
+      // Another device took over this session: end the local turn (not an error). App's MovedGate
+      // is the visible surface; `device` may be absent.
       type: 'SESSION_MOVED';
       sessionId: string;
       device?: string;
     }
   | {
-      // Classifier-driven attention state change. Pure state write; no
-      // side effects. Dispatched when the
-      // computer's reading differs from the current state.
+      // Pure state write from the computer's screen reading.
       type: 'ATTENTION_STATE_CHANGED';
       sessionId: string;
       state: AttentionState;
-      /** Apply only while the session's attention is this (one-core R5-4b: the computer clears ITS "stuck" without wiping a different state). */
+      /** Apply only while attention is this, so clearing "stuck" cannot wipe a different state. */
       onlyFrom?: AttentionState;
     }
   | {
-      // Heartbeat fired when the transcript watcher sees an assistant
-      // thinking block (extended-thinking models) WITHOUT a text payload —
-      // a lifecycle marker only. No UI; just bumps lastActivityAt and
-      // clears attentionState back to 'ok'.
+      // A thinking block without text: bumps lastActivityAt and clears attentionState.
       type: 'TRANSCRIPT_THINKING_HEARTBEAT';
       sessionId: string;
       usageProgress?: TurnUsage;
       uuid?: string;
       timestamp?: number;
-      // Native watchdog: present → the stream has stalled; drives the
-      // ThinkingIndicator countdown. Absent → a normal heartbeat that CLEARS any
-      // active stall warning (activity resumed).
+      // Present = the stream stalled (countdown); absent clears any stall warning.
       stallWarning?: { retryInMs: number; willRetry: boolean; reason?: string };
-      // Native watchdog stage 2: the turn is PARKED. Absent → a normal
-      // heartbeat that clears the park (the stream resumed).
+      // Present = the turn is parked; absent clears it.
       stalled?: true;
       promptProcessing?: { promptTokens: number; budgetMs: number; source?: 'prompt' | 'tool-output'; processed?: number; cached?: number; etaMs?: number | null; timeMs?: number };
     }
   | {
-      // Native runtime only. A manual stall Retry abandoned an attempt: remove
-      // the segments it wrote from the current turn, or the re-run's deltas
-      // merge into the same bubble and the user reads the sentence twice.
+      // Native only: a manual stall Retry abandoned an attempt. Remove its segments, or the re-run
+      // merges into them and the sentence shows twice.
       type: 'NATIVE_PARTS_DROPPED';
       sessionId: string;
       partIds: string[];
     }
   | {
-      // Native runtime only. The model is generating a tool call's arguments.
-      // Creates (or updates) a display-only "preparing" tool card keyed by the
-      // provider's REAL tool call id, so the later TRANSCRIPT_TOOL_USE — which
-      // is already idempotent by toolUseId — supersedes it in place rather than
-      // adding a second card.
+      // Native only: tool arguments are streaming. A display-only "preparing" card keyed by the real
+      // tool call id, which TRANSCRIPT_TOOL_USE replaces in place.
       type: 'NATIVE_TOOL_PREPARING';
       sessionId: string;
       toolCallId: string;
@@ -888,21 +623,14 @@ export type ChatAction =
       cleared?: boolean;
     }
   | {
-      // Streaming reasoning chunk WITH text payload. Per-token deltas are
-      // merged into a single reasoning segment by partId (UNLIKE the text
-      // path, which appends whole blocks), rendered as a collapsible
-      // disclosure in AssistantTurnBubble. Bumps lastActivityAt + clears
-      // attentionState.
+      // Reasoning delta, merged by partId.
       type: 'TRANSCRIPT_ASSISTANT_REASONING';
       sessionId: string;
       uuid: string;
       text: string;
       timestamp: number;
       partId?: string;
-      // Specialists 1c: set when the reasoning belongs to a specialist child
-      // (stamped by the host like its text/tool events). The reducer routes it
-      // into the launching Task card as a 'thinking' segment instead of the
-      // parent's own reasoning bubble.
+      // Set for a specialist child's reasoning: it goes into the launching Task card.
       parentAgentToolUseId?: string;
     }
   | {
@@ -912,23 +640,17 @@ export type ChatAction =
       input: Record<string, unknown>;
       requestId: string;
       permissionSuggestions?: string[];
-      // Specialists 1c: the ask was raised by a specialist CHILD and routed to
-      // this (parent) session by child-ask-router. The reducer nests it under
-      // the launching Task card (found by parentToolCallId, else by childId)
-      // instead of minting a top-level card. Absent on the parent's own asks.
+      // The ask came from a specialist child: nest it under the launching Task card (by
+      // parentToolCallId, else childId). Absent on the parent's own asks.
       specialist?: { childId: string; agentType: string; title: string; parentToolCallId?: string };
-      // Native broker only: winning rule came from the destructive deny-list →
-      // ToolCard shows the consequence-gated "Always allow" warning. Task 13.
+      // Native only: the deny-list rule won; "Always allow" gets a warning.
       denyListed?: boolean;
-      // Native broker only: the ask was forced by a path outside the session
-      // folder → ToolCard HIDES "Always allow", because the engine skips the
-      // rules on every later external call and could never honor the grant.
+      // Native only: a path outside the session folder. "Always allow" is hidden, since the engine
+      // re-asks for external calls and could not honour the grant.
       external?: boolean;
-      // Native broker only: forced by the removal-target floor (rm-target.ts),
-      // which no stored rule can skip → ToolCard HIDES "Always allow" too.
+      // Native only: the removal-target floor, which no rule skips: hide "Always allow".
       floorStop?: FloorStop;
-      // Native broker only: the session's mode at ask time. 'full-auto' +
-      // denyListed → ToolCard renders the safety-stop footer (spec 2026-08-12).
+      // Native only: mode at ask time. 'full-auto' + denyListed shows the safety-stop footer.
       permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
       /** See ToolCallState.chainsHonoured. */
       chainsHonoured?: boolean;
@@ -937,35 +659,25 @@ export type ChatAction =
       type: 'PERMISSION_EXPIRED';
       sessionId: string;
       requestId: string;
-      /** Why the ask ended. ONLY 'hook-closed' (the far end went away; Claude
-       *  Code's own menu may still be live) keeps the card. Absent = resolve:
-       *  keeping is the riskier behaviour, and the native broker and older
-       *  remote clients never send a reason. Optional so older serialized
-       *  actions still apply. */
+      /** Only 'hook-closed' (Claude Code's own menu may still be live) keeps the card. Absent =
+       *  resolve: older clients and the native broker send no reason. */
       reason?: 'app-timeout' | 'delivery-failed' | 'hook-closed';
     }
   | {
-      /** Quiet settle of a KEPT (expired) card: its menu left the terminal, or
-       *  the user clicked Dismiss. No error text — nothing failed. */
+      /** Quietly settle a kept (expired) card: its menu left the terminal or the user dismissed it. */
       type: 'PERMISSION_CARD_RESOLVED';
       sessionId: string;
       toolUseId: string;
     }
   | {
-      // Specialists 1c: the host's delegation ledger changed for one hire
-      // (`specialists:event`, also replayed on attach). Lands on the Task
-      // card keyed by run.parentToolCallId. A steer ("send a note") rides on
-      // `run.notes` — there is no separate note action; the reducer derives
-      // the Activity-trail 'note' segments from the run record itself
-      // (chat-reducer.ts's SPECIALIST_RUN_CHANGED case).
+      // A specialist's ledger record changed (also replayed on attach); lands on the Task card by
+      // run.parentToolCallId. Steering notes arrive inside run.notes.
       type: 'SPECIALIST_RUN_CHANGED';
       sessionId: string;
       run: SpecialistRunView;
     }
   | {
-      // Background Bash (G-1): the live shell-run record lands on its Bash card
-      // (chat-reducer.ts's SHELL_RUN_CHANGED case). A record for an unknown
-      // card is dropped (SPECIALIST_RUN_CHANGED parks one instead).
+      // A background shell's record lands on its Bash card; an unknown card drops it.
       type: 'SHELL_RUN_CHANGED';
       sessionId: string;
       run: ShellRunView;
@@ -976,8 +688,8 @@ export type ChatAction =
       requestId: string;
     }
   | {
-      // One-core R6-2 (instant buttons on a phone), see state/permission-answer.ts. `pending`: the answer is drawn before the computer confirms;
-      // `waiting`: its reply was lost; `settled`: confirmed, drop the mark; `undone`: put the card back (`unconfirmed`: say the answer could not be confirmed).
+      // An answer drawn before the computer confirms (permission-answer.ts). `pending`; `waiting`:
+      // reply lost; `settled`: confirmed; `undone`: restore the card (`unconfirmed` says why).
       type: 'PERMISSION_ANSWER';
       sessionId: string;
       requestId: string;
@@ -985,11 +697,7 @@ export type ChatAction =
       unconfirmed?: boolean;
     }
   | {
-      // admin-password design §2.5/§2.6: sets ToolCallState.passwordAsk (or
-      // the matching nested Task-card segment for a specialist's own sudo) on
-      // the Bash card named by `toolUseId` — matched directly, unlike
-      // PERMISSION_REQUEST, because the broker/askpass-server already know
-      // exactly which running call is asking.
+      // Sets passwordAsk on the Bash card (or a specialist's nested segment) named by toolUseId.
       type: 'PASSWORD_REQUEST';
       sessionId: string;
       requestId: string;
@@ -1000,29 +708,21 @@ export type ChatAction =
       specialist?: { childId: string; agentType: string; title: string; parentToolCallId?: string };
     }
   | {
-      // admin-password design §2.2/§2.6: clears passwordAsk wherever it is
-      // set for this requestId — delivered, refused, socket closed, or the
-      // session was torn down. Matched by requestId (unique per ask), so no
-      // toolUseId is needed to find the right card.
+      // Clears passwordAsk wherever this requestId set it (delivered, refused, closed, torn down).
       type: 'PASSWORD_RESOLVED';
       sessionId: string;
       requestId: string;
     }
   | {
-      // Remote access batch 2 (§7): the host says this ask was answered on
-      // another device (hook:event PermissionResolved). Clears the ask with a
-      // neutral note; a no-op unless the card is still awaiting.
+      // This ask was answered on another device; no-op unless the card is still awaiting.
       type: 'PERMISSION_RESOLVED_ELSEWHERE';
       sessionId: string;
       requestId: string;
-      // A desktop window clears the card without the "answered elsewhere" note — the
-      // note would name the wrong device there (T2 re-review, 4).
+      // Clear without the "answered elsewhere" note, which would name the wrong device.
       silent?: boolean;
     }
   | {
-      // Remote access batch 2 (§7): the host finished replaying open asks on a
-      // reconnect and lists the ones still open — every awaiting card not in
-      // the list was answered while this client was away.
+      // After a reconnect's replay: awaiting cards not listed were answered while away.
       type: 'PERMISSION_REPLAY_COMPLETE';
       sessionId: string;
       pendingRequestIds: string[];
@@ -1033,20 +733,15 @@ export type ChatAction =
       uuid: string;
       text: string;
       timestamp: number;
-      // A slash command read from its command tags (TranscriptEvent.data.slashCommand). It starts
-      // no turn: many commands get no reply, and a watching device would stay "thinking".
+      // A slash command read from its tags. Starts no turn: many get no reply.
       slashCommand?: boolean;
       /** Files attached to a Claude Code queue send (TranscriptEvent.data.attachedFiles), drawn as chips. */
       attachedFiles?: string[];
-      // Host-injected user-role turn (TranscriptEvent.data.injected, e.g.
-      // 'specialist-report') + its structured header. Carried onto the
-      // timeline entry so the renderer draws a compact report card, not a bubble.
+      // Host-injected user turn: drawn as a report card, not a bubble.
       injected?: string;
       injectedMeta?: InjectedMeta;
-      // Present when this event came from a subagent's JSONL (the briefing
-      // Claude Code writes as the subagent's first user-role line). Reducer
-      // uses these to drop it from the main chat timeline — the briefing is
-      // already shown inside the parent Agent card's Briefing section.
+      // Set for subagent events: the briefing is dropped from the main timeline (the Agent card
+      // already shows it).
       parentAgentToolUseId?: string;
       agentId?: string;
     }
@@ -1056,14 +751,11 @@ export type ChatAction =
       uuid: string;
       text: string;
       timestamp: number;
-      // Task 2.4: model from the transcript's `message.model` field, captured
-      // on the first assistant-text of a turn so the model pill/metadata is
-      // visible on in-flight turns (before turn-complete stamps it definitively).
+      // message.model, so the model label shows on in-flight turns.
       model?: string;
-      // Native runtime: per-token delta id. Same partId → merge into the last
-      // text segment (mirrors reasoning). CC omits it → whole-block append.
+      // Native delta id: same partId merges into the last text segment.
       partId?: string;
-      /** Claude Code's error label on a reply CC wrote itself (card #236). */
+      /** Claude Code's error label on a reply it wrote itself. */
       apiError?: string;
       parentAgentToolUseId?: string;
       agentId?: string;
@@ -1075,12 +767,8 @@ export type ChatAction =
       toolUseId: string;
       toolName: string;
       toolInput: Record<string, unknown>;
-      // The transcript event's own stamp (epoch ms). REQUIRED so that a producer
-      // that forgets it fails the build: the buddy once dropped it and every
-      // specialist note fell to the tail of its trail there. The top-level card
-      // ignores it; a CHILD tool row (parentAgentToolUseId set) carries it onto its
-      // segment so a specialist's mid-run note can be placed among the tool calls by
-      // time (chat-reducer.ts reconcileNoteSegments).
+      // Event time (epoch ms). Required so a producer that drops it fails the build: child tool
+      // rows use it to place a specialist's mid-run notes between tool calls.
       timestamp: number;
       parentAgentToolUseId?: string;
       agentId?: string;
@@ -1107,8 +795,7 @@ export type ChatAction =
       agentId?: string;
     }
   | {
-      // Claude Code: background work a card started has ended (its
-      // <task-notification>). Matched to the card by toolUseId, else by task id.
+      // Claude Code background work ended. Matched to its card by toolUseId, else task id.
       type: 'TRANSCRIPT_BACKGROUND_TASK';
       sessionId: string;
       uuid: string;
@@ -1124,8 +811,7 @@ export type ChatAction =
       parentAgentToolUseId?: string;
     }
   | {
-      // /skill-name in a native session. Appends the compact invocation card;
-      // the instructions themselves never reach the timeline.
+      // Native /skill-name: a compact card; the instructions never reach the timeline.
       type: 'TRANSCRIPT_SKILL_INVOKED';
       sessionId: string;
       uuid: string;
@@ -1136,10 +822,8 @@ export type ChatAction =
       skillPath?: string;
     }
   | {
-      // End of a transcript replay. Reaps tool cards the replayed history left
-      // 'running' — a transcript stops wherever the process died, so its last
-      // tool_use may have no result. Only acts when `sessionIdle` is true; the
-      // same replay fires on a live re-dock, where the running tool is real.
+      // End of replay: fail tool cards left 'running' where the transcript stopped. Only when
+      // `sessionIdle`, since the same replay fires on a live re-dock.
       type: 'TRANSCRIPT_REPLAY_COMPLETE';
       sessionId: string;
       sessionIdle: boolean;
@@ -1153,18 +837,13 @@ export type ChatAction =
       model: string | null;
       anthropicRequestId: string | null;
       usage: TurnUsage | null;
-      // Stamped by SubagentWatcher onto turn-complete events that originate
-      // in a sub-agent JSONL. Reducer must drop these so a sub-agent's
-      // end_turn doesn't pollute parent state — see chat-reducer.ts.
+      // Set on sub-agent turn-completes, which the reducer drops.
       parentAgentToolUseId?: string;
       agentId?: string;
     }
   | {
-      // One finished specialist's TOTAL spend, folded into the parent session's
-      // totals (spec §2). Deliberately NOT a turn event: it must not end a turn,
-      // create a timeline entry, or touch the subagent card. The child's own
-      // turn-complete is never counted, precisely so this event can be — see the
-      // WHY block on TRANSCRIPT_TURN_COMPLETE in chat-reducer.ts.
+      // A finished specialist's total spend for the parent's totals. Not a turn event: ends no turn
+      // and draws nothing.
       type: 'TRANSCRIPT_SUBAGENT_USAGE';
       sessionId: string;
       uuid: string;
@@ -1173,10 +852,7 @@ export type ChatAction =
       parentAgentToolUseId?: string;
       agentId?: string;
     }
-  // Dispatched when the transcript watcher detects Claude Code's
-  // user-interrupt markers ("[Request interrupted by user]" / "...for tool
-  // use"). Task 5 consumes this in the reducer to end the in-flight turn
-  // without rendering the marker as a user bubble.
+  // Claude Code's "[Request interrupted by user]" markers: ends the turn, draws no bubble.
   | {
       type: 'DIRECT_STOP_CONFIRMED';
       sessionId: string;
@@ -1191,15 +867,10 @@ export type ChatAction =
       uuid: string;
       timestamp: number;
       kind: 'plain' | 'tool-use';
-      /** Native runtime only: what the abandoned turn had already spent, priced
-       *  in main. Folded into session totals (never onto the turn) — see the
-       *  reducer case. Absent for a Claude Code interrupt and for a turn that
-       *  measured nothing. */
+      /** Native only: the abandoned turn's spend, added to totals, not to the turn. */
       usage?: TurnUsage;
     }
-  // Perf cycle 2 — paged history. HISTORY_LOADED (whole-file replay behind a
-  // "See previous messages" button) is retired; a page is fetched automatically
-  // when the top of the list scrolls into view.
+  // Paged history: a page is fetched when the top of the list scrolls into view.
   | { type: 'HISTORY_PAGE_REQUESTED'; sessionId: string }
   | { type: 'HISTORY_PAGE_FAILED'; sessionId: string }
   | {
@@ -1217,35 +888,31 @@ export type ChatAction =
       cursor: PageCursor | null;
       hasMore: boolean;
     }
-  // Snapshot card shown when user runs /cost or /usage. Point-in-time —
-  // doesn't auto-update even as live stats change (see status bar for live view).
+  // The /cost or /usage card; a snapshot.
   | {
       type: 'SHOW_USAGE_CARD';
       sessionId: string;
       snapshot: UsageSnapshot;
     }
-  // The limits an Antigravity card asked for when it opened have arrived: they replace the ones it was drawn with. That one card only.
+  // Fresh Antigravity limits for that one usage card.
   | {
       type: 'USAGE_CARD_LIMITS';
       sessionId: string;
       entryId: string;
       limits: Pick<UsageSnapshot, 'fiveHourUtilization' | 'fiveHourResetsAt' | 'sevenDayUtilization' | 'sevenDayResetsAt'>;
     }
-  // /clear wipes the visible timeline and inserts a thin divider. Claude Code's
-  // own context reset is handled separately by forwarding /clear to the PTY.
-  // Reducer uses endTurn() to fail any tools orphaned mid-turn.
+  // /clear wipes the timeline and adds a divider (Claude Code's own reset goes via the PTY).
+  // endTurn() fails orphaned tools.
   | {
       type: 'CLEAR_TIMELINE';
       sessionId: string;
-      /** Stable id so the divider survives re-renders. ABSENT = reset the turn only and draw NO divider: a live native `context-clear` event
-       *  (the record's own `session:live` clear draws the line, once, for both runtimes; sync-fix6). */
+      /** ABSENT = reset the turn and draw no divider: a live native `context-clear` event, whose
+       *  line the `session:live` clear draws. */
       markerId?: string;
       timestamp: number;
     }
-  // Typed `/model <alias>` in chat: replaces the raw "/model opus" bubble with
-  // a thin divider, same shape as /clear's. Dispatched only after the PTY send
-  // actually went through (slash-command-dispatcher.ts) — never optimistic
-  // about a switch that may have been refused.
+  // Typed `/model <alias>`: a divider instead of the raw bubble, dispatched only after the PTY
+  // send went through.
   | {
       type: 'MODEL_SWITCH_MARKER';
       sessionId: string;
@@ -1253,32 +920,27 @@ export type ChatAction =
       timestamp: number;
       label: string;           // e.g. "Model switched to Opus"
     }
-  // Spinner card shown during /compact. Sets compactionPending flag + inserts
-  // a 'compacting' timeline entry so users see *something* is happening.
+  // Sets compactionPending and draws the spinner card.
   | {
       type: 'COMPACTION_PENDING';
       sessionId: string;
       cardId: string;
       timestamp?: number;
       beforeContextTokens: number | null;
-      // Native: the IPC call's own answer ends this spinner (marker or refusal),
-      // so App's 3-minute "may have failed" watchdog must not guess instead —
-      // a slow local summary legitimately runs longer and its marker was lost.
+      // Native: the IPC answer ends this spinner, so the 3-minute watchdog must not guess: a slow
+      // local summary can run longer.
       awaitsResult?: boolean;
-      // The computer raised this spinner and ends it itself (main/session-live.ts watchdog): no screen watchdog guesses (one-core R5-4a).
+      // The computer ends this spinner itself: no screen watchdog.
       hostOwned?: boolean;
     }
-  // A native summary the user stopped (or a switch popup that gave up): drop the
-  // spinner with NO marker — nothing was compacted, and nothing "may have failed".
+  // A stopped summary: drop the spinner with no marker.
   | { type: 'COMPACTION_CANCELLED'; sessionId: string; operationId?: string }
-  // Compaction finished — remove spinner, clear timeline, add marker with diff.
-  // Triggered by the compact summary OR first turn-complete (resume-from-summary).
+  // Remove the spinner, clear the timeline, add the marker.
   | {
       type: 'COMPACTION_COMPLETE';
       sessionId: string;
       markerId: string;
-      // A durable summary is valid without a local spinner and must not end a
-      // newer/live logical turn when a screen restores or receives it late.
+      // A durable summary needs no spinner and must not end a newer live turn.
       recorded?: boolean;
       /** Exact predecessor from ordered page replay; not persisted or inferred from clocks. */
       predecessorUuid?: string;
@@ -1286,42 +948,27 @@ export type ChatAction =
       operationId?: string;
       timestamp?: number;
       afterContextTokens: number | null;
-      // Native sessions only. The Claude Code path leaves this undefined and the
-      // reducer falls back to compactionPending.beforeContextTokens, which is
-      // read from CC's statusline — a figure a native session never writes, so
-      // before this field a native compaction could only ever say "Conversation
-      // compacted" and never how much it freed.
+      // Native only: Claude Code reads this from its statusline, which native never writes.
       beforeContextTokens?: number | null;
       aborted?: boolean;       // true when watchdog fires — marker text differs
       summary?: string;        // Full compaction summary, surfaced as expandable section under the marker
-      // Native spontaneous compaction (no manual /compact): there is no
-      // compactionPending flag to satisfy the stale-event guard, so this bypasses
-      // it to insert the marker. CC's paths never set it.
+      // Native spontaneous compaction sets no compactionPending, so bypass the stale-event guard.
       auto?: boolean;
-      /** Claude Code's own record of who started it; 'auto' is named in the divider so it never looks like something the user did. */
+      /** Who started it, per Claude Code; 'auto' is named in the divider. */
       ccTrigger?: 'auto' | 'manual';
-      // Native compaction: the kept tail's first user message (see SystemMarker).
+      // Native: the kept tail's first user message (see SystemMarker).
       retainedFromUuid?: string | null;
     }
-  // A native HISTORY REWRITE that ran outside a turn — /compact or /clear.
-  //
-  // Separate from COMPACTION_COMPLETE on purpose: that action draws the timeline
-  // MARKER (legacy completions require pending/auto; recorded summaries do not), while this one carries
-  // the two facts that must land whether or not a marker is drawn — the window's
-  // new occupancy, and the summarize request's own bill. Folding them in would
-  // make a compaction whose marker guard happened not to fire silently lose both.
+  // A history rewrite outside a turn (/compact, /clear). Separate from COMPACTION_COMPLETE so
+  // the new occupancy and the summary's bill land even when no marker is drawn.
   | {
       type: 'NATIVE_HISTORY_REWRITTEN';
       sessionId: string;
-      /** The rewrite event's uuid — the totals add below is NOT idempotent, and
-       *  a re-dock replay re-delivers the event (same reasoning as
-       *  turn-complete's `alreadyCounted` guard). */
+      /** The totals add is not idempotent and re-dock replay re-delivers the event. */
       uuid: string;
-      /** Tokens occupying the window after the rewrite; null when the harness
-       *  had no figure to report. */
+      /** Occupancy after the rewrite; null when unknown. */
       contextUsedTokens: number | null;
-      /** The summarize call's OWN usage, already priced in main. Absent on
-       *  /clear (no model call) and on a summary whose usage never settled. */
+      /** The summary call's own usage; absent on /clear. */
       usage?: TurnUsage;
     }
   // /copy picker for multi-block turns
@@ -1341,11 +988,7 @@ export type ChatAction =
 export type ChatState = Map<string, SessionChatState>;
 
 // ───────────────────────── Serialization ─────────────────────────
-// Maps and Sets are not JSON-safe. These helpers flatten a ChatState
-// into tuple arrays for transport over IPC / WebSocket, and restore
-// the live structure on the other side. Used by remote-access hydration
-// so a newly-connected browser can receive the desktop's full chat state
-// in a single message.
+// Maps and Sets are not JSON-safe: flatten ChatState for remote hydration.
 
 export interface SerializedSessionChatState {
   timeline: TimelineEntry[];
@@ -1359,49 +1002,29 @@ export interface SerializedSessionChatState {
   activeTurnToolIds: string[];
   attentionState: AttentionState;
   errorMessage: string | null;
-  // Optional so a pre-field snapshot from an older host still deserializes.
+  // Fields marked optional below are absent in an older host's snapshot.
   errorCode?: string | null;
-  // Optional so a pre-field snapshot from an older host still deserializes.
   errorKind?: string | null;
-  // Optional so a pre-field snapshot from an older host still deserializes.
   stallWarning?: { retryInMs: number; willRetry: boolean; reason?: string } | null;
-  // Optional so a pre-field snapshot from an older host still deserializes.
-  // Serialized (unlike promptProcessing) because a parked turn is a condition
-  // of the HOST that outlives any one client — a phone reconnecting to a
-  // stalled desktop session must still see the card. Cross-device clock skew
-  // makes the elapsed number approximate on remote; that is accepted.
+  // Serialized: a parked turn is the host's condition, so a reconnecting phone still sees the
+  // card. Clock skew makes the elapsed time approximate there.
   stalledSince?: number | null;
   lastBufferActivityAt: number;
   compactionPending: { id?: string; startedAt: number; beforeContextTokens: number | null; awaitsResult?: boolean; hostOwned?: boolean } | null;
-  // Optional so a pre-field snapshot from an older host still deserializes.
-  // Serialized because it is a fact about the SESSION's window, not about one
-  // client's view: a phone that reconnects after the desktop compacted must see
-  // the same re-based gauge, not the pre-compaction one.
+  // Serialized: it describes the session's window, not one client's view.
   contextUsedOverride?: number | null;
   modelState?: import('../../shared/engine-types').EngineModelState | null;
   modelInfo?: { modelId: string; sizeBytes: number | null } | null;
   modelLoadedBytes?: number | null;
   modelLoadExpectedMs?: number | null;
   modelEverResident?: boolean;
-  // Optional so a pre-field snapshot from an older host still deserializes.
   seenUuids?: string[];
-  // Task 12: renderer-local by design (see queuedMessages' WHY comment) — a
-  // remote client's own queue state doesn't come through here, but the field
-  // is still serialized so a same-origin reload doesn't silently drop rows
-  // mid-session. Optional so a pre-field snapshot from an older host still
-  // deserializes.
+  // Serialized so a same-origin reload keeps its rows.
   queuedMessages?: Array<{ queueId: string; content: string; timestamp: number }>;
-  // Optional so a pre-field snapshot from an older host still deserializes.
   history?: { cursor: PageCursor | null; hasMore: boolean; loading: boolean };
-  // Optional so a pre-field snapshot from an older host still deserializes —
-  // it comes back as empty totals, which read as "nothing counted yet" rather
-  // than as a crash or a wrong number.
+  // Missing totals come back empty.
   totals?: SessionTotals;
-  // Step 3 (2026-08-17): survives resume — the accounting is a fact about the
-  // session's prompt, which IS rebuilt on resume. Optional so a pre-field
-  // snapshot from an older host still deserializes.
   sessionContext?: SessionContext | null;
-  // Optional so a pre-field snapshot from an older host still deserializes.
   ccBackgroundOutcomes?: Record<string, import('../../shared/types').CcBackgroundRun>;
   backgroundCommands?: import('./background-commands').BackgroundCommands;
   browserAsk?: import("../../shared/browser-types").BrowserPrompt | null;
@@ -1421,7 +1044,7 @@ export function serializeChatState(state: ChatState): SerializedChatState {
     sessions.push([
       sessionId,
       {
-        // WHY filtered: the failure card is on-screen only (waiting-notice T4); a copy handed to another screen must not carry it.
+        // The failure card is on-screen only; a copy for another screen must not carry it.
         timeline: s.timeline.some((e) => e.kind === 'control-failure') ? s.timeline.filter((e) => e.kind !== 'control-failure') : s.timeline,
         toolCalls: Array.from(s.toolCalls.entries()),
         toolGroups: Array.from(s.toolGroups.entries()),
@@ -1447,9 +1070,8 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         modelEverResident: s.modelEverResident,
         seenUuids: Array.from(s.seenUuids),
         queuedMessages: s.queuedMessages,
-        // `loading` is normalised to false on the way out: an in-flight fetch
-        // belongs to the client that started it, and a hydrating client that
-        // inherited loading:true would never fetch again.
+        // An in-flight fetch belongs to the client that started it: inheriting loading:true would
+        // stop this one fetching again.
         history: { ...s.history, loading: false },
         totals: s.totals,
         sessionContext: s.sessionContext,
@@ -1475,7 +1097,7 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       toolGroups: new Map(ser.toolGroups),
       assistantTurns: new Map(ser.assistantTurns),
       isThinking: ser.isThinking,
-      // WHY: remote hydration must not revive a request that may already have ended.
+      // Remote hydration must not revive a request that may already have ended.
       inProgressUsage: null,
       usageProgressAt: 0,
       usageProgressUuid: null,
@@ -1484,55 +1106,35 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       lastActivityAt: ser.lastActivityAt,
       activeTurnToolIds: new Set(ser.activeTurnToolIds),
       attentionState: ser.attentionState,
-      // Older remote hosts predate errorMessage — default null so a
-      // pre-field snapshot hydrates without an undefined leaking into state.
+      // The `??` defaults below cover an older host's snapshot.
       errorMessage: ser.errorMessage ?? null,
-      // WHY carried: a phone that reconnects must get the same action button.
       errorCode: ser.errorCode ?? null,
       errorKind: ser.errorKind ?? null,
-      // Older hosts predate stallWarning — default null so a pre-field snapshot hydrates.
       stallWarning: ser.stallWarning ?? null,
-      // Older hosts predate stalledSince — default null so a pre-field snapshot hydrates.
       stalledSince: ser.stalledSince ?? null,
-      // Older hosts predate browserAsk — absent means no card (card #205).
       browserAsk: ser.browserAsk ?? null,
-      // Older hosts predate mediaAsk — absent means no card (card #267).
       mediaAsk: ser.mediaAsk ?? null,
-      // Deliberately NOT serialized: prefill is an in-flight condition of THIS
-      // client's stream. A hydrating client (remote reconnect, window restore) is
-      // not mid-prefill, and restoring a stale "Reading your prompt…" would be a
-      // lie that never clears — nothing would arrive to reset it.
+      // Not serialized: a hydrating client is not mid-prefill, and nothing would clear a stale
+      // "Reading your prompt…".
       promptProcessing: null,
-      // Transient like promptProcessing — a hydrating client is not mid-stream.
       lastOutputAt: null,
       lastBufferActivityAt: ser.lastBufferActivityAt,
       compactionPending: ser.compactionPending,
       contextUsedOverride: ser.contextUsedOverride ?? null,
-      // Older hosts predate these — default null so a pre-field snapshot hydrates.
       modelState: ser.modelState ?? null,
       modelInfo: ser.modelInfo ?? null,
       modelLoadedBytes: ser.modelLoadedBytes ?? null,
       modelLoadExpectedMs: ser.modelLoadExpectedMs ?? null,
       modelEverResident: ser.modelEverResident ?? false,
-      // Older hosts predate seenUuids — default to an empty Set (not undefined,
-      // which would crash the reducer's .has() dedup check).
       seenUuids: new Set(ser.seenUuids ?? []),
-      // Older hosts predate queuedMessages — default to an empty list.
       queuedMessages: ser.queuedMessages ?? [],
-      modelAnnounced: null, // live-session only (R5-4a), never in a snapshot
-      // Older hosts predate paged history — default to "nothing older known",
-      // which is what a hydrated snapshot already represents.
+      modelAnnounced: null,
       history: ser.history
         ? { cursor: ser.history.cursor ?? null, hasMore: !!ser.history.hasMore, loading: false }
         : { cursor: null, hasMore: false, loading: false },
-      // Older hosts (and a pre-field snapshot) predate totals — default to
-      // empty totals rather than undefined.
       totals: ser.totals ?? emptyTotals(),
-      // Older hosts predate sessionContext — default null (no panel/banner).
       sessionContext: ser.sessionContext ?? null,
-      // Older hosts predate background tracking — nothing seen yet.
       ccBackgroundOutcomes: ser.ccBackgroundOutcomes ?? {},
-      // Older hosts predate the command list — start empty.
       backgroundCommands: ser.backgroundCommands ?? {},
       ...(ser.peerDeliveries ? { peerDeliveries: ser.peerDeliveries } : {}),
       ...(ser.workflowRuns ? { workflowRuns: ser.workflowRuns } : {}),
@@ -1542,8 +1144,5 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
   return result;
 }
 
-/** Structured header for a host-injected specialist report — mirrors TranscriptEvent.data.injectedMeta. */
-// WHY a re-export: InjectedMeta used to be derived from TranscriptEvent['data'] (a
-// self-reference that cannot survive `data` becoming a union, M5). The real type
-// lives in shared/types.ts; renderer files keep importing it from here.
+/** Header of a host-injected specialist report (TranscriptEvent.data.injectedMeta). */
 export type { InjectedMeta };

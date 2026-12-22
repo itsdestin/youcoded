@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Replays probe-terminal-widths.mjs output into the app's own headless terminal and reports, per probe, what the
-// message-box row reads and whether the app's screen reader still finds the box. Usage: node check-terminal-widths.mjs <out-dir> [--plain]
-// --plain uses Unicode 11 widths only (the app before 2026-10-22), to show the difference.
+// Replays probe-terminal-widths.mjs output into the app's headless terminal and reports whether the
+// message box is still found. Usage: node check-terminal-widths.mjs <out-dir> [--plain]
+// --plain uses Unicode 11 widths only, to show the difference.
 import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';
 const require=createRequire(import.meta.url);const desktop=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const {Terminal}=require('@xterm/headless');const {Unicode11Addon}=require('@xterm/addon-unicode11');

@@ -1,5 +1,4 @@
-// Each chat's status dot (this window's own events, the other windows' and the computer's summaries), the sound when one
-// starts waiting on you, and this window's report of its own chats to the computer.
+// Each chat's status dot (own events, other windows', computer summaries), the "waiting on you" sound, and this window's report.
 import { useEffect, useRef, useMemo, useSyncExternalStore } from 'react';
 import { getUnseenFailureIds, subscribeUnseenFailures } from '../state/chat-notice-store';
 import { useSessionAttention, mergePeerSessionStatuses, mergeSummaryStatuses, withFailureDots, useStableStatuses } from './useSessionAttention';
@@ -20,15 +19,15 @@ export function useSessionStatuses({ sessionId, sessions, registry, windowDirect
   windowDirectory: any;
   attentionMap: Record<string, string>;
 }) {
-  // The computer's word on every chat: an unseen reply, something still running, when the last message was.
+  // Unseen reply, still running, last message time.
   const sessionSummaries = useSessionSummaries();
   const sessionAttention = useSessionAttention(sessions, sessionSummaries);
-  // ONE subscription for every chat's failure dot (waiting-notice T2): the set is replaced only when a failure is raised or seen.
+  // ONE subscription for all failure dots.
   const unseenFailureIds = useSyncExternalStore(subscribeUnseenFailures, getUnseenFailureIds, getUnseenFailureIds);
   const attentionSummary = useAttentionSummary();
-  // A phone holds messages only for the chats it watches, so the other dots (and the sound) come from the computer's summaries.
+  // A phone holds messages only for watched chats; other dots come from summaries.
   const phoneSummaries = useOlderComputerReady(isRemoteMode() ? sessionSummaries : null, sessionId);
-  // A phone also learns from the summary that a chat has started: the event reaches only a screen watching at that moment.
+  // A phone also learns from the summary that a chat started.
   useEffect(() => {
     if (!phoneSummaries) return;
     registry.dispatch({ type: 'started', ids: startedFromSummaries(phoneSummaries, registry.get().started) });
@@ -36,8 +35,7 @@ export function useSessionStatuses({ sessionId, sessions, registry, windowDirect
   const sessionStatuses = useStableStatuses(useMemo(() => {
     const m = new Map<string, SessionStatusColor>();
     for (const [id, info] of sessionAttention) m.set(id, info.status);
-    // Another window's chat has no messages here. Its colour comes from main's cross-window summary, else the slower attention
-    // map (mergePeerSessionStatuses); this window's own chats keep their own.
+    // Other windows' chats: main's summary, else the attention map (mergePeerSessionStatuses).
     const merged = mergePeerSessionStatuses({
       base: m,
       localSessionIds: new Set<string>(sessions.map((s: any) => s.id)),
@@ -46,18 +44,15 @@ export function useSessionStatuses({ sessionId, sessions, registry, windowDirect
       attentionMap: attentionMap,
     });
     const withSummaries = mergeSummaryStatuses({ base: merged, sessionIds: sessions.map((s: any) => s.id), summaries: phoneSummaries });
-    // WHY after both merges: the summary merge returns its input untouched on the computer's window. An unseen failure is red.
+    // After both merges: an unseen failure is amber unless red.
     return withFailureDots(withSummaries, unseenFailureIds);
   }, [sessionAttention, attentionSummary, sessions, windowDirectory, attentionMap, phoneSummaries, unseenFailureIds]));
 
-  // Play the 'attention' sound when any session transitions to red (awaiting approval). WHY once per burst on a phone: a reconnect
-  // can report many already-waiting sessions at once; see useAttentionSound. The computer's windows are unchanged.
-  useAttentionSound(sessions, sessionStatuses, !!phoneSummaries);
-  // The computer says when to chime: once per burst, never for a reply being watched, to one window.
+  useAttentionSound(sessions, sessionStatuses, !!phoneSummaries, sessionSummaries);
+  // The computer decides when to chime.
   useEffect(() => window.claude.on.attentionChime?.(() => playSound('ready')), []);
 
-  // Reports this window's chats' dots to main, only on change. WHY only its own: a peer's placeholder can only be gray, red or
-  // amber, and last report wins, so it would overwrite the owner's green. An effect, to see the rendered values.
+  // Report only this window's own chats: a peer placeholder would overwrite the owner's green (last report wins).
   const lastAttentionReportedRef = useRef<Map<string, { attentionState: AttentionState; awaitingApproval: boolean; status: SessionStatusColor }>>(new Map());
   useEffect(() => {
     const prev = lastAttentionReportedRef.current;
@@ -67,9 +62,8 @@ export function useSessionStatuses({ sessionId, sessions, registry, windowDirect
       const info = sessionAttention.get(sid);
       if (!info) continue;
       currentIds.add(sid);
-      // Thread the same dot color the main switcher renders for this
-      // session so the buddy pill's dot is visually identical.
-      const next = { attentionState: info.attentionState, awaitingApproval: info.awaitingApproval, status: info.status };
+      // The merged colour, so the buddy shows this window's failure notices too.
+      const next = { attentionState: info.attentionState, awaitingApproval: info.awaitingApproval, status: sessionStatuses.get(sid) ?? info.status };
       const last = prev.get(sid);
       if (!last
         || last.attentionState !== next.attentionState
@@ -86,7 +80,7 @@ export function useSessionStatuses({ sessionId, sessions, registry, windowDirect
         prev.delete(sid);
       }
     }
-  }, [sessionAttention, sessions]);
+  }, [sessionAttention, sessionStatuses, sessions]);
 
   return { sessionSummaries, sessionStatuses };
 }

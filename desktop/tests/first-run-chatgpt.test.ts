@@ -65,7 +65,7 @@ import {
 } from '../src/main/first-run';
 import type { ChatGptSignInAuth } from '../src/main/first-run';
 import FirstRunView from '../src/renderer/components/FirstRunView';
-import { ClaudeCodeBlock } from '../src/renderer/components/ModelProvidersPopup';
+import { ClaudeCodeBlock } from '../src/renderer/components/ModelProviderBlocks';
 
 const SCRATCH_HOME = join(tmpdir(), `first-run-chatgpt-test-home-${process.pid}`);
 
@@ -1024,7 +1024,7 @@ describe('FirstRunView — a ChatGPT sign-in still in progress seeds nothing', (
 // greyed out with "Sign in to use". The card now asks Claude Code itself
 // (`claude-code:status`), so these tests drive that channel instead.
 
-describe('ModelProvidersPopup — the Claude Code card reads the live sign-in', () => {
+describe('Cloud providers — the Claude Code card reads the live sign-in', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
   /** Just enough window.claude for the card to mount. `claudeCode.status` is

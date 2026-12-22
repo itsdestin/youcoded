@@ -1,8 +1,7 @@
 import type { ChatEffort } from '../../shared/reasoning-types';
 
-/** The status bar's words for a built-in chat's thinking level ("High effort").
- *  WHY the special cases: "auto" only means a plain on/off model left on (the picker's "On"), Off reads
- *  "Thinking off" rather than "Off effort", and "xhigh" is written XHigh as in the picker. */
+/** Status-bar words for thinking level: "auto" means a plain on/off model is On; Off reads
+ *  "Thinking off"; "xhigh" is XHigh. */
 export function nativeEffortLabel(chosen: ChatEffort): string {
   if (chosen === 'auto') return 'Thinking on';
   if (chosen === 'off') return 'Thinking off';

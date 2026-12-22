@@ -1,12 +1,5 @@
-// worker.ts — runs ONE shell command inside the iPhone app, on its own worker thread (started by adapter.ts).
-//
-// WHY (iPhone app, card #89): an iPhone may not start any other program, but an app may carry its own command
-// interpreter. This is just-bash (a bash written in JavaScript, ~80 commands) with just-git as its `git`. A command
-// can reach only the app's own Documents and temp folders, and none of the backend's secrets: the environment below is
-// built from scratch, so the backend's own never reaches it.
-//
-// Everything that imports just-bash or just-git lives in this folder and is bundled only into the iPhone app: desktop
-// and Android never see these packages.
+// Runs one command in just-bash with just-git on its own thread, limited to Documents and temp, with an
+// environment built from scratch so no backend secret reaches it. Only this folder imports them.
 import { parentPort, workerData } from 'worker_threads';
 import fs from 'fs';
 import { Bash, InMemoryFs, MountableFs, ReadWriteFs, defineCommand, getCommandNames, type SecureFetch, type CommandName } from 'just-bash';

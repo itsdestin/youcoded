@@ -2,18 +2,9 @@ import AVFoundation
 import Foundation
 import Speech
 
-/// Voice typing with the iPhone's own speech recognition, speaking the same events as Android's
-/// VoiceRecognizer.kt so the shared message box needs no iPhone branch:
-///   {type:"partial", committed, tail} · {type:"level", value 0…1} · {type:"final", text} · {type:"error", message}
-///
-/// The contract carried over from Android (each rule was a bug there once):
-///  - exactly ONE `final` per turn — the message box only returns to normal when it arrives;
-///  - on a failure the `final` goes FIRST, then the `error` (the box drops a final that follows an error, which
-///    used to throw away words the person had watched appear);
-///  - "heard nothing" is a normal final, not an error;
-///  - `cancel` emits nothing at all;
-///  - a recogniser that never answers a stop is given up on after 20 s, with what was already heard.
-/// Main thread only.
+/// Voice typing sending the same events as VoiceRecognizer.kt: partial, level, final, error. Exactly
+/// one `final` per turn; on failure `final` goes first; silence is a normal final; `cancel` emits
+/// nothing; a silent recognizer is given up after 20s. Main thread only.
 final class VoiceRecognizer {
     static let stopDeadline: TimeInterval = 20
     static let stopTimeoutSentence = "Your phone's speech recognition stopped responding. Anything it had already heard is in the box."

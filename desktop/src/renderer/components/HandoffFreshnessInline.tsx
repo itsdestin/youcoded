@@ -4,8 +4,8 @@ import BrailleSpinner from './BrailleSpinner';
 
 export type HandoffFreshnessPhase = 'waiting' | 'incomplete' | 'confirmed';
 
-/** WHY float in the chat pane, not the input chrome: saved history is already
- * open; the composer stays editable but cannot submit until the choice resolves. */
+/** Floats in the chat pane: saved history is already open, and the composer stays editable
+ *  but cannot submit until the choice resolves. */
 export const HandoffFreshnessInline = React.forwardRef<HTMLDivElement, {
   phase: HandoffFreshnessPhase;
   onRetry: () => void;
@@ -13,7 +13,6 @@ export const HandoffFreshnessInline = React.forwardRef<HTMLDivElement, {
 }>(function HandoffFreshnessInline({ phase, onRetry, onContinue }, ref) {
   if (phase === 'confirmed') return null;
   return (
-    // WHY use pane-local insets: full chat-column width, not viewport/drawer.
     <div ref={ref} className="handoff-freshness-toast absolute inset-x-3">
       <div className="layer-surface px-4 py-3 text-sm text-fg-2">
         {phase === 'waiting' ? (
@@ -24,7 +23,6 @@ export const HandoffFreshnessInline = React.forwardRef<HTMLDivElement, {
         ) : (
           <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
             <span className="min-w-0">This conversation may have newer messages on your other computer.</span>
-            {/* Keep both choices together when they move below the copy on a phone. */}
             <div className="flex flex-nowrap items-center gap-2 ml-auto max-w-full">
               <Button variant="secondary" size="sm" onClick={onContinue}>Continue with these messages</Button>
               <Button variant="primary" size="sm" onClick={onRetry}>Try again</Button>

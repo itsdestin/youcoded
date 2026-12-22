@@ -7,7 +7,9 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
-import { SizeLine, FitPill, LocalModelRow, setModelSettingsPollMs } from '../src/renderer/components/LocalModelsSection';
+import { SizeLine, FitPill } from '../src/renderer/components/local-model-fit';
+import { LocalModelRow } from '../src/renderer/components/LocalModelRow';
+import { setModelSettingsPollMs } from '../src/renderer/components/LocalModelSettingsDialog';
 import type { DownloadProgress, FitEstimate, InstalledLocalModel, StoredModelSettings } from '../src/shared/model-manager-types';
 
 // ── The row ─────────────────────────────────────────────────────────────────

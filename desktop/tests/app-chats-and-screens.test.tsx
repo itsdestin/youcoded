@@ -365,7 +365,7 @@ async function unreadKeeper(ids: string[]) {
   const tell = async () => {
     hear();
     await app.emit('sessionSummary', { summaries: Object.fromEntries(ids.map((id) => [id, {
-      working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: computer.isReady(id),
+      working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: !!computer.unseenOf(id),
     }])) });
   };
   const finishes = async (id: string) => {

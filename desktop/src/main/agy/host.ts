@@ -1,7 +1,5 @@
-// AgyHost: one Antigravity chat = one `agy acp` process, driven through AgyAcpClient and translated by AcpTranslator.
-// Standalone by design: it knows nothing of IPC, the renderer or persistence; callers hand it callbacks.
-// WHY a host class above the client: the client is a protocol pipe; the chat needs lifecycle (start/resume/restart),
-// a send contract the renderer's "uncertain -> restore text, never resend" rule can use, and permission bookkeeping.
+// One Antigravity chat = one `agy acp` process: lifecycle, send contract and permission bookkeeping over AgyAcpClient and
+// AcpTranslator. Knows nothing of IPC, the renderer or persistence; callers hand it callbacks.
 import { randomUUID } from 'node:crypto';
 import { AgyAcpClient, type AgyAgentRequest, type AgyClientOptions, type AgyExit, type AgyNotification } from './acp-client';
 import { AcpTranslator } from './acp-translator';
@@ -20,85 +18,71 @@ import { AGY_NO_ANSWER, AGY_SAID_NO } from '../../shared/agy-subagent-words';
 type Client = AgyAcpClient;
 /** The one answer to a permission ask that is always valid and allows nothing. */
 const ASK_CANCELLED = { outcome: { outcome: 'cancelled' } };
-/** How long one Compact may take before YouCoded gives up on it (agy reports no progress and sets no limit of its own). */
+/** agy reports no compaction progress and sets no limit of its own. */
 export const COMPACT_LIMIT_MS = 10 * 60_000;
-/** After asking agy to cancel (Stop, or a Compact past its limit): how long it gets to end the turn before its process is replaced. */
+/** After asking agy to cancel, how long before its process is replaced. */
 export const CANCEL_WAIT_MS = 10_000;
-/** The only thing we know at the limit. WHY no cause: agy said nothing. */
+/** No cause given: agy said nothing. */
 const COMPACT_UNFINISHED = 'Compacting did not finish.';
 export type AgyHostState = 'starting' | 'idle' | 'running' | 'dead';
 
-/**
- * A permission side update, as the card needs it (the translator's own ask shape). `mcpCall` = the tool-server call behind the ask,
- * with the server's REAL name (what is judged; the card shows the plain name). `specialist` = set when a sub-agent asks (subagents.ts).
- */
+/** `mcpCall` has the server's REAL name (what is judged); `specialist` is set for a sub-agent's ask. */
 export type AgyPermissionAsk = Extract<ReturnType<AcpTranslator['update']>['side'][number], { kind: 'permission' }>['ask'] & { mcpCall?: McpCall; specialist?: AgyAskOwner };
-/** Everything a chat tells the app beside its transcript and its cards: what the screens are sent, and the title (named through the app's own path). */
 export type AgyChatUpdate = AgySideUpdate | { kind: 'title'; title: string };
 
 export interface AgyHostOptions {
-  /** The YouCoded session id every emitted TranscriptEvent carries. */
   sessionId: string;
   cwd: string;
-  /** The family the person chose for this chat. Absent = agy's own default; nothing is set. */
+  /** Absent = agy's default. */
   modelId?: string;
-  /** The thinking level the person chose, applied after the family. Absent = agy keeps its own level. */
+  /** Applied after the family; absent = agy keeps its own. */
   effort?: string;
-  /** False = our saved copy says nothing was said since the chat began or was last cleared (so a resume has nothing to compact). Absent = unknown, taken as "something". */
+  /** False = nothing said since start or Clear, so nothing to compact. Absent = assume something. */
   hadMessages?: boolean;
-  /** YouCoded's own tool servers for this chat, given to agy on every start, resume and load (also after a crash). */
+  /** Given to agy on every start, resume and load. */
   tools?: AgyChatTools;
-  /** The mode this chat was last in, as agy confirmed it. Applied on every start and resume: a resumed agy conversation always comes back in Default. */
+  /** Applied on every start and resume: agy always reopens in Default. */
   modeId?: string;
-  /** agy confirmed another mode for this chat (the person chose it, or agy changed it itself). Not called while a chat is opening. */
+  /** Not called while a chat is opening. */
   onModeChange?: (modeId: string) => void;
-  /** The `agy` program, or how to find it (asked each time a process starts). Default: the client's own (`agy` through the app's PATH lookup). */
+  /** Asked each time a process starts. */
   agyPath?: string | (() => Promise<string>);
   resolveCommand?: (command: string) => string;
-  /** Extra client options (arguments, env, timeouts) — used by tests to run the fake. */
   clientOptions?: Partial<AgyClientOptions>;
-  /** Injectable so tests can count or fail spawns. Default: `new AgyAcpClient(options)`. */
   clientFactory?: (options: AgyClientOptions) => Client;
   onTranscriptEvent: (event: TranscriptEvent) => void;
   onSideUpdate?: (update: AgyChatUpdate) => void;
   onPermissionRequest?: (ask: AgyPermissionAsk) => void;
-  /** agy gave up waiting for an answer to this ask (it failed the step itself): its card must close now. The host has already answered it. */
+  /** agy gave up on this ask (already answered): its card must close. */
   onAskExpired?: (requestId: string) => void;
-  /** agy asked a multiple-choice question; answer it with `respondQuestion`. */
   onQuestion?: (ask: AgyQuestionAsk) => void;
   onStateChange?: (state: AgyHostState) => void;
-  /** Every successful start / resume hands over agy's own answer (it names the models agy offers). Never thrown into: a failing callback is ignored. */
+  /** agy's answer to every start/resume (it names the models). A throwing callback is ignored. */
   onSetup?: (setup: AcpSessionSetup, via: 'new' | 'resume') => void;
-  /** The user's line was shown/saved when sent, but agy then refused the message: the caller removes that line (its uuid) again. */
+  /** agy refused an already-shown line: the caller removes it by uuid. */
   onUndelivered?: (info: { uuid: string; text: string }) => void;
-  /** agy answered a turn with an error, or ended it abnormally (not a crash, not signed out). The manager then checks whether a plan limit explains it. */
+  /** A turn errored (not a crash or sign-out); the manager checks for a plan limit. */
   onTurnFailed?: () => void;
-  /** agy answered -32000 (authentication required) to a message, a Compact, a Clear or while reopening the chat for one. */
+  /** agy answered -32000 (authentication required). */
   onSignedOut?: () => void;
-  /** Run `fn` after `ms`; answers a cancel. Tests pass their own clock. */
   later?: (fn: () => void, ms: number) => () => void;
-  /** A compaction began, or ended without a summary line (stopped, failed). A successful one ends with its `compact-summary` event. */
+  /** A successful compaction ends with its `compact-summary` event instead. */
   onCompaction?: (phase: AgyCompactionPhase) => void;
-  /**
-   * After a crash, when agy no longer has the conversation, the next send starts a NEW agy conversation. This hands the host the
-   * seed built from the caller's saved copy (the same one a resume-after-restart uses). Absent: the send answers not-sent + needsReseed.
-   * WHY needed: without it the new conversation would begin empty, and the saved chat's context would be lost without a word.
-   */
+  /** Builds the seed for a NEW conversation when agy lost this one after a crash. Absent: the send answers not-sent + needsReseed,
+   *  so context is never lost silently. */
   reseed?: () => Promise<{ text: string; included: number; omitted: number } | null>;
   onContextRestored?: (info: { included: number; omitted: number }) => void;
-  /** Something agy sent that this build does not understand (it updates weekly). Type and tool name ONLY, never content. */
+  /** Something agy sent that this build does not understand. Type and tool name only, never content. */
   onDrift?: (what: string, data: { type: string; tool?: string }) => void;
-  /** Open this chat's private line for the reporter plugin, one per process (report-channel.ts). Absent or null: the chat runs without reports. */
+  /** One private line for the reporter plugin per process. Null = no reports. */
   openReports?: (onReport: (report: AgyReport) => void) => Promise<AgyReportLine | null>;
 }
 
 /**
- * What `send` tells the renderer's send path (it keeps its "uncertain -> restore the text, never resend" rule):
- *  - delivered: agy accepted the prompt (a streamed update or the prompt's own answer arrived). `steered` = it went in
- *    while a turn was running, so agy folds it in at the next step instead of starting a new turn.
- *  - uncertain: the prompt was written but the process died or the pipe broke before any proof. It may or may not
- *    have been seen; the caller must not resend it on its own.
- *  - not-sent: nothing was written, or agy answered with an error. Safe to offer the text back / retry.
+ * For the renderer's "uncertain -> restore the text, never resend" rule:
+ *  - delivered: agy accepted it; `steered` = folded into the running turn.
+ *  - uncertain: written, but the process died before any proof.
+ *  - not-sent: nothing written, or agy answered with an error.
  */
 export type AgySendResult =
   | { status: 'delivered'; steered: boolean }
@@ -106,21 +90,18 @@ export type AgySendResult =
   | { status: 'not-sent'; reason: string; needsReseed?: true; compacting?: true; /** agy turned this message down. */ refused?: true; /** It did so because nobody is signed in. */ signedOut?: true; /** A card in this chat waits for the person, and agy takes no message until it is answered. */ cardWaiting?: true };
 
 export type AgyCompactionPhase = { phase: 'start'; id: string; startedAt: number } | { phase: 'end'; id: string; outcome: 'cancelled' | 'failed' };
-/** Compact and Clear answer in the built-in assistant's own reason words, so the screen says the same thing for both. */
+/** Same reason words as the built-in assistant, so the screen says the same. */
 export type AgyControlResult = { ok: true } | { ok: false; reason: 'not-live' | 'turn-in-flight' | 'nothing-to-compact' | 'interrupted' | 'error'; detail?: string };
 
 interface PendingSend { text: string; uuid: string; steer: boolean; settle: (result: AgySendResult) => void; done: boolean }
 
-/** `ok` = the conversation is attached again. `needsReseed` = agy no longer has it; start() a new one and re-send the history yourself. */
+/** `needsReseed` = agy lost the conversation; start() a new one and resend the history. */
 export type AgyResumeResult = { ok: true; via: 'resume' | 'load' } | { ok: false; needsReseed: true; reason: string };
 
-/** One of agy's own requests, still waiting for the person. Each kind has its own "nobody answered" reply (see cancelAsks). */
+/** A request still waiting for the person; each kind has its own "nobody answered" reply (cancelAsks). */
 type OpenAsk = { resolve: (result: unknown) => void } & ({ kind: 'permission'; options: AcpPermissionOption[]; toolUseId: string } | { kind: 'question'; toolUseId: string });
 
-/**
- * The reply step a streamed text or thinking event belongs to (agy's message id; a thought and the text after it share one), or null for any
- * other event. A sub-agent's own lines are not the main reply.
- */
+/** agy's message id of a main-reply text/thinking event, else null. */
 function arrivingStepOf(event: TranscriptEvent): string | null {
   if (event.type !== 'assistant-text' && event.type !== 'assistant-thinking') return null;
   const data = event.data as { partId?: unknown; parentAgentToolUseId?: unknown };
@@ -128,30 +109,25 @@ function arrivingStepOf(event: TranscriptEvent): string | null {
   return data.partId.replace(/^thought:/, '');
 }
 
-/** Modes agy applies only from the next message when chosen during a reply (measured: Auto on agy 1.6.0, v160-auto-midturn). See setMode. */
+/** agy applies these only from the next message when chosen mid-reply (setMode). */
 const MODES_FROM_NEXT_MESSAGE = new Set(['auto']);
 
 export class AgyHost {
   private inFlight = 0;
   private acts = 0;
-  /**
-   * The Compact under way. `spoke` = agy also put something on screen during it; `sent` = its /compact was written to agy (until then a Stop
-   * ends it here, through `halt`, because agy has no turn to cancel); `stopped` = the person pressed Stop.
-   */
+  /** `sent` = /compact reached agy (before that Stop ends it via `halt`); `spoke` = agy put something on screen. */
   private compacting: { id: string; spoke: boolean; sent: boolean; stopped: boolean; halt: (why: 'stopped' | 'limit') => void } | null = null;
   private clearing: Promise<AgyControlResult> | null = null;
-  /** The running turn is being cancelled (cancelTurn). What the person sends or asks for meanwhile comes after it. */
+  /** Set while cancelling; anything sent meanwhile comes after. */
   private stopping: Promise<void> | null = null;
   private turnOver: (() => void) | null = null;
-  /** Whether this agy conversation holds anything yet. A /compact in an empty one is answered by the model as a question (measured), so it is never sent. */
+  /** A /compact in an empty conversation is answered as a question, so it is never sent. */
   private hasContent = false;
   private replaying = false;
   private hadAsks = false;
-  // WHY: set when agy no longer has the conversation (resume said so). Until a start() succeeds, every restart must carry the saved
-  // copy: a bare start() would be an EMPTY conversation that persistEvent then writes into the header, losing the saved context.
+  // agy lost the conversation: until start() succeeds every restart must carry the saved copy, or an empty one replaces it.
   private needsSeed = false;
-  // WHY: an agy process keeps the sign-in it started with. After a sign-in, a sign-out or a -32000 answer, the next message must go through a
-  // NEW process (the same resume a crashed one gets) or the chat would keep failing, or keep using an account the person signed out of.
+  // A process keeps the sign-in it started with: after a sign-in change the next message needs a new one.
   private stale = false;
   private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; refused?: AcpRpcError; folderMissing?: true }> | null = null;
   private destroying: Promise<void> | null = null;
@@ -167,18 +143,14 @@ export class AgyHost {
   private destroyed = false;
   /** agy's latest model/thought_level options (from setup, every set answer and every config_option_update). */
   private config: ConfigView | null = null;
-  /** Every event of the chat passes through here (subagents.ts). WHY one for the chat, not per process: agy resumed after a crash can still name an old sub-agent. */
+  /** One per chat, not per process: a resumed agy can still name an old sub-agent. */
   private subagents: AgySubagents;
   private reports: AgyReportLine | null = null;
-  /**
-   * Messages sent into the running turn while a reply was still arriving, waiting for that reply to end. WHY (Destin, after-walkthrough
-   * Q-midreply 2026-12-18, "after"): agy's own record puts such a message after the reply that was streaming (phase0 s10), so placing it there
-   * live too keeps the chat the same on screen, on disk and after reopening. The screens show it in the waiting strip meanwhile.
-   */
+  /** Mid-turn messages waiting for the arriving reply to end: agy's record puts them after it, so live matches the saved chat. */
   private heldSteers: Array<TranscriptEvent & { uuid: string }> = [];
   /** The step of the reply text or thinking now arriving (its message id); null once anything else was passed on. */
   private arrivingStep: string | null = null;
-  /** A mode chosen while this reply ran that agy applies only from the next message (Auto); the chip says so until the reply ends. */
+  /** A mode chosen mid-reply that applies from the next message. */
   private modeLater: string | null = null;
   /** agy's own version, as its last `initialize` answer gave it. */
   private version: string | undefined;
@@ -191,17 +163,16 @@ export class AgyHost {
   get currentState(): AgyHostState { return this.state; }
   /** The version agy reported when this chat's process started; undefined when it named none. */
   get agentVersion(): string | undefined { return this.version; }
-  /** agy's own id for the conversation, for the caller to persist and later pass to `resume`. */
+  /** agy's conversation id, persisted for `resume`. */
   get agySessionId(): string | null { return this.acpSessionId; }
-  /** agy's own name for the current model family ("Gemini 4 Neon"); undefined until agy has said. The plan's limits are grouped by this name. */
+  /** Plan limits are grouped by this name. */
   get modelName(): string | undefined { return this.config ? configState(this.config).family.name : undefined; }
-  /** agy's own id for the family the chat is on now; undefined until agy has said. WHY: a resume saves a family chosen for later only once agy has taken it. */
+  /** A resume saves a family chosen for later only once agy has taken it. */
   get familyId(): string | undefined { return this.config?.model; }
-  /** agy's own id for the level the chat is on now; undefined until agy has said. */
   get levelId(): string | undefined { return this.config?.level; }
-  /** How many messages, Compacts and Clears this chat has had: lets a late answer notice that the person has already moved on. */
+  /** Count of messages, Compacts and Clears, so a late answer can tell the person moved on. */
   get actCount(): number { return this.acts; }
-  /** True while this chat's agy still holds a sign-in the computer no longer has: what it says then proves nothing about the sign-in now. */
+  /** The process holds an outdated sign-in: what it says proves nothing about the current one. */
   get outdated(): boolean { return this.stale; }
 
   /** Antigravity's data folder is in the home its process gets: the app's own, unless the options name another. */
@@ -223,18 +194,18 @@ export class AgyHost {
     this.options.onStateChange?.(next);
   }
 
-  /** Spawn agy, initialize, create a session and set the model. Throws what agy or the spawn said (never guesses a cause). */
+  /** Throws agy's or the spawn's words. */
   async start(seedContext?: string): Promise<AcpSessionSetup> {
     this.setState('starting');
     const client = await this.connect().catch((error) => { this.setState('dead'); throw error; });
     try {
-      const setup = await client.newSession(this.options.cwd, seedContext, this.options.tools?.servers);
+      const setup = await client.newSession(this.options.cwd, [this.options.tools?.instructions, seedContext].filter(Boolean).join('\n\n') || undefined, this.options.tools?.servers);
       try {
         this.noteConfig(setup.configOptions);
         await this.applyChoice(client, setup.sessionId);
         await this.restoreMode(client, setup.sessionId);
       } catch (error) {
-        // WHY close, then rethrow: the caller never receives `setup`, so it could not close the session itself and agy would keep an orphan.
+        // The caller never gets `setup`, so close here or agy keeps an orphan.
         await client.closeSession(setup.sessionId).catch(() => { /* benign: the choice's own error below is what the caller needs */ });
         throw error;
       }
@@ -255,15 +226,14 @@ export class AgyHost {
     try { if (setup) this.options.onSetup?.(setup, via); } catch { /* benign: observing agy's answer must never break the chat */ }
   }
 
-  /** Spawn a client, wire it and run `initialize`. A failed handshake closes the client again before throwing. */
+  /** Spawn, wire and `initialize`; closes the client if the handshake fails. */
   private async connect(): Promise<Client> {
     if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
     if (this.client) await this.discard(this.client); // a second start/resume replaces, never leaks, the first process
     await this.options.tools?.ensure?.().catch(() => { /* benign: agy then starts without these tools, which it reports itself */ });
-    // WHY checked again: destroy() can run while the old process is being discarded or the tools are checked; spawning a new one then would leak it.
+    // destroy() can run during the waits above; spawning now would leak.
     if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
-    // WHY the conversation check: somebody's own `agy`, started from a command in this chat, inherits the line but is not this chat.
-    // Without a line the chat works, with less detail, so a failure here must not stop it from starting (the channel logs why).
+    // An `agy` run from a command in this chat inherits the line: check the conversation. A failure here must not stop the chat.
     const reports = await this.options.openReports?.((r) => { if (this.reports === reports && r.root === this.acpSessionId) this.subagents.report(r); }).catch(() => null /* benign: the chat runs without the extra reports */) ?? null;
     if (this.destroyed) { reports?.close(); throw new AgyProcessError('This Antigravity chat was closed.', 'not-running'); }
     this.reports = reports;
@@ -273,18 +243,18 @@ export class AgyHost {
       ...(reports ? { env: { ...this.options.clientOptions?.env, ...reports.env } } : {}),
     };
     const client = this.options.clientFactory ? this.options.clientFactory(clientOptions) : new AgyAcpClient(clientOptions);
-    // WHY identity checks in every handler: after a crash the host holds a NEW client; a late event from the old one must not touch it.
+    // Identity checks: a late event from an old client must not touch the new one.
     client.on('notification', (n: AgyNotification) => { if (client === this.client) this.onNotification(n); });
     client.on('exit', (info: AgyExit) => this.onExit(client, info));
     client.on('protocol-error', (error: Error) => this.drift('unreadable message', error.message)); // the client's own fixed words, no content
     client.setRequestHandler((request) => this.onAgentRequest(client, request));
-    // WHY a fresh translator per process: its exit report and open-tool bookkeeping are per process (see AcpTranslator.processExited).
+    // Per process (see processExited).
     this.translator = this.newTranslator();
     this.inFlight = 0;
     this.client = client;
     this.stale = false; // a new process reads the sign-in as it is now
     try {
-      // WHY kept: "What the assistant was given" names the Antigravity version that ran the chat (agentInfo, recorded from 1.5.30 on).
+      // "What the assistant was given" names the version.
       const init = await client.initialize();
       if (typeof init?.agentInfo?.version === 'string' && init.agentInfo.version) this.version = init.agentInfo.version;
     } catch (error) {
@@ -294,10 +264,7 @@ export class AgyHost {
     return client;
   }
 
-  /**
-   * Re-attach to a saved agy conversation: `session/resume` (no replay), else `session/load` (its replay is swallowed - the
-   * chat already has the history), else `{ needsReseed: true }`. A process that cannot start or dies throws instead.
-   */
+  /** `session/resume`, else `session/load` (replay swallowed), else `needsReseed`. A process that cannot start or dies throws. */
   async resume(acpSessionId: string): Promise<AgyResumeResult> {
     this.setState('starting');
     const client = await this.connect().catch((error) => { this.setState('dead'); throw error; });
@@ -313,10 +280,8 @@ export class AgyHost {
         try { attached = await client.load(acpSessionId, this.options.cwd, this.options.tools?.servers); } finally { this.replaying = false; }
       }
     } catch (error) {
-      // WHY a -32000 is rethrown, not "needs reseed": agy refused the account (signed out, not eligible ...), so the conversation may well
-      // still exist; starting a new one would fail the same way and hide the one cause agy actually gave.
+      // A refusal is rethrown: the conversation may well exist, and a new one would hide the cause.
       if (error instanceof AgyProcessError || isServerRefusal(error)) { await this.discard(client); this.setState('dead'); throw error; }
-      // WHY discard: a process with no session is no use to anyone; start() makes a fresh one.
       await this.discard(client);
       this.acpSessionId = null;
       this.needsSeed = true;
@@ -327,13 +292,10 @@ export class AgyHost {
     this.hasContent ||= this.options.hadMessages !== false;
     this.noteConfig(attached?.configOptions);
     this.reportSetup(attached, 'resume');
-    // WHY the family, then the level, again: a resumed session keeps agy's last choice; what the person chose for this chat wins.
-    // WHY reported, not swallowed: the person chose it; silently answering from another model is a wrong answer they cannot see.
+    // A resumed session keeps agy's last choice; the person's wins, and a failure is reported.
     await this.applyChoice(client, acpSessionId).catch((error) => {
       this.emit(this.translator.modelRefused(agentWords(error)));
-      // WHY adopt agy's own family (re-review RR2-2): the chat goes on with what agy reports, so a restart in this run must not
-      // send the refused family again (and repeat the notice), and each turn must be recorded with the family agy really used.
-      // With no report there is nothing better known: the choice is dropped and agy's default is what runs.
+      // Adopt what agy reports, so a restart does not resend the refused family and turns record the real one.
       if (this.config?.model) this.adoptModel(this.config.model);
       else { this.options.modelId = undefined; this.translator.setModel(undefined); }
     });
@@ -342,10 +304,7 @@ export class AgyHost {
     return { ok: true, via };
   }
 
-  /**
-   * Open the conversation again: attach to `acpSessionId` if agy still has it, else start a new one carrying the saved copy (options.reseed)
-   * and say so (onContextRestored). The one way back for both an app restart (manager.resume) and a process that ended (revive). Throws.
-   */
+  /** The one way back after an app restart or a dead process: resume, else a new conversation carrying the saved copy. Throws. */
   async reopen(acpSessionId: string | null = this.acpSessionId): Promise<'resume' | 'load' | 'reseed'> {
     if (acpSessionId) {
       const resumed = await this.resume(acpSessionId);
@@ -363,7 +322,7 @@ export class AgyHost {
         if (!this.acpSessionId && !this.needsSeed) await this.start();
         else if (this.options.reseed) await this.reopen();
         else {
-          // WHY without a saved copy the caller decides: a new conversation without the history would silently forget the chat.
+          // A new conversation without history would silently forget the chat; the caller decides.
           const resumed = this.acpSessionId ? await this.resume(this.acpSessionId) : { ok: false as const, reason: 'Antigravity no longer has this conversation.' };
           if (!resumed.ok) return { ok: false as const, reason: resumed.reason, needsReseed: true as const };
         }
@@ -375,12 +334,10 @@ export class AgyHost {
     return this.reviving;
   }
 
-  // ── Model family and thinking level ────────────────────────────────────────
-  // Measured against the real agy (2026-12-14): `model` (a FAMILY) and `thought_level` are two separate ACP config options. Setting the
-  // family never touches the level (agy keeps or resets it itself); every set answers the FULL updated option list, and a
-  // `config_option_update` push carries the same, so the host's view (this.config) is always agy's own latest word.
+  // Model family and thinking level: two separate ACP config options. Every set answers the full option list, so this.config is
+  // always agy's latest word.
 
-  /** Keep agy's latest options and tell the screen (only when what the screen shows actually changed). */
+  /** Tells the screen only when what it shows changed. */
   private noteConfig(configOptions: unknown): void {
     const view = parseConfigOptions(configOptions);
     if (!view) return;
@@ -398,30 +355,25 @@ export class AgyHost {
   }
   private lastConfigKey = '';
 
-  /** Apply what the person chose for this chat, family first, then level. Nothing chosen = nothing sent (agy's own defaults stay). Throws agy's error. */
+  /** Family first, then level; nothing chosen sends nothing. Throws. */
   private async applyChoice(client: Client, sessionId: string): Promise<void> {
     const { modelId, effort } = this.options;
     if (modelId) await this.sendModel(client, sessionId, modelId);
-    // WHY only a level the family offers: a saved level may not exist on the family agy now reports (carbon has no 'xhigh').
+    // A saved level may not exist on this family.
     if (effort && this.config?.levels.some((l) => l.value === effort)) {
       this.noteConfig((await client.setConfigOption(sessionId, 'thought_level', effort)).configOptions);
     }
   }
 
-  /**
-   * Put the chat back in the mode the person chose. Called each time an agy conversation is opened behind this chat (new, resumed, reseeded,
-   * or after a Clear), because agy opens every one in Default (recorded). Throws only when the process is gone: a slow answer must not close the
-   * chat. It opens in the mode agy last reported, and if the change lands late, followMode shows and saves it.
-   * WHY the saved mode is given up when agy will not take it: the chip then says what is really on, and a later reopen must not jump from
-   * that to a mode that asks less.
-   */
+  /** agy opens every conversation in Default, so the chosen mode is reapplied. Throws only if the process is gone (a late change is
+   *  picked up by followMode). A refused mode is given up, so a later reopen never jumps to one that asks less. */
   private async restoreMode(client: Client, sessionId: string): Promise<void> {
     const mode = this.options.modeId;
     if (!mode || !this.config?.mode || mode === this.config.mode) return;
     if (this.config.modes.some((m) => m.value === mode)) {
       try { this.noteConfig((await client.setConfigOption(sessionId, 'mode', mode)).configOptions); }
       catch (error) {
-        // WHY signed out too: nothing can be sent until the person signs in, and giving the mode up for that would open the chat in another one afterwards.
+        // Signed out keeps the mode for after sign-in.
         if (isSignedOut(error) || (error instanceof AgyProcessError && error.kind !== 'timed-out')) throw error;
       }
     }
@@ -432,57 +384,43 @@ export class AgyHost {
     this.options.onModeChange?.(real);
   }
 
-  /** `adopted` runs in the SAME microtask turn as agy's answer: see setModel for why it must not wait. */
+  /** `adopted` runs in the same microtask as agy's answer (see setModel). */
   private async sendModel(client: Client, sessionId: string, modelId: string, adopted?: () => void): Promise<void> {
     const answer = await client.setConfigOption(sessionId, 'model', modelId);
     adopted?.();
     this.noteConfig(answer.configOptions);
   }
 
-  /**
-   * Switch the FAMILY of the open conversation (ACP `session/set_config_option` model). Succeeds mid-turn and the turn ends normally, so this
-   * never waits for idle. The level is never sent: agy keeps or resets it, and the new options reach the screen. On success the choice becomes
-   * the host's own model, so a revive or resume after a crash reuses it. Never throws: failure is agy's own words.
-   * WHY nothing here touches an open permission ask: the ask is agy's own pending request, answered by id, independent of the model.
-   * A chat whose process has died has nothing to ask; the choice is kept and the next start (the next send) applies it.
-   */
+  /** Switch the family; works mid-turn. The choice is reused by revive/resume; with no process it is applied at the next start.
+   *  Never throws. */
   async setModel(modelId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-    // WHY the choice is adopted inside the request's own continuation (not after change() returns): agy answers the switch and may end the running
-    // turn in the same chunk; the turn-complete line must already carry the new model, so no extra await may sit between agy's answer and adoption.
+    // Adopted inside the request's continuation, with no extra await: agy may end the turn in the same chunk and turn-complete
+    // must carry the new model.
     return this.change((client, sessionId) => this.sendModel(client, sessionId, modelId, () => this.adoptModel(modelId)), () => this.adoptModel(modelId), { adoptedBySend: true });
   }
 
-  /** Set the thinking level of the open conversation (ACP `session/set_config_option` thought_level). Same rules as setModel. */
   async setEffort(level: string): Promise<{ ok: true } | { ok: false; reason: string }> {
     return this.change(async (client, sessionId) => { this.noteConfig((await client.setConfigOption(sessionId, 'thought_level', level)).configOptions); }, () => { this.options.effort = level; });
   }
 
-  /**
-   * Put the open conversation in one of agy's own modes (ACP `session/set_config_option` mode); allowed while a turn runs, and agy
-   * confirms it at once. Accept edits counted from the next step on agy 1.5.32 (mode-midturn; never measured mid-reply on 1.6.0). Auto on
-   * 1.6.0 did NOT: every later command of that turn still asked, and only the next message asked nothing (v160-auto-midturn). Nothing changes on screen until
-   * agy's answer says so.
-   * WHY refused with no process, unlike a model: the mode decides what runs without asking, so it is never shown on a promise.
-   */
+  /** Set agy's mode, mid-turn too; nothing changes on screen until agy says so. Refused with no process, unlike a model: the mode
+   *  decides what runs without asking. */
   async setMode(modeId: string): Promise<{ ok: true } | { ok: false; reason: string; notRunning?: true }> {
     if (!this.client) return { ok: false, reason: 'Antigravity is not running for this chat.', notRunning: true };
     if (!this.config?.modes.some((m) => m.value === modeId)) return { ok: false, reason: 'Antigravity does not offer this mode.' };
     const result = await this.change(async (client, sessionId) => { this.noteConfig((await client.setConfigOption(sessionId, 'mode', modeId)).configOptions); }, () => undefined, { withOldSignIn: true });
-    // WHY "not running" when only the old sign-in's process refused: the next message starts a new one, and trying again before that cannot help.
+    // Only the next message's new process can help.
     if (!result.ok && this.stale && this.state === 'idle') return { ...result, notRunning: true };
-    // WHY: agy can answer without an error and still name another mode. That is not what the person asked for, so it is not called a success.
+    // agy can answer without error yet name another mode.
     if (result.ok && this.config?.mode !== modeId) return { ok: false, reason: `Antigravity answered, but the mode is ${this.config?.mode ?? 'unknown'}.` };
-    // WHY told during a reply only, and only for a mode measured to wait: agy 1.6.0 applies Auto from the next message (v160-auto-midturn), so
-    // for the rest of this reply it may still ask; the chip says so instead of looking as if it were already in force. Accept edits counted from
-    // the next step on agy 1.5.32 (mode-midturn; not measured mid-reply on 1.6.0), so the note would be untrue for it; Plan and Default were never measured mid-reply, so nothing is promised
-    // (grader G4). setState ends the note with the reply.
+    // agy 1.6.0 applies Auto only from the next message, so the chip says so. Accept edits and others are not measured to wait.
     if (result.ok && this.state === 'running' && MODES_FROM_NEXT_MESSAGE.has(modeId)) { this.modeLater = modeId; this.options.onSideUpdate?.({ kind: 'mode-later', mode: modeId }); }
-    // WHY cleared: Auto then another mode in the same reply; the earlier note no longer names the mode the chat is in.
+    // A later mode in the same reply drops the note.
     else if (result.ok && this.modeLater !== null) { this.modeLater = null; this.options.onSideUpdate?.({ kind: 'mode-later', mode: null }); }
     return result;
   }
 
-  /** Follow the mode agy says the chat is in. WHY not while opening: agy first reports Default, which would overwrite the saved choice. */
+  /** Not while opening: agy first reports Default, which would overwrite the saved choice. */
   private followMode(): void {
     const mode = this.config?.mode;
     if (!mode || this.state === 'starting' || mode === (this.options.modeId ?? 'default') || !this.config?.modes.some((m) => m.value === mode)) return;
@@ -490,15 +428,15 @@ export class AgyHost {
     this.options.onModeChange?.(mode);
   }
 
-  /** The level the person chose for this chat, as agy now has it (a family switch may have reset it); undefined when they never chose one. */
+  /** The chosen level as agy now has it; undefined if never chosen. */
   get chosenEffort(): string | undefined { return this.options.effort ? this.config?.level ?? this.options.effort : undefined; }
 
-  /** `withOldSignIn`: ask the running process even when the sign-in has changed since it started (the modes, unlike the models, do not depend on the account). */
+  /** `withOldSignIn`: modes do not depend on the account, so the running process is asked. */
   private async change(send: (client: Client, sessionId: string) => Promise<void>, adopt: () => void, { adoptedBySend = false, withOldSignIn = false } = {}): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (this.destroyed) return { ok: false, reason: 'This Antigravity chat was closed.' };
     const client = this.client;
     const sessionId = this.acpSessionId;
-    // WHY also with an old sign-in: the next message starts a new process, and only that one knows which models this account has.
+    // Only the next process knows this account's models.
     if ((this.state === 'dead' && !client) || (this.stale && !withOldSignIn && this.state === 'idle' && this.inFlight === 0)) { adopt(); return { ok: true }; }
     if (!client || !sessionId || this.state === 'starting') return { ok: false, reason: 'Antigravity is still starting this chat. Try again in a moment.' };
     try {
@@ -506,9 +444,9 @@ export class AgyHost {
     } catch (error) {
       return { ok: false, reason: agentWords(error) };
     }
-    // WHY checked after the answer: the process may have been replaced while we waited; the new one starts on the host's choice instead.
+    // The process may have been replaced while waiting.
     if (!adoptedBySend) adopt();
-    // WHY after adopt: a family switch can reset the level; the chosen level follows what agy now reports.
+    // A family switch can reset the level.
     if (this.options.effort && this.config?.level) this.options.effort = this.config.level;
     return { ok: true };
   }
@@ -518,20 +456,19 @@ export class AgyHost {
     this.translator.setModel(modelId);
   }
 
-  /** Idempotent. Answers open asks `cancelled`, closes the client (stdin end, kill after its grace) and leaves no child. */
+  /** Idempotent; answers open asks `cancelled` and leaves no child. */
   destroy(): Promise<void> {
     this.destroying ??= (async () => {
-      // WHY first: a message agy was already given must stay in the chat's record even though the reply it waited for never ended.
+      // First: a message agy was given stays in the record.
       this.releaseHeld();
       this.destroyed = true;
-      // WHY: agy's commands and sub-agents end with it, so a saved chat must not reopen with one still "running".
+      // Else a saved chat reopens with commands still "running".
       this.endOfProcess();
       for (const pending of [...this.awaiting]) pending.settle({ status: 'uncertain', reason: 'This chat was closed before Antigravity confirmed the message.' });
       const client = this.client;
       this.client = null;
       if (client) {
-        // WHY one macrotask hop: the client writes each ask's answer on a later microtask; closing first would drop the
-        // 'cancelled' and leave agy waiting on a card nobody can press (not a sleep: it ends as soon as the answers are written).
+        // Asks are answered on a later microtask; closing first would drop the 'cancelled' and leave agy waiting.
         if (this.hadAsks) { await new Promise<void>((resolve) => setImmediate(resolve)); this.hadAsks = false; }
         client.setRequestHandler(null);
         await client.close().catch(() => { /* benign: close() already ended stdin; a failure here leaves nothing more to clean up */ }); }
@@ -541,10 +478,7 @@ export class AgyHost {
     return this.destroying;
   }
 
-  /**
-   * Finish everything on screen that only the current process could still finish.
-   * WHY this order: no report may come in between, and a card that says why it closed must do so before the sub-agent holding it is ended.
-   */
+  /** Finish what only this process could. Order matters: closed cards say why before their sub-agent is ended. */
   private endOfProcess(): void {
     this.closeReports();
     this.cancelAsks();
@@ -557,11 +491,10 @@ export class AgyHost {
     this.reports = null;
   }
 
-  /** Close a client we are giving up on (idempotent; never throws). */
+  /** Idempotent; never throws. */
   private async discard(client: Client): Promise<void> {
     if (this.client === client) {
-      // WHY first (a Clear, or a Compact agy never answered): its open cards, the commands it left running and its sub-agents end with it.
-      // Nothing else would ever finish them, because the process that follows gets a new translator and this one is no longer listened to.
+      // Nothing else would finish this process's cards, commands and sub-agents.
       this.endOfProcess();
       this.client = null;
     }
@@ -569,29 +502,25 @@ export class AgyHost {
     await client.close().catch(() => { /* benign: it is going away either way */ });
   }
 
-  /**
-   * Send a user message. Idle: a new turn. Running: a mid-turn steer (a second `session/prompt`; ACP folds it in at the
-   * next step, and only the LAST outstanding prompt ends the turn - see AcpTranslator.endPrompt). Resolves once delivery
-   * is known, NOT when the turn ends; the turn's events stream through the callbacks.
-   */
+  /** Idle: a new turn. Running: a mid-turn steer; only the last outstanding prompt ends the turn. Resolves once delivery is known. */
   async send(text: string, attachments: AcpContentBlock[] = []): Promise<AgySendResult> {
-    // WHY refused, not folded in: the built-in assistant refuses a message while it compacts and the draft stays in the box; agy would steer it into the summary.
+    // Refused like the built-in assistant; agy would steer it into the summary.
     if (this.compacting) return { status: 'not-sent', reason: 'Antigravity is compacting this conversation.', compacting: true };
-    // WHY not joined to the turn, as a message mid-turn is: the person has just stopped that one, so this starts the next.
+    // The person just stopped that turn, so this starts the next.
     if (this.stopping) await this.stopping;
     if (this.clearing) {
       const cleared = await this.clearing;
-      // WHY not sent: the person wrote it for a fresh conversation; after a failed Clear it would land in the old one.
+      // Written for a fresh conversation; must not land in the old one.
       if (!cleared.ok) return { status: 'not-sent', reason: 'The conversation could not be cleared, so the message was not sent.' };
     }
     this.dropOldSignIn();
-    // WHY transparent: a crashed process is replaced on the user's next message, resuming agy's own memory of the chat.
+    // A crashed process is replaced on the next message.
     if (!this.destroyed && (this.state === 'dead' || this.reviving)) {
       const revived = await this.revive();
       if (!revived.ok) {
-        // WHY said in the chat: nothing was sent, so no turn exists to report it; without this the person only saw "not sent".
+        // No turn exists to report it.
         if (revived.refused) this.emit(this.translator.refusal(revived.refused));
-        // WHY `refused`: the chat is still open and works again once the folder is back; "no longer running" would send the person elsewhere.
+        // The chat stays open and works once the folder is back.
         if (revived.folderMissing) { this.emit(this.translator.folderMissing(revived.reason)); return { status: 'not-sent', reason: revived.reason, refused: true }; }
         return { status: 'not-sent', reason: revived.reason, ...(revived.needsReseed ? { needsReseed: true } : {}), ...(revived.refused ? this.refusedAs(revived.refused) : {}) };
       }
@@ -616,22 +545,19 @@ export class AgyHost {
       this.hasContent = true;
       this.translator.beginPrompt();
       this.setState('running');
-      // WHY the user's line is placed when the request is written, not at agy's answer: a real agy answers a steer only at the very end of
-      // all output. A steer that arrives while a reply streams waits for THAT reply to end (heldSteers), then goes in before the answer to it.
-      // If agy then refuses the message the line is taken back (onUndelivered), or never placed if it was still waiting.
+      // The line is placed when written, since agy answers a steer only at the end; one arriving mid-reply waits for that reply.
       if (steer && this.arrivingStep !== null) this.heldSteers.push(line);
       else this.pass(line);
       client.prompt(sessionId, [{ type: 'text', text }, ...attachments]).then(
         (result) => {
-          // WHY the answer proves delivery: for a steer it is the only proof (the running turn keeps streaming regardless).
+          // For a steer the answer is the only proof of delivery.
           this.markDelivered(pending);
           this.turnEnded(client, () => this.translator.endPrompt(result));
           if (client === this.client && result.stopReason !== 'end_turn' && result.stopReason !== 'cancelled') this.options.onTurnFailed?.();
         },
         (error: unknown) => {
           if (client !== this.client) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); return; }
-          // WHY 'not-running' is not-sent: the client refuses before writing a byte, so agy never saw the line (unlike an exit mid-write,
-          // where we cannot know). Take the line back and say so, instead of leaving a possibly-lost message as "uncertain".
+          // 'not-running': refused before any byte was written, unlike an exit mid-write.
           if (error instanceof AgyProcessError && error.kind === 'not-running') {
             this.dropHeld(pending.uuid);
             if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });
@@ -641,13 +567,12 @@ export class AgyHost {
           }
           if (error instanceof AgyProcessError) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); this.turnEnded(client, () => this.translator.promptFailed(error)); return; }
           const refusal = this.refusedAs(error);
-          // WHY retract: agy refused it, so the line we showed was never part of the conversation. One still waiting is simply never placed.
+          // agy refused it, so it was never part of the conversation.
           this.dropHeld(pending.uuid);
           if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });
           pending.settle({ status: 'not-sent', reason: agentWords(error), ...refusal });
           if (steer) {
-            // WHY not promptFailed: the turn this steer tried to join is still running and will finish normally. promptFailed would close
-            // the running tool as unfinished and add a session-error for a turn that did not fail (seen with the real agy).
+            // Not promptFailed: the running turn finishes normally.
             this.inFlight = Math.max(0, this.inFlight - 1);
             this.translator.steerRejected();
             return;
@@ -659,39 +584,33 @@ export class AgyHost {
     });
   }
 
-  /** The computer's Antigravity sign-in changed: the next message or Compact between turns goes through a fresh process (see `stale`). */
+  /** See `stale`. */
   reconnectForNextMessage(): void { this.stale = true; }
 
-  /** Between turns, let go of a process with an old sign-in; what follows then reopens the conversation as after a crash (connect() closes it). */
   private dropOldSignIn(): void {
-    // WHY only between turns: a running turn, its open cards and its sub-agents are left to finish on the process they started in.
+    // A running turn finishes on its own process.
     if (this.stale && this.state === 'idle' && this.inFlight === 0) this.setState('dead');
   }
 
-  /** agy turned a message, a Compact, a Clear or a restart down. The one place that learns "signed out" from an open chat. */
+  /** The one place an open chat learns "signed out". */
   private refusedAs(error: unknown): { refused: true; signedOut?: true } {
     if (!isSignedOut(error)) return { refused: true };
-    // WHY not when already stale: this process still held the OLD sign-in, so its refusal says nothing about the computer's sign-in now.
+    // A stale process's refusal says nothing about the current sign-in.
     if (!this.stale) { this.stale = true; this.options.onSignedOut?.(); }
     return { refused: true, signedOut: true };
   }
 
-  /**
-   * Compact the conversation by sending agy its own `/compact` (it lists that command). Nothing is written as a user message; the screens
-   * show the compacting card from `onCompaction`, and its end. Never throws. Stop works as in any turn (session/cancel). One limit,
-   * COMPACT_LIMIT_MS: agy is asked to cancel and the chat is released. Before that a living agy is never called failed, however quiet it is.
-   */
+  /** Sends agy its own `/compact`; no user message is written. Never throws. Only COMPACT_LIMIT_MS fails a living agy. */
   async compact(focus?: string): Promise<AgyControlResult> {
-    // WHY waited for: "your assistant is still working" would be false during a Clear, and its Stop would do nothing.
+    // "Still working" would be false during a Clear.
     if (this.clearing) await this.clearing;
     if (this.stopping && !this.compacting) await this.stopping;
     if (this.destroyed) return { ok: false, reason: 'not-live' };
-    // WHY reviving too: a stopped agy is restarted only for a message (or a Compact) that is already on its way and comes first.
     if (this.inFlight > 0 || this.compacting || this.clearing || this.reviving) return { ok: false, reason: 'turn-in-flight' };
     if (this.state === 'starting') return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
     if (!this.hasContent) return { ok: false, reason: 'nothing-to-compact' };
     this.dropOldSignIn();
-    // WHY claimed before anything is awaited: a message sent in the same moment must be refused, not slipped in ahead.
+    // Claimed before any await, so a message sent now is refused.
     let halt!: (why: 'stopped' | 'limit') => void;
     const halted = new Promise<'stopped' | 'limit'>((resolve) => { halt = resolve; });
     const operation = { id: randomUUID(), spoke: false, sent: false, stopped: false, halt };
@@ -715,7 +634,7 @@ export class AgyHost {
       if (this.destroyed || !client?.running || !sessionId) return ended('failed', 'not-live');
       this.inFlight += 1;
       this.translator.beginPrompt();
-      // WHY reset: reopening agy may have shown something of its own (a refused model); only what the /compact itself shows counts.
+      // Reopening may have shown something of its own.
       operation.spoke = false;
       operation.sent = true;
       this.subagents.turnBegan();
@@ -725,7 +644,7 @@ export class AgyHost {
       const first = await Promise.race([answer, halted]);
       const overLimit = typeof first === 'string';
       if (overLimit) void this.cancelTurn();
-      // WHY only `answer` is waited for: agy normally gives it at once, and when its process is replaced instead, that ends the request too.
+      // If the process is replaced instead, that ends the request too.
       const reply = typeof first === 'string' ? await answer : first;
       if ('error' in reply) {
         const { error } = reply;
@@ -748,19 +667,16 @@ export class AgyHost {
     } finally { cancelLimit(); this.compacting = null; }
   }
 
-  /** A Compact or Clear failed. WHY a card of its own when nobody is signed in: "Couldn't compact" alone would not say what to do about it. */
+  /** Signed out gets its own card: "Couldn't compact" would not say what to do. */
   private offerSignIn(error: unknown, alreadyShown = false): void {
     if (this.refusedAs(error).signedOut && !alreadyShown) this.emit(this.translator.refusal(error));
   }
 
-  /**
-   * Clear: agy has no such command, so the chat gets a NEW agy conversation (a fresh process, like opening a chat) with nothing carried over.
-   * Our own chat, its id and its saved file stay; the `context-clear` line marks where the conversation starts now. Never throws.
-   * A Clear that fails changes nothing: agy's old conversation id is kept and the next message reopens it.
-   */
+  /** agy has no clear, so: a new agy conversation in the same chat, marked by `context-clear`. Never throws; a failed Clear keeps the
+   *  old conversation. */
   clear(): Promise<AgyControlResult> {
     if (this.destroyed) return Promise.resolve({ ok: false, reason: 'not-live' });
-    // WHY the same answer: pressed twice, or on two screens, it is one Clear; refusing the second would say the assistant is still working.
+    // Pressed twice is one Clear.
     if (this.clearing) return this.clearing;
     if (this.stopping && !this.compacting) return this.stopping.then(() => this.clear());
     if (this.inFlight > 0 || this.compacting || this.reviving) return Promise.resolve({ ok: false, reason: 'turn-in-flight' });
@@ -770,9 +686,9 @@ export class AgyHost {
       try {
         await this.start();
         this.options.hadMessages = false;
-        // WHY only now: the screens clear when this line arrives, so a refused Clear never shows an empty chat that agy still remembers.
+        // Only now, so a refused Clear never shows an empty chat agy remembers.
         this.emit(this.translator.cleared());
-        // WHY a new one: the new conversation knows none of the sub-agents from before the line, so nothing may still land on their cards.
+        // The new conversation knows none of the old sub-agents.
         this.subagents = this.newSubagents();
         return { ok: true };
       } catch (error) {
@@ -783,10 +699,7 @@ export class AgyHost {
     return this.clearing;
   }
 
-  /**
-   * Every chat event goes on through here. A message waiting for the arriving reply (heldSteers) is placed just before the first event that is
-   * not more of that reply: the answer to it, a tool call, the turn's end, a crash.
-   */
+  /** A held message is placed just before the first event that is not more of the arriving reply. */
   private pass(event: TranscriptEvent): void {
     const step = arrivingStepOf(event);
     if (this.heldSteers.length > 0 && (step === null || step !== this.arrivingStep)) this.releaseHeld(event.timestamp);
@@ -797,16 +710,13 @@ export class AgyHost {
   /** Place the waiting messages, in the order they were sent. `before` = the time of the event they are placed ahead of (none when closing). */
   private releaseHeld(before?: number): void {
     const held = this.heldSteers.splice(0);
-    // WHY stamped with the next event's time, never later: a reader that orders by time (history pages, search) must keep the message ahead of
-    // the answer it sits before, and that answer was stamped when it was translated, possibly a millisecond before now. Never earlier than
-    // the line's own send time.
+    // Stamped no later than the next event, so a reader ordering by time keeps it ahead of the answer; never before its send time.
     const at = Math.min(Date.now(), before ?? Number.POSITIVE_INFINITY);
     for (const line of held) this.subagents.fromAcp({ ...line, timestamp: Math.max(line.timestamp, at) });
   }
 
   private dropHeld(uuid: string): void { this.heldSteers = this.heldSteers.filter((line) => line.uuid !== uuid); }
 
-  /** Delivered: settle the send (the user's line was already placed, or is waiting for the reply that was arriving). */
   private markDelivered(pending: PendingSend): void {
     pending.settle({ status: 'delivered', steered: pending.steer });
   }
@@ -818,18 +728,15 @@ export class AgyHost {
   private turnEnded(client: Client, translate: () => ReturnType<AcpTranslator['update']>): void {
     if (client !== this.client) return; // a dead process's late answer: processExited already reported it
     this.inFlight = Math.max(0, this.inFlight - 1);
-    // WHY asks are cancelled when no prompt is left: an ask still open once the turn has ended can no longer change anything, and the
-    // manager expires its card on the idle state change that follows.
-    // WHY before the turn's end is translated (as a crash and Stop do it): an unanswered question finishes its card in its own words, and
-    // the translator then closes only what is still open. The other way round the same card got two results.
+    // An ask open after the last prompt can change nothing. Before the turn's end is translated, or a question card gets two results.
     if (this.inFlight === 0) this.cancelAsks();
     this.emit(translate());
     if (this.inFlight === 0 && this.state === 'running') this.setState('idle');
   }
 
-  /** The person pressed Stop. The turn ends as a user-interrupt: when agy says so, or after CANCEL_WAIT_MS without it. Pressed again, it is the same Stop. */
+  /** Stop. The turn ends as a user-interrupt when agy says so, or after CANCEL_WAIT_MS. */
   stop(): boolean {
-    // WHY: a Compact that is still reopening agy has nothing to cancel there yet; without this the Stop was lost and /compact was sent anyway.
+    // A Compact still reopening agy has nothing to cancel there.
     if (this.compacting && !this.compacting.sent) { this.compacting.halt('stopped'); return true; }
     if (!this.client || !this.acpSessionId || this.state !== 'running') return false;
     if (this.compacting) this.compacting.stopped = true;
@@ -837,14 +744,10 @@ export class AgyHost {
     return true;
   }
 
-  /**
-   * Cancel the running turn, for Stop and for a Compact past its limit: agy is asked, and normally ends the turn at once. If it has not after
-   * CANCEL_WAIT_MS, the turn is ended here and the process replaced. WHY replaced: agy still holds the unanswered prompt, so a next message
-   * would be folded into it and wait too. The next message resumes the same conversation in a new process. Never rejects.
-   */
+  /** agy is asked to cancel; after CANCEL_WAIT_MS the turn is ended here and the process replaced (agy still holds the prompt, so a
+   *  next message would wait behind it). Never rejects. */
   private cancelTurn(): Promise<void> {
-    // WHY the open asks are answered `cancelled` here: ACP expects a pending request_permission to be answered when the turn is
-    // cancelled. Without it the turn ended but the card stayed open (confirmed against the real agy).
+    // ACP expects pending asks answered `cancelled`, else the card stays open.
     this.cancelAsks();
     this.stopping ??= (async () => {
       const client = this.client!;
@@ -858,7 +761,7 @@ export class AgyHost {
       if (ended || client !== this.client) return;
       const { compacting } = this;
       this.unconfirmed();
-      // Every message joined into the turn ends with it: one Stop, one ending.
+      // Joined messages end with the turn: one ending.
       while (this.inFlight > 1) { this.inFlight -= 1; this.translator.steerRejected(); }
       this.turnEnded(client, () => compacting ? this.translator.endCompaction({ stopReason: 'cancelled' }, compacting.id, compacting.spoke) : this.translator.endPrompt({ stopReason: 'cancelled' }));
       const closed = this.discard(client);
@@ -868,13 +771,13 @@ export class AgyHost {
     return this.stopping;
   }
 
-  /** Messages agy never confirmed, when its process ends or is given up on: nobody can say whether it had them. */
+  /** Messages agy never confirmed when its process goes. */
   private unconfirmed(): void {
     for (const pending of [...this.awaiting]) pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' });
   }
 
   private onNotification(n: AgyNotification): void {
-    // WHY dropped: session/load replays the whole conversation as chunks; the chat already shows it (history is ours).
+    // session/load replays the conversation, which the chat already shows.
     if (this.replaying) return;
     if (n.method !== 'session/update') { this.drift('unknown notification', n.method); return; }
     if (!isRecord(n.params)) { this.drift('unusable update', n.method); return; }
@@ -888,7 +791,7 @@ export class AgyHost {
     }
     if (!u) { this.drift('unusable update', n.method); return; }
     let translation: ReturnType<AcpTranslator['update']>;
-    // WHY caught: one malformed message must cost itself, not the chat (a throw here would land in the pipe's reader).
+    // A throw here would land in the pipe's reader: a bad message costs only itself.
     try {
       const params = n.params as unknown as AcpSessionNotification;
       translation = this.translator.update('toolCallId' in u ? { ...params, update: withShownServerName(params.update as AcpToolCallFields, this.options.tools) as AcpSessionNotification['update'] } : params);
@@ -900,7 +803,7 @@ export class AgyHost {
     this.emit(translation);
   }
 
-  /** Once per kind and process: an unknown update can stream hundreds of times a turn. */
+  /** Once per kind and process: an unknown update can stream hundreds of times. */
   private drift(what: string, type: unknown, tool?: unknown): void {
     const data = { type: String(type).slice(0, 80), ...(typeof tool === 'string' && tool ? { tool: tool.slice(0, 80) } : {}) };
     const key = JSON.stringify([what, data]);
@@ -911,7 +814,7 @@ export class AgyHost {
 
   private emit(given: ReturnType<AcpTranslator['update']>): void {
     const translation = { ...given, events: given.events.map((event) => this.inPlainWords(event)) };
-    // WHY not a result by itself: anything the compaction does itself starts with a card or text; a lone result is an earlier command finishing.
+    // A lone result is an earlier command finishing, not the compaction speaking.
     if (this.compacting && translation.events.some((e) => e.type !== 'tool-result' && e.type !== 'background-task')) this.compacting.spoke = true;
     for (const event of translation.events) this.pass(event);
     for (const event of translation.events) if (event.type === 'tool-result' && event.data.isError && event.data.toolResult === AGY_NO_ANSWER) this.gaveUpOn(event.data.toolUseId);
@@ -924,11 +827,8 @@ export class AgyHost {
     }
   }
 
-  /**
-   * The process ended. Exactly ONE session-error per death (AcpTranslator.processExited is the one reporter), then 'dead'.
-   * Sends still waiting for proof settle `uncertain`; open permission asks are answered cancelled. A death while starting
-   * is not reported here: start()/resume() reject with the cause themselves.
-   */
+  /** Exactly one session-error per death (processExited), then 'dead'; unproven sends settle `uncertain`. A death while starting is
+   *  reported by start()/resume() rejecting. */
   private onExit(client: Client, info: AgyExit): void {
     if (client !== this.client) return; // an old process, or one we closed ourselves
     this.client = null;
@@ -942,10 +842,7 @@ export class AgyHost {
     if (!wasStarting) this.emit(this.translator.processExited(info));
     this.setState('dead');
   }
-  /**
-   * agy's own requests. A permission ask becomes a card (onPermissionRequest) and waits for `respondPermission`; the
-   * client sends our return value back as the JSON-RPC result. A question goes the same way (askQuestion). Anything else is refused (-32601): the client declared no fs/terminal.
-   */
+  /** agy's own requests: asks and questions become cards; anything else is -32601 (no fs/terminal declared). */
   private onAgentRequest(client: Client, request: AgyAgentRequest): Promise<unknown> {
     if (request.method === 'elicitation/create') return this.askQuestion(client, request);
     if (request.method !== 'session/request_permission' || !isRecord(request.params) || !isRecord(request.params.toolCall)) {
@@ -953,7 +850,7 @@ export class AgyHost {
       this.drift('unanswerable request', request.method, tool);
       return Promise.reject(new AcpRpcError(-32601, `Method not found: ${request.method}`));
     }
-    if (client !== this.client || this.destroyed || this.stopping) return Promise.resolve(ASK_CANCELLED); // WHY while stopping: nothing new is asked about a turn the person ended
+    if (client !== this.client || this.destroyed || this.stopping) return Promise.resolve(ASK_CANCELLED); // while stopping, nothing new is asked about that turn
     this.firstPromptAccepted();
     const params = request.params as unknown as AcpPermissionRequest;
     let translation: ReturnType<AcpTranslator['permissionRequest']>;
@@ -962,26 +859,25 @@ export class AgyHost {
       translation = this.translator.permissionRequest(request.id, { ...params, toolCall: withShownServerName(params.toolCall, this.options.tools) });
       mcpCall = mcpCallOf(params.toolCall, this.options.tools);
     } catch {
-      // WHY cancelled: an ask that cannot be drawn cannot be judged, and cancelled is the valid answer that allows nothing.
+      // An ask that cannot be drawn cannot be judged.
       this.drift('unusable permission request', request.method, params.toolCall.name);
       return Promise.resolve(ASK_CANCELLED);
     }
     return new Promise<unknown>((resolve) => {
       const ask = translation.side.find((u) => u.kind === 'permission');
       if (!ask || ask.kind !== 'permission') { resolve(ASK_CANCELLED); return; }
-      // WHY from agy's own message, not the translated card: the card's server name is for reading; only the real one proves whose tool it is.
+      // Only agy's real server name proves whose tool it is; the card's is for reading.
       if (mcpCall) (ask.ask as AgyPermissionAsk).mcpCall = mcpCall;
-      // WHY register before emitting: a callback may answer synchronously.
+      // Register before emitting: a callback may answer synchronously.
       this.asks.set(ask.ask.requestId, { kind: 'permission', options: params.options ?? [], toolUseId: ask.ask.toolUseId, resolve });
       this.emit(translation);
     });
   }
 
-  // A streamed update or an ask proves a FIRST prompt (not a steer) was accepted. WHY an ask too: agy can ask before it streams a
-  // single chunk, and send() would then not resolve until the card is answered, leaving the composer waiting.
+  // An update or an ask proves a first prompt (not a steer) arrived; agy can ask before streaming anything.
   private firstPromptAccepted(): void { for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending); }
 
-  /** agy's `elicitation/create`: a question card (onQuestion) that waits for `respondQuestion`. A form we cannot draw is declined, and said so. */
+  /** A form we cannot draw is declined, and said so. */
   private askQuestion(client: Client, request: AgyAgentRequest): Promise<unknown> {
     if (client !== this.client || this.destroyed || this.stopping) return Promise.resolve(QUESTION_CLOSED.reply);
     this.firstPromptAccepted();
@@ -996,7 +892,7 @@ export class AgyHost {
     const specialist = this.subagents.ownerOf(asked.toolUseId);
     const ask = specialist ? { ...asked, specialist } : asked;
     return new Promise<unknown>((resolve) => {
-      // WHY register before emitting: a callback may answer synchronously.
+      // Register before emitting: a callback may answer synchronously.
       this.asks.set(ask.requestId, { kind: 'question', toolUseId: ask.toolUseId, resolve });
       this.emit({ events, side: [] });
       if (this.options.onQuestion) this.options.onQuestion(ask);
@@ -1004,7 +900,7 @@ export class AgyHost {
     });
   }
 
-  /** Answer a question card and finish it. False for an id that is not an open question. */
+  /** False for an id that is not an open question. */
   respondQuestion(requestId: string, answer: AgyQuestionAnswer): boolean {
     const ask = this.asks.get(requestId);
     if (ask?.kind !== 'question') return false;
@@ -1014,16 +910,12 @@ export class AgyHost {
     return true;
   }
 
-  /**
-   * Answer a permission card. `optionId` must be one of the options agy offered; anything else (including an unknown id)
-   * is answered `cancelled`, the one reply that is always valid and allows nothing. Returns false for an unknown/answered ask.
-   */
+  /** `optionId` must be one agy offered; anything else is answered `cancelled`, which allows nothing. False = unknown ask. */
   respondPermission(requestId: string, optionId: string | 'cancelled'): boolean {
     const ask = this.asks.get(requestId);
     if (ask?.kind !== 'permission') return false;
     this.asks.delete(requestId);
     const offered = ask.options.some((o) => o.optionId === optionId);
-    // Only the person ever picks this option: an ask that closes by itself is answered 'cancelled'.
     if (optionId === 'deny' || ask.options.some((o) => o.optionId === optionId && o.kind.startsWith('reject'))) {
       this.subagents.refused(ask.toolUseId);
       this.saidNo.add(ask.toolUseId);
@@ -1032,22 +924,14 @@ export class AgyHost {
     return true;
   }
 
-  /**
-   * A step the person said No to fails with agy's note to its model ("permission check failed … user denied permission … Do not attempt to
-   * circumvent …"). WHY only after a No pressed here: the same words after anything else (a rule, a closed card) would put a No in the
-   * person's mouth. They then read as a sub-agent's card already says it.
-   */
+  /** A refused step fails with agy's note to its model; reword it only after a No pressed here, never after a rule or closed card. */
   private inPlainWords(event: TranscriptEvent): TranscriptEvent {
     if (event.type !== 'tool-result' || !event.data.isError || !this.saidNo.has(event.data.toolUseId)) return event;
     this.saidNo.delete(event.data.toolUseId);
     return /user denied permission/i.test(String(event.data.toolResult ?? '')) ? { ...event, data: { ...event.data, toolResult: AGY_SAID_NO } } : event;
   }
 
-  /**
-   * agy failed a step because nobody answered its approval in time (agy 1.6.0: 60 s, recording v160-sub-timeout). WHY closed here and not at
-   * the end of the turn: agy has moved on, so the card's Yes would do nothing for the seconds until then. It is answered `cancelled` (agy still
-   * holds the request open until it is answered) and the card is closed for every screen.
-   */
+  /** agy 1.6.0 gives up on an unanswered approval after 60 s and moves on, so answer it `cancelled` and close the card now. */
   private gaveUpOn(toolUseId: string): void {
     for (const [id, ask] of [...this.asks]) {
       if (ask.kind !== 'permission' || ask.toolUseId !== toolUseId) continue;
@@ -1056,10 +940,9 @@ export class AgyHost {
     }
   }
 
-  /** Answer every open ask `cancelled` (destroy, crash): agy must never be left waiting on a card nobody can press. */
+  /** agy must never wait on a card nobody can press. */
   private cancelAsks(): void {
-    // WHY ||=: stop() then destroy() in one tick calls this twice; the second call sees an empty map and must not forget that
-    // answers are still waiting to be written (destroy() clears the flag once it has waited for them).
+    // ||=: stop() then destroy() calls this twice, and the second sees an empty map.
     this.hadAsks ||= this.asks.size > 0;
     for (const [id, ask] of [...this.asks]) {
       if (ask.kind === 'question') this.respondQuestion(id, QUESTION_CLOSED);

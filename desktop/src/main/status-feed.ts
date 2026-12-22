@@ -161,7 +161,6 @@ export function createStatusFeed(deps: StatusFeedDeps) {
     deliver: (payload) => { send(SESSION_SUMMARY_CHANNEL, payload); remoteServer?.broadcast({ type: SESSION_SUMMARY_CHANNEL, payload }); },
     hasAudience: statusPush.hasAudience,
     onPhoneConnected: remoteServer ? (listener) => remoteServer.onStatusChange((status) => { if (status.clientCount > 0) listener(); }) : undefined,
-    hasPhone: () => (remoteServer?.getClientCount() ?? 0) > 0,
   });
   runtime.records.onSummaryChange(() => summaryPush.notify());
 

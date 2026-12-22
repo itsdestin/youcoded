@@ -37,7 +37,7 @@ object Notifier {
             .setContentIntent(open).setAutoCancel(true).build())
     }
 
-    /** A made file the app could not open while it was off screen. WHY private (review 2026-12-13): the file's name is hidden on the lock screen; only "A file is ready" shows there. */
+    /** A file that could not open off screen. Private: the lock screen says only "A file is ready". */
     fun showFile(context: Context, view: Intent) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Assistant updates", NotificationManager.IMPORTANCE_DEFAULT))

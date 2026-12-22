@@ -1,8 +1,7 @@
 name: iOS CI
 
-# The iPhone app: builds it on a Mac, runs its unit tests and starts the whole app in an iPhone simulator
-# (ios/YouCodedUITests). WHY its own workflow, never a required check: it needs a Mac for about 20 minutes, so it runs
-# only where the iPhone's own files change, and a problem here must not hold up a desktop or Android change.
+# Builds, unit-tests and launches the iPhone app in a simulator. Never a required check: a slow Mac
+# job that must not hold up desktop or Android.
 on:
   pull_request:
     paths:
@@ -83,9 +82,7 @@ jobs:
         run: |
           xcodebuild -version
           xcrun simctl list devices available | grep -E "iPhone" | head -20
-      # WHY the flag: it adds the built-in command line's self-test to THIS simulator build only. At start-up the app runs
-      # ios/runtime/shell/conformance.json through the real Bash path and writes `SHELL_SELFTEST PASS n/n` to backend.log —
-      # the first run of the shell on the phone's own engine (no JIT, no ICU). "Check the shell self-test" below reads it.
+      # The flag adds the shell self-test to this build only; "Check the shell self-test" reads its result.
       - name: Build the page, the backend bundle and the Xcode project
         env:
           YOUCODED_IOS_SHELL_SELFTEST: '1'
@@ -106,9 +103,7 @@ jobs:
           [ -n "$NAME" ] || NAME="$(xcrun simctl list devices available | grep -oE 'iPhone [0-9A-Za-z ]+' | head -1 | sed 's/ *$//')"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "Using simulator: $NAME"
-      # WHY signed "to run locally" (identity "-") rather than unsigned: the iPhone's Keychain refuses an app with no
-      # signature at all, and the app keeps its secrets key there, so an unsigned build can only show "couldn't start".
-      # This signature needs no Apple account and is what Xcode itself uses for a simulator.
+      # Signed to run locally ("-"): the Keychain refuses an unsigned app, which then cannot start.
       - name: Build, unit-test and start the app
         run: |
           mkdir -p "$RUNNER_TEMP/ios-shots"
@@ -121,9 +116,7 @@ jobs:
             -parallel-testing-enabled NO \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= \
             2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -vE '^\s*(CompileC|SwiftCompile|SwiftDriver|Ld|CodeSign|ProcessInfoPlistFile|CpResource|Copy|builtin-|cd |export |/Applications/Xcode|\s*$)' | tail -400
-      # WHY: the self-test starts with the app and takes about a minute, but the tests above close the app as soon as
-      # they are done, which can be sooner. If no verdict is in the log yet, the app is started once more (on its own,
-      # no test attached) and given up to five minutes. The log is appended to, so an earlier verdict still counts.
+      # The tests may close the app before the self-test finishes, so start it once more if no verdict.
       - name: Let the shell self-test finish
         run: |
           verdict() { find "$HOME/Library/Developer/CoreSimulator/Devices" -name 'backend*.log' -path '*userdata*' -exec grep -lE 'SHELL_SELFTEST (PASS|DONE)' {} + 2>/dev/null | grep -q .; }
@@ -174,10 +167,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # HAND-RUN ONLY (workflow_dispatch with explore=true). Never signs anything and never touches the `macos-signing`
-  # environment. Builds OUR test copy (the cable tools, DevCable.swift) for the simulator, starts it on a fresh
-  # install and then keeps answering "plans" (ios/explore/explore.py) read from the branch ios-explore-in, putting
-  # the pictures on the branch ios-explore-out as it goes. For looking at the app on a given iOS version with no phone.
+  # Hand-run only (explore=true), signs nothing: drives a simulator from plans on the
+  # ios-explore-in branch and puts pictures on ios-explore-out (ios/explore/explore.py).
   explore:
     name: Explore the app in a simulator
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.explore }}

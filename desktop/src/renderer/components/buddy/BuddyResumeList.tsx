@@ -317,8 +317,7 @@ function basename(path: string): string {
 /** Compact age — the row has room for about six characters.
  *  WHY a short date past 7 days, not `${weeks}w` (bug fix: a session from
  *  months ago read as "60w", which nobody can place on a calendar): a date
- *  reads at a glance, same compact shape ModelProvidersPopup already uses for
- *  "installed on" dates. */
+ *  reads at a glance. */
 function relativeTime(ts: number): string {
   const mins = Math.floor((Date.now() - ts) / 60000);
   if (mins < 1) return 'now';

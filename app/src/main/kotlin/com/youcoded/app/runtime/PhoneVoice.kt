@@ -7,11 +7,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-// Read aloud with the device's own voice (card 267, read-aloud tiers, owner 2026-12-13: "their device's built-in tts engine, regardless of how good/bad"):
-// Android's TextToSpeech, offline, nothing to download. The page sends the sentences; we queue one utterance each and tell the page which sentence is
-// being spoken and when it is over. The host calls (speech:status / speech:speak / speech:stop) and the event shapes (DeviceTtsEvent in
-// desktop/src/shared/tts-types.ts) are platform-neutral so the iOS app answers the SAME calls with AVSpeechSynthesizer; the contract is written down in
-// docs/android-runtime.md -> "Device voice host contract".
+// Read aloud with the device's own voice. The host calls and events are platform-neutral so iOS can
+// answer the same ones (docs/android-runtime.md, "Device voice host contract").
 
 /** Utterance ids are "<reading>:<generation>:<sentence>:<part>". A reading id may contain colons, so the last three numbers are read from the END.
  *  WHY a generation: a phone's engine reports "done" for an utterance AFTER it was stopped; without it, the late report from a reading that was

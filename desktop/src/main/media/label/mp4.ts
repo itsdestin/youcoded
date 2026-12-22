@@ -1,12 +1,10 @@
-// MP4 label: an XMP 'uuid' box appended at the top level. Videos are large, so
-// this NEVER reads the file: it walks top-level box headers with 16-byte reads,
-// then appends the box at the end of the file.
+// MP4 label: a top-level XMP 'uuid' box appended at the end. Never reads the whole video.
 import * as fs from 'fs/promises';
 import { LabelError } from './xmp';
 
 export const XMP_UUID = Buffer.from('be7acfcb97a942e89c71999491e3afac', 'hex');
 
-/** Reads every top-level box header; throws LabelError if they do not tile the file exactly. */
+/** Throws LabelError unless the top-level boxes tile the file exactly. */
 export async function walkMp4(fh: fs.FileHandle, fileSize: number): Promise<Array<{ pos: number; size: number; type: string }>> {
   const boxes: Array<{ pos: number; size: number; type: string }> = [];
   const head = Buffer.alloc(16);
@@ -22,10 +20,10 @@ export async function walkMp4(fh: fs.FileHandle, fileSize: number): Promise<Arra
       const big = head.readBigUInt64BE(8);
       if (big > BigInt(Number.MAX_SAFE_INTEGER)) throw new LabelError('MP4 box too large');
       size = Number(big);
-      // WHY: a 64-bit box is at least its own 16-byte header; smaller is corrupt.
+      // A 64-bit box has a 16-byte header.
       if (size < 16) throw new LabelError('MP4 box size is smaller than its header');
     } else if (size === 0) {
-      // WHY refuse: "runs to end of file" would swallow a box appended after it.
+      // "Runs to end of file" would swallow an appended box.
       throw new LabelError('MP4 has a box that extends to the end of the file');
     }
     if (size < 8 || pos + size > fileSize) throw new LabelError('MP4 box sizes do not match the file');
@@ -46,7 +44,7 @@ const hasXmpBox = async (fh: fs.FileHandle, boxes: Array<{ pos: number; size: nu
   return false;
 };
 
-/** Appends the label box. Returns false (file untouched) when an XMP box is already there. `open` is injectable for tests. */
+/** False (file untouched) when already labelled. `open` is for tests. */
 export async function appendMp4Label(
   filePath: string,
   xmp: Buffer,
@@ -63,7 +61,7 @@ export async function appendMp4Label(
     XMP_UUID.copy(head, 8);
     const all = Buffer.concat([head, xmp]);
     try {
-      // WHY loop: fh.write may report fewer bytes than asked (full disk) without throwing.
+      // write may be short (full disk) without throwing.
       let done = 0;
       while (done < all.length) {
         const { bytesWritten } = await fh.write(all, done, all.length - done, original + done);
@@ -71,7 +69,7 @@ export async function appendMp4Label(
         done += bytesWritten;
       }
     } catch (e) {
-      // WHY: a half-written box would corrupt the video; cut back to the original length.
+      // A half-written box would corrupt the video.
       await fh.truncate(original).catch(() => {}); // benign: restoring the original length is best effort after a failed label write
       throw e;
     }

@@ -1,0 +1,161 @@
+// @vitest-environment jsdom
+// Settings → Remote access, driven through the real Settings panel: what it reads, what setup does and what it says.
+import React from 'react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, cleanup, act, screen, fireEvent, within } from '@testing-library/react';
+import SettingsPanel from '../src/renderer/components/SettingsPanel';
+import { AccountProvider } from '../src/renderer/state/account-context';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
+import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import { PAGES } from '../src/renderer/components/assistant-settings/pages';
+
+// The phone's tab bar is its own screen part and needs the whole app around it.
+vi.mock('../src/renderer/components/header/phone-place-nav', () => ({ PhonePlaceFoot: () => null }));
+
+const quiet = (): any => new Proxy(() => Promise.resolve(undefined), { get: (_t, k) => (k === 'then' ? undefined : quiet()), apply: () => Promise.resolve(undefined) });
+const address = 'http://100.64.0.70:9900';
+const signedOut: Record<string, unknown> = { installed: true, connected: false, state: 'signed-out', ip: null, hostname: null, url: null };
+const running: Record<string, unknown> = { installed: true, connected: true, state: 'running', ip: '100.64.0.70', hostname: 'home-laptop', url: address };
+
+function claude(remote: Record<string, any> = {}, defaults?: Record<string, any>) {
+  const fake = {
+    capabilities: DESKTOP_WINDOW_CAPABILITIES,
+    native: { supported: false },
+    social: { onPresenceEvent: () => () => {} },
+    account: { signedIn: async () => false, user: async () => null },
+    defaults: { get: vi.fn(async () => ({ skipPermissions: false, model: 'sonnet', projectFolder: '', ...defaults })), set: vi.fn(async () => ({})) },
+    remote: {
+      getConfig: vi.fn(async () => ({ enabled: true, port: 9900, hasPassword: true, clientCount: 0, keepAwakeHours: 0 })),
+      devices: { list: vi.fn(async () => []) },
+      getStatus: vi.fn(async () => ({ state: 'listening', port: 9900 })),
+      detectTailscale: vi.fn(async () => signedOut),
+      authTailscale: vi.fn(async () => ({})),
+      installTailscale: vi.fn(async () => ({ success: true })),
+      onStatus: () => () => {},
+      ...remote,
+    },
+    on: new Proxy({}, { get: () => () => () => {} }),
+    off: () => {},
+    syncSpaces: { onEvent: () => () => {} },
+    buddy: { getStatus: async () => ({ dismissed: false }), onStatusChanged: () => () => {} },
+    providers: { list: async () => [], catalog: async () => [] },
+    models: { installed: async () => [], curated: async () => [], onDownloadProgress: () => () => {} },
+    folders: { list: async () => [] },
+    search: { list: async () => [] },
+    engine: { onStatus: () => () => {} },
+  };
+  (window as any).claude = new Proxy(fake, { get: (o: any, k: string) => (k in o ? o[k] : k === 'window' ? undefined : quiet()) });
+  return fake;
+}
+
+beforeEach(() => {
+  Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true });
+  (window as any).matchMedia = (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+  (window as any).__PLATFORM__ = 'electron';
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); delete (window as any).claude; delete (window as any).__PLATFORM__; });
+
+const panel = () => (
+  <AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} /></AccountProvider>
+);
+const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const click = (name: RegExp | string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+async function openRemote() {
+  render(panel());
+  await tick(400); // the reads wait for the slide-in
+  await click(/^Remote access/);
+}
+
+describe('setup checks this computer at the end', () => {
+  it('signs in without the install question, then reports what the server says', async () => {
+    const detectTailscale = vi.fn(async () => running).mockResolvedValueOnce(signedOut).mockResolvedValueOnce(signedOut);
+    const fake = claude({ detectTailscale });
+    await openRemote();
+    await click('Sign in');
+    await tick(10);
+    expect(fake.remote.authTailscale).toHaveBeenCalled();
+    expect(fake.remote.installTailscale).not.toHaveBeenCalled();
+    expect(fake.remote.getStatus.mock.calls.length).toBeGreaterThan(1);
+    expect(screen.getByText(`This computer is listening at ${address}.`)).toBeTruthy();
+    // It stays, and the ready-state button does not paint over the answer.
+    await tick(5000);
+    expect(screen.getByText(`This computer is listening at ${address}.`)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Set up remote access' })).toBeNull();
+  });
+
+  it('installs, signs in and checks when Tailscale is missing', async () => {
+    const missing: Record<string, unknown> = { installed: false, connected: false, state: 'not-installed', ip: null, hostname: null, url: null };
+    const detectTailscale = vi.fn(async () => running).mockResolvedValueOnce(missing).mockResolvedValueOnce(missing);
+    const fake = claude({ detectTailscale });
+    await openRemote();
+    await click('Set up');
+    await click('Install');
+    await tick(10);
+    expect(fake.remote.installTailscale).toHaveBeenCalled();
+    expect(fake.remote.authTailscale).toHaveBeenCalled();
+    expect(screen.getByText(`This computer is listening at ${address}.`)).toBeTruthy();
+  });
+
+  it('a refused sign-in is shown, not walked past', async () => {
+    const fake = claude({ authTailscale: vi.fn(async () => ({ error: 'login refused' })) });
+    await openRemote();
+    await click('Sign in');
+    await tick(10);
+    expect(screen.getByText('login refused')).toBeTruthy();
+    expect(screen.queryByText(/is listening/)).toBeNull();
+    expect(fake.remote.getStatus).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the light and the reason follow the listener, not the switch', () => {
+  const failed = (reason?: string) => ({ getStatus: vi.fn(async () => ({ state: 'failed', port: 9900, reason })), detectTailscale: vi.fn(async () => running) });
+
+  it('says Not running, in words a person can act on, when the port never bound', async () => {
+    claude(failed('listen EADDRINUSE: address already in use'));
+    await openRemote();
+    expect(screen.getByText(/Not running: Another program on this computer is already using that address.*EADDRINUSE/)).toBeTruthy();
+    expect(screen.queryByText(/^Connected · Tailscale/)).toBeNull();
+  });
+
+  it('passes an unknown reason through and invents none', async () => {
+    claude(failed('something odd'));
+    await openRemote();
+    expect(screen.getByText('Not running: something odd')).toBeTruthy();
+    cleanup();
+    claude(failed());
+    await openRemote();
+    expect(screen.getByText('Not running.')).toBeTruthy();
+  });
+});
+
+describe('saved defaults do not wait for the network check', () => {
+  it('Permissions shows the saved switch while Tailscale detection has not answered', async () => {
+    claude({ detectTailscale: vi.fn(() => new Promise(() => {})) }, { skipPermissions: true });
+    render(panel());
+    await tick(400);
+    await click(/Assistant settings/);
+    await click(/Permissions/);
+    await tick(10);
+    expect((screen.getByRole('switch', { name: 'Enable skip permissions mode?' }) as HTMLInputElement).getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('the phone app honours "take me to" requests', () => {
+  it.each([['providersAutoOpen', 'cloud'], ['specialistsAutoOpen', 'specialists']] as const)('%s opens the %s page and is marked handled', async (which, page) => {
+    claude();
+    // Both pages exist only where the assistant runs natively.
+    (window as any).claude.native = { supported: true };
+    (window as any).__PLATFORM__ = 'android';
+    const handled = vi.fn();
+    const handlers = which === 'providersAutoOpen' ? { onProvidersAutoOpenHandled: handled } : { onSpecialistsAutoOpenHandled: handled };
+    render(<AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} {...{ [which]: true }} {...handlers} /></AccountProvider>);
+    await tick(400);
+    expect(handled).toHaveBeenCalled();
+    // The open page is the one its list marks as current; the label comes from the page list, so rewording is free.
+    const list = screen.getByRole('navigation');
+    expect(within(list).getByRole('button', { current: 'page' }).textContent).toBe(PAGES.find((p) => p.id === page)!.label);
+  });
+});

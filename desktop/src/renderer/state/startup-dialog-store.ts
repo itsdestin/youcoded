@@ -1,12 +1,5 @@
-// startup-dialog-store.ts — per session: is Claude Code, while the session is
-// still starting, showing a dialog that YouCoded cannot turn into buttons?
-//
-// WHY a store: usePromptDetector (which reads the terminal) sets it; the
-// "Initializing session…" screen in App reads it, so that screen can say
-// "Claude Code is asking something — answer it in terminal view" the moment
-// the dialog appears, instead of a silent hang and a vague hint six seconds
-// later. A tiny useSyncExternalStore store, per performance.md rule 3: only the
-// one screen that shows it subscribes, and only to its own session.
+// Per session: is Claude Code showing a startup dialog YouCoded cannot turn into buttons?
+// usePromptDetector sets it; the "Initializing session…" screen reads it.
 
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { useChatStore } from './chat-context';
@@ -53,57 +46,37 @@ export function useUnreadableStartupDialog(sessionId: string | null): Unreadable
 }
 
 /**
- * Is the message box (and, on touch, the terminal key row) switched off?
- *
- * WHY no trust flag (2026-11-01): the folder-trust question is an ordinary prompt
- * card now. Before the session starts this already returns true, and sends are
- * refused while ANY card is unanswered (pty-input-gate hasPendingInteraction).
- *
- * Chat view: until the session has started — a message typed then would land
- * in a startup dialog. Terminal view on a touch device (phone, remote browser):
- * that box IS the terminal's keyboard — its Send types Enter into whatever
- * Claude Code shows — so it must work BEFORE the session starts, or a startup
- * dialog the chat cannot show ("Answer in terminal view") could only be
- * Esc'd away (second review F2). Desktop terminal view types into xterm
- * directly and was never gated.
+ * Are the message box (and touch key row) off? Chat view: until started, or a message lands in
+ * a startup dialog. Touch terminal view: that box IS the terminal's keyboard, so it must work
+ * before the session starts. Desktop terminal types into xterm and is never gated.
  */
 export function composerDisabled(s: { moved: boolean; started: boolean; terminalTouch: boolean }): boolean {
   return s.moved || (!s.started && !s.terminalTouch);
 }
 
-/** The ids of listed sessions that have STARTED (host says so, or is too old
- *  to say). A window or phone that connects — or reloads — while a session is
- *  still on its startup dialogs must keep that session's chat gated and its
- *  safety net on; "it was already running" is only true once it has started. */
+/** Listed sessions that have STARTED: a window connecting during startup dialogs must keep
+ *  that chat gated. */
 export function startedIds(list: ReadonlyArray<{ id: string; awaitingStart?: boolean }>): string[] {
   return list.filter((s) => !s.awaitingStart).map((s) => s.id);
 }
 
 /**
- * Has this announced session already STARTED? A Claude Code session is announced with `awaitingStart` until its first hook; one announced without it was
- * already running (a reconnecting phone is sent every live session this way); native and shell sessions never carry it.
- * (One-core sync-fix2: only the list path read this; `session:created` did not, so a phone never marked a session it learned of on reconnect.)
- */
+ /** Claude Code sessions are announced with `awaitingStart` until their first hook. */
 export function announcedAsStarted(info: { awaitingStart?: boolean }): boolean {
   return !info.awaitingStart;
 }
 
-/** Sessions the computer's summary says have started that this screen does not yet hold as started (a phone's way to learn it for sessions it missed or does not watch). */
+/** Sessions the summary says started that this screen does not hold as started. */
 export function startedFromSummaries(summaries: Record<string, { started?: boolean } | undefined> | null, known: ReadonlySet<string>): string[] {
   if (!summaries) return [];
   return Object.keys(summaries).filter((id) => summaries[id]?.started === true && !known.has(id));
 }
 
-/** Any unanswered Claude Code prompt card in this session's chat (the "See
- *  previous messages" marker is not one), including the folder-trust question.
- *  App hides the "Initializing session…" cover while one is up: that cover sits
- *  OVER the chat, so a startup card was drawn but invisible behind it. */
+/** Any unanswered prompt card (not the "See previous messages" row): App hides the
+ *  initializing cover, which would sit over it. */
 export function usePendingPromptActive(sessionId: string | null): boolean {
-  // WHY a cached selector (2026-09-16 A1): App ran this through a whole-state
-  // subscription, so every streamed word re-rendered the shell to re-scan the
-  // timeline. The scan is keyed on the timeline array's identity — a prompt entry
-  // (or its completion) always makes a new array, a streamed word never does —
-  // and returns a boolean so the host re-renders only when the answer flips.
+  // Cached selector: keyed on the timeline array's identity, so streamed words never re-render
+  // the shell.
   const store = useChatStore();
   const cache = useRef<{ timeline: TimelineEntry[] | null; active: boolean }>({ timeline: null, active: false });
   const subscribe = useCallback((cb: () => void) => store.subscribeSession(sessionId ?? '', cb), [store, sessionId]);

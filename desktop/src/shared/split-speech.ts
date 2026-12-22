@@ -12,8 +12,8 @@ export function splitForSpeech(text: string, max: number): string[] {
   return out;
 }
 
-/** Cuts text for the built-in voice into parts it can make quickly: at commas, semicolons, colons and dashes first, then at spaces. The FIRST part may be no longer than `firstMax` (sound
- *  starts fast), every later one no longer than `max`. WHY (real-engine check 2026-12-19): on a loaded machine a 220-character part took ~30 s to make, so the first sound must come from a short one. */
+/** Cuts text for the built-in voice: at commas/semicolons/colons/dashes, then spaces. The FIRST part is at most
+ *  `firstMax` so sound starts fast (a long part can take ~30 s on a loaded machine), later ones `max`. */
 export function splitForEngine(text: string, firstMax: number, max: number): string[] {
   const clauses = text.match(/[^,;:\u2014\u2013]+[,;:\u2014\u2013]?\s*/g) ?? [text];
   const out: string[] = [];

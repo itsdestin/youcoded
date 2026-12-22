@@ -1,12 +1,6 @@
-// node-pty-box.ts — stands in for the terminal library (node-pty) inside the backend's terminal worker when the
-// program runs in the box (bridge.ts has the design). The iPhone build points the worker's `require('node-pty')`
-// here, so pty-worker.js — the submit protocol, output braking, the queue lease — runs unchanged.
-//
-// Wire, over one WebSocket per session (bridge.ts joins it to the page's end):
-//   to the box:    text JSON { t:'spawn', file, args, cwd, env, cols, rows } | { t:'resize', cols, rows }
-//                  | { t:'kill', signal } | { t:'pause' } | { t:'resume' };   binary = what is typed
-//   from the box:  text JSON { t:'spawned', pid } | { t:'exit', code, signal } | { t:'error', message };
-//                  binary = what the program prints
+// Stands in for node-pty inside pty-worker.js, over one WebSocket per session:
+//   to box:   { t:'spawn'|'resize'|'kill'|'pause'|'resume' }; binary = input
+//   from box: { t:'spawned'|'exit'|'error' }; binary = output
 import WebSocket from 'ws';
 import { StringDecoder } from 'string_decoder';
 import { workerData } from 'worker_threads';
@@ -50,10 +44,7 @@ export function spawn(file: string, args: string[], o: { cols?: number; rows?: n
     for (const cb of exit) cb({ exitCode, signal });
   };
   send(JSON.stringify({ t: 'spawn', file, args, cwd: o.cwd, env, cols, rows }));
-  // WHY the line is dialled again when it is cut with no goodbye (close code 1006; bridge.ts, LEAVING THE APP): iOS
-  // cuts connections when the app leaves the screen while the program in the box is only paused. Whether it cuts
-  // this one too (both ends are inside the app) is not known, so it is covered the same way as the page's end. The
-  // bridge keeps the session for this end's return; a line it CLOSES (the box is gone) ends the session at once.
+  // A 1006 close may be iOS leaving the app, so redial; a CLOSE from the bridge ends the session.
   const dial = (again: boolean) => {
     const s = new WebSocket(`ws://127.0.0.1:${at.port}/pty-host?token=${at.token}&id=${encodeURIComponent(at.id)}${again ? '&again=1' : ''}`);
     s.on('open', () => { ws = s; cutAt = 0; for (const m of early) s.send(m); early.length = 0; });

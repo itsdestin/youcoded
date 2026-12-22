@@ -7,21 +7,13 @@ import { agyGroupFor, type AgyUsage } from '../../shared/agy-usage';
 import type { ChatAction } from '../state/chat-types';
 import type { SyncWarning } from '../../main/sync-state';
 
-// What App hands the StatusBar, made stable across renders.
-//
-// WHY (2026-09-16 audit W21): App built the bar's `statusData` object and its
-// handlers inline in JSX, so every one of the shell's ~60 state changes — a
-// toast, a popup, a drawer — re-rendered the 1,700-line bar whether or not
-// anything it shows had changed, and React.memo on the bar could never hit.
-// The projection is memoised on the seven values the bar actually reads; the
-// slash dispatcher keeps reading the chat-state MAP through its ref (never in
-// the dependency list — chat state must not re-create the handler per token).
+// What App hands the StatusBar, memoized on what the bar reads so unrelated shell state does not re-render it. The slash
+// dispatcher reads the chat-state map through its ref, never as a dependency.
 
-/** The slice of App's status feed the bar's projection reads. */
 export interface StatusFeed<S> {
   usage: any;
   chatgptUsage: any;
-  /** The Antigravity plan's limits, one entry per model group. */
+  /** Antigravity plan limits per model group. */
   agyUsage?: AgyUsage | null;
   updateStatus: any;
   announcement: any;
@@ -33,9 +25,9 @@ export interface StatusFeed<S> {
 }
 
 export function useStatusBarData<S>(feed: StatusFeed<S>, sessionId: string | null, onChatGptPlan: boolean, isAntigravity = false) {
-  // WHY looked up here: an Antigravity limit belongs to a GROUP of models, so switching the chat's model can change which numbers are right.
+  // Antigravity limits are per model group.
   const agyFamily = useAgySide(isAntigravity ? sessionId : null).config?.family.name;
-  // WHY null, never Claude's numbers, when the group is unknown: another plan's percentages under this chat would be false.
+  // Null, never Claude's numbers, when the group is unknown.
   const usage = isAntigravity ? agyGroupFor(feed.agyUsage, agyFamily) : onChatGptPlan ? feed.chatgptUsage : feed.usage;
   const contextPercent = sessionId ? (feed.contextMap[sessionId] ?? null) : null;
   const gitBranch = sessionId ? (feed.gitBranchMap[sessionId] ?? null) : null;
@@ -47,11 +39,10 @@ export function useStatusBarData<S>(feed: StatusFeed<S>, sessionId: string | nul
   );
 }
 
-/** The bar's popup-dispatched slash commands (/usage, /config …). */
 export function useStatusBarDispatch(a: {
   sessionId: string | null;
   view: ViewMode;
-  /** The active session's provider; a native session defers UI effects to the runtime. */
+  /** A native session defers UI effects to the runtime. */
   provider: string | undefined;
   dispatch: React.Dispatch<ChatAction>;
   runSlashResult: (sid: string, result: DispatcherResult) => boolean;
@@ -61,8 +52,7 @@ export function useStatusBarDispatch(a: {
   const chatStore = useChatStore();
   return useCallback((input: string) => {
     if (!sessionId) return;
-    // Pass live timeline (drawer paths pass []) so future popup-dispatched commands
-    // that inspect history can read it without rewiring this wrapper.
+    // Live timeline, for commands that inspect history.
     const timeline = chatStore.getState().get(sessionId)?.timeline ?? [];
     const result = dispatchSlashCommand({
       raw: input,
@@ -74,10 +64,7 @@ export function useStatusBarDispatch(a: {
       callbacks,
       deferUiEffectsToRuntime: provider === 'native' || provider === 'antigravity',
     });
-    // Forward alsoSendToPty so Claude Code itself runs the command. We deliberately skip the
-    // USER_PROMPT optimistic bubble that InputBar dispatches — for /compact and /clear, the
-    // COMPACTION_PENDING / CLEAR_TIMELINE reducer actions already update the timeline, so a
-    // USER_PROMPT bubble would render redundantly alongside them.
+    // Claude Code runs the command itself. No optimistic USER_PROMPT bubble: the compaction/clear actions already update the timeline.
     runSlashResult(sessionId, result);
   }, [sessionId, view, provider, dispatch, chatStore, runSlashResult, callbacks]);
 }

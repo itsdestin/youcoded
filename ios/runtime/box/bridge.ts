@@ -1,28 +1,12 @@
-// bridge.ts — the one door between the app's backend and "the box": the small Linux computer, inside a hidden page,
-// that runs the real Claude Code on an iPhone (an iPhone app may not start programs; a page's own engine may run one).
-//
-// DESIGN (card #89), so the rest of the backend stays as it is on desktop and Android:
-//  1. The box's home folder IS the app's home folder, at the same path (fs-server.ts). Every reader of Claude Code's
-//     files (chat history, settings, sign-in, hooks) keeps working unchanged.
-//  2. A Claude Code session is still driven by the backend's own terminal worker (desktop/src/main/pty-worker.js,
-//     unchanged), run on a thread (pty-thread.ts) with the box standing in for the terminal library (node-pty-box.ts).
-//  3. One-off commands (`claude --version`, `claude auth status`) run in the box through `exec`.
-// The page connects IN to this door (a page can only dial out), on loopback, and must show the token.
-//
-// Paths:  /ctl       the page's control line (one). JSON text both ways.
-//         /fs        the shared folder (binary, fs-server.ts)
-//         /pty-host  a terminal thread's end of one session   } joined by `id`, every message passed across untouched
-//         /pty-box   the page's end of the same session       }
-//         /tunnel    one connection a program in the box made to the app (a hook script's: see `tunnel` below)
-//
-// LEAVING THE APP (Destin's iPhone, build 23: every chat ended the moment the app was left or the phone locked).
-// iOS cuts the page's connections to this door when the app goes off screen, but the box itself, and the programs
-// in it, are only paused and run on when the app is back. So a cut connection is NOT the box ending:
-//  - the page dials the control line again and says `back`; until then requests wait (`away`), for AWAY_MS at most;
-//  - a session keeps its thread's end; the page dials its end again and both sides send what they held back;
-//  - the shared folder keeps its open files per mount (`m=`), and the page sends unanswered requests again;
-//  - if iOS also took the door itself (the listening port), it is opened again on the same port (`revive`).
-// Only when the page stays away is the box taken as gone, and everything is ended as before.
+// The door between the backend and "the box", a Linux in a hidden page running real Claude Code (an
+// iPhone app may not start programs).
+// - The box's home is the app's home at the same path (fs-server.ts).
+// - Sessions use the unchanged pty-worker.js on a thread, with node-pty-box.ts.
+// - One-off commands run through `exec`. The page dials in on loopback with the token:
+//   /ctl control (JSON)   /fs shared folder   /pty-host + /pty-box (joined by id)   /tunnel
+// LEAVING THE APP: iOS cuts these connections but only pauses the box. It redials and says `back`
+// (requests wait up to AWAY_MS), sessions keep their ends and resend, the folder resends, and the port
+// is reopened (`revive`). Only a page that stays away ends everything.
 import { WebSocketServer, createWebSocketStream, type WebSocket } from 'ws';
 import type { Duplex } from 'stream';
 import { randomBytes } from 'crypto';

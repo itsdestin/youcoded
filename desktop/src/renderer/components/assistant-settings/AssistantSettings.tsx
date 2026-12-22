@@ -37,8 +37,6 @@ export interface AssistantSettingsRowProps {
   autoOpen?: boolean;
   autoOpenPage?: PageId;
   onAutoOpenHandled?: () => void;
-  /** Kept for existing callers; backend capabilities, not platform, decide page availability. */
-  platform?: 'desktop' | 'android';
 }
 
 // Q-A (Destin, 2026-09-07): "begin squeezing first. switch to phone mode only at

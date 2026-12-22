@@ -1,7 +1,4 @@
-// Pure byte writers: take a whole small file as a Buffer, return a new Buffer
-// with the XMP label inside. They never mutate the input and throw LabelError
-// when the input is not what it claims to be (writeLabel turns that into
-// "no label" and leaves the file alone).
+// Pure byte writers adding the XMP label. They never mutate the input; wrong input throws LabelError.
 import { LabelError, crc32 } from './xmp';
 
 const fail = (m: string): never => { throw new LabelError(m); };
@@ -11,7 +8,7 @@ const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 export function embedPng(buf: Buffer, xmp: Buffer): Buffer {
   if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIG)) fail('not a PNG file');
-  // iTXt: keyword NUL, compression flag 0, method 0, language NUL, translated keyword NUL, text
+  // iTXt: keyword, compression flag, method, language, translated keyword, text.
   const data = Buffer.concat([Buffer.from('XML:com.adobe.xmp\0\0\0\0\0', 'latin1'), xmp]);
   const head = Buffer.alloc(8);
   head.writeUInt32BE(data.length, 0);
@@ -25,7 +22,7 @@ export function embedPng(buf: Buffer, xmp: Buffer): Buffer {
     const len = buf.readUInt32BE(pos);
     const type = buf.toString('latin1', pos + 4, pos + 8);
     if (pos + 12 + len > buf.length) fail('PNG chunk runs past the end of the file');
-    // WHY before IDAT: decoders and metadata tools expect text chunks ahead of the pixel data.
+    // Readers expect text chunks before the pixel data.
     if (type === 'IDAT') return Buffer.concat([buf.subarray(0, pos), chunk, buf.subarray(pos)]);
     if (type === 'IEND') break;
     pos += 12 + len;
@@ -41,8 +38,7 @@ export function embedJpeg(buf: Buffer, xmp: Buffer): Buffer {
   const segLen = 2 + XMP_NS.length + xmp.length;
   if (segLen > 0xffff) fail('label too large for a JPEG segment');
   let pos = 2;
-  // WHY skip APP0: JFIF requires its APP0 to come right after SOI.
-  // WHY also Exif: readers expect an Exif APP1 first, right after SOI/JFIF.
+  // JFIF APP0 (and Exif APP1) must stay right after SOI.
   const isExif = (p: number): boolean => buf[p + 1] === 0xe1 && buf.toString('latin1', p + 4, p + 10) === 'Exif\0\0';
   while (buf[pos] === 0xff && (buf[pos + 1] === 0xe0 || isExif(pos))) {
     if (pos + 4 > buf.length) fail('JPEG segment is cut off');
@@ -67,7 +63,7 @@ function riffChunk(id: string, data: Buffer): Buffer {
   const h = Buffer.alloc(8);
   h.write(id, 0, 'latin1');
   h.writeUInt32LE(data.length, 4);
-  // WHY pad: RIFF chunks are word aligned; the pad byte is not counted in the chunk size.
+  // RIFF chunks are word aligned; the pad is not counted in the size.
   return Buffer.concat([h, data, data.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0)]);
 }
 function riffWrap(form: string, body: Buffer): Buffer {
@@ -96,8 +92,7 @@ export function embedWebp(buf: Buffer, xmp: Buffer): Buffer {
     return riffWrap('WEBP', Buffer.concat([body, xmpChunk]));
   }
 
-  // Simple file: a bare VP8 / VP8L chunk. XMP needs the extended format, so a
-  // VP8X header carrying the canvas size is put in front.
+  // Simple VP8/VP8L file: XMP needs the extended format, so put a VP8X header in front.
   let flags = 0x04;
   let w: number;
   let h: number;
@@ -127,7 +122,7 @@ export function embedWebp(buf: Buffer, xmp: Buffer): Buffer {
 // ---------- WAV ----------
 export function embedWav(buf: Buffer, xmp: Buffer): Buffer {
   const end = riffHeader(buf, 'WAVE');
-  // Walk the chunks so a file whose sizes do not line up is refused, not "fixed" into worse.
+  // A file whose sizes do not add up is refused, not made worse.
   let pos = 12;
   while (pos < end) {
     if (pos + 8 > end) fail('WAV chunk header is cut off');
@@ -135,7 +130,7 @@ export function embedWav(buf: Buffer, xmp: Buffer): Buffer {
     pos += 8 + len + (len % 2);
     if (pos > end + 1) fail('WAV chunk runs past the end of the file');
   }
-  // WHY: some writers leave off the pad after a last odd chunk; add it so _PMX starts word aligned.
+  // Some writers omit the last pad; add it so _PMX starts aligned.
   const pad = pos === end + 1 ? Buffer.alloc(1) : Buffer.alloc(0);
   return riffWrap('WAVE', Buffer.concat([buf.subarray(12, end), pad, riffChunk('_PMX', xmp)]));
 }
@@ -149,7 +144,7 @@ function fromSyncsafe(b: Buffer, o: number): number {
 }
 
 export function embedMp3(buf: Buffer, xmp: Buffer): Buffer {
-  // TXXX body: text encoding 0 (Latin-1; the packet is pure ASCII), description, NUL, value.
+  // TXXX: encoding 0 (packet is ASCII), description, NUL, value.
   const body = Buffer.concat([Buffer.from([0]), Buffer.from('XMP\0', 'latin1'), xmp]);
   const frameHead = (major: number): Buffer => {
     const h = Buffer.alloc(10);
@@ -163,8 +158,7 @@ export function embedMp3(buf: Buffer, xmp: Buffer): Buffer {
     if (buf.length < 10) fail('ID3 tag is cut off');
     const major = buf[3];
     const flags = buf[5];
-    // WHY refuse these: an extended header or unsynchronisation changes how frames are laid out;
-    // adding one blind could break the existing tag, so the file is left unlabelled instead.
+    // Extended header or unsynchronisation change the layout: leave unlabelled rather than break the tag.
     if (major !== 3 && major !== 4) fail(`ID3v2.${major} is not supported`);
     if (flags & 0xc0) fail('ID3 tag uses an extended header or unsynchronisation');
     if ((buf[6] | buf[7] | buf[8] | buf[9]) & 0x80) fail('ID3 size is not valid');
@@ -178,14 +172,14 @@ export function embedMp3(buf: Buffer, xmp: Buffer): Buffer {
     return Buffer.concat([head, frame, buf.subarray(10)]);
   }
 
-  // No tag: must at least start like MPEG audio, otherwise this is not an MP3.
+  // No tag: must at least start like MPEG audio.
   if (buf.length < 4 || buf[0] !== 0xff || (buf[1] & 0xe0) !== 0xe0) fail('not an MP3 file');
   const frame = Buffer.concat([frameHead(4), body]);
   const head = Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 4, 0, 0]), syncsafe(frame.length)]);
   return Buffer.concat([head, frame, buf]);
 }
 
-// ---------- WAV from raw PCM (Gemini speech returns bare PCM) ----------
+// ---------- WAV from raw PCM ----------
 export function pcmToWav(pcm: Buffer, sampleRate = 24000, channels = 1, bits = 16): Buffer {
   const h = Buffer.alloc(44);
   const blockAlign = (channels * bits) / 8;
@@ -201,6 +195,6 @@ export function pcmToWav(pcm: Buffer, sampleRate = 24000, channels = 1, bits = 1
   h.writeUInt16LE(bits, 34);
   h.write('data', 36, 'latin1');
   h.writeUInt32LE(pcm.length, 40);
-  // WHY pad: an odd byte count would break word alignment of any chunk added after it.
+  // Keeps later chunks word aligned.
   return Buffer.concat([h, pcm, pcm.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0)]);
 }

@@ -1,10 +1,5 @@
-// Pure (disk-free) loaders that turn a specialist definition file's raw text
-// into a SpecialistDefinition plus plain-English warnings. Two formats are
-// supported: YouCoded's own personal format (~/.youcoded/specialists/*.md)
-// and Claude Code's `.claude/agents/*.md` dialect, mapped onto the smaller
-// native tool set. Task 3 wraps these in a catalog that actually
-// reads the three folders from disk — this module never touches the
-// filesystem, so every rule here is a unit test, not an integration test.
+// Pure loaders: specialist definition text -> SpecialistDefinition plus warnings,
+// for YouCoded's own format and Claude Code's `.claude/agents/*.md`.
 import * as path from 'path';
 import { parseFrontmatter, type FrontmatterValue } from './frontmatter';
 import { wrapSpecialistPrompt } from './builtins';
@@ -12,14 +7,11 @@ import { createHash } from 'crypto';
 import { type SpecialistDefinition } from './registry';
 import { MAX_DESCRIPTION_CHARS } from './limits';
 
-// The full native tool set a child session can ever hold — 'Task' is
-// deliberately absent (see stripTaskAndAgent below): depth-by-omission is
-// the depth guard, so a specialist can never re-delegate to another one.
+// Every native tool a child can hold. 'Task' is deliberately absent: a specialist
+// can never re-delegate.
 export const NATIVE_CHILD_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'TodoWrite'] as const;
 
-// What a specialist gets when its file doesn't list `tools:` at all — read
-// access only, never a shell or an editor, so an unconfigured file can't
-// accidentally hold write/execute power.
+// No `tools:` listed means read access only, never a shell or editor.
 export const READ_ONLY_DEFAULT_TOOLS = ['Read', 'Glob', 'Grep'];
 
 export const DEFAULT_REPORT_BUDGET_TOKENS = 2000;
@@ -27,8 +19,7 @@ export const DEFAULT_REPORT_BUDGET_TOKENS = 2000;
 export type LoadedDefinition = {
   definition: SpecialistDefinition;
   warnings: string[];
-  // Only set when the description was actually cut for MAX_DESCRIPTION_CHARS
-  // — Settings shows this; the Task tool never sees it.
+  // Set only when the description was cut; shown in Settings, never in the Task tool.
   fullDescription?: string;
 };
 export type DefinitionLoad = { ok: true; value: LoadedDefinition } | { ok: false; error: string };
@@ -39,18 +30,12 @@ function toolWord(count: number): string {
   return count === 1 ? 'tool' : 'tools';
 }
 
-// Subject-verb agreement for the "N tools ... don't/doesn't exist" and
-// "N tools ... was/were removed" warnings below — a single stripped tool
-// must not read "1 tool ... don't exist", which is what a plural-only
-// template would produce.
+// Singular/plural agreement for the warnings below.
 function agree(count: number, singular: string, plural: string): string {
   return count === 1 ? singular : plural;
 }
 
-// WHY: Task/Agent are stripped everywhere, unconditionally — depth-by-omission
-// is the depth guard for this whole feature. A specialist that could hire
-// another specialist would let one hire fan out without limit or parent
-// visibility.
+// Task/Agent are stripped unconditionally: omission is the depth guard.
 const TASK_STRIPPED_WARNING = 'specialists can’t hire specialists — Task was removed';
 
 function stripTaskAndAgent(tools: string[]): { kept: string[]; hadTaskOrAgent: boolean } {
@@ -70,16 +55,10 @@ function asStringList(value: FrontmatterValue | undefined): string[] | undefined
   if (value === undefined) return undefined;
   if (Array.isArray(value)) return value;
   if (typeof value === 'string') {
-    // Fix (review): a blank scalar (`tools:` with nothing after the colon —
-    // a plausible half-finished edit) must read as OMITTED, not as an
-    // explicit empty list. Returning [] here made every caller's
-    // `=== undefined` fallback check never fire, so a blank `tools:` line
-    // silently produced a specialist with no tools and no warning at all.
-    // A genuinely explicit `tools: []` never reaches this branch — the
-    // frontmatter parser already turns `[]` into a real array, handled above.
+    // A blank `tools:` must read as OMITTED, or the specialist silently gets no tools.
+    // An explicit `[]` is already an array, handled above.
     if (value.trim() === '') return undefined;
-    // CC's `tools:` is a comma-separated string (`tools: Read, Grep, Bash`);
-    // also accept a value the frontmatter parser already turned into a list.
+    // CC's `tools:` is a comma-separated string; also accept a parsed list.
     return value.split(',').map((s) => s.trim()).filter((s) => s.length > 0);
   }
   return undefined; // { nested: true } — not a usable tool list
@@ -96,10 +75,8 @@ function parseNumeric(value: FrontmatterValue | undefined): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-// charter is DERIVED from the mapped tools, never declared. WHY: spec §3 —
-// a file must not be able to claim read-only while holding a shell. Any of
-// Write/Edit/Bash makes the specialist read-write; everything else is
-// read-only.
+// charter is DERIVED from the tools, never declared: a file must not claim
+// read-only while holding a shell. Write/Edit/Bash means read-write.
 export function deriveCharter(tools: readonly string[]): 'read-only' | 'read-write' {
   return tools.some((t) => t === 'Write' || t === 'Edit' || t === 'Bash') ? 'read-write' : 'read-only';
 }
@@ -109,9 +86,7 @@ export function slugifyId(name: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  // WHY: a name with no a-z/0-9 at all (e.g. 代码审查) used to slugify to '',
-  // which the assistant can never address, and two such files collided. Give
-  // it a stable id derived from the name so it works and stays distinct.
+  // A name with no a-z/0-9 (e.g. 代码审查) would slugify to '' and collide.
   if (slug === '' && name.trim() !== '') {
     return 'agent-' + createHash('sha256').update(name.trim()).digest('hex').slice(0, 8);
   }
@@ -124,9 +99,8 @@ function filenameStem(filePath: string): string {
   return ext ? base.slice(0, -ext.length) : base;
 }
 
-// Cuts a description to MAX_DESCRIPTION_CHARS with a trailing ellipsis, only
-// when it actually exceeds the cap. WHY: every offered description is text
-// in the Task tool on every turn, and a repo's file controls it.
+// Capped because every offered description is in the Task tool each turn, and a
+// repo's file controls it.
 function capDescription(description: string): { description: string; fullDescription?: string; warning?: string } {
   if (description.length <= MAX_DESCRIPTION_CHARS) {
     return { description };
@@ -151,23 +125,16 @@ function mapModelPreference(
     return { modelPreference: mapped };
   }
   return {
-    // WHY an unrecognized value stays unset: manufacturing `parent` here
-    // turns invalid frontmatter into permission to inherit an expensive model.
+    // An unrecognized value stays unset: defaulting to `parent` would inherit an
+    // expensive model.
     warning: `model: "${raw.trim()}" isn't recognized — using the automatic Budget model`,
   };
 }
 
-// ---------------------------------------------------------------------------
-// Personal format (~/.youcoded/specialists/*.md)
-// ---------------------------------------------------------------------------
+// --- Personal format (~/.youcoded/specialists/*.md) ---
 
-/** D2 (2026-08-26): the definition file's identity for permission purposes.
- *  Hashed from the EXACT bytes that were parsed, not from mtime/size — a
- *  touch must not invalidate a grant, and an edit that changes one character
- *  of `tools:` must. Truncated to 12 hex chars: this is a change detector, not
- *  a secret, and it has to sit inside a subject a human may read in Settings.
- *  A collision would have to be deliberately constructed by someone who can
- *  already write the file, at which point they can simply edit it in place. */
+/** Identity for permission grants, hashed from the exact parsed bytes (a touch
+*  keeps a grant; any edit drops it). A change detector, not a secret. */
 export function definitionFingerprint(raw: string): string {
   return createHash('sha256').update(raw, 'utf8').digest('hex').slice(0, 12);
 }
@@ -191,22 +158,13 @@ export function loadPersonalDefinition(filePath: string, raw: string): Definitio
 
   const stem = filenameStem(filePath);
   const name = asString(data.name) ?? stem;
-  // Fix (review, same shape as the blank `tools:` bug above): a blank `id:`
-  // (nothing after the colon) parses to the empty string via parseFrontmatter,
-  // and asString('') stays '' rather than undefined — so the filename-stem
-  // fallback below never fired, and a half-finished `id:` line silently
-  // produced `id: ''` with no warning. Treat a blank explicit id the same as
-  // an omitted one.
+  // A blank `id:` parses as '', so treat it as omitted.
   const explicitIdRaw = asString(data.id);
   const explicitId = explicitIdRaw !== undefined && explicitIdRaw.trim() === '' ? undefined : explicitIdRaw;
   const idSource = explicitId ?? stem;
   const id = slugifyId(idSource);
-  // WHY: every other transform in this file warns when it changes what the
-  // user typed — a silently-rewritten id broke that pattern. The id has to
-  // stay slugified (it becomes part of a permission key and shows up in the
-  // model's tool list, so it has to be a safe string), but only warn when
-  // slugifying actually changed something the user explicitly set, not the
-  // filename-stem fallback.
+  // The id must be safe (permission key, model's tool list); warn only when an
+  // explicitly set one was changed.
   if (explicitId !== undefined && id !== explicitId) {
     warnings.push(
       `id: "${explicitId}" was changed to "${id}" — ids can only use lowercase letters, numbers, and dashes, since this becomes part of a permission name and shows up in your assistant's tool list. Edit the file if you'd rather use something else.`,
@@ -248,8 +206,7 @@ export function loadPersonalDefinition(filePath: string, raw: string): Definitio
   );
   if (modelWarning) warnings.push(modelWarning);
 
-  // Legacy `stepCap` is intentionally ignored so existing personal files keep
-  // loading after the per-specialist step-limit contract was removed.
+  // Legacy `stepCap` is ignored so existing files keep loading.
   let reportBudgetTokens = DEFAULT_REPORT_BUDGET_TOKENS;
   if (data.reportBudgetTokens !== undefined) {
     const n = parseNumeric(data.reportBudgetTokens);
@@ -274,8 +231,7 @@ export function loadPersonalDefinition(filePath: string, raw: string): Definitio
     modelPreference,
     reportBudgetTokens,
     source: 'personal',
-    // ~/.youcoded/specialists/ is the user's own folder by construction, so a
-    // grant on it is allowed to travel across projects (D2).
+    // The user's own folder, so a grant may travel across projects.
     grantScope: 'user',
     fingerprint: definitionFingerprint(raw),
   };
@@ -283,14 +239,10 @@ export function loadPersonalDefinition(filePath: string, raw: string): Definitio
   return { ok: true, value: { definition, warnings, fullDescription } };
 }
 
-// ---------------------------------------------------------------------------
-// Claude Code format (.claude/agents/*.md, user-level and project-level)
-// ---------------------------------------------------------------------------
+// --- Claude Code format (.claude/agents/*.md) ---
 
-// `grantScope` is REQUIRED and has no default on purpose: this one loader reads
-// both ~/.claude/agents (the user's own -> 'user') and <cwd>/.claude/agents
-// (shipped inside a repo -> 'project'), and only the caller knows which folder
-// it opened. A default here would silently pick a width for the wrong folder.
+// `grantScope` is required with no default: this loader reads both the user's folder
+// ('user') and a repo's ('project'), and only the caller knows which.
 export function loadClaudeCodeDefinition(
   filePath: string,
   raw: string,
@@ -315,7 +267,7 @@ export function loadClaudeCodeDefinition(
 
   const descriptionRaw = asString(data.description) ?? '';
 
-  // --- tools (§3.2 mapping table) ---
+  // --- tools ---
   const requestedTools = asStringList(data.tools);
   let allowedTools: string[];
   if (requestedTools === undefined) {
@@ -325,12 +277,8 @@ export function loadClaudeCodeDefinition(
     const { kept: withoutTaskAgent, hadTaskOrAgent } = stripTaskAndAgent(requestedTools);
     if (hadTaskOrAgent) warnings.push(TASK_STRIPPED_WARNING);
 
-    // Anything past this point that isn't native and isn't MultiEdit covers
-    // both the §3.2-named tools (NotebookEdit, KillShell, BashOutput,
-    // SlashCommand, Skill, ExitPlanMode, AskUserQuestion, ListMcpResources,
-    // any mcp__*) and any other CC tool name this file might use — a helper
-    // here has no skills/MCP and asks route to the parent, so none of them
-    // can ever be honored.
+    // Everything left (NotebookEdit, Skill, mcp__*, …) can never be honored: helpers
+    // have no skills or MCP.
     let hadMultiEdit = false;
     const kept: string[] = [];
     const unavailable: string[] = [];
@@ -364,20 +312,17 @@ export function loadClaudeCodeDefinition(
   });
   if (modelWarning) warnings.push(modelWarning);
 
-  // Legacy `maxTurns` is intentionally ignored so existing Claude Code agent
-  // files keep loading after the per-specialist step-limit contract was removed.
+  // Legacy `maxTurns` is ignored so existing files keep loading.
 
   // reportBudgetTokens has no CC frontmatter equivalent — always the default.
   const reportBudgetTokens = DEFAULT_REPORT_BUDGET_TOKENS;
 
   // --- ignored/warned-about fields ---
-  // permissionMode: any value is ignored, but silently honoring it would let
-  // a file's `bypassPermissions` look respected when it isn't — warn instead.
+  // Warn on permissionMode, so `bypassPermissions` does not look respected.
   if (data.permissionMode !== undefined) {
     warnings.push('permissionMode is ignored — helpers ask through the assistant, and approving the hire is the grant');
   }
-  // color/memory: ignored silently — purely cosmetic/CC-internal, nothing a
-  // native specialist can honor or that changes its behavior.
+  // color/memory are cosmetic: ignored silently.
   if (data.hooks !== undefined || data.skills !== undefined) {
     warnings.push('hooks/skills in this file don’t run for helpers');
   }
@@ -403,15 +348,9 @@ export function loadClaudeCodeDefinition(
   return { ok: true, value: { definition, warnings, fullDescription } };
 }
 
-// ---------------------------------------------------------------------------
-// Starter file — written into ~/.youcoded/specialists/ the first time that
-// folder is created (Task 3, via NativeHome.ensureTextFile). Its job is
-// dual: it's a working example that loads with zero warnings, AND it's the
-// plain-English documentation for every field this format accepts, since
-// the frontmatter parser has no comment syntax to hang inline notes off of
-// — so the explanation lives in the body instead, ahead of the placeholder
-// instructions.
-// ---------------------------------------------------------------------------
+// --- Starter file ---
+// Written when the personal folder is first created. A working example with no
+// warnings, and the docs for every field (frontmatter has no comment syntax).
 
 export const STARTER_FILE_NAME = 'example.md';
 

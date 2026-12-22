@@ -1,9 +1,4 @@
-// session-channel-types.ts — the request/response rows of the session:*, session-naming:* and
-// transcript:* channels that live in the channel table (one-core R3-4).
-//
-// WHY a file of its own (2026-09-30 one-core R3-4): backend-contract.ts is past its line budget;
-// like marketplace-channel-types.ts and sync-channel-types.ts, ChannelTypes extends this so a
-// row is still found by name through ChannelTypes.
+// Request/response rows of the session:*, session-naming:* and transcript:* channels; ChannelTypes extends this.
 import type {
   SessionInfo, SessionCreateResult, SessionMetaResult, PastSession, ReopenEntry,
   TranscriptPageRequest, TranscriptPageResult,
@@ -31,7 +26,7 @@ export interface SessionChannelTypes {
   'session:switch': { request: { sessionId: string }; response: { ok: true } };
   'session:claude-control': { request: { sessionId: string; request: ClaudeControlRequest }; response: ClaudeControlResult };
   // Terminal traffic: fire-and-forget on every door.
-  'session:input': { request: { sessionId: string; text: string; /** a typed chat command (R5-4a); accepted but unread since 2026-10-22, the divider comes from the transcript */ notice?: 'model-switch'; /** the phone's id for this send, so it can ask later whether the computer got it (R5-4b) */ sendId?: string }; response: void };
+  'session:input': { request: { sessionId: string; text: string; /** a typed chat command; accepted but unread, the divider comes from the transcript */ notice?: 'model-switch'; /** the phone's id for this send, so it can ask later whether the computer got it */ sendId?: string }; response: void };
   'session:resize': { request: { sessionId: string; cols: number; rows: number }; response: void };
   'session:terminal-ready': { request: { sessionId: string }; response: void };
   // Terminal flow control (desktop window only; a phone's copy is refused silently, so a slow phone can never brake the desktop's program).
@@ -39,15 +34,14 @@ export interface SessionChannelTypes {
   'session:terminal-repaint': { request: { sessionId: string }; response: void };
   'session:menu-lock': { request: { sessionId: string; holder: string; action: 'acquire' | 'release' }; response: boolean };
   // Browsing and history.
-  // includeOpen: also list the chats open right now, marked `open` (a page's chat list; spec 2026-10-16).
+  // includeOpen: also list the chats open right now, marked `open` (a page's chat list).
   'session:browse': { request: { includeOpen?: boolean } | void; response: PastSession[] };
   'transcript:page': { request: TranscriptPageRequest; response: TranscriptPageResult };
-  // The one way a screen is filled (one-core R5-2): see main/session-open.ts for the ask and the answer.
+  // The one way a screen is filled: see main/session-open.ts.
   'session:open': { request: OpenRequest; response: OpenReply };
-  // End a phone's watch of one session (one-core R5-3). `session:open` is what starts a watch; there is no separate "watch" call, because a
-  // watch without a fill would deliver events onto a conversation the phone has no history for.
+  // `session:open` starts a watch; there is no separate "watch" call, which would deliver events with no history.
   'session:unwatch': { request: { sessionId: string }; response: { ok: true } };
-  // "Did the computer get my message?" (one-core R5-4b): what the record knows about sends a screen has no echo for.
+  // "Did the computer get my message?"
   'session:send-outcomes': { request: { sessionId: string; ids: string[]; epoch?: string }; response: SendOutcomesReply };
   // Tags, notes, flags and names.
   'session:set-flag': { request: { sessionId: string; flag: string; value: boolean }; response: SessionWriteResult };

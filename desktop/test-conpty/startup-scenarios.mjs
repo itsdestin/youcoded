@@ -1,31 +1,7 @@
-// startup-scenarios.mjs — every Claude Code startup situation the app has to
-// cope with, as data. capture-startup-dialogs.mjs records each one;
-// check-startup-drift.mjs re-records them against another Claude Code and
-// compares. Add a scenario here when you learn of a new startup dialog.
-//
-// Fields:
-//   folder   'plain' | 'home' (the temp HOME itself) | 'git' — where claude starts
-//   trusted  pre-mark the folder as trusted in the temp ~/.claude.json
-//   args     extra claude arguments
-//   files    { relPath: content } written into the folder first
-//   auth     true = needs the access-token copy (skipped with --no-auth, e.g. in CI)
-//   fresh    true = a brand-new install: do NOT mark onboarding complete, so Claude
-//            Code shows the theme picker and the sign-in method screen first.
-//            (A "Security notes" screen follows sign-in and cannot be reached
-//            signed-out, so it is covered only by hand-written screens in tests.)
-//   cols/rows terminal size
-//   steps    what to do with each dialog, in order:
-//              { pick: '<exact option label>' }  arrows (verified) then Enter
-//              { keys: '<bytes>', expect: 'stays' }  type keys; the dialog must NOT change
-//              { keys: '\u001b' }                 type keys (e.g. Esc) and let it act
-//              { record: true }                  record it, answer nothing, stop
-//              { screen: true, keys?: '<bytes>' } a first-install screen (no footer, so
-//                                                 not a "dialog"): wait until its question
-//                                                 and options hold still, record them, then
-//                                                 optionally type keys. Last step = recorded, never answered.
-//   until    'main-prompt' (wait for Claude Code's input box) | 'exit' | 'none'
-//
-// None of these sends a message to a model: they stop at, or before, the input box.
+// Every Claude Code startup situation, as data. Fields: folder ('plain'|'home'|'git'), trusted, args,
+// files, auth (needs the token copy), fresh (first install; its post-sign-in screen is unreachable),
+// cols/rows, until ('main-prompt'|'exit'|'none'), steps: {pick} | {keys, expect:'stays'} | {keys} |
+// {record:true} | {screen:true, keys?}. No scenario sends a message.
 
 const MCP_ONE = JSON.stringify({ mcpServers: { demo: { command: 'node', args: ['server.js'] } } });
 const MCP_TWO = JSON.stringify({
@@ -72,10 +48,7 @@ export const SCENARIOS = [
   { name: 'bypass-untrusted-signed-in', folder: 'plain', auth: true, args: ['--dangerously-skip-permissions'], steps: [TRUST_YES, BYPASS_YES], until: 'main-prompt' },
 ];
 
-// First install (WHY: on 2026-11-01 a fresh phone install hung on "Initializing
-// session…" because of these screens, and nothing watched them). Accepts the
-// default theme with Enter, then records the sign-in method screen WITHOUT
-// answering it — no sign-in is ever started, no credential is copied, no model is called.
+// First install: accept the theme, record the sign-in screen, never answer it.
 const FIRST_INSTALL_STEPS = [{ screen: true, keys: '\r' }, { screen: true }];
 SCENARIOS.push(
   { name: 'first-install', folder: 'plain', fresh: true, steps: FIRST_INSTALL_STEPS, until: 'none' },

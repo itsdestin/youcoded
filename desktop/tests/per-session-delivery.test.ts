@@ -218,7 +218,7 @@ describe('the summary reaches every phone, whatever it watches, and promptly', (
     const [a, b] = h.phones;
     h.watch(a, 's0');
     const push = startSessionSummaryPush({
-      records: h.records, hasAudience: () => true, hasPhone: () => true,
+      records: h.records, hasAudience: () => true,
       deliver: (payload) => h.server.broadcast({ type: 'session:summary', payload }),
     });
     h.records.onSummaryChange(() => push.notify());
@@ -239,7 +239,7 @@ describe('the summary reaches every phone, whatever it watches, and promptly', (
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const h = await scriptedHost({ phones: 1 });
     const deliver = vi.fn();
-    const push = startSessionSummaryPush({ records: h.records, hasAudience: () => true, hasPhone: () => true, deliver });
+    const push = startSessionSummaryPush({ records: h.records, hasAudience: () => true, deliver });
     h.records.onSummaryChange(() => push.notify());
     deliver.mockClear();
     h.turn('s1', 'a'); // assistant text: hasHistory flips
@@ -256,19 +256,16 @@ describe('the summary reaches every phone, whatever it watches, and promptly', (
     push.stop(); h.stop();
   });
 
-  it('a change reaches the windows within milliseconds with no phone connected, and nothing is built when nobody is there', async () => {
+  it('a change reaches the windows within milliseconds with no phone connected, minimised or not; the timer alone sends nothing then', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const h = await scriptedHost({ phones: 0 });
     const deliver = vi.fn();
-    let windows = false;
-    const push = startSessionSummaryPush({ records: h.records, hasAudience: () => windows, hasPhone: () => false, deliver });
+    const push = startSessionSummaryPush({ records: h.records, hasAudience: () => false, deliver });
     h.records.onSummaryChange(() => push.notify());
     h.turn('s1', 'a');
     await vi.advanceTimersByTimeAsync(60);
-    expect(deliver).not.toHaveBeenCalled();
-    windows = true;
-    h.publish('s2', 'transcript:event', { type: 'user-message', sessionId: 's2', uuid: 'u9', timestamp: 2, data: { text: 'go' } });
-    await vi.advanceTimersByTimeAsync(60);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(deliver).toHaveBeenCalledTimes(1);
     push.stop(); h.stop();
   });
@@ -297,7 +294,7 @@ describe('bytes to a phone with ten busy conversations', () => {
     const [a] = h.phones;
     for (const sid of watched) h.watch(a, sid);
     const push = startSessionSummaryPush({
-      records: h.records, hasAudience: () => true, hasPhone: () => true,
+      records: h.records, hasAudience: () => true,
       deliver: (payload) => h.server.broadcast({ type: 'session:summary', payload }),
     });
     h.records.onSummaryChange(() => push.notify());

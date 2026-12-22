@@ -54,7 +54,7 @@ export async function processStartTime(pid: number): Promise<string | null | und
 }
 
 /** WHY not `tasklist`: parsing its English "No tasks" text read a dead process as alive on every other Windows language. */
-export function pidExists(pid: number): boolean {
+function pidExists(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
   catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
 }

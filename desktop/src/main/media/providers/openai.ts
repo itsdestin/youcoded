@@ -1,6 +1,4 @@
-// OpenAI pictures via the Images API (generations; edits when a picture is attached).
-// Docs: https://developers.openai.com/api/docs/guides/image-generation
-//       (sizes: multiples of 16, ratio within 1:3..3:1, 655,360..8,294,400 pixels for the 2.5 models)
+// OpenAI pictures, Images API: developers.openai.com/api/docs/guides/image-generation.
 import { MediaProviderError } from '../errors';
 import { computeOpenAiCost } from '../catalog';
 import type { PictureAspect, PictureRequest, PictureResult } from '../types';
@@ -8,7 +6,7 @@ import { describeFailure, failureStatus, fromBase64, sendOnce, toPicture, tryJso
 
 const OPENAI_BILLING_URL = 'https://platform.openai.com/settings/organization/billing/overview';
 
-/** All sizes satisfy the documented custom-size rules. */
+/** Satisfy the custom-size rules (multiples of 16, ratio and pixel limits). */
 const OPENAI_SIZES: Record<PictureAspect, string> = {
   '1:1': '1024x1024', '16:9': '1536x864', '9:16': '864x1536', '4:3': '1536x1152', '3:4': '1152x1536',
 };
@@ -21,8 +19,7 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
     url = 'https://api.openai.com/v1/images/edits';
     const form = new FormData();
     form.set('model', req.model); form.set('prompt', req.prompt); form.set('size', size); form.set('n', '1'); form.set('quality', 'medium');
-    // WHY no Content-Type header: fetch must add the multipart boundary itself.
-    // WHY a typed filename: OpenAI picks the decoder from the upload's name/type.
+    // No Content-Type: fetch adds the multipart boundary. OpenAI picks the decoder from the filename/type.
     const ext = req.inputImage.mime === 'image/jpeg' ? 'jpg' : req.inputImage.mime === 'image/webp' ? 'webp' : 'png';
     form.set('image[]', new Blob([req.inputImage.bytes as BlobPart], { type: req.inputImage.mime }), `input.${ext}`);
     body = form;
@@ -39,7 +36,7 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
   if (failed !== null) {
     const err = parsed?.error; const code: string | undefined = typeof err?.code === 'string' ? err.code : undefined;
     const detail = describeFailure(failed, text, parsed, req.key);
-    // Only codes/messages OpenAI itself states.
+    // Only what OpenAI itself states.
     if (code === 'organization_must_be_verified' || /organization must be verified/i.test(String(err?.message ?? ''))) {
       throw new MediaProviderError('not-set-up', 'OpenAI needs this account verified before it will make pictures.', detail);
     }

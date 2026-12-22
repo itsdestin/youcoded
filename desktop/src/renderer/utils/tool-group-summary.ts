@@ -4,26 +4,19 @@ import { toolOutcome } from './tool-outcome';
 import { isSessionMessage } from '../components/management-labels';
 import { appToolOf } from './app-tool-words';
 
-// Plain-language headline for a collapsed tool group (2+ tool calls sharing
-// one bubble). Replaces the raw "N tools (Bash, Write) — all complete" line
-// with a sentence naming what actually happened, per Destin's 2026-09-06
-// tool-group-readability questions deck (Q1-Q5, all picked their recommended
-// option — see docs/archive/design/2026-09-06-tool-group-readability/).
+// Plain-language headline for a collapsed tool group (2+ calls in one bubble), e.g.
+// "created 2 files and ran 3 commands".
 
 interface KindPhrasing {
   /** Everything in this bucket has finished (success or failure) — past tense. */
   done: (count: number) => string;
   /** At least one item in this bucket is still running — gerund. */
   active: (count: number) => string;
-  /** Every item in this bucket failed or was refused. WHY (Destin, after-walkthrough Q-shared-words): a refused new file read "Created a
-   *  file". Only the kinds whose done words claim a change to the person's files have it; the rest keep their words and the "— N failed". */
+  /** Every item failed or was refused; only kinds whose done words claim a change need it. */
   notDone?: (count: number) => string;
 }
 
-// Q4a: name the outside service when we already show a friendly name for it
-// elsewhere in the app; a slug with no entry here still gets title-cased
-// rather than falling to the generic "a tool" (that's reserved for a
-// genuinely nameless server).
+// Friendly MCP server names; unlisted slugs are title-cased.
 const FRIENDLY_MCP_SERVER: Record<string, string> = {
   gmail: 'Gmail',
   'google-services': 'Google',
@@ -46,8 +39,7 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: (n) => (n === 1 ? 'read a file' : `read ${n} files`),
     active: (n) => (n === 1 ? 'reading a file' : `reading ${n} files`),
   },
-  // Antigravity reading its own tool descriptions and screenshots (main/agy/acp-translator.ts OWN_FILES_TOOL). No count: it is not work on
-  // the person's files.
+  // Antigravity reading its own files: not work on the person's files, so no count.
   [OWN_FILES]: { done: () => 'looked in its own files', active: () => 'looking in its own files' },
   Write: {
     done: (n) => (n === 1 ? 'created a file' : `created ${n} files`),
@@ -89,9 +81,7 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: (n) => (n === 1 ? 'ran a sub-agent' : `ran ${n} sub-agents`),
     active: (n) => (n === 1 ? 'running a sub-agent' : `running ${n} sub-agents`),
   },
-  // Managing helpers and background work (2026-10-22, Destin: a status check or a note
-  // "still reports as 'hiring specialist', which makes it seem like were adding a new
-  // subagent when we arent"). Each management call is its own kind (callKindKey below).
+  // Managing helpers and background work: a status check or note must not read as a hire.
   'specialist-check': {
     done: (n) => (n === 1 ? 'checked on its specialists' : `checked on its specialists ${n} times`),
     active: () => 'checking on its specialists',
@@ -104,8 +94,7 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: (n) => (n === 1 ? 'resumed a specialist' : `resumed ${n} specialists`),
     active: (n) => (n === 1 ? 'resuming a specialist' : `resuming ${n} specialists`),
   },
-  // A task_id call still in flight: only its result says note or resume, and the card itself
-  // may already say "Resuming" from the target's state — so the headline names neither (review F8).
+  // A task_id call in flight: only its result says note or resume, so name neither.
   'specialist-followup': {
     done: (n) => (n === 1 ? 'followed up with a specialist' : `followed up with specialists ${n} times`),
     active: (n) => (n === 1 ? 'following up with a specialist' : `following up with specialists ${n} times`),
@@ -154,25 +143,22 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: () => 'put together a plan',
     active: () => 'putting together a plan',
   },
-  // TaskCreate/TaskUpdate share one bucket (kindKey below) — "updated its
-  // to-do list" twice in one sentence would read like a bug, not two facts.
+  // TaskCreate/TaskUpdate share one bucket.
   todo: {
     done: () => 'updated its to-do list',
     active: () => 'updating its to-do list',
   },
-  // max_steps/doom_loop: synthetic permission asks, not real tool calls
-  // (harness-session.ts) — share a bucket for the same reason as the to-do pair.
+  // Synthetic permission asks, one bucket.
   checkin: {
     done: () => 'checked in with you',
     active: () => 'checking in with you',
   },
-  // The Browser (2026-10-13): every Browser step, native or Claude Code's
-  // random-id MCP name, is one plain kind — never "Youcoded Browser F990aa15".
+  // Every Browser step is one kind, whatever its MCP name.
   browser: {
     done: (n) => (n === 1 ? 'used the browser' : `used the browser ${n} times`),
     active: (n) => (n === 1 ? 'using the browser' : `using the browser ${n} times`),
   },
-  // YouCoded's own tools (utils/app-tool-words.ts): never "Youcoded Doc Comments 4cd5f4f7", in any chat type.
+  // YouCoded's own tools (utils/app-tool-words.ts).
   comments: {
     done: (n) => (n === 1 ? 'worked on comments' : `worked on comments ${n} times`),
     active: () => 'working on comments',
@@ -191,10 +177,7 @@ function mcpPhrasing(server: string): KindPhrasing {
   };
 }
 
-// The bucket a tool call's headline phrase belongs to. Distinct from
-// toolName so TaskCreate/TaskUpdate and max_steps/doom_loop collapse into one
-// phrase each, and so every mcp__<server>__* action groups with same-server
-// siblings while still reading as its own kind next to Gmail, Todoist, etc.
+// The phrase bucket for a tool name; MCP actions group by server.
 function kindKey(toolName: string): string {
   if (toolName === 'TaskCreate' || toolName === 'TaskUpdate' || toolName === 'TodoWrite'
     || toolName === 'TaskList' || toolName === 'TaskGet') return 'todo';
@@ -209,21 +192,16 @@ function kindKey(toolName: string): string {
   return toolName;
 }
 
-/**
- * Was this write sent with permission to replace the file, or to add to its end? Either way the file may already be there, so it is not
- * called "created". Only Antigravity says so up front (main/agy/tool-shapes.ts).
- */
+/** Was the write allowed to replace or append? Then not "created" (only Antigravity says). */
 export function mayReplaceFile(input: Record<string, unknown> | undefined): boolean {
   const others = input?.otherArguments as Record<string, unknown> | undefined;
   return others?.Overwrite === true || others?.Append === true;
 }
 
-/** A CALL's bucket: the native Task tool is a hire only when it names no `task_id` and
- *  does not ask for the `list` — otherwise it manages an existing specialist, and its
- *  own result says whether a `task_id` prompt was a note ("Steer delivered to …") or a
- *  resume (tools/task.ts). */
+/** A CALL's bucket: Task is a hire only with no `task_id` and not `list`; otherwise its
+*  result says note ("Steer delivered to …") or resume (tools/task.ts). */
 function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 'status'>): string {
-  // A message to another of Claude's sessions is not a note to a sub-agent (management-labels.ts).
+  // A message to another session is not a sub-agent note.
   if (isSessionMessage(t)) return 'session-message';
   if (t.toolName === 'Write' && mayReplaceFile(t.input)) return 'write-over';
   if (t.toolName !== 'Task') return kindKey(t.toolName);
@@ -259,39 +237,22 @@ function capitalize(s: string): string {
   return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
 
-/**
- * The same plain-language verb a tool group uses, for a SINGLE (ungrouped)
- * tool card's label — "Ran a command" once it's done, "Running a command"
- * while it's still going. Callers move the specific detail (which file, which
- * command) into the card's detail line rather than baking it into the label,
- * matching how the group headline names the action, not the argument.
- */
+/** The group's verb for a single card ("Ran a command" / "Running a command"); the detail
+*  belongs in the card's detail line. */
 export function toolActionLabel(toolName: string, active: boolean, failed = false): string {
   const phrasing = phrasingFor(toolName);
   return capitalize(active ? phrasing.active(1) : failed && phrasing.notDone ? phrasing.notDone(1) : phrasing.done(1));
 }
 
-// Running / done / failed all come from toolOutcome (utils/tool-outcome.ts), the
-// one rule the group header's icon and "— N failed" suffix also read, so the
-// headline and the header can never disagree about a background helper.
+// Same rule (tool-outcome.ts) as the group icon and "— N failed", so they never disagree.
 const isRunning = (t: ToolCallState): boolean => toolOutcome(t) === 'running';
 const isDone = (t: ToolCallState): boolean => toolOutcome(t) === 'completed';
 
 /**
- * The plain-language headline for a tool group — everything before the
- * "— N failed" / "— waiting on you" suffixes CollapsedToolGroup still owns
- * (Q3a: those stay exactly as they read today).
- *
- * Q1a/Q2a (settled — nothing running): name the first 2 distinct kinds, each
- * with its own count ("created 2 files and ran 3 commands"), fold any
- * further kinds into "(+N more)".
- *
- * Q1 note/Q5a (something still running): name EVERY kind with a running
- * item (there are rarely more than a couple at once, so no cap), then fold
- * whatever has already finished into "(+N completed)", splitting out an
- * already-failed item immediately rather than waiting for the group to
- * settle ("(+N completed, M failed)").
- */
+* The group headline; CollapsedToolGroup adds the failed / waiting suffixes.
+* Nothing running: the first 2 kinds with counts, then "(+N more)". Something running: every
+* running kind, then "(+N completed, M failed)".
+*/
 export function buildToolGroupHeadline(tools: ToolCallState[]): string {
   const order: string[] = [];
   const buckets = new Map<string, ToolCallState[]>();
@@ -304,7 +265,7 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
     buckets.get(key)!.push(t);
   }
 
-  // WHY last: only two kinds are named, and these reads come first, before the work they are for.
+  // Last: these reads precede the work they are for.
   const own = order.indexOf(OWN_FILES);
   if (own >= 0) order.push(...order.splice(own, 1));
 
@@ -318,7 +279,7 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
 
     const doneCount = tools.filter(isDone).length;
     const failedCount = tools.filter((t) => toolOutcome(t) === 'failed').length;
-    // Nothing finished yet but something failed: "(+1 failed)", never "(+0 completed, 1 failed)".
+    // "(+1 failed)", never "(+0 completed, 1 failed)".
     if (failedCount > 0) return doneCount > 0 ? `${lead} (+${doneCount} completed, ${failedCount} failed)` : `${lead} (+${failedCount} failed)`;
     if (doneCount > 0) return `${lead} (+${doneCount} completed)`;
     return lead;
@@ -330,7 +291,7 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
     const items = buckets.get(k)!;
     const phrasing = phrasingFor(items[0].toolName, k);
     if (!phrasing.notDone) return phrasing.done(items.length);
-    // A file kind counts only what went through; all of them refused or failed says so (the "— N failed" suffix still counts them).
+    // A file kind counts only what went through.
     const through = items.filter((t) => toolOutcome(t) !== 'failed').length;
     return through ? phrasing.done(through) : phrasing.notDone(items.length);
   });

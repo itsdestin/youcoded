@@ -1,8 +1,5 @@
-// stuck-tracker.ts — the "may be stuck" decision for ONE running turn of a Claude Code session, as a pure object.
-//
-// The check runs in the main process (main/session-screens.ts), so a phone is right with no computer window open.
-// This holds only the decision; the caller supplies the screen text and the clock. See attention-classifier.ts for
-// what the screen signals mean.
+// The "may be stuck" decision for ONE running turn of a Claude Code session, as a pure object. Run in main
+// (main/session-screens.ts) so a phone is right with no computer window open. Signals: attention-classifier.ts.
 import { classifyBuffer, type BufferClass, type ClassifierContext } from './attention-classifier';
 
 /** How often the check reads the screen while a turn is running. */

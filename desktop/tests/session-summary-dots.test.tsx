@@ -169,16 +169,16 @@ describe('a conversation resumed from disk (history loaded as a page, no live ev
   });
 });
 
-describe('a failure you have not seen is a red dot on that chat', () => {
+describe('a failure you have not seen is an amber dot on that chat', () => {
   const base = () => new Map<string, SessionStatusColor>([['a', 'gray'], ['b', 'blue'], ['c', 'green'], ['d', 'red']]);
-  it.each([['gray'], ['blue'], ['green']] as const)('turns a %s chat red', (was) => {
+  it.each([['gray'], ['blue'], ['green']] as const)('turns a %s chat amber', (was) => {
     const m = new Map<string, SessionStatusColor>([['x', was]]);
-    expect(withFailureDots(m, new Set(['x'])).get('x')).toBe('red');
+    expect(withFailureDots(m, new Set(['x'])).get('x')).toBe('amber');
   });
   it('leaves every other chat alone, ignores a chat this window does not list, and hands back the same map when nothing changes', () => {
     const m = base();
     const out = withFailureDots(m, new Set(['a', 'gone']));
-    expect([...out]).toEqual([['a', 'red'], ['b', 'blue'], ['c', 'green'], ['d', 'red']]);
+    expect([...out]).toEqual([['a', 'amber'], ['b', 'blue'], ['c', 'green'], ['d', 'red']]);
     expect(m.get('a')).toBe('gray');                              // the input is never edited
     expect(withFailureDots(m, new Set())).toBe(m);
     expect(withFailureDots(m, new Set(['d']))).toBe(m);           // already red
@@ -186,6 +186,15 @@ describe('a failure you have not seen is a red dot on that chat', () => {
   it('works after the phone merge AND on the computer\'s own window, where there are no summaries to merge', () => {
     const b = new Map<string, SessionStatusColor>([['a', 'gray']]);
     const noSummaries = mergeSummaryStatuses({ base: b, sessionIds: ['a'], summaries: null });
-    expect(withFailureDots(noSummaries, new Set(['a'])).get('a')).toBe('red');
+    expect(withFailureDots(noSummaries, new Set(['a'])).get('a')).toBe('amber');
+  });
+});
+
+describe('a computer from before failures were tracked', () => {
+  const failed = { working: false, awaitingCount: 0, attention: 'error', hasHistory: true, queuedCount: 0, started: true };
+  it('a failed reply is amber there, and on a newer one only until it was seen', () => {
+    expect(statusFromSummary(failed)).toBe('amber');
+    expect(statusFromSummary({ ...failed, alerts: 0, failed: true })).toBe('amber');
+    expect(statusFromSummary({ ...failed, alerts: 0 })).toBe('gray');
   });
 });

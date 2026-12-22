@@ -4,66 +4,17 @@ import path from 'path';
 import os from 'os';
 import react from '@vitejs/plugin-react';
 
-// A throwaway HOME for the whole suite.
-//
-// The developer's real ~/.claude is a RUNNING YouCoded's live state — the app
-// reads and writes .sync-warnings.json, toolkit-state/, backup.log while it is
-// open. A test that reaches it is both editing production and racing a second
-// process, which is exactly how sync-warnings-lifecycle.test.ts came to fail
-// intermittently for months (ROADMAP :130).
-//
-// Note what that bug looked like: the TEST FILE never mentioned the home
-// directory at all. sync-state.ts resolved it internally at import time. So no
-// amount of reviewing test files would have caught it, and a detection-based
-// tripwire would have reported it as a mystery diff. Redirecting HOME instead
-// makes the whole class structurally impossible: os.homedir() reads HOME on
-// POSIX and USERPROFILE on Windows, so every module resolving a path from it —
-// directly or three imports deep — lands in the sandbox.
-//
-// CREATED AND RESET by tests/global-setup.ts, not here. This module deliberately
-// has NO import-time filesystem side effect: it is loaded by tools that are not
-// running tests at all — measured 2026-08-28, `npm run knip` imports it to
-// resolve the vite plugin config — and a mkdirSync at module scope fired for
-// every one of them, leaving a stray sandbox directory behind on each
-// `verify.sh` run (knip and vitest run concurrently there). Under the old fixed
-// directory name that was invisible, because every tool aimed at the same path;
-// with a per-run name it showed up as one empty leftover per verify run.
-// Pinned by tests/home-isolation.test.ts; delete that test and this becomes
-// silently load-bearing for nothing.
-//
-// PER-RUN, not shared. This used to be a fixed `youcoded-vitest-home`, which
-// meant every checkout on the machine aimed at ONE directory: two sessions
-// running suites at once (the normal case here — worktrees are the working
-// convention) had globalSetup's `rmSync` in run B delete the sandbox out from
-// under run A mid-flight. It surfaced as ENOTEMPTY / ENOENT temp-rename errors
-// in whatever unrelated file happened to be writing at that instant, which is
-// why it was mis-filed twice as a bug in the victim test (ROADMAP 2026-08-06,
-// 2026-08-27). The pid suffix makes concurrent runs structurally incapable of
-// sharing state — no coordination, no lockfile, no ordering assumption.
-//
-// The pid is the VITEST MAIN PROCESS's. Verified 2026-08-28, and again
-// 2026-09-29 after the suite split into two projects: this config module is
-// evaluated exactly ONCE per `vitest run` (in that main process) — the
-// projects below are inline objects, NOT `extends: true`, which would re-load
-// this file once per project (seen as vite's configLoader warning printing
-// three times) — and the
-// `env` block below is what propagates HOME into each worker — so every worker
-// and globalSetup agree on the path without recomputing it. YOUCODED_TEST_HOME
-// is exported into the real process env so tests/global-setup.ts (which runs in
-// this same process, before any worker starts) wipes the SAME directory this
-// config named, rather than re-deriving it and racing.
-// The temp dir, spelled the way realpath() spells it. On the Windows CI runner
-// os.tmpdir() is `C:\Users\RUNNER~1\AppData\Local\Temp` (an 8.3 short name) while
-// every realpath() of a file under it says `C:\Users\runneradmin\…` — so a test that
-// mkdtemp()s under os.tmpdir() and compares against a path the product resolved
-// fails on Windows only. Three tests did, on every run from 2026-09-10 to 09-16
-// (chatsearch-transcript-reader, managed-workspace-setup, native-session-host-
-// continuation). Exporting the long form as TEMP/TMP/TMPDIR (what os.tmpdir()
-// reads on each platform) makes the whole class impossible instead of patching
-// each test: every worker's os.tmpdir() already IS the realpath spelling.
+// A throwaway HOME and temp folder for each run, created and removed by tests/global-setup.ts.
+// HOME: the real ~/.claude is the running app's live state, and a module can resolve it at import time
+// without the test ever naming it. Temp: most tests leave folders behind, and /tmp is often memory.
+// Per run (the vitest main process's pid), because checkouts test at the same time and must not delete
+// each other's. Nothing is created here: knip also imports this file.
+// realpath: on Windows os.tmpdir() can be an 8.3 short name, which never equals a path the app resolved.
 const TMP_REAL = (() => { try { return fs.realpathSync.native(os.tmpdir()); } catch { return os.tmpdir(); } })();
 const TEST_HOME = path.join(TMP_REAL, `youcoded-vitest-home-${process.pid}`);
+const TEST_TMP = path.join(TMP_REAL, `youcoded-vitest-tmp-${process.pid}`);
 process.env.YOUCODED_TEST_HOME = TEST_HOME;
+process.env.YOUCODED_TEST_TMP = TEST_TMP;
 
 // Where `node_modules` REALLY is. In a worktree it is usually a hardlink farm
 // (`cp -al`) and this equals the path below it; if someone symlinks it to the
@@ -162,10 +113,9 @@ const SHARED_TEST = {
     YOUCODED_NO_ANALYTICS: '1',
     HOME: TEST_HOME,
     USERPROFILE: TEST_HOME,
-    // See TMP_REAL above: the realpath spelling of the temp dir, on every platform.
-    TMPDIR: TMP_REAL,
-    TEMP: TMP_REAL,
-    TMP: TMP_REAL,
+    TMPDIR: TEST_TMP,
+    TEMP: TEST_TMP,
+    TMP: TEST_TMP,
     YOUCODED_REAL_HOME: os.homedir(),
     // Lets tests and globalSetup name the sandbox without re-deriving it
     // (the pid suffix means re-deriving in a worker would get it wrong).

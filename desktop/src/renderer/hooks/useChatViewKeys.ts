@@ -1,4 +1,3 @@
-// The open chat's keys: Ctrl+` (chat or terminal), Escape to stop a reply, Ctrl+O to open or close every tool card.
 import { type ViewMode } from '../state/session-registry';
 import { useEffect, useRef, useCallback } from 'react';
 import { stopClaudeTurn } from '../state/claude-control';
@@ -21,17 +20,15 @@ export function useChatViewKeys({ sessionId, sessions, registry, currentViewMode
   const handleToggleView = useCallback(
     (mode: ViewMode) => {
       if (!sessionId) return;
-      // A shell chat is terminal-only and Ctrl+` still lands here, so refuse. WHY Antigravity only: it has no terminal at all, while
-      // a native chat's can be opened with Ctrl+`.
+      // Antigravity has no terminal at all; a shell is terminal-only.
       const toggled = registry.find(sessionId)?.provider;
       if (toggled === 'shell' || toggled === 'antigravity' || pendingRef.current?.active?.tabId === sessionId) return;
       registry.dispatch({ type: 'view', id: sessionId, view: mode });
-      // Each screen's switch is its own: nothing is broadcast.
+      // Each screen's view is its own.
     },
     [sessionId],
   );
 
-  // Ctrl+` toggles between chat and terminal view
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key === '`') {
@@ -43,12 +40,11 @@ export function useChatViewKeys({ sessionId, sessions, registry, currentViewMode
     return () => window.removeEventListener('keydown', handler, true);
   }, [handleToggleView, currentViewMode]);
 
-  // Escape in the chat, when no overlay took it, interrupts the reply (one \x1b byte). Read through a ref so the listener is not
-  // re-added on every switch.
+  // Escape that no overlay took interrupts the reply. A ref, so the listener is not re-added.
   const escPassthroughStateRef = useRef<{
     activeSessionId: string;
     viewMode: 'chat' | 'terminal';
-    // A shell chat takes Escape as any terminal does.
+    // A shell takes Escape as a terminal does.
     provider: SessionProvider | undefined;
   }>({ activeSessionId: '', viewMode: 'chat', provider: 'claude' });
   escPassthroughStateRef.current = {
@@ -67,15 +63,13 @@ export function useChatViewKeys({ sessionId, sessions, registry, currentViewMode
         hasActiveSession: !!s.activeSessionId,
       });
       if (!forward) return;
-      // Each engine stops its own way: native has no terminal, Antigravity uses session/cancel, and a shell has no reply to stop.
-      // Neither may be sent Claude's Escape.
+      // Each engine stops its own way; only Claude gets the Escape byte.
       switch (s.provider) {
         case 'native': window.claude.native.interrupt(s.activeSessionId); return;
-        // WHY: Stop and popup dismissal keep the CLI's native Escape behavior, including running-tool cancellation.
+        // Claude: the CLI's native Escape, which also cancels a running tool.
         case 'claude': case undefined: stopClaudeTurn(s.activeSessionId); return;
         case 'shell': return; // the terminal view already forwards Escape to the shell itself
-        // WHY the Stop button's own function: agy can take seconds to act, and the button then shows that Stop was heard. No watch
-        // in an idle chat: there is nothing to show or to say about it.
+        // The Stop button's own function (agy is slow to act); nothing when idle.
         case 'antigravity': {
           const turn = turnWatchOf(chatStore, s.activeSessionId, s.provider);
           stopTurn({ sessionId: s.activeSessionId, provider: s.provider, turn: turn.running() ? turn : null });
@@ -83,13 +77,12 @@ export function useChatViewKeys({ sessionId, sessions, registry, currentViewMode
         }
       }
     };
-    // Bubble phase on purpose — EscCloseProvider owns capture phase, and we
-    // need to read e.defaultPrevented AFTER capture-phase overlay handlers run.
+    // Bubble phase: read defaultPrevented after the capture-phase overlay handlers.
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, []);
 
-  // Ctrl+O opens or closes every tool card. The mode is remembered so cards mounted later match; terminal view passes it on.
+  // Ctrl+O; terminal view passes it on.
   const viewModeRef = useRef(currentViewMode);
   viewModeRef.current = currentViewMode;
   useEffect(() => {

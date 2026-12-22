@@ -1,12 +1,5 @@
-// Shared types for the in-app update installer.
-// Consumed by: desktop/src/main/update-installer.ts, desktop/src/main/ipc-handlers.ts,
-// desktop/src/main/preload.ts, desktop/src/renderer/remote-shim.ts,
-// desktop/src/renderer/components/UpdatePanel.tsx.
-//
-// There is no Kotlin copy of the installer (Android runs the shared backend and
-// updates are desktop-only), so adding a code here needs no Android change. The
-// parity test (tests/update-install-ipc.test.ts) pins the IPC CHANNEL surface,
-// not the error codes.
+// Shared types for the in-app update installer (desktop only: Android runs the shared backend, so no Kotlin copy).
+// update-install-ipc.test.ts pins the channel surface, not the error codes.
 
 export type UpdateInstallErrorCode =
   | 'spawn-failed'          // spawn() threw or child exited non-zero within 2s
@@ -64,27 +57,21 @@ export interface UpdateCachedDownload {
   version: string;
 }
 
-/** WHY (#183 auto-updates): closing the popup no longer cancels a download, so reopening it must be
- *  able to learn that a job is still running. `percent` is -1 while the size is unknown; `jobId`
- *  lets the popup's Cancel button reach the job it did not start. */
+/** Closing the popup does not cancel a download, so reopening must learn one is running. `percent` -1 = size unknown;
+ *  `jobId` lets Cancel reach a job it did not start. */
 interface UpdateDownloadingState {
   downloading: { percent: number; jobId: string | null };
 }
 /** What `update:get-cached-download` answers: a finished file, a job in flight, or nothing. */
 export type UpdateCachedDownloadResult = UpdateCachedDownload | UpdateDownloadingState;
 
-// WHY (2026-09-30 one-core R3-2): the beta-channel answer and the changelog answer were typed
-// inline in the window.claude type; the channel table's rows now share these.
 /** `betaChannel` is the saved answer (null = never chosen); `effective` is what the next check uses. */
-/** `unsupported: true` = this device has no update channel to choose (the iPhone: Apple alone updates the app), so the
- *  "Get beta builds" row is hidden. */
+/** `unsupported: true` = no update channel here (the iPhone), so the "Get beta builds" row is hidden. */
 export interface UpdateBetaChannelState { betaChannel: boolean | null; effective: boolean; unsupported?: true }
-/** "Install updates automatically" (#183). `supported:false` = no in-app updater here (Android's
- *  headless backend; an unpackaged build without YOUCODED_DEV_FAKE_UPDATE=1): the row is hidden. */
+/** `supported:false` = no in-app updater (Android, or an unpackaged build without YOUCODED_DEV_FAKE_UPDATE=1): row hidden. */
 export type UpdateAutoInstallState = { supported: true; enabled: boolean } | { supported: false };
-/** Restart to update (#183 T3). `restarting:false` = nothing happened (cancelled, pulled, a shutdown began);
- *  `fallback` = today's interactive installer ended in something the popup must show (a command to run by
- *  hand, or the browser). A real failure rejects instead, carrying its code like a launch failure. */
+/** `restarting:false` = nothing happened; `fallback` = the installer ended in something the popup must show. A real failure
+ *  rejects with its code. */
 export interface UpdateRestartResult {
   restarting: boolean;
   fallback?: { kind: 'browser' } | { kind: 'manual'; command: string; filePath: string };

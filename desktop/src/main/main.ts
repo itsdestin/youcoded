@@ -812,7 +812,7 @@ async function runShutdown(): Promise<void> {
   try { stopProjectWatchers(); } catch {}
   // Clears the lease renew timers.
   try { leaseClient?.destroy(); } catch {}
-  // Stop sync service — clears timer, releases locks, removes .app-sync-active marker
+  // Stop sync service — clears timer, releases locks
   try { setSyncService(null); } catch {}
   // Wait for every cleanup even if one failed, up to 6 s (Office drains for five).
   await Promise.race([

@@ -1,12 +1,5 @@
-// HeadPreview — the two ways a small tile shows the first bytes of a text
-// file. Shared by the composer's attachment cards (AttachmentChip) and the
-// Project View / deliverables / tool-card thumbnail (ArtifactThumbnail) so
-// every tile in the app previews a file the same way.
-//
-// Destin's rule (2026-08-27, ledger P-19): a markdown preview is RENDERED
-// markdown — headings, bold, lists — never the raw `##`. So the markdown
-// branch runs the app's real chat renderer (MarkdownContent) and scales the
-// result down, rather than reinventing a "mini markdown" that would drift.
+// HeadPreview — how a small tile previews a text file, shared by every tile.
+// Markdown is shown RENDERED, never raw, by the chat's own renderer.
 import React from 'react';
 import MarkdownContent from './MarkdownContent';
 
@@ -18,13 +11,10 @@ interface MarkdownProps {
   className?: string;
 }
 
-/** Rendered markdown, scaled to fit the tile. Decorative and inert: it is
- *  aria-hidden (the tile's name strip is the accessible label), pointer-events
- *  are off so clicks reach the tile, and `inert` keeps the Copy button
- *  MarkdownContent puts on code blocks out of the tab order. */
+/** Rendered markdown scaled into the tile: aria-hidden, no pointer events, and
+ *  `inert` so code blocks' Copy buttons stay out of the tab order. */
 export function MarkdownHeadPreview({ text, scale = 0.6, className = '' }: MarkdownProps) {
-  // The inner box is laid out at 1/scale of the tile so that, once scaled,
-  // it fills the tile exactly instead of leaving a scaled-down gap.
+  // Laid out at 1/scale so it fills the tile once scaled.
   const inverse = `${(100 / scale).toFixed(3)}%`;
   return (
     <div className={`h-full w-full overflow-hidden ${className}`} aria-hidden="true" data-testid="markdown-head-preview">
@@ -39,8 +29,7 @@ export function MarkdownHeadPreview({ text, scale = 0.6, className = '' }: Markd
   );
 }
 
-/** Plain text / code: the first lines in a tiny mono block, clipped to the
- *  tile. `whitespace-pre` on purpose — wrapped code reads as noise at 10px. */
+/** First lines in mono, `whitespace-pre`: wrapped code is noise at this size. */
 export function MonoHeadPreview({ text, className = '' }: { text: string; className?: string }) {
   return (
     <pre

@@ -1,11 +1,7 @@
 // desktop/src/main/sync-spaces/git-transport.ts
-// SyncTransport implementation over a HIDDEN git repo.
-//
-// CRITICAL MECHANISM: we do NOT use `git init --separate-git-dir` — that writes
-// a `.git` FILE into the worktree, which would collide with a developer's own
-// .git in the same project. Instead every git call runs with GIT_DIR pointing
-// at <root>/.youcoded/sync.git and GIT_WORK_TREE at <root>. The user's tree
-// never contains any git artifact of ours; their own repo is untouched.
+// SyncTransport over a HIDDEN git repo. NOT `git init --separate-git-dir`: that writes a
+// `.git` file into the worktree, which collides with the project's own .git. Every call
+// instead sets GIT_DIR=<root>/.youcoded/sync.git and GIT_WORK_TREE=<root>.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -25,30 +21,12 @@ import type { PullResult, PushResult, RepairOutcome, SpaceVersion, SyncSpace, Sy
 
 const execFileAsync = promisify(execFile);
 
-// ---------------------------------------------------------------------------
-// Credential injection (Phase 2, 2026-07-22 sync-setup overhaul)
-// ---------------------------------------------------------------------------
-
 /**
- * Inline git credential helper (the `!`-prefixed form runs under git's own sh —
- * bundled with Git for Windows too, so this is cross-platform). It answers
- * `get` with the app token read FROM THE CHILD ENV; store/erase are no-ops.
- *
- * WHY a credential.helper and not GIT_ASKPASS: git consults credential HELPERS
- * before askpass, so askpass could never take precedence over a stale system
- * helper (e.g. an expired gh login). Prepending `credential.helper=` (empty)
- * resets git's helper list, so when the app HAS a token it wins outright; when
- * it has none we pass nothing and the system's configured helper keeps working
- * exactly as today (the "no forced migration" guarantee).
- *
- * TOKEN HYGIENE: the token rides ONLY in the env var — this helper string (and
- * therefore argv) never contains it, and nothing is written to any git config.
+ * Inline git credential helper (`!` form runs under git's sh, also on Windows). Answers
+ * `get` only for https://github.com, with the token read from the child env, so it never
+ * appears in argv or git config. A credential.helper, not GIT_ASKPASS: git consults helpers
+ * before askpass, so a stale system helper would win.
  */
-// WHY host-checked (security hardening 2026-10-30): the old helper printed the token for
-// ANY host git asked about, so a repo whose remote pointed elsewhere got the GitHub token.
-// Now it reads git's own request (protocol=/host= lines on stdin) and answers only for
-// https://github.com. It is also registered under credential.https://github.com.helper
-// (see credentialedGitInvocation), so git does not even call it for other hosts.
 export const GIT_CREDENTIAL_HELPER =
   // eslint-disable-next-line no-template-curly-in-string -- these are SHELL expansions inside the helper script, not JS templates
   '!f() { [ "$1" = "get" ] || return 0; h=; p=; while IFS= read -r l; do case "$l" in host=*) h=${l#host=};; protocol=*) p=${l#protocol=};; esac; done; ' +
@@ -57,12 +35,8 @@ export const GIT_CREDENTIAL_HELPER =
 /** Only this URL prefix ever receives the app token. */
 export const GIT_CREDENTIAL_SCOPE = 'credential.https://github.com.helper';
 
-// WHY (security hardening 2026-10-30): passed on EVERY sync git call so that even a
-// repo folder that slipped past the trust check cannot run programs through git:
-// - core.hooksPath -> a folder that never exists, so no hook script can run;
-// - core.fsmonitor=false -> git never launches a "file watcher" program from config;
-// - core.sshCommand=ssh -> a repo-supplied replacement for ssh is ignored;
-// - protocol.ext.allow=never -> `ext::` remotes (which run commands) are refused.
+// Passed on EVERY sync git call, so a repo that slipped past the trust check still cannot run
+// programs: no hooks, no fsmonitor command, no replacement ssh, no `ext::` remotes.
 const NO_HOOKS_DIR = path.join(os.homedir(), '.youcoded', 'no-git-hooks');
 export const SAFE_GIT_OVERRIDES = [
   '-c', `core.hooksPath=${NO_HOOKS_DIR}`,
@@ -71,10 +45,9 @@ export const SAFE_GIT_OVERRIDES = [
   '-c', 'protocol.ext.allow=never',
 ];
 
-/** Pure: build the argv+env for one git call. No token → untouched passthrough
- *  (system credential helpers keep working). With a token → our helper wins,
- *  the token rides env-only, and GIT_TERMINAL_PROMPT=0 stops git from ever
- *  hanging on a TTY prompt we can't answer. */
+/** Pure: argv+env for one git call. No token → passthrough (system helpers keep working).
+ *  With one, the empty `credential.helper=` resets git's list so ours wins, and
+ *  GIT_TERMINAL_PROMPT=0 stops git hanging on a prompt. */
 export function credentialedGitInvocation(
   args: string[],
   env: NodeJS.ProcessEnv,
@@ -87,14 +60,8 @@ export function credentialedGitInvocation(
   };
 }
 
-/**
- * Pure: recognize a git auth failure in stderr and translate it to the
- * plain-language error the panel shows verbatim (never raw git jargon — see
- * docs/error-message-standards.md). `tokenUsed` picks the accurate message:
- * a failure WITH our token means the sign-in expired/was revoked; a failure
- * with NO credentials at all means the device was never connected. Returns
- * null for every non-auth failure so offline handling stays untouched.
- */
+/** Pure: a git auth failure → the plain-language error the panel shows verbatim; null for
+ *  anything else, so offline handling is untouched. `tokenUsed`: expired vs never connected. */
 export function classifyGitAuthFailure(
   stderr: string,
   tokenUsed: boolean,
@@ -115,17 +82,14 @@ export function classifyGitAuthFailure(
   };
 }
 
-/** Throw the classified auth failure as a coded error (engine copies
- *  syncErrorCode onto the 'error' event so the UI can offer Reconnect). */
+/** Throw the auth failure coded: the engine copies syncErrorCode onto its 'error' event. */
 function throwAuthFailure(auth: { message: string; code: string }): never {
   const e: any = new Error(auth.message);
   e.syncErrorCode = auth.code;
   throw e;
 }
 
-/** Throw the corruption as a coded error. The engine matches the CODE (never
- *  prose) to trigger repair(); the message still carries the real git line per
- *  docs/error-message-standards.md. */
+/** The engine matches the CODE (never prose) to trigger repair(). */
 function throwRepoCorrupt(spaceId: string, op: string, detail: string): never {
   const e: any = new Error(`Sync data for ${spaceId} needs repair (git ${op}: ${detail})`);
   e.syncErrorCode = REPO_CORRUPT_ERROR_CODE;
@@ -134,92 +98,51 @@ function throwRepoCorrupt(spaceId: string, op: string, detail: string): never {
 
 const GIT_TIMEOUT = 5 * 60 * 1000; // mirrors sync-service.ts GIT_TIMEOUT
 
-// WHY (2026-10-05 Z13 power loss): git does NOT flush loose objects to disk by
-// default, so a power cut seconds after a sync left empty object files — the
-// poison repair() exists for (third such crash on this machine). `committed`
-// makes git fsync every object and ref it writes; `batch` does it with one
-// flush per operation, so a big `add -A` stays fast. Passed per call, so every
-// existing repo gets it without a config migration; git older than 2.36
-// ignores unknown core.* keys.
+// git does not flush loose objects by default, so a power cut just after a sync leaves empty
+// object files. fsync them, one flush per operation; git < 2.36 ignores these keys.
 const DURABLE_WRITES = ['-c', 'core.fsync=committed', '-c', 'core.fsyncMethod=batch'];
 
-// WHY a fetch has no fixed time limit (2026-10-05): the 5-minute exec timeout
-// killed a 2.6 GB first download 49 times in a row — every attempt restarts
-// from zero, so it could never finish, and each left a dead partial pack. A
-// fetch now runs as long as data keeps arriving and is stopped only after this
-// long with NO output (git --progress reports at least once a second while
-// receiving).
+// A fetch has no fixed time limit: a large first download restarts from zero each attempt, so
+// a fixed timeout can never finish it. Stop only after this long with NO output.
 const FETCH_IDLE_MS = 2 * 60 * 1000;
-// A dead fetch's partial download (objects/pack/tmp_*) older than this is
-// removed. An hour, not lockStaleMs: a live fetch in a SECOND app copy can sit
-// quietly resolving deltas for minutes after its last write.
+// A dead fetch's partial pack older than this is removed. Long, because a live fetch in a
+// SECOND app copy can sit quiet for minutes while resolving deltas.
 const TMP_PACK_STALE_MS = 60 * 60 * 1000;
-// git --progress lines ("Receiving objects: 40% …") — noise in an error message.
+// git --progress lines: noise in an error message.
 const PROGRESS_LINE = /^(remote: )?(Enumerating|Counting|Compressing|Receiving|Resolving|Unpacking|Total|Checking)\b/;
 const FETCH_STDERR_KEEP = 64 * 1024;
 const DEFAULT_GC_INTERVAL = 50;    // run a local git gc every 50th successful sync
-// Bound the recursive size walk so a pathological repo can never hang the probe.
-// Both a total-entry cap AND a depth cap (belt-and-suspenders, matching
-// countFilesBounded): fs.Dirent.isSymbolicLink does NOT detect NTFS junctions,
-// so a junction cycle wouldn't trip the entry cap on its own (PITFALLS).
+// Bounds for the size walk. Depth too: isSymbolicLink does not detect NTFS junctions, so a
+// junction cycle would not trip the entry cap alone.
 const SIZE_WALK_MAX_ENTRIES = 200_000;
 const SIZE_WALK_MAX_DEPTH = 100;
 
 interface ExecResult { code: number; stdout: string; stderr: string; tokenUsed: boolean; }
-// Local files saved across a pull (holdUnmanaged), copied under `dir` at their
-// relative path — never held in memory. saved false = a held-back local
-// deletion of a never-sync file.
+// Local files saved across a pull (holdUnmanaged), copied under `dir` at their relative
+// path, never held in memory. saved=false: a held-back local deletion of a never-sync file.
 interface HeldFiles { dir: string; files: { rel: string; saved: boolean; heldBack: boolean }[] }
 
-// Benign for local WRITE ops (add/commit/checkout — anything that takes a git
-// lock): a *.lock already held by a genuinely-live writer (a second app
-// instance, or this same process's prior sync cycle still finishing under
-// contention). This is transient and self-resolving — reapStaleLocks heals it
-// once it goes stale, or the other writer simply finishes — so throwing here
-// would alarm the user over a condition the very next poll cycle clears on its
-// own. Distinct from corruption: git created the lock file itself; nothing is
-// damaged.
+// Benign for local write ops: a live writer (a second app copy, or a prior cycle) holds a
+// *.lock. Nothing is damaged; it clears itself or reapStaleLocks takes it.
 const LOCK_CONTENDED = /Unable to create .*\.lock['"]?: File exists/i;
 
-// A single canonical predicate, applied identically at EVERY lock-taking op
-// (add/commit/checkout, in both push() and pull()). The same transient lock
-// must produce the same user-visible outcome no matter which op happens to
-// hit it — a concurrent writer holding index.lock is exactly as benign at
-// `commit` as it is at `add`, since both mean "nothing damaged, try again
-// next cycle," never "whichever op lost the race decides silent-vs-throw."
-// Named once here (rather than inlined per call site) so a future narrowing
-// of the lock rule is a single edit, not a hunt across every call site for
-// ones that got missed.
+// Applied identically at EVERY lock-taking op, so losing the race never depends on which op.
 const isLockContended = (r: ExecResult) => LOCK_CONTENDED.test(r.stderr);
 
 const isNothingToCommit = (r: ExecResult) => /nothing to commit/i.test(r.stdout + r.stderr);
 
-// Shared here so push()'s commit and pull()'s snapshot commit apply the
-// identical benign rule. IMPORTANT: this collapses two DIFFERENT benign
-// reasons into one boolean, which is fine for
-// assertLocalOk's purposes (either one means "don't throw") but NOT fine for
-// deciding what to do next. "Nothing to commit" means a commit genuinely
-// happened on a prior cycle and HEAD already reflects it — safe to read HEAD
-// and continue. Lock contention means NO commit happened at all — reading
-// HEAD would return the PRIOR sha and let a caller mistake "commit didn't run"
-// for "commit ran". Callers that need to tell these apart call
-// isLockContended(r) directly alongside this predicate; see push()/pull()'s
-// commit sites below.
+// Both mean "don't throw", but only "nothing to commit" means HEAD holds the staged work.
+// On lock contention NO commit happened: callers check isLockContended before reading HEAD.
 const isCommitBenign = (r: ExecResult) => isLockContended(r) || isNothingToCommit(r);
 
-// Benign for a push: the local branch has NEVER had a commit (a fresh space
-// with zero history) — git refuses "push -u origin main" with this exact
-// message since there is no local `main` ref to push at all. Equivalent to
-// "nothing to push", just via a different git code path than the
-// already-handled ahead-count===0 case (which requires origin/main to exist).
+// A fresh space with no commit has no local `main` to push: same as "nothing to push".
 const NOTHING_TO_PUSH_YET = /src refspec .* does not match any/i;
 
 // A push refused because the remote moved on ("fetch first" / "non-fast-forward").
 const NON_FAST_FORWARD = /\[rejected\].*\((fetch first|non-fast-forward)\)|remote contains work that you do not/i;
 
-// info/exclude lines for over-cap files, anchored with a leading "/". Glob and
-// comment characters are escaped so a file named "a[1].jsonl" or "#notes"
-// matches only itself; pathFromExcludeLine reverses it.
+// info/exclude lines for over-cap files, anchored "/". Glob and comment characters are
+// escaped so "a[1].jsonl" or "#notes" match only themselves.
 const excludeLineFor = (rel: string) => '/' + rel.replace(/[\\*?[\]!#]/g, '\\$&').replace(/ $/, '\\ ');
 const pathFromExcludeLine = (line: string) => line.slice(1).replace(/\\(.)/g, '$1');
 
@@ -236,40 +159,27 @@ export class GitTransport implements SyncTransport {
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
   constructor(opts: { deviceName: string; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean }) {
-    // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
-    // Production never sets it; it switches off BOTH the trust check and the safe overrides.
+    // TEST-ONLY: lets a test plant hooks/config in the sync repo. Switches off BOTH the trust
+    // check and the safe overrides.
     this.unsafeRepoForTests = opts.unsafeRepoForTests === true;
-    // Injectable so tests can prove the quiet-fetch stop and the partial-pack
-    // sweep without waiting minutes.
     this.fetchIdleMs = opts.fetchIdleMs ?? FETCH_IDLE_MS;
     this.tmpPackStaleMs = opts.tmpPackStaleMs ?? TMP_PACK_STALE_MS;
     this.deviceName = opts.deviceName;
-    // Injected logger (service.ts threads its logFn through makeTransport), the
-    // subsystem's existing pattern — default console.log mirrors service.ts's
-    // own logFn default so an unwired construction still leaves a trace.
     this.log = opts.log ?? console.log;
-    // App-token provider (github-client via service.ts). Optional + failure-
-    // tolerant: null/throw simply means "no app token", and the invocation
-    // falls back to the system credential helper unchanged.
+    // null or a throw from the provider falls back to the system credential helper.
     this.getAuthToken = opts.getAuthToken;
     this.maxFileBytes = opts.maxFileBytes ?? MAX_SYNC_FILE_BYTES;
-    // Injectable so tests can force a gc after a couple of syncs instead of 50.
     this.gcInterval = opts.gcInterval ?? DEFAULT_GC_INTERVAL;
-    // A git *.lock older than this is treated as orphaned and reaped before a
-    // sync (see reapStaleLocks). Default = GIT_TIMEOUT: every git call except
-    // fetch is SIGTERM-killed by the exec timeout, so its lock cannot outlive it.
-    // fetch has no fixed limit (fetchOrigin) but takes its ref locks only in its
-    // last moments, held for milliseconds — a 5-minute-old lock is still dead.
-    // Injectable so tests don't have to wait 5 real minutes.
+    // A git *.lock older than this is orphaned. GIT_TIMEOUT: every exec-timed call is killed by
+    // then, and fetch (untimed) takes ref locks only for milliseconds at its end.
     this.lockStaleMs = opts.lockStaleMs ?? GIT_TIMEOUT;
   }
 
-  // Verdicts for sync folders already inspected, keyed by folder and invalidated when
-  // the repo's config file changes — so the check costs one stat per git call.
+  // Trust verdicts per folder, invalidated when the repo's config changes: one stat per call.
   private trustCache = new Map<string, string>();
 
-  /** Throws (plain-language, coded) when an existing <root>/.youcoded/sync.git is not
-   *  one this app could have created. See repo-trust.ts for what "ours" means. */
+  /** Throws (plain-language, coded) on a sync.git this app could not have created
+   *  (see repo-trust.ts). */
   private async ensureTrusted(space: SyncSpace): Promise<void> {
     if (this.unsafeRepoForTests) return;
     const gd = this.gitDir(space);
@@ -293,28 +203,9 @@ export class GitTransport implements SyncTransport {
     return path.join(space.root, '.youcoded', 'sync.git');
   }
 
-  /** Remove orphaned git `*.lock` files before a sync so a space that was wedged
-   *  by an interrupted write self-heals instead of failing forever.
-   *
-   *  WHY this is needed: git creates `index.lock` (and, during a ref update,
-   *  `<ref>.lock`) at the start of every write and deletes it when done. If the
-   *  git process dies in between — the 5-min exec timeout SIGTERM-killing a slow
-   *  op, the app quitting, the machine sleeping, or a SECOND app instance racing
-   *  the same sync.git (dev + built app both syncing ~/YouCoded/Personal, since
-   *  the engine's single-flight is per-instance, not cross-process) — the lock is
-   *  left behind. Git then refuses EVERY subsequent write ("Unable to create
-   *  index.lock: File exists"), so the space stays broken until the file is
-   *  deleted by hand. This is the same self-heal the two OTHER lock systems in
-   *  this app already have (cas-write.ts's 30s age-break, sync-service.ts's
-   *  pid-liveness check); the git transport was the only one missing it.
-   *
-   *  WHY age-gated (never remove a fresh lock): a lock younger than lockStaleMs
-   *  might be held by a genuinely-live git — most plausibly a second instance
-   *  mid-write. Deleting it would corrupt that write. The default threshold is
-   *  GIT_TIMEOUT, so any lock we reap is older than the longest any live op
-   *  holds one (exec-timed ops are killed by then; a long fetch only locks refs
-   *  briefly at its end) — i.e. provably orphaned.
-   *  Synchronous + best-effort: a reap failure must never itself break a sync. */
+  /** Remove orphaned git `*.lock` files: a git killed mid-write (timeout, quit, sleep) leaves
+   *  one, and every later write then fails. Age-gated, because a fresh lock may belong to a
+   *  live second app copy and deleting it would corrupt its write. Sync and best-effort. */
   private reapStaleLocks(space: SyncSpace): void {
     const gd = this.gitDir(space);
     const now = Date.now();
@@ -323,15 +214,11 @@ export class GitTransport implements SyncTransport {
         if (now - fs.statSync(p).mtimeMs > this.lockStaleMs) fs.rmSync(p, { force: true });
       } catch { /* vanished or unreadable between listing and here — nothing to do */ }
     };
-    // Top-level lock files: index.lock, HEAD.lock, config.lock, packed-refs.lock,
-    // ORIG_HEAD.lock, shallow.lock, gc.log.lock, … Match any *.lock. (gc.pid is
-    // deliberately NOT touched — it isn't a *.lock and git manages its own
-    // staleness for it.)
+    // Any top-level *.lock. gc.pid is left alone: git manages its staleness itself.
     let top: string[];
     try { top = fs.readdirSync(gd); } catch { return; } // no repo dir yet → nothing to reap
     for (const name of top) if (name.endsWith('.lock')) reapIfStale(path.join(gd, name));
-    // Ref-update locks live under refs/ (refs/heads/<b>.lock, refs/remotes/**,
-    // refs/tags/…). A stale one wedges commits/pushes exactly like index.lock.
+    // Ref-update locks live under refs/ and wedge commits and pushes the same way.
     const walkRefs = (dir: string, depth: number): void => {
       if (depth > 20) return; // refs nest shallowly; bound the walk defensively
       let entries: fs.Dirent[];
@@ -346,22 +233,16 @@ export class GitTransport implements SyncTransport {
   }
 
   private async git(space: SyncSpace, args: string[]): Promise<ExecResult> {
-    // GIT_LITERAL_PATHSPECS: every path we pass is a real file name, never a
-    // pattern. Without it a file named ":x" or "f[1].md" is read as pathspec
-    // magic — the size-cap reset then missed ":big" and it was pushed
-    // (2026-09-16 review F3).
+    // GIT_LITERAL_PATHSPECS: every path we pass is a real file name. Without it ":x" or
+    // "f[1].md" is read as pathspec magic, and a reset can miss an over-cap file.
     const baseEnv = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root, GIT_LITERAL_PATHSPECS: '1' };
-    // App token first, system helper otherwise (credentialedGitInvocation is a
-    // no-op passthrough on null). getToken is cached upstream, so this does
-    // not re-read disk / re-exec gh per git call.
     // Refuse a sync folder this app did not create BEFORE git reads anything from it.
     await this.ensureTrusted(space);
     const token = this.getAuthToken ? await this.getAuthToken().catch(() => null) : null;
     const inv = credentialedGitInvocation([...this.safeOverrides, ...DURABLE_WRITES, ...args], baseEnv, token);
     try {
-      // Why maxBuffer 64MB: Node's default is only 1MB and it KILLS the child
-      // when output exceeds it — on a big space that silently breaks history()
-      // and the name-only file listings this class depends on.
+      // maxBuffer: Node's 1MB default KILLS the child, silently breaking history() and file
+      // listings on big spaces.
       const { stdout, stderr } = await execFileAsync('git', inv.args,
         { cwd: space.root, env: inv.env, timeout: GIT_TIMEOUT, maxBuffer: 64 * 1024 * 1024 });
       return { code: 0, stdout, stderr, tokenUsed: token != null };
@@ -370,9 +251,8 @@ export class GitTransport implements SyncTransport {
     }
   }
 
-  /** `git fetch origin main`, stopped only when it goes quiet — never on a
-   *  fixed clock (see FETCH_IDLE_MS). A stopped fetch reads like any other
-   *  failed fetch: offline, silent, retried next cycle. */
+  /** `git fetch origin main`, stopped only when it goes quiet (FETCH_IDLE_MS). A stopped
+   *  fetch reads like any failed fetch: offline, retried next cycle. */
   private async fetchOrigin(space: SyncSpace): Promise<ExecResult> {
     const baseEnv = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root, GIT_LITERAL_PATHSPECS: '1' };
     await this.ensureTrusted(space);
@@ -394,8 +274,7 @@ export class GitTransport implements SyncTransport {
       child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-FETCH_STDERR_KEEP); arm(); });
       const finish = (code: number, extra?: string) => {
         if (idle) clearTimeout(idle);
-        // Progress lines are rewritten in place with \r; keep only real messages
-        // so classifiers and any surfaced error see what git actually said.
+        // Drop \r-rewritten progress lines so classifiers see only what git actually said.
         const said = stderr.split(/[\r\n]+/).filter((l) => l.trim() && !PROGRESS_LINE.test(l.trim())).join('\n');
         const note = stalled ? `fetch stopped: no data for ${Math.round(this.fetchIdleMs / 1000)}s` : extra;
         resolve({ code, stdout, stderr: note ? `${said}\n${note}`.trim() : said, tokenUsed });
@@ -405,10 +284,8 @@ export class GitTransport implements SyncTransport {
     });
   }
 
-  /** Delete partial downloads a dead fetch left behind (objects/pack/tmp_*).
-   *  WHY: git leaves them when it is stopped mid-download; 49 stopped fetches
-   *  left 6.7 GB of them on the Z13 (2026-10-05). Age-gated so a live fetch in
-   *  another app copy is never touched. Best-effort, async. */
+  /** Delete partial downloads (objects/pack/tmp_*) git leaves when a fetch is stopped; they
+   *  pile up to gigabytes. Age-gated so another app copy's live fetch is not touched. */
   private async reapStaleTmpPacks(space: SyncSpace): Promise<void> {
     const dir = path.join(this.gitDir(space), 'objects', 'pack');
     let names: string[];
@@ -423,21 +300,10 @@ export class GitTransport implements SyncTransport {
     }
   }
 
-  /** Guard for LOCAL git ops (add/diff/commit/checkout/rev-parse…): exit 0
-   *  passes; corruption throws coded repo-corrupt; anything else throws with
-   *  the REAL stderr. WHY (2026-07-27 incident): the old shape returned benign
-   *  results on failure — a corrupt repo reported "nothing to push" for three
-   *  days while the panel showed green. Benign is now an explicit allowlist
-   *  via the `benign` predicate, never the fallthrough.
-   *
-   *  Corruption is checked BEFORE the benign allowlist, not after: `benign`
-   *  predicates test the WHOLE stderr while matchGitCorruption is LINE-based,
-   *  so a multi-line stderr carrying both a benign line (e.g. an orphaned
-   *  index.lock) AND a corruption line would otherwise be swallowed as benign
-   *  and never reach the corruption check. That co-occurrence is exactly what
-   *  a power-loss crash produces: an orphaned lock (not yet aged past
-   *  lockStaleMs, so reapStaleLocks hasn't cleared it) sitting alongside a
-   *  truncated loose object. Corruption must win that race every time. */
+  /** Guard for LOCAL git ops. A non-zero exit throws unless the `benign` allowlist matches;
+   *  never treat failure as "nothing to do" (a corrupt repo then shows green forever).
+   *  Corruption is checked BEFORE `benign`: a power cut can leave a lock line and a
+   *  corruption line in one stderr, and corruption must win. */
   private assertLocalOk(space: SyncSpace, op: string, r: ExecResult, benign?: (r: ExecResult) => boolean): void {
     if (r.code === 0) return;
     const corrupt = matchGitCorruption(r.stderr);
@@ -446,26 +312,16 @@ export class GitTransport implements SyncTransport {
     throw new Error(`Sync failed for ${space.id} (git ${op}): ${stderrTail(r.stderr)}`);
   }
 
-  /** Corruption-only guard for PROBE ops whose non-zero exit is often expected
-   *  (ahead/behind rev-list before origin/main exists). Keeps the probe's
-   *  benign fallthrough but refuses to let corruption ride it. */
+  /** For PROBE ops whose non-zero exit is often expected: throws only on corruption. */
   private throwIfCorrupt(space: SyncSpace, op: string, r: ExecResult): void {
     if (r.code === 0) return;
     const corrupt = matchGitCorruption(r.stderr);
     if (corrupt) throwRepoCorrupt(space.id, op, corrupt);
   }
 
-  /** Read one side of a conflicted file (stage 2 = ours, 3 = theirs) as raw
-   *  BYTES. The string-returning git() helper must never be used for file
-   *  CONTENT: utf8 decoding mangles binary files, and a too-small buffer cap
-   *  rejects large ones. Returns null when the stage doesn't exist (e.g. the
-   *  file is a remote-only add). WHY the maxBuffer must stay ≥ maxFileBytes:
-   *  the conflict loop treats null as "no local version to preserve" and lets
-   *  checkout --theirs overwrite the file — if this buffer were smaller than
-   *  the sync size cap, a big-but-legal local edit would come back null and be
-   *  silently DROPPED with no conflict copy. */
-  /** Throws on failure: the caller checked the stage exists, so a failed read
-   *  is an error, never "no version" (that dropped the conflict copy). */
+  /** One side of a conflicted file (stage 2 = ours, 3 = theirs) as raw BYTES; utf8 would
+   *  mangle binaries. maxBuffer must stay >= maxFileBytes. Throws on failure: a failed read
+   *  treated as "no version" drops the conflict copy and loses the local edit. */
   private async showStage(space: SyncSpace, stage: 2 | 3, rel: string): Promise<Buffer> {
     const env = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root };
     await this.ensureTrusted(space);
@@ -485,21 +341,15 @@ export class GitTransport implements SyncTransport {
       await this.git(space, ['init', '--initial-branch=main']);
       await this.git(space, ['config', 'user.name', `YouCoded Sync (${this.deviceName})`]);
       await this.git(space, ['config', 'user.email', 'sync@youcoded.local']);
-      // Byte-faithful storage: `* -text` disables ALL end-of-line conversion so
-      // bytes round-trip identically on every platform. Fix: the earlier
-      // `* text=auto` OVERRODE core.autocrlf=false and re-introduced LF→CRLF on
-      // Windows checkout — a sync tool must never rewrite the user's line endings.
-      // Set via repo-local info/attributes (never a .gitattributes in the user's tree).
+      // `* -text` in info/attributes: no EOL conversion, so bytes round-trip on every platform.
+      // NOT `text=auto`, which overrides core.autocrlf=false and rewrites line endings.
       await this.git(space, ['config', 'core.autocrlf', 'false']);
-      // WHY: the phone's git is built with an empty template folder, so `git init` leaves no info/ and the
-      // writes below failed with ENOENT ("Couldn't sync" on Android). Desktop git makes it; make it here too.
+      // The phone's git has an empty template folder, so `git init` makes no info/ there.
       await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
       await fs.promises.writeFile(path.join(gd, 'info', 'attributes'), '* -text\n');
     }
-    // info/exclude is OURS (rewritten on every init so ignore updates roll out).
-    // The user's own .gitignore still applies on top for their repo, not ours.
-    // WHY: also covers repos created earlier on a phone, where info/ never existed.
-    // (async: init runs on the main process, which must never block — main-blocking-calls.test.ts)
+    // info/exclude is OURS, rewritten on every init so ignore updates roll out.
+    // Async: init runs on the main process (main-blocking-calls.test.ts).
     await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
     const ignores = space.kind === 'personal' ? [...DEFAULT_IGNORES, ...PERSONAL_KEPT_HERE] : DEFAULT_IGNORES;
     await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), ignores.join('\n') + '\n');
@@ -508,13 +358,8 @@ export class GitTransport implements SyncTransport {
   async hasRemote(space: SyncSpace): Promise<boolean> {
     const r = await this.git(space, ['remote', 'get-url', 'origin']);
     if (r.code === 0) return true;
-    // WHY (2026-09-16, sync.md): a repo damaged badly enough that git refuses to
-    // open it (zero-byte HEAD, truncated config) also cannot answer this probe,
-    // and "no remote" was the only reading it got. The engine then went to
-    // provision a remote FIRST — which offline or signed-out throws "Not
-    // connected to GitHub" every cycle before any corruption-guarded op runs —
-    // so a crashed repo on an offline device never reached the repair that
-    // needs no network at all. Classify corruption here, where it first shows.
+    // A badly damaged repo (zero-byte HEAD, truncated config) cannot answer this either. Read
+    // as "no remote", the engine tries to provision first and, offline, never reaches repair().
     this.throwIfCorrupt(space, 'remote get-url', r);
     return false;
   }
@@ -530,42 +375,22 @@ export class GitTransport implements SyncTransport {
     this.reapStaleLocks(space); // heal an orphaned lock from a crashed prior write
     const add = await this.stageAll(space);
     this.assertLocalOk(space, 'add', add, isLockContended);
-    // Deliberately NO early return here on a lock-contended `add` (contrast
-    // pull()'s add guard below, which DOES early-return): if
-    // `add` loses the lock race, nothing NEW gets staged this cycle, but a
-    // PRIOR cycle's commit(s) may still be sitting locally unpushed. Falling
-    // through lets that backlog reach `git push` below and go out — the
-    // honest result is {pushed:true, commit:undefined}, since nothing
-    // committed THIS cycle but something real still shipped. `commit` being
-    // undefined self-clears next cycle once the lock is gone. Do not "fix"
-    // this into an early return — that would strand already-committed work
-    // behind a transient lock that has nothing to do with it.
+    // No early return on a lock-contended `add`: an earlier cycle's commits may still be
+    // unpushed, and they should go out.
     const oversize = await this.unstageOversize(space);
-    // Files already excluded (by this cycle's pull, or an earlier one) are no
-    // longer staged, so unstageOversize alone never reports them — a NEW big
-    // file was never shown to the user (2026-09-16 review F1).
+    // Already-excluded files are no longer staged, so report them here or a new big file is
+    // never shown to the user.
     for (const f of await this.excludedOversize(space)) if (!oversize.includes(f)) oversize.push(f);
     const staged = await this.git(space, ['diff', '--cached', '--name-only']);
     this.assertLocalOk(space, 'diff', staged);
     let commit: string | undefined;
     if (staged.stdout.trim().length > 0) {
       const c = await this.git(space, ['commit', '-m', message]);
-      // THE 2026-07-27 bug site: this used to `return {pushed:false}` on ANY
-      // failure — indistinguishable from "nothing to push", so a corrupt repo
-      // synced "green" forever. Benign allowlist (isCommitBenign): a commit
-      // race where another cycle already committed the staged set ("nothing
-      // to commit"), OR a live writer still holding index.lock — same rule as
-      // the `add` guard above, so losing the lock race here vs. there no
-      // longer decides silent-vs-throw.
+      // A benign failure here must be on the allowlist: a corrupt repo must not read as
+      // "nothing to push".
       this.assertLocalOk(space, 'commit', c, isCommitBenign);
-      // assertLocalOk passing only proves the failure was BENIGN, not that a
-      // commit happened. If it was benign because HEAD is stale-locked
-      // (isLockContended), the staged edits are STILL uncommitted — reading
-      // `rev-parse HEAD` below would return the PRIOR sha, and that truthy
-      // value would bypass the `!commit` nothing-to-push shortcut further
-      // down, returning {pushed:true} while none of the user's changes
-      // actually pushed. Only the "nothing to commit" half of isCommitBenign
-      // is safe to fall through on — there, HEAD already IS the right commit.
+      // Benign is not committed: on a lock, HEAD is the PRIOR sha, and using it would report
+      // pushed:true while the user's changes stayed local.
       if (c.code !== 0 && isLockContended(c)) return { pushed: false, contacted: false, oversize };
       const head = await this.git(space, ['rev-parse', 'HEAD']);
       this.assertLocalOk(space, 'rev-parse', head);
@@ -573,8 +398,7 @@ export class GitTransport implements SyncTransport {
     }
     if (!(await this.hasRemote(space))) return { pushed: false, contacted: false, commit, oversize };
     const ahead = await this.git(space, ['rev-list', '--count', 'origin/main..main']);
-    // origin/main may not exist yet (first push) — rev-list fails benignly;
-    // push anyway. Corruption must not ride that fallthrough.
+    // origin/main may not exist yet (first push): rev-list fails, push anyway.
     this.throwIfCorrupt(space, 'rev-list', ahead);
     if (ahead.code === 0 && ahead.stdout.trim() === '0' && !commit) return { pushed: false, contacted: false, oversize };
     // Last line of defence for the size cap — see dropOversizeFromOutgoing.
@@ -584,12 +408,8 @@ export class GitTransport implements SyncTransport {
     if (!drop.send) return { pushed: false, contacted: false, commit: drop.commit, oversize };
     const p = await this.git(space, ['push', '-u', 'origin', 'main']);
     if (p.code !== 0) {
-      // Non-fast-forward: another device pushed first. Merge, then push again.
-      // The recovery pull's outcome MUST be surfaced on the result: it applies
-      // the peer's changes, and discarding it made those changes invisible to
-      // the engine's event (updated:false → no materialize sweep, no discovery,
-      // no conflict notice) until some unrelated later pull — a stale-resume /
-      // forked-transcript hazard on conversations (2026-07-15 review finding).
+      // Non-fast-forward: merge, then push again. The pull's outcome MUST be on the result, or
+      // the engine never materializes the peer's changes (stale resume, forked transcripts).
       const recovery = await this.pull(space);
       // The recovery pull made its own snapshot commit, so re-check before resending.
       const again = await this.dropOversizeFromOutgoing(space);
@@ -598,30 +418,18 @@ export class GitTransport implements SyncTransport {
       if (!again.send) return { pushed: false, contacted: recovery.contacted === true, commit, oversize, updated: recovery.updated, conflictCopies: recovery.conflictCopies };
       const retry = await this.git(space, ['push', '-u', 'origin', 'main']);
       if (retry.code !== 0) {
-        // An auth-refused push must SURFACE (engine error event → red dot +
-        // Reconnect CTA), never return a silent pushed:false — an expired
-        // token would otherwise look like "nothing to push" forever.
+        // Auth refusals must surface, or an expired token looks like "nothing to push".
         const auth = classifyGitAuthFailure(retry.stderr, retry.tokenUsed);
         if (auth) throwAuthFailure(auth);
         this.throwIfCorrupt(space, 'push', retry);
-        // Offline stays silent by design, and so does "nothing to
-        // push yet" (a fresh space with zero commits ever — git refuses the
-        // push because local `main` doesn't exist as a ref at all). Every
-        // OTHER push refusal (deleted repo, server-side hook, …) surfaces with
-        // the real stderr.
-        // WHY the third case (2026-10-05): "the remote has work you do not have"
-        // right after a recovery pull that never finished downloading is not a
-        // new problem — it is that same unfinished download, and the next cycle
-        // retries it. Surfacing it showed a red "Couldn't sync" with git's
-        // "use git pull" advice, which nobody using this app can act on.
+        // Silent: offline, a space with no commits, and non-fast-forward after a pull whose
+        // download did not finish (next cycle retries). Everything else surfaces.
         const behindAfterFailedFetch = recovery.contacted !== true && NON_FAST_FORWARD.test(retry.stderr);
         if (!isNetworkFailureStderr(retry.stderr) && !NOTHING_TO_PUSH_YET.test(retry.stderr) && !behindAfterFailedFetch) {
           throw new Error(`Sync push failed for ${space.id}: ${stderrTail(retry.stderr)}`);
         }
       }
-      // Contact is either the retry landing or the recovery pull's fetch
-      // having reached origin — an offline retry after an offline fetch is
-      // the one case that must NOT read as contact (see PushResult.contacted).
+      // contacted: the retry landed or the recovery fetch reached origin (PushResult.contacted).
       return { pushed: retry.code === 0, contacted: retry.code === 0 || recovery.contacted === true, commit, oversize, updated: recovery.updated, conflictCopies: recovery.conflictCopies };
     }
     return { pushed: true, contacted: true, commit, oversize };
@@ -630,31 +438,23 @@ export class GitTransport implements SyncTransport {
   private async unstageOversize(space: SyncSpace): Promise<string[]> {
     const staged = (await this.git(space, ['diff', '--cached', '--name-only', '-z'])).stdout
       .split('\0').filter(Boolean);
-    // WHY async + bounded (2026-10-22 freeze hunt): this was one blocking statSync per staged file on
-    // every sync cycle of every space (thousands after a big first sync). Stats now run off the main
-    // thread, 16 at a time; results keep staged order, so `oversize` is identical to before.
+    // Stats are async and bounded (every staged file, every cycle); order is preserved.
     const isOver = await mapLimit(staged, 16, async (rel) => {
       try { return (await fs.promises.stat(path.join(space.root, rel))).size > this.maxFileBytes; }
       catch { return false; /* deleted while staging — fine */ }
     });
     const oversize: string[] = staged.filter((_, i) => isOver[i]);
     if (oversize.length) {
-      // Checked since 2026-09-16: this result used to be ignored, so a reset
-      // that lost an index.lock race let the oversize files ride into the
-      // commit. A lock race is still benign here — dropOversizeFromOutgoing
-      // strips anything that slips through before it can be pushed.
+      // Checked: a reset losing an index.lock race leaves the big files staged
+      // (dropOversizeFromOutgoing catches what slips through).
       const reset = await this.git(space, ['reset', '-q', '--', ...oversize]);
       this.assertLocalOk(space, 'reset', reset, isLockContended);
-      // Persist the exclusion so the watcher doesn't re-stage it every cycle —
-      // DEDUPED, because exclude only silences UNTRACKED files: a TRACKED file
-      // that grew past the cap is re-staged by `git add -A` on every sync, and
-      // an unconditional append grew info/exclude without bound at poll cadence.
+      // Exclude them so they are not re-staged. DEDUPED: a TRACKED file is re-staged anyway,
+      // and blind appends grow info/exclude without bound.
       const excludePath = path.join(this.gitDir(space), 'info', 'exclude');
-      // WHY: same as init() - info/ may not exist on a phone-created repo.
+      // info/ may not exist on a phone-created repo.
       await fs.promises.mkdir(path.dirname(excludePath), { recursive: true });
-      // WHY a per-file queue (review 2026-10-22): the read and the append are separated by an await
-      // now, so two overlapping calls for one space could both see "line missing" and both append it.
-      // Running them one at a time restores the old read-then-append atomicity within this process.
+      // Queued per file: two overlapping calls could both see "line missing" and append it.
       const prev = excludeQueues.get(excludePath) ?? Promise.resolve();
       const run = prev.then(async () => {
         let have = new Set<string>();
@@ -670,9 +470,8 @@ export class GitTransport implements SyncTransport {
     return oversize;
   }
 
-  /** Over-cap files this device keeps out through info/exclude and that are
-   *  still over the cap on disk. Our lines are the only ones starting with "/"
-   *  (init rewrites the file to DEFAULT_IGNORES on every launch). */
+  /** Over-cap files kept out through info/exclude and still over the cap. Only our lines
+   *  start with "/" (init rewrites the file every launch). */
   private async excludedOversize(space: SyncSpace): Promise<string[]> {
     let lines: string[] = [];
     try { lines = (await fs.promises.readFile(path.join(this.gitDir(space), 'info', 'exclude'), 'utf8')).split('\n'); } catch { return []; }
@@ -683,44 +482,27 @@ export class GitTransport implements SyncTransport {
     return rels.filter((_, i) => over[i]);
   }
 
-  /** The size cap's LAST line of defence, run right before every push: if any
-   *  unpublished commit carries a file over the cap, fold all unpublished
-   *  commits into one whose over-cap files keep their last published version
-   *  (or stay out, if never published). Returns the over-cap paths it held
-   *  back that the push would have changed (`held`), the folded commit, and
-   *  whether anything is left to `send` — false when the over-cap files were
-   *  the whole change, or a live writer holds a lock (the state left behind
-   *  heals on the next cycle).
-   *
-   *  WHY (2026-09-16): unstageOversize is not enough on its own — a second app
-   *  copy syncing the same folder could re-stage a file between its reset and
-   *  the commit. Six 54–107 MB transcripts were committed that way, and since a
-   *  push sends every unpublished commit, the one GitHub refuses (>100 MiB)
-   *  stopped this device uploading anything for 9 days. Checking what is about
-   *  to be SENT, not what was staged, closes every such path at once.
-   *
-   *  Safe because it only rewrites commits that never left this device (the
-   *  published tip is always the new parent, so peers never see a rewrite),
-   *  the files on disk are never touched, and the folded commits stay in the
-   *  reflog. */
+  /** The size cap's LAST line of defence, run before every push: if an unpublished commit
+   *  holds an over-cap file, fold all unpublished commits into one without it. unstageOversize
+   *  is not enough (a second app copy can re-stage before the commit), and one file GitHub
+   *  refuses blocks every later upload. Safe: only commits that never left this device are
+   *  rewritten, and files on disk are untouched. `held`: paths held back; `send`: whether
+   *  anything is left to push (false also on a live lock, which heals next cycle). */
   private async dropOversizeFromOutgoing(space: SyncSpace): Promise<{ held: string[]; send: boolean; commit?: string }> {
     const hasMain = await this.git(space, ['rev-parse', '--verify', '--quiet', 'refs/heads/main']);
     if (hasMain.code !== 0 || !hasMain.stdout.trim()) return { held: [], send: true }; // nothing committed yet
     const tip = await this.git(space, ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main']);
     const hasTip = tip.code === 0 && !!tip.stdout.trim();
-    // --filter=blob:limit=N omits blobs of N bytes or more; --filter-print-omitted
-    // lists those with a leading "~". Only objects not already on GitHub are
-    // scanned. (No --no-object-names: older git lacks it and the "~" lines
-    // carry no name anyway.)
+    // blob:limit omits blobs of N bytes or more; --filter-print-omitted lists them with "~".
+    // No --no-object-names: older git lacks it.
     const scan = await this.git(space, ['rev-list', '--objects',
       `--filter=blob:limit=${this.maxFileBytes + 1}`, '--filter-print-omitted',
       hasTip ? 'origin/main..main' : 'main']);
     this.assertLocalOk(space, 'rev-list', scan);
     if (!scan.stdout.split('\n').some(l => l.startsWith('~'))) return { held: [], send: true };
 
-    // Over-cap files this push would change: over the cap in main's tree
-    // ("<mode> blob <oid> <size>\t<path>") AND different from the published
-    // tip — a big file already on GitHub and untouched is not being held back.
+    // Over-cap in main's tree AND different from the published tip (an untouched big file
+    // already on GitHub is not held back).
     const tree = await this.git(space, ['ls-tree', '-r', '-l', '-z', 'main']);
     this.assertLocalOk(space, 'ls-tree', tree);
     let changed: Set<string> | null = null;
@@ -735,14 +517,11 @@ export class GitTransport implements SyncTransport {
       const size = Number(entry.slice(0, tab).trim().split(/\s+/)[3]);
       return size > this.maxFileBytes && (!changed || changed.has(rel)) ? [rel] : [];
     });
-    // A live writer holding a lock is the very race this guards against:
-    // benign, skip this cycle (same rule as every other lock-taking op).
+    // A live writer holding a lock: benign, skip this cycle.
     const ok = (op: string, r: ExecResult) => { this.assertLocalOk(space, op, r, isLockContended); return r.code === 0; };
 
     if (hasTip) {
-      // pull() merges before every push, so the published tip is always
-      // contained. If it somehow isn't, folding would silently undo a peer's
-      // changes — refuse loudly instead.
+      // If the published tip is not contained, folding would undo a peer's changes: refuse.
       const contained = await this.git(space, ['merge-base', '--is-ancestor', 'origin/main', 'main']);
       if (contained.code !== 0) {
         throw new Error(`Sync push failed for ${space.id}: a file over the ${Math.round(this.maxFileBytes / (1024 * 1024))} MB limit is waiting to upload, and this device has not merged the latest changes from your other devices yet.`);
@@ -751,16 +530,12 @@ export class GitTransport implements SyncTransport {
       if (!ok('reset', await this.git(space, ['reset', '-q', '--soft', 'origin/main']))) return { held, send: false };
       if (held.length && !ok('reset', await this.git(space, ['reset', '-q', 'origin/main', '--', ...held]))) return { held, send: false };
     } else {
-      // Never published: make main unborn again (index and files stay) and
-      // leave the over-cap files out of the first commit entirely.
+      // Never published: make main unborn again and leave the big files out of the commit.
       if (!ok('update-ref', await this.git(space, ['update-ref', '-d', 'refs/heads/main']))) return { held, send: false };
       if (held.length && !ok('rm', await this.git(space, ['rm', '-q', '--cached', '--', ...held]))) return { held, send: false };
     }
-    // Nothing left once the over-cap files are out? Then there is nothing to
-    // commit or push. Checked explicitly: git words this several ways ("no
-    // changes added to commit", "nothing added to commit but untracked files
-    // present"), and treating those as failures showed a false "Couldn't
-    // sync" (review F2); pushing anyway sent a hub signal for nothing (F11).
+    // Checked explicitly: git words "nothing to commit" several ways (a false "Couldn't
+    // sync"), and pushing anyway sends a hub signal for nothing.
     const pending = await this.git(space, ['diff', '--cached', '--quiet']);
     if (pending.code !== 0 && pending.code !== 1) this.assertLocalOk(space, 'diff', pending);
     this.log(`sync-spaces: ${space.id}: combined unpublished commits to hold back ${held.length} file(s) over the size limit: ${held.join(', ')}`);
@@ -780,15 +555,7 @@ export class GitTransport implements SyncTransport {
     // Snapshot local changes first so merge never runs on a dirty tree.
     const add = await this.stageAll(space);
     this.assertLocalOk(space, 'add', add, isLockContended);
-    // `add` is the FIRST lock-taking op in pull(), so it is the one that loses
-    // a live-writer race first. If it fails, there is no staged snapshot of
-    // the working tree and no way to know whether it's dirty — falling
-    // through would let `merge` below run against a tree that may hold
-    // uncommitted edits, exactly what this function's header comment ("...so
-    // merge never runs on a dirty tree") promises never happens. Report the
-    // honest benign result immediately and let the next poll cycle retry once
-    // the lock clears — mirrors the same transient-lock-is-silent behavior at
-    // every other lock-taking op in this file.
+    // A lock-contended `add` means no snapshot: stop, or merge would run on a dirty tree.
     if (add.code !== 0 && isLockContended(add)) return { updated: false, conflictCopies: [], contacted: false };
     await this.unstageOversize(space);
     const dirtyR = await this.git(space, ['diff', '--cached', '--name-only']);
@@ -798,18 +565,8 @@ export class GitTransport implements SyncTransport {
       const snap = await this.git(space, ['commit', '-m', `local snapshot before merge (${this.deviceName})`]);
       // Same benign rule as push()'s commit — see isCommitBenign.
       this.assertLocalOk(space, 'commit', snap, isCommitBenign);
-      // A lock-contended snapshot commit HERE is a genuinely different race
-      // window than the `add` guard above — a writer can grab the lock in the
-      // gap between `add` succeeding and this `commit` running — so this
-      // guard stays reachable and still needed even with the early return
-      // above. Falling through would violate the same "merge never runs on a
-      // dirty tree" invariant: running merge dirty either corrupts the merge
-      // result or (if git refuses) reaches the conflict block with zero
-      // --diff-filter=U entries and throws "Sync merge could not complete",
-      // misattributing a transient lock to a genuinely unmergeable space.
-      // Report the honest benign result instead and let the next poll cycle
-      // retry once the lock clears. "Nothing to commit" doesn't need this —
-      // there the tree genuinely was clean already.
+      // A writer can also grab the lock between `add` and `commit`; merging dirty would
+      // corrupt the result or throw a misleading "could not complete".
       if (snap.code !== 0 && isLockContended(snap)) return { updated: false, conflictCopies: [], contacted: false };
     }
 
@@ -817,22 +574,15 @@ export class GitTransport implements SyncTransport {
     await this.reapStaleTmpPacks(space);
     const fetch = await this.fetchOrigin(space);
     if (fetch.code !== 0) {
-      // Auth refusals must NOT masquerade as offline: "offline" is silent by
-      // design, so an expired/revoked credential would read as a
-      // healthy-but-idle device forever. Same for corruption (2026-07-30 spec).
-      // Every remaining fetch failure keeps the never-block offline contract.
+      // Auth and corruption must not read as offline, which is silent.
       const auth = classifyGitAuthFailure(fetch.stderr, fetch.tokenUsed);
       if (auth) throwAuthFailure(auth);
       this.throwIfCorrupt(space, 'fetch', fetch);
       return { updated: false, conflictCopies: [], contacted: false }; // offline — never block
     }
-    // Every return below follows a fetch that exited 0: origin was reached,
-    // whatever the local merge then decides. Stamped once here so no branch
-    // below can forget it.
+    // Every return below follows a successful fetch, so origin was reached.
     const contacted = true;
-    // Fix: a fresh device has no local `main` yet (nothing committed). `main..origin/main`
-    // errors on an unborn branch, so adopt the remote wholesale on first sync — this is
-    // what lets a second device actually receive the first device's push.
+    // A fresh device has no local `main`, and `main..origin/main` errors on an unborn branch.
     const localMain = await this.git(space, ['rev-parse', '--verify', '--quiet', 'main']);
     this.throwIfCorrupt(space, 'rev-parse', localMain);
     const hasMain = localMain.code === 0;
@@ -841,11 +591,8 @@ export class GitTransport implements SyncTransport {
       this.throwIfCorrupt(space, 'rev-list', behind);
       if (behind.code !== 0 || behind.stdout.trim() === '0') return { updated: false, conflictCopies: [], contacted };
     }
-    // WHY (sync-safety 2026-09-23): checkout and merge silently replace files
-    // git does not manage here — ignored untracked files (a fresh device's own
-    // .env was overwritten by the remote's) and never-sync edits stageAll held
-    // back. Save them before the remote lands, put them back after, on every
-    // exit including a throw.
+    // checkout and merge silently replace files git does not manage here (ignored untracked
+    // files, held-back never-sync edits). Save them first and put them back on every exit.
     const held = await this.holdUnmanaged(space, hasMain);
     let result: PullResult;
     try {
@@ -869,30 +616,14 @@ export class GitTransport implements SyncTransport {
     const contacted = true;
     if (!hasMain) {
       const co = await this.git(space, ['checkout', '-B', 'main', 'origin/main']);
-      // Used to return {updated:false} on failure — silent. A failed remote
-      // adoption is a real error (corrupt local objects, unreadable remote tip).
-      // checkout takes a lock too (it moves HEAD/refs), so the same transient
-      // live-writer contention that's benign at `add`/`commit` must be benign
-      // here as well — otherwise this would be the ONE lock-taking op still
-      // hard-throwing on the exact condition the other two swallow.
+      // checkout takes a lock too, so contention is benign here as well.
       this.assertLocalOk(space, 'checkout', co, isLockContended);
-      // assertLocalOk passing only proves the failure was benign, not that the
-      // checkout ran — an unconditional {updated:true} would report success
-      // for a checkout that never happened: the working tree still has none
-      // of the remote's content and local `main` still doesn't exist. Report
-      // the real outcome; the throw above still fires for anything that isn't
-      // the benign lock case, so this stays honest without widening the
-      // allowlist.
+      // Benign is not done: report updated only if the checkout ran.
       return { updated: co.code === 0, conflictCopies: [], contacted };
     }
 
-    // Fix: --allow-unrelated-histories covers the mainline "second device" case —
-    // a device that enables sync on a space that ALREADY has content (e.g. the
-    // Personal space in use on two machines) commits its own unrelated root, and
-    // without this flag git refuses the merge ("refusing to merge unrelated
-    // histories"), leaving both devices silently stuck forever. Conflicting files
-    // still route through the convergent conflict-copy resolution below;
-    // non-overlapping files simply union.
+    // --allow-unrelated-histories: a second device with existing content has its own root
+    // commit, and git would refuse the merge forever.
     const merge = await this.git(space, ['merge', '--no-edit', '--allow-unrelated-histories', 'origin/main']);
     if (merge.code === 0) return { updated: true, conflictCopies: [], contacted };
 
@@ -903,24 +634,21 @@ export class GitTransport implements SyncTransport {
       const list = await this.git(space, ['diff', '--name-only', '--diff-filter=U', '-z']);
       this.assertLocalOk(space, 'diff', list);
       for (const rel of list.stdout.split('\0').filter(Boolean)) {
-        // WHY: which sides have a version comes from the index in one checked
-        // read. A failed probe used to mean "remote deleted it" (a deletion
-        // pushed to every device) or "nothing of ours" (our copy dropped).
+        // Which sides exist comes from one checked index read: a failed probe read as "remote
+        // deleted" (pushed everywhere) or "nothing of ours" (copy dropped).
         const staged = await this.git(space, ['ls-files', '-u', '-z', '--', rel]);
         this.assertLocalOk(space, 'ls-files', staged);
         const sides = new Set(staged.stdout.split('\0').filter(Boolean).map((e) => e.split(/\s+/)[2]));
         if (sides.size === 0) throw new Error(`no conflict stages listed for ${rel}`);
         if (space.kind === 'personal' && isPersonalKeptHere(rel)) {
-          // WHY: a computer on an older build changed a file this one already took out of the sync copy. It stays out: the repo keeps the
-          // removal, and this computer's own bytes (held across the pull, holdUnmanaged) go back at their own name, never as a "(from …)" copy.
+          // An older build elsewhere changed a kept-here file. It stays out of the repo, and
+          // holdUnmanaged puts this computer's bytes back at their own name, not as a copy.
           this.assertLocalOk(space, 'rm', await this.git(space, ['rm', '--cached', '-q', '--ignore-unmatch', '--', rel]));
           continue;
         }
         if (isNeverSyncPath(rel)) {
-          // WHY: a "(from …)" copy of a secret would be a NEW file carrying
-          // this device's secret into the merge commit. The repo takes the
-          // remote side; the disk keeps this device's bytes (stageAll then
-          // holds them back), exactly like a held-back secret edit.
+          // A "(from …)" copy of a secret would be a NEW file publishing it. The repo takes the
+          // remote side; the disk keeps this device's bytes.
           const ours = sides.has('2') ? await this.showStage(space, 2, rel) : null;
           if (sides.has('3')) {
             this.assertLocalOk(space, 'checkout', await this.git(space, ['checkout', '--theirs', '--', rel]));
@@ -931,10 +659,7 @@ export class GitTransport implements SyncTransport {
           if (ours) keepLocal.push({ rel, bytes: ours });
           continue;
         }
-        // Stage 2 = ours (this device), stage 3 = theirs (remote). Content is
-        // read as raw bytes via showStage so binary and >1MB files survive the
-        // copy intact (utf8 strings would corrupt bytes; Node's 1MB default
-        // buffer would reject big files).
+        // Raw bytes so binary and large files survive the copy intact.
         if (sides.has('2')) {
           const ours = await this.showStage(space, 2, rel);
           const copyRel = this.freeCopyName(space, rel);
@@ -953,26 +678,16 @@ export class GitTransport implements SyncTransport {
         }
       }
     } catch (e) {
-      // WHY: a half-resolved merge leaves conflict markers in the user's files.
-      // Abort restores the pre-merge tree; the next sync retries from clean.
-      // Copies written so far are removed too — the retry writes them again,
-      // and leaving them would pile up duplicates.
+      // A half-resolved merge leaves conflict markers in the user's files: abort, and remove
+      // copies so the retry does not pile up duplicates.
       await this.git(space, ['merge', '--abort']);
       for (const c of copies) await fs.promises.rm(path.join(space.root, c), { force: true });
       throw e;
     }
     const commit = await this.git(space, ['commit', '--no-edit']);
     if (commit.code !== 0) {
-      // Merge could not complete — abort rather than leave a wedged repo, then
-      // THROW so the engine emits an error event (red dot + message). The old
-      // silent {updated:false} made a persistently unmergeable space look
-      // healthy while it quietly stopped converging (2026-07-15 review finding).
-      // The abort restores the pre-merge state, so the next sync retries clean.
-      // NOTE: a *stale* index.lock can no longer be the cause of this failure —
-      // pull() reaps orphaned locks before the merge runs (reapStaleLocks), so
-      // the abort itself is never blocked by one. (Historically a lock-caused
-      // commit failure made this abort a silent no-op — it needs index.lock too —
-      // leaving the repo mid-merge; the pre-merge reap removes that hazard.)
+      // Abort rather than leave a wedged repo, then THROW: a silent {updated:false} makes a
+      // space that stopped converging look healthy.
       await this.git(space, ['merge', '--abort']);
       throw new Error(`Sync merge could not complete for ${space.id}: ${commit.stderr.trim() || 'git commit failed'}`);
     }
@@ -980,11 +695,9 @@ export class GitTransport implements SyncTransport {
     return { updated: true, conflictCopies: copies, contacted };
   }
 
-  /** After Tier 1 pointed main at origin/main, make the disk match it without
-   *  losing anything: a tracked file that differs keeps its local bytes as a
-   *  "(from …)" copy, a missing one is restored (no deletion is inferred).
-   *  Untracked files stay as they are and sync as new files. Never-sync files
-   *  are left alone (stageAll keeps them frozen). Returns the copies made. */
+  /** After Tier 1 pointed main at origin/main, match the disk without losing anything: a
+   *  differing tracked file is kept as a "(from …)" copy, a missing one restored (no deletion
+   *  is inferred). Never-sync files are left alone. Returns the copies. */
   private async adoptTreeKeepingLocal(space: SyncSpace): Promise<string[]> {
     this.assertLocalOk(space, 'reset', await this.git(space, ['reset', '-q']));
     const diff = await this.git(space, ['diff', '--name-only', '-z', '--no-renames']);
@@ -1004,23 +717,19 @@ export class GitTransport implements SyncTransport {
     return copies;
   }
 
-  /** `add -A`, then take never-sync paths (secrets) back out of the index.
-   *  WHY: info/exclude hides them only until a project's own .gitignore says
-   *  `!.env`. `reset` (not `rm --cached`) returns each to its last committed
-   *  state: a new secret stays untracked, and one an older version already
-   *  published stays published but frozen — its edits, and its local deletion,
-   *  never go out (a propagated deletion would erase it on other devices). */
+  /** `add -A`, then take never-sync paths (secrets) back out: a project's `!.env` overrides
+   *  info/exclude. `reset`, NOT `rm --cached`: a new secret stays untracked, and an already
+   *  published one stays frozen, so its local deletion never erases it on other devices. */
   private async stageAll(space: SyncSpace): Promise<ExecResult> {
     const add = await this.git(space, ['add', '-A']);
     if (add.code !== 0) return add;
-    // WHY only with something to take out: `git rm` given no paths refuses ("No pathspec was given"), and a refusal here stops the commit, so an
-    // empty list (no provider left whose chats stay on this computer) would stop every Personal-space sync.
+    // Only with something to remove: `git rm` with no paths fails, which would stop the sync.
     if (space.kind === 'personal' && PERSONAL_KEPT_HERE.length > 0) {
-      // WHY: ignoring a folder does not take back what git already tracks, so records and names an earlier build sent kept travelling. Taking
-      // them out of the index (never off the disk) makes the next commit remove them from the sync copy. Every pull stages first, so a
-      // computer has taken its own copies out before another computer's removal can reach it, and git then leaves its files alone.
+      // Ignoring does not untrack. Out of the index (never off disk), so the next commit drops
+      // them from the sync copy. Every pull stages first, so another computer's removal never
+      // reaches files this one still tracks.
       const kept = await this.git(space, ['rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', ...PERSONAL_KEPT_HERE.map((d) => d.slice(0, -1))]);
-      // Not lock-benign either way: callers treat a non-zero result like a lost `add` race, and must not commit the leftovers' changes.
+      // Not lock-benign: callers treat non-zero like a lost `add` and must not commit them.
       if (kept.code !== 0) return kept;
     }
     const staged = await this.git(space, ['diff', '--cached', '--name-only', '-z', '--no-renames']);
@@ -1034,12 +743,9 @@ export class GitTransport implements SyncTransport {
     return add;
   }
 
-  /** Save every local file the incoming remote could replace without git
-   *  treating it as a local change: untracked files (ignored ones — stageAll
-   *  staged the rest) and held-back never-sync edits (pull resets those to
-   *  their committed bytes after this returns, so the merge does not refuse).
-   *  Copies go under the git dir, so a crash mid-merge cannot lose them, and
-   *  nothing in the tree changes here — a failed save stops the pull first. */
+  /** Save every local file the remote could replace unnoticed: untracked (ignored) files and
+   *  held-back never-sync edits (pull resets those afterwards so the merge does not refuse).
+   *  Copies go under the git dir so a crash mid-merge keeps them; a failed save stops the pull. */
   private async holdUnmanaged(space: SyncSpace, hasMain: boolean): Promise<HeldFiles> {
     const names = async (args: string[]) => {
       const r = await this.git(space, args);
@@ -1065,6 +771,7 @@ export class GitTransport implements SyncTransport {
         await fs.promises.copyFile(full, path.join(dir, rel));
         saved = true;
       } catch (e: any) {
+        if (e?.code === 'ENOTDIR' && await this.syncedFileAbove(space, rel, tracked)) continue; // git merges that file
         if (e?.code !== 'ENOENT') throw e; // could not save it: do not let the remote land
         if (!heldBack) continue; // absent — nothing to keep
         // A held-back local DELETION: remember it so the file stays deleted.
@@ -1074,11 +781,21 @@ export class GitTransport implements SyncTransport {
     return { dir, files };
   }
 
-  /** Put held files back after the remote landed. A secret keeps this
-   *  device's bytes at its own name (a copy would be a second secret file);
-   *  anything else follows the conflict rule — remote keeps the name, local
-   *  becomes a "(from …)" copy. Returns the copies made. The saved copies are
-   *  deleted only when every file was put back. */
+  /** True when the file sitting where a folder of `rel` is coming is one git syncs. Any other
+   *  file git could replace with nothing holding its bytes. */
+  private async syncedFileAbove(space: SyncSpace, rel: string, tracked: Set<string>): Promise<boolean> {
+    const parts = rel.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const above = parts.slice(0, i).join('/');
+      if ((await fs.promises.lstat(path.join(space.root, above))).isDirectory()) continue;
+      return tracked.has(above) && !isNeverSyncPath(above) && !(space.kind === 'personal' && isPersonalKeptHere(above));
+    }
+    return false;
+  }
+
+  /** Put held files back after the remote landed. A secret keeps this device's bytes at its
+   *  own name (a copy would be a second secret); anything else follows the conflict rule.
+   *  Saved copies are deleted only when every file was put back. Returns the copies made. */
   private async restoreUnmanaged(space: SyncSpace, held: HeldFiles): Promise<string[]> {
     const copies: string[] = [];
     let intact = true;
@@ -1091,7 +808,7 @@ export class GitTransport implements SyncTransport {
         if (bytes === null) { if (now !== null) await fs.promises.rm(full); continue; }
         if (now !== null && now.equals(bytes)) continue;
         let target = full;
-        // WHY kept-here files too: they no longer sync, so the remote's bytes are not "theirs" to keep; this computer's stay at their name.
+        // Kept-here files too: they no longer sync, so this computer's bytes stay at their name.
         if (now !== null && !isNeverSyncPath(rel) && !(space.kind === 'personal' && isPersonalKeptHere(rel))) {
           const copyRel = this.freeCopyName(space, rel);
           copies.push(copyRel);
@@ -1111,7 +828,9 @@ export class GitTransport implements SyncTransport {
   private freeCopyName(space: SyncSpace, rel: string): string {
     let candidate = conflictCopyName(rel, this.deviceName, new Date());
     let i = 2;
-    while (fs.existsSync(path.join(space.root, candidate))) {
+    // lstat: a dangling link counts as taken, or the copy would be written through it.
+    const taken = (name: string) => { try { return !!fs.lstatSync(path.join(space.root, name)); } catch { return false; } };
+    while (taken(candidate)) {
       candidate = conflictCopyName(rel, `${this.deviceName} ${i++}`, new Date());
     }
     return candidate;
@@ -1127,49 +846,36 @@ export class GitTransport implements SyncTransport {
   }
 
   private gcCounterFile(space: SyncSpace): string {
-    // Lives NEXT TO sync.git in the hidden dir — NOT in config.json, which is
-    // per-user/syncable; a maintenance counter is strictly per-device state.
+    // Next to sync.git, not in the syncable config.json: the counter is per-device.
     return path.join(space.root, '.youcoded', 'gc-counter');
   }
 
-  /** Increment the persisted per-space sync counter and, every Nth sync, run a
-   *  LOCAL `git gc --auto --quiet`. The hidden repos grow unbounded from
-   *  append-only transcript re-commits with no repack; this reclaims local disk
-   *  and keeps push sizes sane. WHY this is safe: `git gc` only repacks THIS
-   *  device's objects — it NEVER rewrites history (no force-push, no
-   *  filter-branch), so it can never desync a peer. Best-effort throughout: a
-   *  gc failure is swallowed (it just retries in another N syncs) and this
-   *  method never throws, so maintenance can't break a sync. */
+  /** Every Nth sync, a LOCAL `git gc --auto --quiet` (the hidden repos grow without bound).
+   *  It never rewrites history, so it cannot desync a peer. Best-effort: never throws. */
   async maybeGc(space: SyncSpace): Promise<void> {
     const file = this.gcCounterFile(space);
     let prev = 0;
     try { prev = parseInt(fs.readFileSync(file, 'utf8').trim(), 10); } catch { /* missing/corrupt → 0 */ }
     const { counter, shouldGc } = nextGcCounter(prev, this.gcInterval);
-    // Persist the incremented counter FIRST, even if gc then fails, so we don't
-    // retry gc every single sync after one failure.
+    // Persist first, so a failing gc is not retried on every sync.
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, String(counter));
     } catch { /* can't persist → next sync recomputes from stale/absent file, harmless */ }
     if (!shouldGc) return;
     try {
-      // Inherits GIT_DIR/GIT_WORK_TREE via git(); --auto lets git skip if the
-      // repo doesn't actually need repacking, --quiet suppresses progress noise.
       await this.git(space, ['gc', '--auto', '--quiet']);
     } catch { /* best-effort; retries in another N syncs */ }
   }
 
-  /** True when `sha` is a commit whose whole file tree is present locally.
-   *  (`--missing=print` marks every absent object with "?"; one tree, not
-   *  history, so it stays fast on large spaces.) */
+  /** True when `sha`'s whole file tree is present locally (one tree, not history: fast). */
   private async isCompleteTip(space: SyncSpace, sha: string): Promise<boolean> {
     const r = await this.git(space, ['rev-list', '--objects', '--missing=print', '--no-walk', sha]);
     return r.code === 0 && !r.stdout.split('\n').some((l) => l.startsWith('?'));
   }
 
-  /** Newest entry in `ref`'s reflog (other than `skip`) whose tree is complete,
-   *  or null. Read straight from the log file: git refuses to list a reflog
-   *  whose current value is a missing object, which is the case here. */
+  /** Newest reflog entry of `ref` (other than `skip`) with a complete tree, or null. Read
+   *  from the log file: git will not list a reflog whose current object is missing. */
   private async newestCompleteReflogEntry(space: SyncSpace, ref: string, skip: string): Promise<string | null> {
     let text: string;
     try { text = await fs.promises.readFile(path.join(this.gitDir(space), 'logs', ref), 'utf8'); } catch { return null; }
@@ -1186,19 +892,10 @@ export class GitTransport implements SyncTransport {
     return null;
   }
 
-  /** Step damaged branch tips back to their last complete save point, then
-   *  download only what is missing since then. Returns what it did (for the log).
-   *
-   *  WHY (2026-10-05 Z13): a power cut emptied the newest commit, which was
-   *  both `main` and `origin/main`. Tier 1 needed `origin/main` readable, so
-   *  repair fell to Tier 2 and re-downloaded all 2.6 GB of history — although
-   *  every older object was intact and the lost commit was already on GitHub.
-   *  Stepping back one save point and fetching took 43 objects and seconds.
-   *
-   *  `main` is restored to its exact pre-crash commit when that commit comes
-   *  back from GitHub (it was pushed): the worktree matches it best, so the
-   *  next sync merges without spurious conflict copies. Never touches the
-   *  worktree; offline, it just leaves the rewound refs for the next sync. */
+  /** Step damaged branch tips back to their last complete save point and fetch only the gap,
+   *  so a power cut that empties the newest commit does not force a full re-download. `main`
+   *  returns to its pre-crash commit if GitHub has it (fewest spurious conflict copies).
+   *  Never touches the worktree. */
   private async rewindDamagedTips(space: SyncSpace): Promise<string[]> {
     const did: string[] = [];
     let lostMain: string | undefined;
@@ -1213,8 +910,7 @@ export class GitTransport implements SyncTransport {
         if (!good) continue;
         lostMain = sha;
       }
-      // origin/main with no complete save point is simply dropped — the fetch
-      // below recreates it, downloading only what local main lacks.
+      // A dropped origin/main is recreated by the fetch below.
       const r = await this.git(space, good ? ['update-ref', ref, good] : ['update-ref', '-d', ref]);
       if (r.code === 0) did.push(`${ref} ${sha.slice(0, 8)} → ${good ? good.slice(0, 8) : 'removed'}`);
     }
@@ -1231,62 +927,37 @@ export class GitTransport implements SyncTransport {
     return did;
   }
 
-  /** Two-tier corruption repair (2026-07-30 spec §2). Resolves when healed;
-   *  throws when even Tier 2 failed. NEVER touches the user's files — every
-   *  write is under <root>/.youcoded/. The engine gates calls to once per
-   *  space per launch.
-   *
-   *  Returns + logs a RepairOutcome trace (PR #276 review: this method used to
-   *  discard the deleteZeroByteObjects count and log nothing, so post-hoc
-   *  debugging couldn't tell whether a space healed surgically or was re-inited
-   *  — and a .broken-* backup's origin was unexplainable). Logging only, no
-   *  behavior change: the git/fs sequence below is byte-identical to before. */
+  /** Two-tier corruption repair. Resolves when healed; throws when Tier 2 also fails. NEVER
+   *  touches the user's files: every write is under <root>/.youcoded/. The engine allows one
+   *  call per space per launch. */
   async repair(space: SyncSpace): Promise<RepairOutcome> {
     const gd = this.gitDir(space);
-    // Trace fields, filled in as the tiers run. tier1Failure records WHY the
-    // repair fell through to Tier 2 — the one fact the .broken-* backup alone
-    // can never tell you.
+    // tier1Failure records why we fell to Tier 2, which the .broken-* backup cannot show.
     let zeroByteObjectsDeleted = 0;
     let tier1Failure: string | undefined;
     // ---- Tier 1: surgical; refetches only the gap when online, works offline ----
     if (fs.existsSync(path.join(gd, 'HEAD'))) {
-      // Reap first: assertLocalOk's own comment above notes that a power-loss
-      // crash's classic signature is an orphaned *.lock (not yet past
-      // lockStaleMs) sitting alongside a truncated object — exactly the state
-      // repair() is called to fix. Without this, the update-ref below hits
-      // "Unable to create '...refs/heads/main.lock': File exists" against a
-      // repo that's otherwise perfectly repairable, and a stale-but-provably-
-      // dead lock (reapStaleLocks only removes locks older than lockStaleMs)
-      // sends a Tier-1-fixable repo down the more destructive Tier 2 path.
+      // Reap first: a power cut also leaves an orphaned lock, which would fail update-ref and
+      // send a repairable repo to Tier 2.
       this.reapStaleLocks(space);
       zeroByteObjectsDeleted = deleteZeroByteObjects(gd);
       const rewound = await this.rewindDamagedTips(space);
       const tip = await this.git(space, ['rev-parse', '--verify', '--quiet', 'origin/main']);
       if (tip.code === 0) {
         const sha = tip.stdout.trim();
-        // Closure check of the tip's commit and its WHOLE file tree (not just
-        // the root tree, which let a missing file slip through to the next
-        // push). NOT a full-history fsck — that times out on real repos (>2 min
-        // on the Z13's Personal space); one tree lists in milliseconds.
-        // Residual damage deeper in history fails the next push, but the
-        // engine's launch-scoped healedSpaces guard means that failure does NOT
-        // re-enter repair() this run — it forwards a plain repo-corrupt error.
-        // Escalation to Tier 2 happens on the NEXT app launch.
+        // Check the tip's commit and WHOLE file tree (not just the root). No full fsck: too
+        // slow. Deeper damage fails the next push and reaches Tier 2 on a later launch.
         const commitOk = (await this.git(space, ['cat-file', 'commit', sha])).code === 0;
         const treeOk = commitOk && await this.isCompleteTip(space, sha);
         if (commitOk && treeOk) {
-          // WHY (sync-safety 2026-09-23): the worktree matches THIS device's
-          // last commit, not origin/main — a crash after a fetch but before
-          // its merge leaves origin/main ahead of the disk. Resetting main to
-          // origin/main then made the next add -A push that lag as edits: a
-          // peer's new file deleted everywhere, a peer's deletion undone. Keep
-          // a readable local tip so the next pull merges normally; only an
-          // unreadable one is replaced, and then adoptTreeKeepingLocal below.
+          // The worktree matches this device's last commit, not origin/main (a crash between
+          // fetch and merge). Moving main to origin/main would push that lag as edits, deleting
+          // peers' new files. Keep a readable local tip; replace only an unreadable one.
           const local = await this.git(space, ['rev-parse', '--verify', '--quiet', 'refs/heads/main']);
           const localSha = local.code === 0 ? local.stdout.trim() : '';
           const localOk = !!localSha && await this.isCompleteTip(space, localSha);
           const upd = localOk ? local : await this.git(space, ['update-ref', 'refs/heads/main', sha]);
-          // Delete the index: it may reference the just-deleted poison hashes.
+          // The index may reference the just-deleted objects.
           try { fs.rmSync(path.join(gd, 'index'), { force: true }); } catch { /* rebuilt anyway */ }
           const probe = await this.git(space, ['rev-parse', '--verify', 'HEAD']);
           if (upd.code === 0 && probe.code === 0) {
@@ -1305,12 +976,8 @@ export class GitTransport implements SyncTransport {
       tier1Failure = 'no HEAD — repo missing or hollow';
     }
     // ---- Tier 2: move the repo aside, start fresh ----
-    // The worktree files and the GitHub remote are the two real sources of
-    // truth; the hidden repo is just transport machinery. After the re-init,
-    // the engine's normal cycle re-provisions the remote (ensureProvisioned →
-    // setRemote: provisionGithubRemote treats an existing repo as SUCCESS) and
-    // pull() adopts origin/main via its unborn-branch checkout — real ancestry,
-    // so NO conflict-copy explosion.
+    // The worktree and the GitHub remote are the truth. The engine re-adds the remote
+    // (an existing repo counts as success) and pull() adopts origin/main.
     let backupPath: string | undefined;
     if (fs.existsSync(gd)) {
       backupPath = brokenBackupName(gd, new Date());
@@ -1326,14 +993,9 @@ export class GitTransport implements SyncTransport {
     return { tier: 2, zeroByteObjectsDeleted, tier1Failure, backupPath };
   }
 
-  /** Recursive byte size of <root>/.youcoded/sync.git — feeds the engine's
-   *  large-history warning. Bounded (entry cap) and best-effort: returns 0 on
-   *  any error or a missing repo, and returns whatever was summed so far if the
-   *  walk trips its bound (a partial-but-nonzero size still trips the warning). */
+  /** Byte size of sync.git for the large-history warning. Bounded; 0 on error or no repo. */
   async gitDirSizeBytes(space: SyncSpace): Promise<number> {
-    // WHY async walk (2026-09-10): this runs from the engine's 120 s poll for
-    // every space; readdirSync/statSync over a large .git held the main thread
-    // for the whole walk. Same caps, same symlink rule, off the event loop.
+    // Async walk: polled for every space, and a sync walk blocks the main thread.
     const root = this.gitDir(space);
     let total = 0;
     let visited = 0;
@@ -1345,8 +1007,7 @@ export class GitTransport implements SyncTransport {
         if (visited >= SIZE_WALK_MAX_ENTRIES) return;
         visited++;
         const full = path.join(dir, e.name);
-        // Skip symlinks outright (never follow) — a defense the junction-cycle
-        // depth cap backstops on Windows where isSymbolicLink misses junctions.
+        // Never follow symlinks (the depth cap covers Windows junctions).
         if (e.isSymbolicLink()) continue;
         if (e.isDirectory()) await walk(full, depth + 1);
         else if (e.isFile()) { try { total += (await fs.promises.stat(full)).size; } catch { /* raced away */ } }
@@ -1359,17 +1020,10 @@ export class GitTransport implements SyncTransport {
     return total;
   }
 
-  /** Folders git itself says are wholly ignored — info/exclude (DEFAULT_IGNORES
-   *  + over-cap lines) AND every .gitignore in the project, negations included.
-   *  WHY ask git instead of re-implementing gitignore: this is the exact
-   *  authority stageAll uses, so the watcher can never disagree with what
-   *  syncs (the 2026-09-29 report: a watcher list narrower than the sync list
-   *  held ~249k watches on a project where ~2k entries actually sync).
-   *  `--directory` reports a wholly ignored folder as ONE "dir/" entry without
-   *  descending — cheap even over a huge .venv — and git recurses instead of
-   *  collapsing when a folder holds a TRACKED file, so a folder with anything
-   *  that still syncs is never returned. null on failure: the engine then keeps
-   *  the scope it already has (name-only at startup), never watching less. */
+  /** Folders git says are wholly ignored (info/exclude and every .gitignore). Asked of git so
+   *  the watcher cannot disagree with what stageAll syncs. `--directory` does not descend an
+   *  ignored folder, and never collapses one holding a tracked file. null on failure: the
+   *  engine keeps its current scope, never watching less. */
   async ignoredDirs(space: SyncSpace): Promise<string[] | null> {
     const r = await this.git(space, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']);
     if (r.code !== 0) return null;

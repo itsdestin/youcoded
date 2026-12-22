@@ -1,8 +1,5 @@
-// The red card in the chat for "Couldn't compact / clear this conversation" (waiting-notice T4, deck L-sort-failed / R-card).
-//
-// WHY ErrorState and nothing of our own: the deck's choice c-card is "the app's existing red error card", the same look as the
-// AI-service error card. The words come from notice-words (shared sentences); the computer's own reason, when there is one, is
-// only ever folded under "Details" (the one approved place for technical text).
+// Chat card for a failed compact / clear: the app's ErrorState, words from notice-words, the
+// computer's reason only under Details.
 import React from 'react';
 import { ErrorState } from './ui/states';
 import { controlFailureWords } from '../utils/notice-words';
@@ -12,12 +9,12 @@ interface Props {
   op: ControlFailureOp;
   why?: ControlFailureWhy;
   detail?: string;
-  /** Resolves true when the retry worked (the entry is then removed by the reducer, so nothing here needs to react). */
+  /** True when the retry worked. */
   onTryAgain: () => Promise<boolean>;
 }
 
 function ControlFailureCard({ op, why, detail, onTryAgain }: Props) {
-  // WHY busy: a second press while the first retry is running would start a second compaction.
+  // A second press would start a second compaction.
   const [busy, setBusy] = React.useState(false);
   const mounted = React.useRef(true);
   React.useEffect(() => () => { mounted.current = false; }, []);

@@ -1,5 +1,5 @@
-// The practice app's "Home" page: a made-up house behind a device connection, so Pages have a
-// pinned example that works end to end. `createMapleHouse()` answers its requests from memory.
+// The practice app's "Home" page: a made-up house behind a device connection.
+// `createMapleHouse()` answers its requests from memory.
 import type { PageFetchRequest, PageFetchResult } from '../../../../shared/pages-types';
 
 export const HOME_PAGE_JSON = {
@@ -119,7 +119,7 @@ function newHouse() {
   };
 }
 
-/** One pretend house per practice app: changes last until the tab is reloaded. */
+/** One house per tab: changes last until reload. */
 export function createMapleHouse() {
   const house = newHouse();
   const lights = () => house.rooms.flatMap((r) => r.lights);

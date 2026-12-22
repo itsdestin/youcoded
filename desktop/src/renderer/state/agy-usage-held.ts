@@ -1,12 +1,10 @@
-// agy-usage-held.ts — the Antigravity plan's limits this window last heard (every model group), for screens that open later.
-// WHY a tiny store and not each screen's own status:data listener: main sends status:data only when it CHANGES (status-push-gate.ts), so a
-// screen that subscribes later (Settings → Cloud providers) would hear nothing until the numbers move, and show none. App hears every push
-// from launch and notes them here; the Antigravity card reads them at once. Same shape as agy-notice.ts.
+// The last Antigravity plan limits this window heard, for screens that open later: main
+// pushes status:data only when it changes, so a late subscriber would show none.
 import type { AgyUsage } from '../../shared/agy-usage';
 
 let held: AgyUsage | null = null;
-/** Bumped every time the numbers are cleared (signed out, account gone). WHY: a reading asked for before that, still on its way, belongs to
- *  the account that left; storing it would show the old numbers to whoever signs in next. Checked by noteAgyReading. */
+/** Bumped on every clear (signed out, account gone), so a reading asked for under the old
+ *  account is not stored and shown to the next one. */
 let epoch = 0;
 const listeners = new Set<() => void>();
 
@@ -31,5 +29,4 @@ export function noteAgyReading(askedAt: number, usage: AgyUsage | null | undefin
   noteAgyUsage(usage);
 }
 
-/** Tests only. */
 export function resetAgyUsageHeldForTests(): void { held = null; epoch = 0; listeners.clear(); }

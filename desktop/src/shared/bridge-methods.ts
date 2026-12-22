@@ -38,7 +38,7 @@ export function bridgeMethods(wire: BridgeWire) {
         wait: (id: string): Promise<import('./types').HandoffAttemptResult> => call('handoff:wait', { id }),
         retry: (id: string): Promise<import('./types').HandoffAttemptResult> => call('handoff:retry', { id }),
         savedCopy: (id: string, consent: boolean): Promise<import('./types').HandoffAttemptResult> => call('handoff:saved-copy', { id, consent }),
-        // WHY: force is separate from saved-copy consent and names the exact holder shown to the user.
+        // Force is separate from saved-copy consent and names the exact holder shown to the user.
         force: (id: string, consent: boolean, expectedHolderId: string): Promise<import('./types').HandoffAttemptResult> => call('handoff:force', { id, consent, expectedHolderId }),
         cancel: (id: string): Promise<import('./types').HandoffAttemptResult> => call('handoff:cancel', { id }),
       },
@@ -238,8 +238,7 @@ export function bridgeMethods(wire: BridgeWire) {
       // Remove stops syncing and takes it off every device's lists; files and GitHub are untouched.
       removeProject: (name: string) => call('syncspaces:remove-project', { name }),
       setProjectDescription: (name: string, description: string) => call('syncspaces:set-project-description', { name, description }),
-      // Asked before resuming a chat another device may hold: leaseTakeover asks it to hand off, leaseForce is the fallback.
-      // A failure here must never block the resume.
+      // Asked before resuming a chat another device may hold; a failure here must never block the resume.
       leaseQuery: (claudeSessionId: string) => call('syncspaces:lease-query', { claudeSessionId }),
       leaseTakeover: (claudeSessionId: string) => call('syncspaces:lease-takeover', { claudeSessionId }),
       leaseForce: (claudeSessionId: string) => call('syncspaces:lease-force', { claudeSessionId }),
@@ -399,11 +398,9 @@ export function bridgeMethods(wire: BridgeWire) {
       setConfig: (patch: { contextSize?: number; speed?: { speculative?: boolean; compressCache?: boolean } }): Promise<unknown> => call('engine:set-config', patch),
       // Opens a shell on the computer and types `command` without running it; the returned session is then selected.
       runInTerminal: (command: string): Promise<{ sessionId: string }> => call('engine:run-in-terminal', { command }),
-      // What a faster engine build needs on this machine before it can be
-      // installed (Linux ROCm). The card's "Check again" re-invokes this.
-      // Object payload matches remote-server's WS case read (payload.backend).
+      // What a faster engine build needs first (Linux ROCm). The object payload matches remote-server's read.
       prereqs: (backend: string): Promise<unknown> => call('engine:prereqs', { backend }),
-      // Live per-model residency (state: unloaded|loading|loaded|sleeping).
+      // Live per-model residency.
       models: (): Promise<unknown> => call('engine:models'),
     },
     models: {
@@ -414,25 +411,22 @@ export function bridgeMethods(wire: BridgeWire) {
       downloadCancel: (downloadId: string) => call('models:download-cancel', { downloadId }),
       delete: (id: string, shownFiles?: string[]) => call('models:delete', { id, shownFiles }),
       installed: () => call('models:installed'),
-      // Resume an interrupted download from the manifest beside its .partial
-      // (2026-08-26) — no Hugging Face round trip, so it works when the network
-      // is the reason the download stopped.
+      // Reads the manifest beside the .partial, so it works when the network is why the download stopped.
       resume: (modelId: string) => call('models:resume', { modelId }),
       // One model's stored settings on the computer: it also says whether a save is still waiting and why a load failed.
       settings: (modelId: string) => call('models:settings', { modelId }),
       // `dismissMemoryWarning` is a signal, not a value: main works out the context length to remember it against.
       setSettings: (modelId: Req<'models:set-settings'>['modelId'], patch: Req<'models:set-settings'>['patch']) => call('models:set-settings', { modelId, patch }),
-      // Give a downloaded model its eye: fetch the vision file and move the model
-      // into a folder of its own. Progress rides the ordinary download stream.
+      // Fetch the vision file and move the model into a folder of its own; progress rides the download stream.
       addVision: (modelId: string) => call('models:add-vision', { modelId }),
-      // Card #333: model folders outside the app's own.
+      // Model folders outside the app's own.
       folders: (probe?: boolean) => call('models:folders', { probe }),
       addFolder: (path: string) => call('models:add-folder', { path }),
       removeFolder: (path: string) => call('models:remove-folder', { path }),
       setDownloadFolder: (path: string | null) => call('models:set-download-folder', { path }),
       detectEndpoints: () => call('endpoints:detect'),
       setBackend: (backend: string) => call('engine:set-backend', { backend }),
-      // Create-time / swap memory guard + [Reload Model] (2026-07-14).
+      // Memory guard before create/swap, and [Reload Model].
       memoryCheck: (modelId: string) => call('models:memory-check', { modelId }),
       load: (modelId: string, sessionId?: string) => call('models:load', { modelId, sessionId }),
     },
@@ -450,23 +444,18 @@ export function bridgeMethods(wire: BridgeWire) {
       get: (projectRoot: string, artifactId: string, opts?: { full?: boolean }) => call('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
       // opts: { baseMtimeMs?, confirmed? } — concurrency token + confirm-tier ack
       save: (projectRoot: string, projectId: string, projectName: string, artifactId: string, content: string, sessionId: string, opts?: { baseMtimeMs?: number; confirmed?: boolean }) => call('artifacts:save', { projectRoot, projectId, projectName, artifactId, content, sessionId, ...opts }),
-      // Fix: data-flow gap — renderer Tracker calls this on Write/Edit/MultiEdit
-      // transcript events so the central index is populated automatically.
-      // transcript events so the central index is populated automatically on Android.
+      // The renderer tracker calls this on Write/Edit/MultiEdit events to fill the central index.
       appendVersion: (projectRoot: string, sessionId: string, args: Req<'artifacts:append-version'>['args']) => call('artifacts:append-version', { projectRoot, sessionId, args }),
-      // Copy or move a picked file INTO the project folder — see
-      // artifacts/import-file.ts for the traversal/collision/protected-path policy.
+      // Copy or move a picked file INTO the project folder (artifacts/import-file.ts has the path rules).
       importFile: (projectRoot: string, sourcePath: string, destDir: string, opts: {
         mode: 'move' | 'copy';
         onCollision: 'replace' | 'keep-both' | 'skip';
-        // The colliding basenames the dialog NAMED to the user —
-        // 'replace' is limited to these, so an undisclosed collision
-        // can never be overwritten. See artifacts/import-file.ts.
+        // The basenames the dialog NAMED: 'replace' is limited to these, so an undisclosed collision is never overwritten.
         disclosedCollisions?: string[];
       }) => call('artifacts:import-file', { projectRoot, sourcePath, destDir, opts }),
       includeExternal: (projectRoot: string, absolutePath: string) => call('artifacts:include-external', { projectRoot, absolutePath }),
       exclude: (projectRoot: string, canonicalPath: string) => call('artifacts:exclude', { projectRoot, canonicalPath }),
-      // Task 7.3: remove a project from the central index (files untouched)
+      // Remove a project from the central index (files untouched)
       deleteProject: (projectId: string, deleteSidecar: boolean) => call('artifacts:delete-project', { projectId, deleteSidecar }),
       // The ids whose file is missing from disk, shown as deleted.
       checkExistence: (projectRoot: string, artifactIds: string[]) => call('artifacts:check-existence', { projectRoot, artifactIds }),

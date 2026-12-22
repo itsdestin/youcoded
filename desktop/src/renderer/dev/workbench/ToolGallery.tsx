@@ -1,9 +1,5 @@
-// Dev-only catalog for reviewing real tool components against their reducer-backed
-// fixtures. Reached through ?mode=workbench&view=tools; it is never part of the
-// production navigation.
-//
-// Why ChatProvider: ToolCard dispatches expand/collapse and approval actions, so
-// its real interaction surface needs this provider even though fixtures are static.
+// Dev-only catalog of real tool components over reducer-backed fixtures (?mode=workbench&view=tools).
+// ChatProvider is needed because ToolCard dispatches expand and approval actions.
 
 import React from 'react';
 import { ChatProvider } from '../../state/chat-context';
@@ -34,8 +30,7 @@ interface CatalogSection {
   names: string[];
 }
 
-// Explicit curation keeps related states together instead of letting filename
-// order bury an approval, error, or background-run variant among ordinary cards.
+// Explicit order keeps related states together instead of filename order.
 const CATALOG: CatalogSection[] = [
   {
     title: 'Individual tool cards',
@@ -56,8 +51,7 @@ const CATALOG: CatalogSection[] = [
     names: ['edit-outside-full-auto', 'bash-push-full-auto', 'bash-awaiting-approval', 'bash-awaiting-approval-denylisted', 'bash-background-running', 'bash-background-finished', 'bash-background-failed', 'bash-background-stopped', 'bash-background-detached', 'bash-failed'],
   },
   {
-    // Admin password design (2026-09-25): the approval card for a sudo command,
-    // then the password card on the running command.
+    // The approval card for a sudo command, then the password card on the running command.
     title: 'Admin password',
     description: 'An admin (sudo) command: approval, the password card, wrong tries, and a script asking partway through.',
     kind: 'tools',
@@ -101,9 +95,7 @@ function FixtureCard({ entry, kind }: { entry: FixtureEntry; kind: CatalogKind }
   const tools = toolBlocks(entry.result.blocks);
   const deliverables = tools.filter((tool) => isSentFilesTool(tool) || isSentLinksTool(tool));
 
-  // WHY grouped fixtures bypass the normal per-tool loop: the catalog must
-  // exercise the production group headline, state aggregation, and expansion
-  // behavior as one unit — the former bubble wrapper only imitated that layout.
+  // Grouped fixtures bypass the per-tool loop so the real group headline and expansion are exercised.
   const content = kind === 'group' ? (
     tools.length > 1
       ? <CollapsedToolGroup tools={tools} sessionId={GALLERY_SESSION_ID} />
@@ -149,9 +141,7 @@ export function ToolGallery() {
 
   return (
     <ChatProvider>
-      {/* WHY this pane owns its scroll: app-root intentionally locks document
-          scrolling for the live split-pane UI. The catalog needs a stable title
-          and independent, full-height browsing without affecting that UI. */}
+      {/* This pane owns its scroll: app-root locks document scrolling. */}
       <main className="h-screen flex flex-col bg-canvas text-fg">
         <header className="shrink-0 border-b border-edge px-5 py-4">
           <div className="mx-auto max-w-7xl">

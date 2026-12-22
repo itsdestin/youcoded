@@ -1,37 +1,11 @@
 #!/usr/bin/env node
-// capture-popup-corpus.mjs — record the real `claude` TUI through many
-// situations, WITH ground truth: at every moment, is a Claude Code pop-up
-// holding the keyboard, or is the ordinary message box live?
-//
-// WHY: the app must notice every Claude Code pop-up (known or not) so it never
-// types a chat message — or its lost-message Enter — into one, and must never
-// see a pop-up that is not there (a card or a refused send for nothing). The
-// only honest test input is what Claude Code really draws, so this drives the
-// installed binary through a PTY (same isolation as capture-startup-dialogs.mjs)
-// and saves every byte with timed labels. tests/popup-detector-bench.test.ts
-// replays each capture through the app's own screen reader and scores the
-// detectors frame by frame.
-//
-// Busy situations (streaming replies, tool calls, permission menus,
-// AskUserQuestion, plan approval) come from a local stand-in API
-// (fake-anthropic.mjs) — free, and the same every run. Scenarios marked
-// `auth: 'real'` use the real sign-in (access token only) and send a few real
-// messages — only for what the stand-in cannot produce; they are skipped
-// unless --with-auth.
-//
-// Usage (from youcoded/desktop):
-//   node test-conpty/capture-popup-corpus.mjs                  # every free scenario
-//   node test-conpty/capture-popup-corpus.mjs --only perm-bash,config
-//     [--with-auth] [--claude /path/to/claude] [--out tests/fixtures/popup-corpus] [--print] [--jobs 4]
-//
-// Output: <out>/<scenario>.json
-//   { ccVersion, scenario, cols, rows, chunks: [{t, b64}],
-//     marks: [{t, label, chunkIndex, data?}], outcome }
-// Truth marks: label 'truth', data { state: 'none' | 'popup' | 'pending', note,
-// from? }. 'pending' = a transition the bench does not score. `from` = a regex
-// source: the bench moves the state's start back to the first frame (after the
-// previous mark) where it matches, so a state begins when Claude Code drew it,
-// not when the driver noticed.
+// Records the real `claude` screen through many situations, with ground truth at each moment: is a
+// pop-up holding the keyboard, or is the message box live? tests/popup-detector-bench.test.ts replays
+// them. Busy states use a local stand-in API (free); `auth: 'real'` ones need --with-auth.
+//   node test-conpty/capture-popup-corpus.mjs [--only a,b] [--with-auth] [--claude <bin>] [--out <dir>] [--print] [--jobs 4]
+// Output: <out>/<scenario>.json { ccVersion, scenario, cols, rows, chunks, marks, outcome }.
+// Truth marks: { state: 'none'|'popup'|'pending', note, from? }. 'pending' is not scored; `from` is a
+// regex that dates the state from the frame Claude Code drew it.
 
 import { createRequire } from 'node:module';
 import fs from 'node:fs';

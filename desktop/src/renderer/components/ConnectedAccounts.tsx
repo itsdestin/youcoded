@@ -3,16 +3,9 @@ import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, FieldError, SectionLabel }
 import ConnectGithubModal from './ConnectGithubModal';
 import { SavedPageKeys } from './pages/SavedPageKeys';
 
-// Connected-accounts sub-page INSIDE the Account popup (Destin feedback,
-// 2026-07-22: one "Account" card in Settings; external connections live on a
-// page within it, not as a sibling row that reads like a second, contradictory
-// GitHub sign-in). Currently one provider — GitHub (sync storage, publishing,
-// bug reports) — laid out as a list so Google/others slot in later.
-//
-// Status comes from the combined github:status (app token OR gh CLI). The
-// Disconnect button only exists for the APP token — a gh CLI login is not our
-// credential to delete (no forced migration), so that state gets an
-// explanatory note instead.
+// Connected accounts, a page inside the Account popup (not a sibling row, which
+// reads like a second GitHub sign-in). Disconnect exists only for the APP token:
+// a gh CLI login is not ours to delete.
 
 export interface GithubStatus {
   installed: boolean;
@@ -22,8 +15,7 @@ export interface GithubStatus {
   degradedStorage?: boolean;
 }
 
-// Same octocat path AccountSection / SignInPromptModal use, so the GitHub
-// affordance reads consistently across the app.
+// The same octocat as AccountSection / SignInPromptModal.
 function GitHubMarkIcon({ className = 'w-4 h-4 text-fg-muted' }: { className?: string }) {
   return (
     <svg className={className} width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -60,16 +52,11 @@ export function ConnectedAccountsBody({ status, refresh }: {
 
   return (
     <div className="space-y-4">
-      {/* WHY a label, then one card holding the explanation and the GitHub row
-          (nothing-bare rules, 2026-09-28): the intro sentence sat bare on the popup
-          and the page opened straight into a card. The provider row is a nested box
-          inside it, so future providers stack as more nested boxes, not new cards. */}
+      {/* One card; each provider is a nested box. */}
       <section>
         <SectionLabel className="mb-2">Accounts</SectionLabel>
         <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
-          {/* How this page relates to the YouCoded sign-in the user just came from —
-              the exact confusion this layout exists to prevent: both use GitHub,
-              for two different jobs. */}
+          {/* Both sign-ins use GitHub, for different jobs: say so. */}
           <p className="text-2xs text-fg-muted leading-relaxed">
             Services YouCoded connects to on your behalf. These are separate from
             your YouCoded account sign-in.
@@ -99,9 +86,7 @@ export function ConnectedAccountsBody({ status, refresh }: {
               )}
             </div>
 
-            {/* Keychain-less Linux stores the token as a plain 0600 file — the
-                degraded policy is explicit everywhere, including here. WHY a warning
-                Callout, not amber text: the guide's one notice box, never coloured body text. */}
+            {/* Keychain-less Linux stores the token as a plain file; say so. */}
             {connected && status?.degradedStorage && (
               <Callout tone="warning">
                 Your sign-in is stored without system-keychain encryption on this
@@ -124,8 +109,7 @@ export function ConnectedAccountsBody({ status, refresh }: {
                   This removes the saved GitHub sign-in from this device. Sync will
                   pause until you reconnect; your data on GitHub is not deleted.
                 </p>
-                {/* WHY this order: the red confirm takes the main action's place, on
-                    the right; the way back sits directly left of it (guide, Buttons). */}
+                {/* The red confirm sits right, the way back left of it. */}
                 <div className="flex items-center justify-end gap-2">
                   <Button variant="secondary" size="sm" disabled={busy} onClick={() => setConfirming(false)}>
                     Never mind
@@ -142,9 +126,7 @@ export function ConnectedAccountsBody({ status, refresh }: {
         </div>
       </section>
 
-      {/* Keys pasted for pages live beside the other things YouCoded holds on
-          the person's behalf (Pages Phase 2, deck Q-manage). Renders nothing
-          when none are saved. */}
+      {/* Keys pasted for pages; renders nothing when none. */}
       <SavedPageKeys />
 
       {showConnect && (

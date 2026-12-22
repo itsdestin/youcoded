@@ -1,12 +1,5 @@
-// The file names directly inside one project folder, for the "+ Add file"
-// duplicate-name check (ProjectView's computeImportCollisions).
-//
-// WHY its own module (code review 2026-09-18, F4/F5): the check used to page
-// the whole folder with full records — a stat per file and a peek inside every
-// subfolder, all thrown away — and had no test. This asks for names only, in
-// pages of 1,000 read from ONE snapshot, and stops at the first page that
-// reaches the folders: the listing sends every file before any folder, so
-// nothing after that point can be a file.
+// File names directly inside one project folder, for "+ Add file"'s duplicate check. Names only,
+// 1,000 a page from one snapshot; stops at the first folder, since files are listed first.
 import type { FolderPage } from '../../../shared/artifacts/folder-page';
 
 type ListFolder = (

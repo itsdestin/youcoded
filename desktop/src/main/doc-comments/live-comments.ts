@@ -96,11 +96,9 @@ const normGuid = (g: string) => g.replace(/[{}]/g, '').toLowerCase();
 function appIds(format: NativeFormat, live: LiveComment[], file: FileView): Map<string, string> {
   const out = new Map<string, string>();
   for (const c of live) {
-    // Excel: the file's own id (its GUID survives the save). A sheet the file does not have yet
-    // (added in the editor, not saved) is 0 until the save.
+    // Excel: the GUID survives the save. A sheet added in the editor and not yet saved is 0 until then.
     if (format === 'xlsx' && c.guid && c.cell) out.set(c.id, buildXlsxThreadId(file.sheetIds.get(c.sheet ?? '') ?? 0, c.cell, c.guid));
-    // Not the file's w-<n>: Office renumbers every comment on every save, so that id would soon name a
-    // different comment. The editor's id holds while the document stays open.
+    // Word renumbers every comment on every save, so a `w-<n>` id would soon name a different one.
     else out.set(c.id, `oo-${c.id}`);
   }
   return out;

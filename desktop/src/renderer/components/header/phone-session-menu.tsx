@@ -1,10 +1,5 @@
-// Pieces of the phone layout's session list (youcoded-dev docs/archive/design/2026-11-04-narrow-screens/,
-// built 2026-12-06): the full-screen panel's position and the status lights under the chat's name.
-// The menu's own content lives in phone-screen-menu.tsx.
-//
-// WHY a separate file: SessionStrip.tsx is already very long; these are pieces it only places.
-// (The rejected shapes — sheet, side drawer, hub, the plain dropdown — were deleted at the build;
-// the hub's reference copy is in youcoded-dev docs/active/prototypes/2026-11-05-phone-hub/.)
+// Pieces of the phone layout's session list that SessionStrip places: the full-screen panel's position and
+// swipes, and the status lights under the chat's name. The menu's content is in phone-screen-menu.tsx.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { isPhoneTabSwitch } from './phone-tabs';
 
@@ -12,9 +7,7 @@ import { isPhoneTabSwitch } from './phone-tabs';
 const MENU_OUT_MS = 300;
 
 /** True while the phone menu is sliding out after `open` turned false, so it stays drawn for its exit.
- *  WHY: the menu used to vanish the moment it closed (opening a chat, the ✕, a place), so nothing ever showed it
- *  leaving. State adjusted during render (React's "store the previous value" pattern), not an effect, so there is
- *  no frame in which the menu is gone before its slide starts. A reopen mid-slide simply slides it back in. */
+ *  State adjusted during render, not an effect, so no frame has the menu gone before its slide starts. */
 export function usePhoneMenuLeaving(open: boolean, phone: boolean): boolean {
   const [prevOpen, setPrevOpen] = useState(open);
   const [leaving, setLeaving] = useState(false);
@@ -30,10 +23,8 @@ export function usePhoneMenuLeaving(open: boolean, phone: boolean): boolean {
   }, [leaving]);
   return leaving;
 }
-/** How the menu showing now came in: 'slide' (☰, Back: the usual slide from the left), 'tab' (the tab bar's Sessions,
- *  which swaps screens in place, phone-tabs.ts) or 'drag' (a swipe right in the chat is pulling it open and moves it
- *  itself, usePhoneMenuOpenSwipe). Read at the moment it opens (state adjusted during render, as usePhoneMenuLeaving), so
- *  the first frame is right. `settle()` ends a drag that finished open, so the menu then rests like any other. */
+/** How the menu showing came in: 'slide' (☰, Back), 'tab' (swaps in place) or 'drag' (a swipe is pulling it
+ *  open and moves it itself). Read as it opens, so the first frame is right. `settle()` ends a finished drag. */
 export type PhoneMenuEntry = 'slide' | 'tab' | 'drag';
 let dragOpening = false;
 export function usePhoneMenuEntry(open: boolean): [PhoneMenuEntry, () => void] {
@@ -48,11 +39,8 @@ export function usePhoneMenuEntry(open: boolean): [PhoneMenuEntry, () => void] {
 }
 
 /**
- * How fast (px per ms) the finger was moving when it let go, measured over the last ~100 ms of the swipe.
- * WHY not just the last two moves (Destin, 2026-12-10, iPhone: "half the time it bounces back open ... doesnt close
- * all the way when i expect it to"): an iPhone often reports one last move with the finger already still, right
- * before the release, so "the last step" read as no speed at all and a quick flick was thrown away. `trail` is the
- * recent positions, newest last.
+ * Finger speed (px/ms) at release, over the last ~100 ms. Not just the last two moves: an iPhone often reports
+ * one still move right before release, which would discard a flick. `trail` is newest last.
  */
 export function releaseSpeed(trail: Array<{ x: number; t: number }>, now: number): number {
   const recent = trail.filter((p) => now - p.t <= 100);
@@ -69,14 +57,9 @@ export function trailPush(trail: Array<{ x: number; t: number }>, x: number, t: 
 /** How far (px) a finger must move before a swipe in the chat counts as one. */
 const OPEN_SLOP = 12;
 
-/** Swipe right in the chat to open the menu (Destin, 2026-12-10: "swiping rightward in a chat should open the session
- *  menu, in addition to clicking the name/menu button at the top"). The menu comes in under the finger and follows it;
- *  a release past a third of the screen (or a flick) finishes the slide open, anything less slides it back out. The
- *  mirror of usePhoneMenuSwipe, which closes it.
- *  Only a mostly sideways, rightward move that starts in the chat's message list, and not on something that scrolls
- *  sideways itself (a code block, a table, a row of chips) or on text being edited. Listeners are passive pointer
- *  listeners on the document (performance rule 8: nothing here delays scrolling); .chat-scroll is `pan-y` so the
- *  browser leaves sideways moves to the page. The swipe from the very edge is still the phone's own Back. */
+/** Swipe right in the chat to open the menu, mirror of usePhoneMenuSwipe: it follows the finger and past a
+ *  third (or a flick) finishes. Only a mostly sideways move starting in the message list, not on a sideways
+ *  scroller or text being edited. Passive listeners (performance rule 8); .chat-scroll is `pan-y`. */
 export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open: () => void, close: () => void, menu: React.RefObject<HTMLElement | null>, settle: () => void) {
   const live = useRef({ menuOpen, open, close, settle });
   live.current = { menuOpen, open, close, settle };
@@ -109,8 +92,7 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
         // Rightward and clearly more sideways than up or down; anything else stays the list's scroll.
         if (dx < OPEN_SLOP || Math.abs(dy) * 1.2 >= dx) { g = null; return; }
         s.on = true; s.x0 = e.clientX;
-        // Held for the whole drag: this listener is outside React, so the open renders a little later, and that render
-        // must still see it (usePhoneMenuEntry).
+        // Held for the whole drag: this listener is outside React, so the open renders later.
         dragOpening = true;
         live.current.open();
       }
@@ -140,7 +122,7 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
       if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
       const m = menu.current;
       const w = window.innerWidth || 1;
-      // As for the closing swipe: where the finger was and how fast it moved decide, also when the touch was cut off.
+      // As for the closing swipe: position and speed decide, also when the touch was cut off.
       const past = s.dx > w / 3 || releaseSpeed(s.trail, e.timeStamp) > 0.5;
       if (!m) { if (!past) live.current.close(); return; }
       m.style.transform = `translateX(${s.dx - w}px)`;
@@ -149,10 +131,8 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
       const ms = Math.max(120, Math.round(MENU_OUT_MS * share));
       m.style.transition = `transform ${ms}ms var(--phone-page-ease)`;
       requestAnimationFrame(() => { m.style.transform = past ? 'translateX(0px)' : `translateX(${-w}px)`; });
-      // WHY a guard and a fallback (fresh review, 2026-12-10): a transition ending on a card inside the menu bubbles up
-      // and used to finish the hand-over mid-slide; and a release exactly at the far edge moves nothing, so no
-      // transitionend comes at all and the menu was left half-handed-over. Only the menu's own transform counts, and a
-      // timer a little past the slide's length finishes it if no event does.
+      // Only the menu's own transform finishes it (a card's transition bubbles up), with a timer for a release
+      // exactly at the edge, where no transitionend fires.
       let finished = false;
       const fallback = window.setTimeout(() => done(), ms + 80);
       const onEnd = (ev: TransitionEvent) => { if (ev.target === m && ev.propertyName === 'transform') done(); };
@@ -180,21 +160,15 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
       document.removeEventListener('pointermove', move);
       document.removeEventListener('pointerup', up);
       document.removeEventListener('pointercancel', up);
-      // A drag cut off here (the screen turned wide mid-swipe) must not leave the next ☰ open reading as a drag, which
-      // would draw the menu off-screen with nothing to bring it in.
+      // A drag cut off here (screen turned wide) must not leave the next ☰ open reading as a drag, off-screen.
       dragOpening = false;
     };
   }, [enabled, menu]);
 }
 
-/** Swipe the phone menu closed: it follows a finger dragged left, and a release past a third of the screen (or a
- *  flick) finishes the slide out from where the finger left it; anything less springs back.
- *  WHY (Destin, 2026-12-09: "i should be able to slide the session menu closed, kinda in reverse to the slide open
- *  animation"). The drag writes the panel's transform straight to the element (no React render per move, performance
- *  rule 6); the finishing slide is the ordinary leaving animation, started from --menu-drag-x (globals.css
- *  phone-menu-out) so it does not jump back to the start. A swipe that began on a sideways scroller (the place tiles)
- *  stays that scroller's; a mostly vertical move stays the list's scroll. The click that ends a swipe is swallowed so
- *  the card under the finger does not open. */
+/** Swipe the phone menu closed: it follows a finger dragged left; past a third (or a flick) it finishes
+ *  from there, else springs back. Writes the transform straight to the element (performance rule 6); the
+ *  finish is the usual leaving animation from --menu-drag-x. Sideways scrollers and vertical moves are left alone. */
 export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
   const g = useRef<{ id: number; x0: number; y0: number; on: boolean; dx: number; vx: number; t: number; el: HTMLElement; raf: number; trail: Array<{ x: number; t: number }> } | null>(null);
   const swallow = useRef(false);
@@ -218,8 +192,7 @@ export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
       s.x0 = e.clientX; // start following from here, so the panel does not jump by the 10px dead zone
       try { s.el.setPointerCapture(e.pointerId); } catch { /* benign: throws only when the pointer already ended; the swipe still follows the moves it gets */ }
       s.el.style.transition = 'none';
-      // WHY will-change (Destin, 2026-12-09: "sliding closed feels very laggy"): the panel is a full-screen glass
-      // surface; without its own layer every move repainted it on the page thread. With one, the GPU just moves it.
+      // will-change: the panel is full-screen glass; without its own layer every move repaints it.
       s.el.style.willChange = 'transform';
     }
     const next = Math.min(0, e.clientX - s.x0);
@@ -240,15 +213,12 @@ export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
     if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
     el.style.transform = `translateX(${s.dx}px)`;
     const w = el.offsetWidth || 1;
-    // WHY a cancelled swipe can still close (same report): an iPhone's web engine may take the touch away mid-swipe
-    // (it reads the menu's own up-and-down list as free to pan). The finger had still plainly dragged the menu most
-    // of the way or was flicking it shut, so where it was and how fast it moved decide, not how the touch ended.
+    // A cancelled touch can still close: an iPhone may take the touch mid-swipe, so position and speed decide.
     const speed = releaseSpeed(s.trail, e.timeStamp);
     const past = s.dx < -w / 3 || speed < -0.5;
     if (past) {
       el.style.setProperty('--menu-drag-x', `${s.dx}px`);
-      // WHY scaled: the rest of the slide takes only its share of the full time, so a long swipe finishes at the
-      // finger's pace instead of crawling the last stretch (floor 120ms so a flick still reads as a slide).
+      // The rest of the slide takes its share of the full time (floor 120ms so a flick still reads as a slide).
       el.style.setProperty('--phone-page-ms', `${Math.max(120, Math.round(MENU_OUT_MS * (1 + s.dx / w)))}ms`);
       close.current();
       return;
@@ -267,32 +237,22 @@ export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
 import { Tooltip } from '../ui';
 import { STATUS_LABEL, type SessionStatusColor } from '../StatusDot';
 
-/** Inline position for the phone layout's full-screen menu panel. Inline rather than classes so the
- *  panel keeps its literal class list, which tests/float-chrome-pops.test.ts and the float chrome's
- *  `.session-menu` styling read. WHY --kb-offset: it follows ANY on-screen keyboard (the menu's own
- *  search box included), so the panel's contents stay above it (hooks/useVisualViewport.ts). */
+/** Inline position for the phone's full-screen menu panel. Inline so the panel keeps its literal class
+ *  list (tests/float-chrome-pops.test.ts, `.session-menu` styling). --kb-offset follows any keyboard. */
 export function phoneMenuStyle(leaving = false, covered = false, entry: PhoneMenuEntry = 'slide'): React.CSSProperties {
   const avail = 'calc(100vh - var(--kb-offset, 0px))';
   return {
-    // WHY the panel runs on BEHIND the keyboard and only its contents stop above it (Destin on his iPhone,
-    // 2026-12-11: "theres still a very very small gap on either edge of the keyboard where the corners round
-    // down"): the iPhone keyboard's top corners are rounded, and a panel that ended at the keyboard's top edge
-    // left the chat showing through those corners.
+    // The panel runs BEHIND the keyboard (only its contents stop above it): the iPhone keyboard has rounded
+    // corners, and a panel ending at its top edge shows the chat through them.
     top: 0, left: 0, right: 0, bottom: 0, paddingBottom: 'var(--kb-offset, 0px)', width: 'auto',
     borderWidth: 0, borderRadius: 0,
     '--session-menu-available-height': avail,
-    // WHY a side slide, not the desktop dropdown's fade (globals.css → "Phone pages"): the menu is the page to the left
-    // of every other one. The shadow only shows on its moving right edge; fully open, that edge is off-screen.
-    // Not 'slide': opened by the tab bar's Sessions tab (or pulled open by a swipe), which swaps screens in place (phone-tabs.ts). WHY no slide at all,
-    // not one paused for the swap (Destin, 2026-12-10: "clicking the "sessions" button still causes a flicker
-    // close/reopen"): the pause lifted after 350ms and the slide-in then played from the start.
+    // A side slide: the menu is the page left of all others (globals.css → "Phone pages").
+    // 'tab' and 'drag' swap in place with no slide at all; a paused slide would play from the start later.
     animation: leaving
       ? 'phone-menu-out var(--phone-page-ms) var(--phone-page-ease) forwards'
       : entry !== 'slide' ? 'none' : 'phone-menu-in var(--phone-page-ms) var(--phone-page-ease) backwards',
-    // WHY will-change only while it slides (Destin, 2026-12-14: "sliding the menu open/closed feels a bit stuttery"): measured on
-    // his phone, the page's own frames were steady (17 ms) with one dropped frame as the panel mounted; what is left is the
-    // phone's graphics work, which gets its own layer for the panel when told ahead of time instead of mid-slide. Not left on:
-    // a permanent layer for a full-screen glass panel is memory the phone keeps for nothing.
+    // will-change only while it slides: a permanent layer for a full-screen glass panel wastes phone memory.
     ...(leaving || entry === 'slide' ? { willChange: 'transform' } : {}),
     // 'drag': it starts off-screen to the left; the swipe moves it from there (usePhoneMenuOpenSwipe).
     ...(entry === 'drag' && !leaving ? { transform: 'translateX(-100%)' } : {}),
@@ -303,12 +263,8 @@ export function phoneMenuStyle(leaving = false, covered = false, entry: PhoneMen
     touchAction: 'pan-y',
     // Leaving: a tap on it must not land on a card that is sliding away.
     ...(leaving ? { pointerEvents: 'none' } : {}),
-    // WHY step down while a popup is over it (Destin, 2026-12-09: "the session details popup (and closing it) is bugged
-    // out ... the close animation is just flickery/jittery"): the popups (Session details, Rename, the close question)
-    // sit at the popup layer, far below this menu's z-9000. The menu used to close for them and be rebuilt from scratch
-    // when they closed: it faded in again, re-fetched the past chats, popped the cards back in, and lost the search
-    // and the scroll position. Now it stays, just below the popup layer's scrim (60), which blurs it like any popup's
-    // background, and comes back up untouched when the popup closes.
+    // While a popup (Session details, Rename, the close question) is up, sit just below its scrim (60):
+    // closing the menu instead would rebuild it and lose the search and scroll position.
     ...(covered ? { zIndex: 55 } : {}),
   } as React.CSSProperties;
 }
@@ -319,15 +275,11 @@ const LIGHT_BG: Record<SessionStatusColor, string> = {
   green: 'bg-green-400', red: 'bg-red-400', amber: 'bg-amber-400', blue: 'bg-blue-400', gray: 'bg-gray-500',
 };
 
-/** Round 3, Destin: "maybe a row of indicator lights very small below the
- *  name". One tiny light per OTHER open session, in strip order, coloured by
- *  its status — so "another chat needs you" shows without opening the list.
- *  Grey (idle) sessions are drawn faint so the coloured ones stand out. */
+/** One tiny light per other open session, in strip order, coloured by status, so "another chat needs
+ *  you" shows without opening the list. Grey (idle) lights are faint. */
 export function SessionLights({ ids, activeId, statuses, ringActive = false }: { ids: string[]; activeId: string | null; statuses?: Map<string, SessionStatusColor>; ringActive?: boolean }) {
   const others = ids.filter((id) => id !== activeId);
-  // ringActive (phone menu alternative, D-1): this chat's own light joins the row, in strip
-  // order, inside a ring like the selected pill's outline in the wide session switcher. It
-  // replaces the dot that sat before the name, so a lone chat still shows its one ringed light.
+  // ringActive: this chat's own light joins the row, in strip order, inside a ring.
   const shown = ringActive ? ids : others;
   if (shown.length === 0) return null;
   const counts = new Map<SessionStatusColor, number>();
@@ -335,7 +287,7 @@ export function SessionLights({ ids, activeId, statuses, ringActive = false }: {
   const label = [...counts].map(([c, n]) => `${n} ${STATUS_LABEL[c].toLowerCase()}`).join(', ');
   return (
     <Tooltip text={`Other sessions: ${label}`}>
-      {/* Not its own button: the name stack around it (HeaderBar) takes every click (round 4).
+      {/* Not its own button: the name stack around it (HeaderBar) takes every click.
           `session-lights` fades while the list is open — globals.css. */}
       <span className="session-lights flex items-center justify-center gap-0.75 h-1.5 transition-opacity" aria-label={`Other sessions: ${label}`}>
         {shown.slice(0, 12).map((id) => {

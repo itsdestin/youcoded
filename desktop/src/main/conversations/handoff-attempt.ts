@@ -19,7 +19,7 @@ interface Attempt<T, O> {
 class Incomplete extends Error {}
 class Cancelled extends Error {}
 
-/** Main-process owner: Task 5 connects transports to this instance, never builds a second one. */
+/** The one main-process owner of handoff attempts; transports connect to this instance. */
 export function createHandoffAttempts<T extends { id: string }, O>(deps: {
   deviceId: string;
   validate?: (context: TransferContext, options: O) => boolean;
@@ -43,7 +43,7 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
   const attempts = new Map<string, Attempt<T, O>>();
   const byConversation = new Map<string, string>();
   const startedPins = new Map<string, { sessionId: string; release: () => void }>();
-  // WHY: the separate force confirmation must identify the ORIGINAL holder, not a later lease occupant.
+  // WHY: the force confirmation must name the original holder, not a later lease occupant.
   const snapshot = (a: Attempt<T, O>) => ({ ...a.state,
     ...(a.state.status === 'incomplete' && a.holder ? { holder: { ...a.holder } } : {}) });
   function owned(owner: Owner, id: string): Attempt<T, O> {
@@ -79,8 +79,7 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
           assertActive(a, gen);
           if (check.status !== 'confirmed') throw new Incomplete(check.reason);
         }
-        // WHY: import may await I/O; re-resolve rather than starting under a
-        // stale project mapping. The pin survives the full asynchronous startup.
+        // WHY: import may await I/O, so re-resolve rather than start under a stale mapping.
         if (await (source === 'saved-copy' ? (deps.savedProject ?? deps.project) : deps.project)(context) !== project)
           throw new Incomplete('project changed');
         assertActive(a, gen);
@@ -112,14 +111,12 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
       startedPins.set(session.id, { sessionId: context.sessionId, release: pin.release });
       return finish(a, { id: a.id, status: 'admitted', source, session });
     } catch (error) {
-      // WHY: a timed-out generation may finish I/O after its incomplete
-      // result was already delivered; it cannot rewrite that result.
+      // WHY: a timed-out generation must not rewrite the incomplete result already delivered.
       if (!active(a, gen) || error instanceof Cancelled) return snapshot(a);
       if (error instanceof Incomplete) return finish(a, { id: a.id, status: 'incomplete', cause: error.message });
       return finish(a, { id: a.id, status: 'failed', cause: String(error) });
     } finally {
-      // WHY: failed disposal may leave a writer behind. Preserve the destination
-      // fence alongside admission's unsafe hold until a proven stop clears it.
+      // WHY: failed disposal may leave a writer behind; keep the destination pinned until a proven stop.
       if (deps.admission.isUnsafe(context.sessionId))
         startedPins.set(context.sessionId, { sessionId: context.sessionId, release: pin.release });
     }
@@ -128,9 +125,8 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
     try {
       assertActive(a, gen);
       if (!a.sent) {
-        // WHY: an unavailable first query cannot establish a sender. Retry
-        // discovers the holder using the same nonce, only before any send;
-        // after sending, changing identity could accept a different writer.
+        // WHY: retry may discover the holder only before any send; changing identity after sending
+        // could accept a different writer.
         if (!a.context.senderDeviceId) {
           const q = await deps.query(a.context.sessionId).catch(() => null);
           assertActive(a, gen);
@@ -139,17 +135,16 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
           a.context = Object.freeze({ ...a.context, senderDeviceId: q.deviceId });
           a.holder = { deviceId: q.deviceId, device: q.device ?? '' };
         }
-        a.sent = true; // null may be a LOST acknowledgment, never resend on retry.
+        a.sent = true; // null may be a lost acknowledgment: never resend on retry.
         await deps.takeover(a.context.sessionId, a.context.transferNonce).catch(() => null);
       }
       assertActive(a, gen);
       const deadline = Date.now() + 25_000;
       for (let n = 0; n < (deps.pollCount ?? 25) && Date.now() < deadline; n++) {
-        // Pull completion is NOT evidence; only Task 2's runtime-local receipt is.
+        // A finished pull is not evidence; only the local receipt is.
         await deps.sync().catch(() => {});
         assertActive(a, gen);
-        // The sender can still hold the lease while its receipt is in flight.
-        // Do not interpret a held lease or a successful pull as a fresh snapshot.
+        // The sender can still hold the lease while its receipt is in flight: not a fresh snapshot.
         const q = await deps.query(a.context.sessionId).catch(() => null);
         assertActive(a, gen);
         if (q?.held && !q.self) {
@@ -170,9 +165,8 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
   function run(a: Attempt<T, O>, work: (gen: number) => Promise<AttemptStatus<T>>, timed = false): Promise<AttemptStatus<T>> {
     const gen = ++a.generation;
     a.state = { id: a.id, status: 'waiting' };
-    // WHY: sync/query can hang past the deadline. Return an incomplete result
-    // promptly but keep the reservation and destination pin while the old I/O
-    // drains; generation checks forbid its late continuation from importing.
+    // WHY: sync/query can hang. Report incomplete at the deadline but keep the reservation and pin
+    // while old I/O drains; the generation check stops its late continuation from importing.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const operation = work(gen);
     const task = timed ? Promise.race([operation, new Promise<AttemptStatus<T>>(resolve => {
@@ -198,18 +192,15 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
           (provider !== 'native' && provider !== 'claude') || !sessionId)
         throw new Error('Invalid handoff parameters.');
       const existing = attempts.get(byConversation.get(sessionId) ?? '');
-      // WHY: a lost begin reply leaves the renderer without this id. The SAME
-      // owner asking again adopts its original attempt (and nonce) instead of
-      // colliding with it forever; any other owner is still refused.
+      // WHY: after a lost begin reply, the same owner adopts its attempt (and nonce); others are refused.
       if (existing && existing.owner === owner && existing.state.status !== 'cancelled') return snapshot(existing);
       if (byConversation.has(sessionId)) throw new Error('Conversation already has a pending handoff.');
       const nonce = randomUUID();
       const proposed: TransferContext = { transferNonce: nonce, sessionId, provider, requesterDeviceId: deps.deviceId, senderDeviceId: 'pending' };
       if (!parseHandoffReceipt({ ...proposed, v: 1, byteLength: 1, sha256: '0'.repeat(64) }) ||
           (options && deps.validate && !deps.validate(proposed, options))) throw new Error('Invalid handoff create parameters.');
-      // WHY: user-selected model/binding may arrive while waiting; capture the
-      // create request once rather than reading a mutable renderer-owned object.
-      // Clone BEFORE reserving: an uncloneable payload must not leak admission.
+      // WHY: capture the create request once (the renderer's object is mutable), and clone before
+      // reserving so an uncloneable payload cannot leak admission.
       const frozenOptions = options === undefined ? undefined : structuredClone(options);
       if (frozenOptions) {
         for (const value of Object.values(frozenOptions)) if (value && typeof value === 'object') Object.freeze(value);
@@ -217,8 +208,7 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
       }
       const reservation = deps.admission.reserve(sessionId);
       if (!reservation) throw new Error('Conversation already opening or unsafe.');
-      // WHY: ordinary materialization must stay fenced while we wait for the
-      // sender, including across incomplete/retry and saved-copy selection.
+      // WHY: ordinary materialization stays fenced while we wait, across retry and saved-copy.
       const pin = deps.pin(sessionId);
       if (!pin) { reservation.release(); throw new Error('Destination is already pinned.'); }
       const id = randomUUID();
@@ -226,15 +216,13 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
         context: { ...proposed, senderDeviceId: '' },
         reservation, state: { id, status: 'waiting' }, generation: 0, sent: false };
       attempts.set(id, a); byConversation.set(sessionId, id);
-      // WHY: terminal replay is useful to a returning tab, not an unbounded
-      // ledger. Never evict an active attempt or one whose cleanup is in flight.
+      // WHY: bound the finished-attempt ledger; never evict an active one or one still cleaning up.
       if (attempts.size > 256) for (const [oldId, old] of attempts) {
         if (attempts.size <= 256) break;
         if (oldId !== id && !old.task && (old.state.status === 'cancelled' ||
             old.state.status === 'admitted' || old.state.status === 'failed')) attempts.delete(oldId);
       }
-      // WHY: query the ACTUAL holder install ID before sending any request.
-      // Neither a hostname nor the current free lease is a final snapshot.
+      // WHY: learn the actual holder install ID before sending any request.
       void run(a, async (gen) => {
         try {
           const q = await deps.query(sessionId);
@@ -271,8 +259,7 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
         let granted = false;
         let enteringAdmission = false;
         try {
-          // WHY: a query alone is never authority to force; the Worker compares
-          // this ORIGINAL holder atomically with the lease it overwrites.
+          // WHY: a query alone never authorizes force; the Worker compares the original holder atomically.
           if (!deps.forceIfHolder || !deps.releaseForced)
             return finish(a, { id, status: 'incomplete', cause: 'conditional force unavailable' });
           const q = await deps.query(a.context.sessionId);
@@ -286,15 +273,13 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
           granted = true;
           assertActive(a, gen);
           enteringAdmission = true;
-          // This is saved local history, NEVER a freshness receipt. The same
-          // reservation, pin, strict lease re-acquire and startup check apply.
+          // Saved local history, never a freshness receipt; the usual admission checks apply.
           return await admit(a, gen, 'saved-copy');
         } catch (error) {
           return !active(a, gen) || error instanceof Cancelled ? snapshot(a)
             : finish(a, { id, status: 'incomplete', cause: 'conditional force unavailable' });
         } finally {
-          // A cancelled attempt after the hub grant but before admission must
-          // release its acquired lease; no writer was started and no heartbeat exists.
+          // Cancelled between the hub grant and admission: release the lease (no writer started).
           if (granted && !enteringAdmission && deps.releaseForced)
             await deps.releaseForced(a.context.sessionId).catch(() => {});
         }
@@ -312,8 +297,7 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
     },
     hasSession(sessionId: string) { return startedPins.has(sessionId); },
     ended(sessionId: string) {
-      // WHY: call only on proven stop. session-exit from ordinary destroy
-      // fires before its worker is even asked to kill the PTY.
+      // WHY: call only on proven stop; session-exit can fire before the PTY is asked to die.
       const pin = startedPins.get(sessionId);
       if (pin) { startedPins.delete(sessionId); pin.release(); }
     },

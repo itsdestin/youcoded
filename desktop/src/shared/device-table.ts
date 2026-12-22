@@ -1,13 +1,7 @@
-// device-table.ts — what works, what is hidden and what is not built yet, on each of the three places YouCoded runs.
+// What works, what is hidden and what is not built yet on each of the three places YouCoded runs, on one page as data.
+// Only the check (tests/device-table.test.ts) and the voice-words editor (renderer/feature-gate.ts) read it so far.
 //
-// WHY (Destin, 2026-11-18, review item R-5): which feature shows where was decided in about 83 separate spots in the
-// screen code, each one guessing ("am I on a phone?"), so nobody could look at one page and see the answer, and a wrong
-// guess became a button that does nothing or an error naming an internal word. This file is that one page, as data.
-// Phases 1-2 only: the table and the check (tests/device-table.test.ts). NO screen reads it yet except the voice-words
-// editor (V-2); moving the rest of the screens onto it is phase 3 and waits for Destin's decisions.
-//
-// Keep this file DATA ONLY (no imports, literal values), like capabilities.ts: a script renders it as the readable page
-// (docs for Destin) and the renderer reads it through renderer/feature-gate.ts.
+// Keep this file DATA ONLY (no imports, literal values): a script renders it as a readable page.
 
 /** The three places. computer = the desktop app's own window. phoneApp = the Android app running its OWN backend on the
  *  phone. remote = any browser, or the Android app paired to a computer, talking to that computer (it holds no backend
@@ -21,7 +15,7 @@ type DoorState = 'works' | 'hidden' | 'not-yet';
 export interface DeviceRow {
   /** Stable key; screens ask featureWorks('<id>'). */
   id: string;
-  /** Plain words, as Destin would say it. */
+  /** Plain words, as the owner would say it. */
   name: string;
   /** Which part of the app, for the readable page only. */
   group: string;
@@ -35,9 +29,8 @@ export interface DeviceRow {
   capability?: 'nativeWindows' | 'openInOs' | 'openExternal' | 'git' | 'themePictures' | 'themeRigs'
     | 'nativeSessions' | 'chatgptAccount' | 'buddy' | 'projectWrites' | 'contentSearch' | 'liveHandoff' | 'assistantBrowser';
   doors: Record<Door, DoorState>;
-  /** What a device that cannot do it shows (Destin, V-1, 2026-11-18, "mixed"): 'gone' = nothing at all (it makes no sense
-   *  there); 'greyed' = a setup thing, shown greyed with "Set this up on your computer". Only read where a door is not
-   *  'works'. Used by phase 3, not by any screen yet. */
+  /** What a device that cannot do it shows: 'gone' = nothing; 'greyed' = a setup item with "Set this up on your computer".
+   *  Read only where a door is not 'works'. */
   whenNotWorking: 'gone' | 'greyed';
   /** true = every cell was settled from facts in the code (the channel flags and the capability sets). false = at least
    *  one cell is a judgement nobody has tried on a device; those are the cells to check first. */
@@ -136,10 +129,8 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['voice:vocabulary'], apis: ['voiceVocabulary'], doors: { computer: 'works', phoneApp: 'not-yet', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: 'Destin, 2026-11-18 (V-2): hidden on the phone app until the phone\'s own speech engine can use it; kept here as not-yet so it stays on the to-do list.' },
 
-  // ── Making pictures, sound and video, and Read aloud (card 267) ───────────────────────────────────────────────────────
-  // WHY these rows (merge with master, 2026-12-21): master's check wants every channel a paired phone or browser is refused to belong to a row.
-  // The cells follow the `mediaOwner` capability: the computer and the Android app on its own backend own the files and the voice setting; a visitor sees
-  // the made media but is not offered Open, Save as, the recordings or the voice card (design §11).
+  // ── Making pictures, sound and video, and Read aloud ───────────────────────────────────────────────────────
+  // Every channel a phone or browser is refused must belong to a row. The cells follow the `mediaOwner` capability.
   { id: 'media-files', name: 'Open, show in folder or save a made picture, sound or video, and the making preferences', group: 'Making pictures, sound and video',
     channels: ['media:open-file', 'media:reveal-file', 'media:save-as', 'media:prefs-get', 'media:prefs-set'], apis: [],
     doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,

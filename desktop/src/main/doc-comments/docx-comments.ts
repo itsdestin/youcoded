@@ -63,8 +63,7 @@ interface RangeInfo {
   end: number;
 }
 
-/** One stack frame in `walkDocument`'s iterative walk: an element whose
- *  element-children we're partway through visiting. */
+/** A stack frame of `walkDocument`'s walk. */
 interface WalkFrame {
   el: Element;
   children: Element[];
@@ -113,9 +112,7 @@ function walkDocument(
   while (stack.length > 0) {
     const frame = stack[stack.length - 1];
     if (frame.idx >= frame.children.length) {
-      // Every child of this element has been visited — the post-order step,
-      // mirroring the old recursive code's "append \n after the recursive
-      // call returns" for a paragraph.
+      // Post-order: a paragraph's newline comes after all its children.
       if (frame.el.tagName === 'w:p') {
         if (leaves) leaves.push({ kind: 'parabreak', start: fullText.length, end: fullText.length + 1, paragraph: frame.el });
         fullText += '\n';
@@ -127,8 +124,7 @@ function walkDocument(
     const tag = el.tagName;
     if (tag === 'w:t') {
       const text = el.textContent ?? '';
-      // An empty <w:t> contributes zero characters — no leaf needed (and
-      // none would be addressable by any offset anyway).
+      // An empty <w:t> has nothing addressable.
       if (leaves && text.length > 0) {
         leaves.push({ kind: 'text', start: fullText.length, end: fullText.length + text.length, textEl: el });
       }
@@ -150,8 +146,7 @@ function walkDocument(
         if (existing) existing.end = fullText.length;
       }
     }
-    // Descend into this element's own children next (pre-order for this
-    // element's own tag handling above, matching the old `visit(el)` call).
+    // Children next.
     stack.push({ el, children: elementChildren(el), idx: 0 });
   }
   return { fullText, ranges, leaves };
@@ -249,9 +244,7 @@ export async function readDocxComments(bytes: Uint8Array | Buffer, path: string)
   }
   const documentFile = zip.file('word/document.xml');
   if (!documentFile) {
-    // A comments.xml part with no document.xml at all is not a real Word
-    // file (every .docx has one) — refuse rather than silently reporting no
-    // comments for what is actually a corrupt archive.
+    // Every .docx has document.xml: refuse rather than report a corrupt archive as having no comments.
     return { ok: false, error: 'missing-document-part' };
   }
   const extendedFile = zip.file('word/commentsExtended.xml');
@@ -286,8 +279,7 @@ export async function readDocxComments(bytes: Uint8Array | Buffer, path: string)
   const byParaId = new Map<string, RawComment>();
   for (const c of rawComments) if (c.paraId) byParaId.set(c.paraId, c);
 
-  // Group every raw comment.xml entry into its root's replies[] (if it's a
-  // reply, however deeply nested) or the top-level list (if it's a root).
+  // Replies, however deeply nested, go under their root.
   const repliesByRootParaId = new Map<string, CommentReply[]>();
   const topLevel: RawComment[] = [];
   for (const c of rawComments) {
@@ -1006,8 +998,7 @@ async function mutateAddComment(
   args: { selector: CommentSelector; text: string; author: CommentAuthor }
 ): Promise<{ ok: true; bytes: Buffer; id: string; text: string } | { ok: false; error: DocxWriteError }> {
   if (args.selector.kind !== 'text') return { ok: false, error: 'invalid-selector' };
-  // Illegal XML characters (they arrive by paste) are dropped rather than refused. The stripped text is
-  // both written and returned.
+  // Illegal XML characters are stripped; the stripped text is written and returned.
   const text = stripIllegalXmlChars(args.text);
   const loaded = await loadArchiveForWrite(currentBytes);
   if (!loaded.ok) return loaded;
@@ -1045,7 +1036,7 @@ async function mutateReplyToComment(
   currentBytes: Buffer,
   args: { id: string; text: string; author: CommentAuthor }
 ): Promise<{ ok: true; bytes: Buffer; reply: CommentReply } | { ok: false; error: DocxWriteError }> {
-  // WHY strip rather than refuse: same as Add — see its own comment there.
+  // Stripped, as in Add.
   const text = stripIllegalXmlChars(args.text);
   const rawId = stripWPrefix(args.id);
   if (rawId === null) return { ok: false, error: 'comment-not-found' };
@@ -1153,9 +1144,7 @@ async function mutateEditComment(
   return { ok: true, bytes, text };
 }
 
-/** Edit build: `id` names the THREAD's root (matches every other
- *  reply/resolve/reopen/move call shape); `replyId` (`w-{id}-r{n}`, its
- *  ordinal read via `replyOrdinalFromId`) selects which reply within it. */
+/** `id` is the thread root; `replyId` (`w-{id}-r{n}`) picks the reply. */
 async function mutateEditReply(
   currentBytes: Buffer,
   args: { id: string; replyId: string; text: string }
@@ -1253,8 +1242,7 @@ async function mutateDeleteReply(
 
 // ---- Write, verify, roll back (write-pipeline.ts) ----
 
-// Exported so a test can locate a specific write's backup file directly
-// (via write-pipeline.ts's `backupPathFor`) rather than guessing its path.
+// Exported so a test can find the backup file.
 export const DOCX_BACKUP_SUFFIX = '.docx.bak';
 
 type MutateFn<Extra extends Record<string, unknown>> = (

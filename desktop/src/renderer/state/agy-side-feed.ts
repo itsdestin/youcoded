@@ -1,5 +1,5 @@
-// agy-side-feed.ts — turns one `agy:side-update` push into what the screen draws: the side store (usage, commands, mode) and, for the two updates
-// that read as a note in the chat, one quiet existing-style system note (SystemMarker). Pure of React so a test can drive it.
+// Turns one `agy:side-update` push into the side store (usage, commands, mode) and, for two
+// kinds, a quiet system note. No React, so a test can drive it.
 import type { AgySideUpdateEvent } from '../../shared/agy-side-update';
 import type { ChatAction } from './chat-types';
 import type { CommandEntry } from '../../shared/types';
@@ -29,26 +29,26 @@ export function handleAgySideUpdate(e: AgySideUpdateEvent, dispatch: (a: ChatAct
   applyAgySideUpdate(e);
   const u = e.update;
   if (u.kind === 'context-restored') {
-    // WHY a fresh id each time: a second restore (a later resume) is a second fact, not an edit of the first.
+    // Fresh id each time: a second restore is a second fact, not an edit of the first.
     dispatch({ type: 'AGY_NOTE', sessionId: e.sessionId, markerId: `agy-restored-${now()}`, timestamp: now(), label: contextRestoredLabel(u.included, u.omitted) });
   } else if (u.kind === 'message-undelivered') {
-    // WHY: main stamps the user's line when it WRITES the request, so a refusal must take that bubble back. The send's own answer ('not-sent')
-    // keeps the draft and says so in the strip (retainFailedOutgoing / reportSendFailure), so the words are never lost and never shown twice.
+    // Main stamps the user's line when it writes the request, so a refusal takes the bubble
+    // back; the send's 'not-sent' answer keeps the draft, so words are never lost or doubled.
     dispatch({ type: 'USER_LINE_RETRACTED', sessionId: e.sessionId, uuid: u.uuid });
   } else if (u.kind === 'question-skipped') {
-    // A fresh id each time, like a restore: each skipped question is its own fact.
+    // Fresh id: each skipped question is its own fact.
     dispatch({ type: 'AGY_NOTE', sessionId: e.sessionId, markerId: `agy-question-skipped-${now()}`, timestamp: now(), label: QUESTION_SKIPPED_LABEL });
   } else if (u.kind === 'plan') {
     const label = planLabel(u.entries);
-    // WHY one id: agy re-sends the whole plan on every change; the note is replaced in place.
+    // One id: agy re-sends the whole plan on every change.
     if (label) dispatch({ type: 'AGY_NOTE', sessionId: e.sessionId, markerId: 'agy-plan', timestamp: now(), label });
   }
 }
 
 /**
- * The agent's own commands as drawer entries. WHY `filesystem` source: it is the existing "found, not built in" kind (no YouCoded handler); the drawer
- * runs these by sending `/name args` as the prompt text, which agy itself reads - YouCoded never interprets them. `inputHint` marks a command that
- * takes arguments, so the drawer puts `/name ` in the message box for the person to finish instead of sending it bare.
+ * The agent's commands as drawer entries. `filesystem` source = no YouCoded handler: the
+ * drawer sends `/name args` as prompt text for agy to read. `inputHint` means the command
+ * takes arguments, so the drawer puts `/name ` in the message box instead of sending.
  */
 export function agyCommandEntries(commands: ReadonlyArray<{ name: string; description?: string; input?: { hint?: string } }>): Array<CommandEntry & { inputHint?: string }> {
   return commands.map((c) => ({

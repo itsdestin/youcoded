@@ -4,15 +4,12 @@ import { useAccount } from '../state/account-context';
 import { OnlineUser } from '../state/game-types';
 import { useOnRemoteReconnect } from './useOnRemoteReconnect';
 
-// Replaces usePartyLobby (PartyKit global lobby, retired — spec §3). The
-// socket itself lives in the PLATFORM layer (Electron main / SessionService);
-// this hook only expresses desired state and translates relayed events into
-// game-reducer actions. Same reducer event names as before.
+// The socket lives in the platform layer (Electron main / SessionService); this hook states
+// the desired state and turns relayed events into game-reducer actions.
 
-// Shape of a user/card as the presence server relays it (Task 6 contract).
 type ServerUser = { id: string; display_name?: string; handle?: string | null; status?: string };
 
-// Map a relayed account card → the reducer's account-keyed OnlineUser.
+// A relayed account card → the reducer's account-keyed OnlineUser.
 function toOnlineUser(u: ServerUser): OnlineUser {
   return {
     id: String(u.id),
@@ -22,41 +19,31 @@ function toOnlineUser(u: ServerUser): OnlineUser {
   };
 }
 
-/** Gaps between re-asserting "connect" while the backend has said nothing at all; the last repeats. */
+/** Gaps between re-asserting "connect" while the backend is silent; the last repeats. */
 const CONNECT_REASSERT_MS = [4_000, 8_000, 15_000, 30_000];
 const CONNECT_REASSERT_MAX = 8;
 
-/** Backoff for re-reading the incognito choice after a failed read; the last value repeats. */
+/** Backoff for re-reading a failed incognito read; the last repeats. */
 const INCOGNITO_READ_RETRY_MS = [2_000, 5_000, 15_000, 30_000];
 
-// isLeader: true when this renderer is the leader window (multi-window detach
-// feature). Only the leader should hold the presence socket open; non-leader
-// windows would otherwise double-register the same account as online.
+// isLeader: only the leader window holds the socket, or the account registers twice.
 export function usePresence(isLeader: boolean = true) {
   const dispatch = useGameDispatch();
   const { signedIn, user } = useAccount();
-  // The visible player tag is the account display name (spec §3); login is the
-  // fallback for accounts predating display names. Held in a ref so the event
-  // subscription can read the current value without re-subscribing every time
-  // the profile refreshes (focus / 15-min revalidation in account-context).
+  // The visible tag is the display name, else the login. A ref so the subscription does not
+  // re-subscribe on profile refreshes.
   const nameRef = useRef<string>('');
   nameRef.current = user?.display_name ?? user?.login ?? '';
 
   const [incognito, setIncognitoState] = useState(false);
-  // State (not ref) so the desired-state effect re-runs once the preference loads.
+  // State, not a ref: the desired-state effect re-runs once it loads.
   const [incognitoLoaded, setIncognitoLoaded] = useState(false);
   const loadedRef = useRef(false);
   loadedRef.current = incognitoLoaded;
 
-  // Load incognito preference on mount — same persistence usePartyLobby used.
-  // All three surfaces (preload / remote-shim / SessionService) currently
-  // provide getIncognito, but guard the promise anyway: the optional-chained
-  // CALL returns undefined when the method is absent, and `.then` on undefined
-  // throws — so branch on the promise instead of chaining blindly.
-  // WHY a failed read keeps presence OFF and tries again (final review F5): it used to count as
-  // "not incognito" and connect VISIBLY, announcing a user who had chosen incognito. Until an answer
-  // arrives nothing connects; the read is retried on a backoff (and after a remote reconnect, below).
-  // A surface with no getIncognito at all cannot have stored a choice, so it connects as before.
+  // Until the incognito choice is read, nothing connects: treating a failed read as "not
+  // incognito" would announce someone who chose it. Retried on backoff. The call is optional,
+  // so branch on the promise. No getIncognito at all means no stored choice.
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -69,25 +56,20 @@ export function usePresence(isLeader: boolean = true) {
         setIncognitoLoaded(true);
       }).catch(() => {
         if (!alive) return;
-        // Another path (a remote reconnect, a relayed switch) may answer first; then stop asking.
+        // A reconnect or relayed switch may answer first; then stop asking.
         timer = setTimeout(() => { if (!loadedRef.current) read(attempt + 1); }, INCOGNITO_READ_RETRY_MS[Math.min(attempt, INCOGNITO_READ_RETRY_MS.length - 1)]);
       });
     };
     read(0);
     return () => { alive = false; if (timer) clearTimeout(timer); };
   }, []);
-  // After a remote reconnect, read the choice again. WHY: it was read once, and a read lost
-  // during a phone's drop fell back to "not incognito" for the page's life (2026-09-11 phone
-  // pass sweep). Only an answer changes it — a failed re-read keeps what is shown.
+  // Re-read after a remote reconnect; only an answer changes it.
   useOnRemoteReconnect(() => {
     const p = window.claude?.getIncognito?.();
     p?.then((val: boolean) => { setIncognitoState(val ?? false); setIncognitoLoaded(true); }).catch(() => {});
   });
-  // WHY (final review F27): the choice is per device but was read once per window, so switching
-  // incognito in a detached window — or from a phone — never reached the window holding the
-  // connection, which stayed visible. A switch is now relayed to every other window and phone over
-  // the existing live appearance relay (appearance:broadcast → appearance:sync, which ThemeProvider
-  // ignores for keys it does not know), and each one applies it.
+  // A switch in another window or phone must reach the window holding the connection. It
+  // rides the appearance relay (ThemeProvider ignores unknown keys).
   useEffect(() => {
     const onSync = window.claude?.appearance?.onSync;
     if (typeof onSync !== 'function') return;
@@ -100,40 +82,28 @@ export function usePresence(isLeader: boolean = true) {
     return () => { try { unsub?.(); } catch { /* already gone */ } };
   }, []);
 
-  // Counts events that prove the backend answered a connect (see the desired-state effect). A deliberate local
-  // disconnect does not count: it can arrive late, from the previous intent.
+  // Counts events proving the backend answered a connect. A deliberate local disconnect does
+  // not count: it can arrive late, from the previous intent.
   const liveEventsRef = useRef(0);
-  // After a remote reconnect the pushes sent during the drop are gone for good, so ask again (replays connected + roster).
+  // Pushes sent during a remote drop are gone, so ask again (replays connected + roster).
   const [reassertTick, setReassertTick] = useState(0);
   useOnRemoteReconnect(() => setReassertTick(t => t + 1));
 
-  // Desired-state effect: connect only when signed in, not incognito, and this
-  // is the leader window. The platform layer owns the actual socket; we just
-  // express intent. Connection-state + presence events (below) drive reducer
-  // state — including the disconnected transition when we call disconnect.
+  // Connect only when signed in and leader; the events below drive reducer state.
   useEffect(() => {
-    // Don't act until the incognito preference has loaded (incognitoLoaded is
-    // state so this effect re-runs when it flips true — mirrors usePartyLobby).
+    // Not until the incognito choice has loaded.
     if (!incognitoLoaded) return;
-    // WHY incognito no longer disconnects (games-social round 5 — Destin: "they shouldn't be
-    // able to see me in incognito, but i feel like i should still be able to see who else is
-    // online"): incognito connects HIDDEN — this device receives friends' presence and is never
-    // shown to them. Main refuses to connect at all if the server can't do that
-    // (presence-socket.ts HIDDEN MODE), so the fallback is "see no one", never "be seen".
+    // Incognito connects HIDDEN (sees friends, is not shown). Main refuses to connect if the
+    // server cannot do that, so the fallback is "see no one", never "be seen".
     const shouldConnect = signedIn && isLeader;
-    // WHY the .catch (R4-1): presence belongs to the computer's own windows (the table refuses it for a phone), so on a phone the
-    // call is answered "unsupported" and rejected. Nothing is wrong, so it must not surface as an unhandled error in the console.
+    // .catch: a phone's call is refused as unsupported; that is not an error.
     if (!shouldConnect) {
       void window.claude.social.presenceDisconnect().catch(() => {});
       return;
     }
-    // WHY connect is re-asserted until the backend says SOMETHING (2026-11-01 phone: Games stuck on "Connecting…" forever, yet a
-    // hand-typed presenceConnect afterwards connected at once): this used to be one fire-and-forget call. On a phone that call
-    // travels over the page's own socket to the backend, and presence events come back as pushes, which are not queued — a call
-    // or a push lost while that socket was (re)connecting at startup left nothing to ask again, and the only way out was a second
-    // call, whose replay of {connected} + the roster is exactly what the hand-typed one produced. Asking again is safe: the backend
-    // treats a connect on an open socket as "replay the current state". Any live event (connected, roster, error, a drop, a
-    // hidden-mode notice) proves the backend heard us, and its own reconnect backoff takes over.
+    // Re-assert until the backend says anything: on a phone the call or its push can be lost
+    // while the socket is connecting, leaving "Connecting…" forever. Safe: a connect on an open
+    // socket just replays state.
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const heardAtStart = liveEventsRef.current;
@@ -141,9 +111,7 @@ export function usePresence(isLeader: boolean = true) {
       void window.claude.social.presenceConnect({ hidden: incognito }).catch(() => {});
       timer = setTimeout(() => {
         if (!alive || liveEventsRef.current !== heardAtStart) return;
-        // WHY a cap (review, 2026-11-10): a web browser on remote access is refused presence by the computer and
-        // never hears an event, so this asked again twice a minute for as long as the tab stayed open. A phone whose
-        // socket was still connecting is heard well within these tries (about three minutes).
+        // Capped: a remote browser is refused presence and never hears an event.
         if (n + 1 >= CONNECT_REASSERT_MAX) return;
         attempt(n + 1);
       }, CONNECT_REASSERT_MS[Math.min(n, CONNECT_REASSERT_MS.length - 1)]);
@@ -152,12 +120,11 @@ export function usePresence(isLeader: boolean = true) {
     return () => { alive = false; if (timer) clearTimeout(timer); };
   }, [signedIn, incognito, incognitoLoaded, isLeader, reassertTick]);
 
-  // Read by the send helpers below without re-creating them on every toggle.
+  // Read by the send helpers without re-creating them.
   const incognitoRef = useRef(incognito);
   incognitoRef.current = incognito;
 
-  // Event subscription: map relayed server frames + synthetic connection-state
-  // events onto the SAME reducer actions the old PartyKit hook dispatched.
+  // Relayed server frames and synthetic connection events → reducer actions.
   useEffect(() => {
     const unsub = window.claude.social.onPresenceEvent((ev) => {
       const e = ev as any;
@@ -168,12 +135,8 @@ export function usePresence(isLeader: boolean = true) {
           break;
 
         case 'disconnected':
-          // reason:'local' = intentional local disconnect (incognito toggle,
-          // sign-out, leader handoff). Dispatch WITHOUT a code so the reducer
-          // takes its silent path — matches the old hook's deliberate-teardown
-          // dispatch and keeps GameLobby from flashing the ErrorScreen. A real
-          // socket drop carries the close code so the user can see *why* the
-          // lobby dropped (DevTools is unavailable to non-developers).
+          // 'local' is a deliberate disconnect: no code, so no error screen. A real drop carries its
+          // close code so the user sees why.
           if (e.reason === 'local') {
             dispatch({ type: 'PARTY_DISCONNECTED' });
           } else {
@@ -189,8 +152,7 @@ export function usePresence(isLeader: boolean = true) {
           break;
 
         case 'presence': {
-          // Full online-friends snapshot (first connect + after visibility
-          // changes). Defensive against a malformed frame — never map undefined.
+          // Full online-friends snapshot; never map a malformed frame.
           const users = Array.isArray(e.users) ? e.users.map(toOnlineUser) : [];
           dispatch({ type: 'PRESENCE_UPDATE', online: users });
           break;
@@ -218,8 +180,7 @@ export function usePresence(isLeader: boolean = true) {
           break;
 
         case 'challenge-response': {
-          // Server relays the responder's card in `from`. handle carried through
-          // for the Task 8 friends UI (@handle in banners).
+          // The server relays the responder's card in `from`.
           const by = { id: String(e.from?.id), name: e.from?.display_name ?? '', handle: e.from?.handle ?? null };
           if (e.accept) dispatch({ type: 'CHALLENGE_ACCEPTED', by });
           else dispatch({ type: 'CHALLENGE_DECLINED', by });
@@ -230,22 +191,13 @@ export function usePresence(isLeader: boolean = true) {
           dispatch({ type: 'CHALLENGE_FAILED', target: String(e.target) });
           break;
 
-        // ── Head-to-head records (games §6.2) ───────────────────────────
-        // The server never takes one player's word for how a match ended: both
-        // report, and only when the two agree does it write a row and push the
-        // settled record to BOTH of them. So this arrives already agreed — the
-        // client's job is to show it, not to compute it.
+        // Head-to-head records arrive already agreed by both players; show, never compute.
         case 'game-record': {
           const r = e.record as { wins?: unknown } | undefined;
-          // Defensive: a malformed frame must not put NaN on screen next to a
-          // friend's name. Anything that is not a well-formed record is dropped.
+          // A malformed record must not put NaN on screen.
           if (r && typeof r.wins === 'number') {
-            // WHO and WHICH MATCH travel with the numbers. They are not
-            // decoration: this subscription runs in EVERY window and every
-            // connected remote browser, so a record settled for a game in one
-            // window arrives in all of them, and the server can settle a match
-            // up to two minutes late. The reducer drops anything that is not
-            // for the match on screen — it can only do that if it is told.
+            // Opponent and match travel with the numbers: every window and remote browser receives this,
+            // possibly minutes late, and the reducer drops any not for the match on screen.
             dispatch({
               type: 'MATCH_RECORDED',
               record: e.record as never,
@@ -256,28 +208,20 @@ export function usePresence(isLeader: boolean = true) {
           break;
         }
 
-        // Your half is in; the server is waiting on your opponent's. Not an
-        // error and not worth a message — the record simply appears if and when
-        // they agree. Named here so it is visibly HANDLED rather than falling
-        // through as an unknown frame.
+        // Waiting on the opponent's report: nothing to show.
         case 'game-result-pending':
           break;
 
-        // The server declined the report (a match already settled, a bad id, a
-        // forfeit claimed while the opponent is still connected). Nothing is
-        // shown: the game itself is over and correct either way, and inventing
-        // a message about a record the player never asked for would be noise.
+        // The server declined the report: nothing to show.
         case 'game-result-rejected':
           break;
 
         case 'pong':
-          // Liveness only — no state change.
+          // Liveness only.
           break;
 
-        // Incognito, but the server could not promise to hide this device: main stayed
-        // disconnected. Silent like a deliberate disconnect, but the reason is kept so the friends
-        // card says only what is true (final review F4): an older server ('hidden-unsupported') or
-        // a check that could not be made and is being retried ('hidden-check-failed').
+        // Main stayed disconnected because it could not promise to hide this device. The reason is
+        // kept so the friends card says only what is true.
         case 'hidden-unsupported':
           dispatch({ type: 'PRESENCE_HIDDEN_BLOCKED', why: 'unsupported' });
           break;
@@ -285,8 +229,7 @@ export function usePresence(isLeader: boolean = true) {
           dispatch({ type: 'PRESENCE_HIDDEN_BLOCKED', why: 'unreachable' });
           break;
 
-        // The server refused something a hidden device tried to send. The UI never offers
-        // those while incognito, so there is nothing to show.
+        // The UI offers nothing that gets refused while incognito.
         case 'refused':
           break;
       }
@@ -295,29 +238,24 @@ export function usePresence(isLeader: boolean = true) {
   }, [dispatch]);
 
   const updateStatus = useCallback((status: 'idle' | 'in-game') => {
-    // Incognito: a status change would show friends this device is here.
+    // Incognito: a status change would reveal this device.
     if (incognitoRef.current) return;
-    // Fire-and-forget: presenceSend is fallible ('not connected' while
-    // reconnecting), but a dropped status ping self-heals on the next presence
-    // snapshot, so we don't surface an error for it.
+    // Fire-and-forget: a dropped status self-heals on the next snapshot.
     void window.claude.social.presenceSend({ type: 'status', status });
   }, []);
 
   const challengePlayer = useCallback((target: string, gameType: string, code: string) => {
-    // Incognito: a challenge would reveal you, so it never leaves this device.
+    // Incognito: a challenge would reveal you.
     if (incognitoRef.current) { dispatch({ type: 'CHALLENGE_FAILED', target }); return; }
-    // target is the challenged player's ACCOUNT ID (spec §3). presenceSend is
-    // fallible — if the challenge never leaves the machine (socket down),
-    // synthesize a CHALLENGE_FAILED so the UI doesn't hang on the waiting
-    // screen for a challenge that was never delivered.
+    // target is an ACCOUNT ID. If the send fails, synthesize CHALLENGE_FAILED so the UI does not
+    // hang on waiting.
     void window.claude.social.presenceSend({ type: 'challenge', target, gameType, code }).then((res) => {
       if (!res.ok) dispatch({ type: 'CHALLENGE_FAILED', target });
     });
   }, [dispatch]);
 
   const respondToChallenge = useCallback((to: string, accept: boolean) => {
-    // `to` is the challenger's ACCOUNT ID. Fire-and-forget — a failed response
-    // send has no local waiting-state to recover, so no CHALLENGE_FAILED here.
+    // Fire-and-forget: no waiting state to recover.
     void window.claude.social.presenceSend({ type: 'challenge-response', to, accept });
   }, []);
 
@@ -325,19 +263,16 @@ export function usePresence(isLeader: boolean = true) {
     setIncognitoState(prev => {
       const next = !prev;
       window.claude?.setIncognito?.(next);
-      // Tell the other windows and phones (F27 above); fire-and-forget, a single window has no peers.
+      // Tell the other windows and phones.
       try { window.claude?.appearance?.broadcast?.({ incognito: next }); } catch { /* best effort */ }
       return next;
     });
   }, []);
 
   const reconnect = useCallback(() => {
-    // Clear the error banner immediately, then bounce the platform socket
-    // (disconnect + connect) so a stuck connection rebuilds cleanly. Used by the
-    // ErrorScreen Retry button.
+    // Retry: clear the banner and bounce the socket.
     dispatch({ type: 'PARTY_ERROR_CLEARED' });
-    // WHY hidden here too: a plain presenceConnect() means "visible" to main, so Retry while
-    // incognito used to show this device to friends. Reconnect keeps the device's incognito state.
+    // Keep the incognito state: a plain presenceConnect() means "visible" to main.
     void window.claude.social.presenceDisconnect().then(() => window.claude.social.presenceConnect({ hidden: incognitoRef.current }));
   }, [dispatch]);
 
