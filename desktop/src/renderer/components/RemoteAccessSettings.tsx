@@ -343,6 +343,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                             />
                           ))}
                         </div>
+                        {saveNotices.unpair}
                       </section>
                     )}
 

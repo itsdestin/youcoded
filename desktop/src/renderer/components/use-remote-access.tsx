@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { useRemoteSaves, usePasswordFailed } from '../hooks/useRemoteSaves';
+import { useSaveNotice } from '../hooks/useSaveNotice';
 import { isUnsupportedHere } from '../utils/ipc-error';
 import { FieldError } from './ui';
 import type { RemoteStatus, SetupCheck, SetupStatus, TailscaleInfo } from './remote-access-setup';
@@ -190,17 +191,28 @@ export function useRemoteAccess(open: boolean) {
     return () => { if (typeof off === 'function') off(); };
   }, []);
 
+  // A device that stays paired keeps its access, so a failed unpair says so.
+  const { run: runUnpair, notice: unpairNotice } = useSaveNotice(open);
   const handleUnpairDevice = useCallback(async (deviceId: string) => {
-    // Works for an offline device; on false (unknown id) or failure, re-read the list.
-    const removed = await (window as any).claude.remote.devices.unpair(deviceId).catch(() => false);
-    if (removed === false) {
-      const fresh = await (window as any).claude.remote.devices?.list?.().catch(() => null);
-      if (Array.isArray(fresh)) setClients(fresh);
-      return;
-    }
-    setClients(prev => prev.filter(c => c.id !== deviceId));
-    setConfig(prev => prev ? { ...prev, clientCount: Math.max(0, prev.clientCount - 1) } : prev);
-  }, []);
+    await runUnpair('unpair', 'the unpairing', async () => {
+      // Works for an offline device.
+      let failure: unknown;
+      const removed = await (window as any).claude.remote.devices.unpair(deviceId).catch((e: unknown) => { failure = e; return false; });
+      if (removed === false) {
+        // An unknown id may simply be gone already: the fresh list decides.
+        const fresh = await (window as any).claude.remote.devices?.list?.().catch(() => null);
+        if (Array.isArray(fresh)) {
+          setClients(fresh);
+          if (!fresh.some((c: { id: string }) => c.id === deviceId)) return true;
+        }
+        if (failure) throw failure;
+        return false;
+      }
+      setClients(prev => prev.filter(c => c.id !== deviceId));
+      setConfig(prev => prev ? { ...prev, clientCount: Math.max(0, prev.clientCount - 1) } : prev);
+      return true;
+    }, () => {}, () => { void handleUnpairDevice(deviceId); }, "Couldn't unpair that device.");
+  }, [runUnpair]);
 
   const handleCopyLink = useCallback(() => {
     if (tailscale?.url) {
@@ -213,7 +225,7 @@ export function useRemoteAccess(open: boolean) {
   return {
     config, tailscale, clients, status: remoteStatus, loading, newPassword, setNewPassword, passwordStatus, copied,
     showSetupQR, setShowSetupQR, showAddDevice, setShowAddDevice, enableError, setupStatus, setupError, setupDetails, setupCheck,
-    saveNotices: { enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed ? <FieldError as="p">Couldn't set the password.</FieldError> : null },
+    saveNotices: { enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed ? <FieldError as="p">Couldn't set the password.</FieldError> : null, unpair: unpairNotice('unpair', 'mt-2') },
     toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, setPassword: handleSetPassword,
     runSetup: handleRunSetup, cancelSetup: handleCancelSetup, confirmSetup: handleConfirmSetup,
     unpairDevice: handleUnpairDevice, copyLink: handleCopyLink,

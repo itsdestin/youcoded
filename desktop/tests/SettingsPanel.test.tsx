@@ -74,6 +74,17 @@ describe('SettingsPanel — remote access panel', () => {
     expect(screen.queryByText('Skip password on Tailscale')).toBeNull();
   });
 
+  it('says when an unpair did not happen, instead of the device quietly staying', async () => {
+    const fns = await mount();
+    fns.onUnpairDevice.mockRejectedValueOnce(new Error('the computer did not answer'));
+    fireEvent.click(screen.getByRole('button', { name: 'Unpair My tablet' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm unpair' }));
+    expect(await screen.findByText("Couldn't unpair that device.")).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(screen.queryByText('My tablet')).toBeNull());
+    expect(screen.queryByText("Couldn't unpair that device.")).toBeNull();
+  });
+
   it('keeps a phone signed out after 90 unused days as a muted row that Remove clears with no confirm', async () => {
     const fns = await mount([phone, { ...tablet, id: 'old', name: 'Old phone', lastSeenAt: Date.UTC(2026, 6, 20), expired: true }]);
     expect(screen.getByText('Signed out after 90 days unused')).toBeTruthy();
