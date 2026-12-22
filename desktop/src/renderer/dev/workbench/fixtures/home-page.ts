@@ -84,13 +84,13 @@ const SCRIPT = `
     ask(what === 'retry' ? null : { what: what, id: key.slice(at + 1), value: value });
   }
   box.addEventListener('click', function (e) {
-    var b = e.target.closest('button[data-key]');
+    var b = e.target.closest('button[data-key]:not(.yc-switch)');
     if (b) send(b.getAttribute('data-key'));
   });
+  // Sliders and switches: from the keyboard the page kit fires only "change" for a switch, never a click.
   box.addEventListener('change', function (e) {
     var el = e.target;
-    // The page kit flips a switch and then fires "change"; its click is already sent above.
-    if (el.type === 'range') send(el.getAttribute('data-key'), Number(el.value));
+    send(el.getAttribute('data-key'), Number(el.value));
   });
   window.youcoded.onRefresh(function () { ask(); });
   ask();

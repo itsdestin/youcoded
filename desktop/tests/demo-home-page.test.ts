@@ -2,6 +2,7 @@
 // The practice app's Home page, run against its pretend house through a `youcoded.fetch`
 // shaped like the app's: status and body, no `ok`.
 import { it, expect, vi } from 'vitest';
+import { PAGE_KIT_JS } from '../src/renderer/components/pages/page-kit';
 import { HOME_PAGE_HTML, createMapleHouse } from '../src/renderer/dev/workbench/fixtures/home-page';
 
 it('draws the house and every control changes it', async () => {
@@ -14,6 +15,7 @@ it('draws the house and every control changes it', async () => {
       return answer?.ok ? { status: answer.status, headers: answer.headers, body: answer.body } : Promise.reject(new Error('refused'));
     },
   };
+  new Function(PAGE_KIT_JS)(); // the switches flip only with the real kit
   new Function(/<script>([\s\S]*?)<\/script>/.exec(HOME_PAGE_HTML)![1])();
   const el = <T extends HTMLElement>(key: string) => document.querySelector<T>(`[data-key="${key}"]`)!;
   const shows = (check: () => void) => vi.waitFor(check);
@@ -21,6 +23,8 @@ it('draws the house and every control changes it', async () => {
 
   el('light:shelf').click();
   await shows(() => expect(el('light:shelf').getAttribute('aria-checked')).toBe('true'));
+  el('light:reading').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+  await shows(() => expect(el('light:reading').closest('.light')!.textContent).toContain('60%'));
   const level = el<HTMLInputElement>('level:shelf');
   level.value = '85';
   level.dispatchEvent(new Event('change', { bubbles: true }));
