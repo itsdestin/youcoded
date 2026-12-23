@@ -37,6 +37,15 @@ describe('the default model with nothing picked and no Claude Code', () => {
   it('is nothing when nothing here can run', () => {
     expect(fallbackChoice(DEFAULTS, { ...avail, providers: [], catalog: [] })).toBeNull();
   });
+  it('takes the first model of a provider that setup saved on its own', () => {
+    localStorage.setItem('youcoded-runtime-default', 'native');
+    localStorage.setItem('youcoded-last-binding', JSON.stringify({ providerId: 'openrouter', modelId: '' }));
+    expect(fallbackChoice(DEFAULTS, avail)).toEqual({ runtime: 'native', providerId: 'openrouter', modelId: 'some/model' });
+  });
+  it('stays Antigravity when that is what a new chat opens on, signed out or not', () => {
+    localStorage.setItem('youcoded-runtime-default', 'antigravity');
+    expect(fallbackChoice(DEFAULTS, { ...avail, catalog: [{ id: 'x', providerId: 'antigravity', label: 'x', agy: { status: 'signed-out' } } as never] })).toEqual({ runtime: 'antigravity' });
+  });
   it('stays Claude Code where it works', () => {
     expect(fallbackChoice(DEFAULTS, { ...avail, claudeStatus: { state: 'signed-in' } as never })).toEqual({ runtime: 'claude', alias: 'sonnet' });
   });

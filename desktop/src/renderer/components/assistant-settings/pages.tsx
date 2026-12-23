@@ -110,18 +110,22 @@ export function fallbackChoice(defaults: AssistantDefaults, d: AvailabilityData 
   const last = loadLastBinding();
   switch (defaultRuntime()) {
     case 'native': {
-      if (last) break;
-      // The app's own engine with nothing remembered: the form takes the first ready provider's first model.
-      const first = d.providers.find((p) => p.ready);
-      const m = first && d.catalog.find((c) => c.providerId === first.id);
-      return m ? { runtime: 'native', providerId: m.providerId, modelId: m.id } : null;
+      // As useNativeBinding reads it: the remembered provider, else the first ready one; with no model
+      // remembered (setup saves the provider alone) that provider's first. Never another engine.
+      const p = d.providers.find((x) => x.ready && (!last || x.id === last.providerId));
+      const modelId = last?.modelId || d.catalog.find((c) => c.providerId === p?.id)?.id;
+      if (!p || !modelId) return null;
+      const own: ModelChoice = { runtime: 'native', providerId: p.id, modelId };
+      return unavailableReason(own, d) ? null : own;
     }
-    case 'claude':
     case 'antigravity':
+      // The form stays on Antigravity and says why when it cannot start.
+      return choice;
+    case 'claude':
       break;
   }
   if (!unavailableReason(choice, d)) return choice;
-  if (choice.runtime !== 'claude' || !getCapabilities().nativeSessions) return null;
+  if (!getCapabilities().nativeSessions) return null;
   const m = startingModel(d.providers, d.catalog, last);
   return m ? { runtime: 'native', providerId: m.providerId, modelId: m.id } : null;
 }

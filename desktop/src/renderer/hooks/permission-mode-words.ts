@@ -10,5 +10,5 @@ export const PERMISSION_MODE_MEANING: Record<PermissionMode | NativePermissionMo
   bypass: 'Skip permissions: nothing asks before it runs',
   ask: 'Ask first: asks before changing files or running commands',
   'auto-edit': 'Auto edit: changes files without asking, still asks before most commands',
-  'full-auto': 'Full auto: only asks about the things it always asks about',
+  'full-auto': 'Full auto: works without asking, except before a few risky things like deleting files',
 };
