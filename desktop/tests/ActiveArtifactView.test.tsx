@@ -325,7 +325,7 @@ describe('edit and save guards', () => {
       const { ref, utils } = mountView({ content: longContent });
       await act(async () => { ref.current!.startEdit(); });
       await act(async () => { await ref.current!.saveEdit(); });
-      await act(async () => { fireEvent.click(utils.getByText('View diff')); });
+      await act(async () => { fireEvent.click(utils.getByText('View changes')); });
       expect(utils.queryByText(/more lines/i)).toBeNull();
     });
   });
@@ -548,7 +548,7 @@ describe('read lifecycle through useArtifactContent', () => {
       const sizeBytes = truncated ? 9_000_000 : 13;
       await settle(() => pending[2].resolve({ ok: true, content: 'external edit', sizeBytes, truncated, mtimeMs: 99 }));
       expect(view.container.querySelector('textarea')!.value).toBe('my unsaved typing');
-      expect(view.getByRole('button', { name: 'Use disk version' })).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Use the saved file' })).toBeTruthy();
       expect(snapshot.mock.calls.at(-1)![0]).toMatchObject({ content: 'original', contentInfo: { sizeBytes, truncated } });
       await act(async () => { expect(await ref.current!.saveEdit()).toBe(false); });
       expect(save).not.toHaveBeenCalled();
@@ -573,7 +573,7 @@ describe('read lifecycle through useArtifactContent', () => {
           fireEvent.change(view.container.querySelector('textarea')!, { target: { value: 'my edit' } });
           await settle(() => changedCb!({ projectRoot: '/proj', artifactId: a.id, kind: 'change' }));
           await settle(() => pending.at(-1)!.resolve({ ok: true, content: 'external edit', mtimeMs: 99 }));
-          fireEvent.click(view.getByRole('button', { name: 'Use disk version' }));
+          fireEvent.click(view.getByRole('button', { name: 'Use the saved file' }));
         } else fireEvent.click(view.getByRole('button', { name: /Load the whole file/i }));
         return pending.at(-1)!;
       };
@@ -757,7 +757,7 @@ describe('read lifecycle through useArtifactContent', () => {
         fireEvent.change(view.container.querySelector('textarea')!, { target: { value: 'my edit' } });
         await settle(() => changedCb!({ projectRoot: '/proj', artifactId: artifact.id, kind: 'change' }));
         await settle(() => pending.at(-1)!.resolve({ ok: true, content: 'external', mtimeMs: 99 }));
-        fireEvent.click(view.getByRole('button', { name: 'Use disk version' }));
+        fireEvent.click(view.getByRole('button', { name: 'Use the saved file' }));
       } else fireEvent.click(view.getByRole('button', { name: /Load the whole file/i }));
       await settle(() => pending.at(-1)!.resolve({ ok: true, content: 'explicit disk', truncated: false, sizeBytes: 13 }));
       expect(snapshot.mock.calls.at(-1)![0]).toMatchObject({ content: 'explicit disk', contentInfo: { truncated: false, sizeBytes: 13 } });

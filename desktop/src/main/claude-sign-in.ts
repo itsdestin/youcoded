@@ -37,7 +37,7 @@ export interface ClaudeSignInDeps {
 }
 
 /** The sentence shown when no login link appeared. */
-export const NO_LOGIN_LINK_MESSAGE = 'Could not get login URL from Claude Code.';
+export const NO_LOGIN_LINK_MESSAGE = 'Claude Code didn’t give a sign-in link.';
 
 /** The sentence shown when the login ended with an error after the browser opened (denied, or the
  *  CLI failed). WHY this wording: it says only what is known (the sign-in did not finish), never why. */

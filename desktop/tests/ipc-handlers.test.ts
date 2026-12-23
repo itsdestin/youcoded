@@ -1028,7 +1028,7 @@ describe('session:create native resume refusals', () => {
         projectName: path.basename(projDir), originalPath: projDir,
       });
       await expect(createNativeResume(handler, '/nonexistent-cwd')).rejects.toThrow(
-        "This conversation hasn't synced to this device yet — its transcript isn't here.",
+        "This conversation hasn't synced to this device yet — its messages aren't here.",
       );
       fs.rmSync(projDir, { recursive: true, force: true });
     });

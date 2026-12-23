@@ -31,7 +31,7 @@ export function arcadeApi(): ArcadeApi | undefined {
 
 export function readFailure(r: { ok: boolean; status?: number; message?: string }): string | null {
   if (r.ok || r.status === 401) return null;
-  return r.message || 'the scores service did not answer';
+  return r.message || 'the scores server didn’t answer';
 }
 
 /** Rows for games this build lacks are dropped. */
