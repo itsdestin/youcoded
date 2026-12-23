@@ -3,9 +3,9 @@ import { fingerSized } from '../../device';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { type FloorStop } from '../../../shared/types';
 import { Button, Radio, RadioGroup } from '../ui';
+import { rememberableUpdates } from '../../../shared/cc-permission-updates';
 // The card renders the widths this SHARED derivation produced and sends back only
 // which one was chosen — it never builds a rule pattern of its own.
-import { rememberableUpdates } from '../../../shared/cc-permission-updates';
 import { AGY_NO_SITE_CHOICE, agyGrantOptions } from '../../../shared/agy-grant-options';
 import { runsWhatComesIn } from '../../../shared/shell-words';
 import { bashGrantOptions, bashNoGrantNote, type GrantScope } from '../../../shared/bash-grant-shapes';
