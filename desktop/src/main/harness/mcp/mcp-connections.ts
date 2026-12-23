@@ -1,7 +1,7 @@
 // What Settings → Assistant settings → Connections does, over the registry chats already read. Secrets go in
 // and are never answered back: a view says only whether one is set.
-// @ts-ignore (no types published, as in harness/tools/bash.ts)
 import path from 'path';
+// @ts-ignore (no types published, as in harness/tools/bash.ts)
 import * as which from 'which';
 import type { McpCheck, McpConnectionView, McpList, McpSaveInput, McpSignInStatus } from '../../../shared/mcp-types';
 import { createConnection, type McpConnectionDeps } from './mcp-client';
