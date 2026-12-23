@@ -1,6 +1,7 @@
 import type { SessionProvider } from '../../shared/types';
 import { refusedWhileDisconnected } from '../state/not-connected';
 import { KeepGoingRow } from './KeepGoingRow';
+import { stopReasonCopy } from './stop-reason-copy';
 import { LimitResumeRow } from './LimitResumeRow';
 import { ReadAloudHost } from './read-aloud/ReadAloudHost';
 import { announceFailed } from '../utils/announce';
@@ -323,6 +324,16 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // Visible boundaries split presentation, never the turn that owns tools/usage.
   // With no boundary the projection keeps the original timeline reference.
   const presentation = useMemo(() => projectTimeline(state.timeline, state.assistantTurns), [state.timeline, state.assistantTurns]);
+  // Reopened: the last reply failed for a passing reason, or was cut off. Not on a past-chat preview: no live chat
+  // stands behind it, so the button would do nothing.
+  const unfinished = native && !isPastTabId(sessionId) ? unfinishedToShow(state) : null;
+  // The newest turn, when it stopped with the task unfinished (step limit, spending pause, ...) and no other card
+  // is speaking for it: its reason and Keep going are one line at the bottom.
+  const lastEntry = state.timeline[state.timeline.length - 1];
+  const lastTurn = lastEntry?.kind === 'assistant-turn' ? state.assistantTurns.get(lastEntry.turnId) : undefined;
+  const stoppedTurn = native && !state.isThinking && !unfinished && canKeepGoing(lastTurn?.stopReason)
+    && !['error', 'session-died', 'stalled'].includes(state.attentionState) ? lastTurn : undefined;
+
   const archiveBoundary = useMemo(() => findArchiveBoundary(presentation.timeline), [presentation.timeline]);
   // Phone only: which messages keep their time (state/message-time-marks.ts). Null on a computer, so no row's
   // props change there. Touch as well as narrow: width alone would hide times from a mouse user in a narrow window.
@@ -958,6 +969,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     // chunks only while that is true (MarkdownContent `live`).
                     streaming={isAssistant && !!turn && streamingTurnId === turn.id}
                     latest={isAssistant && idx === lastAssistantIdx}
+                    noteOnRow={isAssistant && entry.turnId === stoppedTurn?.id}
                     archived={lastArchiveIdx >= 0 && idx < lastArchiveIdx}
                     archiveKind={archiveKind}
                     foldHeight={foldHeight}
@@ -1059,18 +1071,17 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               }
               // Reopened: the last reply failed for a passing reason, or was cut off. Not on a past-chat preview: no
               // live chat stands behind it, so the button would do nothing.
-              const unfinished = native && !isPastTabId(sessionId) ? unfinishedToShow(state) : null;
               if (unfinished) {
                 return <KeepGoingRow
                   line="This reply didn't finish."
                   button={unfinished === 'cut-off' ? 'Keep going' : 'Try again'}
                   onKeepGoing={() => window.claude.native.continueTurn(sessionId)} />;
               }
-              // The newest turn stopped at its step limit and nothing is running: Keep going continues the task.
-              const lastEntry = state.timeline[state.timeline.length - 1];
-              const lastTurn = lastEntry?.kind === 'assistant-turn' ? state.assistantTurns.get(lastEntry.turnId) : undefined;
-              if (provider === 'native' && !state.isThinking && canKeepGoing(lastTurn?.stopReason)) {
-                return <KeepGoingRow onKeepGoing={() => whenConnected(() => window.claude.native.continueTurn(sessionId))} />;
+              // One line: why it stopped, with Keep going (the turn draws no note of its own then).
+              if (stoppedTurn) {
+                return <KeepGoingRow
+                  line={stopReasonCopy(stoppedTurn.stopReason!, provider, stoppedTurn.usage?.spendPausedUsd)}
+                  onKeepGoing={() => whenConnected(() => window.claude.native.continueTurn(sessionId))} />;
               }
               return null;
             })()}
