@@ -20,6 +20,7 @@ import { autoCompactSizes } from '../claude-auto-compact';
 import { AUTO_COMPACT_BUSY, isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult } from '../../shared/claude-control-types';
 import type { SessionRecords } from '../session-record';
 import { menuAnswerLock } from '../menu-answer-lock';
+import { terminalInputHold } from '../terminal-input-hold';
 import { stopWorkflow } from '../../shared/workflow-stop-driver';
 import { shareInFlight } from '../share-in-flight';
 import { perfMark } from '../perf-marks';
@@ -273,8 +274,9 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_INPUT, kind: 'on',
     handler: ({ sessionId, text, sendId }, ctx) => {
       const o = ops();
-      // Only a write that reached the terminal is a fact worth announcing (a refused one changed nothing).
-      if (o.sessionManager.sendInput(sessionId, text)) {
+      const deliver = () => {
+        // Only a write that reached the terminal is a fact worth announcing (a refused one changed nothing).
+        if (!o.sessionManager.sendInput(sessionId, text)) return;
         o.liveFacts?.noteInput(sessionId, text);
         // A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not.
         if (typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text)) noteMilestone('first_message');
@@ -282,7 +284,9 @@ const sessionEntries: MainChannelDef[] = [
         o.limitResume?.noteInput(sessionId, text);
         // Recorded so a phone that lost its connection can learn the send arrived.
         if (sendId !== undefined) ctx.runtime?.records.noteSend(sessionId, sendId);
-      }
+      };
+      // Held while a workflow is being stopped by keystrokes (terminal-input-hold.ts).
+      if (!terminalInputHold.offer(sessionId, deliver)) deliver();
     },
   }),
   defineChannel({ name: IPC.SESSION_RESIZE, kind: 'on', handler: ({ sessionId, cols, rows }) => { const o = ops(); o.sessionManager.resizeSession(sessionId, cols, rows); /* the computer's screen copy follows the PTY worker's size report (pty-size), not this request */ } }),
@@ -538,6 +542,8 @@ const sessionEntries: MainChannelDef[] = [
       if (!o.screens?.hasTerminal(id) || o.screens.queueInputBlock(id) !== null) return { ok: false as const, reason: 'busy' as const };
       const holder = 'workflow-stop';
       if (!menuAnswerLock.acquire(id, holder)) return { ok: false as const, reason: 'busy' as const };
+      const release = terminalInputHold.begin(id);
+      if (!release) { menuAnswerLock.release(id, holder); return { ok: false as const, reason: 'busy' as const }; }
       try {
         return await stopWorkflow(typeof name === 'string' && name ? name : undefined, {
           read: () => o.screens?.screenText(id) ?? null,
@@ -548,6 +554,7 @@ const sessionEntries: MainChannelDef[] = [
         });
       } finally {
         menuAnswerLock.release(id, holder);
+        release();
       }
     },
   }),
