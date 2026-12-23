@@ -51,6 +51,8 @@ export class ClaudeQueue {
     const r = this.records.get(id); if (!r) throw Error('Unknown queue'); return r;
   }
   snapshot(id: string): QueueJournal { return structuredClone(this.get(id)); }
+  /** Is anything queued at all, in any state? No copy: asked on every chunk of terminal output. */
+  hasItems(id: string): boolean { return (this.records.get(id)?.items.length ?? 0) > 0; }
   /** Adapter gate for ALL automated body/Enter/command writes, not merely queue dequeue. */
   hasWriteBarrier(id: string): boolean {
     const r = this.get(id);
@@ -174,7 +176,7 @@ export class ClaudeQueue {
   }
   private waiting(r: QueueJournal, itemId: string): QueueItem {
     const i = r.items.find(i => i.queueItemId === itemId);
-    if (!i || i.status !== 'waiting') throw Error('Item is no longer waiting'); return i;
+    if (!i || i.status !== 'waiting') throw Object.assign(Error('Item is no longer waiting'), { reason: 'not-waiting' }); return i;
   }
   private retire(r: QueueJournal, i: QueueItem, reason: QueueTombstone['reason'], transcriptUuid?: string): void {
     r.items.splice(r.items.indexOf(i), 1);

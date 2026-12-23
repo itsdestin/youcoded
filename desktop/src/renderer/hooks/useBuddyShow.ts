@@ -1,0 +1,31 @@
+// The main window's side of a buddy button whose screen lives here (main/ipc/buddy.ts sends `_BUDDY_SHOW`).
+import { useCallback, useEffect, useState } from 'react';
+import { requestOpenRouterKeyBox } from '../openrouter-key-request';
+import type { BuddyShowRequest } from '../../shared/types';
+
+interface Target {
+  sessionId: string | null;
+  /** Is that chat one of this window's? */
+  has: (sessionId: string) => boolean;
+  openResume: () => void;
+  openModelPicker: () => void;
+}
+
+export function useBuddyShow({ sessionId, has, openResume, openModelPicker }: Target): (request: BuddyShowRequest) => void {
+  const [pending, setPending] = useState<BuddyShowRequest | null>(null);
+  useEffect(() => {
+    if (!pending) return;
+    const theirs = pending.sessionId;
+    // WHY wait in an effect: main switches this window to the buddy's chat first, and App closes the model picker on
+    // every switch. An effect declared after that one opens it for the right chat.
+    if (theirs && theirs !== sessionId && has(theirs)) return;
+    setPending(null);
+    if (pending.show === 'resume') openResume();
+    else if (pending.show === 'providers') {
+      if (pending.keyBox) requestOpenRouterKeyBox();
+      window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
+    // A chat another window owns is not on screen here: a picker would change the wrong one.
+    } else if (!theirs || theirs === sessionId) openModelPicker();
+  }, [pending, sessionId, has, openResume, openModelPicker]);
+  return useCallback((request: BuddyShowRequest) => setPending(request), []);
+}

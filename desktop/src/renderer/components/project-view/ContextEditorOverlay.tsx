@@ -24,6 +24,8 @@ interface ContextEditorOverlayProps {
   project: { path: string };
   file: ContextFile;
   onClose: () => void;
+  /** Open straight in the textarea: there is nothing to read yet in a file being created. */
+  startEditing?: boolean;
 }
 
 // Mirrors ContextTab's GROUP_META labels.
@@ -33,7 +35,17 @@ const SCOPE_LABEL: Record<ContextScope, string> = {
   memory: 'Memory',
 };
 
-export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOverlayProps) {
+// The host answers with its own codes and the system's error text; say what they mean.
+function fileError(raw: string | undefined, doing: 'read' | 'save'): string {
+  // Gone from the list of instruction files, or gone from disk.
+  if (raw && /not-a-context-file|ENOENT/.test(raw)) {
+    return doing === 'save' ? 'This file was moved or deleted. Copy your text before closing.' : 'This file was moved or deleted.';
+  }
+  if (raw && /EACCES|EPERM|EROFS/.test(raw)) return `This computer didn’t allow YouCoded to ${doing} this file.`;
+  return raw || `Could not ${doing} this file.`;
+}
+
+export function ContextEditorOverlay({ project, file, onClose, startEditing = false }: ContextEditorOverlayProps) {
   // content = the on-disk text; draft = the editable copy. Save is disabled while equal.
   const [content, setContent] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -62,7 +74,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     setLoading(true);
     setLoadError(null);
     setSaveError(null);
-    setEditing(false);
+    setEditing(startEditing);
     setConfirming(false);
     setConflict(null);
     (async () => {
@@ -77,18 +89,18 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
           setDraft(text);
         } else {
           setContent(null);
-          setLoadError(res?.error || 'Could not read this file.');
+          setLoadError(fileError(res?.error, 'read'));
         }
       } catch (e: any) {
         if (cancelled) return;
         setContent(null);
-        setLoadError(e?.message || 'Could not read this file.');
+        setLoadError(fileError(e?.message, 'read'));
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [project.path, file.absolutePath]);
+  }, [project.path, file.absolutePath, startEditing]);
 
   const dirty = content !== null && draft !== content;
 
@@ -101,7 +113,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
       // Read first: the assistant edits these files too, and a blind write would drop its changes.
       if (!opts?.force) {
         const now = await api.readContextFile(project.path, file.absolutePath);
-        if (!now?.ok) { setSaveError(now?.error || 'Could not save this file.'); return false; }
+        if (!now?.ok) { setSaveError(fileError(now?.error, 'save')); return false; }
         const disk: string = now.content ?? '';
         if (disk !== content && disk !== draft) { setConflict({ disk }); return false; }
       }
@@ -112,9 +124,9 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         return true;
       }
       // Keep the overlay open with the draft intact.
-      setSaveError(res?.error || 'Could not save this file.');
+      setSaveError(fileError(res?.error, 'save'));
     } catch (e: any) {
-      setSaveError(e?.message || 'Could not save this file.');
+      setSaveError(fileError(e?.message, 'save'));
     } finally {
       setSaving(false);
       setConfirming(false);
@@ -261,11 +273,11 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         {/* Always visible at the top: how far an edit reaches. */}
         {!loadError && (isGlobal ? (
           <Callout tone="warning" title="Global file — affects every project." className="shrink-0">
-            Editing this changes how Claude works in every folder on this machine, not just this project.
+            Editing this changes how your assistant works in every folder on this machine, not just this project.
           </Callout>
         ) : (
           <div className={file.scope === 'project' ? 'py-1 text-xs text-fg-2 leading-relaxed shrink-0' : 'bg-inset border border-edge rounded-lg px-3 py-2 text-xs text-fg-2 shrink-0'}>
-            <strong>Project instructions.</strong> Editing this changes how Claude behaves across
+            <strong>Project instructions.</strong> Editing this changes how your assistant behaves across
             every session in this project.
           </div>
         ))}
@@ -292,6 +304,8 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
             onChange={(e) => setDraft(e.target.value)}
             spellCheck={false}
             aria-label={`Edit ${file.label}`}
+            // Opened straight into editing (from another pop-up): the cursor goes here, not left on the button behind.
+            autoFocus={startEditing}
             className="flex-1 min-h-0 w-full font-mono leading-relaxed"
           />
         ) : (

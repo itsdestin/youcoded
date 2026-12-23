@@ -1136,6 +1136,16 @@ pre.yc-code code {
   color: inherit;
 }
 
+/* Formulas (math/MathFormula.tsx). KaTeX's own sheet arrives later and on demand, so these rules out-specify it: its
+   1.21em is large beside the app's fonts, and its margins double ours. relative: its hidden screen-reader copy is
+   absolutely placed and would otherwise widen or heighten the page; overflow-y hidden stops a second scrollbar. */
+.yc-math .katex { font-size: 1.1em; }
+.yc-math[data-math='display'] { position: relative; overflow-y: hidden; }
+.yc-math .katex-display { margin: 0; }
+/* A formula can ask to be moved or stretched (\raisebox, \kern), and the model writes them: keep a one-line formula from
+   painting over other messages. A display one is already clipped by its own scroll box. */
+.yc-math[data-math='inline'] { clip-path: inset(-3em -0.5em); }
+
 /* Skip layout and paint for off-screen code blocks: highlighting multiplies elements (394 KB fixture: 7k to 108k). The
    DOM stays intact for find and Copy. Keep .yc-code-block on MarkdownContent's wrapper. */
 .yc-code-block {
@@ -1469,11 +1479,40 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   }
 }
 
-/* Update-available pulse. */
-@keyframes version-glow {
-  0%, 100% { box-shadow: 0 0 4px rgba(234, 179, 8, 0.3); }
-  50% { box-shadow: 0 0 10px rgba(234, 179, 8, 0.6); }
+/* Update-available pulse: a still soft shadow, and a stronger one on a layer that fades over it. WHY not animate
+   box-shadow: that redraws on every screen frame for as long as the update waits, steps() or not. */
+.update-chip-glow { position: relative; box-shadow: 0 0 4px rgba(234, 179, 8, 0.3); }
+.update-chip-glow::before {
+  content: '';
+  position: absolute;
+  inset: -1px; /* over the 1px border */
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 10px rgba(234, 179, 8, 0.55);
+  animation: version-glow 2s steps(16) infinite;
 }
+@keyframes version-glow {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
+}
+
+/* BrailleSpinner: a strip of 30 lines (the ten frames, three times) steps up one line every 80ms, so a frame is a
+   transform, which costs the page nothing. Colours come in four bands of the strip, one change about every 600ms. */
+.braille-spinner { display: inline-block; position: relative; clip-path: inset(0); }
+/* In flow, unseen: gives the box its line and the text baseline it sits on. */
+.braille-spinner::after { content: '⠋'; visibility: hidden; }
+.braille-spinner__strip { position: absolute; inset: 0 0 auto 0; font-weight: inherit; animation: braille-roll 2.4s steps(30) infinite; }
+.braille-spinner[data-still] .braille-spinner__strip { animation: none; }
+.braille-spinner__strip > i { display: block; font-style: normal; white-space: pre; }
+.braille-spinner__strip > i:nth-child(1)::before { content: "⠋\A⠙\A⠹\A⠸\A⠼\A⠴\A⠦\A⠧"; }
+.braille-spinner__strip > i:nth-child(2)::before { content: "⠇\A⠏\A⠋\A⠙\A⠹\A⠸\A⠼"; }
+.braille-spinner__strip > i:nth-child(3)::before { content: "⠴\A⠦\A⠧\A⠇\A⠏\A⠋\A⠙\A⠹"; }
+.braille-spinner__strip > i:nth-child(4)::before { content: "⠸\A⠼\A⠴\A⠦\A⠧\A⠇\A⠏"; }
+.braille-spinner--themed { width: 1em; color: var(--fg-dim, #B0B0B0); }
+.braille-spinner--cycle .braille-spinner__strip > i:nth-child(2) { color: var(--fg-2, #D0D0D0); }
+.braille-spinner--cycle .braille-spinner__strip > i:nth-child(3) { color: var(--accent, #85C1E9); }
+.braille-spinner--cycle .braille-spinner__strip > i:nth-child(4) { color: var(--fg-muted, #A8D8A8); }
+@keyframes braille-roll { to { transform: translateY(-100%); } }
 
 /* Touch: hover-revealed stays visible. */
 @media (pointer: coarse) {
@@ -1836,6 +1875,16 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   background-color: var(--accent);
   color: var(--on-accent);
 }
+/* The searched words in a conversation opened from the Resume search. */
+::highlight(search-match) {
+  background-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+/* The match is mostly in the user's own accent-coloured bubble, where an accent wash cannot be seen. */
+.user-bubble::highlight(search-match),
+.user-bubble ::highlight(search-match) {
+  background-color: var(--on-accent);
+  color: var(--accent);
+}
 
 /* Expanded drawer: it widens and keeps the chrome margins; not a fullscreen overlay. */
 .framed-shell.drawer-expanded > .chat-pane,
@@ -2007,22 +2056,34 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
 [data-reduced-effects] .voice-rec-dot { animation: none; }
 @media (prefers-reduced-motion: reduce) { .voice-rec-dot { animation: none; } }
 
-/* Stop button glow while a turn is working (not for stuck or permission waits). Stepped for cost. */
-@keyframes stop-glow {
-  0%, 100% { box-shadow: 0 0 2px 0 color-mix(in srgb, var(--accent) 35%, transparent); }
-  50%      { box-shadow: 0 0 8px 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+/* Stop button glow while a turn is working (not for stuck or permission waits). Only the opacity of the ::before
+   shadow animates (::after is the touch hit area), for the same reason as the update pulse. */
+.stop-live--glow { box-shadow: 0 0 2px 0 color-mix(in srgb, var(--accent) 35%, transparent); }
+.stop-live--glow::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 8px 1px color-mix(in srgb, var(--accent) 55%, transparent);
+  animation: stop-glow 2.2s steps(12) infinite;
 }
-.stop-live--glow { animation: stop-glow 2.2s steps(12) infinite; }
+@keyframes stop-glow {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
+}
 /* Reduced motion: one still ring. Keep the two bodies identical. */
 [data-reduced-effects] .stop-live {
   animation: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
 }
+[data-reduced-effects] .stop-live::before { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .stop-live {
     animation: none;
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
   }
+  .stop-live::before { display: none; }
 }
 
 /* ═══ Screens (page view, Project View): a band over panes. Floating chrome: the sheet is transparent and panes are

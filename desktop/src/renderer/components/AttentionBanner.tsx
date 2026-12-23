@@ -65,6 +65,8 @@ interface Props {
    *  'stuck' line drops its "check Terminal view" pointer, because a native
    *  session has no Terminal view. Anything else keeps the pointer. */
   provider?: SessionProvider;
+  /** A chat whose program is gone: its two ways out, on the 'session-died' notice. */
+  ended?: { talked: boolean; onClose: () => void; onAgain: () => void };
 }
 
 // Which failures get which button: read from the session-error event's `errorCode`. The field is optional,
@@ -80,7 +82,7 @@ const OPEN_SETTINGS_CODES = new Set([
 // older main process must still get its button. Runtime/stream failures
 // ("502…", "The model request failed.") name no screen, so they never match.
 function isProviderConfigError(message: string | null | undefined): boolean {
-  return !!message && /Settings → (Providers|Model Providers)|Assistant settings → Cloud providers/.test(message);
+  return !!message && /Settings → (Providers|Model Providers)|Assistant settings → (Cloud providers|Local models)/.test(message);
 }
 
 const openPage = (url: string) => () => { void window.claude.shell.openExternal(url); };
@@ -117,7 +119,7 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, onRestartEngine, summarising, provider, modelChanged }: Props) {
+export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, onRestartEngine, summarising, provider, modelChanged, ended }: Props) {
   // Rides the shared seconds clock while parked. `stalledSince` IS serialized
   // to the host (chat-types.ts) so a reconnecting phone can still see the card
   // — see that field's own comment for why the elapsed number is only
@@ -235,6 +237,16 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
         <Button size="sm" variant="secondary" onClick={onStop} className="shrink-0">
           Stop
         </Button>
+      )}
+      {state === 'session-died' && ended && (
+        <>
+          <Button size="sm" variant="secondary" onClick={ended.onClose} className="ml-auto shrink-0">
+            Close
+          </Button>
+          <Button size="sm" onClick={ended.onAgain} className="shrink-0">
+            {ended.talked ? 'Resume' : 'Try again'}
+          </Button>
+        </>
       )}
       {showUpgrade && (
         // OpenAI's own upgrade page (the URL the Codex CLI's limit error names). Secondary style, left of Switch providers.

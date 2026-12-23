@@ -47,6 +47,8 @@ interface PageChatPaneProps {
   permission?: { mode: React.ComponentProps<typeof PermissionChip>['mode']; cycle: () => void } | null;
   /** Cards held above the message box (sharing design B, workbench only). */
   tray?: React.ReactNode;
+  /** A standing notice just above the message box. Part of the bottom strip, so messages end above it. */
+  notice?: React.ReactNode;
   className?: string;
   /** Size and place, from the host. */
   style?: React.CSSProperties;
@@ -54,7 +56,7 @@ interface PageChatPaneProps {
 
 type Popover = 'chats' | 'versions' | null;
 
-export function PageChatPane({ page, sessionId, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, className = '', style }: PageChatPaneProps) {
+export function PageChatPane({ page, sessionId, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, notice, className = '', style }: PageChatPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [popover, setPopover] = useState<Popover>(() => (workbenchPageVersionsOpen() ? 'versions' : null));
@@ -126,6 +128,7 @@ export function PageChatPane({ page, sessionId, sessionName, status, error, chat
           <>
             <ChatView sessionId={sessionId} visible sessionActive compact />
             <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float page-chat-bottom">
+              <div className="flex flex-col gap-1.5 pb-1.5 empty:hidden">{notice}</div>
               <InputBar sessionId={sessionId} compact />
             </div>
             {/* WHY: sharing design B draws its cards in the chat, above the message box; null in the real app. */}

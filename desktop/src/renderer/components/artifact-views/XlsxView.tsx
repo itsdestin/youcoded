@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, CSSProperties } from 'react';
 import type { ArtifactViewProps } from './types';
 import { BinaryContent, CenterLoading } from './BinaryContent';
+import { UnreadableFile } from './UnreadableFile';
 import {
   colLetter, formatCellNumber, cellRawValue, cellStyleToCss, colWidthToPx, parseMerges,
 } from './exceljs-cell';
@@ -297,7 +298,7 @@ export function XlsxView({ absolutePath, path, commentsMode, onOpenComments, foc
           source="sheet"
           fill
         >
-          <XlsxSheets bytes={bytes} path={path} projectRoot={projectRoot} />
+          <XlsxSheets bytes={bytes} absolutePath={absolutePath} path={path} projectRoot={projectRoot} />
         </CommentableDocument>
       )}
     </BinaryContent>
@@ -313,13 +314,15 @@ function parseAddr(addr: string | undefined): [number, number] | null {
   return [parseInt(m[2], 10) - 1, col - 1];
 }
 
-function XlsxSheets({ bytes, path, projectRoot }: { bytes: Uint8Array; path: string; projectRoot?: string }) {
+function XlsxSheets({ bytes, absolutePath, path, projectRoot }: { bytes: Uint8Array; absolutePath: string; path: string; projectRoot?: string }) {
   // Raw ExcelJS worksheets; each becomes a SheetVM only when its tab is shown.
   const [sheets, setSheets] = useState<Array<{ name: string; ws: any }> | null>(null);
   const [active, setActive] = useState(0);
   const [sel, setSel] = useState<Selection | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [timedOut, setTimedOut] = useState(false);
+  // The tab on screen, so a changed file reopens on it.
+  const shownName = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -329,8 +332,10 @@ function XlsxSheets({ bytes, path, projectRoot }: { bytes: Uint8Array; path: str
       if (cancelled) return;
       const built = all.map((ws) => ({ name: ws.name || 'Sheet', ws }));
       setSheets(built.length ? built : null);
-      setActive(0);
-      setSel(null);
+      const same = built.findIndex((s) => s.name === shownName.current);
+      setActive(Math.max(same, 0));
+      if (same < 0) setSel(null);
+      setTimedOut(false);
       setParseError(built.length ? null : 'empty');
     }, (e: any) => {
       if (cancelled) return;
@@ -354,7 +359,12 @@ function XlsxSheets({ bytes, path, projectRoot }: { bytes: Uint8Array; path: str
   builder.current ??= createSheetBuilder();
   const [, setBuiltTick] = useState(0);
   const entry = sheets?.[active];
-  const sheet = entry ? vmCache.current.map.get(entry.ws) : undefined;
+  shownName.current = entry?.name;
+  // While a changed file's tab is being built, the old grid stays, with its scroll place.
+  const lastShown = useRef<SheetVM | undefined>(undefined);
+  const sheet = (entry ? vmCache.current.map.get(entry.ws) : undefined)
+    ?? (lastShown.current?.name === entry?.name ? lastShown.current : undefined);
+  lastShown.current = sheet;
   useEffect(() => {
     if (!entry || vmCache.current.map.has(entry.ws)) return undefined;
     let live = true;
@@ -403,7 +413,11 @@ function XlsxSheets({ bytes, path, projectRoot }: { bytes: Uint8Array; path: str
   const select = useCallback((r: number, c: number) => setSel({ r, c }), []);
 
   // Only the 60-second limit has a known cause, so only it gets the extra sentence.
-  if (parseError) return <Center>Couldn’t open this spreadsheet.{timedOut ? ' This spreadsheet took too long to open.' : ''}</Center>;
+  if (parseError) {
+    return timedOut
+      ? <UnreadableFile absolutePath={absolutePath} message="Couldn’t open this spreadsheet. This spreadsheet took too long to open." />
+      : <UnreadableFile absolutePath={absolutePath} message="Couldn’t open this spreadsheet" unknownCause={parseError} />;
+  }
   if (!sheets) return <CenterLoading what="spreadsheet" />;
 
   return (
@@ -460,8 +474,4 @@ function XlsxSheets({ bytes, path, projectRoot }: { bytes: Uint8Array; path: str
       )}
     </div>
   );
-}
-
-function Center({ children }: { children: React.ReactNode }) {
-  return <div className="flex items-center justify-center h-full text-fg-muted text-sm p-4">{children}</div>;
 }

@@ -6,9 +6,12 @@ import { BugReportPopup, type ReportContext } from './development/BugReportPopup
 import type { BackendOption, EnginePrereqs, EngineSpeedSettings } from '../../shared/engine-types';
 // Shared so every place that shows a rejected bridge call strips it the same way.
 import { plainMessage } from '../utils/ipc-error';
+import { splitEngineOutput } from '../../shared/engine-output';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { formatGb, formatMbWhole } from '../../shared/format-bytes';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 interface EngineStatusView {
   installed: boolean;
@@ -25,6 +28,9 @@ interface EngineStatusView {
   lastReply?: { promptPerSecond?: number; generatePerSecond?: number } | null;
   backendOptions?: BackendOption[];
   speed?: EngineSpeedSettings;
+  /** An install is running, started here or elsewhere (before Settings was reopened, or by setup). */
+  installing?: boolean;
+  installProgress?: Progress | null;
   /** A saved setting has not reached the engine yet. */
   configApplyPending?: boolean;
   /** The pending setting is waiting for a reply to finish. */
@@ -99,6 +105,13 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   // The context object doubles as the report dialog's open flag.
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
 
+  // An install this card did not start reads the same as its own.
+  const working = busy || !!status?.installing;
+  const step = progress ?? status?.installProgress ?? null;
+  const install = () => run(() => window.claude.engine.install());
+  // Its failure arrives only as a progress line: there is no call of ours to reject.
+  const shownError = error ?? (!busy && progress?.kind === 'error' ? { message: progress.message, retry: () => void install() } : null);
+
   const run = async (fn: () => Promise<any>) => {
     setBusy(true); setError(null);
     try { setStatus(await fn()); }
@@ -155,8 +168,9 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   };
 
   const copyCommand = async (cmd: string) => {
-    try { await navigator.clipboard.writeText(cmd); setCopied(true); setTimeout(() => setCopied(false), 1500); }
-    catch { /* clipboard blocked: the command is on screen to select */ }
+    if (!(await copyText(cmd))) { announceFailed('copy'); return; }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
 
   if (!status) {
@@ -328,10 +342,10 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           <Button
             size="sm"
             className="shrink-0"
-            disabled={busy}
-            onClick={() => run(() => window.claude.engine.install())}
+            disabled={working}
+            onClick={() => void install()}
           >
-            {busy ? 'Installing…' : 'Install'}
+            {working ? 'Installing…' : 'Install'}
           </Button>
         )}
         {/* install() always fetches the pinned build, so it also upgrades. */}
@@ -339,10 +353,10 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           <Button
             size="sm"
             className="shrink-0"
-            disabled={busy}
-            onClick={() => run(() => window.claude.engine.install())}
+            disabled={working}
+            onClick={() => void install()}
           >
-            {busy ? 'Updating…' : 'Update'}
+            {working ? 'Updating…' : 'Update'}
           </Button>
         )}
       </div>
@@ -359,17 +373,17 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           {engineProblem}
         </Callout>
       )}
-      {busy && progress?.kind === 'download' && (
+      {working && step?.kind === 'download' && (
         <p className="mt-2 text-3xs text-fg-dim">
-          Downloading… {mb(progress.receivedBytes)}{progress.totalBytes ? ` of ${mb(progress.totalBytes)}` : ''}
+          Downloading… {mb(step.receivedBytes)}{step.totalBytes ? ` of ${mb(step.totalBytes)}` : ''}
         </p>
       )}
-      {busy && (progress?.kind === 'verify' || progress?.kind === 'unpack') && (
-        <p className="mt-2 text-3xs text-fg-dim">{progress.kind === 'verify' ? 'Verifying download…' : 'Unpacking…'}</p>
+      {working && (step?.kind === 'verify' || step?.kind === 'unpack') && (
+        <p className="mt-2 text-3xs text-fg-dim">{step.kind === 'verify' ? 'Verifying download…' : 'Unpacking…'}</p>
       )}
-      {busy && progress?.kind === 'waiting' && <p className="mt-2 text-3xs text-fg-dim">Applies after the current reply.</p>}
-      {error && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={error.message} onRetry={error.retry} />}
-      {updateAvailable && !busy && (
+      {working && step?.kind === 'waiting' && <p className="mt-2 text-3xs text-fg-dim">Applies after the current reply.</p>}
+      {shownError && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={splitEngineOutput(shownError.message).line} details={splitEngineOutput(shownError.message).output ?? undefined} onRetry={shownError.retry} />}
+      {updateAvailable && !working && (
         <p className="mt-2 text-3xs text-fg-dim">
           A newer engine ({status.pinnedVersion}) is available. Newer engines can run
           newer models — update if a model you downloaded won't load.

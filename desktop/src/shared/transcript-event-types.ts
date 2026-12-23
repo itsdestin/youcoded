@@ -176,11 +176,13 @@ interface ToolResultData extends SubagentStamp {
 
 /**
  * Deliberately ONE variant with optional fields (the native emit surface is frozen on it). Each payload sets only:
- *   reasoning {text, partId} · heartbeat {} · {stallWarning} · {stalled} ·
+ *   reasoning {text, partId} · heartbeat {} · {turnStarted} · {stallWarning} · {stalled} ·
  *   {promptProcessing} · {toolPreparing} · {dropPart} · {usageProgress}
  */
 interface AssistantThinkingData extends SubagentStamp, StreamPart {
   text?: string;
+  /** Native only: a turn began with no new message (Try again / Keep going), so screens have nothing else to start it from. */
+  turnStarted?: true;
   /** Native only: a heartbeat saying no chunk arrived for STALL_WARNING_MS, shown as a countdown. `willRetry` = the step
    *  auto-retries when it ends. A heartbeat WITHOUT this clears the warning. */
   stallWarning?: StallWarning;

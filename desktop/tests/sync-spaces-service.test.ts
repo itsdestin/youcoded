@@ -17,6 +17,7 @@ const h = vi.hoisted(() => {
     // which spaces were reconciled; it also records the target id in `synced`
     // (survives mockClear) so the rename/stop tests can prove Personal was pushed.
     syncSpace = vi.fn(async (space: { id: string }): Promise<void> => { this.synced.push(space.id); });
+    syncStaggered = vi.fn((spaces: { id: string }[]) => { for (const sp of spaces) void this.syncSpace(sp); });
     // Test releases this to let a blocked addSpace proceed — simulates the
     // real engine suspending on chokidar's ready await mid-startEngine.
     releaseAddSpace: (() => void) | null = null;

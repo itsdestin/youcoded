@@ -57,7 +57,7 @@ export class PageChatsStore {
   whenSaved(): Promise<void> { return this.saving.catch(() => {}); } // benign: the earlier save already told its own caller; this only keeps the queue moving
 
   /** A session was just started for a page (new, or resuming `conversationId`). */
-  async started(pageId: string, sessionId: string, provider: 'claude' | 'native', cwd: string, conversationId?: string): Promise<void> {
+  async started(pageId: string, sessionId: string, provider: PageAssistantChat['provider'], cwd: string, conversationId?: string): Promise<void> {
     const chats = await this.load();
     const now = this.stamp();
     const at = conversationId ? chats.findIndex((c) => c.conversationId === conversationId) : -1;

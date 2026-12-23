@@ -191,7 +191,7 @@ export type TimelineEntry =
   // `boundUuid`: the transcript line it became, so it confirms by identity.
   // `sendStale`: the screen stopped waiting for the echo; still pending, but no longer held
   // at the bottom. `sentAfterTurn`: the reply it was drawn after ('' = none).
-  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string }
+  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string; neverTyped?: true }
   | { kind: 'assistant-turn'; turnId: string; afterMarkerId?: string }
   | { kind: 'prompt'; prompt: InteractivePrompt }
   // /cost and /usage render a snapshot card inline. Permanent (not dismissible).
@@ -606,6 +606,8 @@ export type ChatAction =
       // A thinking block without text: bumps lastActivityAt and clears attentionState.
       type: 'TRANSCRIPT_THINKING_HEARTBEAT';
       sessionId: string;
+      /** A turn began with no new message: show it running and drop the last failure. */
+      turnStarted?: boolean;
       usageProgress?: TurnUsage;
       uuid?: string;
       timestamp?: number;
@@ -663,7 +665,7 @@ export type ChatAction =
       // Native only: the removal-target floor, which no rule skips: hide "Always allow".
       floorStop?: FloorStop;
       // Native only: mode at ask time. 'full-auto' + denyListed shows the safety-stop footer.
-      permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+      permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
       /** See ToolCallState.chainsHonoured. */
       chainsHonoured?: boolean;
     }

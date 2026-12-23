@@ -4230,7 +4230,10 @@ describe('HarnessSession.continueTurn — Try again / Keep going without a new m
     await session.send('write the plan');
     expect(events.some(e => e.type === 'session-error')).toBe(true);
     const before = events.filter(e => e.type === 'user-message').length;
+    const from = events.length;
     await session.continueTurn();
+    // Said before the model answers, so the screen shows a running turn at once.
+    expect(events[from]).toMatchObject({ type: 'assistant-thinking', data: { turnStarted: true } });
     expect(events.filter(e => e.type === 'user-message')).toHaveLength(before);
     expect(prompts).toHaveLength(2);
     // The second request is the same conversation: it still ends on the person's message.

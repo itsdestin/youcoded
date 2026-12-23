@@ -3,12 +3,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createTerminalKeyHandler, type ClipboardTerminal } from '../src/renderer/components/terminal-key-handler';
 
-function fakeTerminal(selection = ''): ClipboardTerminal & { paste: ReturnType<typeof vi.fn<(text: string) => void>> } {
+function fakeTerminal(selection = '') {
+  let selected = selection;
   return {
-    hasSelection: () => selection.length > 0,
-    getSelection: () => selection,
+    hasSelection: () => selected.length > 0,
+    getSelection: () => selected,
+    clearSelection: () => { selected = ''; },
     paste: vi.fn<(text: string) => void>(),
-  };
+    input: vi.fn<(data: string) => void>(),
+  } satisfies ClipboardTerminal;
 }
 
 function keyEvent(key: string, opts: Partial<KeyboardEvent> = {}) {
@@ -27,11 +30,13 @@ function keyEvent(key: string, opts: Partial<KeyboardEvent> = {}) {
 const clipboard = {
   readText: vi.fn(),
   writeText: vi.fn(),
+  read: vi.fn(),
 };
 
 beforeEach(() => {
   clipboard.readText.mockReset().mockResolvedValue('clip-text');
   clipboard.writeText.mockReset().mockResolvedValue(undefined);
+  clipboard.read.mockReset().mockResolvedValue([]);
   vi.stubGlobal('navigator', { clipboard });
 });
 
@@ -69,6 +74,49 @@ describe('createTerminalKeyHandler', () => {
 
     expect(handler(keyEvent('c'))).toBe(false);
     expect(clipboard.writeText).toHaveBeenCalledWith('selected text');
+  });
+
+  it('after copying, the next Ctrl+C interrupts', async () => {
+    const term = fakeTerminal('selected text');
+    const handler = createTerminalKeyHandler(term);
+    expect(handler(keyEvent('c'))).toBe(false);
+    await vi.waitFor(() => expect(term.hasSelection()).toBe(false));
+    expect(handler(keyEvent('c'))).toBe(true);
+  });
+
+  it('keeps the highlight when the copy failed', async () => {
+    clipboard.writeText.mockRejectedValue(new Error('denied'));
+    const term = fakeTerminal('selected text');
+    createTerminalKeyHandler(term)(keyEvent('c'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(term.hasSelection()).toBe(true);
+  });
+
+  it('Ctrl+V with only a picture on the clipboard passes the key on to the program', async () => {
+    clipboard.readText.mockResolvedValue('');
+    clipboard.read.mockResolvedValue([{ types: ['image/png'] }]);
+    const term = fakeTerminal();
+    createTerminalKeyHandler(term)(keyEvent('v'));
+    await vi.waitFor(() => expect(term.input).toHaveBeenCalledWith('\x16'));
+    expect(term.paste).not.toHaveBeenCalled();
+  });
+
+  it('on Windows the picture key is Alt+V, the one Claude Code listens for there', async () => {
+    vi.stubGlobal('navigator', { clipboard, platform: 'Win32' });
+    clipboard.readText.mockResolvedValue('');
+    clipboard.read.mockResolvedValue([{ types: ['image/png'] }]);
+    const term = fakeTerminal();
+    createTerminalKeyHandler(term)(keyEvent('v'));
+    await vi.waitFor(() => expect(term.input).toHaveBeenCalledWith('\x1bv'));
+  });
+
+  it('Ctrl+V sends nothing when there is neither text nor a picture', async () => {
+    clipboard.readText.mockResolvedValue('');
+    const term = fakeTerminal();
+    createTerminalKeyHandler(term)(keyEvent('v'));
+    await vi.waitFor(() => expect(clipboard.read).toHaveBeenCalled());
+    expect(term.input).not.toHaveBeenCalled();
   });
 
   it('Ctrl+C without a selection falls through (SIGINT still works)', () => {

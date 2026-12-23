@@ -9,7 +9,7 @@ import { AGY_NO_SITE_CHOICE, agyGrantOptions } from '../../../shared/agy-grant-o
 import { runsWhatComesIn } from '../../../shared/shell-words';
 import { bashGrantOptions, bashNoGrantNote, type GrantScope } from '../../../shared/bash-grant-shapes';
 import { editGrantChoices, isFileEditTool } from '../../../shared/edit-grants';
-import { isTypingTarget } from '../../utils/is-typing-target';
+import { isTypingTarget, isInteractiveTarget } from '../../utils/is-typing-target';
 import { useCardKeysLive } from '../../state/card-keys-context';
 import { usePopupOpen } from '../../hooks/use-esc-close';
 // Full-auto safety stop: per-family copy plus the status-bar chip colors, so the footer band cannot drift.
@@ -76,7 +76,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   site?: string;
   /** The session's mode when the ask fired (native broker only). 'full-auto' + denyListed renders the
    *  safety-stop footer: Full auto's only rule-based ask IS the destructive-command stop. */
-  permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+  permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
   onResponded?: () => void;
   onFailed?: () => void;
   /** On a phone, answers the card at once and sees it through (state/phone-actions.ts); true when it took it. */
@@ -249,6 +249,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
           return next;
         });
       } else if (e.key === 'Enter') {
+        // A focused button (Tab to "No") gets its own Enter: preventing it here ran the highlighted choice instead.
+        if (isInteractiveTarget(e.target as Element)) return;
         e.preventDefault();
         actions.current[focusIdx]?.();
       }
@@ -259,6 +261,11 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
 
   const pad = fingerSized() ? 'py-2' : 'py-1';
   const ring = 'ring-2 ring-white/40';
+  // The highlight follows real focus (Tab), so it never points at one button while Enter runs another.
+  const followFocus = (e: React.FocusEvent) => {
+    const i = buttonsRef.current.indexOf(e.target as HTMLButtonElement);
+    if (i >= 0) setFocusIdx(i);
+  };
 
   // Consequence-gated confirm — plain-language warning before persisting a rule
   // for a deny-listed action. Cancel returns to the card (the buttons re-render).
@@ -395,11 +402,14 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   }
 
   if (outsideComments) return (
+    <div className="contents" onFocus={followFocus}>
     <OutsideCommentsAsk inset={bare} responding={responding} focusIdx={focusIdx} buttonsRef={buttonsRef}
       pad={pad} ring={ring} unconfirmedNote={unconfirmedNote} onChoose={(i) => actions.current[i]()} />
+    </div>
   );
 
   if (confirmingExternal || externalStop || budgetStop || fullAutoStop) return (
+    <div className="contents" onFocus={followFocus}>
     <FullAutoStops
       kind={externalStop || confirmingExternal ? 'external' : budgetStop ? 'budget' : 'danger'}
       inset={bare} confirmingExternal={confirmingExternal} toolName={toolName} command={command}
@@ -413,6 +423,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
       onBackExternal={() => setConfirmingExternal(false)}
       onGrantExternal={() => handleRespond({ decision: { behavior: 'allow' }, allowExternalEditsForSession: true })}
     />
+    </div>
   );
 
   return (
@@ -422,7 +433,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     // (buttonsRef[next].focus()), so adding ui/Button's focus-visible ring would
     // paint an accent ring on top of this one on the selected button. Left alone
     // on purpose; don't "finish the migration" by adding FOCUS_RING here.
-    <div className={bare ? 'space-y-1.5' : 'px-3 py-2 border-t border-edge bg-inset/30 space-y-1.5'}>
+    <div onFocus={followFocus} className={bare ? 'space-y-1.5' : 'px-3 py-2 border-t border-edge bg-inset/30 space-y-1.5'}>
     {/* Ask first, websites: the question names the site, like the other asks' headings
         ("Always allow this exact command?"), so the person never has to infer it from
         the card's header line. */}

@@ -66,7 +66,11 @@ describe('no bridge failure reaches the screen wearing its wrapper', () => {
           else if (c === quote) quote = null;
           continue;
         }
-        if (c === '"' || c === "'" || c === '`') quote = c;
+        // WHY comments are skipped: an apostrophe inside one opens a "string" that swallows the closing braces.
+        if (c === '/' && (src[i + 1] === '/' || src[i + 1] === '*')) {
+          const end = src.indexOf(src[i + 1] === '/' ? '\n' : '*/', i + 2);
+          i = end < 0 ? src.length : src[i + 1] === '/' ? end : end + 1;
+        } else if (c === '"' || c === "'" || c === '`') quote = c;
         else if (c === '{') depth++;
         else if (c === '}') depth--;
       }
@@ -88,6 +92,7 @@ describe('no bridge failure reaches the screen wearing its wrapper', () => {
     // inside the string and `e.message` after it is never scanned.
     expect(catchBodies("try { a(); } catch (e) { t('a } b'); show(e.message); }")[0].body)
       .toContain('e.message');
+    expect(catchBodies("try { a(); } catch (e) { f(); /* the key's error */ } show(res.message);")[0].body).not.toContain('res.message');
   });
 
   it('no catch block in these files reads a caught error\u2019s message directly', () => {

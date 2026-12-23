@@ -1,8 +1,8 @@
 // usePageAssistant — which chat a page's assistant shows, and starting, reopening and switching it (pages-finish
 // step 3; build design youcoded-dev/docs/active/specs/2026-11-05-pages-step3-build.md, section E).
 //
-// Opening a page's chat shows, in order: its chat still running; else its last saved Claude Code chat, reopened;
-// else a new chat. A page chat is an ordinary session (it is in the session strip and Resume), created with the
+// Opening a page's chat shows, in order: its chat still running; else its last saved Claude Code or Antigravity
+// chat, reopened; else a new chat. A page chat is an ordinary session (it is in the session strip and Resume), created with the
 // page's id so main gives it the page's opening note and windows add it without switching to it.
 //
 // WHY a native chat that has ended is not reopened here: reopening a native conversation must ask which model
@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PageAssistantChat, PageSummary, PagesBridge } from '../../../shared/pages-types';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
-import { RESUMING_CLAUDE } from '../../../shared/session-title';
+import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
 import { runLeaseTakeoverGate } from '../../state/resume-lease-gate';
 import { defaultRuntime, loadLastBinding } from '../RuntimeBinding';
 
@@ -77,8 +77,10 @@ export function usePageAssistant(page: PageSummary | null) {
         // Main starts a new page chat in the page's project folder whatever is sent here.
         cwd: '',
         runtime,
-        model: defaults?.model,
-        skipPermissions: defaults?.skipPermissions ?? false,
+        // The saved default model is Claude's; Antigravity has its own names and picks its default.
+        model: runtime === 'claude' ? defaults?.model : undefined,
+        // No switch here, so it asks as usual: the Settings unlock only offers the switch (#283).
+        skipPermissions: false,
         binding,
         pageId,
       }));
@@ -90,7 +92,7 @@ export function usePageAssistant(page: PageSummary | null) {
     }
   }, [pageId, show, fail]);
 
-  /** Reopen a saved Claude Code chat of this page in the panel. */
+  /** Reopen a saved Claude Code or Antigravity chat of this page in the panel. */
   const resume = useCallback(async (chat: PageAssistantChat) => {
     if (!pageId || !chat.conversationId) return;
     const mine = ++epoch.current;
@@ -98,7 +100,6 @@ export function usePageAssistant(page: PageSummary | null) {
     setError(null);
     let held = false;
     try {
-      const defaults = await window.claude.defaults?.get?.().catch(() => null); // benign: no saved defaults means the built-in defaults are used
       const info = await runLeaseTakeoverGate({
         claudeSessionId: chat.conversationId,
         // WHY never take over from here: moving a chat off another device is a decision the main window's
@@ -106,10 +107,10 @@ export function usePageAssistant(page: PageSummary | null) {
         askTakeover: async () => { held = true; return false; },
         onWarn: () => {},
         open: () => window.claude.session.create(buildSessionCreateArgs({
-          name: RESUMING_CLAUDE,
+          name: chat.provider === 'antigravity' ? RESUMING_NATIVE : RESUMING_CLAUDE,
           cwd: chat.cwd,
-          runtime: 'claude',
-          skipPermissions: defaults?.skipPermissions ?? false,
+          runtime: chat.provider === 'antigravity' ? 'antigravity' : 'claude',
+          skipPermissions: false,
           resumeSessionId: chat.conversationId,
           pageId,
         })),
@@ -122,11 +123,12 @@ export function usePageAssistant(page: PageSummary | null) {
     }
   }, [pageId, show, fail]);
 
-  /** Show a chat picked from Earlier chats. A running one is shown at once; a saved Claude Code one is reopened
-   *  here; a saved native one opens in the main window, which asks which model to run it on. */
+  /** Show a chat picked from Earlier chats. A running one is shown at once; a saved Claude Code or Antigravity one
+   *  is reopened here; a saved native one opens in the main window, which asks which model to run it on. */
   const openChat = useCallback(async (chat: PageAssistantChat) => {
     if (chat.live && chat.sessionId) { epoch.current += 1; show(chat.sessionId); return; }
-    if (chat.provider === 'claude') { await resume(chat); return; }
+    // AGY-SILENT-DEFAULT: only the built-in assistant needs a model asked for before reopening.
+    if (chat.provider !== 'native') { await resume(chat); return; }
     const rows = await window.claude.session.browse().catch(() => []) as Array<{ sessionId: string; projectSlug?: string; projectPath?: string; provider?: string }>; // benign: no conversation list means nothing to match; a new chat is started instead
     const row = rows.find((r) => r.sessionId === chat.conversationId);
     if (row?.projectSlug && row.projectPath) {
@@ -136,7 +138,7 @@ export function usePageAssistant(page: PageSummary | null) {
     } else fail('This chat could not be found.');
   }, [show, resume, fail]);
 
-  /** Open the page's chat: the one still running, else its last saved Claude Code chat, else a new one. */
+  /** Open the page's chat: the one still running, else its last saved Claude Code or Antigravity one, else a new one. */
   const open = useCallback(async () => {
     if (!pageId || status === 'starting') return;
     if (sessionId && status === 'ready') return;
@@ -144,7 +146,8 @@ export function usePageAssistant(page: PageSummary | null) {
     const live = list.find((c) => c.live && c.sessionId);
     if (live?.sessionId) { show(live.sessionId); return; }
     const last = list[0];
-    if (last?.conversationId && last.provider === 'claude') { await resume(last); return; }
+    // AGY-SILENT-DEFAULT: as above.
+    if (last?.conversationId && last.provider !== 'native') { await resume(last); return; }
     await startNew();
   }, [pageId, status, sessionId, refreshChats, show, resume, startNew]);
 

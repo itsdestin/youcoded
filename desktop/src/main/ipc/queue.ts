@@ -13,8 +13,14 @@ const request = z.object({ sessionId: id, action: z.discriminatedUnion('kind', [
  z.object({ kind: z.literal('lookup'), queueId: z.string().uuid(), sendId: payload.shape.sendId }).strict(),
 ]) }).strict();
 export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, kind: 'handle', handler: async (value,ctx): Promise<ConversationQueueReply> => {
- const parsed = request.safeParse(value); if (!parsed.success) return { status: 'rejected', message: 'Invalid queue action.' };
+ const parsed = request.safeParse(value);
+ if (!parsed.success) {
+  const tooMany = parsed.error.issues.some(i => i.code === 'too_big' && i.path.at(-1) === 'attachments');
+  return { status: 'rejected', message: 'Invalid queue action.', ...(tooMany ? { reason: 'too-many-files' as const } : {}) };
+ }
  const { sessionId, action } = parsed.data; const ops = await sessionOpsWhenReady(ctx);
+ // A message sent or a Stop is the person taking the chat back from "continue when it resets".
+ if (action.kind === 'enqueue' || action.kind === 'stop' || action.kind === 'clear') ops.limitResume?.noteTyped(sessionId);
  if (ops.sessionManager.getSession(sessionId)?.provider === 'native') {
   // WHY delegate unchanged: the native host already owns its FIFO and interruption semantics.
   if (action.kind === 'remove' || action.kind === 'send-now') {

@@ -388,7 +388,7 @@ describe('openDevSessionIn — runtime handler logic', () => {
     );
   });
 
-  it('reads skipPermissions and model from the defaults file when present', async () => {
+  it('reads the model from the defaults file, and the Skip permissions unlock does not turn it on', async () => {
     const fs = await import('fs');
     vi.mocked(fs.readFileSync).mockReturnValue(
       JSON.stringify({ skipPermissions: true, model: 'opus' }) as any,
@@ -399,7 +399,7 @@ describe('openDevSessionIn — runtime handler logic', () => {
       { defaultsPrefPath: '/home/alice/.claude/youcoded-defaults.json', sessionManager: sm, homedir: () => '/home/alice' },
     );
     expect(sm.createSession).toHaveBeenCalledWith(
-      expect.objectContaining({ skipPermissions: true, model: 'opus' }),
+      expect.objectContaining({ skipPermissions: false, model: 'opus' }),
     );
   });
 });

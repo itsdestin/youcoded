@@ -37,9 +37,9 @@ import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages';
 import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
 import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
-import { getCapabilities } from '../../platform';
+import { getCapabilities, isAndroid } from '../../platform';
 import { usePageSockets } from './use-page-sockets';
-import { useWallFrame, foreignPageNeedsWall, WALL_FAILED_MESSAGE } from '../wall/use-wall-frame';
+import { useWallFrame, foreignPageNeedsWall, WALL_FAILED_MESSAGE, OPENS_ON_COMPUTER_MESSAGE } from '../wall/use-wall-frame';
 import { PAGE_EDGES_MESSAGE, PAGE_KIT_CSS } from './page-kit';
 import { PageApproval, needsApproval } from './page-connections';
 import { answerPageChats } from './page-chats';
@@ -50,6 +50,7 @@ import { PageShareButton } from './sharing/PageSharing';
 import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, useKeepPending } from './sharing/PageUpdates';
 // WHY: lets a design drawing (photo-only build) fill the strip above the chat's message box; null in the real app.
 import { useDrawnTray } from './sharing/share-drawing-tray';
+import { PageNotesStrip, usePageNotes } from './sharing/PageNotes';
 import { writeComposerDraft } from '../composer-draft-recovery';
 import { AddPageButton } from './sharing/PageAdd';
 import { PageSettingsDialog } from './PageSettings';
@@ -611,6 +612,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [keepBump, setKeepBump] = useState(0);
   const [keepPending, setKeepPending] = useKeepPending(open && summary ? summary.id : null, keepBump);
   const drawnTray = useDrawnTray();
+  // The notes that came with someone else's page, asked about above the message box (PageNotes.tsx).
+  const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
   const [keepMessage, setKeepMessage] = useState<string | null>(null);
   const [draftTick, setDraftTick] = useState(0);
   const onKeepChanges = (message: string) => { setKeepMessage(message); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
@@ -869,10 +872,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               <ErrorState message={wallFrame.message} onRetry={wallFrame.retry} />
             </div>
           )}
-          {/* WHY (task 20 fallback): someone else's page is never drawn without the wall; the standard notice says so, with Try again (capabilities can arrive after the first draw). */}
+          {/* WHY (task 20 fallback): someone else's page is never drawn without the wall. The Android app says where it opens instead; elsewhere the standard notice has Try again (capabilities can arrive after the first draw). */}
           {load.state === 'ready' && !awaitingApproval && wallFrame.mode === 'srcdoc' && foreignPageNeedsWall(summary?.foreign) && (
             <div className="p-6 max-w-xl mx-auto">
-              <ErrorState message={WALL_FAILED_MESSAGE} onRetry={() => { if (pageId !== null) dispatch({ type: 'PAGE_OPENED', pageId }); }} />
+              {isAndroid() ? <Callout tone="info">{OPENS_ON_COMPUTER_MESSAGE}</Callout>
+                : <ErrorState message={WALL_FAILED_MESSAGE} onRetry={() => { if (pageId !== null) dispatch({ type: 'PAGE_OPENED', pageId }); }} />}
             </div>
           )}
           {load.state === 'ready' && !awaitingApproval && ((wallFrame.mode === 'srcdoc' && !foreignPageNeedsWall(summary?.foreign)) || wallFrame.mode === 'ready') && (
@@ -903,7 +907,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
               onHide={() => setChatOpen(false)}
-              tray={keepPending ? <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} /> : drawnTray ?? undefined}
+              notice={<>
+                <PageNotesStrip control={pageNotes} sessionId={chatSessionId} onNewChat={() => { void assistant.startNew(); }} />
+                {keepPending && <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} />}
+              </>}
+              tray={keepPending ? undefined : drawnTray ?? undefined}
               beforePutBack={beforePutBack} afterPutBack={afterPutBack}
               permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
               className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}

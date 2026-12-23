@@ -14,10 +14,12 @@ import { isLocalEndpoint, type ModelBinding } from '../shared/provider-types';
 import { ENGINE_PORT } from '../shared/ports';
 import { NativeHome } from './native-home';
 import { SecretsStore } from './providers/secrets-store';
-import { ProviderRegistry } from './providers/provider-registry';
+import { ProviderRegistry, OPENROUTER_BASE_URL } from './providers/provider-registry';
 import { OpenRouterHealth } from './providers/openrouter-health';
 import { OpenRouterSignIn } from './providers/openrouter-oauth';
 import { ClaudeAccount } from './providers/claude-account';
+import { UsageService, type SpentBy } from './usage-service';
+import type { TranscriptEvent } from '../shared/types';
 import type { ChatGptAuth } from './providers/chatgpt-auth';
 import { createSessionNamer } from './session-namer';
 import { NamingSettings } from './naming-settings';
@@ -30,6 +32,7 @@ import { createSkillCatalog } from './harness/skills/skill-catalog';
 import { sessionDiscovery } from './session-discovery';
 import { startAdminPassword } from './harness/admin-password-startup';
 import { AcceptedHistoryStore } from './harness/accepted-history-store';
+import { installFileVersions } from './artifacts/file-versions';
 import { ImagePreparer } from './harness/image-prepare';
 import { IMAGE_CACHE_DIR_NAME } from './harness/image-support';
 import { createResizeService } from './image-resize-service';
@@ -42,7 +45,7 @@ import { StepGuardSettings } from './harness/step-guard-settings';
 import { ContextSettingsStore } from './harness/context-settings-store';
 import { McpRegistry } from './harness/mcp/mcp-registry';
 import { McpManager } from './harness/mcp/mcp-manager';
-import { createConnection } from './harness/mcp/mcp-client';
+import { McpConnections } from './harness/mcp/mcp-connections';
 import { SearchKeyStore } from './harness/search/search-key-store';
 import { SearchService } from './harness/search/search-service';
 import { SearchChain } from './harness/search/search-chain';
@@ -64,6 +67,7 @@ import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
 import { mediaServiceFor } from './media/service';
 import { hostOs } from './headless/host-bridge';
+import { pageToolsService } from './pages/page-tools-native';
 import { ReplyAttention, type ScreenDoor } from './reply-attention';
 import { createDebouncedJsonWriter } from './debounced-json-writer';
 import { AgyManager } from './agy/manager';
@@ -106,7 +110,7 @@ export interface CreateRuntimeDeps {
 export type RemoteNativeRuntime = Pick<NativeRuntime,
   'nativeHost' | 'agy' | 'providerRegistry' | 'modelCatalog' | 'engineManager' | 'modelManager' | 'searchKeyStore'
   | 'searchService' | 'permissionStore' | 'stepGuardSettings' | 'contextSettings' | 'specialistCatalog'
-  | 'chatgptAuth' | 'claudeAccount' | 'openRouterSignIn' | 'resolvePortableModel'
+  | 'chatgptAuth' | 'claudeAccount' | 'openRouterSignIn' | 'resolvePortableModel' | 'mcpConnections'
   // sessionState: artifact channels match a session's files to its conversation through the one id map.
   | 'sessionState'
   // records, fills: the phone fills a screen from the record (session:open), holding its pushes meanwhile.
@@ -114,7 +118,9 @@ export type RemoteNativeRuntime = Pick<NativeRuntime,
   // replyAttention: a phone reports what it shows, as a window does.
   | 'replyAttention'
   // imagePreparer: a phone's picture attachment needs the same shrink-before-send.
-  | 'imagePreparer'>;
+  | 'imagePreparer'
+  // usage: the usage view's figures (its channels answer the computer's window only).
+  | 'usage'>;
 
 type TitleAppliedListener = (desktopId: string, title: string) => void;
 
@@ -139,6 +145,8 @@ export interface NativeRuntime {
   chatgptAuth: ChatGptAuth | null;
   providerRegistry: ProviderRegistry;
   openRouterSignIn: OpenRouterSignIn;
+  /** Settings → Connections: what chats' tool connections are made through. */
+  mcpConnections: McpConnections;
   modelCatalog: ModelCatalog;
   claudeAccount: ClaudeAccount;
   searchKeyStore: SearchKeyStore;
@@ -148,6 +156,8 @@ export interface NativeRuntime {
   imagePreparer: ImagePreparer;
   specialistCatalog: SpecialistCatalog;
   nativeHost: NativeSessionHost;
+  /** What was used, by day, provider and model. null on a phone's own backend (the view is desktop only). */
+  usage: UsageService | null;
   /** Antigravity (`agy`) chats: no PTY, no native host. Owned here so the computer's door and a phone's reach the same instance. */
   agy: AgyManager;
   modelManager: ModelManager;
@@ -235,7 +245,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // A custom endpoint's own /models list is asked with its saved key (model-catalog endpointModels).
     endpointKey: (id) => providerRegistry.endpointKey(id),
     // "Check for new models" also asks the ChatGPT plan for its current list.
-    ...(chatgptForUi ? { refreshChatgpt: () => chatgptForUi.refreshModels() } : {}),
+    ...(chatgptForUi ? { refreshChatgpt: () => chatgptForUi.refreshModels({ asked: true }) } : {}),
   });
   // One instance for the process: its cache saves repeat `claude auth status` spawns, and a
   // paired browser gets the desktop's real answer.
@@ -249,7 +259,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // Construction is side-effect-free: servers connect only in acquire(), per session, so an install
   // without mcp.json creates and spawns nothing.
   const mcpRegistry = new McpRegistry(nativeHome, secretsStore);
-  const mcpManager = new McpManager({ registry: mcpRegistry, connectionFactory: createConnection });
+  const mcpConnections = new McpConnections({ registry: mcpRegistry, secrets: secretsStore, openExternal: (url) => platform.openExternal(url) });
+  // Through mcpConnections, so a chat sends the sign-in made on the Connections screen.
+  const mcpManager = new McpManager({ registry: mcpRegistry, connectionFactory: (server) => mcpConnections.connectionFor(server) });
   // One instance for the app: its per-source state lets only a changed folder be re-read.
   const specialistCatalog = new SpecialistCatalog({ home: nativeHome });
   // Accepted-history continuation is profile-private: userData, never the syncable NativeHome.
@@ -265,6 +277,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const reasoningFactsFor = async (binding: ModelBinding): Promise<ReasoningFacts | null> => {
     try { return await modelCatalog.reasoningFactsFor(binding, await providerRegistry.list(), { cacheOnly: true }); } catch { return null; }
   };
+  const fileVersions = installFileVersions(userDataDir);
   const nativeHost = new NativeSessionHost(
     new SessionStore(nativeHome),
     // Pass the per-turn opts (e.g. serialToolCalls for small local models) straight through.
@@ -323,8 +336,13 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // Services handed to every native tool's ToolContext.
     {
       search: searchService,
+      // Keeps what Write and Edit replace; a helper's change is listed under the chat that hired it.
+      // Return type written out: without it the build's type check sees nativeHost referring to itself.
+      fileVersions: { keep: (p: string, before: Buffer, sessionId: string): Promise<void> => fileVersions.keep(p, before, nativeHost.rootChatOf(sessionId)) },
       // Its presence attaches the Browser tools (syncBrowserTools).
       ...(deps.browser ? { browser: deps.browser } : {}),
+      // The page tools a Claude Code chat has, for chats on the app's own models. No Pages on an iPhone.
+      ...(hostOs() === 'ios' ? {} : { pages: pageToolsService(path.join(userDataDir, 'native-page-tools')) }),
       // Its presence attaches MakeDocument (syncDocumentTool).
       ...(deps.documents ? { documents: deps.documents } : {}),
       // Its presence attaches make_picture (syncMediaTools); registerIpcHandlers installs the real runner
@@ -336,7 +354,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       modelCatalog: async () => modelCatalog.get(await providerRegistry.list()),
     },
     // Discovery walks skill trees synchronously, so it runs on a worker before a session is built.
-    async (cwd) => createSkillCatalog(await sessionDiscovery.skills(cwd)),
+    async (cwd) => createSkillCatalog(await sessionDiscovery.skills(cwd), undefined, () => sessionDiscovery.skills(cwd)),
     mcpManager,
     nativeHome, // backs the host's DelegationLedger
     specialistCatalog,
@@ -560,15 +578,39 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // groups whose leader is gone.
   setTimeout(() => { void agy.sweepOrphans(); }, 5000).unref();
 
+  // Desktop only (card #231: "dont bother with android"), so a phone's backend counts and reads nothing.
+  const usage = hostOs() ? null : new UsageService({
+    dir: userDataDir,
+    claudeProjectsDir: path.join(os.homedir(), '.claude', 'projects'),
+    claudeUsageCache: path.join(os.homedir(), '.claude', '.usage-cache.json'),
+    chatgpt: () => chatgptForUi,
+    agyUsage: () => agy.usageForStatus() ?? null,
+    providers: () => providerRegistry.list(),
+    openRouterKey: async () => {
+      const p = (await providerRegistry.list()).find((x) => x.type === 'openrouter');
+      // A refused key shows no balance. One saved before keys were checked has no verdict: the balance
+      // request itself answers, and a key OpenRouter will not take gets no figure.
+      if (!p?.hasKey || p.health?.verdict === 'rejected') return null;
+      const key = await providerRegistry.endpointKey(p.id);
+      return key ? { key, baseUrl: p.baseUrl ?? OPENROUTER_BASE_URL } : null;
+    },
+    catalog: modelCatalog,
+  });
+  usage?.start();
+  nativeHost.on('usage-spent', (event: TranscriptEvent, who: SpentBy) => { void usage?.noteSpent(event, who); });
+
   return {
+    usage,
     nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
-    chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, modelCatalog, claudeAccount,
+    chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, mcpConnections, modelCatalog, claudeAccount,
     searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, agy, modelManager, namingSettings,
     sessionNamer, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
     stampProviderTypes, sessionState, records, fills, replyAttention, replyScreens,
     onTitleApplied: (listener) => { titleListeners.push(listener); },
     cleanup: () => {
+      usage?.stop();
       openRouterSignIn.dispose();
+      mcpConnections.dispose();
       offRegistry();
       skillsSync.dispose();
       agyReports.stop();

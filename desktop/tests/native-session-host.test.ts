@@ -541,7 +541,7 @@ describe('NativeSessionHost', () => {
 
   it('an unreadable history makes the page read throw (the caller answers unresolved), never an empty page', async () => {
     await host.create({ sessionId: 's-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
-    const spy = vi.spyOn((host as any).store, 'readEventsAsync').mockRejectedValue(Object.assign(new Error('EBUSY'), { code: 'EBUSY' }));
+    const spy = vi.spyOn((host as any).store, 'readPageAsync').mockRejectedValue(Object.assign(new Error('EBUSY'), { code: 'EBUSY' }));
     await expect(host.getHistoryPageAsync('s-1', null)).rejects.toThrow('EBUSY');
     spy.mockRestore();
     expect(await host.getHistoryPageAsync('s-1', null)).not.toBeNull();
@@ -2876,7 +2876,7 @@ describe('NativeSessionHost', () => {
       const started = new Promise<void>((r) => { entered = r; });
       const hold = async () => { entered(); await gate; };
       if (kind === 'a skill turn') {
-        vi.spyOn(qHost as any, 'prepareSkillCatalog').mockResolvedValue({ load: () => ({ id: 's', displayName: 's', body: 'b', file: '/s' }) });
+        vi.spyOn(qHost as any, 'prepareSkillCatalog').mockResolvedValue({ list: () => [{ id: 's' }], load: () => ({ id: 's', displayName: 's', body: 'b', file: '/s' }) });
         vi.spyOn(entry.session, 'runSkill').mockImplementation(hold);
         expect(await qHost.invokeSkill('qz5', 's')).toEqual({ ok: true });
       } else {
@@ -6385,5 +6385,27 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
     expect(await host.killShell('s3', runs[0].shellId)).toEqual({ ok: true });
     expect(() => process.kill(pid, 0)).toThrow();
     await oldHost.destroyAll();
+  });
+});
+
+// Usage view (card #231): a helper's replies are paid for too, and nothing else sees them.
+describe('usage is announced for every session, helpers included', () => {
+  it('a helper\u2019s reply reaches usage-spent with who pays for it', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nsh-usage-'));
+    const host = new NativeSessionHost(new SessionStore(new NativeHome(root)), factory, NO_CONTEXT, async () => null, async () => null);
+    const spent: unknown[][] = [];
+    host.on('usage-spent', (event, who) => spent.push([event.uuid, who]));
+    await host.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+    const child = new EventEmitter() as any;
+    child.binding = { providerId: 'openrouter', modelId: 'helper-model' };
+    child.profileSnapshot = { providerType: 'openrouter', runsHere: false };
+    child.interrupt = vi.fn(); child.destroy = () => child.removeAllListeners();
+    (host as any).wireChildLive('root-1', 'child-1', root, child, child.binding, 'tc-1');
+    const usage = { inputTokens: 10, outputTokens: 2, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0.01 };
+    child.emit('transcript-event', { sessionId: 'child-1', type: 'assistant-text', uuid: 'e0', timestamp: Date.now(), data: { text: 'hi' } });
+    child.emit('transcript-event', { sessionId: 'child-1', type: 'turn-complete', uuid: 'e1', timestamp: Date.now(), data: { usage } });
+    expect(spent).toEqual([['e1', { modelId: 'helper-model', providerType: 'openrouter', runsHere: false }]]);
+    await host.destroy('root-1');
+    fs.rmSync(root, { recursive: true, force: true });
   });
 });

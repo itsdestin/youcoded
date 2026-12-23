@@ -239,6 +239,8 @@ describe('the Mac helper arguments', () => {
     const script = args.filter((_, i) => args[i - 1] === '-e').join('\n');
     expect(script).toContain('quoted form of');
     expect(script).toContain('with administrator privileges');
+    // The administrator's shell starts from an empty environment, so it finds its tools in system folders only.
+    expect(script).toContain('"/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh -c "');
     expect(script).not.toContain("It's"); // no path is ever written into the AppleScript text
     const rest = args.slice(args.lastIndexOf('-e') + 2);
     expect(rest[0]).toBe(MAC_HELPER_SCRIPT);

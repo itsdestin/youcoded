@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useChatStore } from '../state/chat-context';
 import { canRetrySubmit, screenInputBlock } from '../state/pty-input-gate';
 import { isPastTabId } from '../state/past-chat-reader';
+import type { TimelineEntry } from '../state/chat-types';
 
 // An optimistic bubble still pending after this, in an observably idle session, gets one
 // `\r`. CC can take 7-8s to show a spinner and writes the user line to the transcript only
@@ -13,9 +14,14 @@ const RETRY_DELAY_MS = 8000;
 // Recheck delay while Claude is busy.
 const RECHECK_DELAY_MS = 1000;
 
+// Enter recovers only words actually typed into the terminal. A direct or queued send never was, nor was a message
+// kept on screen (`neverTyped`), and one noted "didn't send" may not have been: Enter could submit a draft or answer a menu.
+function typedIntoTerminal(entry: Extract<TimelineEntry, { kind: 'user' }>): boolean {
+  return entry.sendTransport !== 'direct' && entry.sendTransport !== 'queue' && !entry.neverTyped && !entry.sendNote;
+}
+
 interface TrackedSubmit {
   sessionId: string;
-  retried: boolean;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -41,6 +47,9 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
   argsRef.current = args;
 
   const trackedRef = useRef<Map<string, TrackedSubmit>>(new Map());
+  // One Enter per message, ever. Held apart from the timers: a bubble that leaves tracking (a note on it) and comes
+  // back must not be pressed again.
+  const pressedRef = useRef<Set<string>>(new Set());
 
   const attemptRetry = useCallback((messageId: string) => {
     const tracked = trackedRef.current;
@@ -56,8 +65,7 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
     const stillPending = session.timeline.find(
       (e) => e.kind === 'user' && e.message.id === messageId && e.pending,
     );
-    // A direct or queued send is not recovered by Enter, which could submit a draft or answer a menu.
-    if (!stillPending || (stillPending.kind === 'user' && (stillPending.sendTransport === 'direct' || stillPending.sendTransport === 'queue'))) {
+    if (!stillPending || (stillPending.kind === 'user' && !typedIntoTerminal(stillPending))) {
       tracked.delete(messageId);
       return;
     }
@@ -82,16 +90,11 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
       return;
     }
 
-    if (info.retried) {
-      // One retry only; the bubble stays pending.
-      tracked.delete(messageId);
-      return;
-    }
-
     // A single byte takes pty-worker's passthrough path, so it arrives as a keystroke, not paste.
     window.claude.session.sendInput(info.sessionId, '\r');
-    info.retried = true;
-    info.timer = setTimeout(() => attemptRetry(messageId), RETRY_DELAY_MS);
+    // One retry only; the bubble stays pending.
+    pressedRef.current.add(messageId);
+    tracked.delete(messageId);
   }, []);
 
   // Track new pending bubbles, drop confirmed ones.
@@ -118,13 +121,13 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
         // Only a Claude PTY can be written a bare Enter.
         if (!isClaudeCode(trackProvider)) continue;
         for (const entry of session.timeline) {
-          if (entry.kind !== 'user' || !entry.pending || entry.sendTransport === 'direct' || entry.sendTransport === 'queue') continue;
+          if (entry.kind !== 'user' || !entry.pending || !typedIntoTerminal(entry)) continue;
           const messageId = entry.message.id;
+          if (pressedRef.current.has(messageId)) continue;
           seen.add(messageId);
           if (tracked.has(messageId)) continue;
           tracked.set(messageId, {
             sessionId,
-            retried: false,
             timer: setTimeout(() => attemptRetry(messageId), RETRY_DELAY_MS),
           });
         }

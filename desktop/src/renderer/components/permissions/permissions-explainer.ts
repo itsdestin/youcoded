@@ -16,6 +16,7 @@ export const PERMISSIONS_EXPLAINER_SECTIONS: ExplainerSection[] = [
     bullets: [
       { term: 'Ask first', text: 'asks before anything that changes your files or runs a command, and the first time it visits each new website. Reading and searching inside your project, and a built-in list of look-only commands, never ask.' },
       { term: 'Auto edit', text: 'edits files without asking, but still asks before running commands, except the look-only ones.' },
+      { term: 'Plan', text: 'reads and searches only, then shows you a plan. Nothing is changed or run until you approve it.' },
       { term: 'Full auto', text: "doesn't ask at all, apart from the things it always asks about. Use it when you're watching." },
     ],
   },
@@ -28,6 +29,7 @@ export const PERMISSIONS_EXPLAINER_SECTIONS: ExplainerSection[] = [
     bullets: [
       { term: 'Assistant', text: 'starts cautious and asks about most things.' },
       { term: 'Coder', text: "starts able to edit files without asking, since that's most of the work." },
+      { term: 'Your own', text: 'starts in Ask first or Auto edit, whichever you chose for it. It can never start in Full auto.' },
     ],
   },
   {

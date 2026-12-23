@@ -18,7 +18,8 @@ import { log } from './logger';
 import { withoutInheritedSession } from './inherited-session-env';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
-import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode } from './claude-start-mode';
+import { terminalProgram } from './terminal-programs';
+import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode, appendedSystemPrompt, refreshUserSystemPrompt } from './claude-start-mode';
 import { deployClaudeCodeLinkMcp } from './claude-code-mcp';
 import { deployClaudeCodeDocCommentsMcp } from './claude-code-doc-comments-mcp';
 import { browserRelayAttachment } from './assistant-browser/claude-code-browser-mcp';
@@ -57,7 +58,7 @@ export interface CreateSessionOpts {
   /** Native-runtime model binding (provider='native' only). Required for a
    *  fresh native session; on resume the binding comes from the stored header. */
   binding?: ModelBinding;
-  /** Native harness preset ('assistant' | 'coder'), fresh create only; on resume it comes from the header. */
+  /** Native harness preset ('assistant', 'coder' or the person's own), fresh create only; on resume it comes from the header. */
   preset?: string;
   /** The page this chat is the assistant for (pages-finish step 3). Echoed on SessionInfo so a window adds the
    *  chat without switching to it. */
@@ -76,6 +77,10 @@ export interface CreateSessionOpts {
   shellToken?: symbol;
   /** provider='shell': typed onto the prompt, never run (no carriage return), after the PTY's first output. */
   initialCommand?: string;
+  /** provider='shell', from the new-chat form: the id of the program to start in it (terminal-programs.ts). */
+  startWith?: string;
+  /** provider='shell': typed AND run after the first output. Set only by prepareTerminalSession(). */
+  startCommand?: string;
 }
 
 /** The user's own shell for provider 'shell'; PowerShell on Windows, which has no $SHELL. */
@@ -119,13 +124,32 @@ export function prepareRunInTerminal(command: unknown): { shell: string; command
       `which would run it without you pressing Enter. Copy the command instead.`
     );
   }
+  return { shell: existingShell('Run in terminal'), command, shellToken: RUN_IN_TERMINAL_TOKEN };
+}
+
+function existingShell(asker: string): string {
   const shell = resolveShellCommand();
   // A missing $SHELL would otherwise fail asynchronously with no error shown. Absolute paths only:
   // Windows resolves bare 'powershell.exe' through PATH.
   if (path.isAbsolute(shell) && !fs.existsSync(shell)) {
-    throw new Error(`Run in terminal could not start a terminal: your shell (${shell}) does not exist on this computer.`);
+    throw new Error(`${asker} could not start a terminal: your shell (${shell}) does not exist on this computer.`);
   }
-  return { shell, command, shellToken: RUN_IN_TERMINAL_TOKEN };
+  return shell;
+}
+
+/**
+ * The new-chat form's Terminal: the same bare shell, optionally starting one known program. Deliberately apart from
+ * prepareRunInTerminal (which never presses Enter). The answer is built from scratch, so nothing else the screen
+ * sent (a command, a resume id) reaches the shell.
+ */
+export async function prepareTerminalSession(asked: Pick<CreateSessionOpts, 'cwd' | 'cols' | 'rows' | 'startWith'>): Promise<CreateSessionOpts> {
+  const shell = existingShell('Terminal');
+  const program = asked.startWith ? await terminalProgram(asked.startWith) : null;
+  return {
+    name: program?.name ?? shellDisplayName(shell), cwd: asked.cwd, cols: asked.cols, rows: asked.rows,
+    skipPermissions: false, provider: 'shell', shellToken: RUN_IN_TERMINAL_TOKEN,
+    ...(program ? { startCommand: program.command } : {}),
+  };
 }
 
 type ClaudeControls = Pick<ClaudeControlBridge, 'prepare' | 'execute' | 'isReady' | 'closeSession' | 'close' | 'on'>;
@@ -198,6 +222,7 @@ export class SessionManager extends EventEmitter {
     super();
     this.controlOptions = options;
     void refreshUserDefaultMode(); // learn the person's own default mode before the first session starts
+    void refreshUserSystemPrompt();
     // WHY: a secret/held poll cannot outlive its app-owned CLI, including natural worker failures.
     if (options.claudeControls) {
       this.on('session-exit', (id: string) => options.claudeControls!.closeSession(id));
@@ -241,7 +266,14 @@ export class SessionManager extends EventEmitter {
   getPtySize(id: string): { cols: number; rows: number } | null { return this.ptySizes.get(id) ?? null; }
 
   /** Read the folder's default permission mode before a start (claude-start-mode.ts). Never throws. */
-  async primeStartMode(cwd: string | undefined): Promise<void> { await refreshProjectDefaultMode(cwd); }
+  async primeStartMode(cwd: string | undefined): Promise<void> { await Promise.all([refreshProjectDefaultMode(cwd), refreshUserSystemPrompt()]); }
+
+  /** Before a Claude Code chat: install it if missing, or throw the sentence to show. */
+  async ensureClaudeCode(): Promise<void> {
+    const { claudeRefusal } = await import('./prerequisite-installer'); // loaded here: the installer is heavy and rarely needed
+    const refusal = await claudeRefusal();
+    if (refusal) throw new Error(refusal);
+  }
 
   createSession(opts: CreateSessionOpts): SessionInfo {
     // Every door mints sessions here, some with no name, and an undefined name crashes the header.
@@ -333,7 +365,7 @@ export class SessionManager extends EventEmitter {
     const args: string[] = [];
     // The mode Claude Code is told to start in, and so what the badge shows at once (claude-start-mode.ts).
     const startMode = claudeStartMode(!!opts.skipPermissions, projectDefaultMode(resolvedCwd) ?? userDefaultMode());
-    void refreshUserDefaultMode(); void refreshProjectDefaultMode(resolvedCwd); // for the next session (claude-start-mode.ts)
+    void refreshUserDefaultMode(); void refreshProjectDefaultMode(resolvedCwd); void refreshUserSystemPrompt(); // for the next session (claude-start-mode.ts)
     if (!isShell) {
       args.push(...startMode.args);
       if (opts.resumeSessionId) {
@@ -341,11 +373,6 @@ export class SessionManager extends EventEmitter {
       }
       if (opts.model) {
         args.push('--model', opts.model);
-      }
-      // The page's opening note (pages-finish step 3): instructions, not a message, so the chat starts empty.
-      // CC-coupled (docs/cc-dependencies.md): `--append-system-prompt <text>`.
-      if (opts.appendSystemPrompt) {
-        args.push('--append-system-prompt', opts.appendSystemPrompt);
       }
       // Short name: socket paths cap near 108 chars. Not in the box, which cannot see the phone's temp folder.
       if (this.controlOptions.claudeMessagingSocketDir && !box) {
@@ -359,7 +386,11 @@ export class SessionManager extends EventEmitter {
       if (mediaRelay) { mcpConfigPaths.push(mediaRelay.configPath); allowedToolNames.push(...mediaRelay.allowedTools); }
       // Not in the box: these helpers need this backend's Node and a local socket. The prompt goes only
       // with the tool it names.
-      if (appendPrompt && !box) args.push('--append-system-prompt', appendPrompt);
+      // The page's opening note (pages-finish step 3) travels in the SAME flag: Claude Code keeps only the LAST
+      // --append-system-prompt, so a second one silently dropped the note (measured on 2.1.356).
+      // CC-coupled (docs/cc-dependencies.md). Instructions, not a message, so the chat starts empty.
+      const appended = appendedSystemPrompt(opts.appendSystemPrompt, box ? undefined : appendPrompt);
+      if (appended) args.push('--append-system-prompt', appended);
       if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
       // The doc-comments queue starts and stops in ipc-handlers.ts, not here (its watcher would leak in tests).
@@ -431,14 +462,15 @@ export class SessionManager extends EventEmitter {
 
     // Typed only after the shell's FIRST OUTPUT: input sent during startup can be swallowed.
     // Measured by test-engine/probe-shell-command.mjs.
-    let pendingCommand: string | null =
-      isShell && opts.initialCommand ? opts.initialCommand : null;
+    // Only a startCommand carries a carriage return (the person picked a program to start).
+    let pendingCommand: string | null = !isShell ? null
+      : opts.startCommand ? `${opts.startCommand}\r` : opts.initialCommand || null;
     const flushCommand = () => {
       if (pendingCommand === null) return;
       const command = pendingCommand;
       pendingCommand = null;
       clearTimeout(commandFallbackTimer);
-      // NO trailing carriage return: the user decides. 'input-chunked' because ConPTY truncates a single
+      // Run in terminal adds NO carriage return: the user decides. 'input-chunked' because ConPTY truncates a single
       // write over ~600 chars.
       const session = this.sessions.get(id);
       try { if (!this.handoffStopping.has(id)) session?.worker?.send({ type: 'input-chunked', data: command }); }

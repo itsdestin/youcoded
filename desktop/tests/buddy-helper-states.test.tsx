@@ -279,3 +279,18 @@ describe('the two gates that would otherwise survive deletion', () => {
     expect(localStorage.getItem('youcoded-buddy-enabled')).toBe('0');
   });
 });
+
+describe('adding the helper again after removing it', () => {
+  it('offers Add helper again, not a greyed-out "Adding…"', async () => {
+    const calls = fakeClaude(NEEDS_HELPER);
+    await openPopup();
+    fireEvent.click(toggleSwitch()!);
+    fireEvent.click(screen.getByRole('button', { name: 'Add helper' }));
+    await waitFor(() => expect(calls.show).toBe(1));
+    fireEvent.click(await screen.findByRole('button', { name: /remove kde helper/i }));
+    await waitFor(() => expect(calls.remove).toBe(1));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /remove kde helper/i })).toBeNull());
+    fireEvent.click(toggleSwitch()!);
+    expect(screen.getByRole('button', { name: 'Add helper' })).toBeEnabled();
+  });
+});
