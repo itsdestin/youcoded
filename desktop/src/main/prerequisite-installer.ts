@@ -216,12 +216,13 @@ function userLocalNodeBinDir(): string {
   return path.join(userLocalNodeDir(), 'bin');
 }
 
+/** Puts `dir` FIRST, moving it if it is already listed: a PATH rebuilt from the registry can leave an older
+ *  system Node ahead of the one just installed. */
 function prependToProcessPath(dir: string): void {
   const sep = process.platform === 'win32' ? ';' : ':';
   const current = process.env.PATH ?? '';
-  if (!current.split(sep).includes(dir)) {
-    process.env.PATH = `${dir}${sep}${current}`;
-  }
+  const rest = current.split(sep).filter((entry) => entry !== dir);
+  process.env.PATH = [dir, ...rest].join(sep);
 }
 
 /** Idempotently appends a PATH line to shell profiles for future shells. Best-effort per file. */
