@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { lastInputWasPointer } from '../utils/input-modality';
+import { takeDroppedFocus } from '../components/ui/use-dialog-focus';
 
 /**
 * After a pointer switch in chat view, the message box takes focus. The strip marks which switches count
@@ -43,6 +44,12 @@ export function useFocusComposerAfterSwitch(
     return () => cancelAnimationFrame(raf);
   }, [sessionId, viewMode]);
   useEffect(() => {
+    // The only chat was closed: there is no message box, so the empty screen takes the keyboard.
+    if (keyed?.from && !sessionId && chats === 0) {
+      keyed = null;
+      requestAnimationFrame(() => takeDroppedFocus(document.querySelector<HTMLElement>('[data-empty-screen]')));
+      return;
+    }
     if (!keyed || !sessionId || sessionId === keyed.from || !usable) return;
     const late = Date.now() - keyed.at > START_MS;
     keyed = null;

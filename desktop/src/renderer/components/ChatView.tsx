@@ -1180,7 +1180,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       </div>
 
       <ReadAloudHost sessionId={sessionId} visible={visible} />
-      <ChatAnnouncer visible={visible} asks={[...awaitingTools, ...helperAsks]} thinking={state.isThinking} turnId={state.currentTurnId} turns={state.assistantTurns} />
+      <ChatAnnouncer sessionId={sessionId} visible={visible} asks={[...awaitingTools, ...helperAsks]} thinking={state.isThinking} turnId={state.currentTurnId} turns={state.assistantTurns} />
       {/* Jump to bottom button — .jump-to-bottom class handles glassmorphism
          offset so the button appears above the frosted input bar.
          Positioned in the outer absolute div so it floats above the full
