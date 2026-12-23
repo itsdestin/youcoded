@@ -136,7 +136,7 @@ export interface SessionInfo {
 }
 
 // A refused resume creates no session; distinct from startup errors and offline (which may still make one).
-export type SessionCreateResult = (SessionInfo & { reused?: true }) | { status: 'lease-denied'; device?: string };
+export type SessionCreateResult = (SessionInfo & { reused?: true; /** Another window shows this chat. */ elsewhere?: true }) | { status: 'lease-denied'; device?: string };
 
 // Only admitted attempts carry a real session; saved-copy is consent, not confirmation.
 export type HandoffAttemptResult =
@@ -1110,6 +1110,8 @@ export interface SessionMetaResult {
   supported?: boolean;
   /** Why writes are unsupported, from the answering backend; hosts differ. */
   unsupportedReason?: string;
+  /** Unsupported, but the name can still be changed (a terminal's tab). */
+  renamable?: boolean;
   /** Tags/note could NOT be read. WHY separate from `supported`: read as "no note", a later write would replace the
    *  real one. */
   unreadable?: string;

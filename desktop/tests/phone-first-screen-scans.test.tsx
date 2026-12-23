@@ -5,6 +5,9 @@ import { useState } from 'react';
 import { renderHook, act, cleanup } from '@testing-library/react';
 import { usePhoneFirstScreen } from '../src/renderer/hooks/usePhoneFirstScreen';
 
+const opened = vi.hoisted(() => vi.fn());
+vi.mock('../src/renderer/state/past-chat-reader', () => ({ openPastChat: opened }));
+
 afterEach(cleanup);
 
 function mount(rows: unknown[]) {
@@ -39,5 +42,22 @@ describe('usePhoneFirstScreen history reads', () => {
     await act(async () => {});
     await openAndClose();
     expect(browse).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe('usePhoneFirstScreen opening the last chat', () => {
+  // Opened by itself, such a chat could only show an error, or be one this device cannot continue.
+  it('skips chats that have not synced or whose folder is not here', async () => {
+    (window as any).claude = { session: { browse: vi.fn(async () => [
+      { sessionId: 'waiting', lastModified: 3, notSyncedYet: true },
+      { sessionId: 'elsewhere', lastModified: 2, missingProject: true },
+      { sessionId: 'here', lastModified: 1 },
+    ]) } };
+    const lastClosedRef = { current: null };
+    const pastSkipRef = { current: new Set<string>() };
+    renderHook(() => usePhoneFirstScreen({ isFirstRun: false, phoneLayout: true, sessions: [], pastTab: null, sessionListLoaded: true,
+      remoteCatchingUp: false, resumeRequested: false, resumeProbe: 0, hasResumable: null, setHasResumable: () => {}, lastClosedRef, pastSkipRef }));
+    await act(async () => {});
+    expect(opened.mock.calls.map((c) => c[0].sessionId)).toEqual(['here']);
   });
 });

@@ -19,7 +19,7 @@ import { createTranscriptPager } from './transcript-pager';
 import { HookRelay } from './hook-relay';
 import { IPC, type TranscriptEvent, type HookEvent, type SpecialistsEvent, type ShellEvent } from '../shared/types';
 import { conversationModelOf } from '../shared/model-ids';
-import { setPermissionOverrides, forgetSessionAttention } from './app-signals';
+import { setPermissionOverrides, forgetSessionAttention, setUntrackClosedChat } from './app-signals';
 import { LocalSkillProvider } from './skill-provider';
 import { CommandProvider } from './command-provider';
 import { IntegrationInstaller } from './integration-installer';
@@ -28,6 +28,7 @@ import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { createStatusFeed } from './status-feed';
 import { createWindowDelivery } from './window-delivery';
+import { bringForward } from './live-window';
 import { createKeepAwake, resumeKeepAwake } from './keep-awake';
 import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
@@ -626,15 +627,19 @@ export function registerIpcHandlers(
     // A duplicate open is shown by the window that owns it. With no owner (started by a phone or a handoff) its events
     // go to the primary window, so that one is asked; if closed, none is.
     const owner = windowRegistry?.getOwner(result.id);
+    let elsewhere = false;
     if (!started && event) {
       const target = owner != null ? webContents.fromId(owner)
         : (!mainWindow.isDestroyed() ? mainWindow.webContents : undefined);
       if (target) {
         target.send(IPC.SESSION_FOCUS_REQUEST, result.id);
-        BrowserWindow.fromWebContents(target)?.focus();
+        const shownIn = BrowserWindow.fromWebContents(target);
+        if (shownIn) bringForward(shownIn);
+        // Said in the reply so the asking window adds no tab of its own for a chat it will never be sent.
+        elsewhere = target.id !== event.sender.id;
       }
     }
-    return started ? result : { ...result, reused: true as const };
+    return started ? result : { ...result, reused: true as const, ...(elsewhere ? { elsewhere: true as const } : {}) };
   };
 
   // Chats whose program ended with an error: still on screen, and theirs to close.
@@ -836,6 +841,7 @@ export function registerIpcHandlers(
     welcomeBackTracked.delete(desktopId);
     welcomeBackStore?.untrack(desktopId);
   };
+  setUntrackClosedChat(untrackWelcomeBack); // main.ts's window close (app-signals.ts)
   const resumeAdmission = createResumeAdmission<SessionInfo>({
     acquire: (id) => leaseWiring!.client.acquire(id),
     release: (id) => leaseWiring!.client.release(id),
@@ -1343,6 +1349,7 @@ export function registerIpcHandlers(
 
   const naming = createSessionNamingOps({
     runtime, storeIdOf,
+    isShell: (id) => sessionManager.getSession(id)?.provider === 'shell',
     onRenamed: (desktopId, name) => {
       sendForSession(desktopId, IPC.SESSION_RENAMED, [desktopId, name]);
       broadcastRename(desktopId, name);
