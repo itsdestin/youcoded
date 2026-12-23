@@ -1402,6 +1402,17 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(JSON.stringify(session.acceptedHistory())).toContain('HALF_ANSWER');
   });
 
+  it("a closed service's card names it as the person added it", async () => {
+    const refused = Object.assign(new Error('fetch failed'), { url: 'http://192.168.1.5:1234/v1', cause: { code: 'ECONNREFUSED' } });
+    const model = scriptedModel([stream({ type: 'error', error: refused })]);
+    Object.defineProperty(model, 'provider', { value: 'Test Cloud.chat' });
+    const session = new HarnessSession(makeOpts({ retryDelays: [], checkInternet: async () => true, profile: resolveProfile({ providerType: 'openai-compatible', modelId: 'm', contextLength: null }) }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    const err = events.find((e) => e.type === 'session-error')!;
+    expect(err.data.text).toBe("Couldn't reach Test Cloud. Check that it is running, then Try again.");
+  });
+
   // The local engine's verdict on a failed LOAD decides whether the step is asked again.
   const loadFailure = (kind: string, code: string) => Object.assign(new Error('load failed'), {
     statusCode: 500,

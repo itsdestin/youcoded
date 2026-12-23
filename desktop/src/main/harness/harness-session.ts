@@ -1468,6 +1468,7 @@ export class HarnessSession extends EventEmitter {
     // The only text the catch pushes to history. Reset per step.
     let partialAssistantText = '';
     let releaseLocalTurn: (() => void) | undefined;
+    let serviceName: string | undefined;   // an added service, as the person named it
 
     try {
       // Wait for a background read of the opening rather than read it twice.
@@ -1482,6 +1483,8 @@ export class HarnessSession extends EventEmitter {
         onPrefillProgress: (p) => this.stream.prefillProgress(p),
         cacheKey: this.opts.sessionId, helper: this.opts.isSpecialistChild === true,
       });
+      // The registry names an added service's SDK provider with its label ('<label>.chat').
+      if (turnProviderType === 'openai-compatible') serviceName = (model as { provider?: string }).provider?.replace(/\.chat$/, '');
       // Held only once the model is built, so this turn's own start can still swap in a waiting engine.
       if (turnProviderType === 'local-engine') releaseLocalTurn = holdLocalTurn();
       const modelContinuationBinding = this.continuationKey(model);
@@ -1928,7 +1931,7 @@ export class HarnessSession extends EventEmitter {
         const sorted = logTurnFailure(this.opts.sessionId, failure, this.profile.providerType);
         // Model-load is sorted first: classifyProviderError names the engine's bare 500 by its HTTP status.
         // A load failure keeps its own code for the card.
-        const closedApp = closedLocalAppLine(failure, this.profile.providerType);
+        const closedApp = closedLocalAppLine(failure, this.profile.providerType, serviceName);
         const errorCode = closedApp ? 'local-app-closed' : sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
         const words = closedApp ?? describeProviderError(failure);
         const text = sorted.code === 'long-wait' ? `${longWaitLine(sorted.retryAfterSec!)}\n${words}` : words;
