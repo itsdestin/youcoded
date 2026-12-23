@@ -173,6 +173,12 @@ describe('a sign-in that failed', () => {
     expect(reason.compareDocumentPosition(screen.getByText('Pay as you go')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('keeps a failed status read\'s raw text folded', async () => {
+    await view({ ...failed, lastError: 'Login check failed: spawn claude ENOENT' });
+    expect(screen.queryByText('Login check failed: spawn claude ENOENT')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show details' })).toBeTruthy();
+  });
+
   it('All options asks setup to drop it', async () => {
     const cancelAuth = vi.fn(async () => {});
     await view(failed, { cancelAuth });

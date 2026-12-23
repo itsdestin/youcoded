@@ -371,8 +371,8 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
             {stopped && state?.lastError && <SetupStopped
               sentence={stoppedSentence(state)}
               detail={state.lastError}
-              // ChatGPT is the one way that marks its own row failed, and its errors are whole sentences.
-              plain={state.prerequisites.some((p) => p.name === 'auth' && p.status === 'failed')}
+              // A failed sign-in's reason is a sentence for the person, except a status read that threw.
+              plain={state.prerequisites.some((p) => p.name === 'auth' && p.status === 'failed') && !state.lastError.startsWith('Login check failed')}
               busy={busy}
               onRetry={handleRetry}
               onWithoutGit={state.prerequisites.some((p) => p.name === 'git' && p.status === 'failed')

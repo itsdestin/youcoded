@@ -513,7 +513,10 @@ export default function MarketplaceScreen({
           also covers installed-skills reads). */}
       {offline && (
         <div className="px-3 sm:px-4 mt-2">
-          <Callout tone="info">You&apos;re offline. Browsing shows what was saved; installing needs the internet.</Callout>
+          {/* The panel behind: on a wallpaper theme the notice's tint alone leaves its words on the picture. */}
+          <div className="layer-surface">
+            <Callout tone="info">You&apos;re offline. Browsing shows what was saved; installing needs the internet.</Callout>
+          </div>
         </div>
       )}
       {!offline && !!mp.registryError && !registryEmpty && (
