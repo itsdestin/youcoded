@@ -71,6 +71,8 @@ describe('host changes, through real services', () => {
     for (const d of [A, B, C]) expect((await rowOf(d))!.hostDeviceName).toBe('B');
     // the reply A had not finished is not thrown away: it stays in A's copy, listed as a second version on every device
     for (const d of [A, B, C]) await W.until(async () => (await seconds(d)).some((t) => t.includes('half 3')), 'the unfinished reply is listed', 30_000, 250);
+    // and the Resume card is told which copy to read, on every device
+    for (const d of [A, B, C]) await W.until(async () => (await new MeshDevicesUi(d.svc).chatFacts())?.find((f) => f.chatId === CHAT)?.secondVersions?.some((v) => v.deviceName === 'A') === true, 'the card is told', 30_000, 250);
     // taking over a chat you already host is refused by name
     await expect(B.svc.takeOver(CHAT)).rejects.toThrow('already-host');
   }, 300_000);

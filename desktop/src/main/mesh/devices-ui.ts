@@ -344,11 +344,18 @@ export class MeshDevicesUi {
     const online = new Set(await svc.devicesOnline());
     const names = new Map(svc.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     // WHY placedAs: a chat taken over onto this device lives in a file with a fresh name; the list must put the chat on that file, not show the older file too (browse-rows.ts).
-    const facts = chatFacts(await svc.chatList(), { self: svc.status().deviceId, online, names });
+    const rows = await svc.chatList();
+    const facts = chatFacts(rows, { self: svc.status().deviceId, online, names });
     const hide = new Map<string, string[]>(); for (const f of facts) hide.set(f.chatId, await svc.hideableLeftoversOf(f.chatId));   // (only the leftovers that hold nothing the chat lacks)
     for (const f of facts) {
       const failed = f.isThisDevice ? await svc.startFailedOf(f.chatId) : null;
       if (failed) f.startFailed = { version: failed.version, detail: failed.detail, ...(failed.signedOut ? { signedOut: true as const } : {}), ...(failed.from && names.has(failed.from) ? { from: { id: failed.from, name: names.get(failed.from)! } } : {}) };
+    }
+    // the list's own versions are already only copies with something no other listed copy has (chat-read.ts)
+    for (const f of facts) {
+      const row = rows.find((r) => r.chatId === f.chatId);
+      const others = row?.mainVersion ? row.versions.filter((v) => v.version !== row.mainVersion && v.lines > 0) : [];
+      if (others.length) f.secondVersions = others.map((v) => ({ version: v.version, ...(v.writerName ? { deviceName: v.writerName } : {}) }));
     }
     return facts.map((f) => { const placed = svc.placedSessionOf(f.chatId); const withPlaced = placed && placed !== f.sessionId ? { ...f, placedAs: placed } : f; const left = hide.get(f.chatId) ?? []; const withLeft = left.length > 0 ? { ...withPlaced, leftovers: left } : withPlaced; return f.isThisDevice && !svc.hasChatFile(f.chatId) ? { ...withLeft, noFileHere: true as const } : withLeft; });
   }
