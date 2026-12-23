@@ -64,7 +64,7 @@ describe('Project View when a list will not load', () => {
     expect(listConversations).toHaveBeenCalledTimes(2);
   });
 
-  it('Instructions & memories: says it could not load instead of "No context files found"', async () => {
+  it('Instructions & memories: says it could not load instead of "No instructions or memories"', async () => {
     const listContext = vi.fn()
       .mockRejectedValueOnce(new Error('context read failed'))
       .mockResolvedValue({ ok: true, groups: [] });
@@ -72,10 +72,28 @@ describe('Project View when a list will not load', () => {
     const view = render(<Harness />);
     await waitFor(() => expect(listContext).toHaveBeenCalled());
     fireEvent.click(await view.findByRole('button', { name: 'Instructions & memories' }));
-    expect(await view.findByText(/Couldn.t load this project.s context files: context read failed/)).toBeTruthy();
-    expect(view.queryByText('No context files found for this project.')).toBeNull();
+    expect(await view.findByText(/Couldn.t load this project.s instructions and memories: context read failed/)).toBeTruthy();
+    expect(view.queryByText('No instructions or memories for this project yet.')).toBeNull();
     await act(async () => { fireEvent.click(view.getByText('Try again')); });
-    await waitFor(() => expect(view.getByText('No context files found for this project.')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('No instructions or memories for this project yet.')).toBeTruthy());
+  });
+
+  // The lists are cached per project, so a file written from here has to be read again.
+  it('Instructions written with Add instructions are listed when the editor closes', async () => {
+    const none = [{ scope: 'global', files: [] }, { scope: 'project', files: [] }, { scope: 'memory', files: [] }];
+    const written = { id: 'project:/proj/CLAUDE.md', scope: 'project', kind: 'claude-md', label: 'CLAUDE.md', absolutePath: '/proj/CLAUDE.md', timing: 'always', editable: true, blastRadius: 'project' };
+    const listContext = vi.fn()
+      .mockResolvedValueOnce({ ok: true, groups: none })
+      .mockResolvedValue({ ok: true, groups: [none[0], { scope: 'project', files: [written] }, none[2]] });
+    setup(() => Promise.resolve({ ok: true, conversations: [] }), listContext);
+    (window as any).claude.project.readContextFile = () => Promise.resolve({ ok: true, content: '' });
+    const view = render(<Harness />);
+    await waitFor(() => expect(listContext).toHaveBeenCalled());
+    fireEvent.click(await view.findByRole('button', { name: 'Instructions & memories' }));
+    fireEvent.click(await view.findByRole('button', { name: 'Add instructions' }));
+    fireEvent.click(await view.findByRole('button', { name: /^Close/ }));
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Add instructions' })).toBeNull());
+    expect(view.getByText('CLAUDE.md')).toBeTruthy();
   });
 
   // The project list itself failing must say so too.
