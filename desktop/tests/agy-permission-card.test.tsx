@@ -16,7 +16,8 @@ describe('Antigravity permission card', () => {
     respond = vi.fn().mockResolvedValue(true);
     (window as any).claude = { session: { respondToPermission: respond }, remote: { broadcastAction: vi.fn() } };
   });
-  afterEach(() => { cleanup(); delete (window as any).claude; });
+  // An answered card returns focus one tick after it goes; let that tick run while the page still exists.
+  afterEach(async () => { cleanup(); await new Promise((r) => setTimeout(r, 0)); delete (window as any).claude; });
 
   const ask = (suggestions?: string[]): ToolCallState => ({
     id: 'tool-a', toolName: 'Bash', input: { command: 'ls' }, status: 'awaiting-approval', requestId: 'agy-req-1',
@@ -113,7 +114,8 @@ describe('Antigravity permission card', () => {
 });
 
 describe('Antigravity question card', () => {
-  afterEach(() => { cleanup(); delete (window as any).claude; });
+  // An answered card returns focus one tick after it goes; let that tick run while the page still exists.
+  afterEach(async () => { cleanup(); await new Promise((r) => setTimeout(r, 0)); delete (window as any).claude; });
 
   it('is the native question card, and answers by position so two questions worded alike stay apart', async () => {
     const respond = vi.fn().mockResolvedValue(true);
