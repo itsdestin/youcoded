@@ -90,7 +90,8 @@ function inputEvent(v: any): BrowserInputEvent {
       if (typeof v.key !== 'string' || !KEY_NAME.test(v.key)) throw new TypeError('Unknown key');
       return { type: 'key', key: v.key };
     case 'text':
-      if (typeof v.text !== 'string' || !v.text || v.text.length > 10_000) throw new TypeError('text must be a short string');
+      // A bound against nonsense only: a pasted essay or code block must arrive whole.
+      if (typeof v.text !== 'string' || !v.text || v.text.length > 2_000_000) throw new TypeError('text must be a string of at most 2,000,000 characters');
       return { type: 'text', text: v.text };
     default: throw new TypeError('Unknown input');
   }
@@ -225,11 +226,19 @@ export const browserChannels: MainChannelDef[] = [
     // The person browsing from the panel: this one MAY start the browser — they asked.
     handler: (raw) => {
       wire();
-      const payload = raw as { sessionId?: unknown; nav?: unknown; address?: unknown; tab?: unknown; index?: unknown; dialog?: { id?: unknown; ok?: unknown } } | undefined;
+      const payload = raw as { sessionId?: unknown; nav?: unknown; address?: unknown; tab?: unknown; index?: unknown; dialog?: { id?: unknown; ok?: unknown; text?: unknown; closeTab?: unknown }; pick?: { id?: unknown; index?: unknown }; cancelDownload?: unknown } | undefined;
       const sessionId = str(payload?.sessionId, 'sessionId');
       if (payload && 'dialog' in payload) {
         if (typeof payload.dialog?.ok !== 'boolean') throw new TypeError('ok must be true or false');
-        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, dialog: { id: num(payload.dialog.id, 'id'), ok: payload.dialog.ok } });
+        const text = payload.dialog.text;
+        if (text !== undefined && (typeof text !== 'string' || text.length > 100_000)) throw new TypeError('text must be a string');
+        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, dialog: { id: num(payload.dialog.id, 'id'), ok: payload.dialog.ok, ...(text === undefined ? {} : { text }), ...(payload.dialog.closeTab === true ? { closeTab: true } : {}) } });
+      }
+      if (payload && 'cancelDownload' in payload) {
+        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, cancelDownload: num(payload.cancelDownload, 'cancelDownload') });
+      }
+      if (payload && 'pick' in payload) {
+        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, pick: { id: num(payload.pick?.id, 'id'), index: num(payload.pick?.index, 'index') } });
       }
       if (payload && 'zoom' in payload) {
         // The panel's − / + / %: a percent, or 'auto' for the default.

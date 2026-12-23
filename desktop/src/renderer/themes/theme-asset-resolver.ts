@@ -1,5 +1,12 @@
 import type { ThemeDefinition, LoadedTheme, ThemeAppIconVariants } from './theme-types';
 
+// Chromium keeps the picture it already has for an address and never asks again, so a theme whose files
+// changed needs new addresses. Counted here so every later load of that theme keeps the newest one.
+const assetVersions = new Map<string, number>();
+export function bumpAssetVersion(slug: string): void {
+  assetVersions.set(slug, (assetVersions.get(slug) ?? 0) + 1);
+}
+
 /**
 * A relative asset path → theme-asset:// URI. Null for undefined; non-relative values
 * (gradients, colors, URIs) pass through.
@@ -20,7 +27,8 @@ export function resolveAssetPath(value: string | undefined, slug: string): strin
     value.startsWith('https://') ||
     value.startsWith('/')
   ) return value;
-  return `theme-asset://${slug}/${value}`;
+  const version = assetVersions.get(slug);
+  return `theme-asset://${slug}/${value}${version ? `?v=${version}` : ''}`;
 }
 
 /**

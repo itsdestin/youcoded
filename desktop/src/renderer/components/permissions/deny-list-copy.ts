@@ -75,6 +75,16 @@ export function adminStopCopy(): { header: string; subline: string } {
   return { header: HEADERS.admin, subline: `This always asks — ${CLAUSES.admin}` };
 }
 
+/** What an ordinary ask adds under a delete command: the full-auto stop's clause, as a sentence. Null when the
+ *  deny list does not read the command as removing files. */
+export function removesFilesNote(command: string): string | null {
+  const removes = withinLimit(
+    () => DESTRUCTIVE_DENY_LIST.some((rule) => FAMILY_TESTS[0].match(rule.pattern ?? '') && ruleMatches(rule, command)),
+    () => false,
+  );
+  return removes ? `T${CLAUSES.deleting.slice(1)}` : null;
+}
+
 // One limit for the whole list, so its rules share one reading of the command.
 export const fullAutoStopCopy = (command: string | undefined, floorStop?: FloorStop): { header: string; subline: string } =>
   withinLimit(() => stopCopy(command, floorStop), () => stopCopy(undefined, floorStop));
