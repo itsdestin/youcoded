@@ -7,7 +7,6 @@ import { useToastClearance } from '../hooks/useToastClearance';
 import { useChipChoice } from './ChipChoiceStrip';
 import { createQueueDraft } from '../state/queue-draft';
 import { readQueueTransferDraft, saveQueueTransferDraft, updateQueueTransferDraft } from '../state/queue-transfer-storage';
-import { pendingQueueSend } from '../state/pending-queue-send';
 import TerminalToolbar, { consumeCtrlLetter } from './TerminalToolbar';
 import { Button } from './ui';
 import { AttachmentChip } from './AttachmentChip';
@@ -268,8 +267,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const prev = prevSessionRef.current;
     draftStorageSession.current=null;
     if (prev === sessionId) {
-      const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
-      const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
+      const recovered=readQueueTransferDraft(sessionId);
       if(recovered&&draftAuthority.current.snapshot().empty){setText(tokenizeComposeRefs(recovered.text));setAttachments(recovered.files.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));}
       draftStorageSession.current=sessionId;return;
     }
@@ -291,9 +289,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     voiceBaseRef.current = '';
     // WHY: this commit still holds the outgoing state. Do not journal it under the incoming id.
     skipDraftSaveRef.current = true;
-    const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
     const saved = readComposerDraft(`composer:${sessionId}`);
-    const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
+    const recovered=readQueueTransferDraft(sessionId);
     const restored = draftsRef.current.get(sessionId) ?? (saved ? {
       text: saved.text, attachments: (saved.attachments ?? []).map((path) =>
         ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })),
@@ -632,17 +629,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // No focus() on purpose: on a phone that would pop the keyboard up over a button press that was meant to get rid of something.
   useEffect(() => {
     const listener = (e: Event) => {
-      const d = (e as CustomEvent<{ sessionId?: string; text?: string; paths?: string[]; restored?: boolean }>).detail;
+      const d = (e as CustomEvent<{ sessionId?: string; text?: string; paths?: string[]; sendId?: string; restored?: boolean }>).detail;
       if ((!d?.text && !d?.paths?.length) || d.sessionId !== sessionId || d.sessionId !== draftAuthority.current.snapshot().sessionId || !draftAuthority.current.snapshot().empty) return;
       // Restored text carries sent-form reference markers; show them as chips again, not raw marker text.
       setText(tokenizeComposeRefs(d.text ?? ''));
       if(d.paths)setAttachments(d.paths.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));
       // Tells settleSavedQueueSends the words are back on screen, so it may forget its saved copy.
       d.restored = true;
+      // A bubble kept for these words comes down with that: never two copies.
+      if (d.sendId) dispatch({ type: 'SEND_DISCARD', sessionId, sendId: d.sendId });
     };
     window.addEventListener(RESTORE_UNSENT_EVENT, listener);
     return () => window.removeEventListener(RESTORE_UNSENT_EVENT, listener);
-  }, [sessionId]);
+  }, [sessionId, dispatch]);
 
   useEffect(() => {
     const listener = () => {

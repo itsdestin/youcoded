@@ -417,6 +417,8 @@ export type ChatAction =
       attachments?: string[];
       sendId: string;
       note: 'unsure' | 'not-sent';
+      /** 'queue': the host's queue may hold it, and claims the bubble by id. */
+      sendTransport?: 'queue';
     }
   | {
       // `unsure`, `not-sent`, or null (received: no note).
