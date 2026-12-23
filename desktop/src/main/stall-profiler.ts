@@ -21,8 +21,8 @@ const SHORT_PREFIX = 'short-stall-';
 const WINDOW_MS = 10 * 60_000;
 /** How much profile before the first stall a saved file keeps. */
 const SAVE_SPAN_MS = 30_000;
-// The sampler wakes the process on every tick, all day, idle or hidden: 20 ms was about half of an idle app's
-// wake-ups. 50 ms still puts a few samples in a short stall; do not go lower.
+// The sampler wakes the process on every tick, all day, idle or hidden: at 20 ms that was about half of the main
+// process's idle wake-ups. 50 ms still puts two samples in the shortest noted stall; a longer interval would not.
 const SAMPLE_INTERVAL_US = 50_000;
 const MAX_FILES = 10;
 const MAX_BYTES = 50 * 1024 * 1024;
