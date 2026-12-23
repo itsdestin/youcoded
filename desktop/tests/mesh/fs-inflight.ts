@@ -3,7 +3,7 @@
 // calls was still running after the world called itself quiet in 291 of 300 trials), so a virtual-clock step could be taken over file writes that had not finished
 // and a test then looked at state that was about to change.
 // WHY the store's own file door is wrapped instead of an async hook (tried first): an async hook with `init` is called for every promise in the process; the
-// fourteen-device flood test in replicator-catchup then ran for hours at full speed without finishing. Wrapping `Fs` costs nothing per promise and counts exactly what the product writes.
+// fourteen-device flood test (now replicator-late-asker) then ran for hours at full speed without finishing. Wrapping `Fs` costs nothing per promise and counts exactly what the product writes.
 import type { FileLike, Fs } from '../../src/main/mesh/store/fsio';
 
 /** How many calls through the wrapped file doors have started and not finished (all worlds of this test file). */
