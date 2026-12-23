@@ -6,7 +6,7 @@ import * as path from 'path';
 import { MediaLedger } from '../src/main/media/ledger';
 import { MediaAsks } from '../src/main/media/ask';
 import { MediaRunner, FULL_AUTO_BOUNCE, isMediaFullAuto, type MediaRunnerDeps, type FullAutoInput } from '../src/main/media/runner';
-import { MediaAbortError, MediaProviderError } from '../src/main/media/errors';
+import { MediaAbortError, MediaProviderError, MediaKeyError } from '../src/main/media/errors';
 import type { MediaAskFact } from '../src/shared/media-types';
 import type { ProviderConfig } from '../src/shared/provider-types';
 import { pngBytes } from './media-image-fixtures';
@@ -577,6 +577,15 @@ describe('G4: every result ends with one machine line', () => {
     providers.openai.makePicture.mockRejectedValue(new MediaProviderError('not-set-up', 'OpenAI needs this account verified before it will make pictures.', 'HTTP 403'));
     const p = call(); await answer('approve');
     expect(lineOf((await p).text)).toMatchObject({ kind: 'not-set-up', charged: 'none', verify: 'openai' });
+  });
+  it('a rejected key leads to Cloud providers: no verification page, no "not set up for this maker" wording', async () => {
+    rows.google = []; rows.openai = [row('o1', 'openai')]; runner = makeRunner();
+    providers.openai.makePicture.mockRejectedValue(new MediaKeyError('OpenAI', 'HTTP 401: bad key'));
+    const p = call(); await answer('approve'); const r = await p;
+    expect(r.text).toMatch(/^OpenAI didn't accept your key\. Nothing was charged\./);
+    expect(lineOf(r.text)).toMatchObject({ kind: 'not-set-up', charged: 'none' });
+    expect(lineOf(r.text)).not.toHaveProperty('verify');
+    expect(spent().charges).toEqual([]);
   });
   it('an unknown 5xx: kind unknown, may have been charged, with the charge id; a 4xx: unknown but nothing charged', async () => {
     providers.google.makePicture.mockRejectedValueOnce(new MediaProviderError('unknown', 'The service returned an error (HTTP 502).', 'HTTP 502: bad'));

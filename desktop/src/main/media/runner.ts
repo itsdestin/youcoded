@@ -12,7 +12,7 @@ import { createHash } from 'crypto';
 import type { MediaAskMaker, MediaOutcomeLine } from '../../shared/media-types';
 import { formatMediaLine } from '../../shared/media-outcome';
 import { shortMakerName } from '../../shared/media-names';
-import { MediaAbortError, MediaProviderError } from './errors';
+import { MediaAbortError, MediaProviderError, MediaKeyError } from './errors';
 import { DEFAULT_MAKER_ID, DEFAULT_SOUND_MAKER_ID, clampDuration, estimate, estimateSound, estimateVideo, getMaker, getSoundMaker, getVideoMaker, listMakers, listSoundMakers, listVideoMakers, makerIds, soundMakerIds, videoMakerIds, type Maker, type OrModel, type SoundMaker, type VideoMaker } from './catalog';
 import { choosePayingRow } from './account';
 import { formatUsd } from './format';
@@ -490,7 +490,10 @@ export class MediaRunner {
       switch (e.kind) {
         case 'refused': await this.safeRelease(chatKey, chargeId); return err(`The service refused the request, nothing charged. You may suggest different wording; never retry by yourself.${said}`, { kind: 'refused', charged: 'none' });
         case 'out-of-credit': await this.safeRelease(chatKey, chargeId); return err(`${e.message} Nothing was charged. Billing page: ${e.billingUrl ?? 'the service\'s billing page'}.${said}`, { kind: 'out-of-credit', charged: 'none', billing: svc });
-        case 'not-set-up': await this.safeRelease(chatKey, chargeId); return err(`This account isn't set up for ${offer.maker.label} yet. ${e.message} Nothing was charged.${said}`, { kind: 'not-set-up', charged: 'none', ...(svc === 'openai' ? { verify: 'openai' as const } : {}) });
+        case 'not-set-up': await this.safeRelease(chatKey, chargeId); {
+          const badKey = e instanceof MediaKeyError; // the key, not the account: no verification page fixes it
+          return err(`${badKey ? '' : `This account isn't set up for ${offer.maker.label} yet. `}${e.message} Nothing was charged.${said}`, { kind: 'not-set-up', charged: 'none', ...(!badKey && svc === 'openai' ? { verify: 'openai' as const } : {}) });
+        }
         case 'busy': await this.safeRelease(chatKey, chargeId); return err(`${e.message} Nothing was charged. Try again shortly, only if the user asks.${said}`, { kind: 'busy', charged: 'none' });
         default: {
           // 4xx = rejected, so not billed. Anything else may have been.

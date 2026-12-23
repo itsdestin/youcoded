@@ -17,6 +17,13 @@ export class MediaProviderError extends Error {
   }
 }
 
+/** The saved key was turned away. 'not-set-up', so the card offers Cloud providers. */
+export class MediaKeyError extends MediaProviderError {
+  constructor(service: string, serviceDetail: string) {
+    super('not-set-up', `${service} didn't accept your key.`, serviceDetail);
+  }
+}
+
 /** Stopped by AbortSignal (named 'AbortError'). `sent` false = never left, release the charge; true = may be billed,
  *  "unconfirmed". Any abort after fetch() counts as sent. */
 export class MediaAbortError extends Error {
