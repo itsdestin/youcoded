@@ -69,6 +69,7 @@ import { takeCaretAtStart } from './pages/page-prompt-caret';
 import { useStoppableCompaction, useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
 import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
+import { usePendingUploads } from './composer/use-pending-uploads';
 import { takeFirstMessage, useFirstMessagePending, type HeldMessage } from '../state/past-chat-reader';
 import { newSendId } from '../state/send-ids';
 
@@ -577,6 +578,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     attach: (id, path) => changeDraft(id, (d) => ({ text: d.text, attachments: [...new Set([...d.attachments, path])] })),
     insert: (id, words) => changeDraft(id, (d) => ({ text: d.text + words, attachments: d.attachments })),
   });
+  const uploads = usePendingUploads();
+  /** A file that arrives later belongs to the chat it was added in, even if another is shown by then. */
+  const addFilesTo = useCallback((id: string, paths: string[]) => {
+    if (activeSessionRef.current === id) addFiles(paths);
+    else returnToDraftRef.current(id, '', paths);
+  }, [addFiles]);
   const [openPaste, setOpenPaste] = useState<string | null>(null);
   useEffect(() => { setOpenPaste(null); }, [sessionId]);
 
@@ -1023,8 +1030,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useRemeasureOnFontOrWidth(inputRef, autoResize);   // a box measured in a stand-in font kept the wrong height
 
   const send = useCallback((force = false) => {
-    // A long paste is still being saved: sending now would leave it behind.
-    if (longPaste.busy(sessionId)) return;
+    // A long paste or an upload is still on its way: sending now would leave it behind.
+    if (longPaste.busy(sessionId) || uploads.busy(sessionId)) return;
     // Read directly from the DOM element to avoid stale-closure races
     // where paste + immediate Enter outrun React's render cycle
     const currentText = inputRef.current?.value ?? text;
@@ -1064,6 +1071,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   // The phone's terminal view: the line goes straight into the terminal, with no bubble.
   const sendFromTerminalView = () => {
+    if (uploads.busy(sessionId)) return;
     // Ask canSend first: over remote access session:input is refused while the connection is down, and clearing the box
     // then loses the words (R2).
     if (window.claude.session.canSend?.() === false) {
@@ -1096,16 +1104,18 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const chipChoice = useChipChoice(textRef, setText, inputRef, sessionId, text);
 
   const handleAttachClick = useCallback(async () => {
+    let uploaded: (() => void) | undefined;
     try {
-      const paths = await window.claude.dialog.openFile();
+      // Called by a phone or browser once files are picked; a computer's own picker has nothing to upload.
+      const paths = await window.claude.dialog.openFile(() => { uploaded = uploads.start(sessionId); });
       if (paths.length > 0) {
-        addFiles(paths);
+        addFilesTo(sessionId, paths);
       }
     } catch (err) {
       // A console line alone would leave Attach silently doing nothing.
       announceFailed('open the file picker', err);
-    }
-  }, [addFiles]);
+    } finally { uploaded?.(); }
+  }, [addFilesTo, sessionId, uploads.start]);
 
   const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
     if (!e.clipboardData) return;
@@ -1119,12 +1129,14 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // first await (the browser empties clipboardData once the event ends). Desktop ignores it.
     const pastedFile = Array.from(e.clipboardData.items ?? []).find((i) => i.kind === 'file' && i.type.startsWith('image/'))?.getAsFile?.() ?? undefined;
     // The clipboard said it held an image, so "nothing came back" or a rejection is a real failure to report.
+    let uploaded: (() => void) | undefined;
     try {
-      const saved = await window.claude.dialog.saveClipboardImage(pastedFile);
-      if (saved) addFiles([saved]); else if (saved !== undefined) announceFailed('attach the pasted image');
+      const saved = await window.claude.dialog.saveClipboardImage(pastedFile, () => { uploaded = uploads.start(sessionId); });
+      if (saved) addFilesTo(sessionId, [saved]); else if (saved !== undefined) announceFailed('attach the pasted image');
       // undefined = nothing to attach (phone without a readable picture, or an upload that already announced its refusal): silent.
     } catch (err) { announceFailed('attach the pasted image', err); }
-  }, [addFiles, longPaste.take]);
+    finally { uploaded?.(); }
+  }, [addFilesTo, longPaste.take, sessionId, uploads.start]);
 
   // WHY (decisions "Applied from earlier rules"): a file dragged in gets the session-tab drop
   // highlight. Only drags carrying Files light it (a session pill carries none); the depth
@@ -1157,18 +1169,20 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       .map((f) => (pathForFile ? pathForFile(f) : (f as any).path) as string)
       .filter(Boolean);
     if (paths.length > 0) { addFiles(paths); return; }
-    // A browser gives no path: upload instead. Each file goes to the chat it was dropped on, even if another is shown by then.
+    // A browser gives no path: upload instead.
     const upload = window.claude?.dialog?.uploadFile;
-    if (!upload) return;
+    if (!upload || files.length === 0) return;
+    const done = uploads.start(sessionId);
     void (async () => {
-      for (const file of files) {
-        const uploaded = await upload(file);
-        if (!uploaded) continue;
-        if (activeSessionRef.current === sessionId) addFiles([uploaded]);
-        else returnToDraftRef.current(sessionId, '', [uploaded]);
-      }
+      try {
+        for (const file of files) {
+          const uploaded = await upload(file);
+          if (uploaded) addFilesTo(sessionId, [uploaded]);
+        }
+      } catch (err) { announceFailed('attach the file', err); }
+      finally { done(); }
     })();
-  }, [addFiles, sessionId]);
+  }, [addFiles, addFilesTo, sessionId, uploads.start]);
 
   const handleDragOver = useCallback((e: DragEvent) => {
     if (carriesFiles(e)) e.preventDefault();
@@ -1230,7 +1244,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       {chipChoice.strip}
       {!minimal && !compact && <QuickChips onChipTap={chipChoice.onChip} />}
 
-      {(attachments.length > 0 || longPaste.busy(sessionId)) && (
+      {(attachments.length > 0 || longPaste.busy(sessionId) || uploads.busy(sessionId)) && (
         <div className="scroll-mask-x flex gap-2 px-3 py-2 overflow-x-auto">
           {/* The card lives in AttachmentChip.tsx; the mock-up page renders the same component. */}
           {attachments.map((att) => (
@@ -1246,6 +1260,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           {longPaste.busy(sessionId) && (
             <div role="status" className="shrink-0 w-32 h-24 rounded-md border border-edge bg-panel flex items-center justify-center px-2 text-center text-xs text-fg-muted">
               Adding {PASTED_TEXT_LABEL.toLowerCase()}…
+            </div>
+          )}
+          {uploads.busy(sessionId) && (
+            <div role="status" className="shrink-0 w-32 h-24 rounded-md border border-edge bg-panel flex items-center justify-center px-2 text-center text-xs text-fg-muted">
+              Adding file…
             </div>
           )}
         </div>
@@ -1520,7 +1539,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             type="submit"
             size="icon"
             aria-label="Send message"
-            disabled={disabled || sendBlocked || longPaste.busy(sessionId) || (!minimal && !text.trim() && attachments.length === 0)}
+            disabled={disabled || sendBlocked || longPaste.busy(sessionId) || uploads.busy(sessionId) || (!minimal && !text.trim() && attachments.length === 0)}
             className="shrink-0 disabled:opacity-30"
           >
             <svg className="w-4 h-4 text-on-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
