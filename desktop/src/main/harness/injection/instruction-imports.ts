@@ -17,11 +17,44 @@ const MAX_FILE_BYTES = 256 * 1024;
 const MAX_FILES = 40;
 const MAX_TOTAL_BYTES = 1024 * 1024;
 
+// Both strippers are single passes: a lazy regex rescans the rest of the file from every unclosed
+// opener, and a 64 KB run of backticks froze the app for 19 seconds.
+function stripComments(text: string): string {
+  let out = '';
+  let at = 0;
+  for (;;) {
+    const open = text.indexOf('<!--', at);
+    const close = open < 0 ? -1 : text.indexOf('-->', open + 4);
+    if (close < 0) return out + text.slice(at);
+    out += `${text.slice(at, open)} `;
+    at = close + 3;
+  }
+}
+
+/** A code span runs from a run of backticks to the next run of the same length. */
+function stripCodeSpans(block: string): string {
+  const parts = block.split(/(`+)/); // runs at the odd places
+  const closes = new Map<number, number>();
+  const next = new Map<number, number>();
+  for (let i = parts.length - 2; i > 0; i -= 2) {
+    const same = next.get(parts[i].length);
+    if (same !== undefined) closes.set(i, same);
+    next.set(parts[i].length, i);
+  }
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i += 2) {
+    const close = closes.get(i);
+    if (close === undefined) out += parts[i] + parts[i + 1];
+    else { out += ` ${parts[close + 1]}`; i = close; }
+  }
+  return out;
+}
+
 /** Every `@path` a file asks for, in order. Code and HTML comments quote; they do not ask. */
 export function findImports(text: string): string[] {
   let fence: string | null = null;
   const prose: string[] = [];
-  for (const line of text.replace(/<!--[\s\S]*?-->/g, ' ').split('\n')) {
+  for (const line of stripComments(text).split('\n')) {
     const marker = /^\s*(```|~~~)/.exec(line)?.[1];
     if (marker) {
       if (fence === null) fence = marker;
@@ -32,7 +65,7 @@ export function findImports(text: string): string[] {
   const found: string[] = [];
   // Per paragraph, so one stray backtick cannot swallow the rest of the file.
   for (const block of prose.join('\n').split(/\n[ \t\r]*\n/)) {
-    const plain = block.replace(/(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, ' ');
+    const plain = stripCodeSpans(block);
     for (const match of plain.matchAll(/(?:^|\s)@((?:\\ |[^\s\\])+)/g)) {
       const raw = match[1].replace(/\\ /g, ' ').split('#')[0];
       // Claude Code's own first-character rule: a path, never a quote or another @.
@@ -97,7 +130,9 @@ async function look(raw: string, from: string, opts: ImportOptions, depth: numbe
   const home = os.homedir();
   const resolve = (p: string) => (p.startsWith('~/') ? path.join(home, p.slice(2)) : path.resolve(path.dirname(from), p));
   // "See @README.md." ends a sentence, not a file name.
-  const trimmed = raw.replace(/[.,;:!?)\]}'"*_>]+$/, '');
+  let end = raw.length; // a loop for the same reason as the strippers above
+  while (end > 0 && `.,;:!?)]}'"*_>`.includes(raw[end - 1])) end--;
+  const trimmed = raw.slice(0, end);
   let file = resolve(raw);
   for (const candidate of raw === trimmed ? [raw] : [raw, trimmed]) {
     file = resolve(candidate);
