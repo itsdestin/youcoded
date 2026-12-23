@@ -107,6 +107,10 @@ export interface ProjectOptions {
   maxFileBytes?: number;
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
+  /** Test seam: which disk a folder is on. */
+  devOf?: (folder: string) => Promise<number>;
+  /** A folder of the app's own, outside every project: where a save counter is kept that a restored backup of the project cannot roll back. */
+  counterDir?: string;
   /** Does the user's file system fold names (collision check)? Default: Windows and macOS. */
   /** This device cannot write some file names (Windows, the default there; see inbound.ts windowsCannotWrite). A test passes true. */
   windowsNames?: boolean;
@@ -156,7 +160,7 @@ interface State {
   aside?: string[];
   asideWas?: string[];
 }
-type Why = 'blocked' | 'unwritable' | 'unreadable';
+type Why = 'blocked' | 'unwritable' | 'unreadable' | 'missing';
 type Held = Record<string, { base: string; why: Why }>;
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
@@ -195,6 +199,9 @@ interface SendPlan { sent: number; /** resolves to the number of updates that co
 /** What `offer` reports about a project (names and numbers; never contents). `dropped` = in the history but never written to another device's folder (secrets, hidden duplicates); `oversize` = left out for size. */
 export interface ProjectOffer { head: string | null; count: number; files: number; bytes: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
 export interface PumpResult { committed?: string; /** how many files were held back as still being written (nothing was merged this round) */ held?: number; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
+
+/** Has a file been written since? (no content read: size, times and which file it is) */
+const stampOf = (st: fs.Stats | null | undefined): string => (st ? `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}` : '');
 
 /** syncDir for a folder of the person's own: some disks (a phone's shared storage, a network share) cannot flush a folder at all, and that must not stop sync. */
 const flushFolder = (dir: string): Promise<void> => syncDir(dir).catch((e: NodeJS.ErrnoException) => { if (!['EINVAL', 'ENOTSUP', 'EPERM', 'EACCES'].includes(e.code ?? '')) throw e; });
@@ -239,7 +246,7 @@ export class MeshProject {
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
-    this.here = new HereRecord(this.root, path.join(this.meshDir, 'here.json'));
+    this.here = new HereRecord(this.root, path.join(this.meshDir, 'here.json'), o.selfId, o.devOf, o.counterDir && path.join(o.counterDir, o.projectId.replace(/[^\w.-]/g, '_')));
     this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: oldGitFlush, commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
       // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
       extraIgnores: ['!*.key', ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
@@ -457,6 +464,7 @@ export class MeshProject {
     const braked = await this.massDeleteBrake(before);
     if (braked) return { oversize: [], braked };
     this.heldNow = 0; this.heldPaths = new Set();
+    this.here.reload();
     await this.writeHeld();
     await this.retryTrash();
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
@@ -489,7 +497,7 @@ export class MeshProject {
     const held = { ...this.state.held };
     for (const p of keep) {
       if (held[p] || never.has(p) || this.neverHere(p) || await this.cannotTouch(p)) continue;
-      if (!(await this.lstatOrNull(path.join(this.root, p)))) held[p] = { base: '', why: 'unwritable' };
+      if (!(await this.lstatOrNull(path.join(this.root, p)))) held[p] = { base: '', why: 'missing' };
     }
     await this.saveHeld(held);
     return keep;
@@ -502,8 +510,12 @@ export class MeshProject {
     return new Set([...scan.dropped, ...scan.unwritable, ...[...hiddenCopies(await this.entriesOf(commit))].filter((p) => !this.neverHere(p))]);
   }
 
+  /** On a drive mounted inside the project that is not there just now. */
+  away(rel: string): Promise<boolean> { return this.here.away(rel); }
+
   /** THE one check, on the disk as it is now: is this path at or under a shortcut, or a folder that is its own repository? Nothing is ever written or removed there. */
   private async blocked(rel: string): Promise<boolean> {
+    if (await this.here.away(rel)) return true;
     const parts = rel.split('/');
     for (let i = 1; i <= parts.length; i++) {
       const at = path.join(this.root, ...parts.slice(0, i));
@@ -541,6 +553,7 @@ export class MeshProject {
       }
       const full = path.join(this.root, rel);
       let st = await this.lstatOrNull(full);
+      let seen = stampOf(st); let seenOid = '';
       if (st?.isDirectory()) {
         // an empty folder gives way; one with things in it keeps the name (the next save records that), and the incoming version goes beside it
         try { await fs.promises.rmdir(full); st = null; } catch (e) {
@@ -552,17 +565,25 @@ export class MeshProject {
       }
       if (st) {
         if (await isUnreadable(full)) return 'unreadable';
-        const cur = await this.blobIdOfFile(full);
-        if (cur === next.oid) { if (next.mode === '100755') await fs.promises.chmod(full, 0o755); return 'written'; } // already there (a re-run after a crash)
+        const cur = await this.blobIdOfFile(full); seenOid = cur;
+        if (cur === next.oid) { if (next.mode === '100755') await fs.promises.chmod(full, 0o755); await this.here.wrote(rel); return 'written'; } // already there (a re-run after a crash)
         // WHY move aside: an untracked local file has this name. "An import never overwrites an existing path": the local bytes are kept under a copy name (by rename, so there is no moment when
         // they exist nowhere) and the incoming version takes the name
         if (cur !== base) {
           if (keepEdit && base) return 'kept';
           if (await this.keptOnlyHere(rel)) return 'blocked';
-          copies.push(await this.moveAside(rel));
+          copies.push(await this.moveAside(rel)); seen = ''; seenOid = '';
         }
       }
-      await this.writeBlob(rel, next.oid, next.mode);
+      // WHY looked at again once the new content is ready: a person may have saved the file since the look above. Both are kept. A save in the instant between this look and the rename is still replaced.
+      const stillSafe = async (): Promise<boolean> => {
+        const now = await this.lstatOrNull(full);
+        if (!now?.isFile() || stampOf(now) === seen || [next.oid, seenOid].includes(await this.blobIdOfFile(full))) return true;
+        if (await this.keptOnlyHere(rel)) return false;
+        copies.push(await this.moveAside(rel)); return true;
+      };
+      if (!(await this.writeBlob(rel, next.oid, next.mode, stillSafe))) return 'blocked';
+      await this.here.wrote(rel);
       return 'written';
     } catch (e) {
       // this one path cannot be read or written here (no permission, in use, a name too long): it waits. Anything else (a full disk, the folder gone) still stops the round and is said.
@@ -595,6 +616,7 @@ export class MeshProject {
       const done = !e || never.has(rel) || this.neverHere(rel) ? 'written' : await this.put(rel, e, base, false, copies);
       if (done === 'written' || done === 'kept') delete held[rel]; else held[rel] = { base, why: done };
     }
+    await this.here.save();
     await this.saveHeld(held);
     if (copies.length) this.emit({ type: 'merged', project: this.o.projectId, copies });
   }
@@ -606,6 +628,7 @@ export class MeshProject {
     const waiting = Object.entries(this.state.toTrash ?? {});
     if (!waiting.length) return;
     for (const [rel, oid] of waiting) {
+      if (await this.here.away(rel)) continue;   // it goes when its disk is back
       if ((await this.stillIs(rel, oid)) && !(await this.blocked(rel))) {
         if ((await this.removeFile(rel)) === 'left') continue;
         await this.pruneEmptyDirs(path.dirname(path.join(this.root, rel)));
@@ -701,7 +724,7 @@ export class MeshProject {
     // (a file still waiting for the trash is left out only while it is still the deleted version: changed since, it is the person's new file)
     const waiting: string[] = [];
     for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if (await this.stillIs(rel, oid)) waiting.push(rel);
-    return [...r, ...waiting, ...Object.keys(this.state.held ?? {}), ...(head ? await this.notOnDisk(head) : [])];
+    return [...r, ...waiting, ...Object.keys(this.state.held ?? {}), ...(head ? await this.notOnDisk(head) : []), ...(await this.here.awayFolders())];
   }
 
   /** Before ANY write under the project folder: it is there and it is this project's. WHY (fourth live run, E2): a write with "create the folders on the way" brought a renamed-away project folder back to life as a stub holding only hidden bits, which then looked like a different folder and could not be renamed back. */
@@ -856,7 +879,7 @@ export class MeshProject {
 
   private tmpCounter = 0;
   /** Write one blob into the folder atomically: temp file in our own folder (same file system), then rename. */
-  private async writeBlob(rel: string, oid: string, mode: string): Promise<void> {
+  private async writeBlob(rel: string, oid: string, mode: string, stillSafe?: () => Promise<boolean>): Promise<boolean> {
     const bytes = (await this.sgit.bytes(['cat-file', 'blob', oid])).out;
     const tmpDir = path.join(this.meshDir, 'tmp');
     await this.rootStill(); await this.gone(() => ensureDirOne(tmpDir));
@@ -867,8 +890,10 @@ export class MeshProject {
     try { await h.writeFile(bytes); await h.datasync(); } finally { await h.close(); }
     const full = path.join(this.root, rel);
     await this.gone(() => this.mkdirBelowRoot(path.dirname(full)));
+    if (stillSafe && !(await stillSafe())) { await fs.promises.rm(tmp, { force: true }); return false; }
     await fs.promises.rename(tmp, full);
     await flushFolder(path.dirname(full));
+    return true;
   }
 
   private async freeCopyPath(rel: string): Promise<string> {
@@ -957,6 +982,7 @@ export class MeshProject {
       const was = held[c.path]?.base || c.base; delete held[c.path];
       const full = path.join(this.root, c.path);
       try {
+        if (await this.here.away(c.path)) { if (was) toTrash[c.path] = was; continue; }
         if (await this.blocked(c.path)) continue;
         const st = await this.lstatOrNull(full);
         if (await isUnreadable(full)) { keptLocal.push(c.path); continue; }
@@ -972,6 +998,7 @@ export class MeshProject {
       if (done === 'written' || done === 'kept') delete held[c.path]; else held[c.path] = { base, why: done };
       if (done === 'kept') keptLocal.push(c.path);
     }
+    await this.here.save();
     // WHY saved before the history moves: from then on the next save must know these are waiting, not deleted
     this.state.toTrash = toTrash;
     await this.saveHeld(held);

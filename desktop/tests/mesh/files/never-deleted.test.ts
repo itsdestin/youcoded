@@ -29,6 +29,8 @@ async function run(seed: number, nDev: number, steps: number, hard = false): Pro
   const folding = hard ? names[1] : null;
   const log: string[] = [];
   const made = new Set<string>(); const deleted = new Set<string>();
+  // deletions the app has saved, of files nobody edited: these must still be gone at the end
+  const saved = new Set<string>(); const edited = new Set<string>();
   const unblock: Array<() => void> = [];
   let armed: { n: string; point: string } | null = null;
   const restart = async (n: string): Promise<void> => {
@@ -52,8 +54,14 @@ async function run(seed: number, nDev: number, steps: number, hard = false): Pro
     }
     else if (kind === 'write') add(n);
     else if (kind === 'step') { await step(); log.push('step'); }
-    else if (kind === 'edit' && here.length) { const rel = pick(here); try { fs.appendFileSync(path.join(root(w, n), rel), 'more\n'); log.push(`${n} edits ${rel}`); } catch { /* blocked */ } }
-    else if (kind === 'delete' && here.length) { const rel = pick(here); try { w.rm(n, rel); deleted.add(rel); log.push(`${n} DELETES ${rel}`); } catch { /* blocked */ } }
+    else if (kind === 'edit' && here.length) { const rel = pick(here); try { fs.appendFileSync(path.join(root(w, n), rel), 'more\n'); edited.add(rel); log.push(`${n} edits ${rel}`); } catch { /* blocked */ } }
+    else if (kind === 'delete' && here.length) { const rel = pick(here); try { w.rm(n, rel); deleted.add(rel); log.push(`${n} DELETES ${rel}`); } catch { continue; /* blocked */ }
+      if (r() < 0.5) {
+        try { await w.devs.get(n)!.project.pump(); } catch (e) { if ((e as Error).message !== 'stopped') throw e; for (const x of names) await restart(x); }
+        const tree = w.git(n, ['ls-tree', '-r', '--name-only', 'HEAD']).split('\n');
+        if (!tree.includes(rel)) { saved.add(rel); log.push(`(saved: ${rel} is deleted)`); }
+      }
+    }
     else if (kind === 'restart') { await restart(n); log.push(`${n} restarts`); }
     else if (kind === 'lose') {
       const what = pick(['state.json', 'here.json', 'journal.json', '', 'index']);
@@ -103,6 +111,9 @@ async function run(seed: number, nDev: number, steps: number, hard = false): Pro
   const holds = (n: string, rel: string): boolean => fs.existsSync(path.join(root(w, n), rel)) || (n === folding && listFiles(root(w, n)).some((f) => f.toLowerCase() === rel.toLowerCase()));
   for (const rel of made) if (!deleted.has(rel)) for (const n of names) if (!holds(n, rel)) missing.push(`${n} lacks ${rel}`);
   expect(missing, `seed ${seed}, ${nDev} devices:\n${log.join('\n')}`).toEqual([]);
+  const returned: string[] = [];
+  for (const rel of saved) if (!edited.has(rel)) for (const n of names) if (listFiles(root(w, n)).includes(rel)) returned.push(`${n} still has ${rel}`);
+  expect(returned, `seed ${seed}, ${nDev} devices:\n${log.join('\n')}`).toEqual([]);
 }
 
 const SEED0 = Number(process.env.MESH_SEED ?? 1);

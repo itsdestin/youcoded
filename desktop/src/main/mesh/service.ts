@@ -1823,7 +1823,7 @@ export class MeshService {
   private startFilesNow(link: Link): void {
     const selfHex = toHex(this.id.deviceId);
     this.#files = new MeshFilesTransport({
-      deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(), trash: this.o.trashItem,
+      deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(), trash: this.o.trashItem, counterDir: path.join(this.dir, 'files', 'seen'),
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
       peers: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on

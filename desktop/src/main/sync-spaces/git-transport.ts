@@ -147,7 +147,7 @@ const excludeLineFor = (rel: string) => '/' + rel.replace(/[\\*?[\]!#]/g, '\\$&'
 const pathFromExcludeLine = (line: string) => line.slice(1).replace(/\\(.)/g, '$1');
 
 /** Something that never travels between devices: a shortcut (link), or a folder that is a git repository of its own. */
-export interface LeftOut { path: string; why: 'link' | 'repository' | 'unreadable' | 'blocked' | 'unwritable' }
+export interface LeftOut { path: string; why: 'link' | 'repository' | 'unreadable' | 'blocked' | 'unwritable' | 'missing' }
 /** What one path can fail with without anything being wrong with the rest. */
 export const CANNOT_HERE = new Set(['EACCES', 'EPERM', 'EBUSY', 'EROFS', 'ENOTDIR', 'EISDIR', 'ENOTEMPTY', 'EEXIST', 'ENAMETOOLONG', 'ELOOP']);
 /** Is there something at this path that cannot be read here (no permission, held by another program)? Asked by opening it, not by reading git's words. */
@@ -954,17 +954,15 @@ export class GitTransport implements SyncTransport {
     if (!this.keepEntries || (await this.git(space, ['rev-parse', '-q', '--verify', 'HEAD'])).code !== 0) return;
     const gone = await this.git(space, ['diff', '--cached', '--name-only', '--diff-filter=D', '--no-renames', '-z', 'HEAD']);
     this.assertLocalOk(space, 'diff', gone);
-    const list = gone.stdout.split('\0').filter(Boolean);
+    // (what the Personal share took out of its history on purpose stays out)
+    const list = gone.stdout.split('\0').filter((p) => p && !(space.kind === 'personal' && isPersonalKeptHere(p)));
     if (!list.length) return;
-    const keep = new Set(await this.keepEntries(list));
-    if (!keep.size) return;
-    const tree = await this.git(space, ['ls-tree', '-r', '-z', 'HEAD']);
-    this.assertLocalOk(space, 'ls-tree', tree);
-    for (const rec of tree.stdout.split('\0')) {
-      const tab = rec.indexOf('\t'); const rel = rec.slice(tab + 1);
-      if (tab < 0 || !keep.has(rel)) continue;
-      const [mode, , oid] = rec.slice(0, tab).split(' ');
-      this.assertLocalOk(space, 'update-index', await this.git(space, ['update-index', '--add', '--replace', '--cacheinfo', `${mode},${oid},${rel}`]));
+    const keep = await this.keepEntries(list);
+    // WHY in groups: one git call each was minutes for a folder of thousands; names go on the command line, which Windows limits to about 32,000 characters
+    for (let i = 0; i < keep.length;) {
+      const group: string[] = [];
+      for (let chars = 0; i < keep.length && group.length < 200 && (!group.length || chars + keep[i].length < 16_000); i++) { group.push(keep[i]); chars += keep[i].length + 3; }
+      this.assertLocalOk(space, 'reset', await this.git(space, ['reset', '-q', 'HEAD', '--', ...group]));
     }
   }
 
