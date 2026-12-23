@@ -14,6 +14,7 @@ import { isWatchedChat } from '../state/watch-state';
 import { getCapabilities } from '../platform';
 import { originalFileName } from '../../shared/upload-name';
 import { plainMessage } from '../utils/ipc-error';
+import { showAttachedFile } from '../state/attached-file-store';
 import { whenEditsSaved } from '../components/artifact-views/dirty-editor-guard';
 
 export interface OpenFilepathCtx {
@@ -25,6 +26,8 @@ export interface OpenFilepathOptions {
   // Default true: open the drawer up front so a click answers at once. False (auto-open nobody
   // clicked): open only once a match is found, or it shows the file LIST; a miss does nothing.
   drawerOpensImmediately?: boolean;
+  // Set by a message's own attachment chip: that message's time, so the version attached then is what opens.
+  at?: number;
 }
 
 // Stale-tap guard: a slow lookup must not replace a file tapped later. Each TAP takes a
@@ -33,8 +36,8 @@ const latestTapBySession = new Map<string, number>();
 const tapInFlightBySession = new Map<string, number>();
 let tapSerial = 0;
 
-// `copy`: this computer holds the file as it was attached to a message on one of the person's devices; `gone`: nothing is at the path itself.
-type MeshCopy = { copy?: string; gone?: boolean };
+// `copy`: this computer holds the file as it was attached to a message; `use`: open that rather than the path (nothing is there, or it has changed since that message).
+type MeshCopy = { copy?: string; use?: boolean };
 type HostAnswer =
   | ({ ok: true; artifact: ArtifactRecord } & MeshCopy)
   // searchedNearby / elsewhere: the host also looked beside this chat's files for a short path.
@@ -71,7 +74,7 @@ async function askHost(
     const elsewhere = Array.isArray(res.elsewhere) ? res.elsewhere.filter((p: unknown): p is string => typeof p === 'string' && p.length > 0) : [];
     return { kind: 'answer', answer: {
       ok: false, error: res.error,
-      ...(typeof res.copy === 'string' ? { copy: res.copy, gone: res.gone === true } : {}),
+      ...(typeof res.copy === 'string' ? { copy: res.copy, use: res.use === true } : {}),
       ...(res.searchedNearby === true ? { searchedNearby: true } : {}),
       ...(elsewhere.length > 0 ? { elsewhere } : {}),
     } };
@@ -105,16 +108,21 @@ function describeRefusal(error: string, name: string): string {
 }
 
 // WHY the system's own opener (which shows a program or script in its folder and never runs it): the copy sits in the app's own data folder, not in any project.
+// A phone or browser has no such opener: the app's own viewer reads the copy there.
 async function openCopy(copy: string, failed: (message: string) => void, name: string): Promise<void> {
+  if (!getCapabilities().openInOs) { showAttachedFile({ path: copy, name }); return; }
   const err = await window.claude.shell.openPath(copy);
   if (err) failed(`Couldn’t open ${name}: ${err}`);
 }
-/** Open the travelled copy of an attached file, if this computer holds one. WHY the empty folder: the lookup then reads nothing at `path` itself, which may be another device's. */
-async function openAttachedCopy(path: string): Promise<boolean> {
+/** Open the copy of an attached file, if this computer holds one that should be opened. WHY an empty folder for a watched or saved chat: nothing at `path` itself, which may be
+ *  another device's, is then looked at. `at`: the message whose chip was tapped. */
+async function openAttachedCopy(path: string, o: { sessionId: string; root?: string; at?: number; failed: (message: string) => void; name: string }): Promise<boolean> {
   const resolvePath = (window.claude as any)?.artifacts?.resolvePath;
   if (typeof resolvePath !== 'function') return false;
-  const res = await Promise.resolve(resolvePath('', path)).catch(() => null /* benign: no copy to offer: the screen says what it always says */);
-  return typeof res?.copy === 'string' && (await window.claude.shell.openPath(res.copy)) === '';
+  const res = await Promise.resolve(resolvePath(o.root ?? '', path, o.sessionId, o.at)).catch(() => null /* benign: no copy to offer: the screen says what it always says */);
+  if (typeof res?.copy !== 'string' || res.use !== true) return false;
+  await openCopy(res.copy, o.failed, o.name);
+  return true;
 }
 
 export async function openFilepath(
@@ -127,12 +135,16 @@ export async function openFilepath(
   const drawerOpensImmediately = options?.drawerOpensImmediately ?? true;
   // A chat another device runs: the path is THAT device's, so nothing here may look it up, record it or read it on this one (a same-named local file would be shown in its place).
   // A click still opens the files panel, which says plainly that this lives on the other device (SessionDrawer.tsx); an auto-open nobody clicked does nothing.
-  // The one exception: a file attached to a message, whose copy this computer holds.
-  if (isWatchedChat(sessionId)) {
-    if (drawerOpensImmediately && !(await openAttachedCopy(path))) ctx.dispatch({ type: 'DRAWER_OPENED', sessionId });
-    return;
-  }
   const name = originalFileName(path.replace(/[\\/]+$/, '')) || path;
+  const watched = isWatchedChat(sessionId);
+  // A failure to open a copy is said in the files panel, like any other.
+  const copyFailed = (message: string) => { ctx.dispatch({ type: 'DRAWER_OPENED', sessionId }); ctx.dispatch({ type: 'PILL_RESOLVE_FAILED', sessionId, message }); };
+  const cwdNow = ctx.state.sessionCwd?.[sessionId];
+  // The exception to the rule above: a file attached to a message, whose copy this computer holds. Asked first for a message's own chip (the panel's list would open the file
+  // as it is now), and for a watched or saved chat, which has nothing else to open.
+  if (drawerOpensImmediately && (watched || !cwdNow || options?.at !== undefined)
+    && (await openAttachedCopy(path, { sessionId, root: watched ? '' : cwdNow, at: options?.at, failed: copyFailed, name }))) return;
+  if (watched) { if (drawerOpensImmediately) ctx.dispatch({ type: 'DRAWER_OPENED', sessionId }); return; }
 
   let token: number;
   if (drawerOpensImmediately) {
@@ -192,8 +204,7 @@ export async function openFilepath(
     // Nothing matched: ARTIFACTIFY, the only path that persists a new record.
     // `unrecordable` is what is known about a path that cannot be
     // recorded. Without a root there is nothing to resolve.
-    // (a saved chat being read has no folder, and its attached files may still be here)
-    if (!cwd) { if (!(drawerOpensImmediately && await openAttachedCopy(path))) failed('YouCoded doesn’t know which folder this conversation is in.'); else dispatch({ type: 'PILL_ERROR_CLEARED', sessionId }); return; }
+    if (!cwd) { failed('YouCoded doesn’t know which folder this conversation is in.'); return; }
     const folder: string = cwd;
 
     // `target` is the file to record when it is not the tapped text (the absolute location the
@@ -261,7 +272,7 @@ export async function openFilepath(
       }
       if (lookup.kind === 'answer') {
         const answer = lookup.answer;
-        if (answer.copy && answer.gone && drawerOpensImmediately) {
+        if (answer.copy && answer.use && drawerOpensImmediately) {
           await openCopy(answer.copy, failWith, name);
           dispatch({ type: 'PILL_ERROR_CLEARED', sessionId });
           return;
@@ -328,12 +339,12 @@ export async function openFilepath(
   }
 }
 
-export function useOpenFilepath(sessionId: string): (path: string) => Promise<void> {
+export function useOpenFilepath(sessionId: string): (path: string, at?: number) => Promise<void> {
   // Optional: the buddy window and sandbox have no ArtifactProvider (click is a no-op). Read
   // the store at click time, so file pills do not redraw on every artifact change.
   const store = useArtifactStoreOptional();
-  return useCallback(async (path: string) => {
+  return useCallback(async (path: string, at?: number) => {
     if (!store) return;
-    await openFilepath({ state: store.getState(), dispatch: store.dispatch }, sessionId, path);
+    await openFilepath({ state: store.getState(), dispatch: store.dispatch }, sessionId, path, at === undefined ? undefined : { at });
   }, [store, sessionId]);
 }

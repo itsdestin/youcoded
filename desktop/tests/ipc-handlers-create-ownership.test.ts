@@ -497,9 +497,9 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
     it('a chat started here with files attached on another device tells the assistant where they are, keeping the move\'s own note', async () => {
-      setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => ({ note: 'BACK' }), localFolder: async (d: string) => d, attachedNote: async (k: string, id: string) => `${k} ${id} files` } as never);
-      const { createSession } = await runSessionCreate({ provider: 'native', resumeSessionId: 'att-1', cwd: '/tmp', name: 'x', skipPermissions: false });
-      expect(createSession.mock.calls.at(-1)![0]).toMatchObject({ contextNote: 'BACK\n\nnative att-1 files' });
+      setActiveMeshUi({ restoreBeforeStart: async () => {}, chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: async () => ({ note: 'BACK' }), localFolder: async (d: string) => d, attachedNote: async (k: string, id: string) => ({ note: `${k} ${id} files`, dir: '/mesh/att' }) } as never);
+      const { createSession } = await runSessionCreate({ provider: 'native', resumeSessionId: 'att-1', cwd: '/tmp', name: 'x', skipPermissions: false, readDirs: ['/from/a/screen'] });
+      expect(createSession.mock.calls.at(-1)![0]).toMatchObject({ contextNote: 'BACK\n\nnative att-1 files', readDirs: ['/mesh/att'] });
     });
 
     it('a project copied to a different place on this device: the start asks about THAT place (here), and the session opens there, not in the other device\'s path', async () => {

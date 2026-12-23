@@ -30,6 +30,7 @@ import {
 } from '../artifacts/read-service';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { remoteChats } from '../mesh-remote-chats';
+import { MESH_CHAT_KINDS } from '../../shared/mesh-chat-kind';
 import { isVisitor, refuseUnknownRoot, refuseUnknownProject, refuseUnseenRecording } from './file-gates';
 import { originalFileName } from '../../shared/upload-name';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
@@ -72,13 +73,21 @@ const toCanonicalAbs = (projectRoot: string, p: string): string => {
 const watchedSenders = new Set<number>();
 
 /** A file attached to a message on another device (or since swept from this one's temp folder) is named in the chat by its old path; the copy the Mesh holds is offered beside the
- *  ordinary answer. Never to a visiting phone or browser: it names files in this computer's own data folder. */
-async function withAttachedCopy<T extends object>(ctx: MainChannelCtx, root: unknown, filePath: string, answer: T): Promise<T | (T & { copy: string; gone: boolean })> {
-  if (isVisitor(ctx) || typeof filePath !== 'string') return answer;
-  const copy = await activeMeshUi()?.attachmentCopy(filePath);
-  if (!copy) return answer;
+ *  ordinary answer. A phone or browser reads the copy like any file (private names are still refused at the read). `chats`: only that chat's own copies. */
+async function withAttachedCopy<T extends object>(ctx: MainChannelCtx, root: unknown, filePath: string, asked: { at?: unknown; sessionId?: unknown }, answer: T): Promise<T | (T & { copy: string; use: boolean })> {
+  if (typeof filePath !== 'string') return answer;
   // no folder = the asker wants only the copy (a watched or saved chat): the path itself is not looked at
-  return { ...answer, copy, gone: !root || (await fs.promises.stat(filePath).then(() => false, () => true /* benign: not here: that is the point */)) };
+  const found = await activeMeshUi()?.attachmentCopy(filePath, { at: typeof asked.at === 'number' ? asked.at : undefined, chats: chatsOf(ctx, asked.sessionId), lookAtPath: !!root });
+  return found ? { ...answer, ...found } : answer;
+}
+
+/** The ids the chat in a window may be kept under in the Mesh. Undefined: the asker named none. */
+function chatsOf(ctx: MainChannelCtx, sessionId: unknown): string[] | undefined {
+  const ui = activeMeshUi(); if (!ui || typeof sessionId !== 'string' || !sessionId) return undefined;
+  const watched = remoteChats();
+  if (watched?.owns(sessionId)) { const chat = ui.chatOfVersion(watched.versionOf(sessionId) ?? ''); return chat ? [chat] : []; }
+  const id = sessionId.replace(/^preview:/, '');      // a saved chat being read
+  return MESH_CHAT_KINDS.map((kind) => ui.chatKeyFor(kind, conversationIdFor(ctx, id) ?? id));
 }
 
 /** The file an import would write: it can replace one already there. */
@@ -133,10 +142,12 @@ export const artifactsChannels: MainChannelDef[] = [
     remoteOnError: readFailure,
     remoteGuard: async (p, ctx) => {
       if (typeof p?.path !== 'string' || p.path.length === 0) return badRequest;
+      // no folder: only a kept copy of an attached file is looked up, never the path
+      if (p.projectRoot === '') return undefined;
       return (await refuseUnknownRoot(p.projectRoot, ctx, { records: true })) ?? undefined;
     },
-    handler: async ({ projectRoot, path: filePath, sessionId }, ctx) =>
-      withAttachedCopy(ctx, projectRoot, filePath, await resolveArtifactPath(projectRoot, filePath, {
+    handler: async ({ projectRoot, path: filePath, sessionId, at }, ctx) =>
+      withAttachedCopy(ctx, projectRoot, filePath, { at, sessionId }, projectRoot === '' ? { ok: false as const, error: 'not-found' } : await resolveArtifactPath(projectRoot, filePath, {
         refusePrivate: isVisitor(ctx),
         // A path relative to a folder the assistant `cd`d into is also tried beside this chat's files.
         ...(typeof sessionId === 'string' && sessionId

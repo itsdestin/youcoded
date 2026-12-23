@@ -87,6 +87,8 @@ export interface CreateSessionOpts {
   talkOnly?: { transcriptCwd: string | null };
   /** Text added to the assistant's instructions for this one start (talk-only and "files are back" notes; mesh/talk-only-words.ts). Never written into the chat. */
   contextNote?: string;
+  /** Folders Claude Code may read without asking, for this one start (a chat's attached files). Set by the app's start path only. */
+  readDirs?: string[];
 }
 
 /** The user's own shell for provider 'shell'; PowerShell on Windows, which has no $SHELL. */
@@ -410,6 +412,8 @@ export class SessionManager extends EventEmitter {
       const prompts = [appendPrompt && !box ? appendPrompt : '', opts.contextNote ?? ''].filter(Boolean);
       if (prompts.length) args.push('--append-system-prompt', prompts.join('\n\n'));
       if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
+      // WHY a Read rule and not --add-dir: that makes a folder a place the chat may also edit. `Read(//…)` is an absolute path (C:\x is //c/x); nothing is written to anyone's settings.
+      for (const dir of opts.readDirs ?? []) allowedToolNames.push(`Read(/${dir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`)}/**)`);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
       // The doc-comments queue starts and stops in ipc-handlers.ts, not here (its watcher would leak in tests).
     }

@@ -51,7 +51,7 @@ export default React.memo(function UserMessage({ message, sessionId, showTimesta
     const p = attachments[i];
     if (!text.startsWith(p)) break;
     text = text.slice(p.length).replace(/^ /, '');
-    attachmentPills.push(isRecordingPath(p) ? <RecordingBubbleBox key={`a${i}`} path={p} /> : <FilepathToken key={`a${i}`} path={p} sessionId={sessionId} />);
+    attachmentPills.push(isRecordingPath(p) ? <RecordingBubbleBox key={`a${i}`} path={p} /> : <FilepathToken key={`a${i}`} path={p} sessionId={sessionId} attachedAt={message.timestamp} />);
     if (i < attachments.length - 1 || text.length > 0) attachmentPills.push(' ');
   }
 
