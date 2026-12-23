@@ -28,7 +28,7 @@ export const skillsChannels: MainChannelDef[] = [
       const { skillProvider, sessionManager } = skillsDeps();
       const install = () => skillProvider.install(id);
       // A phone's press does not open a password window on the computer: nobody may be there to see it.
-      const result = ctx.remote ? await install() : await skillProvider.gettingGitIfMissing(install);
+      const result = ctx.door === 'remote' ? await install() : await skillProvider.gettingGitIfMissing(install);
       // So Claude Code discovers the new plugin.
       if (result.status === 'installed' && result.type === 'plugin') sessionManager.broadcastReloadPlugins();
       return result;
@@ -67,7 +67,7 @@ export const skillsChannels: MainChannelDef[] = [
     handler: async ({ id }, ctx) => {
       const { skillProvider, sessionManager } = skillsDeps();
       const update = () => skillProvider.update(id);
-      const result = ctx.remote ? await update() : await skillProvider.gettingGitIfMissing(update);
+      const result = ctx.door === 'remote' ? await update() : await skillProvider.gettingGitIfMissing(update);
       if (result.ok) sessionManager.broadcastReloadPlugins();
       return result;
     },
