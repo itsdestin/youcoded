@@ -219,6 +219,20 @@ describe('RemoteGate', () => {
       expect(screen.getByText('THE APP')).toBeTruthy();
     });
 
+    // The computer pauses password checks after wrong tries or when busy: that passes, so the phone keeps trying.
+    it('a computer pausing sign-ins: keeps trying instead of giving up on it', async () => {
+      const { rememberLastComputer } = await import('../src/renderer/last-computer');
+      rememberLastComputer('100.64.1.2', 9900);
+      const f = fakeShim({ savedKey: false });
+      (f.shim.connectToHost as any).mockRejectedValue(Object.assign(new Error('too-many-attempts'), { signInFailure: { kind: 'refused', reason: 'too-many-attempts' } }));
+      await mountAndroid(f);
+      await waitFor(() => expect(screen.getByText('Home PC isn’t taking sign-ins right now')).toBeTruthy());
+      expect(screen.queryByText('THE APP')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Use this phone only' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(f.shim.connectToHost).toHaveBeenCalledTimes(2);
+    });
+
     it('an asleep computer: says so, keeps trying, and the phone alone is one tap away', async () => {
       const { rememberLastComputer, lastComputer } = await import('../src/renderer/last-computer');
       rememberLastComputer('100.64.1.2', 9900);
