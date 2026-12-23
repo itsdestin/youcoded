@@ -8,6 +8,7 @@ import { requestFindRewalk } from './artifact-find-bridge';
 import { CommentableDocument } from '../comments/CommentableDocument';
 
 import { convertDocx, DocxConvertTimeoutError } from './docx-convert-jobs';
+import { useOfficeAvailable } from '../office/office-availability';
 
 export function DocxView({ absolutePath, path, commentsMode, onOpenComments, focusThreadId, projectRoot }: ArtifactViewProps) {
   // BinaryContent owns the byte read and remounts per file.
@@ -100,6 +101,8 @@ function DocxContent({ bytes, absolutePath, path, commentsMode, onOpenComments, 
     return () => { cancelled = true; job.cancel(); };
   }, [bytes]);
 
+  const office = useOfficeAvailable();
+
   // Only the 60-second limit has a known cause, so only it gets the extra sentence.
   if (parseError) {
     return timedOut
@@ -110,6 +113,12 @@ function DocxContent({ bytes, absolutePath, path, commentsMode, onOpenComments, 
 
   return (
     // .doc-html (globals.css) styles the converted elements with theme tokens.
+    <div className="h-full flex flex-col">
+    {/* Said in words: without it, lost colours and centring read as a damaged file. */}
+    <div className="shrink-0 px-3 py-1.5 text-2xs text-fg-muted border-b border-edge-dim">
+      Plain preview: layout and colours are not shown.{office ? ' Press Edit to see the real page.' : ''}
+    </div>
+    <div className="flex-1 min-h-0">
     <CommentableDocument
       path={path}
       commentsMode={commentsMode}
@@ -123,5 +132,7 @@ function DocxContent({ bytes, absolutePath, path, commentsMode, onOpenComments, 
     >
       <DrawnDocument doc={doc} onDone={onDrawn} />
     </CommentableDocument>
+    </div>
+    </div>
   );
 }

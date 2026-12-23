@@ -9,6 +9,8 @@ import { randomUUID } from 'crypto';
 import * as which from 'which';
 import { z } from 'zod';
 import { defineTool } from './registry';
+import { copyBeforeDelete, namedDeleteTargets, safetyCopyNote } from './delete-safety-copy';
+import * as os from 'os';
 import { workspaceRootMissHint } from './guards';
 import { spillDirFor, sweepOldSpillFilesOnce, writeSpillCapped } from './spill-paths';
 import { takeHeadLines, takeTailLines } from './truncate';
@@ -440,7 +442,19 @@ export const BashTool = defineTool({
       };
     }
 
-    return new Promise((resolve) => {
+    // A copy of what the command names for deletion, taken before it runs. A background command is left
+    // out: nothing says when its files go, so nothing could be listed.
+    const versions = ctx.services?.fileVersions;
+    const doomed = versions?.recordDeleted ? namedDeleteTargets(args.command, { cwd: startCwd, home: os.homedir() }) : [];
+    const safety = doomed.length > 0
+      ? await copyBeforeDelete(doomed, async (file, bytes) => (await versions!.keep(file, bytes, ctx.sessionId, 'deleted')) === true)
+      : null;
+    if (safety && ctx.signal.aborted) {
+      wipeAdminUpfront(); // nothing was spawned
+      return { text: 'Stopped before the command ran.', isError: true };
+    }
+
+    const ran = new Promise<ToolResultPayload>((resolve) => {
       // spawn() throws SYNCHRONOUSLY on a non-directory path prefix, before 'error' can attach.
       // Real start time, for the hand-off's "still running after N".
       const startedAt = Date.now();
@@ -840,6 +854,15 @@ export const BashTool = defineTool({
       };
       child.once('exit', onExit);
     });
+    if (!safety) return ran;
+    const payload = await ran;
+    const copies = await safety.settle();
+    const listed = copies.deleted.length === 0 || await versions!.recordDeleted!(ctx.cwd, copies.deleted, ctx.sessionId);
+    const note = safetyCopyNote(copies, listed);
+    if (!note) return payload;
+    // Before the bracketed last line, which stays last.
+    const at = payload.text.lastIndexOf('\n[');
+    return { ...payload, text: at === -1 ? `${payload.text}\n${note}` : `${payload.text.slice(0, at)}\n${note}${payload.text.slice(at)}` };
   },
 });
 
