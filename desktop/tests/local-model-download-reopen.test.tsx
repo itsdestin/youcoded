@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // Local models reopened mid-download, a download refused before its first byte, and the small form and search dead ends.
+import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { LocalModelBrowser } from '../src/renderer/components/LocalModelBrowser';
@@ -67,6 +68,61 @@ describe('a download the server refuses before any data', () => {
   });
 });
 
+describe('two versions with the same quality tag', () => {
+  it('keeps the installed one as it is while its sibling downloads', async () => {
+    const base = { quant: 'Q4_K_M', quantDescription: null, parts: 1, repo: 'o/M-GGUF' };
+    claude([
+      { ...base, id: 'M-Q4_K_M', sizeBytes: 5e9, status: 'complete', partsPresent: 1, totalSizeBytes: null },
+      { ...base, id: 'M-long-Q4_K_M', sizeBytes: 4e9, status: 'unfinished', partsPresent: 0, totalSizeBytes: 5e9,
+        download: { ...progress, state: 'downloading', modelId: 'M-long-Q4_K_M' } },
+    ]);
+    render(<LocalModelBrowser />);
+    await waitFor(() => expect(screen.getAllByText('Pause')).toHaveLength(1));
+    expect(screen.getAllByText('Delete')).toHaveLength(1);
+  });
+});
+
+describe('a model already on this computer', () => {
+  const row = { id: 'M-Q4_K_M', sizeBytes: 5e9, quant: 'Q4_K_M', quantDescription: null, parts: 1, status: 'complete', partsPresent: 1, totalSizeBytes: null, repo: 'o/M-GGUF' };
+  const option = (files: string[], variant?: string) => ({ quant: 'Q4_K_M', ...(variant ? { variant } : {}), description: '', files, totalSizeBytes: 5e9, sha256ByFile: {}, fit: { fit: 'fits', label: 'ok' } });
+  const open = (props: { setup?: boolean } = {}) => {
+    claude([row], {
+      curated: vi.fn().mockResolvedValue([{ id: 'm', label: 'Model M', hfRepo: 'o/M-GGUF', quantDefault: 'Q4_K_M', notes: '' }]),
+      quants: vi.fn().mockResolvedValue([option(['M-Q4_K_M.gguf']), option(['M-long-Q4_K_M.gguf'], 'long')]),
+    });
+    render(<LocalModelBrowser {...props} />);
+  };
+
+  it('says Installed on its card and version instead of offering Download', async () => {
+    open();
+    await waitFor(() => expect(screen.getByText('Model M')).toBeTruthy());
+    fireEvent.click(screen.getByText('Model M'));
+    // Card and its own version say Installed; the other version of the same quality is still offered.
+    await waitFor(() => expect(screen.getAllByText('Installed', { selector: 'span' }).length).toBeGreaterThanOrEqual(2));
+    expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
+  });
+
+  it('keeps Download when the only copy is on an unplugged drive', async () => {
+    claude([{ ...row, folder: { path: '/mnt/d', name: 'SanDisk', connected: false } }], {
+      curated: vi.fn().mockResolvedValue([{ id: 'm', label: 'Model M', hfRepo: 'o/M-GGUF', quantDefault: 'Q4_K_M', notes: '' }]),
+      quants: vi.fn().mockResolvedValue([option(['M-Q4_K_M.gguf'])]),
+    });
+    render(<LocalModelBrowser />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy());
+    expect(screen.queryByText('Installed', { selector: 'span' })).toBeNull();
+  });
+
+  // In first-run setup, pressing Download on a file that is already there is what finishes setup.
+  it('keeps Download during setup', async () => {
+    claude([row], {
+      curated: vi.fn().mockResolvedValue([{ id: 'm', label: 'Model M', hfRepo: 'o/M-GGUF', quantDefault: 'Q4_K_M', notes: '' }]),
+      quants: vi.fn().mockResolvedValue([option(['M-Q4_K_M.gguf'])]),
+    });
+    render(<LocalModelBrowser setup />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy());
+  });
+});
+
 describe('search and listing dead ends', () => {
   it('a failed search claims no cause and can be tried again', async () => {
     const search = vi.fn().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue([{ repo: 'o/Empty-GGUF', downloads: 3 }]);
@@ -98,6 +154,44 @@ describe('typed settings are not lost', () => {
     await act(async () => { fireEvent.keyDown(box, { key: 'Escape' }); });
     expect(onClose).toHaveBeenCalled();
     expect(setSettings).toHaveBeenCalledWith('m', { contextLength: 8192 });
+  });
+
+  // Main only rejects a bad option after running the engine, by which time the dialog is gone.
+  it('a setting refused after the dialog closed is still said', async () => {
+    claude([], {
+      settings: vi.fn().mockResolvedValue({ contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '' }),
+      setSettings: vi.fn().mockRejectedValue(new Error('Unknown option --tmep.')),
+    });
+    const said: string[] = [];
+    const listen = (e: Event) => said.push((e as CustomEvent).detail.message);
+    window.addEventListener('youcoded:notice', listen);
+    function Host() {
+      const [open, setOpen] = React.useState(true);
+      return open ? <ModelSettingsDialog open modelId="m" name="M" onClose={() => setOpen(false)} /> : <p>closed</p>;
+    }
+    render(<EscCloseProvider><Host /></EscCloseProvider>);
+    await waitFor(() => expect(screen.getByText('Advanced')).toBeTruthy());
+    fireEvent.click(screen.getByText('Advanced'));
+    const box = screen.getByLabelText('Extra engine flags');
+    fireEvent.change(box, { target: { value: '--tmep 1' } });
+    await act(async () => { fireEvent.keyDown(box, { key: 'Escape' }); });
+    expect(screen.getByText('closed')).toBeTruthy();
+    expect(said).toContain('M: Unknown option --tmep.');
+    window.removeEventListener('youcoded:notice', listen);
+  });
+
+  it('a context length under 1024 says why it went back', async () => {
+    const setSettings = vi.fn();
+    claude([], { settings: vi.fn().mockResolvedValue({ contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '' }), setSettings });
+    render(<ModelSettingsDialog open modelId="m" name="M" onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByLabelText('Context length for this model')).toBeTruthy());
+    const box = screen.getByLabelText('Context length for this model');
+    fireEvent.change(box, { target: { value: '32' } });
+    fireEvent.blur(box);
+    expect(screen.getByText('Context length must be at least 1024 tokens.')).toBeTruthy();
+    fireEvent.change(box, { target: { value: '3' } });
+    expect(screen.queryByText('Context length must be at least 1024 tokens.')).toBeNull();
+    expect(setSettings).not.toHaveBeenCalled();
   });
 
   it('Enter in the local app address box connects', async () => {
