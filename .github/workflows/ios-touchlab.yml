@@ -16,8 +16,12 @@ concurrency:
 
 jobs:
   bench:
-    name: Hold and drag on a simulated iPhone
-    runs-on: macos-15
+    name: Hold and drag on a simulated iPhone (${{ matrix.mac }})
+    # Any one of these is an answer; Macs of a given kind are often all busy.
+    strategy:
+      fail-fast: false
+      matrix: { mac: [macos-26, macos-15-intel, macos-14] }
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 40
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -54,6 +58,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         if: always()
         with:
-          name: touchlab
+          name: touchlab-${{ matrix.mac }}
           path: ${{ runner.temp }}/shots
           retention-days: 7
