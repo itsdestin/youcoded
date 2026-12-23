@@ -62,7 +62,7 @@ describe('OpenRouterSignIn', () => {
     expect(await outcome).toBe('cancelled');
     expect(h.acceptKey).not.toHaveBeenCalled();
     expect(h.saved).not.toHaveBeenCalled();
-    expect(h.s.status()).toEqual({ state: 'idle' });
+    expect(h.s.status()).toEqual({ state: 'idle', cancelled: true });
   });
 
   it('Cancel or a timeout while the key is being checked saves nothing', async () => {
@@ -184,7 +184,7 @@ describe('OpenRouterSignIn', () => {
     await a.s.cancelSignIn();
     expect(await wa).toBe('cancelled');
     expect(a.closed).toHaveBeenCalled();
-    expect(a.s.status()).toEqual({ state: 'idle' });
+    expect(a.s.status()).toEqual({ state: 'idle', cancelled: true });
 
     const b = harness();
     await b.s.signIn();

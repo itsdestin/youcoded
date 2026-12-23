@@ -476,10 +476,10 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     root.style.setProperty(prop, value);
   }
 
-  // index.html paints the next launch with this before any script loads. Not a `youcoded-` key: theme-default.ts reads
+  // index.html paints the next launch with these before any script loads. Not a `youcoded-` key: theme-default.ts reads
   // any of those as an install already in use.
   // benign: without it that launch shows the stylesheet's default for a moment
-  try { localStorage.setItem('yc-boot-canvas', theme.tokens.canvas); } catch {}
+  try { localStorage.setItem('yc-boot-theme', JSON.stringify({ mode: theme.dark ? 'dark' : 'light', vars: buildTokenCSS(theme.tokens) })); } catch {}
 
   // 3. Shape radius overrides
   // Clear every radius first so a theme that sets none doesn't inherit the previous corners.

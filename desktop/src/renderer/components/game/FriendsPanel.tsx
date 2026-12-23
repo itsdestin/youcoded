@@ -32,15 +32,16 @@ export default function FriendsPanel(props: Props) {
 }
 
 function SignInCard() {
-  const { signInPending, signInError, startSignIn } = useAccount();
+  const { signInPending, signInError, startSignIn, cancelSignIn } = useAccount();
   return (
     <div className={`${CARD_LEVEL_1} p-3 space-y-2.5`}>
       <p className="text-xs text-fg-2">Sign in to play with friends and put your scores on the board.</p>
       <Button onClick={() => { void startSignIn(); }} disabled={signInPending} className="w-full">
         {signInPending ? 'Signing in…' : 'Sign in'}
       </Button>
+      {signInPending && <Button variant="secondary" className="w-full" onClick={cancelSignIn}>Cancel</Button>}
       {signInError && !signInPending && (
-        <FieldError as="p">Sign-in failed: {signInError}. Try again.</FieldError>
+        <FieldError as="p">{signInError} Try again.</FieldError>
       )}
     </div>
   );

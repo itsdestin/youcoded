@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { useRemoteSaves, usePasswordFailed } from '../hooks/useRemoteSaves';
+import { useSaveNotice } from '../hooks/useSaveNotice';
 import { isUnsupportedHere } from '../utils/ipc-error';
 import { FieldError } from './ui';
 import type { RemoteStatus, SetupCheck, SetupStatus, TailscaleInfo } from './remote-access-setup';
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 export interface RemoteConfig {
   enabled: boolean;
@@ -45,6 +48,7 @@ export function useRemoteAccess(open: boolean) {
   const [copied, setCopied] = useState(false);
   const [setupStatus, setSetupStatus] = useState<SetupStatus>('idle');
   const [setupError, setSetupError] = useState('');
+  const [setupDetails, setSetupDetails] = useState<string | undefined>();
   const [setupCheck, setSetupCheck] = useState<SetupCheck | null>(null);
   const [enableError, setEnableError] = useState('');
   const { toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, enabledNotice, keepAwakeNotice } = useRemoteSaves(open, config, setConfig, setEnableError);
@@ -58,6 +62,7 @@ export function useRemoteAccess(open: boolean) {
     // Reset on open, so an old setup result is not shown.
     setSetupStatus('idle');
     setSetupError('');
+    setSetupDetails(undefined);
     setSetupCheck(null);
     const claude = (window as any).claude;
     if (!claude?.remote) { setLoading(false); return; }
@@ -113,6 +118,7 @@ export function useRemoteAccess(open: boolean) {
   const handleRunSetup = useCallback(() => {
     setSetupStatus('confirm');
     setSetupError('');
+    setSetupDetails(undefined);
     setSetupCheck(null);
   }, []);
 
@@ -140,19 +146,28 @@ export function useRemoteAccess(open: boolean) {
   }, []);
 
   const handleConfirmSetup = useCallback(async () => {
+    const fail = (error: string, details?: string) => {
+      setSetupError(error);
+      setSetupDetails(details);
+      setSetupStatus('error');
+    };
     try {
+      // "Check again" where the app cannot install: show that it is looking.
+      if (tailscale?.canInstall === false) setSetupStatus('checking');
       const check = await (window as any).claude.remote.detectTailscale();
       if (check?.installed) {
         // Already installed: skip to auth. Sign in and Turn on use this path, so no install confirm.
         setSetupStatus('authenticating');
         setTailscale(check);
         const auth = await (window as any).claude.remote.authTailscale();
-        if (auth?.error) {
-          setSetupError(String(auth.error));
-          setSetupStatus('error');
-          return;
-        }
+        if (auth?.error) return fail(String(auth.error), auth.details);
         await runSetupCheck();
+        return;
+      }
+      // Still not there: back to the download instructions.
+      if (check?.canInstall === false) {
+        setTailscale(check);
+        setSetupStatus('confirm');
         return;
       }
 
@@ -161,22 +176,16 @@ export function useRemoteAccess(open: boolean) {
       if (result?.success) {
         setSetupStatus('authenticating');
         const auth = await (window as any).claude.remote.authTailscale();
-        if (auth?.error) {
-          setSetupError(String(auth.error));
-          setSetupStatus('error');
-          return;
-        }
+        if (auth?.error) return fail(String(auth.error), auth.details);
         await runSetupCheck();
       } else {
         // No fallback reason: empty shows the general error with Report bug / Diagnose.
-        setSetupError(result?.error ? String(result.error) : '');
-        setSetupStatus('error');
+        fail(result?.error ? String(result.error) : '', result?.details);
       }
     } catch (err) {
-      setSetupError(String(err));
-      setSetupStatus('error');
+      fail('', String(err));
     }
-  }, [runSetupCheck]);
+  }, [runSetupCheck, tailscale]);
 
   useEffect(() => {
     // Subscribe too: a bind failure happens once, seconds after launch.
@@ -184,30 +193,41 @@ export function useRemoteAccess(open: boolean) {
     return () => { if (typeof off === 'function') off(); };
   }, []);
 
+  // A device that stays paired keeps its access, so a failed unpair says so.
+  const { run: runUnpair, notice: unpairNotice } = useSaveNotice(open);
   const handleUnpairDevice = useCallback(async (deviceId: string) => {
-    // Works for an offline device; on false (unknown id) or failure, re-read the list.
-    const removed = await (window as any).claude.remote.devices.unpair(deviceId).catch(() => false);
-    if (removed === false) {
-      const fresh = await (window as any).claude.remote.devices?.list?.().catch(() => null);
-      if (Array.isArray(fresh)) setClients(fresh);
-      return;
-    }
-    setClients(prev => prev.filter(c => c.id !== deviceId));
-    setConfig(prev => prev ? { ...prev, clientCount: Math.max(0, prev.clientCount - 1) } : prev);
-  }, []);
+    // Keyed by device: one shared key let a later success swallow an earlier, slower failure.
+    await runUnpair(`unpair:${deviceId}`, 'the unpairing', async () => {
+      // Works for an offline device.
+      let failure: unknown;
+      const removed = await (window as any).claude.remote.devices.unpair(deviceId).catch((e: unknown) => { failure = e; return false; });
+      if (removed === false) {
+        // An unknown id may simply be gone already: the fresh list decides.
+        const fresh = await (window as any).claude.remote.devices?.list?.().catch(() => null);
+        if (Array.isArray(fresh)) {
+          setClients(fresh);
+          if (!fresh.some((c: { id: string }) => c.id === deviceId)) return true;
+        }
+        if (failure) throw failure;
+        return false;
+      }
+      setClients(prev => prev.filter(c => c.id !== deviceId));
+      setConfig(prev => prev ? { ...prev, clientCount: Math.max(0, prev.clientCount - 1) } : prev);
+      return true;
+    }, () => {}, () => { void handleUnpairDevice(deviceId); }, "Couldn't unpair that device.");
+  }, [runUnpair]);
 
-  const handleCopyLink = useCallback(() => {
-    if (tailscale?.url) {
-      navigator.clipboard.writeText(tailscale.url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
+  const handleCopyLink = useCallback(async () => {
+    if (!tailscale?.url) return;
+    if (!(await copyText(tailscale.url))) { announceFailed('copy'); return; }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   }, [tailscale]);
 
   return {
     config, tailscale, clients, status: remoteStatus, loading, newPassword, setNewPassword, passwordStatus, copied,
-    showSetupQR, setShowSetupQR, showAddDevice, setShowAddDevice, enableError, setupStatus, setupError, setupCheck,
-    saveNotices: { enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed ? <FieldError as="p">Couldn't set the password.</FieldError> : null },
+    showSetupQR, setShowSetupQR, showAddDevice, setShowAddDevice, enableError, setupStatus, setupError, setupDetails, setupCheck,
+    saveNotices: { enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed ? <FieldError as="p">Couldn't set the password.</FieldError> : null, unpair: clients.map((c) => <Fragment key={c.id}>{unpairNotice(`unpair:${c.id}`, 'mt-2')}</Fragment>) },
     toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, setPassword: handleSetPassword,
     runSetup: handleRunSetup, cancelSetup: handleCancelSetup, confirmSetup: handleConfirmSetup,
     unpairDevice: handleUnpairDevice, copyLink: handleCopyLink,
