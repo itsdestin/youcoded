@@ -5,7 +5,9 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 
+const watched = vi.hoisted(() => new Map<string, (file: string) => void>());
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }));
+vi.mock('chokidar', () => ({ default: { watch: () => ({ on: (event: string, cb: (file: string) => void) => watched.set(event, cb), close: () => {} }) } }));
 
 let originalHome: string | undefined;
 let originalUserProfile: string | undefined;
@@ -50,6 +52,16 @@ describe('a theme built here', () => {
     store.setThemeFavorite('sage', false);
     await list();
     expect(store.getThemeFavorites()).not.toContain('sage');
+  });
+
+  it('is starred when it is built while the app is running, with nothing asking for the list', async () => {
+    const { store } = await app();
+    const { watchThemes } = await import('../src/main/ipc/appearance');
+    const stop = watchThemes();
+    theme('fresh', { slug: 'fresh' });
+    watched.get('add')!(path.join(tmpHome, '.claude', 'wecoded-themes', 'fresh', 'manifest.json'));
+    await vi.waitFor(() => expect(store.getThemeFavorites()).toContain('fresh'));
+    stop();
   });
 
   it('leaves downloaded themes and the builder preview alone', async () => {

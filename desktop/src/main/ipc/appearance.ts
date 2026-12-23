@@ -6,7 +6,7 @@ import path from 'path';
 import { readStoreFileAsync } from '../store-file';
 import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
-import { listUserThemes, userThemeDir, userThemeManifest, THEMES_DIR } from '../theme-watcher';
+import { listUserThemes, startThemeWatcher, userThemeDir, userThemeManifest, THEMES_DIR } from '../theme-watcher';
 import { atomicWrite } from '../atomic-write';
 import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
@@ -25,7 +25,7 @@ function announceFavorites(): void {
 }
 
 // A theme built here has no other way into Appearance, which lists starred themes: a download is starred by
-// the install, a build by nothing. So each local one is starred the first time it is listed. Downloads carry
+// the install, a build by nothing. So each local one is starred the first time it is listed or written. Downloads carry
 // source "community"; `_preview` is the builder's scratch copy.
 async function starNewLocalThemes(slugs: string[]): Promise<void> {
   if (!favorites) return;
@@ -41,6 +41,16 @@ async function starNewLocalThemes(slugs: string[]): Promise<void> {
     } catch { /* benign: unreadable or half-written; looked at again on the next listing */ }
   }
   if (seen.length && favorites.starThemesOnce(seen, local)) announceFavorites();
+}
+
+// The star is an extra: failing to save it must not take the theme list or the reload down with it.
+function offerStars(slugs: string[]): Promise<void> {
+  return starNewLocalThemes(slugs).catch((e) => log('WARN', 'Themes', 'could not star a new theme', { error: String(e) }));
+}
+
+/** The theme folder watcher. A theme built while the app runs arrives here, not through theme:list. */
+export function watchThemes(): () => void {
+  return startThemeWatcher((slug) => void offerStars([slug]));
 }
 
 const appearancePrefPath = () => path.join(os.homedir(), '.claude', 'youcoded-appearance.json');
@@ -84,8 +94,7 @@ export const appearanceChannels: MainChannelDef[] = [
     name: IPC.THEME_LIST, kind: 'handle',
     handler: async () => {
       const slugs = listUserThemes();
-      // The list is the answer either way: a star that cannot be saved must not hide every theme.
-      await starNewLocalThemes(slugs).catch((e) => log('WARN', 'Themes', 'could not star a new theme', { error: String(e) }));
+      await offerStars(slugs);
       return slugs;
     },
   }),
