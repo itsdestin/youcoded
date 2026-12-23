@@ -1,5 +1,8 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 
+/** Window event carrying the new percentage, for a zoom readout elsewhere (Appearance's "Text size"). */
+export const ZOOM_CHANGED = 'youcoded:zoom';
+
 // Zoom: Ctrl+/-/0, trackpad pinch and the overlay state. Handler refs are reassigned every
 // render so the once-registered listeners see the latest callbacks.
 export function useZoomControls() {
@@ -16,6 +19,7 @@ export function useZoomControls() {
 
   const showZoom = useCallback((percent: number) => {
     setZoomPercent(percent);
+    window.dispatchEvent(new CustomEvent(ZOOM_CHANGED, { detail: percent }));
     setZoomVisible(true);
     if (zoomHideTimer.current) clearTimeout(zoomHideTimer.current);
     zoomHideTimer.current = setTimeout(() => setZoomVisible(false), 1500);
