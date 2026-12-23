@@ -156,6 +156,42 @@ describe('ModelManager.resume', () => {
     expect(fs.readFileSync(path.join(folder, 'S-Q4_K_M.gguf'), 'utf8')).toBe('weights');
   });
 
+  it('two presses of Resume on a replaced file do not delete the running download\'s own piece', async () => {
+    const file = 'R-Q4_K_M.gguf';
+    const fresh = Buffer.from('new contents');
+    const sha = crypto.createHash('sha256').update(fresh).digest('hex');
+    fs.writeFileSync(path.join(cacheDir, `${file}.partial`), 'old');
+    fs.writeFileSync(path.join(cacheDir, `${file}.download.json`), JSON.stringify({
+      v: 1, repo: 'o/R-GGUF', quant: 'Q4_K_M', files: [file], totalSizeBytes: 20,
+      sha256ByFile: { [file]: 'a'.repeat(64) }, startedAt: 1,
+    }));
+    let listings = 0;
+    let answerSecond!: () => void;
+    let finishBody!: () => void;
+    const fetchImpl = (async (url: any) => {
+      if (String(url).includes('/tree/')) {
+        if (++listings === 2) await new Promise<void>((r) => { answerSecond = r; });
+        return new Response(JSON.stringify([{ type: 'file', path: file, size: fresh.length, lfs: { oid: sha } }]));
+      }
+      return new Response(new ReadableStream({
+        start(c) { c.enqueue(fresh.subarray(0, 4)); finishBody = () => { c.enqueue(fresh.subarray(4)); c.close(); }; },
+      }));
+    }) as typeof fetch;
+    const mm = new ModelManager(home, new EngineManager(home, path.join(root, 'userData'), 9999), path.join(root, 'userData'), { fetchImpl, totalVramBytes: null });
+    const settled = new Promise<DownloadProgress>((resolve) => {
+      mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error' || p.state === 'done') resolve(p); });
+    });
+    const first = mm.resume('R-Q4_K_M');
+    const second = mm.resume('R-Q4_K_M').catch(() => null);
+    await first;
+    const partial = path.join(cacheDir, `${file}.partial`);
+    await vi.waitFor(() => expect(fs.readFileSync(partial, 'utf8')).toBe('new '));
+    answerSecond?.();
+    await second;
+    finishBody();
+    expect(await settled).toMatchObject({ state: 'done' });
+  });
+
   // A phone can delete the model while Resume is still asking Hugging Face, before there is a download to cancel.
   it('does not download a model deleted while the file list was being read', async () => {
     const file = 'Gone-Q4_K_M.gguf';

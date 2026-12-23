@@ -494,8 +494,19 @@ export class ModelManager extends EventEmitter {
     };
   }
 
+  private resuming = new Map<string, Promise<{ downloadId: string }>>();
   /** Resume from the manifest; works with no listing (the network may be what failed). */
-  async resume(modelId: string): Promise<{ downloadId: string }> {
+  resume(modelId: string): Promise<{ downloadId: string }> {
+    // One at a time: a second press would remove stale pieces under the download the first one started.
+    let pending = this.resuming.get(modelId);
+    if (!pending) {
+      pending = this.resumeOnce(modelId).finally(() => this.resuming.delete(modelId));
+      this.resuming.set(modelId, pending);
+    }
+    return pending;
+  }
+
+  private async resumeOnce(modelId: string): Promise<{ downloadId: string }> {
     // The partial's folder, not necessarily the chosen one.
     const ext = this.engine.modelDirOf(modelId);
     const readRecord = async () => ext
