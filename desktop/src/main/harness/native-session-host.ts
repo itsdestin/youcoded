@@ -482,7 +482,10 @@ export class NativeSessionHost extends EventEmitter {
       resolve: (command) => this.linkedAgents?.resolve(command) ?? Promise.resolve(null),
     });
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
-    this.settings = new ChatModelSettings(nativeHome, (sessionId) => this.live.has(sessionId), reasoningFactsLookup);
+    this.settings = new ChatModelSettings(nativeHome, (sessionId) => this.live.has(sessionId), reasoningFactsLookup, (sessionId) => {
+      const entry = this.live.get(sessionId);
+      if (entry) this.republishWindow(sessionId, entry);
+    });
     this.continuation = continuation;
     this.history = new ChatHistory({ store: this.store, continuation, get: (sessionId) => this.live.get(sessionId), notSaved: (sessionId, entry, error) => this.noteNotSaved(sessionId, entry, error) });
     this.deliveries = new ParentDeliveries({
