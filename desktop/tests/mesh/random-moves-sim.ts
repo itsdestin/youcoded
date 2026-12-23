@@ -284,7 +284,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         if (i && order(c.marks[i - 1]) >= order(m)) breaksNow(c.marks.indexOf(m) !== i ? 'doubled' : 'out-of-order', `${d} ${c.main ? 'main' : 'second'} copy: ${c.marks.join('')}`);
       });
       for (const c of copies) for (const m of c.marks) (seenBy[m] ??= new Set()).add(d);
-      if (claim && host === claim.on) claim.aware.add(d);
+      // (a device can have shown that host since before the press: only one connected to the presser can have heard of it)
+      if (claim && host === claim.on && online(d) && online(claim.on)) claim.aware.add(d);
       if (!quietNow) continue;
       const main = new Set(copies.find((c) => c.main)?.marks ?? []); const all = new Set(copies.flatMap((c) => c.marks));
       mains.push([...main].join('')); lists.push(copies.map((c) => c.marks.join('')).sort().join(' / '));
