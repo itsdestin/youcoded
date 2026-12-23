@@ -4,18 +4,23 @@ import { usePerformanceConfig } from '../hooks/usePerformanceConfig';
 import PerformancePopup from './PerformancePopup';
 import { SettingRow } from './ui';
 import { useScreenOpen } from '../shoot-mode';
+import { useTheme } from '../state/theme-context';
 
-// Performance settings row plus popup. Hidden on single-GPU systems. The hook lives here so
-// the row's label and the popup's toggle share one state.
+// Performance settings row plus popup, on every computer: someone whose app feels slow looks here first, so
+// Reduce visual effects is in it (the same switch as Appearance). The graphics choice shows only with two or
+// more graphics chips. The hook lives here so the row's label and the popup's toggle share one state.
 export default function PerformanceButton() {
   const cfg = usePerformanceConfig();
+  const { reducedEffects, setReducedEffects } = useTheme();
   const [open, setOpen] = useState(false);
   useScreenOpen('settings/performance', () => setOpen(true)); // photo-only build: `shoot` opens it by name
 
-  if (!cfg.loaded || !cfg.multiGpuDetected) return null;
+  if (!cfg.loaded) return null;
 
   // Reads the saved preference, though it applies only after a restart.
-  const stateLabel = cfg.saved ? 'Power saving' : 'Discrete GPU';
+  const stateLabel = cfg.multiGpuDetected
+    ? (cfg.saved ? 'Power saving' : 'Discrete GPU')
+    : (reducedEffects ? 'Reduced visual effects' : 'Full visual effects');
 
   return (
     <>
@@ -43,6 +48,9 @@ export default function PerformanceButton() {
       {open && createPortal(
         <PerformancePopup
           onClose={() => setOpen(false)}
+          reducedEffects={reducedEffects}
+          setReducedEffects={setReducedEffects}
+          graphicsChoice={cfg.multiGpuDetected}
           saved={cfg.saved}
           gpuList={cfg.gpuList}
           needsRestart={cfg.needsRestart}

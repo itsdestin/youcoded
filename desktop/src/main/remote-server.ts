@@ -473,7 +473,7 @@ export class RemoteServer {
     this.wallReady = wall.start({ bindAddress: this.bindAddress ?? '127.0.0.1', port: this.wallPortChooser(mainPort) }).then(
       (p) => {
         console.log(`[RemoteServer] wall listening on ${this.bindAddress ?? '127.0.0.1'}:${p}`);
-        // WHY (review 3, finding 9): a phone that signed in before the listener bound was told wall:false for its whole connection.
+        // WHY: a phone that signed in before the listener bound was told wall:false for its whole connection.
         this.broadcast({ type: 'wall:state', payload: { wall: this.wallAdvertised() } });
       },
       (err) => { if (this.wallServer === wall) this.wallServer = null; console.warn('[RemoteServer] wall listener not started:', err?.message ?? err); },
@@ -692,7 +692,7 @@ export class RemoteServer {
     ext: string,
     data: Buffer,
   ): void {
-    // WHY (task 20, spike S3): the page's policy reaches a phone's browser as an HTTP HEADER that names the wall's address, because the
+    // WHY: the page's policy reaches a phone's browser as an HTTP HEADER that names the wall's address, because the
     // <meta> copy cannot (and would refuse the second port). The meta is removed from this response so the two cannot disagree.
     const extra: Record<string, string> = {};
     const wallPort = this.wallServer?.port();
@@ -855,7 +855,7 @@ export class RemoteServer {
         // that is never removed.
         if (ws.readyState !== WebSocket.OPEN) return;
         if (verdict === 'busy') {
-          ws.send(JSON.stringify({ type: 'auth:failed', reason: 'too-many-attempts', retryAfterMs: 30_000 }));
+          ws.send(JSON.stringify({ type: 'auth:failed', reason: 'too-many-attempts', busy: true, retryAfterMs: 30_000 }));
           ws.close(4001, 'Busy');
           return;
         }

@@ -129,12 +129,12 @@ export function computeSetupDownloadStatus(input: {
     const minutesLeft = elapsed >= 5000 && rate > 0 && totalBytes > receivedBytes
       ? Math.max(1, Math.ceil((totalBytes - receivedBytes) / rate / 60000))
       : null;
-    return { ...base, state: 'downloading', percent: pct(receivedBytes, totalBytes), minutesLeft };
+    return { ...base, state: 'downloading', percent: pct(receivedBytes, totalBytes), minutesLeft, downloadId: live.latest.downloadId };
   }
 
   if (row?.status === 'unfinished' || live) {
     // "Setup closed" is only true when nothing happened this launch; otherwise say what did.
-    const problem = live?.latest.state === 'cancelled' ? 'The download is paused.' : live?.latest.message;
+    const problem = live?.latest.state === 'cancelled' || (!live && row?.paused) ? 'The download is paused.' : live?.latest.message;
     return { ...base, state: 'stopped', percent: row ? pct(row.sizeBytes, row.totalSizeBytes) : 0, minutesLeft: null, ...(problem ? { problem } : {}) };
   }
   // Recorded, but nothing on disk and nothing moving yet: the download is starting.
