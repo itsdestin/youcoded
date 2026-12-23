@@ -11,7 +11,7 @@ const MAIN = path.resolve(__dirname, '..', 'src/main');
 const SRC = path.resolve(__dirname, '..', 'src');
 
 // Packages that cost real startup time. Each is only needed once its feature is used.
-const HEAVY_PACKAGES = ['linkedom', 'jszip', 'ai', '@mozilla/readability', 'turndown'];
+const HEAVY_PACKAGES = ['linkedom', 'jszip', 'ai', '@mozilla/readability', 'turndown', 'undici'];
 const HEAVY_PREFIXES = ['@ai-sdk/', '@modelcontextprotocol/'];
 // Our own files that are nothing but the heavy part. (mcp-client.ts and harness-session.ts are
 // loaded at startup on purpose: they are light now, and the package check above guards them.)

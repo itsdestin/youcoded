@@ -6,7 +6,7 @@
 // Agent whose connect-time lookup applies the same rule: one lookup decides both.
 import { isIP } from 'net';
 import { lookup as dnsLookup } from 'dns/promises';
-import { Agent, fetch as undiciFetch } from 'undici';
+import type { Agent } from 'undici';
 import { isHomeIpv4 } from '../../../shared/page-device-address';
 import { embeddedIpv4, parseIpBytes } from './ip-bytes';
 
@@ -174,6 +174,9 @@ export function pinnedLookup(reach: 'public' | 'home', lookup: LookupFn = defaul
   };
 }
 
+// Loaded on the first request: undici is over 100 files that every launch read before any chat fetched anything.
+const undici = () => require('undici') as typeof import('undici');
+
 /** One shared Agent per reach (and per injected lookup, for tests), so sockets
  *  are pooled and nothing per request needs closing. */
 const agents = new Map<string, Agent>();
@@ -185,7 +188,7 @@ function agentFor(reach: 'public' | 'home', lookup: LookupFn): Agent {
   const key = `${reach}:${id}`;
   let agent = agents.get(key);
   if (!agent) {
-    agent = new Agent({ connect: { lookup: pinnedLookup(reach, lookup) as never } });
+    agent = new (undici().Agent)({ connect: { lookup: pinnedLookup(reach, lookup) as never } });
     agents.set(key, agent);
   }
   return agent;
@@ -244,7 +247,7 @@ export async function guardedFetch(rawUrl: string, opts: GuardedFetchOpts): Prom
   // with the pinned Agent for this reach (see the top of this file).
   const dispatcher = opts.fetchImpl ? undefined : agentFor(opts.reach === 'home' ? 'home' : 'public', lookup);
   const fetchImpl: typeof fetch = opts.fetchImpl
-    ?? (((input: string, init: RequestInit) => undiciFetch(input, { ...(init as object), dispatcher } as never)) as unknown as typeof fetch);
+    ?? (((input: string, init: RequestInit) => undici().fetch(input, { ...(init as object), dispatcher } as never)) as unknown as typeof fetch);
   // ONE deadline for all hops together, not per hop.
   const deadline = AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? 30_000)]);
   let current = rawUrl;
