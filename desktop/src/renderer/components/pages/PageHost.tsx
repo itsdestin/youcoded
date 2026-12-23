@@ -409,6 +409,14 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     return () => { cancelled = true; };
   }, [open, pageId, htmlStamp, connSig, reloadTick, summary?.broken]);
 
+  // WHY: with the computer still away the same notice would stay put, and Try again would look dead.
+  const [retrying, setRetrying] = useState(false);
+  useEffect(() => {
+    if (!retrying) return;
+    const t = setTimeout(() => setRetrying(false), 1200);
+    return () => clearTimeout(t);
+  }, [retrying]);
+
   // A page that failed while the computer was away opens by itself once it is back.
   const wasDown = useRef(false);
   useEffect(() => {
@@ -735,8 +743,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const refusedKey = load.state === 'ready' && !saveProblem && !blockedShown && !awaitingApproval
     ? summary?.connections?.find((c) => c.approved && c.keyRefused && (c.kind === 'key' || c.kind === 'device')) : undefined;
   // Removing the permission makes the page ask again, and that card asks for a new key.
+  // It would also forget where the person said their device is, so that is kept for the card.
+  const [keptAddresses, setKeptAddresses] = useState<Record<string, Record<string, string>>>({});
   const askForNewKey = () => {
     if (pageId === null || !refusedKey) return;
+    if (refusedKey.kind === 'device') setKeptAddresses((all) => ({ ...all, [pageId]: { ...all[pageId], [refusedKey.id]: refusedKey.address } }));
     void pagesBridge()?.removeConnection?.(pageId, refusedKey.id).then(publishPages).catch((e: unknown) => announceFailed('ask for a new key', e));
   };
   const frameInset = bannerInset + (blockedShown || refusedKey ? noticeHeight : 0);
@@ -825,6 +836,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const chatAvailable = open && !!summary && summary.home.kind !== 'builtin'
     && ((load.state === 'ready' && !awaitingApproval) || failedKind === 'broken' || failedKind === 'damaged-data');
   const reload = () => setReloadTick((n) => n + 1);
+  const tryAgain = () => { setRetrying(true); reload(); };
+  const waiting = load.state === 'loading' || load.state === 'failed';
   // "Start empty" writes a fresh, empty record; the host keeps a copy of the unreadable file first.
   const startEmpty = () => {
     if (pageId === null) return;
@@ -1010,12 +1023,12 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               <div className="text-xs text-fg-muted">Pick one from the list, or add a page.</div>
             </div>
           )}
-          {link.unreachable && (load.state === 'loading' || load.state === 'failed') && (
+          {link.unreachable && waiting && !retrying && (
             <div className="p-6 max-w-xl mx-auto">
-              <ErrorState message={CANT_REACH_COMPUTER} onRetry={reload} />
+              <ErrorState message={CANT_REACH_COMPUTER} onRetry={tryAgain} />
             </div>
           )}
-          {!link.unreachable && load.state === 'loading' && <LoadingState what={title} verb="Opening" />}
+          {(link.unreachable ? retrying && waiting : load.state === 'loading') && <LoadingState what={title} verb="Opening" />}
           {!link.unreachable && load.state === 'failed' && (
             <div className="p-6 max-w-xl mx-auto">
               <ErrorState message={failedKind === 'damaged-data' && chatAvailable ? `${load.failure.message} Start empty keeps a copy of the old file first.` : load.failure.message} onRetry={reload} moreActions={chatAvailable ? [
@@ -1030,7 +1043,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* A page awaiting approval stays closed: the approval shows in place of it, so nothing runs. */}
           {load.state === 'ready' && awaitingApproval && notNowFor !== load.page.id && (
             // A page opened on its own (a pinned button) goes back where the person was; one picked from the list stays.
-            <PageApproval page={load.page} onNotNow={() => { if (pageFocus) dispatch({ type: 'PAGE_VIEW_CLOSED' }); else setNotNowFor(load.page.id); }} />
+            <PageApproval page={load.page} startAddresses={keptAddresses[load.page.id]} onNotNow={() => { if (pageFocus) dispatch({ type: 'PAGE_VIEW_CLOSED' }); else setNotNowFor(load.page.id); }} />
           )}
           {load.state === 'ready' && awaitingApproval && notNowFor === load.page.id && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-6 text-center select-none">
@@ -1086,7 +1099,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               onHide={() => { setFocusFor(null); setChatOpen(false); }}
               // Not before the waiting draft is in the box: the pane is drawn again then.
               wantFocus={focusFor === summary.id && !keepMessage} onFocused={() => setFocusFor(null)}
-              onOpenFile={chatSessionId && chatSession && onShowChat ? () => onShowChat(chatSessionId) : undefined}
+              // Another window's chat is not in `sessions`; App brings that window forward.
+              onOpenFile={chatSessionId && onShowChat ? () => onShowChat(chatSessionId) : undefined}
               notice={<>
                 <PageNotesStrip control={pageNotes} sessionId={chatSessionId} onNewChat={() => { void assistant.startNew(); }} />
                 {keepPending && <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} />}
