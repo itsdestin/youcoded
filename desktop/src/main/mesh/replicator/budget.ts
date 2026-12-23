@@ -125,3 +125,7 @@ export const ANSWER_START_TOKENS = 8;
 export const DISK_FULL_BACKOFF_MS = 30_000;
 /** A pull that has not moved for this long is said to be waiting for its turn (review 10, finding 1). */
 export const WAITING_TURN_MS = 60_000;
+
+/** Chats being fetched at once (a few more than a peer sends at once, so none waits idle), and how often the places are looked at. */
+export const PULL_WINDOW = 8;
+export const PUMP_MS = 250;

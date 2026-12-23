@@ -40,6 +40,7 @@ import { FrameReject, FrameWait, type LinkFrame } from '../link';
 import { noteFailure, type UnlistedCopy } from './ctx';
 import { reportFailure } from '../../report-failure';
 import { WAITING_TURN_MS, ANSWER_START_TOKENS, ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, ASKS_PER_SECOND, BULK_BURST, LIVE_PUSH_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS, SERVE_BYTES_PER_WINDOW } from './budget';
+import { PULL_WINDOW, PUMP_MS } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
 import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
@@ -865,6 +866,31 @@ export class Replicator {
   }
 
   // ------------------------------------------------------------------ comparing and asking
+  /** Chats asked for and not yet here, and those waiting their turn. WHY: with every chat of a first copy asked for at once, the asks outran the answers, ran into their stall time and were asked again. */
+  readonly #asking = new Map<string, Buffer>();
+  readonly #backlog = new Map<string, Buffer>();
+  #pumping = false;
+  private pump(): void {
+    if (this.#pumping) return;
+    this.#pumping = true;
+    this.#ctx.clock.setTimeout(() => {
+      this.#pumping = false;
+      if (this.#stopped) return;
+      const now = this.#ctx.clock.now(); const stall = this.#o.stallMs ?? DEFAULT_STALL_MS;
+      for (const [k, wire] of this.#asking) {
+        const run = this.#ctx.runOf(wire); const claimed = Math.max(0, ...[...this.#ctx.peers.values()].map((p) => p.heads.get(k)?.lines ?? 0));
+        if (!run.pull || run.lastHead.lines >= claimed || now - run.pull.at >= stall) this.#asking.delete(k);
+      }
+      while (this.#asking.size < PULL_WINDOW && this.#backlog.size > 0) {
+        let best: [string, Buffer] | null = null; let bestAt = -Infinity;
+        for (const e of this.#backlog) { const at = this.recency(e[1]); if (!best || at > bestAt) { best = e; bestAt = at; } }
+        const [k, wire] = best as [string, Buffer];
+        this.#backlog.delete(k); this.#asking.set(k, wire);
+        void this.reconsider(wire).catch((e: unknown) => { if (!this.#stopped) this.#fail({ what: 'look at a chat copy whose turn came', cause: e, where: 'mesh.replicator' }); });
+      }
+      if (this.#backlog.size > 0) this.pump();
+    }, PUMP_MS);
+  }
   private async want(wire: Buffer, peer: PeerInfo, opts: { haveLines?: number; through?: number | null; restart?: boolean; urgent?: boolean } = {}): Promise<void> {
     const v = await this.localOf(wire);
     if (!v) return;
@@ -883,6 +909,8 @@ export class Replicator {
       const lastHave = run.askHave.get(peer.hex); const lastAt = run.wantAt.get(`n:${peer.hex}`); const nowE = this.#ctx.clock.now();
       if (lastHave !== undefined && lastAt !== undefined && opts.haveLines <= lastHave && nowE - lastAt < WANT_GAP_MS) { this.#ctx.bump('want-held-back'); this.armWantRetry(wire, run, WANT_GAP_MS - (nowE - lastAt)); return; }
     }
+    const key = wire.toString('hex');
+    if (opts.haveLines === undefined && !opts.urgent && !this.#asking.has(key) && this.#asking.size >= PULL_WINDOW) { run.wantAt.delete(peer.hex); this.#backlog.set(key, wire); this.pump(); return; }
     // WHY paced here (review 7, finding 7): a device learning of hundreds of chats at once asked for all of them in one instant; the peer answers only WANTS_IN_PER_SECOND (burst 250) and the rest waited for the
     // stall timer, seconds each. Asks now leave at most ASKS_PER_SECOND a second over all peers, and only while the connection's shared send budget has room (review 8), the rest a moment later, so none is dropped.
     if (!(this.#ctx.budget.hasMessageRoom() && (opts.urgent || this.#ctx.askRate.take()))) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
@@ -902,6 +930,7 @@ export class Replicator {
     }
     run.askHave.set(peer.hex, have); run.wantAt.set(`n:${peer.hex}`, this.#ctx.clock.now());
     this.#ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: have, haveHash: unhex(hash as string), through: opts.through ?? null, intro: false, cover }), peer.id);
+    this.#backlog.delete(key); this.#asking.set(key, wire);
     run.pull = { peer: peer.hex, haveLines: have, at: this.#ctx.clock.now() }; run.waitingSince ??= this.#ctx.clock.now();
     run.stall?.cancel();
     run.stall = this.#ctx.clock.setTimeout(() => { void this.stalled(wire, have); }, this.#o.stallMs ?? DEFAULT_STALL_MS);
