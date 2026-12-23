@@ -505,10 +505,12 @@ describe('a page that uses a folder of files', () => {
     await writePage('notes', [{ ...PICK, level: 'remember' }]);
     await service.approve('personal:notes', {}, { remote: false });
     const store = new PageConnectionsStore(userData, new SecretsStore(userData, getSecretStorage()));
-    const id = await store.rememberFile('personal:notes', 'one', 'list.txt', path.join(root, 'list.txt'));
+    // The app stores paths with forward slashes on every system.
+    const file = path.join(root, 'list.txt').split(path.sep).join('/');
+    const id = await store.rememberFile('personal:notes', 'one', 'list.txt', file);
     const listed = (await service.listAndWatch())[0];
     expect(listed.connections?.[0]).toMatchObject({ remembered: [{ id, name: 'list.txt' }] });
-    expect(JSON.stringify(listed)).not.toContain(path.join(root, 'list.txt'));
+    expect(JSON.stringify(listed)).not.toContain(file);
     const after = await service.forgetFile('personal:notes', 'one', id!);
     expect(after[0].connections?.[0]).not.toHaveProperty('remembered');
   });

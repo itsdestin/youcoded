@@ -1,4 +1,5 @@
 import type { SessionProvider } from '../../shared/types';
+import { refusedWhileDisconnected } from '../state/not-connected';
 import { KeepGoingRow } from './KeepGoingRow';
 import { LimitResumeRow } from './LimitResumeRow';
 import { ReadAloudHost } from './read-aloud/ReadAloudHost';
@@ -125,6 +126,11 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
+// Try again, Keep going and Stop are one-way sends: offline they would vanish without a word, so say so instead.
+function whenConnected(send: () => void): void {
+  if (!refusedWhileDisconnected()) send();
+}
+
 function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact, ended }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
@@ -243,6 +249,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // Ctrl+F find-over-chat-history. Searches the message timeline (contentRef)
   // via the same CSS-Highlight ContentFindBar the artifact viewer uses.
   const [findOpen, setFindOpen] = useState(false);
+  const [findFocusRequest, setFindFocusRequest] = useState(0);
   // Photo-only build: only the chat on screen answers to `shoot` (one ChatView per session).
   useScreenOpen('chat/find', () => setFindOpen(true), undefined, visible);
 
@@ -560,6 +567,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       if (drawer && (drawer.matches(':hover') || document.activeElement?.closest('.drawer-pane [data-find-owner]'))) return;
       e.preventDefault();
       setFindOpen(true);
+      setFindFocusRequest((n) => n + 1);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -822,6 +830,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               `.find-row`'s top margin clears the overlaid header. */}
           {findOpen && (
             <ChatFindBar
+              focusRequest={findFocusRequest}
+              partial={history.hasMore}
               state={state}
               sessionId={sessionId}
               contentRef={contentRef}
@@ -995,16 +1005,16 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     // would fork the conversation mid-turn. An ENDED turn's Try again runs the model again on the
                     // history as it stands, never a new message.
                     onRetry={state.attentionState === 'stalled'
-                      ? () => window.claude.native.retry(sessionId)
+                      ? () => whenConnected(() => window.claude.native.retry(sessionId))
                       : state.attentionState === 'error' && provider === 'native'
-                        ? () => window.claude.native.continueTurn(sessionId)
+                        ? () => whenConnected(() => window.claude.native.continueTurn(sessionId))
                         : undefined}
                     onSummarise={ownEngine ? () => { void summariseAndContinue({ sessionId, dispatch, getSession: getSessionForRows }); } : undefined}
                     onRestartEngine={ownEngine ? () => { void restartEngineAndContinue(sessionId); } : undefined}
                     // Stop is ESC: the existing interrupt path, which already
                     // ends the turn cleanly and flushes the partial text to disk.
                     onStop={state.attentionState === 'stalled'
-                      ? () => window.claude.native.interrupt(sessionId)
+                      ? () => whenConnected(() => window.claude.native.interrupt(sessionId))
                       : undefined}
                   />
                 );
@@ -1013,7 +1023,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               const lastEntry = state.timeline[state.timeline.length - 1];
               const lastTurn = lastEntry?.kind === 'assistant-turn' ? state.assistantTurns.get(lastEntry.turnId) : undefined;
               if (provider === 'native' && !state.isThinking && canKeepGoing(lastTurn?.stopReason)) {
-                return <KeepGoingRow onKeepGoing={() => window.claude.native.continueTurn(sessionId)} />;
+                return <KeepGoingRow onKeepGoing={() => whenConnected(() => window.claude.native.continueTurn(sessionId))} />;
               }
               return null;
             })()}
