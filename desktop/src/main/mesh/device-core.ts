@@ -287,6 +287,16 @@ export class DeviceCore {
     return out;
   }
 
+  /** For a member just reached over the same wifi: who was removed, and the secret made since, so a device that has been away from the internet hears of a removal from any device that has. Nothing when nothing was ever removed. */
+  news(peerHex: string): Out[] {
+    const r = this.o.roster; const to = Buffer.from(peerHex, 'hex');
+    if (r.removedIds().size === 0 || r.isRemoved(this.o.identity.deviceId) || !r.signKeyFor(to)) return [];
+    const out: Out[] = [];
+    for (let i = 0; i < r.entries.length; i += REPLY_ENTRIES_PER_FRAME) out.push({ kind: KIND_ROSTER, body: rosterBody(r.entries.slice(i, i + REPLY_ENTRIES_PER_FRAME)), to, wide: true });
+    for (const b of this.answerGenNeed(this.currentLabels(), peerHex)) out.push({ kind: KIND_REMOVAL, body: removalBody(b), to, wide: true });
+    return out;
+  }
+
   /** Judge a received bundle (the frame's sender `from` is already a verified current member). */
   acceptBundle(b: Bundle, from: Buffer): BundleVerdict {
     const r = this.o.roster;
