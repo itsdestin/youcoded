@@ -154,6 +154,17 @@ describe('name cleaning', () => {
     expect(basicNameFrom("let's rename these sessions")).toBe('Rename these sessions');
   });
 
+  it('names a chat started from a document chip by the chip\'s words, not its hidden text', () => {
+    expect(basicNameFrom('Please work through ⦃1_open_comments_/home/a/plan.docx_use_ReadFileComments_to_read_them⦄'))
+      .toBe('Work through 1 comment · plan.docx');
+  });
+
+  it('keeps underscores inside words, and drops the ones that only format', () => {
+    expect(basicNameFrom('rename frost_date in my_garden_plan')).toBe('Rename frost_date in my_garden_plan');
+    expect(basicNameFrom('rename café_menu')).toBe('Rename café_menu');
+    expect(basicNameFrom('make the _second_ part __shorter__')).toBe('Make the second part shorter');
+  });
+
   it('does not mistake a real word for an opener', () => {
     // "so" is an opener; "software" is not. Word boundaries, not prefixes.
     expect(basicNameFrom('software licences need checking')).toBe('Software licences need checking');

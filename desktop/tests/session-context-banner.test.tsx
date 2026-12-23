@@ -38,6 +38,11 @@ describe('the whole row opens the panel', () => {
     expect(onOpen).toHaveBeenCalled();
   });
 
+  it('does not claim anything was left out for a small model with no skills to leave out', () => {
+    render(<SessionContextBanner context={{ ...fits, skillsOffered: false, skills: [] }} onOpen={vi.fn()} />);
+    expect(screen.queryByText(/were left out/)).toBeNull();
+  });
+
   it('calls a window small only when its size is known', () => {
     const cut: SessionContext = { ...fits, skillsOffered: false, contextWindowTokens: 8000 };
     const { rerender } = render(<SessionContextBanner context={cut} onOpen={vi.fn()} />);

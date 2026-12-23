@@ -315,6 +315,14 @@ describe('plain-text sidecar — the six tools end to end', () => {
     expect(res.result.isError).toBe(false);
   });
 
+  it('takes `id`, the name ReadFileComments answers with, for `commentId`', async () => {
+    const seeded = await addComment({ path: 'brief.md', projectRoot: root, selector: SELECTOR, text: 'seed', author: 'user' });
+    if (!seeded.ok) throw new Error('seed failed');
+    const client = start(root);
+    const res = await client.callTool('ReplyToComment', { path: 'brief.md', id: seeded.id, text: 'done' });
+    expect(res.result.isError).toBe(false);
+  });
+
   it('a missing required field fails honestly instead of throwing', async () => {
     const client = start(root);
     const res = await client.callTool('ReplyToComment', { path: 'notes.md' });
