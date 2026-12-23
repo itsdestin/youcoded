@@ -1558,7 +1558,12 @@ class LiveView {
     if (key === this.askedSize) return;
     this.askedSize = key;
     void cdp.send('Browser.getWindowForTarget')
-      .then(({ windowId }) => cdp.send('Browser.setContentsSize', { windowId, width: Math.max(width, want.width), height: Math.max(height, want.height) }))
+      .then(({ windowId }) => {
+        // The panel may have been resized while the id was on its way: growing to the old size would undo a shrink for good.
+        const now = page.viewportSize?.();
+        if (now?.width !== want.width || now?.height !== want.height) { this.askedSize = ''; return undefined; }
+        return cdp.send('Browser.setContentsSize', { windowId, width: Math.max(width, want.width), height: Math.max(height, want.height) });
+      })
       .catch((err) => this.warn('Browser: the window could not be sized to the page', err));
   }
 
