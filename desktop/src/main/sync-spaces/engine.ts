@@ -64,7 +64,7 @@ const WATCH_IGNORED = [/(^|[\\/])\.youcoded([\\/]|$)/, /(^|[\\/])node_modules([\
  *  accelerates the poll, so skipping can delay a change, never lose it. The DEFAULT_IGNORES
  *  name check applies to the last segment only if it is a folder (a file named `build` still
  *  syncs). A `.gitignore` re-include like `!build/` syncs on the poll. Pure, for tests. */
-export function isOutOfWatchScope(root: string, ignoredDirs: ReadonlySet<string>, absPath: string, stats?: Stats): boolean {
+export function isOutOfWatchScope(root: string, ignoredDirs: ReadonlySet<string>, absPath: string, stats?: Stats, skipNames: ReadonlySet<string> = DEFAULT_IGNORED_DIR_NAMES): boolean {
   if (WATCH_IGNORED.some(re => re.test(absPath))) return true;
   const rel = path.relative(root, absPath);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false; // the root itself, or outside it
@@ -75,7 +75,7 @@ export function isOutOfWatchScope(root: string, ignoredDirs: ReadonlySet<string>
     prefix = prefix ? `${prefix}/${seg}` : seg;
     if (ignoredDirs.has(prefix)) return true;
     const isFolder = i < segments.length - 1 || !!stats?.isDirectory();
-    if (isFolder && DEFAULT_IGNORED_DIR_NAMES.has(seg)) return true;
+    if (isFolder && skipNames.has(seg)) return true;
   }
   return false;
 }

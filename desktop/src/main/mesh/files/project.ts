@@ -35,6 +35,7 @@ import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, oldGitFlush, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
 import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
+import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID } from './internal-projects';
@@ -231,13 +232,21 @@ export class MeshProject {
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
-    this.inner = o.gitTransport ?? new GitTransport({ moreConfig: oldGitFlush, commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
+    this.inner = o.gitTransport ?? new GitTransport({ moreConfig: oldGitFlush, commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
       // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
-      extraIgnores: ['!*.key', ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
+      extraIgnores: ['!*.key', ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
   }
 
   /** WHY by the project's id and not an option: every way a project is started (first share, restart, repair) must keep the same things out. */
   private get keepOut(): ((rel: string) => boolean) | undefined { return this.o.projectId === PERSONAL_FILES_ID ? isAppPersonalPath : undefined; }
+  /** Folders the watcher need not look into (the generated ones of the last save, and whatever the service adds). The same set for as long as the project lives. */
+  readonly unwatched = new Set<string>();
+  private generatedDirs: string[] = [];
+  private noteGenerated(dirs: string[]): string[] {
+    for (const d of this.generatedDirs) this.unwatched.delete(d);
+    for (const d of dirs) this.unwatched.add(d);
+    return (this.generatedDirs = dirs);
+  }
   private async secretsStaged(rels: string[]): Promise<string[]> {
     // WHY the saved version answers for what is gone: the removal of a presentation must travel like any other
     const keynotes = await keynotesOnDisk(this.root, rels, async (k) => {

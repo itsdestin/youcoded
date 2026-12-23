@@ -14,11 +14,11 @@ describe('unsafe names (G-1: nothing may be written outside the project or into 
     ['.youcoded/sync.git/config', 'app folder'], ['.YouCoded/x', 'app folder case'], ['YOUCOD~1/x', 'app folder short name'],
     ['../escape.txt', 'dot-dot'], ['a/../../b', 'dot-dot inside'], ['./a', 'dot'], ['/etc/passwd', 'absolute'], ['a\\b', 'backslash'], ['C:/x', 'drive'],
     ['a//b', 'empty component'], ['', 'empty'], ['a\0b', 'NUL'],
-    ['node_modules/x/index.js', 'skipped folder'], ['build/out.js', 'skipped folder 2'], ['a/__pycache__/x.pyc', 'skipped folder nested'],
+    ['node_modules/x/index.js', 'skipped folder'],  ['a/__pycache__/x.pyc', 'skipped folder nested'],
     ['x'.repeat(1100), 'too long'],
   ];
   for (const [p, why] of bad) it(`refuses ${JSON.stringify(p.length > 40 ? p.slice(0, 20) + '...' : p)} (${why})`, () => { expect(unsafeNameReason(p)).not.toBeNull(); });
-  const good = ['a.txt', 'docs/readme.md', 'build', '.gitignore', '.github/workflows/ci.yml', 'my.git/x', 'gitignore/x', 'a b/c d.txt', 'ünï/çödé.md'];
+  const good = ['a.txt', 'docs/readme.md', 'build', 'build/out.js', '.gitignore', '.github/workflows/ci.yml', 'my.git/x', 'gitignore/x', 'a b/c d.txt', 'ünï/çödé.md'];
   for (const p of good) it(`allows ${p}`, () => { expect(unsafeNameReason(p)).toBeNull(); });
   it('a FILE named like a skipped folder is allowed (only folders are skipped)', () => { expect(unsafeNameReason('docs/build')).toBeNull(); });
   it('folding sees through case, form and trailing marks', () => { expect(foldComponent('.GIT. ')).toBe('.git'); expect(foldComponent('Ａ')).toBe('a'); });
