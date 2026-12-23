@@ -1,6 +1,7 @@
 // Photo-only build support for `shoot` (scripts/shoot/): named screens open directly. A build-time define
 // (`__SHOOT__`, vite.config.ts), so the app and public demo carry none of it. Guard: shoot-build-guard.test.ts.
 import { useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 
 declare const __SHOOT__: boolean;
 
@@ -69,7 +70,8 @@ export function installScreenDriver(screens: readonly { name: string; session?: 
         if (!known.includes(p) && p !== base) continue;
         const open = await waitFor(p, OPENER_WAIT_MS);
         if (!open) return { ok: false, reason: `no opener registered for ${p} (is its component mounted?)` };
-        open();
+        // Drawn before the next one opens: in one shared draw the inner window would register for Escape first.
+        flushSync(() => open());
         await frame();
       }
       return { ok: true };
