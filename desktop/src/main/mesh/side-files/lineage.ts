@@ -33,7 +33,29 @@ export async function versionOfFile(key: string, file: string): Promise<string> 
 export class Lineage {
   readonly #dir: string;
   #turn: Promise<unknown> = Promise.resolve();
+  // WHY kept in memory and written by `flush`: a chat can have thousands of rewritten files, and writing the whole record after each made a first copy take minutes. A crash
+  // before the write only makes those copies count as changed, which keeps the other one aside.
+  readonly #read = new Map<string, Files>();
+  readonly #unsaved = new Set<string>();
   constructor(dir: string) { this.#dir = dir; }
+  #file(chat: string): string { return path.join(this.#dir, `${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`); }
+  /** Write what changed. */
+  flush(): Promise<void> {
+    const run = this.#turn.then(async () => {
+      for (const chat of [...this.#unsaved]) {
+        await fsp.mkdir(this.#dir, { recursive: true, mode: 0o700 });
+        await writeFileDurable(this.#file(chat), Buffer.from(JSON.stringify(this.#read.get(chat))));
+        this.#unsaved.delete(chat);
+      }
+    });
+    this.#turn = run.catch(() => undefined /* benign: the caller gets the failure; tried again at the next write */);
+    return run;
+  }
+  /** The chat was deleted. */
+  async forget(chat: string): Promise<void> {
+    this.#read.delete(chat); this.#unsaved.delete(chat);
+    await fsp.rm(this.#file(chat), { force: true });
+  }
 
   /** Our copy of `key` is `version` now. Answers the versions it grew from. */
   observe(chat: string, key: string, version: string): Promise<string[]> { return this.#change(chat, key, (e) => ({ h: version, past: e ? [...e.past, e.h] : [] })); }
@@ -44,17 +66,16 @@ export class Lineage {
 
   #change(chat: string, key: string, next: (e: Files[string] | undefined) => Files[string]): Promise<string[]> {
     const run = this.#turn.then(async () => {
-      const file = path.join(this.#dir, `${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
-      const all = await fsp.readFile(file, 'utf8').then((s) => JSON.parse(s) as Files).catch(() => ({}) as Files /* benign: none yet, or unreadable: copies then count as changed, and are kept aside */);
+      let all = this.#read.get(chat);
+      if (!all) {
+        all = await fsp.readFile(this.#file(chat), 'utf8').then((s) => JSON.parse(s) as Files).catch(() => ({}) as Files /* benign: none yet, or unreadable: copies then count as changed, and are kept aside */);
+        this.#read.set(chat, all);
+      }
       const old = Object.hasOwn(all, key) ? all[key] : undefined;
       const e = next(old);
       // newest last, each once, without the current one
       e.past = [...new Set(e.past.reverse())].reverse().filter((v) => v !== e.h).slice(-KEPT);
-      if (JSON.stringify(e) !== JSON.stringify(old)) {
-        all[key] = e;
-        await fsp.mkdir(this.#dir, { recursive: true, mode: 0o700 });
-        await writeFileDurable(file, Buffer.from(JSON.stringify(all)));
-      }
+      if (JSON.stringify(e) !== JSON.stringify(old)) { all[key] = e; this.#unsaved.add(chat); }
       return e.past;
     });
     this.#turn = run.catch(() => undefined /* benign: the caller gets the failure; this copy only keeps it from blocking the next */);

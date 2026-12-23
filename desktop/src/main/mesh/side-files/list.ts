@@ -26,16 +26,18 @@ const MAX_FILES = 50_000;
 export const exists = (f: string): Promise<boolean> => fsp.access(f).then(() => true, () => false /* benign: not there */);
 const SIDECARS = ['delegations.json', 'plans.json', 'shells.json'];
 
-/** The key of a file attached to a message. `recorded` is the path as the saved chat has it, on whatever computer that was: every device makes the same key from the same chat text,
- *  so it can look its own copy up and the other computer's path is never asked for or written to. */
-export function attachmentKey(recorded: string): string {
-  const name = clampUploadName(recorded.split(/[/\\]/).pop()).replace(/^\./, '_').replace(/[. ]+$/, '') || 'file';
-  return `att/${createHash('sha256').update(recorded).digest('hex').slice(0, 16)}/${name}`;
+// A file attached to a message: att/<the path the chat names>/<when>-<which computer>-<what content>/<name>. Every device makes the first part from the same chat text, so it
+// looks its own copy up and the other computer's path is never asked for or written to. A path attached again with other content, or on another computer, is another version.
+const ATT_VERSION = /^[0-9a-z]{1,12}-[0-9a-f]{8}-[0-9a-f]{12}$/;
+/** The folder of every version attached under the path `recorded`. */
+export const attachmentFolder = (recorded: string): string => `att/${createHash('sha256').update(recorded).digest('hex').slice(0, 16)}`;
+export function attachmentName(recorded: string): string {
+  return clampUploadName(recorded.split(/[/\\]/).pop()).replace(/^\./, '_').replace(/[. ]+$/, '') || 'file';
 }
 
 export function validKey(runtime: RuntimeKind, key: string): boolean {
   const [area, ...rest] = key.split('/'); const name = rest[0] ?? '';
-  if (area === 'att') return rest.length === 2 && /^[0-9a-f]{16}$/.test(name) && safeName(rest[1]);
+  if (area === 'att') return rest.length === 3 && /^[0-9a-f]{16}$/.test(name) && ATT_VERSION.test(rest[1]) && safeName(rest[2]);
   if (runtime === 'claude-code') {
     if (area === 'side') return rest.length >= 1 && rest.length <= DEPTH && rest.every(safeName);
     if (area === 'task') return rest.length === 1 && (name === '.highwatermark' || (safeName(name) && name.endsWith('.json')));
@@ -109,11 +111,15 @@ export async function listSide(i: { chat: string; roots: ChatRoot[]; file: strin
   if (i.file) folders.unshift(path.dirname(i.file));
   if (p.runtime === 'claude-code') {
     const claude = path.dirname(root.dir);
-    let chatFile = i.file;
+    let chatFile = i.file; let todos = false;
     for (const id of ids) {
       // WHY every project folder: a chat's side folder is sometimes under a different one than its file
       for (const f of folders) await walk(out, path.join(f, id), 'side', 1);
-      for (const e of await entries(path.join(claude, 'tasks', id))) if (e.isFile() && (e.name === '.highwatermark' || !e.name.startsWith('.'))) await add(out, `task/${e.name}`, path.join(claude, 'tasks', id, e.name));
+      // WHY one to-do folder, the first there is (this device's own id first): another id's folder is an older session's, and mixing them would bring back finished to-dos
+      if (!todos && (await exists(path.join(claude, 'tasks', id)))) {
+        todos = true;
+        for (const e of await entries(path.join(claude, 'tasks', id))) if (e.isFile() && (e.name === '.highwatermark' || !e.name.startsWith('.'))) await add(out, `task/${e.name}`, path.join(claude, 'tasks', id, e.name));
+      }
       if (!chatFile) for (const f of folders) if (await exists(path.join(f, `${id}.jsonl`))) { chatFile = path.join(f, `${id}.jsonl`); break; }
     }
     for (const n of new Set([...(i.plans ?? []), ...(chatFile ? await plansNamedIn(chatFile) : [])])) await add(out, `plan/${n}`, path.join(claude, 'plans', n));

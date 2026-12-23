@@ -27,12 +27,14 @@ const res = (h: Home, id = CC_ID): string => path.join(h.projects, PROJECT, id, 
 
 describe('faults found in review', () => {
   it('after a clean-up on the chat\'s own device it restores them, and a third device is handed all of them', async () => {
-    const w = world(); const a = home(); claudeChat(a); const b = home(); const c = home();
-    const A = w.device(A_HEX, a); const B = w.device(B_HEX, b); const C = w.device(C_HEX, c);
-    await B.s.sweep();
+    const w = world(); const a = home(); claudeChat(a); const c = home();
+    const A = w.device(A_HEX, a); const C = w.device(C_HEX, c);
+    // nobody has ever asked A for them: what it has in its own copy is only what it took there itself
+    await A.s.sweep();
     fs.rmSync(path.join(a.projects, PROJECT, CC_ID), { recursive: true });
+    w.chats[0].stamp = '2';
     await A.s.sweep(); await A.s.opened(CC_CHAT);
-    expect(fs.readFileSync(res(a), 'utf8')).toBe('long result');
+    expect(fs.existsSync(res(a)) && fs.readFileSync(res(a), 'utf8')).toBe('long result');
     fs.rmSync(path.join(a.projects, PROJECT, CC_ID), { recursive: true });
     expect(await C.s.fetchSideFiles(CC_CHAT, A_HEX)).toMatchObject({ ok: true });
     expect(fs.readFileSync(res(c), 'utf8')).toBe('long result');
@@ -100,9 +102,117 @@ describe('faults found in review', () => {
 
   it('a nearly full disk stops the copying and says so', async () => {
     const w = world(); const a = home(); claudeChat(a);
-    const A = w.device(A_HEX, a, { freeBytes: async () => 1024 });
+    const A = w.device(A_HEX, a, { freeBytes: async () => 1024, copiesOnly: true });
     await A.s.sweep();
     expect(await A.s.status(CC_CHAT)).toMatchObject({ diskLow: true });
-    expect(fs.existsSync(path.join(A.dir, 'files'))).toBe(false);
+    expect((fs.readdirSync(A.dir, { recursive: true }) as string[]).filter((n) => n.startsWith('files') && fs.statSync(path.join(A.dir, n)).isFile())).toEqual([]);
   }, 30_000);
+
+  it('one unreadable file stops nothing: the rest travels, the chat is not said to be all here, and the file follows once it can be read', async () => {
+    const w = world(); const a = home(); claudeChat(a); const b = home();
+    const bad = path.join(a.claude, 'tasks', CC_ID, '1.json'); fs.chmodSync(bad, 0);
+    const ID2 = '22222222-2222-4222-8222-222222222222';
+    put(a.projects, `${PROJECT}/${ID2}.jsonl`, '{}\n'); put(a.projects, `${PROJECT}/${ID2}/tool-results/two.txt`, 'two');
+    w.chats.push({ chat: `claude-code:${ID2}`, host: A_HEX, stamp: '1', lastUsedMs: Date.now() - 1000 });
+    const A = w.device(A_HEX, a); const B = w.device(B_HEX, b);
+    await A.s.sweep();
+    expect((await A.s.status(CC_CHAT)).state).toBe('missing');
+    expect(await B.s.fetchSideFiles(CC_CHAT, A_HEX)).toMatchObject({ ok: false, reason: 'incomplete' });
+    expect(fs.readFileSync(res(b), 'utf8')).toBe('long result');
+    expect((await B.s.status(CC_CHAT)).state).toBe('missing');
+    await B.s.sweep(); await B.s.opened(`claude-code:${ID2}`);
+    expect(fs.readFileSync(path.join(b.projects, PROJECT, ID2, 'tool-results', 'two.txt'), 'utf8')).toBe('two');
+    fs.chmodSync(bad, 0o644);
+    await A.s.sweep(); await B.s.sweep(); await B.s.opened(CC_CHAT);
+    expect((await A.s.status(CC_CHAT)).state).toBe('here');
+    expect((await B.s.status(CC_CHAT)).state).toBe('here');
+    expect(fs.existsSync(path.join(b.claude, 'tasks', CC_ID, '1.json'))).toBe(true);
+  }, 90_000);
+
+  it('a fetch never rejects, whatever fails inside it', async () => {
+    const w = world(); const b = home();
+    const B = w.device(B_HEX, b, { chats: async () => { throw new Error('the log cannot be read'); } });
+    await expect(B.s.fetchSideFiles(CC_CHAT, A_HEX)).resolves.toMatchObject({ ok: false, reason: 'error' });
+    await expect(B.s.opened(CC_CHAT)).resolves.toBeUndefined();
+    await expect(B.s.placeHere(CC_CHAT)).resolves.toBeUndefined();
+  }, 30_000);
+
+  it('continued here, every device that ran the chat is asked, and each is owed until it has answered in full', async () => {
+    const w = world(); const a = home(); claudeChat(a); const c = home(); claudeChat(c); const b = home();
+    put(c.projects, `${PROJECT}/${CC_ID}/tool-results/made-on-C.txt`, 'newest work');
+    w.device(A_HEX, a); w.device(C_HEX, c); const B = w.device(B_HEX, b);
+    w.chats[0] = { chat: CC_CHAT, host: B_HEX, stamp: '2', lastUsedMs: Date.now(), before: [A_HEX, C_HEX] };
+    w.l.off.add(C_HEX);
+    await B.s.placeHere(CC_CHAT); await B.s.sweep();
+    expect(await B.s.status(CC_CHAT)).toMatchObject({ state: 'missing', from: C_HEX });   // A answering pays off only A
+    w.l.off.delete(C_HEX);
+    await B.s.sweep(); await B.s.placeHere(CC_CHAT);
+    expect(fs.readFileSync(path.join(b.projects, PROJECT, CC_ID, 'tool-results', 'made-on-C.txt'), 'utf8')).toBe('newest work');
+    expect((await B.s.status(CC_CHAT)).state).toBe('here');
+  }, 60_000);
+
+  it('to-do lists follow the chat to a new session id even where that id already has a to-do folder', async () => {
+    const w = world(); const a = home(); claudeChat(a); const b = home(); let file: string | null = null;
+    w.device(A_HEX, a); const B = w.device(B_HEX, b, { fileFor: async () => file });
+    await B.s.fetchSideFiles(CC_CHAT, A_HEX);
+    const NEW = '11111111-2222-4333-8444-555555555555';
+    file = put(b.projects, `${PROJECT}/${NEW}.jsonl`, '{}\n'); put(b.claude, `tasks/${NEW}/.highwatermark`, '1');
+    await B.s.fetchSideFiles(CC_CHAT, A_HEX);
+    expect(fs.existsSync(path.join(b.claude, 'tasks', NEW, '1.json'))).toBe(true);
+  }, 60_000);
+
+  it('a deleted chat\'s copies go, and the runtime\'s own files stay', async () => {
+    const w = world(); const a = home(); claudeChat(a);
+    const A = w.device(A_HEX, a);
+    await A.s.sweep();
+    expect(fs.readdirSync(path.join(A.dir, 'files')).length).toBe(1);
+    w.chats[0].deleted = true;
+    await A.s.sweep();
+    expect([fs.readdirSync(path.join(A.dir, 'files')), fs.readdirSync(path.join(A.dir, 'notes'))]).toEqual([[], []]);
+    expect(fs.existsSync(res(a))).toBe(true);
+  }, 60_000);
+
+  it('the device\'s own files are protected however full the disk is, where that costs no space', async () => {
+    const w = world(); const a = home(); claudeChat(a);
+    const A = w.device(A_HEX, a, { freeBytes: async () => 1024 });
+    await A.s.sweep();
+    fs.rmSync(path.join(a.projects, PROJECT, CC_ID), { recursive: true });
+    await A.s.placeHere(CC_CHAT);
+    expect(fs.readFileSync(res(a), 'utf8')).toBe('long result');
+    expect(await A.s.status(CC_CHAT)).toMatchObject({ diskLow: false });
+  }, 60_000);
+
+  it('one file under two names: changed in place, replaced, or appended to by either side, nothing is lost', async () => {
+    const w = world(); const a = home(); claudeChat(a); const b = home();
+    const A = w.device(A_HEX, a); const B = w.device(B_HEX, b);
+    const task = (h: Home): string => path.join(h.claude, 'tasks', CC_ID, '1.json');
+    const helper = (h: Home): string => path.join(h.projects, PROJECT, CC_ID, 'subagents', 'agent-a1.jsonl');
+    await B.s.fetchSideFiles(CC_CHAT, A_HEX);
+    fs.writeFileSync(task(a), '{"status":"changed in place"}');            // truncate and write: the same file
+    fs.writeFileSync(`${task(a)}.new`, '{"agentType":"replaced"}'); fs.renameSync(`${task(a)}.new`, path.join(a.projects, PROJECT, CC_ID, 'subagents', 'agent-a1.meta.json'));
+    fs.appendFileSync(helper(a), '{"a":2}\n');
+    w.chats[0].stamp = '2';
+    await B.s.fetchSideFiles(CC_CHAT, A_HEX);
+    expect(fs.readFileSync(task(b), 'utf8')).toContain('changed in place');
+    expect(fs.readFileSync(helper(b), 'utf8')).toBe('{"a":1}\n{"a":2}\n');
+    expect(fs.readFileSync(path.join(b.projects, PROJECT, CC_ID, 'subagents', 'agent-a1.meta.json'), 'utf8')).toContain('replaced');
+    // a placed file that the program then writes to: the other device gets it, and keeps nothing of the older one in its way
+    fs.appendFileSync(helper(b), '{"b":3}\n'); fs.writeFileSync(task(b), '{"status":"done on B"}');
+    w.chats[0] = { chat: CC_CHAT, host: B_HEX, stamp: '3', lastUsedMs: Date.now(), before: [A_HEX] };
+    await B.s.sweep();
+    expect(await A.s.fetchSideFiles(CC_CHAT, B_HEX)).toMatchObject({ ok: true });
+    expect(fs.readFileSync(helper(a), 'utf8')).toBe('{"a":1}\n{"a":2}\n{"b":3}\n');
+    expect(fs.readFileSync(task(a), 'utf8')).toContain('done on B');
+  }, 90_000);
+
+  it('thousands of small results are copied in seconds, and a chat whose files are in place opens at once', async () => {
+    const w = world(); const a = home(); claudeChat(a);
+    for (let i = 0; i < 2000; i++) put(a.projects, `${PROJECT}/${CC_ID}/tool-results/r${i}.txt`, `x${i}`);
+    const A = w.device(A_HEX, a);
+    const t = performance.now(); await A.s.sweep(); const copy = performance.now() - t;
+    const t2 = performance.now(); await A.s.placeHere(CC_CHAT); const opened = performance.now() - t2;
+    console.log(`2000 files: copied in ${Math.round(copy)} ms, opened again in ${Math.round(opened)} ms`);
+    // generous: the computer this runs on is often very busy; the old way took over a minute
+    expect([copy < 40_000, opened < 5_000]).toEqual([true, true]);
+  }, 120_000);
 });
