@@ -5,6 +5,7 @@ import path from 'path';
 import type { SyncSpace } from '../../sync-spaces/types';
 import { MeshProject, type FilesEvent, type FilesLink, type ProjectOptions } from './project';
 import { LargeTransfers } from './large-fetch';
+import { within } from './missing-words';
 import { FILES_KINDS, KIND_LARGE_GET, KIND_LARGE_PIECE, parseLargeGetBody, parseLargePieceBody, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, parseChunkBody, parseHaveBody, parseTipBody, parseWantBody } from './wire';
 import { FrameReject } from '../link';
 import { reportFailure } from '../../report-failure';
@@ -65,6 +66,8 @@ export class MeshFilesTransport {
     this.projects.set(space.id, p); this.byProjectId.set(r.projectId, p);
     return p;
   }
+  /** The registered project that holds this path (its own folder included). */
+  projectHolding(file: string): MeshProject | null { return [...this.projects.values()].find((p) => path.resolve(p.o.space.root) === path.resolve(file) || within(p.o.space.root, file) !== null) ?? null; }
   /** The registered project whose folder this is. */
   projectAt(folder: string): MeshProject | null { const at = path.resolve(folder); return [...this.projects.values()].find((p) => path.resolve(p.o.space.root) === at) ?? null; }
   unregister(space: SyncSpace): void { const p = this.projects.get(space.id); if (p) { this.byProjectId.delete(p.o.projectId); p.dropAcks(); this.large.drop(p.o.projectId); } this.projects.delete(space.id); }

@@ -577,6 +577,10 @@ export class MeshDevicesUi {
     try { return { ok: await this.#svc.largeFile(what, folder, file) }; }
     catch (cause) { reportFailure({ what: 'fetch, stop or delete a file that is not on this device', cause, where: 'mesh.projectFile' }); return { ok: false }; }
   }
+  /** For assistants: the files of the project holding `file` that are not here. Never throws: an assistant's read or start must not fail over this. */
+  async missingAt(file: string): ReturnType<MeshService['missingAt']> {
+    try { return await this.#svc.missingAt(file); } catch (cause) { reportFailure({ what: 'tell an assistant which project files are not on this device', cause, where: 'mesh.projectFiles' }); return null; }
+  }
   /** "Restore deleted files": removed files held on this device, grouped by project. Ids are what `trashRestore` takes. */
   async trashList(): Promise<MeshTrashListResult> {
     try {

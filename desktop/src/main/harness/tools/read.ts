@@ -1,4 +1,6 @@
 import * as fs from 'fs';
+import { activeMeshUi } from '../../mesh/active';
+import { readNote } from '../../mesh/files/missing-words';
 import * as path from 'path';
 import { z } from 'zod';
 import { defineTool } from './registry';
@@ -85,6 +87,9 @@ export const ReadTool = defineTool({
       // Bash may have `cd`-ed while Read resolves from the workspace root: suggest that path
       // only if it exists. Other stat errors fall through.
       if (err?.code === 'ENOENT') {
+        const at = await activeMeshUi()?.missingAt(abs);
+        const waiting = at?.rows.find((r) => r.path === at.rel);
+        if (waiting) return { text: `Read failed: ${readNote(waiting)}`, isError: true };
         const hint = shellCwdMissHint(args.file_path, ctx, (p) => {
           try {
             return fs.statSync(p).isFile();

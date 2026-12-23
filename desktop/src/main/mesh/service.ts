@@ -100,6 +100,8 @@ import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
 import { LARGE_FILE_BYTES } from './files/large';
+import type { LargeRow } from './files/large-fetch';
+import { within } from './files/missing-words';
 import { MeshFilesTransport } from './files/transport';
 import { MeshProject } from './files/project';
 import { githubProjectId, olderGitHubHistory, repositoryName } from './files/github-history';
@@ -1826,6 +1828,13 @@ export class MeshService {
     if (!at) return null;
     await this.#files!.large.refresh(at.o.projectId);
     return this.#files!.large.rows(at.o.projectId);
+  }
+  /** The synced project that holds `file`, with its files that are not here and, for a file inside it, that file's path in the project. */
+  async missingAt(file: string): Promise<{ folder: string; rel: string | null; rows: LargeRow[] } | null> {
+    const at = this.#files?.projectHolding(file);
+    if (!at) return null;
+    const r = await this.largeFiles(at.o.space.root);
+    return { folder: at.o.space.root, rel: within(at.o.space.root, file), rows: r?.rows ?? [] };
   }
   async largeFile(what: 'get' | 'stop' | 'delete', folder: string, rel: string): Promise<boolean> {
     const at = this.#files?.projectAt(folder);

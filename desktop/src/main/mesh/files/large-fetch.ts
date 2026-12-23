@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import type { CborValue } from '../crypto/cbor';
 import { fingerprint, syncFile } from './large';
+import { GET_FILE } from './missing-words';
 import { ensureDirOne } from '../fs-durable';
 import { freeBytesNear } from './fetch-place';
 import { KIND_LARGE_GET, KIND_LARGE_PIECE, LARGE_PIECE_BYTES, type LargeGetBody, type LargePieceBody } from './wire';
@@ -11,7 +12,7 @@ import type { FilesLink, MeshProject } from './project';
 import { reportFailure } from '../../report-failure';
 
 /** What a file that is not here shows. `not-here` can be asked for; `cant-now` (no device that has it is on, or it stopped part-way) continues by itself. */
-export type LargeState = 'not-here' | 'downloading' | 'cant-now' | 'no-room';
+type LargeState = 'not-here' | 'downloading' | 'cant-now' | 'no-room';
 export interface LargeRow { path: string; size: number; state: LargeState; /** bytes here so far */ done: number; /** an older version of the file is here and still opens */ hasOld: boolean; /** with `no-room`: bytes still needed */ need?: number }
 
 interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number }
@@ -26,7 +27,7 @@ export interface LargeOptions {
   group(projectId: string): string;
   log?: (m: string) => void;
   /** Test seams. */
-  freeBytes?: (near: string) => Promise<number>; pieceWaitMs?: number; retryMs?: number;
+  freeBytes?: (near: string) => Promise<number>; pieceWaitMs?: number; retryMs?: number; asksMs?: number;
 }
 
 const key = (project: string, sha: string): string => `${project}:${sha}`;
@@ -65,6 +66,7 @@ export class LargeTransfers {
       it.paths.push(w.path); it.hasOld ||= w.hasOld;
     }
     for (const [k, it] of this.items) if (it.project === projectId && !seen.has(k)) { this.items.delete(k); await fs.promises.rm(path.join(p.largeDir, `${it.sha}.part`), { force: true }); await fs.promises.rm(path.join(p.largeDir, `${it.sha}.stop`), { force: true }); }
+    this.watchAsks();
     this.run();
   }
   /** Stop fetching this file (and do not start it again by itself) until it is asked for. What has arrived is kept. */
@@ -78,6 +80,22 @@ export class LargeTransfers {
     it.stopped = true; it.tapped = false; it.state = 'not-here';
     this.active?.wake();
     return true;
+  }
+  /** WHY a file to ask by: an assistant with no tool of its own (Claude Code) can only write files. Looked at while something is waiting. */
+  private asks: ReturnType<typeof setInterval> | null = null;
+  private watchAsks(): void {
+    if (this.items.size && !this.asks && !this.stopped) { this.asks = setInterval(() => void this.takeAsks().catch((cause) => reportFailure({ what: 'read which project files an assistant asked for', cause, where: 'mesh.files' })), this.o.asksMs ?? 3000); this.asks.unref?.(); }
+    else if (!this.items.size && this.asks) { clearInterval(this.asks); this.asks = null; }
+  }
+  private async takeAsks(): Promise<void> {
+    for (const id of new Set([...this.items.values()].map((i) => i.project))) {
+      const p = this.o.project(id); if (!p) continue;
+      const file = path.join(p.o.space.root, ...GET_FILE.split('/'));
+      const text = await fs.promises.readFile(file, 'utf8').catch(() => null /* benign: nobody has asked */);
+      if (text === null) continue;
+      await fs.promises.rm(file, { force: true });
+      for (const line of text.split('\n').slice(0, 100)) if (line.trim()) await this.get(id, line.trim().replace(/^\.\//, ''));
+    }
   }
   drop(projectId: string): void { for (const [k, it] of this.items) if (it.project === projectId) this.items.delete(k); }
 
@@ -109,7 +127,7 @@ export class LargeTransfers {
   }
   /** A device came on: try again what could not be had. */
   retry(): void { for (const it of this.items.values()) if (it.state === 'cant-now' || it.state === 'no-room') it.state = 'not-here'; this.run(); }
-  stop(): void { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.active?.wake(); }
+  stop(): void { this.stopped = true; if (this.timer) clearTimeout(this.timer); if (this.asks) clearInterval(this.asks); this.active?.wake(); }
   /** Resolves when nothing is being fetched. */
   async idle(): Promise<void> { await this.refreshing; while (this.busy) { await this.busy; await this.refreshing; } }
 
