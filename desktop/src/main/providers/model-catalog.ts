@@ -239,6 +239,8 @@ export class ModelCatalog {
       if (isObj(row.limit) && typeof row.limit.output === 'number' && row.limit.output > 0) m.maxOutputTokens = row.limit.output;
       if (typeof row.tool_call === 'boolean') m.supportsTools = row.tool_call;
       if (typeof row.reasoning === 'boolean') m.supportsReasoning = row.reasoning;
+      const input = isObj(row.modalities) ? row.modalities.input : undefined;
+      if (Array.isArray(input)) m.supportsVision = input.includes('image');
       const reasoning = factsFromModelsDev(row, kind, id);
       if (reasoning) m.reasoning = reasoning;
       // models.dev cost is already USD per 1M tokens.
@@ -467,6 +469,17 @@ export class ModelCatalog {
     if (p?.type === 'local-engine') return factsForLocalModel(binding.modelId) ?? null;
     const hit = (await this.get(p ? [p] : providers, opts)).find((m) => m.providerId === binding.providerId && m.id === binding.modelId);
     return hit?.reasoning ?? null;
+  }
+
+  /** Whether the model's own listing says it reads pictures; null = no listing says (treated as no: a wrong
+   *  yes fails the whole turn). */
+  async supportsVisionFor(binding: ModelBinding, providers: ProviderStatus[]): Promise<boolean | null> {
+    const p = providers.find((x) => x.id === binding.providerId);
+    if (p?.type !== 'openrouter' && p?.type !== 'local-engine' && p?.type !== 'openai-compatible') return null;
+    // `[p]`, not the whole list: get() fetches upstream for any listed provider, and 'openrouter' is enabled by
+    // default, so an offline local session start would wait. An added service never waits on its model list.
+    const hit = (await this.get([p], { cacheOnly: p.type === 'openai-compatible' })).find((m) => m.id === binding.modelId);
+    return hit?.supportsVision ?? null;
   }
 
   /** The published per-reply output maximum, or null. providers/output-cap.ts decides the cap. */

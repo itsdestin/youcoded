@@ -298,18 +298,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       const p = (await providerRegistry.list()).find((x) => x.id === binding.providerId);
       return (p?.type as ProfileProviderType) ?? null;
     },
-    // Vision support: only OpenRouter and the local engine report it (same catalog field); null = unknown,
-    // which capability-profile treats as false, since a wrong true fails the whole turn.
-    async (binding) => {
-      const providers = await providerRegistry.list();
-      const p = providers.find((x) => x.id === binding.providerId);
-      if (p?.type !== 'openrouter' && p?.type !== 'local-engine') return null;
-      // `[p]`, not the whole list: get() fetches upstream for any listed provider, and 'openrouter' is
-      // enabled by default, so the full list would make an offline local session start wait.
-      const models = await modelCatalog.get([p]);
-      const hit = models.find((m) => m.providerId === binding.providerId && m.id === binding.modelId);
-      return hit?.supportsVision ?? null;
-    },
+    // Vision support, from the model's catalog row; null = unknown, which capability-profile treats as false.
+    async (binding) => modelCatalog.supportsVisionFor(binding, await providerRegistry.list()),
     // Price, from the SAME catalog the picker shows. Local models skip it (the host stamps them
     // `free`); null means no published price, never a guessed zero.
     async (binding) => {
