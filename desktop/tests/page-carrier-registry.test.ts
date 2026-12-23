@@ -78,6 +78,13 @@ describe('registry carrier: what is uploaded', () => {
 });
 
 describe('registry carrier: waiting for the listing', () => {
+  it('a network blip while waiting reads as "still waiting", not as a failed submission', async () => {
+    const d = deps();
+    const api = d.client.api.bind(d.client);
+    d.client.api = (async (m: string, p: string, b?: any) => { if (/\/pulls\/7$/.test(p)) throw new Error('offline'); return api(m, p, b); }) as any;
+    await expect(publishPublic(d, { id: 'money-3f9a2c', name: 'Money', bytes: pkg.bytes, contentId: pkg.contentId, version: 2 })).resolves.toMatchObject({ status: 'submitted' });
+  });
+
   it('reads merged, open and rejected (with CI\'s last comment) from the PR', async () => {
     expect(await checkPr(deps({ prStates: [{ merged: true }] }), 7)).toEqual({ state: 'merged' });
     expect(await checkPr(deps({ prStates: [{ state: 'open' }] }), 7)).toEqual({ state: 'open' });
