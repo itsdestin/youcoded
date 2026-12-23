@@ -4,7 +4,7 @@ import type { ScreenEntry } from './types';
 
 const pg = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['pages', ...tags] });
 const PHONE = { width: 390, height: 844 };
-const PICK_AGY: NonNullable<ScreenEntry['open']> = ['Model', { do: 'click', target: { role: 'button', labelStarts: 'Gemini 4 Neon' } }];
+const PICK_AGY: NonNullable<ScreenEntry['open']> = ['Model:…', { do: 'click', target: { role: 'button', labelStarts: 'Gemini 4 Neon' } }];
 
 
 // Pages sharing pictures. WHY generated: every screen is pictured at desktop and phone width in a few states, and every entry is the

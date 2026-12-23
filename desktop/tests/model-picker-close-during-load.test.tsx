@@ -21,7 +21,7 @@ describe('ModelPicker — closing while a load is in flight', () => {
     };
     const props = { value: null, onSelect: () => {}, includeClaude: false } as any;
     render(<ModelPicker {...props} />);
-    const pill = await screen.findByRole('button', { name: 'Model' });
+    const pill = await screen.findByRole('button', { name: /^Model:/ });
     fireEvent.click(pill); // open: cancels fetch A, starts B
     fireEvent.click(pill); // close before B answers
     await act(async () => { await Promise.resolve(); });
@@ -39,7 +39,7 @@ it('lists a model downloaded to this computer before anything is searched or sta
     models: { onDownloadProgress: () => () => {} },
   };
   render(<ModelPicker {...({ value: null, onSelect: () => {}, includeClaude: false } as any)} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
   expect(await screen.findByText('Tiny Model')).toBeInTheDocument();
   cleanup(); delete (window as any).claude;
 });

@@ -50,7 +50,7 @@ it('resuming a native conversation from a phone still offers the native models: 
     return <ResumeOptionsForm session={row} options={options} onResume={() => {}} />;
   }
   render(<Form />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
   fireEvent.change(await screen.findByLabelText('Search all models'), { target: { value: 'Nimbus' } });
   expect(await screen.findByText('Nimbus Native One')).toBeTruthy();
   delete (window as any).claude;

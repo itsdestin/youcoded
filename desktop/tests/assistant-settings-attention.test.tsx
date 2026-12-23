@@ -179,7 +179,7 @@ describe('Assistant settings — the default model offers Antigravity where it i
   }
   async function openPicker(state: string) {
     await openSettings(async () => ({ state }));
-    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Model:/ }));
   }
 
   it('lists Antigravity\'s models when it is signed in here', async () => {
@@ -190,26 +190,26 @@ describe('Assistant settings — the default model offers Antigravity where it i
   it('right after a launch, offers Antigravity\'s models from what was true last time, while it asks again', async () => {
     const asked = await openSettings((o) => (o?.refresh ? new Promise(() => {}) : Promise.resolve({ state: 'unknown', signedInLastTime: true })));
     expect(asked).toHaveBeenCalledWith({ refresh: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Model:/ }));
     expect(await screen.findByRole('button', { name: /^Gemini 4 Carbon/ })).toBeInTheDocument();
   });
 
   it('signed out, names a saved Antigravity default by its name, never its id', async () => {
     await openSettings(async () => ({ state: 'signed-out' }), { savedList: true, defaults: { startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' } } });
-    const button = screen.getByRole('button', { name: 'Model' });
+    const button = screen.getByRole('button', { name: /^Model:/ });
     await waitFor(() => expect(button.textContent).toContain('Gemini 4 Carbon · Google'));
     expect(button.textContent).not.toContain('gemini-4-carbon');
   });
 
   it('signed out, names the model an Antigravity default with no model chosen starts on, from the saved list', async () => {
     await openSettings(async () => ({ state: 'signed-out' }), { savedList: true, defaults: { startModel: { runtime: 'antigravity' } } });
-    const button = screen.getByRole('button', { name: 'Model' });
+    const button = screen.getByRole('button', { name: /^Model:/ });
     await waitFor(() => expect(button.textContent).toContain('Gemini 4 Neon · Google'));
   });
 
   it('with no list of Antigravity models known, says Antigravity rather than the id', async () => {
     await openSettings(async () => ({ state: 'signed-out' }), { defaults: { startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' } } });
-    const button = screen.getByRole('button', { name: 'Model' });
+    const button = screen.getByRole('button', { name: /^Model:/ });
     expect(button.textContent).toContain('Antigravity');
     expect(button.textContent).not.toContain('gemini-4-carbon');
   });
@@ -217,7 +217,7 @@ describe('Assistant settings — the default model offers Antigravity where it i
   it('keeps the name of an Antigravity model picked here, so the row can name it', async () => {
     const onDefaultsChange = vi.fn();
     await openSettings(async () => ({ state: 'signed-in' }), { onDefaultsChange });
-    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Model:/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Gemini 4 Carbon/ }));
     expect(onDefaultsChange).toHaveBeenCalledWith(expect.objectContaining({
       startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' },
@@ -240,7 +240,7 @@ describe('Assistant settings — the default model offers Antigravity where it i
     const view = render(<AssistantSettingsRow defaults={{ ...DEFAULTS, startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' } } as any} onDefaultsChange={onDefaultsChange} />);
     fireEvent.click(screen.getByRole('button', { name: /Assistant settings/ }));
     await screen.findByText('Default model');
-    const button = screen.getByRole('button', { name: 'Model' });
+    const button = screen.getByRole('button', { name: /^Model:/ });
     await waitFor(() => expect(button.textContent).toContain('Gemini 4 Carbon · Google'));
     fireEvent.click(button);
     expect((await screen.findAllByRole('button', { name: /Sonnet/ })).length).toBeGreaterThan(0);

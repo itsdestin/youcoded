@@ -15,7 +15,7 @@ function bridge(providers: unknown[], catalog: unknown[]) {
     models: { onDownloadProgress: () => () => {} },
   };
 }
-const open = async () => { fireEvent.click(await screen.findByRole('button', { name: 'Model' })); };
+const open = async () => { fireEvent.click(await screen.findByRole('button', { name: /^Model:/ })); };
 
 describe('ModelPicker default view', () => {
   it.each(['~deepseek/deepseek-pro-latest', 'vendor/unrecommended'])('lists the ready providers’ models when no default row can be used (%s)', async (keyless) => {
@@ -33,7 +33,7 @@ describe('ModelPicker default view', () => {
   it('a choice with no model id reads as nothing chosen, never a blank field', async () => {
     bridge([{ id: 'local', type: 'local-engine', label: 'Local models', ready: true }], []);
     render(<ModelPicker value={{ runtime: 'native', providerId: 'local', modelId: '' }} onSelect={() => {}} />);
-    expect(await screen.findByRole('button', { name: 'Model' })).toHaveTextContent('Choose a model…');
+    expect(await screen.findByRole('button', { name: /^Model:/ })).toHaveTextContent('Choose a model…');
   });
 
   it('with nothing set up, offers the free local choice as well', async () => {

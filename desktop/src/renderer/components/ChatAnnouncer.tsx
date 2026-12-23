@@ -5,6 +5,13 @@ import type { ToolCallState } from '../../shared/types';
 import type { AssistantTurn } from '../state/chat-types';
 import { waitingAskText } from './tool-card/waiting-ask-text';
 
+// Named only where the arrows really answer: not a question (Up and Down), the plan menu, a helper's click-only
+// request (PermissionButtons.noKeyboard) or a card that can no longer be answered.
+const arrowsAnswer = (tool: ToolCallState) =>
+  tool.toolName !== 'AskUserQuestion' && tool.toolName !== 'ExitPlanMode' && !tool.specialist && !tool.expired && !!tool.requestId;
+const spokenAsk = (tool: ToolCallState) =>
+  arrowsAnswer(tool) ? `${waitingAskText(tool)}. Use left and right arrows to choose, then Enter` : waitingAskText(tool);
+
 export function ChatAnnouncer({ visible, asks, thinking, turnId, turns }: {
   visible: boolean;
   asks: readonly ToolCallState[];
@@ -34,7 +41,7 @@ export function ChatAnnouncer({ visible, asks, thinking, turnId, turns }: {
     <>
       {/* No role: an always-present "alert" would read as an error box on screen to anything looking for one. */}
       <div aria-live="polite" aria-atomic="true" data-announce="reply" className="sr-only">{visible ? reply : ''}</div>
-      <div aria-live="assertive" aria-atomic="true" data-announce="ask" className="sr-only">{visible && waiting ? waitingAskText(asks[asks.length - 1]) : ''}</div>
+      <div aria-live="assertive" aria-atomic="true" data-announce="ask" className="sr-only">{visible && waiting ? spokenAsk(asks[asks.length - 1]) : ''}</div>
     </>
   );
 }

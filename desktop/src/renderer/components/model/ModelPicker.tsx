@@ -41,6 +41,7 @@ import { ChooseHowPowered, openModelSettings } from './ChooseHowPowered';
 import { getCapabilities } from '../../platform';
 import { KNOWN_LINKED_AGENTS } from '../../../shared/linked-agents';
 import { showOtherAgents } from '../linked-agents-nav';
+import { lastInputWasPointer } from '../../utils/input-modality';
 
 export type ModelChoice =
   | { runtime: 'claude'; alias: string }
@@ -771,6 +772,8 @@ export default function ModelPicker({
       onSelect(c, label);
       setRecent(rememberRecent(choiceKey(c), ...(value ? [choiceKey(value)] : [])));
     }
+    // The pressed row is about to vanish.
+    if (!lastInputWasPointer()) triggerRef.current?.focus();
     setOpen(false); setFilterOpen(false);
   };
 
@@ -884,7 +887,7 @@ export default function ModelPicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         // The host's <label> is not associated with this button, so name it here.
-        aria-label="Model"
+        aria-label={`Model: ${currentLabel}`}
         // `bg-well border-edge`: hosts put this on a `bg-inset` card, where the shared field fill is
         // invisible. `triggerClassName` opts back out.
         className={fieldClasses('sm', `w-full text-left truncate flex items-center gap-1.5 justify-between ${triggerClassName ?? 'bg-well border-edge'} ${FIELD_TRIGGER_STATES}`)}

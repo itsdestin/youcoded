@@ -11,6 +11,8 @@ import { useReadAloud } from './store';
 import { ReadAloudDemo } from './ReadAloudChip';
 import { BASIC_LANG_NAMES, BASIC_VOICE_DOWNLOAD_MB, basicLangOf, BASIC_VOICES_BY_LANG, type TtsHelp } from '../../../shared/tts-types';
 import { useEscClose } from '../../hooks/use-esc-close';
+import { useDialogFocus } from '../ui/use-dialog-focus';
+import { isTypingTarget } from '../../utils/is-typing-target';
 
 /** Where to draw the card: just under the message it was asked for, clamped into the window. */
 function useCardPosition(key: string | null) {
@@ -48,11 +50,21 @@ export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visib
   const showing = mine && (s.phase === 'offer' || s.phase === 'downloading' || s.phase === 'failed');
   const pos = useCardPosition(showing ? s.key : null);
   // Escape closes the card like Not now / Close do (every dialog answers Escape).
-  useEscClose(showing, () => { if (s.phase === 'failed') store.dismissFailure(); else store.dismissOffer(); }, { floating: true });
+  const isTop = useEscClose(showing, () => { if (s.phase === 'failed') store.dismissFailure(); else store.dismissOffer(); }, { floating: true });
   // Escape stops the voice. It covers nothing, so chat shortcuts and Enter carry on as before.
   useEscClose(mine && s.phase === 'reading', () => { void store.stop(); }, { notPopup: true });
+  // A keyboard or screen-reader user lands in the card, which announces it. Never for a mouse (letters typed
+  // next belong to the message box), nor out from under someone typing: a voice can fail long after it was asked.
+  const up = showing && !!pos;
+  const wasUp = React.useRef(false);
+  const typing = React.useRef(false);
+  if (up !== wasUp.current) {
+    wasUp.current = up;
+    typing.current = up && isTypingTarget(document.activeElement);
+  }
+  const focusRef = useDialogFocus(up && !typing.current, isTop, undefined, true);
   const card = !showing || !pos ? null : createPortal(
-    <OverlayPanel layer={4} role="dialog" aria-label="Read aloud" className="fixed p-3 text-left w-72" style={{ left: pos.x, top: pos.y, maxWidth: 'calc(100vw - 1.5rem)' /* WHY style: the design lint ratchet counts arbitrary class values */ }}>
+    <OverlayPanel ref={focusRef} tabIndex={-1} data-floating-card="" layer={4} role="dialog" aria-label="Read aloud" className="fixed p-3 text-left w-72 focus:outline-none" style={{ left: pos.x, top: pos.y, maxWidth: 'calc(100vw - 1.5rem)' /* WHY style: the design lint ratchet counts arbitrary class values */ }}>
       {s.phase === 'offer' && !s.downloadFailed && (
         <>
           {/* Its own words when another language asked: the person already has a voice, so say why a second. */}

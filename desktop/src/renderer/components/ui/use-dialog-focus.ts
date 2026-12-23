@@ -12,8 +12,16 @@ function tabbable(root: HTMLElement): HTMLElement[] {
     && !el.closest('[inert]') && (el.checkVisibility?.({ checkVisibilityCSS: true }) ?? true));
 }
 
-/** Returns the panel's ref. `external` is the caller's own ref to the same panel. */
-export function useDialogFocus(open: boolean, isTop: () => boolean, external?: React.Ref<HTMLDivElement>) {
+/** For what replaces the control just pressed: a keyboard user lands in it, not on the bare page. A stable ref. */
+export function takeDroppedFocus(node: HTMLElement | null) {
+  if (!node || lastInputWasPointer()) return;
+  const at = document.activeElement;
+  if (!at || at === document.body) tabbable(node)[0]?.focus({ preventScroll: true });
+}
+
+/** Returns the panel's ref. `external` is the caller's own ref to the same panel. `keyboardOnly`: a menu or
+ *  drawer, which a mouse or finger opens without moving focus; the keyboard lands on its first control. */
+export function useDialogFocus(open: boolean, isTop: () => boolean, external?: React.Ref<HTMLDivElement>, keyboardOnly = false) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   // Read while rendering: by the time an effect runs, a field's autoFocus has already moved focus in.
   const opener = useRef<HTMLElement | null>(null);
@@ -29,12 +37,15 @@ export function useDialogFocus(open: boolean, isTop: () => boolean, external?: R
 
   useEffect(() => {
     const panel = panelRef.current;
-    if (!open || !panel) return;
+    if (!open || !panel || (keyboardOnly && openedByPointer.current)) return;
     const back = opener.current;
-    if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    // Not the menu's own box: a letter typed at a plain box jumps to the message box behind.
+    if (!panel.contains(document.activeElement)) ((keyboardOnly && tabbable(panel)[0]) || panel).focus({ preventScroll: true });
     const onTab = (e: KeyboardEvent) => {
       if (e.key !== 'Tab' || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || !isTop()) return;
       const at = document.activeElement as HTMLElement | null;
+      // A floating card covers nothing: Tab pressed outside it stays the page's own.
+      if (panel.hasAttribute('data-floating-card') && !panel.contains(at)) return;
       // A menu or list this popup opened is its own surface.
       if (at && at !== document.body && !panel.contains(at) && at.closest('.layer-surface, [role="menu"], [role="listbox"]')) return;
       // The tour's bubble covers nothing and stays usable over a popup, so it is part of the same Tab round.
@@ -56,8 +67,10 @@ export function useDialogFocus(open: boolean, isTop: () => boolean, external?: R
       window.removeEventListener('keydown', onTab);
       // After the panel has left the page (a re-run of this effect leaves it there).
       queueMicrotask(() => {
-        if (panel.isConnected || !back?.isConnected) return;
-        if (document.activeElement && document.activeElement !== document.body) return;
+        // A drawer closes by going inert and stays in the page.
+        if ((panel.isConnected && !panel.closest('[inert]')) || !back?.isConnected) return;
+        const at = document.activeElement;
+        if (at && at !== document.body && !panel.contains(at)) return;
         if (isTypingTarget(back)) {
           // On a phone, focusing a text box again raises the keyboard.
           if (fingerSized()) return;
@@ -67,7 +80,7 @@ export function useDialogFocus(open: boolean, isTop: () => boolean, external?: R
         back.focus({ preventScroll: true });
       });
     };
-  }, [open, isTop]);
+  }, [open, isTop, keyboardOnly]);
 
   return useCallback((node: HTMLDivElement | null) => {
     panelRef.current = node;

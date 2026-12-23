@@ -48,7 +48,7 @@ describe('QuitSessionsPrompt', () => {
     const onCancel = vi.fn();
     const onConfirm = vi.fn();
     render(<QuitSessionsPrompt count={2} onCancel={onCancel} onConfirm={onConfirm} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Close Close window' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
   });
