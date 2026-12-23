@@ -775,7 +775,7 @@ export class NativeSessionHost extends EventEmitter {
       if (mode === 'full-auto' && !planning && decision.action === 'allow' && this.readAutoCheck()) {
         const saved = decidePermission(tool, subject, { presetRules: [], modeRules: [], denyList: [], rememberedRules },
           { powershell: getShell().label === 'PowerShell', cwd }, where?.work).action === 'allow';
-        if (!saved && ((await judge('auto-edit')).action !== 'allow' || checkedDespiteAutoEdit(tool, subject, where?.input))) {
+        if (!saved && ((await judge('auto-edit')).action !== 'allow' || checkedDespiteAutoEdit(tool, subject, where?.input, cwd))) {
           decision = { ...decision, needsCheck: true };
         }
       }
@@ -1447,6 +1447,8 @@ export class NativeSessionHost extends EventEmitter {
         // Sites the parent already approved are not asked again.
         parentApprovedSites: () => this.live.get(parentId)?.session.approvedSites ?? new Set<string>(),
         parentPersonWords: () => this.live.get(parentId)?.session.personWords() ?? [],
+        parentAnswering: () => this.live.get(parentId)?.session.answeringOffer() ?? false,
+        chatWrites: this.live.get(parentId)?.session.chatWrites,
       },
       this.modelFactory,
     );

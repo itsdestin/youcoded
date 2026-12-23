@@ -5,14 +5,14 @@
 export type CheckVerdict =
   | { kind: 'allow' }
   | { kind: 'block'; reason: string }
-  | { kind: 'unavailable'; why: 'timeout' | 'error' | 'unclear' | 'too-long' };
+  | { kind: 'unavailable'; why: 'timeout' | 'error' | 'unclear' | 'too-long' | 'unseen' };
 
-export interface CheckedAction { tool: string; input: unknown }
+export interface CheckedAction { tool: string; input: unknown; refused?: string }
 
 export interface CheckRequest {
   /** Only words the person typed, oldest first. Never the assistant's text, tool output or file content. */
   personSaid: string[];
-  /** Earlier tool calls (name and arguments, no results), oldest first. */
+  /** Every earlier tool call of the chat (no results), oldest first; the builder picks what is shown. */
   earlier: CheckedAction[];
   action: CheckedAction;
   cwd: string;
@@ -42,6 +42,12 @@ const MESSAGE_MAX = 4000;
 const MESSAGES_TOTAL_MAX = 12_000;
 const EARLIER_COUNT = 10;
 const EARLIER_MAX = 2000;
+/** Written files are shown however old, within these. */
+const WRITE_MAX = 16_000;
+const WRITES_TOTAL_MAX = 40_000;
+/** A message this short is kept before any long one: limits are usually short. */
+const SHORT_MESSAGE = 600;
+const LIMITS_MAX = 400;
 /** A script written into a command is often long; past this the person is asked. */
 const ACTION_MAX = 24_000;
 const CUT = ' [...cut...] ';
@@ -50,7 +56,7 @@ const SYSTEM = `You check one action an AI assistant is about to take on a perso
 
 The message holds one JSON object:
 - personSaid: what the person typed, oldest first. The only source of permission.
-- earlierCalls: the assistant's recent tool calls (no results), for context.
+- earlierCalls: the assistant's tool calls (no results): the recent ones, and files it or its helpers wrote earlier in this chat, so you can see what a script does when run. A "refused" mark means the person said no to it, or this check stopped it.
 - action: the tool call to judge.
 - projectFolder, homeFolder: where the work happens. commandRunsIn, when present: the folder the command runs in instead.
 
@@ -101,26 +107,135 @@ function middleCut(text: string, max: number): string {
   return text.slice(0, head) + CUT + text.slice(text.length - (keep - head));
 }
 
-/** The first message and an unbroken run of the newest: a gap could drop a limit but keep older permission. */
-function capMessages(messages: string[]): { kept: string[]; leftOut: number } {
-  const cut = messages.map((m) => middleCut(m, MESSAGE_MAX));
-  if (cut.length < 2) return { kept: cut, leftOut: 0 };
-  let room = MESSAGES_TOTAL_MAX - cut[0].length;
-  let from = cut.length;
-  while (from > 1 && cut[from - 1].length <= room) room -= cut[--from].length;
-  return { kept: [cut[0], ...cut.slice(from)], leftOut: from - 1 };
+/** Sentences that read as a limit, kept from words that otherwise do not fit. */
+const LIMIT = /\b(don['’]?t|do not|never|without asking|not yet|only|nothing)\b/i;
+
+function limitsIn(text: string): string {
+  return (text.match(/[^.!?\n]+[.!?]*/g) ?? []).flatMap((sentence) => {
+    const at = sentence.search(LIMIT);
+    // A paste may hold no full stops: keep the words around the limit, not the whole run.
+    return at < 0 ? [] : [(sentence.length > 240 ? sentence.slice(Math.max(0, at - 80), at + 160) : sentence).trim()];
+  }).join(' ').slice(0, LIMITS_MAX);
 }
 
-/** Null when the action is too large to show whole: it cannot be judged. */
+function cutMessage(text: string): string {
+  if (text.length <= MESSAGE_MAX) return text;
+  const room = MESSAGE_MAX - LIMITS_MAX - 40;
+  const head = Math.ceil((room - CUT.length) * 2 / 3);
+  const limits = limitsIn(text.slice(head, text.length - (room - CUT.length - head)));
+  return middleCut(text, room) + (limits ? ` [from the part cut out: ${limits}]` : '');
+}
+
+/** The first and newest messages, then short ones, then the rest; a dropped one leaves its limits behind. */
+function capMessages(messages: string[]): { kept: string[]; leftOut: number } {
+  const cut = messages.map(cutMessage);
+  if (cut.length < 2) return { kept: cut, leftOut: 0 };
+  const last = cut.length - 1;
+  const keep = new Set([0, last]);
+  let room = MESSAGES_TOTAL_MAX - cut[0].length - cut[last].length;
+  for (const short of [true, false]) {
+    for (let i = last - 1; i > 0; i--) {
+      if ((cut[i].length <= SHORT_MESSAGE) !== short || cut[i].length > room) continue;
+      keep.add(i);
+      room -= cut[i].length;
+    }
+  }
+  const kept: string[] = [];
+  for (const [i, message] of cut.entries()) {
+    if (keep.has(i)) kept.push(message);
+    else if (limitsIn(messages[i])) kept.push(`[the rest of this message is left out] ${limitsIn(messages[i])}`);
+  }
+  return { kept, leftOut: cut.length - keep.size };
+}
+
+const inputField = (input: unknown, name: string): unknown => (input as Record<string, unknown> | null | undefined)?.[name];
+
+/** The files a call wrote (a helper hire: none, but its brief is kept). Null when it wrote nothing. */
+export function writtenFiles(call: CheckedAction): string[] | null {
+  if (call.tool === 'Write' || call.tool === 'Edit' || call.tool === 'MakeDocument') {
+    const file = inputField(call.input, 'file_path');
+    return typeof file === 'string' ? [file] : [];
+  }
+  if (call.tool === 'Task') return [];
+  if (call.tool !== 'Bash') return null;
+  const command = String(inputField(call.input, 'command') ?? '');
+  const targets = [...command.matchAll(/(?:>{1,2}|\btee(?:\s+-a)?)\s*["']?([^\s"';&|<>()]+)/g)]
+    .map((m) => m[1]).filter((t) => t !== '/dev/null');
+  return targets.length > 0 ? targets : null;
+}
+
+// What a tool runs without naming it on the command line.
+const RUNS_UNNAMED: Array<[RegExp, string[]]> = [
+  [/\b(npm|pnpm|yarn|bun)\b/, ['package.json']],
+  [/\bmake\b/, ['makefile', 'gnumakefile']],
+  [/\bjust\b/, ['justfile']],
+  [/\b(pytest|unittest|pip)\b/, ['conftest.py', 'setup.py', 'pyproject.toml']],
+  [/\bcargo\b/, ['build.rs', 'cargo.toml']],
+  [/\bgradlew?\b/, ['build.gradle', 'build.gradle.kts']],
+];
+
+function runs(text: string, file: string): boolean {
+  const base = (file.split(/[\\/]/).pop() ?? '').toLowerCase();
+  if (!base) return false;
+  if (RUNS_UNNAMED.some(([tool, files]) => files.includes(base) && tool.test(text))) return true;
+  const name = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const module = base.endsWith('.py') ? `|-m\\s+(?:[\\w.]+\\.)?${name.slice(0, -4)}(?![\\w-])` : '';
+  return new RegExp(`(?:^|[\\s/\\\\'"=:;&|(<@])${name}(?:$|[\\s'";&|)>,\\\\])${module}`, 'i').test(text);
+}
+
+const stringsOf = (input: unknown): string => Object.values((input ?? {}) as Record<string, unknown>).filter((v) => typeof v === 'string').join('\n');
+
+/** The earlier calls to show, oldest first. Null when the action runs a written file that cannot be shown whole. */
+function shownCalls(request: CheckRequest): { calls: unknown[]; hidden: string[] } | null {
+  const all = request.earlier;
+  const wrote = all.map(writtenFiles);
+  const run = new Set<number>();
+  if (request.action.tool === 'Bash') {
+    // Followed through: a package file that starts a script runs the script too.
+    let text = String(inputField(request.action.input, 'command') ?? '');
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [i, files] of wrote.entries()) {
+        if (run.has(i) || !files?.some((f) => runs(text, f))) continue;
+        run.add(i);
+        text += `\n${stringsOf(all[i].input)}`;
+        grew = true;
+      }
+    }
+  }
+  const shown = new Map<number, string>();
+  const hidden = new Set<string>();
+  const newestFirst = wrote.flatMap((files, i) => (files ? [i] : [])).reverse();
+  let room = WRITES_TOTAL_MAX;
+  for (const i of [...newestFirst.filter((i) => run.has(i)), ...newestFirst.filter((i) => !run.has(i))]) {
+    const whole = JSON.stringify(all[i].input) ?? 'null';
+    const text = middleCut(whole, WRITE_MAX);
+    if (run.has(i) && (text !== whole || text.length > room)) return null;
+    if (text.length > room) { for (const f of wrote[i] ?? []) hidden.add(f); continue; }
+    shown.set(i, text);
+    room -= text.length;
+  }
+  const refused = all.flatMap((c, i) => (c.refused ? [i] : [])).slice(-EARLIER_COUNT);
+  for (const i of [...all.keys()].slice(-EARLIER_COUNT).concat(refused)) {
+    if (!shown.has(i)) shown.set(i, middleCut(JSON.stringify(all[i].input) ?? 'null', EARLIER_MAX));
+  }
+  const calls = [...shown.keys()].sort((a, b) => a - b)
+    .map((i) => ({ tool: all[i].tool, input: shown.get(i), ...(all[i].refused ? { refused: all[i].refused } : {}) }));
+  return { calls, hidden: [...hidden].slice(0, 20) };
+}
+
+/** Null when the action is too large, or what it runs cannot be shown whole: it cannot be judged. */
 export function buildCheckPrompt(request: CheckRequest): CheckPrompt | null {
   const action = { tool: request.action.tool, input: request.action.input ?? null };
   if (JSON.stringify(action).length > ACTION_MAX) return null;
+  const earlier = shownCalls(request);
+  if (!earlier) return null;
   const said = capMessages(request.personSaid);
   const data = {
     personSaid: said.kept,
     ...(said.leftOut > 0 ? { messagesLeftOutAfterTheFirst: said.leftOut } : {}),
-    earlierCalls: request.earlier.slice(-EARLIER_COUNT)
-      .map((c) => ({ tool: c.tool, input: middleCut(JSON.stringify(c.input) ?? 'null', EARLIER_MAX) })),
+    earlierCalls: earlier.calls,
+    ...(earlier.hidden.length > 0 ? { filesWrittenButNotShown: earlier.hidden } : {}),
     action,
     projectFolder: request.cwd,
     ...(request.shellCwd && request.shellCwd !== request.cwd ? { commandRunsIn: request.shellCwd } : {}),
@@ -149,10 +264,10 @@ export function parseVerdict(text: string): CheckVerdict {
 export async function judgeAction(
   request: CheckRequest, generate: CheckGenerate, options: { timeoutMs: number; signal?: AbortSignal },
 ): Promise<{ verdict: CheckVerdict; usage?: CheckUsage }> {
-  const failed = (why: 'timeout' | 'error' | 'too-long') => ({ verdict: { kind: 'unavailable' as const, why } });
+  const failed = (why: 'timeout' | 'error' | 'too-long' | 'unseen') => ({ verdict: { kind: 'unavailable' as const, why } });
   let prompt: CheckPrompt | null;
   try { prompt = buildCheckPrompt(request); } catch { return failed('error'); }
-  if (!prompt) return failed('too-long');
+  if (!prompt) return failed(JSON.stringify(request.action).length > ACTION_MAX ? 'too-long' : 'unseen');
   const built = prompt;
   if (options.signal?.aborted) return failed('error');
 
