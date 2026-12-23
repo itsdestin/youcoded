@@ -1,10 +1,9 @@
 import * as os from 'os';
 import * as path from 'path';
-import * as fs from 'fs';
 import type { CommandEntry, SkillEntry } from '../shared/types';
 import { YOUCODED_COMMANDS, expandWithAliases } from './youcoded-commands';
 import { CC_BUILTIN_COMMANDS } from './cc-builtin-commands';
-import { scanCommandsFromDir, scanPluginCommandsDir } from './command-scanner';
+import { commandPluginDirs, scanCommandsFromDir, scanPluginCommandsDir } from './command-scanner';
 
 // Precedence for name collisions: YouCoded (native UI) beats filesystem,
 // which beats CC built-in. A command whose name matches an existing skill
@@ -65,7 +64,7 @@ export class CommandProvider {
 
     const user = scanCommandsFromDir(path.join(claudeDir, 'commands'));
     const project = cwd ? scanCommandsFromDir(path.join(cwd, '.claude', 'commands')) : [];
-    const plugin = scanAllPluginCommandDirs(claudeDir);
+    const plugin = (await commandPluginDirs(claudeDir)).flatMap((p) => scanPluginCommandsDir(p.root, p.slug));
     const filesystem = [...user, ...project, ...plugin];
 
     const skills = await this.getSkills();
@@ -74,34 +73,4 @@ export class CommandProvider {
     this.cacheAt = Date.now();
     return this.cache;
   }
-}
-
-// `~/.claude/plugins/marketplaces/*/plugins/*/commands/`
-function scanAllPluginCommandDirs(claudeDir: string): CommandEntry[] {
-  const marketplacesRoot = path.join(claudeDir, 'plugins', 'marketplaces');
-  const out: CommandEntry[] = [];
-
-  let marketplaces: fs.Dirent[];
-  try {
-    marketplaces = fs.readdirSync(marketplacesRoot, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-
-  for (const mp of marketplaces) {
-    if (!mp.isDirectory()) continue;
-    const pluginsRoot = path.join(marketplacesRoot, mp.name, 'plugins');
-    let plugins: fs.Dirent[];
-    try {
-      plugins = fs.readdirSync(pluginsRoot, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const plugin of plugins) {
-      if (!plugin.isDirectory()) continue;
-      const pluginDir = path.join(pluginsRoot, plugin.name);
-      out.push(...scanPluginCommandsDir(pluginDir, plugin.name));
-    }
-  }
-  return out;
 }

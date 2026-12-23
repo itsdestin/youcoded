@@ -20,11 +20,26 @@ export interface FilterState {
   showComplete: boolean;
   stickyComplete: Set<string>;
   selectedProjects: Set<string>;
-  selectedTagIds: Set<string>;          // custom-tag ids
+  selectedTagIds: Set<string>;          // custom-tag ids, and PINNED_FILTER
   tagLabelById: Record<string, string>; // id → label, for search
+  /** Conversations whose messages contain the search, by id. */
+  contentHits?: ReadonlyMap<string, unknown>;
 }
 
-// Show complete, sticky, project, tags, then search (name, path, note, tag labels).
+/** The Tags menu's "Pinned" row. Pinning is a flag, not a tag, so it has a reserved id. */
+export const PINNED_FILTER = 'flag:priority';
+
+/** Does the search match what the list already holds: name, folder, note or tag labels? */
+function matchesDetails(s: PastSessionLike, search: string, tagLabelById: Record<string, string>): boolean {
+  const q = search.toLowerCase();
+  if (s.name.toLowerCase().includes(q)) return true;
+  if (s.projectPath.toLowerCase().includes(q)) return true;
+  if ((s.note ?? '').toLowerCase().includes(q)) return true;
+  // Applied tag labels.
+  return (s.tags ?? []).some((id) => (tagLabelById[id] ?? '').toLowerCase().includes(q));
+}
+
+// Show complete, sticky, project, tags, then search (name, path, note, tag labels, or a content hit).
 export function applyFilters<T extends PastSessionLike>(sessions: T[], state: FilterState): T[] {
   const completeFiltered = state.showComplete
     ? sessions
@@ -34,19 +49,33 @@ export function applyFilters<T extends PastSessionLike>(sessions: T[], state: Fi
     ? completeFiltered
     : completeFiltered.filter((s) => state.selectedProjects.has(s.projectPath));
 
-  const tagFiltered = state.selectedTagIds.size === 0
+  const picked = state.selectedTagIds;
+  const tagFiltered = picked.size === 0
     ? projectFiltered
-    : projectFiltered.filter((s) => (s.tags ?? []).some((id) => state.selectedTagIds.has(id)));
+    : projectFiltered.filter((s) => (picked.has(PINNED_FILTER) && !!s.flags?.priority) || (s.tags ?? []).some((id) => picked.has(id)));
 
   if (!state.search.trim()) return tagFiltered;
-  const q = state.search.toLowerCase();
-  return tagFiltered.filter((s) => {
-    if (s.name.toLowerCase().includes(q)) return true;
-    if (s.projectPath.toLowerCase().includes(q)) return true;
-    if ((s.note ?? '').toLowerCase().includes(q)) return true;
-    // Applied tag labels.
-    return (s.tags ?? []).some((id) => (state.tagLabelById[id] ?? '').toLowerCase().includes(q));
-  });
+  return tagFiltered.filter((s) => matchesDetails(s, state.search, state.tagLabelById) || !!state.contentHits?.has(s.sessionId));
+}
+
+/**
+ * Search results in two groups. `details` (name, folder, note, tag) show at once in the usual order. `inside` (only
+ * the messages match) arrive later, so they go underneath and never push a row already under the pointer; best
+ * match first, then the usual order.
+ */
+export function splitSearchResults<T extends PastSessionLike>(
+  filtered: T[],
+  sortDir: 'asc' | 'desc',
+  search: string,
+  tagLabelById: Record<string, string>,
+  contentHits: ReadonlyMap<string, { tier: number }>,
+): { details: T[]; inside: T[] } {
+  const sorted = sortSessions(filtered, sortDir);
+  const details = sorted.filter((s) => matchesDetails(s, search, tagLabelById));
+  const inside = sorted
+    .filter((s) => !matchesDetails(s, search, tagLabelById))
+    .sort((a, b) => (contentHits.get(a.sessionId)?.tier ?? 9) - (contentHits.get(b.sessionId)?.tier ?? 9));
+  return { details, inside };
 }
 
 // Priority pinned first, then lastModified. Does not mutate.
