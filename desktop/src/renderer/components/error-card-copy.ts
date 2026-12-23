@@ -82,6 +82,7 @@ function cardFor(kind: string | null | undefined, code: string | null | undefine
       const line = code === 'local-unreachable' ? `${localDown(providerType)}.`
         : code === 'overloaded' ? `${who} is overloaded right now.`
         : code === 'rate-limited' ? `${who} is limiting how fast requests can be sent right now.`
+        : code === 'credit-held' ? `${who} credit is still held by requests that are running.`
         // No "check your internet": the app just did, and an offline computer gets its own card.
         : code === 'network' ? `Couldn't reach ${whoMid}.`
         : code === 'provider-timeout' || code === 'upstream-error' ? `${who} didn't finish answering.`
@@ -141,6 +142,7 @@ export function retryWaitLine(code: string | null | undefined, providerType: str
   const reason = code === 'local-unreachable' ? localDown(providerType)
     : code === 'overloaded' ? `${who} is overloaded`
     : code === 'rate-limited' ? `${who} is limiting requests`
+    : code === 'credit-held' ? `${who} credit is held by running requests`
     : code === 'network' ? `Can't reach ${who === 'The provider' ? 'the provider' : who}`
     : code ? `${who} had a problem` : null;
   if (!reason) return null;

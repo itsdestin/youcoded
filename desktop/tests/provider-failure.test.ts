@@ -230,3 +230,13 @@ describe('classifyFailure reads the load verdict from the raw body', () => {
     expect(classifyFailure(err)).toEqual({ kind: 'model-load', code: 'newer-engine' });
   });
 });
+
+// openRouterTurnFetch turns this 402 into a 429 so it is retried; if the retries run out, the card must still
+// name the credit, not sending speed.
+describe('OpenRouter credit held by requests still running', () => {
+  const held = api(429, { error: { code: 402, message: 'Too many requests in flight.', metadata: { limit_source: 'openrouter_in_flight_budget' } } });
+  it('is retried under its own name', () => {
+    expect(classifyFailure(held)).toMatchObject({ kind: 'temporary', code: 'credit-held' });
+    expect(retryWaitMs(held, 0, TEMPORARY_RETRY_DELAYS_MS)).toBe(TEMPORARY_RETRY_DELAYS_MS[0]);
+  });
+});

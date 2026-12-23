@@ -59,8 +59,11 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
       });
       invalidateProviderTypeCache();
       onAdded?.();
-      // Main's answer is the only "Added": a copy kept here would outlive a removal below.
-      await detect();
+      // Marked at once, so a failed re-check can't empty the list or offer to add it twice. Main's answer then
+      // replaces this: a copy kept here would outlive a removal below.
+      setHits((prev) => prev && prev.map((h) => h.baseUrl === hit.baseUrl ? { ...h, alreadyAdded: true } : h));
+      // benign: the row already says Added
+      await window.claude.models.detectEndpoints().then((next) => setHits(next as DetectedEndpoint[]), () => {});
     } catch (e) {
       setAddError((prev) => ({ ...prev, [hit.baseUrl]: plainMessage(e, 'Could not add this endpoint.') }));
     } finally {

@@ -922,4 +922,13 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     await reg.testConnection(id);
     expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
   });
+  it('a late refusal from a chat still holding the old key does not mark the new one', async () => {
+    const id = await reg.upsert({ type: 'openai', label: 'openai', enabled: true });
+    await reg.setKey(id, 'sk-old');
+    const old = await reg.languageModel({ providerId: id, modelId: 'm' });
+    await reg.setKey(id, 'sk-new');
+    answer(401);
+    await generateText({ model: old, prompt: 'hi', maxRetries: 0 }).catch(() => { /* the reply body is not the point */ });
+    expect((await reg.list()).find((p) => p.id === id)!.health?.verdict).toBeUndefined();
+  });
 });

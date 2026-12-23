@@ -144,3 +144,10 @@ describe('after the model is switched', () => {
     expect(errorCardCopy('blocked', 'refused', 'no', 'openai', true)!.actions).toContain('try-again');
   });
 });
+
+describe('credit held by running requests', () => {
+  it('says so, while waiting and when the retries run out', () => {
+    expect(errorCardCopy('temporary', 'credit-held', 'x', 'openrouter')?.line).toBe('OpenRouter credit is still held by requests that are running. The app tried again for about a minute.');
+    expect(retryWaitLine('credit-held', 'openrouter', 0)).toBe('OpenRouter credit is held by running requests — trying again…');
+  });
+});

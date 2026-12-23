@@ -218,6 +218,8 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
   }
 
   // ── Temporary ─────────────────────────────────────────────────────────
+  // openRouterTurnFetch sends this 402 on as a 429 so it is retried; it is credit, not sending speed.
+  if (status === 429 && err?.metadata?.limit_source === 'openrouter_in_flight_budget') return temporary('credit-held');
   if (status === 529 || type === 'overloaded_error') return temporary('overloaded');
   if (status === 429 || type === 'rate_limit_error' || codeField === 'RESOURCE_EXHAUSTED') return temporary('rate-limited');
   if (status === 408 || status === 409) return temporary('provider-timeout');

@@ -113,6 +113,11 @@ export class OpenRouterHealth {
     this.record(ref, key, { verdict, checkedAt: this.now() });
   }
 
+  /** Moves on each time the key is replaced or removed, so a late answer about the old one can be dropped. */
+  keyGeneration(ref: string): number {
+    return this.keyEpoch.get(ref) ?? 0;
+  }
+
   /** On setKey: drop the old verdict, adopt a just-made check of the NEW key. */
   adoptOrClear(ref: string, key: string): void {
     // Tells an in-flight check of the old key to drop its result.
