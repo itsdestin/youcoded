@@ -31,6 +31,7 @@ import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useScrollFade } from '../../hooks/useScrollFade';
 import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from '../provider-brand';
 import { ProviderIcon } from '../ProviderIcon';
+import { TerminalIcon } from '../Icons';
 import { nativeChoiceNeedsApiKey, unavailableReason, useClaudeStatus, type CatalogRow, type ProviderRow } from './availability';
 
 import { getCapabilities } from '../../platform';
@@ -41,6 +42,10 @@ export type ModelChoice =
   // Antigravity: `modelId` is agy's model FAMILY id; missing = agy's default.
   | { runtime: 'antigravity'; modelId?: string };
 
+/** A list row: a model, or the new-chat forms' plain terminal. Kept out of ModelChoice, so it can never be saved as a
+ *  default or switched to mid-chat. */
+type RowChoice = ModelChoice | { runtime: 'shell' };
+
 /** Display labels only; the aliases are canonical in shared/model-ids.ts. */
 const CLAUDE_LABELS: Record<ClaudeAlias, string> = {
   haiku: 'Haiku', sonnet: 'Sonnet', 'opus[1m]': 'Opus', fable: 'Fable',
@@ -50,6 +55,8 @@ const CLAUDE_MODELS = CLAUDE_ALIASES.map((alias) => ({ alias, label: CLAUDE_LABE
 const CLAUDE_SOURCE = 'claude';
 const ANTIGRAVITY_SOURCE = 'antigravity';
 const ANTIGRAVITY_SOURCE_LABEL = 'Google';
+const TERMINAL_SOURCE = 'terminal';
+const TERMINAL_SOURCE_LABEL = 'No assistant';
 
 /**
  * How far brand colour spreads into the text: 'mark' = marks only; 'current' = also the
@@ -59,7 +66,7 @@ const ANTIGRAVITY_SOURCE_LABEL = 'Google';
 interface Entry {
   key: string;
   label: string;
-  choice: ModelChoice;
+  choice: RowChoice;
   sourceId: string;      // 'claude' or a providerId — the filter dimension
   sourceLabel: string;   // rendered inline after the divider dot
   local: boolean;        // local-engine models, for the "runs on this device" filter
@@ -83,6 +90,7 @@ const downloadedHere = (e: Entry) => e.local && !e.unavailable;
  * chip uses, so a model keeps one identity. Null = caller shows ModelIcon, never a wrong mark.
  */
 function brandForEntry(e: Entry): { icon?: ProviderIconKey; color: string } | null {
+  if (e.choice.runtime === 'shell') return null;
   if (e.choice.runtime === 'claude') {
     return { icon: 'claudecode', color: 'var(--brand-claude)' };
   }
@@ -92,7 +100,8 @@ function brandForEntry(e: Entry): { icon?: ProviderIconKey; color: string } | nu
   return brand ? { icon: brand.icon, color: brand.color } : null;
 }
 
-function choiceKey(c: ModelChoice): string {
+function choiceKey(c: RowChoice): string {
+  if (c.runtime === 'shell') return TERMINAL_SOURCE;
   if (c.runtime === 'antigravity') return `antigravity:${c.modelId ?? 'default'}`;
   return c.runtime === 'claude' ? `claude:${c.alias}` : `${c.providerId}:${c.modelId}`;
 }
@@ -106,6 +115,7 @@ const BAND_CLAUDE = 1;
 const BAND_PLAN = 2;
 const BAND_RECOMMENDED = 3;
 const BAND_ANTIGRAVITY = 4;
+const BAND_TERMINAL = 5;
 
 /** The band a catalog row belongs to, or undefined (including rows a connected plan replaced). */
 function bandFor(
@@ -207,6 +217,7 @@ export default function ModelPicker({
   onSelect,
   includeClaude = true,
   includeAntigravity = false,
+  terminal,
   includeNative: includeNativeWanted = true,
   runsOn = 'this-screen',
   onManageModels,
@@ -236,6 +247,8 @@ export default function ModelPicker({
    * conversation onto another agent.
    */
   includeAntigravity?: boolean;
+  /** Offer a plain terminal. Only the new-chat forms, and only on the computer's own window. */
+  terminal?: { selected: boolean; onSelect: () => void };
   /**
    * WHERE the model will run. 'this-screen' hides native models on a screen that cannot run
    * them; 'host' (saved or run by the computer) lets a phone pick them too.
@@ -268,6 +281,9 @@ export default function ModelPicker({
   // WHY: the app's own engine can only be offered where this screen says `nativeSessions`
   // (over remote access, the computer's version decides); otherwise a pick silently does nothing.
   const includeNative = includeNativeWanted && (runsOn === 'host' || getCapabilities().nativeSessions);
+  const includeTerminal = !!terminal;
+  // What is picked, the terminal included.
+  const shown: RowChoice | null = terminal?.selected ? { runtime: 'shell' } : value;
   const nativeHiddenHere = includeNativeWanted && !includeNative;
   const [providers, setProviders] = useState<ProviderRow[]>([]);
   const [catalog, setCatalog] = useState<CatalogRow[]>([]);
@@ -538,10 +554,17 @@ export default function ModelPicker({
         });
       }
     }
+    if (includeTerminal) {
+      out.push({
+        key: TERMINAL_SOURCE, label: 'Terminal', choice: { runtime: 'shell' },
+        sourceId: TERMINAL_SOURCE, sourceLabel: TERMINAL_SOURCE_LABEL, local: false, band: BAND_TERMINAL,
+      });
+    }
     return out;
-  }, [providers, catalog, includeClaude, includeNative, includeAntigravity, claudeStatus]);
+  }, [providers, catalog, includeClaude, includeNative, includeAntigravity, includeTerminal, claudeStatus]);
 
-  const anyPickable = useMemo(() => entries.some((e) => !e.unavailable), [entries]);
+  // Not the terminal: it must not hide "You have not set up any model providers".
+  const anyPickable = useMemo(() => entries.some((e) => !e.unavailable && e.choice.runtime !== 'shell'), [entries]);
   /** A provider is ready but returned no models (offline setup). */
   const keySavedNoModels = useMemo(
     () => includeNative && providers.some((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)),
@@ -579,7 +602,8 @@ export default function ModelPicker({
   const rows = useMemo(() => {
     const pool = (searching || activeFilter)
       ? entries
-      : entries.filter((e) => favorites.has(e.key) || downloadedHere(e) || (e.band !== undefined && !recommendedHidden));
+      // The terminal is not a recommendation, so hiding those keeps it.
+      : entries.filter((e) => favorites.has(e.key) || downloadedHere(e) || e.choice.runtime === 'shell' || (e.band !== undefined && !recommendedHidden));
     const filtered = pool.filter((e) => {
       if (localOnly && !e.local) return false;
       if (sources.size && !sources.has(e.sourceId)) return false;
@@ -595,8 +619,8 @@ export default function ModelPicker({
     });
     // The pin runs AFTER the band sort so it leads the whole list; skipped while searching.
     let ordered = sorted;
-    if (pinSelectedToTop && !searching && value) {
-      const currentKey = choiceKey(value);
+    if (pinSelectedToTop && !searching && shown) {
+      const currentKey = choiceKey(shown);
       const idx = sorted.findIndex((e) => e.key === currentKey);
       if (idx > 0) {
         const reordered = sorted.slice();
@@ -637,6 +661,7 @@ export default function ModelPicker({
   const activeFilters = (sources.size ? 1 : 0) + (localOnly ? 1 : 0);
 
   const currentLabel = useMemo(() => {
+    if (terminal?.selected) return `Terminal · ${TERMINAL_SOURCE_LABEL}`;
     if (!value) return emptyLabel;
     // No model chosen means Antigravity's default: name it rather than the bare "Antigravity".
     if (value.runtime === 'antigravity' && !value.modelId) {
@@ -659,22 +684,26 @@ export default function ModelPicker({
     const row = catalog.find((m) => m.id === value.modelId && m.providerId === value.providerId);
     const prov = providers.find((p) => p.id === value.providerId);
     return row ? `${row.label}${prov ? ` · ${prov.label}` : ''}` : value.modelId;
-  }, [value, entries, emptyLabel, catalog, providers]);
+  }, [value, terminal?.selected, entries, emptyLabel, catalog, providers]);
 
-  const pick = (c: ModelChoice, label?: { provider: string; model: string }) => { onSelect(c, label); setOpen(false); setFilterOpen(false); };
+  const pick = (c: RowChoice, label?: { provider: string; model: string }) => {
+    if (c.runtime === 'shell') terminal?.onSelect();
+    else onSelect(c, label);
+    setOpen(false); setFilterOpen(false);
+  };
 
   /** From `value`, not `entries`: there is no row before the catalog loads or for a typed id. */
   const currentBrand = useMemo(() => {
-    if (!value) return null;
+    if (!value || terminal?.selected) return null;
     if (value.runtime === 'claude') return { icon: 'claudecode' as ProviderIconKey, color: 'var(--brand-claude)' };
     if (value.runtime === 'antigravity') return { icon: ANTIGRAVITY_BRAND.icon as ProviderIconKey, color: ANTIGRAVITY_BRAND.color };
     const providerType = providers.find((p) => p.id === value.providerId)?.type;
     const b = resolveModelBrand(value.modelId, providerType);
     return b ? { icon: b.icon, color: b.color } : null;
-  }, [value, providers]);
+  }, [value, terminal?.selected, providers]);
 
   const row = (e: Entry) => {
-    const selected = !!value && choiceKey(value) === e.key && !e.unavailable;
+    const selected = !!shown && choiceKey(shown) === e.key && !e.unavailable;
     const fav = favorites.has(e.key);
     const brand = brandForEntry(e);
     // On the accent fill the mark uses currentColor: brand colour can fail contrast on a
@@ -704,6 +733,7 @@ export default function ModelPicker({
             >
               {brand?.icon
                 ? <ProviderIcon icon={brand.icon} size={13} />
+                : e.choice.runtime === 'shell' ? <TerminalIcon className="w-3 h-3" />
                 : <ModelIcon className="w-3 h-3 opacity-40" />}
             </span>
             <span className="truncate block min-w-0">
@@ -789,9 +819,10 @@ export default function ModelPicker({
         <span className="w-3 h-3 shrink-0 inline-flex items-center justify-center" style={currentBrand ? { color: currentBrand.color } : undefined}>
           {currentBrand?.icon
             ? <ProviderIcon icon={currentBrand.icon} size={12} />
+            : terminal?.selected ? <TerminalIcon className="w-3 h-3 text-fg-muted" />
             : <ModelIcon className="w-3 h-3 text-fg-muted" />}
         </span>
-        <span className={`flex-1 truncate ${value ? '' : 'text-fg-muted'}`}>{currentLabel}</span>
+        <span className={`flex-1 truncate ${shown ? '' : 'text-fg-muted'}`}>{currentLabel}</span>
         <svg className={`w-3 h-3 shrink-0 text-fg-faint transition-transform ${open ? 'rotate-180' : ''}`}
           fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
