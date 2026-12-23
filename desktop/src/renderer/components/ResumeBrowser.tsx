@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
-import { announceFailed } from '../utils/announce';
+import { announceFailed, announceNoteNotSaved } from '../utils/announce';
 import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
 import { Scrim, OverlayPanel, CONTENT_Z } from './overlays/Overlay';
@@ -935,10 +935,11 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     const apply = (text: string) => editSessions((list) =>
       list.map((s) => s.sessionId === sessionId ? { ...s, note: text } : s));
     apply(note);
+    const failed = (cause: unknown) => { apply(prev); announceNoteNotSaved(cause, () => { void saveNote(sessionId, note); }); };
     try {
       const res: any = await window.claude.session.setNote(sessionId, note);
-      if (res && res.ok === false) { apply(prev); announceFailed('save the note', res); }
-    } catch (e) { apply(prev); announceFailed('save the note', e); }
+      if (res && res.ok === false) failed(res);
+    } catch (e) { failed(e); }
   };
 
   // Listen for cross-tab / cross-device meta changes while the browser is open.

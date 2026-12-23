@@ -28,3 +28,10 @@ export function announceFailed(what: string, cause?: unknown): void {
   // Failures float for 5s.
   announce(`Couldn't ${what}.`, { durationMs: 5000 });
 }
+
+/** A refused note: the field goes back to the old words, so the typed ones stay here until saved or dismissed. */
+export function announceNoteNotSaved(cause: unknown, again: () => void): void {
+  if (isUnsupportedHere(cause)) { announceFailed('save the note', cause); return; }
+  console.warn('[app] couldn\'t save the note:', cause instanceof Error ? cause.message : cause);
+  announce("Couldn't save the note.", { untilClosed: true, action: { label: 'Try again', onClick: again } });
+}
