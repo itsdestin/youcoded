@@ -289,6 +289,8 @@ export interface SessionChatState {
   modelLoadedBytes: number | null;
   /** While loading with no byte measurement: past loads' duration here (ms). */
   modelLoadExpectedMs: number | null;
+  /** Why an unloaded model is not in memory when it was not to save memory. */
+  modelUnloadReason?: string | null;
   /** The model has been fully loaded once. Separates "slept after use" (offer Reload) from
    *  "first load not finished" (show loading, never a reload prompt). */
   modelEverResident: boolean;
@@ -553,6 +555,7 @@ export type ChatAction =
       sizeBytes: number | null;
       loadedBytes?: number | null;
       loadExpectedMs?: number | null;
+      unloadReason?: string | null;
     }
   | {
       // Native only: a provider or stream failure ended the turn ('session-error' transcript event).
@@ -1021,6 +1024,7 @@ interface SerializedSessionChatState {
   modelInfo?: { modelId: string; sizeBytes: number | null } | null;
   modelLoadedBytes?: number | null;
   modelLoadExpectedMs?: number | null;
+  modelUnloadReason?: string | null;
   modelEverResident?: boolean;
   seenUuids?: string[];
   // Serialized so a same-origin reload keeps its rows.
@@ -1071,6 +1075,7 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         modelInfo: s.modelInfo,
         modelLoadedBytes: s.modelLoadedBytes,
         modelLoadExpectedMs: s.modelLoadExpectedMs,
+        modelUnloadReason: s.modelUnloadReason,
         modelEverResident: s.modelEverResident,
         seenUuids: Array.from(s.seenUuids),
         queuedMessages: s.queuedMessages,
@@ -1129,6 +1134,7 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       modelInfo: ser.modelInfo ?? null,
       modelLoadedBytes: ser.modelLoadedBytes ?? null,
       modelLoadExpectedMs: ser.modelLoadExpectedMs ?? null,
+      modelUnloadReason: ser.modelUnloadReason ?? null,
       modelEverResident: ser.modelEverResident ?? false,
       seenUuids: new Set(ser.seenUuids ?? []),
       queuedMessages: ser.queuedMessages ?? [],

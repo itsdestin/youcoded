@@ -760,7 +760,7 @@ export class EngineSupervisor extends EventEmitter {
     this.disarmIdleTimer();
     const lastModels = this.lastPolledModels;
     this.stopModelPoll();
-    this.emitAllUnloaded(lastModels);
+    this.emitAllUnloaded(lastModels, this.intentionalShutdown || !wasRunning ? undefined : 'The local engine stopped unexpectedly.');
     if (this.intentionalShutdown) { this.state = 'stopped'; this.emit('status-changed'); return; }
     if (!wasRunning) return;
     const now = Date.now();
@@ -1130,10 +1130,13 @@ export class EngineSupervisor extends EventEmitter {
   latestModels(): EngineModel[] | null { return this.lastPolledModels; }
 
   /** Announce all unloaded, or a chat whose last news was 'loading' keeps its strip forever.
-   *  Takes the reading from just before poll teardown. */
-  private emitAllUnloaded(last: EngineModel[] | null): void {
+   *  Takes the reading from just before poll teardown. `why` marks the models that were in memory. */
+  private emitAllUnloaded(last: EngineModel[] | null, why?: string): void {
     if (!last?.length) return;
-    this.emit('models-changed', last.map((m) => ({ ...m, state: 'unloaded' as const, loaded: false, loadedBytes: undefined })));
+    this.emit('models-changed', last.map((m) => ({
+      ...m, state: 'unloaded' as const, loaded: false, loadedBytes: undefined,
+      ...(why && m.state !== 'unloaded' ? { unloadReason: why } : {}),
+    })));
   }
 
   /** Compute the live model set (with load progress) and emit if it changed. */

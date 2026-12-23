@@ -1063,7 +1063,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
             {...(demoLoading
               ? MODEL_LOADING_DEMOS[demoLoading] ?? MODEL_LOADING_DEMOS['1']
               : { modelState: state.modelState, modelInfo: state.modelInfo, loadedBytes: state.modelLoadedBytes,
-                loadExpectedMs: state.modelLoadExpectedMs, everResident: state.modelEverResident, isThinking: state.isThinking })}
+                loadExpectedMs: state.modelLoadExpectedMs, unloadReason: state.modelUnloadReason, everResident: state.modelEverResident, isThinking: state.isThinking })}
             onReload={(modelId) => { void Promise.resolve(window.claude.models.load(modelId, sessionId)).catch((e) => announceFailed('reload the model', e)); }}
           />
         </div>

@@ -732,6 +732,19 @@ export class EngineManager extends EventEmitter {
     this.loadedSeen = now;
   }
 
+  /** Why a model left memory without being asked to (the engine died, a load failed), for the chat's strip.
+   *  Forgotten once it loads again or is unloaded on purpose. */
+  private readonly unloadReasons = new Map<string, string>();
+
+  private withReasons(models: EngineModel[]): EngineModel[] {
+    return models.map((m) => {
+      if (m.state === 'loaded') this.unloadReasons.delete(m.id);
+      else if (m.unloadReason) this.unloadReasons.set(m.id, m.unloadReason);
+      const why = m.state === 'unloaded' ? this.unloadReasons.get(m.id) : undefined;
+      return why ? { ...m, unloadReason: why } : m;
+    });
+  }
+
   /** Why a model failed to load, decided in load-failure.ts from the router's answer and the engine's output.
    *  Null when the answer is not a load failure. Also records it as the model's `lastLoadError`. */
   async explainLoadFailure(modelId: string, status: number, body: string, seen = this.loadNoteSeen(modelId)): Promise<LoadFailure | null> {
@@ -747,6 +760,9 @@ export class EngineManager extends EventEmitter {
     const away = await this.driveAwayFor(modelId);
     if (away) failure = driveAwayFailure(away, failure.engineWords);
     void this.noteLoadError(modelId, loadFailureText(failure), seen);
+    this.unloadReasons.set(modelId, failure.plain);
+    const latest = this.latestModels();
+    if (latest) this.emit('models-changed', latest);
     return failure;
   }
 
@@ -1114,13 +1130,14 @@ export class EngineManager extends EventEmitter {
     // Per-model residency, which the model-state coordinator turns into per-session banners.
     this.supervisor.on('models-changed', (models) => {
       this.clearLoadErrorsOfLoaded(models);
-      this.emit('models-changed', models);
+      this.emit('models-changed', this.withReasons(models));
     });
   }
 
   /** Best-effort per-model unload — used when the last session bound to a model
    *  goes away (frees its memory immediately, ahead of the 5-min sleep). */
   async unloadModel(modelId: string): Promise<void> {
+    this.unloadReasons.delete(modelId);
     if (!this.supervisor) return;
     await this.supervisor.unloadModel(modelId);
   }
@@ -1155,7 +1172,7 @@ export class EngineManager extends EventEmitter {
     return this.supervisor?.inFlightFor(modelId) ?? 0;
   }
 
-  latestModels(): EngineModel[] | null { return this.supervisor?.latestModels() ?? null; } // null = not running
+  latestModels(): EngineModel[] | null { const l = this.supervisor?.latestModels?.(); return l ? this.withReasons(l) : null; } // null = not running
 
   /** The router's own word on one model's residency; `null` = could not be
    *  determined, NEVER "unloaded" (EngineSupervisor.routerModelState). */

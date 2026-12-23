@@ -2160,3 +2160,25 @@ describe('a chat on a computer with no engine', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });
+
+describe('why a model is not in memory reaches the chat', () => {
+  it('a failed load is carried on the unloaded model until it loads or is unloaded on purpose', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-reason-'));
+    try {
+      const mgr = new EngineManager(new NativeHome(root), path.join(root, 'userData'), 9999);
+      const row = { id: 'm', sizeBytes: 1, loaded: false, state: 'unloaded' as const };
+      (mgr as any).supervisor = {
+        latestModels: () => [row], unloadModel: async () => {},
+        loadFailureOutput: () => '0.1 E llama_model_load: error loading model: unable to allocate Vulkan0 buffer\nsrv operator(): instance name=m exited with status 1\n',
+      };
+      const seen: any[] = [];
+      mgr.on('models-changed', (m) => seen.push(m[0]));
+      await mgr.explainLoadFailure('m', 500, JSON.stringify({ error: { message: 'model name=m failed to load' } }));
+      const why = "There isn't enough memory to load this model.";
+      expect(seen.at(-1)).toMatchObject({ state: 'unloaded', unloadReason: why });
+      expect(mgr.latestModels()![0].unloadReason).toBe(why);
+      await mgr.unloadModel('m');
+      expect(mgr.latestModels()![0].unloadReason).toBeUndefined();
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
+  });
+});
