@@ -5518,6 +5518,40 @@ describe('NativeSessionHost', () => {
       await h2.destroyAll();
     });
 
+    it('a helper cut off by quitting is told to the assistant once, with the next message and no model call of its own', async () => {
+      const home = new NativeHome(root);
+      const store = new SessionStore(home);
+      const h = bootHost(home, store);
+      await h.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+      await (h as any).ledger.recordStart(root, 'root-1', {
+        childId: 'child-cut', parentToolCallId: 'tc-1', agentType: 'explorer', title: 'Nadia',
+        workDir: root, description: 'find the config loader', background: true,
+        // What a clean quit leaves behind.
+        status: 'interrupted', startedAt: Date.now() - 60_000, endedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [],
+      });
+      await h.destroy('root-1');
+
+      const notes = (events: any[]) => events.filter((e) => e.data?.injected === 'specialist-report');
+      const reopen = async () => {
+        const host = bootHost(home, store);
+        const events: any[] = [];
+        host.on('transcript-event', (e) => events.push(e));
+        await host.resume('root-1', root);
+        await new Promise((r) => setTimeout(r, 50));
+        expect(events.filter((e) => e.type === 'assistant-text')).toHaveLength(0);
+        host.send('root-1', 'continue');
+        await vi.waitFor(() => expect(events.some((e) => e.type === 'turn-complete')).toBe(true));
+        await new Promise((r) => setTimeout(r, 30));
+        await host.destroy('root-1');
+        return events;
+      };
+
+      const first = notes(await reopen());
+      expect(first).toHaveLength(1);
+      expect(first[0].data.text).toContain('"Nadia" (explorer), id child-cut, run 1');
+      expect(notes(await reopen())).toHaveLength(0);
+    });
+
     it('getHistory splices stamped child events immediately after the parent Task tool-use', async () => {
       const home = new NativeHome(root);
       const store = new SessionStore(home);

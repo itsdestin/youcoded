@@ -183,8 +183,11 @@ export class ParentDeliveries {
     }
     // A report may be in the transcript though the ledger never heard.
     let receipts: Set<string>;
+    // Host notes already in the transcript, to tell which stopped helpers the model has been told about.
+    let notes = '';
     try {
       const events = records.some(r => r.background && !r.delivered) ? await this.host.store.readEventsAsync(parentId, cwd) : [];
+      notes = events.flatMap(e => (e.type === 'user-message' && e.data.injected === 'specialist-report' ? [e.data.text ?? ''] : [])).join('\n');
       receipts = new Set(events.flatMap(e => {
         if (e.type !== 'user-message' || e.data.injected !== 'specialist-report') return [];
         const meta = e.data.injectedMeta;
@@ -223,6 +226,31 @@ export class ParentDeliveries {
       if (rec.background && (rec.status === 'completed' || rec.status === 'failed') && !rec.delivered) hasUndelivered = true;
     }
     if (hasUndelivered) this.queueDelivery(parentId, true); // recovered at reopen: held for the user's next message
+    this.noteStoppedHelpers(parentId, cwd, notes);
+  }
+
+  /** A background helper cut off before it finished owes no report, so the assistant would still believe it is
+   *  working. One note, held for the person's next message (never a model call of its own). Its receipt is the note in
+   *  the transcript: a chat closed before then is told again. */
+  private noteStoppedHelpers(parentId: string, cwd: string, notes: string): void {
+    const entry = this.host.get(parentId);
+    if (!entry || !this.host.ledger) return;
+    const key = (r: DelegationRecord) => `id ${r.childId}, run ${r.runNumber ?? 1}`;
+    let stopped: DelegationRecord[];
+    try {
+      stopped = this.host.ledger.listFor(cwd, parentId).filter(r => r.background && r.status === 'interrupted' && !r.delivered && !notes.includes(key(r)));
+    } catch (err) {
+      log('WARN', 'NativeSessionHost', 'could not list stopped helpers', { parentId, error: String(err) });
+      return;
+    }
+    if (!stopped.length) return;
+    const list = stopped.map(r => `- "${r.title}" (${r.agentType}), ${key(r)}`).join('\n');
+    const queued = this.pendingHostNotices.get(parentId) ?? [];
+    // Pushed directly: queueHostNotice lifts the reopen hold and would start a paid reply by itself.
+    queued.push({ text: `[Background helpers stopped] These stopped before they finished and are not running:\n\n${list}\n\nIf the work is still needed, resume one with Task, giving its id as task_id.` });
+    this.pendingHostNotices.set(parentId, queued);
+    entry.holdDeliveries = true;
+    entry.holdFromReopen = true;
   }
 
   /** 'turn': a model turn. 'splice': written into history with no model call (after a Stop). */
