@@ -7,6 +7,7 @@ import SessionRenameDialog from './SessionRenameDialog';
 import { Button, Callout, Dialog, Toggle } from './ui';
 import { META_UNSUPPORTED_FALLBACK, type SessionMetaResult } from '../../shared/types';
 import { plainMessage } from '../utils/ipc-error';
+import type { SessionStatusColor } from './StatusDot';
 
 // The two reserved flags, in buildResult's order. Priority shows as "Pin to top".
 type FlagName = 'priority' | 'complete';
@@ -18,6 +19,8 @@ interface Props {
   sessionId?: string | null;
   /** Messages queued behind the running reply: closing drops them. */
   waitingMessages?: number;
+  /** What closing would cut off (closeStops). */
+  stops?: CloseStops;
   onCancel: () => void;
   // Close WITHOUT writing; offered only after a save failed, so a failing save can't trap the chat.
   onCloseAnyway: () => void;
@@ -34,9 +37,17 @@ interface Props {
 export const CLOSE_PROMPT_SUPPRESS_KEY = 'youcoded-close-prompt-disabled';
 const SUPPRESS_KEY = CLOSE_PROMPT_SUPPRESS_KEY;
 
+export type CloseStops = 'working' | 'waiting' | undefined;
+/** Read off the chat's status dot: green is working, red is stopped until the person acts. Either way the prompt
+ *  shows even after "Don't show again", which was an answer about tags and notes, not about losing work. */
+export function closeStops(status: SessionStatusColor | undefined, thinking?: boolean): CloseStops {
+  if (status === 'red') return 'waiting';
+  return status === 'green' || thinking ? 'working' : undefined;
+}
+
 // Same cards as Session details, but nothing is written until Close session: they edit local
 // state and the caller writes the delta (tag renames/colours still write at once).
-function CloseSessionPrompt({ open, sessionName, sessionId, waitingMessages = 0, onCancel, onCloseAnyway, onConfirm }: Props) {
+function CloseSessionPrompt({ open, sessionName, sessionId, waitingMessages = 0, stops, onCancel, onCloseAnyway, onConfirm }: Props) {
   const [sel, setSel] = useState<Record<FlagName, boolean>>({ priority: false, complete: false });
   // Persisted so the caller can skip the prompt.
   const [dontShowAgain, setDontShowAgain] = useState(false);
@@ -166,6 +177,9 @@ function CloseSessionPrompt({ open, sessionName, sessionId, waitingMessages = 0,
             <Button size="sm" className="whitespace-nowrap" onClick={confirm} disabled={saving}>Close session</Button>
           </div>
         }>
+            {stops && (
+              <Callout tone="warning">{stops === 'working' ? 'Still working.' : 'Waiting for you.'} Closing stops it.</Callout>
+            )}
             {waitingMessages > 0 && (
               <Callout tone="warning">{waitingMessages === 1 ? '1 waiting message' : `${waitingMessages} waiting messages`} won’t be sent.</Callout>
             )}

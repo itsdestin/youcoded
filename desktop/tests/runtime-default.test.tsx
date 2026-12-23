@@ -3,6 +3,9 @@
 // Claude login, so a form opening on "Claude Code" fails. BOTH forms read it for their initial value
 // and for the reset after every create. new-chat-forms.test.tsx covers the forms' own use.
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import { useNewSessionForm } from '../src/renderer/components/NewSessionForm';
 import { defaultRuntime, persistRuntimeDefault } from '../src/renderer/components/RuntimeBinding';
 
 const KEY = 'youcoded-runtime-default';
@@ -65,5 +68,30 @@ describe('defaultRuntime()', () => {
     expect(localStorage.getItem(KEY)).toBe('native');
     persistRuntimeDefault('claude');
     expect(localStorage.getItem(KEY)).toBe('claude');
+  });
+});
+
+describe('a new chat when Claude is not signed in', () => {
+  const LAST = { providerId: 'pv', modelId: 'gpt-5' };
+  const open = (state: string) => {
+    localStorage.clear();
+    localStorage.setItem('youcoded-last-binding', JSON.stringify(LAST));
+    stubNative(true);
+    (window as any).claude.capabilities = DESKTOP_WINDOW_CAPABILITIES;
+    (window as any).claude.claudeCode = { status: async () => ({ state }) };
+    (window as any).claude.providers = { list: async () => [{ id: 'pv', type: 'openrouter', label: 'O', ready: true }], catalog: async () => [{ id: 'gpt-5', providerId: 'pv', label: 'GPT-5' }] };
+    return renderHook(() => useNewSessionForm({ active: true }));
+  };
+  afterEach(() => { delete (window as any).claude; delete (window as any).__PLATFORM__; });
+
+  it('opens on the model last used instead of one that cannot start', async () => {
+    const { result } = open('signed-out');
+    await waitFor(() => expect(result.current.modelChoice).toMatchObject({ runtime: 'native', ...LAST }));
+  });
+
+  it('stays on Claude when signed in', async () => {
+    const { result } = open('signed-in');
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(result.current.runtime).toBe('claude');
   });
 });

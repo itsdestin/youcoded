@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import CloseSessionPrompt from '../src/renderer/components/CloseSessionPrompt';
+import CloseSessionPrompt, { closeStops } from '../src/renderer/components/CloseSessionPrompt';
 
 afterEach(cleanup);
 
@@ -204,5 +204,27 @@ describe('CloseSessionPrompt with messages still waiting', () => {
     cleanup();
     render(<CloseSessionPrompt open waitingMessages={1} sessionId="sess-1" onCancel={() => {}} onCloseAnyway={() => {}} onConfirm={vi.fn()} />);
     expect(await screen.findByText('1 waiting message won’t be sent.')).toBeInTheDocument();
+  });
+});
+
+// Closing a chat that was still working threw the work away with no word.
+describe('closing a chat that is busy', () => {
+  it('reads what would be cut off from the status dot', () => {
+    expect(closeStops('green')).toBe('working');
+    expect(closeStops('red')).toBe('waiting');
+    expect(closeStops('gray', true)).toBe('working');
+    expect(closeStops('blue')).toBeUndefined();
+    expect(closeStops(undefined)).toBeUndefined();
+  });
+
+  it('says so in the prompt', async () => {
+    mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
+    const props = { open: true, sessionName: 'a', sessionId: 'sess-1', onCancel: () => {}, onCloseAnyway: () => {}, onConfirm: vi.fn() };
+    const { rerender } = render(<CloseSessionPrompt {...props} stops="working" />);
+    expect(await screen.findByText(/Still working\. Closing stops it\./)).toBeInTheDocument();
+    rerender(<CloseSessionPrompt {...props} stops="waiting" />);
+    expect(screen.getByText(/Waiting for you\. Closing stops it\./)).toBeInTheDocument();
+    rerender(<CloseSessionPrompt {...props} />);
+    expect(screen.queryByText(/Closing stops it/)).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 // Owns a new-chat form: choices, model → create, fields. Hosts keep their buttons and what
 // follows Create.
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getCapabilities } from '../platform';
 import { TerminalStartWith } from './TerminalStartWith';
 import FolderSwitcher from './FolderSwitcher';
@@ -77,6 +77,21 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     }
   }, []);
 
+  // WHY: with no default chosen the form opened on Claude even when Claude cannot start, marked "Sign in to use".
+  // Then it opens on the model last used here. A default saved in Settings is left alone.
+  const savedDefault = useRef(false);
+  useEffect(() => {
+    if (!active || runtime !== 'claude' || savedDefault.current || !getCapabilities().nativeSessions) return;
+    const last = loadLastBinding();
+    if (!last) return;
+    let alive = true;
+    void Promise.resolve((window as any).claude?.claudeCode?.status?.()).then((s: { state?: string } | undefined) => {
+      const out = s?.state === 'signed-out' || s?.state === 'not-installed' || s?.state === 'not-possible';
+      if (alive && out && !savedDefault.current) { setBinding(last); setRuntime('native'); }
+    }).catch(() => { /* benign: not known, so the form stays as it was */ });
+    return () => { alive = false; };
+  }, [active, runtime]);
+
   /** Open on saved defaults. `model` is only ever a Claude alias. */
   const load = useCallback((start: NewSessionStart) => {
     setCwd(start.cwd);
@@ -84,6 +99,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     setDangerous(false);
     setStartWith('');
     setModel(start.model || 'sonnet');
+    savedDefault.current = !!start.startModel;
     if (start.startModel) applyModelChoice(start.startModel);
   }, [applyModelChoice]);
 

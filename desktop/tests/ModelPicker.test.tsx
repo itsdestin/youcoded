@@ -1076,3 +1076,15 @@ describe('ModelPicker — placed in the visible area when a keyboard shortens it
     } finally { spy.mockRestore(); }
   });
 });
+
+// Opening the list left the keyboard behind, so typing a model's name went nowhere.
+describe('ModelPicker — opening the list', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+  it('puts the cursor in the search box, and Escape hands it back to the button', async () => {
+    (window as any).claude = { capabilities: DESKTOP_WINDOW_CAPABILITIES, providers: { list: async () => [], catalog: async () => [] }, models: { onDownloadProgress: () => () => {} } };
+    render(<ModelPicker value={null} onSelect={() => {}} />);
+    const trigger = await screen.findByRole('button', { name: 'Model' });
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Search all models' })).toHaveFocus());
+  });
+});

@@ -8,6 +8,7 @@ import { SearchFilterPill } from '../ui/SearchFilterPill';
 import { POPOVER_Z } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useOnRemoteReconnect } from '../../hooks/useOnRemoteReconnect';
+import { prefersTouchInput } from '../../utils/touch-input';
 import type { PortableModelRef } from '../../../shared/types';
 
 // ONE model list, used everywhere a model gets chosen. The runtime is DERIVED from the
@@ -472,8 +473,19 @@ export default function ModelPicker({
   // ESC closes the filter first, then the panel. 'inline' has no closed state, so there ESC
   // otherwise reaches the host dialog.
   useEscClose(open && (!embedded || filterOpen), useCallback(() => {
-    if (filterOpen) setFilterOpen(false); else setOpen(false);
+    if (filterOpen) setFilterOpen(false); else { setOpen(false); triggerRef.current?.focus(); }
   }, [filterOpen]));
+
+  // Opening the list puts the keyboard in its search box, once per open. Never where that would raise an
+  // on-screen keyboard over the list (as CommandDrawer), nor in a picker that sits open inside a settings row.
+  const searchFocused = useRef(false);
+  const panelUp = open && (flat || (!embedded && !!panelPos));
+  useEffect(() => {
+    if (!panelUp) { searchFocused.current = false; return; }
+    if (searchFocused.current || prefersTouchInput()) return;
+    searchFocused.current = true;
+    pillRef.current?.querySelector('input')?.focus({ preventScroll: true });
+  }, [panelUp]);
 
   useLayoutEffect(() => { if (open) measure(); }, [open, measure]);
   useLayoutEffect(() => { if (open && filterOpen) measure(); }, [open, filterOpen, measure]);
