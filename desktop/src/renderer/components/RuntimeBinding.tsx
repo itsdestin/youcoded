@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getCapabilities } from '../platform';
 import { PRESETS } from '../../shared/harness-manifest';
 import { NO_FOLDER_CWD } from '../../shared/no-folder';
-import type { AssistantView } from '../../shared/assistant-types';
+import { ASSISTANTS_CHANGED_EVENT, type AssistantView } from '../../shared/assistant-types';
 import { ErrorState, FieldError, FoldRow, Pill, SettingRow, Toggle } from './ui';
 import { plainMessage } from '../utils/ipc-error';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
@@ -271,6 +271,12 @@ function useOwnAssistants(): AssistantView[] {
   const [own, setOwn] = useState<AssistantView[]>([]);
   const [reloads, setReloads] = useState(0);
   useOnRemoteReconnect(() => setReloads((n) => n + 1));
+  // The start screen stays mounted behind Settings, so a save there has to tell it.
+  useEffect(() => {
+    const again = () => setReloads((n) => n + 1);
+    window.addEventListener(ASSISTANTS_CHANGED_EVENT, again);
+    return () => window.removeEventListener(ASSISTANTS_CHANGED_EVENT, again);
+  }, []);
   useEffect(() => {
     let live = true;
     void (async () => {

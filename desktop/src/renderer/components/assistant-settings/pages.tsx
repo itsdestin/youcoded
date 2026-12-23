@@ -306,6 +306,15 @@ export const PAGES: PageDef[] = [
       <div className="space-y-4">
         <SkipPermissionsSection defaults={ctx.defaults} onDefaultsChange={ctx.onDefaultsChange} />
         <SessionMessagesSection />
+        {/* The per-tool switches live with the assistants, and this is where people look for them. */}
+        {window.claude.native.supported === true && (
+          <SettingRow
+            variant="item"
+            title="Turn tools off"
+            description="Make an assistant with commands or the web switched off"
+            onClick={() => ctx.goTo('assistants')}
+          />
+        )}
         <PermissionsSection />
       </div>
     ),
