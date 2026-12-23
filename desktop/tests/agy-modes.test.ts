@@ -153,6 +153,7 @@ describe('the choice survives', () => {
     expect(await r.manager.clear('yc-1')).toEqual({ ok: true });
     expect(r.asked(1)).toEqual(['auto']);
     expect(r.shown()).toBe('auto');
+    await r.store.flush(tmp, 'yc-1'); // the saves are queued, not awaited: read once they have all landed
     expect(await saved(r.store)).toBe('auto');
   });
 
