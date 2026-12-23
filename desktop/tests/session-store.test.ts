@@ -53,6 +53,12 @@ describe('SessionStore', () => {
     expect((await store.listAsync())[0].title).toBe('first prompt becomes the title');
   });
 
+  it('derives a one-line title from a message with line breaks', async () => {
+    await store.create(HEADER);
+    await store.append(HEADER.cwd, { type: 'user-message', sessionId: 's-1', uuid: 'u1', timestamp: 1, data: { text: 'Dear Sam,\n\n\tThe roof leaks' } } as any);
+    expect((await store.listAsync())[0].title).toBe('Dear Sam, The roof leaks');
+  });
+
   it('returns an exact successful-persistence barrier for coalesced ranges under the first UUID', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'Hel', partId: 'p1' }, 'a1') as any);

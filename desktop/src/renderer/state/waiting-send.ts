@@ -32,7 +32,7 @@ export function sendWaitingOffScreen({ tabId, provider, session, dispatch, toast
   // that is only the app's own commands, which agy must never get as a message.
   if (provider === 'antigravity' ? isAppCommandInAgyChat(held.words) : held.words.trimStart().startsWith('/')) return;
   takeFirstMessage(tabId);
-  const outgoing = buildOutgoingMessage(held.words, held.paths);
+  const outgoing = buildOutgoingMessage(held.words, held.paths, provider);
   if (!outgoing) return;
   if ((isClaudeCode(provider) && sendBlock(session, tabId)) || window.claude.session.canSend?.() === false) {
     dispatch({ type: 'SEND_DISCARD', sessionId: tabId, sendId: held.sendId });

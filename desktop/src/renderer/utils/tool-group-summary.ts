@@ -56,6 +56,10 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     active: (n) => (n === 1 ? 'writing a file' : `writing ${n} files`),
     notDone: (n) => (n === 1 ? "didn't write a file" : `didn't write ${n} files`),
   },
+  'write-replaced': {
+    done: (n) => (n === 1 ? 'replaced a file' : `replaced ${n} files`),
+    active: (n) => (n === 1 ? 'replacing a file' : `replacing ${n} files`),
+  },
   Edit: {
     done: (n) => (n === 1 ? 'edited a file' : `edited ${n} files`),
     active: (n) => (n === 1 ? 'editing a file' : `editing ${n} files`),
@@ -225,10 +229,26 @@ function kindKey(toolName: string): string {
   return toolName;
 }
 
+/** Whether a finished Write made a new file or replaced one. Only the result says (Claude Code's and the
+ *  native Write tool's wordings); null for anything else, so it is never guessed as new. */
+export function writeOutcome(response: string | undefined): 'created' | 'replaced' | null {
+  const r = (response ?? '').trimStart();
+  if (/^File created successfully\b/.test(r) || /^Created\s/.test(r)) return 'created';
+  if (/^The file .* has been (?:updated|overwritten)\b/s.test(r) || /^Overwrote\s/.test(r)) return 'replaced';
+  return null;
+}
+
 /** Was the write allowed to replace or append? Then not "created" (only Antigravity says). */
-export function mayReplaceFile(input: Record<string, unknown> | undefined): boolean {
+function mayReplaceFile(input: Record<string, unknown> | undefined): boolean {
   const others = input?.otherArguments as Record<string, unknown> | undefined;
   return others?.Overwrite === true || others?.Append === true;
+}
+
+/** The phrase bucket for a Write: the result says when it replaced a file; before that only the input can hint. */
+export function writeKindKey(t: Pick<ToolCallState, 'input' | 'response' | 'status'>): 'Write' | 'write-over' | 'write-replaced' {
+  const outcome = t.status === 'complete' ? writeOutcome(t.response) : null;
+  if (outcome) return outcome === 'replaced' ? 'write-replaced' : 'Write';
+  return mayReplaceFile(t.input) ? 'write-over' : 'Write';
 }
 
 // The two notices the native engine writes on a cut result (tool-result-room.ts, truncate.ts composeNotice).
@@ -263,7 +283,7 @@ function readDone(items: ToolCallState[], all: ToolCallState[]): string {
 function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 'status'>): string {
   // A message to another session is not a sub-agent note.
   if (isSessionMessage(t)) return 'session-message';
-  if (t.toolName === 'Write' && mayReplaceFile(t.input)) return 'write-over';
+  if (t.toolName === 'Write') return writeKindKey(t);
   if (t.toolName === 'MakeDocument') return 'Write';
   if (t.toolName !== 'Task') return kindKey(t.toolName);
   const input = t.input ?? {};
