@@ -580,7 +580,9 @@ budget-gated session wiring, and projection into Claude Code's `~/.claude.json` 
   plus the `mcpServers` array reference so an unchanged binding doesn't re-tokenize every
   server's schema on every turn.
 - **Projection** (`mcp-reconciler.ts`) writes the registry's enabled servers into
-  `~/.claude.json`'s `mcpServers` so Claude Code sessions see them too. **Ownership is tracked
+  `~/.claude.json`'s `mcpServers` so Claude Code sessions see them too. A saved key or value is
+  never written there: the entry asks the running app for it (`connection-key-handout.ts`), so
+  Claude Code outside the app can use a keyed connection only while YouCoded is open. **Ownership is tracked
   in a TOP-LEVEL `_youcodedOwnedMcpServers: string[]` key, not a per-entry marker** — the
   original plan called for a per-entry flag, but Claude Code's tolerance for an unknown
   top-level key is demonstrated (Destin's real file carries 59 of them), while its tolerance for
