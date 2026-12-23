@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SessionInfo } from '../../../shared/types';
 import type { SessionStatusColor } from '../StatusDot';
-import InputBar, { type InputBarHandle } from '../InputBar';
+import InputBar from '../InputBar';
 import ChatView from '../ChatView';
 import SessionStrip from '../SessionStrip';
 import { CloseChatPrompt } from '../CloseChatPrompt';
-import { CLOSE_PROMPT_SUPPRESS_KEY } from '../CloseSessionPrompt';
+import { CLOSE_PROMPT_SUPPRESS_KEY, closeStops } from '../CloseSessionPrompt';
 import { ArtifactProvider, createArtifactStore } from '../../state/ArtifactContext';
 import { useAttentionSummary } from '../../hooks/useAttentionSummary';
 import { useSessionDefaults } from '../../hooks/useSessionDefaults';
@@ -18,16 +18,14 @@ import { useMessageTimes, useSessionSummaries } from '../../hooks/useSessionSumm
 import { usePresenceReport } from '../../hooks/usePresenceReport';
 import { useStaleSends } from '../../hooks/useStaleSends';
 import { CompactSurfaceContext, type CompactSurface } from '../../state/compact-surface-context';
-import { useBlockedSend } from '../../hooks/useBlockedSend';
-import { useChatDispatch, useChatStore } from '../../state/chat-context';
-import { createConversationQueueActions } from '../../state/conversation-queue-actions';
+import { useSideChat } from '../../hooks/use-side-chat';
+import { useChatStore } from '../../state/chat-context';
 import { showRoutineToast } from '../../state/floating-notices';
 import { announce, announceFailed } from '../../utils/announce';
 import { takeOpenRouterKeyRequest } from '../../openrouter-key-request';
 import { OPEN_TERMINAL_VIEW_EVENT } from '../../utils/open-terminal-view';
 import { SPECIALIST_SETTINGS_EVENT } from '../SpecialistModelUnavailable';
 import { takeOtherAgentsRequest } from '../linked-agents-nav';
-import type { SessionChatState } from '../../state/chat-types';
 import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
 import { withReason } from '../../utils/ipc-error';
 
@@ -147,10 +145,11 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   const destroySession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
   const chatStore = useChatStore();
   const closeSession = useCallback((id: string) => {
-    // Waiting messages are lost with the chat, so it asks even with "Don't show again" on.
-    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chatStore.getState().get(id)?.queuedMessages.length) destroySession(id);
+    // Waiting messages are lost with the chat, and work is cut off, so it asks even with "Don't show again" on.
+    const chat = chatStore.getState().get(id);
+    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chat?.queuedMessages.length && !closeStops(statuses.get(id), chat?.isThinking)) destroySession(id);
     else setClosePromptFor(id);
-  }, [destroySession, chatStore]);
+  }, [destroySession, chatStore, statuses]);
   // These screens exist only in the main window, so the buddy brings it up with that screen open.
   const openResume = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'resume' }); }, []);
   const openModelPicker = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'model' }); }, []);
@@ -189,30 +188,10 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
 
   const current = sessions.find((s) => s.id === viewedSession);
 
-  // The same blocked-send gate as App.tsx: never type into a Claude Code menu. With no terminal
-  // here, the toast's terminal action opens the main window.
-  const chatStateRef = useRef<Map<string, SessionChatState>>(chatStore.getState());
-  useEffect(() => {
-    chatStateRef.current = chatStore.getState();
-    return chatStore.subscribeAll(() => { chatStateRef.current = chatStore.getState(); });
-  }, [chatStore]);
-  const { showBlockedSend } = useBlockedSend({
-    openTerminal: () => { void window.claude.buddy?.openMain?.(); },
-  });
-  const onSendBlocked = useCallback((retry: () => void, block: Parameters<typeof showBlockedSend>[1]) => {
-    if (viewedSession) showBlockedSend(viewedSession, block, retry);
-  }, [viewedSession, showBlockedSend]);
-  const getSessionState = useCallback((sid: string) => chatStateRef.current.get(sid), []);
-
-  // Cancel / Edit / Send now on a queued message, the main window's own actions.
-  const dispatch = useChatDispatch();
-  const inputBarRef = useRef<InputBarHandle>(null);
-  const sessionsRef = useRef(sessions);
-  sessionsRef.current = sessions;
-  const [queueActions] = useState(() => createConversationQueueActions({
-    provider: (sid) => sessionsRef.current.find((s) => s.id === sid)?.provider,
-    composer: () => inputBarRef.current, session: (sid) => chatStore.getState().get(sid), dispatch, toast: showRoutineToast,
-  }));
+  // The main window's own blocked-send gate and queued-message buttons. With no terminal here, the notice's
+  // terminal action opens the main window.
+  const { inputBarRef, getSessionState, onSendBlocked, queueActions } = useSideChat(viewedSession, current?.provider,
+    () => { void window.claude.buddy?.openMain?.(); });
 
   if (!viewedSession) {
     return (
@@ -268,6 +247,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         <CloseChatPrompt
           chatId={closePromptFor}
           name={sessions.find((s) => s.id === closePromptFor)?.name}
+          stops={closePromptFor ? closeStops(statuses.get(closePromptFor), chatStore.getState().get(closePromptFor)?.isThinking) : undefined}
           waitingMessages={closePromptFor ? chatStore.getState().get(closePromptFor)?.queuedMessages.length : 0}
           onDismiss={() => setClosePromptFor(null)}
           onClose={destroySession}

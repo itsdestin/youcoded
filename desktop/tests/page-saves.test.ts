@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { discardPageSave, flushPageSave, queuePageSave, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded } from '../src/renderer/components/pages/page-saves';
+import { discardUnsaved, unsavedEditsNow } from '../src/renderer/state/unsaved-editors';
 
 const setData = vi.fn();
 const queue = (data: unknown) => queuePageSave('p', 'Page', data, JSON.stringify(data));
@@ -41,6 +42,29 @@ describe('page saves', () => {
     expect(setData).toHaveBeenCalledTimes(1);
     expect(unsavedPageData('p')).toEqual({ data: 1 });
     expect(result.current).toMatchObject([{ pageId: 'p', final: true }]);
+  });
+
+  // Closing the app quit at once and lost this data: it was in no list the quit looks at.
+  it('lists data that cannot be saved with the unsaved changes a quit asks about, until it is discarded', async () => {
+    const names = vi.fn();
+    (window as any).claude.office = { setOtherUnsaved: names };
+    setData.mockResolvedValue({ ok: false, message: 'gone', final: true });
+    queue(1);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(names).toHaveBeenLastCalledWith(['Page']);
+    expect(unsavedEditsNow()[0].copyData).toBeTypeOf('function');
+    await discardUnsaved(unsavedEditsNow());
+    expect(unsavedPageData('p')).toBeNull();
+    expect(names).toHaveBeenLastCalledWith([]);
+  });
+
+  it('takes it off that list once a retry gets it written', async () => {
+    for (let i = 0; i < 4; i++) setData.mockResolvedValueOnce({ ok: false, message: 'busy' });
+    queue(1);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(unsavedEditsNow()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(unsavedEditsNow()).toHaveLength(0);
   });
 
   it('does not send data over the cap', async () => {

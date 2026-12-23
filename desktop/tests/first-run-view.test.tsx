@@ -191,3 +191,44 @@ describe('Enter submits setup’s two text fields', () => {
     expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:11434', 'http://localhost:11434');
   });
 });
+
+describe('a sign-in that failed', () => {
+  const failed = { lastError: "You signed in, but didn't allow YouCoded to use your ChatGPT plan.", prerequisites: [{ name: 'auth', displayName: 'Sign in', status: 'failed' as const }] };
+
+  it('gives its reason in the open, above the ways to sign in', async () => {
+    await view(failed);
+    const reason = screen.getByText(failed.lastError);
+    expect(screen.queryByRole('button', { name: 'Show details' })).toBeNull();
+    expect(reason.compareDocumentPosition(screen.getByText('Pay as you go')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('keeps a failed status read\'s raw text folded', async () => {
+    await view({ ...failed, lastError: 'Login check failed: spawn claude ENOENT' });
+    expect(screen.queryByText('Login check failed: spawn claude ENOENT')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show details' })).toBeTruthy();
+  });
+
+  it('All options asks setup to drop it', async () => {
+    const cancelAuth = vi.fn(async () => {});
+    await view(failed, { cancelAuth });
+    fireEvent.click(screen.getByText('Pay as you go'));
+    fireEvent.click(screen.getByRole('button', { name: '‹ All options' }));
+    expect(cancelAuth).toHaveBeenCalled();
+  });
+});
+
+describe('a cancelled sign-in whose install is still finishing', () => {
+  it('leaves Try again usable for the sign-in that failed after it', async () => {
+    const api = await view({
+      lastError: 'nope',
+      prerequisites: [
+        { name: 'claude', displayName: 'Claude Code', status: 'installing' },
+        { name: 'auth', displayName: 'Sign in', status: 'failed' },
+      ],
+    });
+    const again = screen.getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    expect(again.disabled).toBe(false);
+    fireEvent.click(again);
+    expect(api.retry).toHaveBeenCalled();
+  });
+});

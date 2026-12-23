@@ -109,17 +109,19 @@ export function usePageBannerShown(pageId: string | null): boolean {
 // ── Keep my changes, in the page's chat ────────────────────────────────────
 /** Whether a keep-my-changes version is waiting for the person's answer (started in this run or before the app was closed). */
 export function useKeepPending(pageId: string | null, bump: number): [boolean, (v: boolean) => void] {
-  const [pending, setPending] = useState(false);
+  // WHY the answer carries its page: it must never show on the next page, and it must stay up while the same page is asked again.
+  const [waiting, setWaiting] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     const b = pageShareBridge();
-    setPending(false);
     if (!pageId || !b) return;
     // benign: no answer means no controls; main's own refusal at the next press still protects the person's files
-    b.keepChanges(pageId, 'pending').then((a) => { if (live) setPending(a.ok && !!a.pending); }).catch(() => {});
+    b.keepChanges(pageId, 'pending').then((a) => { if (live) setWaiting(a.ok && !!a.pending ? pageId : null); }).catch(() => {});
     return () => { live = false; };
   }, [pageId, bump]);
-  return [pending, setPending];
+  // A press that finishes after another page is shown may only take down its own page's controls.
+  const setPending = useCallback((v: boolean) => setWaiting((cur) => (v ? pageId : cur === pageId ? null : cur)), [pageId]);
+  return [pageId !== null && waiting === pageId, setPending];
 }
 
 /** Keep this version / Put back, held above the chat's message box while an updated copy waits for an answer. */

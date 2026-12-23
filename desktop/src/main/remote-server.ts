@@ -156,7 +156,7 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
       chatgptAccount: process.env.YOUCODED_CHATGPT !== '0',
       // A phone's browser reaches the COMPUTER's files through YouCoded's own chooser; the Android app's own backend does not yet (card #203).
       pageFiles: !local,
-      // WHY (task 20): true only when this host's second-port wall listener is really running and the page it serves can frame it (built copy). The screen may still turn it off (remote-wall.ts) when it was not served by this host.
+      // WHY: true only when this host's second-port wall listener is really running and the page it serves can frame it (built copy). The screen may still turn it off (remote-wall.ts) when it was not served by this host.
       wall,
     },
     // A phone with no place of its own opens the computer's session.
@@ -176,7 +176,7 @@ export class RemoteServer {
   private uploadCleanupTimer: ReturnType<typeof setInterval> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private clients = new Set<AuthenticatedClient>();
-  /** The second-port wall listener (task 20): exists only while the main listener does. */
+  /** The second-port wall listener: exists only while the main listener does. */
   private wallServer: WallHttpServer | null = null;
   /** True when the page this server hands out is a built copy (its policy can be sent as a header naming the wall). */
   private pageIsBuilt = false;
@@ -473,7 +473,7 @@ export class RemoteServer {
     this.wallReady = wall.start({ bindAddress: this.bindAddress ?? '127.0.0.1', port: this.wallPortChooser(mainPort) }).then(
       (p) => {
         console.log(`[RemoteServer] wall listening on ${this.bindAddress ?? '127.0.0.1'}:${p}`);
-        // WHY (review 3, finding 9): a phone that signed in before the listener bound was told wall:false for its whole connection.
+        // WHY: a phone that signed in before the listener bound was told wall:false for its whole connection.
         this.broadcast({ type: 'wall:state', payload: { wall: this.wallAdvertised() } });
       },
       (err) => { if (this.wallServer === wall) this.wallServer = null; console.warn('[RemoteServer] wall listener not started:', err?.message ?? err); },
@@ -632,10 +632,20 @@ export class RemoteServer {
     this.broadcast({ type: 'session:created', payload: info });
   };
 
+  /** What a phone needs to resume a crashed chat. Told before this server hears the exit (main.ts starts it after
+   *  the IPC layer subscribes), because the ids are dropped with the session. */
+  private readonly crashResume = new Map<string, unknown>();
+  noteCrashResume(sessionId: string, resume: unknown): void { this.crashResume.set(sessionId, resume); }
+
+  /** A chat that had already ended was closed on one screen: the others drop it too. */
+  announceClosed(sessionId: string): void { this.onSessionExit(sessionId, 0); }
+
   private onSessionExit = (sessionId: string, exitCode: number = 0) => {
     this.lastTopics.delete(sessionId);
+    const resume = this.crashResume.get(sessionId);
+    this.crashResume.delete(sessionId);
     // exitCode drives the 'session-died' banner.
-    this.broadcast({ type: 'session:destroyed', payload: { sessionId, exitCode, focus: { sessionId: this.getFocusSessionId() } } });
+    this.broadcast({ type: 'session:destroyed', payload: { sessionId, exitCode, focus: { sessionId: this.getFocusSessionId() }, ...(resume ? { resume } : {}) } });
   };
 
   // --- HTTP static file serving ---
@@ -692,7 +702,7 @@ export class RemoteServer {
     ext: string,
     data: Buffer,
   ): void {
-    // WHY (task 20, spike S3): the page's policy reaches a phone's browser as an HTTP HEADER that names the wall's address, because the
+    // WHY: the page's policy reaches a phone's browser as an HTTP HEADER that names the wall's address, because the
     // <meta> copy cannot (and would refuse the second port). The meta is removed from this response so the two cannot disagree.
     const extra: Record<string, string> = {};
     const wallPort = this.wallServer?.port();
@@ -855,7 +865,7 @@ export class RemoteServer {
         // that is never removed.
         if (ws.readyState !== WebSocket.OPEN) return;
         if (verdict === 'busy') {
-          ws.send(JSON.stringify({ type: 'auth:failed', reason: 'too-many-attempts', retryAfterMs: 30_000 }));
+          ws.send(JSON.stringify({ type: 'auth:failed', reason: 'too-many-attempts', busy: true, retryAfterMs: 30_000 }));
           ws.close(4001, 'Busy');
           return;
         }

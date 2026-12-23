@@ -131,8 +131,9 @@ describe('saving and deleting', () => {
     expect(fs.existsSync(fileOf('careful-helper'))).toBe(false);
     expect(fs.existsSync(`${fileOf('careful-helper')}.trashed`)).toBe(true);
     expect((await assistants.remove('coder', trash)).ok).toBe(false);
-    await assistants.save(draft());
-    expect(await assistants.remove('careful-helper', async () => { throw new Error('no trash here'); })).toEqual({ ok: false, error: 'no trash here' });
+    // A deleted id is not handed out again.
+    expect(await assistants.save(draft())).toEqual({ ok: true, id: 'careful-helper-2' });
+    expect(await assistants.remove('careful-helper-2', async () => { throw new Error('no trash here'); })).toEqual({ ok: false, error: 'no trash here' });
   });
 
   it('a copy opens on a free name, and editing files keeps reading on', () => {

@@ -58,4 +58,17 @@ describe('buddy desktop capture storage', () => {
       expect(send).toHaveBeenCalledWith('buddy:attach-file', null);
     } finally { sources.list = before; }
   });
+
+  it('keeps a picture taken before the buddy chat was ever opened, and hands it over once', async () => {
+    const { buddyChannels, bindBuddy } = await import('../src/main/ipc/buddy');
+    const channel = (name: string): any => buddyChannels.find((c: any) => c.name === name);
+    bindBuddy({ buddyManager: { captureWindows: () => [], chatWebContents: () => null, getViewedSession: () => null } as any });
+    const taken: string = await channel('buddy:capture-desktop').handler();
+    const send = vi.fn();
+    bindBuddy({ buddyManager: { captureWindows: () => [], chatWebContents: () => ({ send }), getViewedSession: () => null } as any });
+    const ask = () => channel('buddy:get-viewed-session').handler();
+    ask();
+    ask();
+    expect(send.mock.calls).toEqual([['buddy:attach-file', taken]]);
+  });
 });

@@ -91,6 +91,11 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Depends on:** JSONL entries in `~/.claude/projects/<hash>/*.jsonl` with fields `type`, `message.role`, `message.content[]` (including `text`, `tool_use`, `tool_result`, `thinking` block shapes), `message.usage`, `requestId`, `stop_reason`, and per-turn heartbeats for extended-thinking models
 - **Break symptom:** Transcript events stop dispatching; chat UI goes silent while CC still runs. Per-turn metadata (model, usage, requestId, stopReason) disappears from turn bubbles and attention banners.
 
+### Past-chat search index (what you said, what was answered)
+- **Files:** `desktop/src/main/chatsearch-index/index-core.ts`
+- **Depends on:** in the same JSONL, `type: "user"` / `"assistant"` lines with `message.content` text, and `isSidechain`, `isMeta`, `isApiErrorMessage` marking lines that are not the conversation
+- **Break symptom:** past-chat search misses words, or returns helpers' and error lines.
+
 ### Usage totals read from Claude Code's records
 - **Files:** `desktop/src/main/usage-claude-scan.ts`
 - **Depends on:** `~/.claude/projects/**/*.jsonl` (helpers under `<chat>/subagents/`) holding `type: "assistant"` lines with `timestamp`, `requestId`, `message.id`, `message.model` and `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`); one request written as several lines repeats its usage.
@@ -263,7 +268,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Break symptom:** the Context chip over- or under-reports by the ratio of two sizes (193k read as 480k of 1M); the popup's switch shows a size the chat does not use. A changed default self-corrects once a chat is 10% full, because the size is also read off the percentage.
 
 ### Plugin registry four-file format
-- **Files:** `desktop/src/main/claude-code-registry.ts`, `desktop/src/main/plugin-installer.ts` (shared by desktop and Android)
+- **Files:** `desktop/src/main/claude-code-registry.ts`, `desktop/src/main/plugin-installer.ts` (shared by desktop and Android); `desktop/src/main/command-scanner.ts` reads (a) and (b), and project `.claude/settings(.local).json`, to list "/" commands of enabled plugins only
 - **Depends on:** Exact file format of (a) `~/.claude/settings.json` `enabledPlugins` entry key shape `"<id>@<marketplace>": true`, (b) `~/.claude/plugins/installed_plugins.json` v2 entry schema with absolute `installPath`, (c) `~/.claude/plugins/known_marketplaces.json`, (d) `~/.claude/plugins/marketplaces/<marketplace>/.claude-plugin/marketplace.json`
 - **Break symptom:** Installed plugins invisible to CC loader; skill marketplace installs report success but `/reload-plugins` shows "0 new plugins".
 

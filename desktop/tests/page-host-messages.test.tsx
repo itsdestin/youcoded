@@ -56,6 +56,23 @@ async function mount() {
   return { view, frame, say };
 }
 
+describe('data that cannot be saved', () => {
+  it('Discard draws the saved data again in the open page', async () => {
+    setData.mockResolvedValue({ ok: false, message: 'Too big.', final: true });
+    const { view, frame, say } = await mount();
+    say({ type: 'youcoded:data:set', data: { discardMe: true } });
+    const discard = await waitFor(() => view.getByRole('button', { name: 'Discard' }), { timeout: 2000 });
+    act(() => { discard.click(); });
+    await waitFor(() => {
+      const now = document.querySelector('iframe');
+      expect(now).toBeTruthy();
+      expect(now).not.toBe(frame);
+    });
+    expect(view.queryByRole('button', { name: 'Discard' })).toBeNull();
+    view.unmount();
+  });
+});
+
 describe('what a page tells the app', () => {
   it('saves what this page\'s frame sends, once per pause, and nothing sent from anywhere else', async () => {
     const { view, say } = await mount();

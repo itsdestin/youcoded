@@ -3,11 +3,10 @@ import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { useRemoteSaves, usePasswordFailed } from '../hooks/useRemoteSaves';
 import { useSaveNotice } from '../hooks/useSaveNotice';
 import { isUnsupportedHere, plainMessage } from '../utils/ipc-error';
-import { announce } from '../utils/announce';
+import { announce, announceFailed } from '../utils/announce';
 import { ErrorState } from './ui';
 import type { RemoteStatus, SetupCheck, SetupStatus, TailscaleInfo } from './remote-access-setup';
 import { copyText } from './context-menu/clipboard';
-import { announceFailed } from '../utils/announce';
 
 export interface RemoteConfig {
   enabled: boolean;

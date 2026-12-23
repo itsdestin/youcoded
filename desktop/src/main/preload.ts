@@ -420,6 +420,13 @@ const browserListen = (ch: string) => (cb: (v: any) => void) => {
 // The requests shared with the phone page. Windows are not on a network, so the wait option is dropped.
 const shared = bridgeMethods({ call: (channel, ...rest) => ipcRenderer.invoke(channel, ...rest.slice(0, 1)) });
 
+// The close question is sent once. Kept until answered, so a screen that starts listening later (the crash
+// screen, after whatever was showing it broke) still gets it; otherwise the window's X did nothing.
+type CloseRequest = { requestId: string; sessions: number; reason?: 'update' | 'restart' };
+let openCloseRequest: CloseRequest | null = null;
+ipcRenderer.on(IPC.WINDOW_CLOSE_REQUEST, (_e: IpcRendererEvent, req: CloseRequest) => { openCloseRequest = req; });
+ipcRenderer.on(IPC.WINDOW_CLOSE_REQUEST_CANCELLED, () => { openCloseRequest = null; });
+
 contextBridge.exposeInMainWorld('claude', {
   setFavorites: shared.setFavorites,
   getIncognito: shared.getIncognito,
@@ -498,7 +505,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.SESSION_CREATED, handler);
       return handler;
     },
-    // focusSessionId only comes from the remote shim; `resume` (a crashed chat's ids) only from this app.
+    // focusSessionId only comes from the remote shim, which passes `resume` (a crashed chat's ids) after it.
     sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => void) => {
       // exitCode tells a clean exit from 'session-died'.
       const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => cb(id, exitCode, undefined, resume);
@@ -784,10 +791,14 @@ contextBridge.exposeInMainWorld('claude', {
     onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => void) => {
       const wrapped = (_e: IpcRendererEvent, req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => cb(req);
       ipcRenderer.on(IPC.WINDOW_CLOSE_REQUEST, wrapped);
+      const waiting = openCloseRequest;
+      if (waiting) queueMicrotask(() => { if (openCloseRequest === waiting) cb(waiting); });
       return () => ipcRenderer.removeListener(IPC.WINDOW_CLOSE_REQUEST, wrapped);
     },
-    answerClose: (answer: { requestId: string; close: boolean; reopen?: boolean }) =>
-      ipcRenderer.invoke(IPC.WINDOW_ANSWER_CLOSE, answer),
+    answerClose: (answer: { requestId: string; close: boolean; reopen?: boolean }) => {
+      openCloseRequest = null;
+      return ipcRenderer.invoke(IPC.WINDOW_ANSWER_CLOSE, answer);
+    },
     // A whole-app quit wins over a pending prompt: close the dialog.
     onCloseRequestCancelled: (cb: (payload: { requestId: string }) => void) => {
       const wrapped = (_e: IpcRendererEvent, payload: { requestId: string }) => cb(payload);

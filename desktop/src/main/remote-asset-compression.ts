@@ -23,7 +23,7 @@ export class CompressedAssets {
   /** Compressed bytes now; also schedules a hashed file's tight copy. */
   get(urlPath: string, encoding: 'br' | 'gzip', data: Buffer): Buffer {
     const key = `${encoding}:${urlPath}`;
-    // WHY the copy remembers what it was made from (review 3, finding 2): the cache used to answer by name alone, but index.html is not
+    // WHY the copy remembers what it was made from: index.html is not
     // content-hashed and changes with the wall's state (policy <meta> present or removed). A copy made from different bytes is
     // never served; the file is compressed again from the bytes asked for.
     const src = fingerprint(data, urlPath);

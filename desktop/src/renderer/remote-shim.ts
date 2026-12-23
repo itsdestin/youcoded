@@ -95,7 +95,8 @@ const MAX_RECONNECT_ATTEMPTS = 10;
 /** Why a sign-in failed, on the error connect() rejects with. Only `refused` is the computer's answer about
  * the saved key; the others say nothing, so the key must not be deleted for them. */
 export type SignInFailure =
-  | { kind: 'refused'; reason: string }
+  // busy: refused without the password being looked at.
+  | { kind: 'refused'; reason: string; busy?: boolean }
   | { kind: 'unreachable' | 'closed' | 'no-answer' };
 export type SavedKeySignInEvent =
   | { type: 'refused'; reason: string }
@@ -999,6 +1000,8 @@ function routePush(type: string, payload: any): void {
         typeof payload?.exitCode === 'number' ? payload.exitCode : 0,
         // What the desktop is showing, for a phone whose conversation went away.
         typeof payload?.focus?.sessionId === 'string' ? payload.focus.sessionId : null,
+        // A crashed chat's ids, so Resume reopens it.
+        ...(payload?.resume ? [payload.resume] : []),
       );
       break;
     case 'session:renamed':
@@ -1223,7 +1226,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           // Forget the saved key only if it was the one tried and can never work.
           if (isToken && KEY_IS_DEAD.has(reason)) localStorage.removeItem('youcoded-remote-token');
           setConnectionState('disconnected');
-          reject(signInError(msg.reason || 'Authentication failed', { kind: 'refused', reason }));
+          reject(signInError(msg.reason || 'Authentication failed', { kind: 'refused', reason, ...(msg.busy === true ? { busy: true } : {}) }));
           socket.close();
         }
         return;
@@ -1663,9 +1666,8 @@ async function pickAndUploadFiles(onUploading?: () => void): Promise<string[]> {
       resolve(input.files);
       document.body.removeChild(input);
     });
-    // WHY the browser's own 'cancel' event (2026-12-22): the old code guessed "cancelled" 300 ms after the page got focus
-    // back, but a browser may report the chosen file later than that (a big photo, a slow system picker), and the file was
-    // then dropped without a word.
+    // WHY the browser's own 'cancel' event and not a focus timer: a browser may report the chosen file well after the
+    // page has focus again (a big photo, a slow system picker), and a guess drops it without a word.
     input.addEventListener('cancel', () => {
       resolve(null);
       input.remove();
@@ -1955,8 +1957,8 @@ export function installShim(): void {
       },
     },
     dialog: {
-      // WHY `|| !isAndroidAppPage()` (2026-12-22): a browser opened straight on the computer's address never has a targetUrl,
-      // so Attach asked the COMPUTER to open its own picker, was refused, and the button did nothing.
+      // WHY `|| !isAndroidAppPage()`: a browser opened straight on the computer's address never has a targetUrl,
+      // and must not ask the computer to open its own picker (refused).
       openFile: (onUploading?: () => void) => (targetUrl || !isAndroidAppPage())
         ? pickAndUploadFiles(onUploading)                   // Remote — pick on device, upload to desktop
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
@@ -2364,7 +2366,6 @@ export function installShim(): void {
       get recordingAvailable() { return hasAndroidHost() && targetUrl === null; },
     },
     tts: createRemoteTtsBridge({ invoke, addListener, removeListener }),
-    // multiGpuDetected:false hides the section.
     performance: {
       ...shared.performance,
       // Fixed, not invoke: the host's answer is about its own screen.
