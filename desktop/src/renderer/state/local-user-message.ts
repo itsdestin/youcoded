@@ -12,7 +12,8 @@ export function localUserMessage(session: SessionChatState, action: LocalUserAct
   if (action.type === 'UNSENT_RETAINED') {
     // A refused draft is not a new turn: keep the error/park/prefill state and its controls.
     return { ...session, timeline: [...session.timeline,
-      { kind: 'user', message, pending: true, sendId: action.sendId, sendNote: action.note,
+      // neverTyped outlives the note: these words never went into the terminal, so no recovery Enter is ever theirs.
+      { kind: 'user', message, pending: true, sendId: action.sendId, sendNote: action.note, neverTyped: true,
         ...(action.note === 'not-sent' ? { sendRefused: true as const } : {}) }] };
   }
   // A queue send that falls back to the terminal path announces the same send again.

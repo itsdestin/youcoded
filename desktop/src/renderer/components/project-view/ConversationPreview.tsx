@@ -107,6 +107,7 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
         ) : (
           <SessionDetails
             name={name || COPY.untitled}
+            lastActive={session.lastModified}
             onRename={namingApi() ? () => { setSheetOpen(false); setRenaming(true); } : undefined}
             appliedIds={new Set(meta.tags)}
             onToggleTag={(id, next) => void meta.toggleTag(id, next)}

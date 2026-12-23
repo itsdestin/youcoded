@@ -19,19 +19,20 @@ import { HarnessSession, type ModelFactory, type HarnessSessionOpts } from './ha
 import { withLiveCompactionOperation } from './compaction-record';
 import { PAGE_TURNS } from '../transcript-page';
 import type { ModelAttachment } from './busy-message-boundary';
-import { SessionStore, type NativeSessionListEntry } from './session-store';
+import { SessionStore, type NativeSessionHeader, type NativeSessionListEntry } from './session-store';
 import { PermissionBroker, type AskDecision, type AskRequest } from './permission-broker';
 import { AdminPasswordService, type AdminPasswordServiceLike } from './admin-password-service';
 import { RunningCalls } from './askpass/running-calls';
 import type { AskpassServer } from './askpass/askpass-server';
-import { resolvePreset, type ResolvedPreset } from './preset-registry';
+import { presetFromAssistant, resolvePreset, type ResolvedPreset } from './preset-registry';
+import { AssistantStore, isCustomAssistantId, readAssistantManifest } from './preset-store';
 import { decidePermission, decideChainParts } from './permission-engine';
 import { splitChain, plainCdTarget } from '../../shared/bash-chain';
 import { readOnlyChecksFor } from './tools/readonly-guard';
 import { getShell } from './tools/bash';
-import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUCTIVE_DENY_LIST, type NativePermissionMode, type PermissionDecision, type PermissionRule } from '../../shared/permission-types';
+import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUCTIVE_DENY_LIST, type NativePermissionMode, type PermissionDecision, type PermissionRule, type WorkingPermissionMode } from '../../shared/permission-types';
 import { assembleSystemPrompt, assembleSystemPromptParts, gitSnapshotAsync } from './prompt-assembly';
-import { prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
+import { everyProjectInstructionsPath, prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
 import { resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
 import { deviceTools } from './tools';
 import type { ToolServices, SpecialistReservation, SpecialistSpawnOpts, SpecialistManageOutcome, SpecialistResumeOutcome } from './tools/types';
@@ -46,15 +47,18 @@ import { childAskRouter } from './specialists/child-ask-router';
 import { assignSpecialistName } from './specialists/names';
 import { HOSTED_MAX_CONCURRENT_SPECIALISTS, SPECIALIST_SPAWN_BUDGET_PER_SESSION } from './specialists/limits';
 import { DelegationLedger, type DelegationRecord } from './specialists/delegation-ledger';
+import { LinkedAgents } from '../acp/linked-agents';
+import { LinkedRuns } from '../acp/linked-run';
 import { DelegatedModels, delegatedModelsView, type DelegatedTier } from './specialists/delegated-models';
 import type { NativeHome } from '../native-home';
-import { PermissionModeStore } from './permission-mode-store';
+import { PermissionModeStore, PlanReturnMemory, parseSavedMode, type SavedPermissionMode } from './permission-mode-store';
 import type { ReasoningFacts } from '../../shared/reasoning-types';
 import { isChatEffort } from '../../shared/reasoning-types';
 import { type ContextMode } from '../../shared/context-preferences';
 import { hasAdminApproval } from '../../shared/admin-approval';
 import { fitInjection } from './injection/injection-budget';
 import { frameSkillInvocation } from './skills/skill-invocation';
+import { loadInvocation } from './skills/command-files';
 import { buildTriggerIndex, type TriggerIndex } from './injection/path-triggers';
 import { isFreePricing, type ModelPricing } from './pricing';
 import { log } from '../logger';
@@ -237,6 +241,7 @@ export class NativeSessionHost extends EventEmitter {
   // Read fresh on every tool call; a user's choice is also saved so resume restores it.
   private modeFor = new Map<string, NativePermissionMode>();
   private modeStore?: PermissionModeStore;
+  private readonly planReturn = new PlanReturnMemory();
   // Each chat's context size and thinking level.
   private readonly settings: ChatModelSettings;
   // "Always allow" rules remembered this session. Memory is the truth here: the disk write is async, so it can fail or
@@ -269,6 +274,10 @@ export class NativeSessionHost extends EventEmitter {
 
   // The user's budget and frontier helper models.
   private delegatedModels?: DelegatedModels;
+
+  /** Outside agents (main/acp). Undefined without a NativeHome: nothing can be switched on. */
+  readonly linkedAgents?: LinkedAgents;
+  private readonly linkedRuns: LinkedRuns;
 
   /** A local engine's ceiling comes from its real slot count. No live parent falls back to the conservative hosted
    *  number. */
@@ -350,8 +359,10 @@ export class NativeSessionHost extends EventEmitter {
   shellRunsForAsync(sessionId: string): Promise<ShellRunView[]> { return this.shells.runsForAsync(sessionId); }
   persistedShellRunsFor(sessionId: string, cwd: string): Promise<ShellRunView[]> { return this.shells.persistedRunsFor(sessionId, cwd); }
 
-  // The resolved preset per chat (after legacy ids are mapped): the preset chip reads it.
-  private presetIdFor = new Map<string, string>();
+  // The resolved preset per chat (after legacy ids are mapped): the preset chip reads it, and helpers inherit it.
+  private presetFor = new Map<string, ResolvedPreset>();
+  /** The person's own assistants; absent without a home folder (tests). */
+  readonly assistants?: AssistantStore;
 
   /** Waiting message ids, oldest first; the session record reads the queue from its one owner. */
   queuedMessageIds(sessionId: string): string[] {
@@ -376,7 +387,35 @@ export class NativeSessionHost extends EventEmitter {
   }
 
   getPermissionMode(sessionId: string): NativePermissionMode { return this.modeFor.get(sessionId) ?? 'ask'; }
-  getHarnessId(sessionId: string): string | null { return this.presetIdFor.get(sessionId) ?? null; }
+  getHarnessId(sessionId: string): string | null { return this.presetFor.get(sessionId)?.manifest.id ?? null; }
+  /** Only for a person's own assistant: the screens know the built-ins' names. */
+  getHarnessName(sessionId: string): string | null {
+    const preset = this.presetFor.get(sessionId);
+    return preset?.custom ? preset.manifest.name : null;
+  }
+
+  private async newChatPreset(presetId: string | undefined): Promise<ResolvedPreset> {
+    if (!this.assistants || !isCustomAssistantId(presetId)) return resolvePreset(presetId);
+    const found = await this.assistants.read(presetId);
+    if (found.status === 'ok') return presetFromAssistant(found.manifest);
+    // Starting as Assistant instead would hand it tools the person had switched off.
+    throw new Error(found.status === 'missing'
+      ? 'That assistant was deleted. Pick another one and try again.'
+      : `That assistant's file couldn't be used. ${found.error}`);
+  }
+
+  /** An assistant deleted here resumes as Assistant. Otherwise the chat keeps what it started with, so an edit, a
+   *  damaged file or opening it on another computer (which has no such file) never hands it switched-off tools. */
+  private async resumedPreset(header: NativeSessionHeader): Promise<ResolvedPreset> {
+    const id = header.harnessId;
+    if (!this.assistants || !isCustomAssistantId(id)) return resolvePreset(id);
+    const found = await this.assistants.read(id);
+    if (found.status === 'missing' && await this.assistants.wasDeleted(id)) return resolvePreset('assistant');
+    // The header is disk data too (and may arrive by sync), so it goes through the same reader.
+    const saved = header.assistant ? readAssistantManifest(id, header.assistant) : undefined;
+    if (saved && 'manifest' in saved) return presetFromAssistant(saved.manifest);
+    return found.status === 'ok' ? presetFromAssistant(found.manifest) : resolvePreset('assistant');
+  }
 
   constructor(
     private store: SessionStore,
@@ -427,7 +466,16 @@ export class NativeSessionHost extends EventEmitter {
         })
       : undefined;
     this.nativeHome = nativeHome;
+    this.assistants = nativeHome ? new AssistantStore(nativeHome) : undefined;
     this.delegatedModels = nativeHome ? new DelegatedModels(nativeHome) : undefined;
+    this.linkedAgents = nativeHome ? new LinkedAgents(nativeHome) : undefined;
+    this.linkedRuns = new LinkedRuns({
+      ask: (req) => this.broker.ask(req),
+      cancelAsks: (raisedBy) => this.broker.cancelSession(raisedBy),
+      emit: (event) => this.emit('transcript-event', event),
+      permissionMode: (sessionId) => this.modeFor.get(sessionId) ?? 'ask',
+      resolve: (command) => this.linkedAgents?.resolve(command) ?? Promise.resolve(null),
+    });
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
     this.settings = new ChatModelSettings(nativeHome, (sessionId) => this.live.has(sessionId), reasoningFactsLookup);
     this.continuation = continuation;
@@ -579,22 +627,48 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Throws on an unknown mode (a wiring bug). Pending asks are untouched; the next tool reads the new mode. */
   setPermissionMode(sessionId: string, mode: NativePermissionMode): NativePermissionMode {
-    const VALID: NativePermissionMode[] = ['ask', 'auto-edit', 'full-auto'];
+    const VALID: NativePermissionMode[] = ['ask', 'auto-edit', 'plan', 'full-auto'];
     if (!VALID.includes(mode)) {
       throw new Error(`Unknown native permission mode: ${String(mode)} (expected one of ${VALID.join(', ')}).`);
     }
-    this.modeFor.set(sessionId, mode);
-    this.emitMode(sessionId);
-    // Best-effort: a failed save only means a resume starts from the preset default.
-    this.modeStore?.set(sessionId, () => this.modeFor.get(sessionId) ?? mode).catch((err) => {
-      log('WARN', 'NativeSessionHost', 'could not save the permission mode; a resume will start from the preset default', { sessionId, error: String(err) });
-    });
+    this.planReturn.leaving(sessionId, this.modeFor.get(sessionId));
+    this.applyMode(sessionId, mode);
     return mode;
   }
 
+  private applyMode(sessionId: string, mode: NativePermissionMode): void {
+    this.modeFor.set(sessionId, mode);
+    this.emitMode(sessionId);
+    // Best-effort: a failed save only means a resume starts from the preset default.
+    this.modeStore?.set(sessionId, () => this.savedMode(sessionId, mode)).catch((err) => {
+      log('WARN', 'NativeSessionHost', 'could not save the permission mode; a resume will start from the preset default', { sessionId, error: String(err) });
+    });
+  }
+
+  private savedMode(sessionId: string, fallback: NativePermissionMode): SavedPermissionMode {
+    const mode = this.modeFor.get(sessionId) ?? fallback;
+    return mode === 'plan' ? `plan:${this.planReturn.returnTo(sessionId)}` : mode;
+  }
+
+  /** The person approved the plan: back to the mode they planned from. A mode they already switched
+   *  to by hand is kept. Returns the mode now in force. */
+  private approvePlan(sessionId: string): NativePermissionMode {
+    if (this.getPermissionMode(sessionId) !== 'plan') return this.getPermissionMode(sessionId);
+    const back = this.planReturn.returnTo(sessionId);
+    this.planReturn.used(sessionId, back);
+    this.applyMode(sessionId, back);
+    return back;
+  }
+
   /** A choice already made wins. Pushed because the chip's pull can run before the mode exists. */
-  private seedMode(sessionId: string, fallback: NativePermissionMode): void {
-    if (!this.modeFor.has(sessionId)) this.modeFor.set(sessionId, fallback);
+  private seedMode(sessionId: string, fallback: WorkingPermissionMode, saved?: SavedPermissionMode | null): void {
+    if (!this.modeFor.has(sessionId)) {
+      const { mode, returnTo } = parseSavedMode(saved ?? fallback);
+      this.modeFor.set(sessionId, mode);
+      // A saved choice is one that was in use; the preset's default is only the floor to start from.
+      if (saved) this.planReturn.used(sessionId, returnTo);
+    }
+    this.planReturn.seed(sessionId, fallback);
     this.emitMode(sessionId);
   }
 
@@ -642,13 +716,16 @@ export class NativeSessionHost extends EventEmitter {
       scope === undefined ? r.specialist === undefined : (r.specialist === undefined || r.specialist === scope)
     );
     return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => {
-      const mode = this.modeFor.get(sessionId) ?? 'ask';
+      const chosen = this.modeFor.get(sessionId) ?? 'ask';
+      // Planning reads under the mode it goes back to, so it can never be allowed more than that mode.
+      const planning = chosen === 'plan';
+      const mode = chosen === 'plan' ? this.planReturn.returnTo(sessionId) : chosen;
       // Disk plus this session's memory, so a new grant works before the save finishes.
       const rememberedRules = [...await this.permissionStore.rulesFor(cwd), ...(this.rememberedFor.get(sessionId) ?? [])].filter(inScope);
       // File-level checks for the built-in read-only list, judged from where the shell is now.
       const readOnlyChecks = tool === 'Bash' && subject !== undefined && mode !== 'full-auto'
         ? await readOnlyChecksFor(subject, where?.shellCwd ?? cwd, getShell().label === 'PowerShell', where?.envChanged === true, where?.work) : undefined;
-      const layers = { presetRules, modeRules: rulesForMode(mode), denyList: DESTRUCTIVE_DENY_LIST, rememberedRules };
+      const layers = { planning, presetRules, modeRules: rulesForMode(mode), denyList: DESTRUCTIVE_DENY_LIST, rememberedRules };
       const powershell = getShell().label === 'PowerShell';
       let decision = decidePermission(tool, subject, layers, { powershell: getShell().label === 'PowerShell', readOnlyChecks, cwd }, where?.work);
       // A chain is allowed when every part is. Judged here because each part's file checks are async and depend on
@@ -730,7 +807,7 @@ export class NativeSessionHost extends EventEmitter {
       : this.skillCatalog ?? createSkillCatalog(undefined, cwd));
   }
 
-  private toolWiring(sessionId: string, cwd: string, preset: ResolvedPreset, profile: CapabilityProfile, gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[], skillCatalog: SkillCatalog): Pick<HarnessSessionOpts, 'tools' | 'decide' | 'askUser' | 'systemPrompt' | 'promptParts' | 'toolServices' | 'skillCatalog' | 'triggers' | 'internalReadRoots' | 'specialistRoster' | 'shells' | 'runningCalls' | 'adminPasswordEnv' | 'adminPasswordService' | 'spendPause'> {
+  private toolWiring(sessionId: string, cwd: string, preset: ResolvedPreset, profile: CapabilityProfile, gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[], skillCatalog: SkillCatalog): Pick<HarnessSessionOpts, 'tools' | 'blockedTools' | 'noConnectedServices' | 'decide' | 'askUser' | 'plan' | 'systemPrompt' | 'promptParts' | 'toolServices' | 'skillCatalog' | 'triggers' | 'internalReadRoots' | 'specialistRoster' | 'shells' | 'runningCalls' | 'adminPasswordEnv' | 'adminPasswordService' | 'spendPause'> {
     return {
       // Root chats only: buildSpecialistSession does not use this.
       spendPause: () => this.readSpendPause(),
@@ -739,7 +816,9 @@ export class NativeSessionHost extends EventEmitter {
       // Spread so the key is absent, not undefined, when nothing is attached.
       ...(this.adminPasswordEnvValue ? { adminPasswordEnv: this.adminPasswordEnvValue } : {}),
       ...(this.adminPasswordService ? { adminPasswordService: this.adminPasswordService } : {}),
-      tools: deviceTools(),
+      tools: deviceTools().filter((t) => !preset.blockedTools.has(t.name)),
+      blockedTools: preset.blockedTools,
+      noConnectedServices: preset.noConnectedServices,
       // Read live from the catalog; the caller must have awaited ensureFresh(cwd) first.
       specialistRoster: this.specialistCatalog.roster(cwd),
       triggers,
@@ -750,7 +829,9 @@ export class NativeSessionHost extends EventEmitter {
       skillCatalog,
       decide: this.buildDecide(sessionId, cwd, preset.presetRules),
       // The mode is read at ask time: the Full Auto footer keys on it.
-      askUser: (req) => this.broker.ask({ ...req, permissionMode: this.modeFor.get(sessionId) ?? 'ask', chainsHonoured: getShell().label !== 'PowerShell' }),
+      // A plan ask carries the mode Approve goes back to, which its card names.
+      askUser: (req) => this.broker.ask({ ...req, permissionMode: req.toolName === 'ExitPlanMode' ? this.planReturn.returnTo(sessionId) : this.getPermissionMode(sessionId), chainsHonoured: getShell().label !== 'PowerShell' }),
+      plan: { active: () => this.getPermissionMode(sessionId) === 'plan', approve: () => this.approvePlan(sessionId) },
       // `specialists` is always present; the session itself decides whether the Task tool is attached.
       toolServices: {
         ...(this.toolServices ?? {}),
@@ -780,6 +861,7 @@ export class NativeSessionHost extends EventEmitter {
           resumeSpecialist: (parentId: string, resumeOpts: Parameters<NativeSessionHost['resumeSpecialist']>[1]) =>
             this.resumeSpecialist(parentId, resumeOpts),
         },
+        ...(this.linkedAgents ? { linkedAgents: this.linkedAgentService(this.linkedAgents) } : {}),
         // A null catalog means "cannot confirm this id", never a guess.
         ...(this.delegatedModels
           ? { models: { designated: this.delegatedModels, catalog: this.toolServices?.modelCatalog ?? (async () => null) } }
@@ -789,9 +871,27 @@ export class NativeSessionHost extends EventEmitter {
       // model switch, which keeps the cache prefix stable. Built once as parts, so the context panel shows exactly
       // what the model got.
       ...(() => {
-        const promptParts = assembleSystemPromptParts({ presetBody: preset.body, cwd, appVersion: this.appVersion, promptVariant: profile.promptVariant, hasTools: profile.supportsTools, instructionBudgetTokens: profile.injectionBudgetTokens, supportsParallelToolCalls: profile.supportsParallelToolCalls, audience: 'user', canNotify: profile.runsHere === false, presetName: preset.manifest.name, gitSnapshot, projectInstructionFiles, media: !!this.toolServices?.media && profile.maxToolPresentation !== 'simplified', pageNote: this.pageNotes.get(sessionId) });
+        const promptParts = assembleSystemPromptParts({ presetBody: preset.body, cwd, appVersion: this.appVersion, promptVariant: profile.promptVariant, hasTools: profile.supportsTools, instructionBudgetTokens: profile.injectionBudgetTokens, supportsParallelToolCalls: profile.supportsParallelToolCalls, audience: 'user', canNotify: profile.runsHere === false, presetName: preset.manifest.name, gitSnapshot, projectInstructionFiles, media: !!this.toolServices?.media && profile.maxToolPresentation !== 'simplified' && !preset.blockedTools.has('make_picture'), pageNote: this.pageNotes.get(sessionId) });
         return { promptParts, systemPrompt: promptParts.map((p) => p.text).join('\n\n') };
       })(),
+    };
+  }
+
+  /** Ends the turn before its agent: ending only the agent hands the turn a result, and it asks the model again
+   *  while the chat is closing. */
+  private async stopLinkedRuns(sessionId?: string): Promise<void> {
+    for (const id of this.linkedRuns.sessions(sessionId)) this.live.get(id)?.session.interrupt();
+    await this.linkedRuns.stop(sessionId);
+  }
+
+  private linkedAgentService(agents: LinkedAgents): NonNullable<ToolServices['linkedAgents']> {
+    return {
+      enabled: () => agents.enabledNow(),
+      run: async ({ agentId, ...req }) => {
+        const agent = agents.specFor(agentId);
+        if (!agent) return { text: `“${agentId}” is not switched on. The user turns outside agents on in Settings → Assistant settings → Specialists.`, isError: true };
+        return this.linkedRuns.run({ ...req, agent });
+      },
     };
   }
 
@@ -883,6 +983,8 @@ export class NativeSessionHost extends EventEmitter {
     session.on('transcript-event', (event: TranscriptEvent) => {
       // Counted at the injection itself, as proof it happened.
       if (event.type === 'user-message' && event.data.injected) entry.noticeReceipts = (entry.noticeReceipts ?? 0) + 1;
+      // A message of the person's own shows which mode is really in use (what Approve goes back to).
+      if (event.type === 'user-message' && !event.data.injected) this.planReturn.used(sessionId, this.getPermissionMode(sessionId));
       if (event.type === 'user-message' && event.data.injected === 'specialist-report') {
         const meta = event.data.injectedMeta;
         if (meta && 'childId' in meta) (entry.injectedReports ??= new Set()).add(reportKey(meta.childId, meta.parentToolCallId, meta.runNumber));
@@ -913,7 +1015,21 @@ export class NativeSessionHost extends EventEmitter {
   private buildSessionContext(entry: LiveEntry): SessionContext {
     const session = entry.session;
     const inv = session.contextInventory();
-    const files = entry.projectInstructionFiles ?? [];
+    const captured = entry.projectInstructionFiles ?? [];
+    // The every-project file is told apart here: it belongs to the pop-up's Global tab.
+    const files = captured.filter((f) => f.scope !== 'user');
+    const own = captured.find((f) => f.scope === 'user');
+    const ruleFiles = inv.ruleFiles.map((r) => ({
+      name: path.basename(r.path), path: r.path, scope: 'project' as const,
+      when: r.globs.length === 1 ? r.globs[0] : `${r.globs[0]} +${r.globs.length - 1} more`,
+    }));
+    // Helpers from folders, and only when the chat has the tool that starts them. Built-ins are the engine's own.
+    const helperFiles = !inv.toolNames.includes('Task') ? [] : this.specialistCatalog.snapshot(entry.cwd).entries
+      .filter((e) => e.offered && e.source !== 'builtin' && e.path)
+      .map((e) => ({
+        name: e.definition.displayName, path: e.path!, description: e.definition.description,
+        scope: e.definition.grantScope === 'project' ? 'project' as const : 'global' as const,
+      }));
     return {
       modelLabel: session.binding.modelId,
       contextWindowTokens: session.contextWindowTokens,
@@ -925,6 +1041,10 @@ export class NativeSessionHost extends EventEmitter {
         ? { path: files[files.length - 1].path, truncated: files[files.length - 1].truncated, note: files[files.length - 1].note ?? null }
         : null,
       projectInstructionFiles: files.map(f => ({ path: f.path, truncated: f.truncated, note: f.note ?? null, ...(f.notUsed ? { notUsed: f.notUsed } : {}) })),
+      userInstructions: own ? { path: own.path, truncated: own.truncated, note: own.note ?? null, ...(own.unreadable ? { unreadable: true } : {}) } : null,
+      userInstructionsPath: everyProjectInstructionsPath(),
+      ...(ruleFiles.length ? { ruleFiles } : {}),
+      ...(helperFiles.length ? { helperFiles } : {}),
       skills: inv.skills.map((s) => ({ id: s.id, label: skillLabel(s.id), description: s.description, ...(s.scope ? { scope: s.scope } : {}) })),
       skillsOffered: inv.skillsOffered,
       tools: inv.toolNames,
@@ -946,15 +1066,16 @@ export class NativeSessionHost extends EventEmitter {
   }
 
   /** One file's text for the panel, cut by the same fitter and budget the model gets. */
-  sessionContextText(sessionId: string, kind: 'project' | 'skill', id?: string): SessionContextText | { error: string } {
+  sessionContextText(sessionId: string, kind: 'project' | 'user' | 'skill', id?: string): SessionContextText | { error: string } {
     const entry = this.live.get(sessionId);
     if (!entry) return { error: 'not-live' };
     const budget = entry.session.profileSnapshot.injectionBudgetTokens;
-    if (kind === 'project') {
-      const files = entry.projectInstructionFiles ?? [];
+    if (kind === 'project' || kind === 'user') {
+      const files = (entry.projectInstructionFiles ?? []).filter((f) => (f.scope === 'user') === (kind === 'user'));
       // `id` only selects from the captured list; it is never read as a path.
-      const found = id ? files.find(f => f.path === id) : files[files.length - 1];
+      const found = id && kind === 'project' ? files.find(f => f.path === id) : files[files.length - 1];
       if (!found) return { error: 'not-found' };
+      if (found.unreadable) return { error: 'unreadable' };
       return { path: found.path, text: found.text, full: found.full, truncated: found.truncated };
     }
     if (!id) return { error: 'not-found' };
@@ -982,7 +1103,8 @@ export class NativeSessionHost extends EventEmitter {
     }
     this.assertStartup(start);
     start.value.connect();
-    const preset = resolvePreset(opts.presetId);
+    const preset = await this.newChatPreset(opts.presetId);
+    this.assertStartup(start);
     const stepGuard = this.readStepGuard();
     const harness = stepGuard === null
       ? preset.manifest
@@ -999,12 +1121,14 @@ export class NativeSessionHost extends EventEmitter {
       cwd: opts.cwd,
       createdAt: Date.now(),
       ...(stepGuard === null ? {} : { stepGuard }),
+      ...(preset.custom ? { assistant: preset.manifest } : {}),
     });
     this.assertStartup(start);
     // A mode the user already set wins.
     this.seedMode(opts.sessionId, preset.defaultMode);
     // The roster must be loaded before toolWiring reads it, or the first turn ships an empty one.
     await timeSessionSetup('native-specialists', () => this.specialistCatalog.ensureFresh(opts.cwd));
+    await this.linkedAgents?.load();
     this.assertStartup(start);
     const [gitSnapshot, triggers, projectInstructionFiles, skillCatalog] = await Promise.all([gitSnapshotAsync(opts.cwd), buildTriggerIndex(opts.cwd), timeSessionSetup('native-instructions', () => prepareProjectInstructions(opts.cwd, profile.injectionBudgetTokens)), this.prepareSkillCatalog(opts.cwd)]);
     this.assertStartup(start);
@@ -1028,7 +1152,7 @@ export class NativeSessionHost extends EventEmitter {
       throw err;
     }
     this.assertStartup(start);
-    this.presetIdFor.set(opts.sessionId, preset.manifest.id);
+    this.presetFor.set(opts.sessionId, preset);
     const entry = this.wire(opts.sessionId, opts.cwd, session, start.value, projectInstructionFiles);
     this.activateTools(opts.sessionId, entry, start.value, mcpServers);
     if (start.value.hasOutcome) await start.value.pending;
@@ -1106,6 +1230,8 @@ export class NativeSessionHost extends EventEmitter {
   interruptSpecialist(parentId: string, childId: string): SpecialistManageOutcome { return this.delegations.interruptSpecialist(parentId, childId); }
   interruptFromUser(parentId: string, childId: string): ReturnType<Delegations['interruptFromUser']> { return this.delegations.interruptFromUser(parentId, childId); }
   resumeSpecialist(parentId: string, opts: Parameters<Delegations['resumeSpecialist']>[1]): Promise<SpecialistResumeOutcome> { return this.delegations.resumeSpecialist(parentId, opts); }
+  /** The chat a person knows: a helper's own id resolves to the chat that hired it. */
+  rootChatOf(sessionId: string): string { return this.specialistMetaByChildId.get(sessionId)?.parentId ?? sessionId; }
   spawnSpecialist(parentId: string, opts: SpecialistSpawnOpts): Promise<{ childId: string; report: string }> { return this.delegations.spawnSpecialist(parentId, opts); }
   spawnSpecialistBackground(parentId: string, opts: SpecialistSpawnOpts): ReturnType<Delegations['spawnSpecialistBackground']> { return this.delegations.spawnSpecialistBackground(parentId, opts); }
   specialistRunsFor(sessionId: string): SpecialistRunView[] { return this.delegations.specialistRunsFor(sessionId); }
@@ -1132,7 +1258,7 @@ export class NativeSessionHost extends EventEmitter {
 
     const childId = randomUUID();
     // The parent's preset; its model unless overridden.
-    const preset = resolvePreset(this.presetIdFor.get(parentId));
+    const preset = this.presetFor.get(parentId) ?? resolvePreset(undefined);
     const binding = opts.binding ?? parent.session.binding;
     // A helper runs at its parent chat's size.
     const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.settings.contextMode(parentId));
@@ -1174,7 +1300,7 @@ export class NativeSessionHost extends EventEmitter {
     binding: ModelBinding; parentToolCallId: string; reservation: SpecialistReservation;
   }): Promise<void> {
     const { parentId, childId, workDir, title, specialist, binding, parentToolCallId, reservation } = args;
-    const preset = resolvePreset(this.presetIdFor.get(parentId));
+    const preset = this.presetFor.get(parentId) ?? resolvePreset(undefined);
     // A helper runs at its parent chat's size.
     const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.settings.contextMode(parentId));
 
@@ -1198,9 +1324,10 @@ export class NativeSessionHost extends EventEmitter {
     gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[],
   ): HarnessSession {
     // The same list caps tools and permissions, so a helper with Bash can manage its own background commands only.
-    const effectiveAllowedTools = specialist.allowedTools.includes('Bash')
+    // A helper gets nothing its parent's assistant had switched off.
+    const effectiveAllowedTools = (specialist.allowedTools.includes('Bash')
       ? [...new Set([...specialist.allowedTools, 'BashOutput', 'KillShell'])]
-      : [...specialist.allowedTools];
+      : [...specialist.allowedTools]).filter((name) => !preset.blockedTools.has(name));
     const allowed = new Set(effectiveAllowedTools);
     let session: HarnessSession;
     session = new HarnessSession(
@@ -1213,6 +1340,8 @@ export class NativeSessionHost extends EventEmitter {
         harness: preset.manifest,
         // Task is never in a definition, so helpers cannot hire.
         tools: deviceTools().filter((t) => allowed.has(t.name)),
+        blockedTools: preset.blockedTools,
+        noConnectedServices: preset.noConnectedServices,
         // A helper's commands die with it.
         shells: this.shells.registryFor(childId),
         // A helper's sudo prompt goes to the parent's card.
@@ -1312,7 +1441,8 @@ export class NativeSessionHost extends EventEmitter {
     if (header.sessionKind === 'specialist') return false;
     start.value.connect();
     // Unknown or legacy ids map to Assistant; the header is not rewritten.
-    const preset = resolvePreset(header.harnessId);
+    const preset = await this.resumedPreset(header);
+    this.assertStartup(start);
     // Profile the model that will run, which may be the override.
     const binding = bindingOverride ?? header.binding;
     // A chat keeps its own saved size; one without takes today's default once. Saves are waited here, not in
@@ -1324,9 +1454,10 @@ export class NativeSessionHost extends EventEmitter {
     this.settings.rememberContextMode(sessionId, contextMode ?? savedMode ?? undefined, savedMode);
     this.assertStartup(start);
     // The saved mode wins over the preset's, so "Ask first" survives a resume.
-    this.seedMode(sessionId, this.modeStore?.get(sessionId) ?? preset.defaultMode);
+    this.seedMode(sessionId, preset.defaultMode, this.modeStore?.get(sessionId));
     // As in create().
     await timeSessionSetup('native-specialists', () => this.specialistCatalog.ensureFresh(cwd));
+    await this.linkedAgents?.load();
     this.assertStartup(start);
     const [gitSnapshot, triggers, projectInstructionFiles, skillCatalog] = await Promise.all([gitSnapshotAsync(cwd), buildTriggerIndex(cwd), timeSessionSetup('native-instructions', () => prepareProjectInstructions(cwd, profile.injectionBudgetTokens)), this.prepareSkillCatalog(cwd)]);
     this.assertStartup(start);
@@ -1353,7 +1484,7 @@ export class NativeSessionHost extends EventEmitter {
       throw err;
     }
     this.assertStartup(start);
-    this.presetIdFor.set(sessionId, preset.manifest.id);
+    this.presetFor.set(sessionId, preset);
     const entry = this.wire(sessionId, cwd, session, start.value, projectInstructionFiles);
     // Held before tools activate or reconcile, so reopening a chat never wakes the model.
     if (!entry.parentSessionId) { entry.holdDeliveries = true; entry.holdFromReopen = true; }
@@ -1584,9 +1715,9 @@ export class NativeSessionHost extends EventEmitter {
     return result;
   }
 
-  /** /skill-name: the one path that works on every model, since small ones get no Skill tool. Sent as an ordinary saved
-   *  turn, cut to the profile's injection budget. */
-  async invokeSkill(sessionId: string, skill: string, args?: string): Promise<{ ok: true } | { ok: false; reason: string; detail?: string }> {
+  /** /skill-name or one of the person's own command files: the one path that works on every model, since small ones get
+   *  no Skill tool. Sent as an ordinary saved turn, cut to the profile's injection budget. */
+  async invokeSkill(sessionId: string, skill: string, args?: string): Promise<{ ok: true } | { ok: false; reason: string; detail?: string; file?: string }> {
     const entry = this.live.get(sessionId);
     if (!entry) return { ok: false, reason: 'not-live' };
     if (!this.entryReady(entry)) return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
@@ -1595,16 +1726,23 @@ export class NativeSessionHost extends EventEmitter {
     // Refuse rather than queue: the instructions would land after work started without them.
     if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
 
+    // Finding the file yields; the chat may have closed or started a turn meanwhile.
+    const changed = (): { ok: false; reason: string; detail?: string } | null => {
+      if (this.live.get(sessionId) !== entry || entry.quiescing) return { ok: false, reason: 'not-live' };
+      if (!this.entryReady(entry)) return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
+      return entry.inFlight || entry.compacting || entry.queue.length > 0 ? { ok: false, reason: 'turn-in-flight' } : null;
+    };
     let loaded;
     try {
       // Project skills too, as the Skill tool sees them.
       const catalog = await this.prepareSkillCatalog(entry.cwd);
-      // Discovery yields; the chat may have closed.
-      if (this.live.get(sessionId) !== entry || entry.quiescing) return { ok: false, reason: 'not-live' };
-      if (!this.entryReady(entry)) return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
-      if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
-      loaded = catalog.load(skill);
+      const early = changed();
+      if (early) return early;
+      loaded = await loadInvocation(catalog, skill, { cwd: entry.cwd, args });
     } catch (err: any) {
+      // Claude Code's own shell lines: an older screen still says "not a command here".
+      if (err?.name === 'CommandNeedsClaudeCode') return { ok: false, reason: 'not-a-skill', detail: 'claude-code-only' };
+      if (err?.name === 'CommandUnreadable') return { ok: false, reason: 'unreadable', file: err.file, detail: err.code };
       // Usually a Claude Code command or a skill not installed, so a coded refusal.
       const reason = err?.name === 'SkillNotFound' ? 'not-a-skill'
         : err?.name === 'SkillUnreadable' ? 'unreadable'
@@ -1612,17 +1750,20 @@ export class NativeSessionHost extends EventEmitter {
         : 'error';
       return { ok: false, reason, detail: err?.message ?? String(err) };
     }
+    const late = changed();
+    if (late) return late;
 
     // `loaded.file` lets a cut skill name where the rest is.
     const fitted = fitInjection(loaded.body, entry.session.profileSnapshot.injectionBudgetTokens, loaded.file);
     // runSkill, not send: the model gets the body, the timeline shows what the user typed.
-    const body = frameSkillInvocation(loaded.id, fitted.text, args);
+    const body = frameSkillInvocation(loaded.id, fitted.text);
 
     this.startTurns(sessionId, entry, () => entry.session.runSkill({
       skillId: loaded.id,
       displayName: loaded.displayName,
       body,
-      // The user's args are already inside `body`.
+      // Apart from `body` so the card shows them; the model reads them after it.
+      args,
       skillPath: loaded.file, cut: fitted.truncated, // a cut body must not count as loaded
     }));
     return { ok: true };
@@ -1806,12 +1947,20 @@ export class NativeSessionHost extends EventEmitter {
     return this.live.get(sessionId)?.session.binding ?? null;
   }
 
-  /** One page of a live chat's history, cut from the merged events so helper events stay with their card. Null = not
-   *  live. */
-  async getHistoryPageAsync(sessionId: string, beforeIndex: number | null): Promise<{ events: TranscriptEvent[]; nextIndex: number | null; hasMore: boolean } | null> {
+  /** One page of a live chat's history. Null = not live. Two cursor kinds: a chat with no helpers is read from the
+   *  end of its file and its cursor is a byte position (`byBytes`); one with helpers is cut from all its events
+   *  merged, so helper events stay with their card, and its cursor is an index. A cursor is always continued in its
+   *  own kind: a helper started after a byte page cannot belong to anything older than it. */
+  async getHistoryPageAsync(sessionId: string, before: number | null, byBytes = false): Promise<{ events: TranscriptEvent[]; nextIndex: number | null; hasMore: boolean; byBytes?: true } | null> {
+    const plan = this.historyPlan(sessionId);
+    if (!plan) return null;
+    if (before === null ? plan.records.length === 0 : byBytes) {
+      const { events, start } = await this.store.readPageAsync(sessionId, plan.cwd, before, PAGE_TURNS);
+      return start === null ? { events, nextIndex: null, hasMore: false } : { events, nextIndex: start, hasMore: true, byBytes: true };
+    }
     const all = await this.getHistoryAsync(sessionId);
     if (all === null) return null;
-    return pageOf(all, beforeIndex);
+    return pageOf(all, before);
   }
 
   /** A yes/no that must not read history. */
@@ -1941,6 +2090,8 @@ export class NativeSessionHost extends EventEmitter {
     await this.destroyChildrenOf(sessionId);
     if (entry?.handoffChildDrains?.size) await Promise.all([...entry.handoffChildDrains]);
     this.deliveries.forgetReports(sessionId);
+    // An outside agent's process never outlives its chat.
+    await this.stopLinkedRuns(sessionId);
     // Before the not-live return: an orphan kept by an earlier takeover has no live entry but must still be killed.
     if (!opts.keepShells) this.shells.release(sessionId);
     if (!entry) return;
@@ -1968,7 +2119,7 @@ export class NativeSessionHost extends EventEmitter {
     // Dropped so a resume starts from disk. modeFor is kept: its save is in the background, and the choice must
     // survive close and resume.
     this.rememberedFor.delete(sessionId);
-    this.presetIdFor.delete(sessionId);
+    this.presetFor.delete(sessionId);
     this.pageNotes.delete(sessionId); // WHY: a closed page chat's note was kept forever (per-chat-maps guard)
     // A slot may still be reserved by an interrupted Task call.
     this.specialistSlots.delete(sessionId);
@@ -1992,6 +2143,7 @@ export class NativeSessionHost extends EventEmitter {
   }
   private async destroyAllInner(): Promise<void> {
     // Also covers asks whose chat is no longer live.
+    await this.stopLinkedRuns();
     this.broker.cancelAll();
     for (const id of [...this.live.keys()]) {
       // keepShells: the sweep below kills every registry. One chat's failed write must not stop the quit.

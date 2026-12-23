@@ -84,10 +84,15 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
   const [readiness, setReadiness] = useState<VoiceReadiness | null>(null);
   // What this computer's hardware says (no mic, access refused). Wins over the host's "ready".
   const [micBlock, setMicBlock] = useState<VoiceReadiness | null>(null);
+  // How many presses could not open the mic, so the button can show why on that press (the mount probe is not one).
+  const [refused, setRefused] = useState(0);
+  const refuse = useCallback((why: VoiceReadiness) => { setMicBlock(why); setRefused((n) => n + 1); }, []);
   const [phase, setPhase] = useState<VoicePhase>('idle');
   const [level, setLevel] = useState(0);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // The reason a press was turned down before anything listened; the card words that differently.
+  const [startFailure, setStartFailure] = useState<string | null>(null);
   // Why the last dictation came back empty (see VoiceNotice). Null when it had words.
   const [notice, setNotice] = useState<VoiceNotice | null>(null);
   // Listening, but only silence so far: warns live, while the person is still talking.
@@ -193,6 +198,8 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
         }
         break;
       case 'error':
+        // Not ours while idle: writing out a recording drives the same engine and reports its own failure.
+        if (idle) break;
         // An error can arrive while capture is still opening: the late mic must close.
         if (startingRef.current) abortStartRef.current = true;
         clearWatchdog();
@@ -225,6 +232,15 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     return () => { live = false; off(); };
   }, [bridge, handleEvent, probeMicBlock]);
 
+  // A blocked mic comes back by itself when a device is plugged in or removed.
+  useEffect(() => {
+    const devices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    if (!micBlock || !devices?.addEventListener) return;
+    const look = () => { void probeMicBlock().then(setMicBlock).catch(() => { /* benign: keep the current card */ }); };
+    devices.addEventListener('devicechange', look);
+    return () => devices.removeEventListener('devicechange', look);
+  }, [micBlock, probeMicBlock]);
+
   // Nothing outlives the component: close the mic AND cancel the host session, whose silence
   // stop only runs on arriving sound.
   useEffect(() => () => {
@@ -255,6 +271,7 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
       try { await bridge.cancel(); } catch { /* the host is already idle */ }
     };
     setError(null);
+    setStartFailure(null);
     setNotice(null);
     peakRmsRef.current = 0;
     silentRunRef.current = 0;
@@ -270,10 +287,11 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
         const reason = describe(err);
         // A refusal goes on the "check again" card, not "voice stopped" (whose only action is OK).
         if (reason === MIC_REFUSED_SENTENCE) {
-          setMicBlock({ state: 'unavailable', reason });
+          refuse({ state: 'unavailable', reason });
           return;
         }
         setError(reason);
+        setStartFailure(reason);
         return;
       }
 
@@ -326,7 +344,7 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
           opening.then((late) => { if (captureRef.current !== late) late.close(); }, () => {});
           // Mic would not open: cancel on the host and show "check again", not "voice stopped".
           await undoHostStart();
-          setMicBlock(captureFailureReadiness(err));
+          refuse(captureFailureReadiness(err));
           return;
         } finally {
           window.clearTimeout(deadline);
@@ -347,7 +365,7 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     } finally {
       startingRef.current = false;
     }
-  }, [armWatchdog, bridge, canCapture, handleEvent, setPhaseBoth]);
+  }, [armWatchdog, bridge, canCapture, handleEvent, refuse, setPhaseBoth]);
 
   const stop = useCallback(async () => {
     // A release mid-start leaves its mark; the mic was never open, so it unwinds as a cancel.
@@ -367,11 +385,12 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
   stopRef.current = stop;
 
   const cancel = useCallback(async () => {
+    // Called off means called off: a `final` still on its way after a give-up is not delivered either.
+    watchdogFiredRef.current = false;
     if (startingRef.current) { abortStartRef.current = true; return; }
     if (!bridge || phaseRef.current === 'idle') return;
     clearWatchdog();
     closeCapture();
-    watchdogFiredRef.current = false;
     micSilentRef.current = false;
     setMicSilent(false);
     setPhaseBoth('idle'); setLevel(0);
@@ -384,14 +403,18 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     try { await bridge.download(); } catch (err) { setError(describe(err)); }
   }, [bridge]);
 
-  const recheck = useCallback(async () => {
-    if (!bridge) return;
+  /** Answers whether the mic can listen now. */
+  const recheck = useCallback(async (): Promise<boolean> => {
+    if (!bridge) return false;
     setError(null);
     try {
       // Re-probe: the mic or the OS permission may have changed.
-      setMicBlock(await probeMicBlock());
-      setReadiness(await bridge.status());
-    } catch (err) { setError(describe(err)); }
+      const block = await probeMicBlock();
+      setMicBlock(block);
+      const next = await bridge.status();
+      setReadiness(next);
+      return !block && next.state === 'ready';
+    } catch (err) { setError(describe(err)); return false; }
   }, [bridge, probeMicBlock]);
 
   // Clears a stop error or a "nothing was heard" notice.
@@ -401,6 +424,7 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     supported: !!bridge,
     // The hardware's verdict beats the model folder's.
     readiness: micBlock ?? readiness,
-    phase, level, seconds, error, notice, micSilent, start, stop, cancel, download, recheck, clearError,
+    micBlocked: micBlock !== null,
+    phase, level, seconds, error, notice, micSilent, refused, startFailed: error !== null && error === startFailure, start, stop, cancel, download, recheck, clearError,
   };
 }

@@ -41,4 +41,10 @@ describe('parseDelimited', () => {
   it('parses the final row without a trailing newline', () => {
     expect(parseDelimited('a,b\n1,2', ',')).toEqual([['a', 'b'], ['1', '2']]);
   });
+  it('stops at maxRows, counting a quoted line break as part of its row', () => {
+    const text = 'a,"two\nlines"\nb,c\nd,e\nf,g\n';
+    expect(parseDelimited(text, ',', 2)).toEqual([['a', 'two\nlines'], ['b', 'c']]);
+    expect(parseDelimited(text, ',', 4)).toEqual(parseDelimited(text, ','));
+    expect(parseDelimited(text, ',', 9)).toHaveLength(4);
+  });
 });

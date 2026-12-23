@@ -7,7 +7,7 @@ import { BrowserService, firstLine } from './browser-service';
 import { BrowserSettings } from './browser-settings';
 import { BrowserInstaller, playwrightCliPath } from './browser-installer';
 import { discoverBrowsers, defaultDiscoveryEnv, pickBrowser, type FoundBrowser } from './browser-discovery';
-import { BrowserPolicy, installNavigationGuard, navigationVerdict, openForPerson, runBrowserTool, type RunnerEnv } from './browser-tool-runners';
+import { BrowserPolicy, installNavigationGuard, navigationVerdict, openForPerson, personLoadError, runBrowserTool, type RunnerEnv } from './browser-tool-runners';
 import { findMyChrome } from './browser-my-chrome';
 import type { BrowserCommand, MainToWorker, WorkerToMain } from './browser-protocol';
 import type { BrowserInfo } from '../../shared/browser-types';
@@ -26,6 +26,8 @@ export interface BrowserHostOptions {
   cliPath?: string;
   /** The screens' pixel density, from the app (argv). */
   pixelRatio?: number;
+  /** The computer's Downloads folder, from the app (argv). */
+  downloadsDir?: string;
 }
 
 export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: BrowserHostOptions = {}) {
@@ -35,7 +37,8 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
   const browsersDir = path.join(rootDir, 'browsers');
   let found: FoundBrowser[] | null = null;
   const discover = async (refresh = false): Promise<FoundBrowser[]> => {
-    if (!found || refresh) found = await (hostOpts.discover ?? (() => discoverBrowsers(defaultDiscoveryEnv(browsersDir))))();
+    // An empty list is looked for again: a browser installed since would otherwise need an app restart.
+    if (!found?.length || refresh) found = await (hostOpts.discover ?? (() => discoverBrowsers(defaultDiscoveryEnv(browsersDir))))();
     return found;
   };
 
@@ -44,6 +47,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
     chromium,
     forceHeadless: hostOpts.forceHeadless,
     pixelRatio: hostOpts.pixelRatio,
+    downloadsDir: hostOpts.downloadsDir,
     log,
     findMyChrome: () => findMyChrome(),
     // The page-load check (home network / metadata), for every page and iframe.
@@ -67,6 +71,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
     cliPath,
     onChange: (s) => {
       service.downloadPercent = s.phase === 'downloading' ? s.percent : null;
+      service.installError = s.phase === 'failed' ? s.error ?? 'The download stopped.' : null;
       if (s.phase === 'done') void discover(true);
       if (s.phase === 'failed') log('WARN', 'Browser download failed', { error: s.error });
       service.emitAll();
@@ -140,23 +145,30 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
         await service.closeSession(c.sessionId, c.forget);
         if (c.forget) env.policy.forget(c.sessionId);
         return true;
-      case 'download': installer.start(); return info();
+      case 'download': installer.start(); service.answerDownloadOffers(); return info();
       case 'cancel-download': installer.cancel(); return true;
       case 'open': {
         // The person's own choice of address: a home-network one is granted for this chat without a card; a
         // never-openable one is still refused.
+        if (c.dialog) { service.answerDialog(c.sessionId, c.dialog.id, c.dialog.ok); return { ok: true }; }
         if (c.zoom !== undefined) { service.setZoom(c.sessionId, c.zoom === 'auto' ? null : c.zoom / 100); return { ok: true }; }
         if (c.tab) {
           try { await service.personTab(c.sessionId, c.tab, c.index); return { ok: true }; } catch (err) { return { ok: false, error: `That didn't work: ${firstLine(err)}` }; }
         }
         if (c.nav) {
-          try { await service.personNav(c.sessionId, c.nav); return { ok: true }; } catch (err) { return { ok: false, error: `That didn't work: ${firstLine(err)}` }; }
+          try { await service.personNav(c.sessionId, c.nav); return { ok: true }; } catch (err) {
+            const error = personLoadError(err);
+            if (error === null) return { ok: true };
+            service.personLoadFailed(c.sessionId);
+            return { ok: false, error };
+          }
         }
         return openForPerson(env, c.sessionId, c.address ?? '');
       }
       case 'input': service.personInput(c.sessionId, c.event); return true;
       case 'view-size': service.setViewSize(c.sessionId, c.width, c.height); return true;
       case 'selection': return service.personSelection(c.sessionId);
+      case 'capture': return c.picture ? service.personPagePicture(c.sessionId) : service.personPageQuote(c.sessionId);
       case 'check-my-chrome': {
         const r = await findMyChrome();
         return 'error' in r ? { ok: false, message: r.error } : { ok: true, message: 'Chrome is ready. It will ask you to Allow the connection the first time the assistant uses it.' };
@@ -192,5 +204,5 @@ const parentPort = (process as unknown as { parentPort?: HostPort }).parentPort;
 if (parentPort && process.argv[2]) {
   // argv[3]: the screens' pixel density (browser-electron.ts); unreadable → the default.
   const ratio = Number(process.argv[3]);
-  createBrowserHost(parentPort, process.argv[2], { pixelRatio: ratio >= 1 && ratio <= 2 ? ratio : undefined });
+  createBrowserHost(parentPort, process.argv[2], { pixelRatio: ratio >= 1 && ratio <= 2 ? ratio : undefined, downloadsDir: process.argv[4] || undefined });
 }

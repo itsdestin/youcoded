@@ -5,10 +5,12 @@ import { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { useChunkedReveal } from "../../hooks/use-chunked-reveal";
 import { useMarketplace } from "../../state/marketplace-context";
 import MarketplaceHero from "./MarketplaceHero";
+import { automaticRows, compareBy, isShowcased, topicsOf, type Rankable, type Topics } from "../../../shared/marketplace-finding";
+import { partRef } from "../../../shared/plugin-parts";
 import MarketplaceFilterBar, {
   type FilterState, type TypeChip, emptyFilter, isActive,
 } from "./MarketplaceFilterBar";
-import { catalogType } from "../../../shared/catalog-types";
+import { catalogType, isInstallableSource } from "../../../shared/catalog-types";
 import MarketplaceRail from "./MarketplaceRail";
 import MarketplaceCard from "./MarketplaceCard";
 import MarketplaceGrid from "./MarketplaceGrid";
@@ -28,6 +30,12 @@ import { platformDisplayName } from "../../../shared/platform-display";
 import type { SkillEntry } from "../../../shared/types";
 import type { ThemeRegistryEntryWithStatus } from "../../../shared/theme-marketplace-types";
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import { useUpdates } from "../../state/updates-store";
+import UpdateCount from "./UpdateCount";
+import { OPEN_MARKETPLACE_EVENT } from "../../state/raise-notice";
+import MarketplacePages, { takePagesTabAsk, usePagesBrowse } from "./MarketplacePages";
+import { pagesOffered } from "../pages/pages-offered";
+import { PagesIcon } from "../pages/page-icons";
 import { useDrawnSlot } from '../pages/sharing/share-drawing-tray';
 
 import { IntegrationDetailOverlay, type IntegrationCardItem } from "./IntegrationDetailOverlay";
@@ -49,6 +57,10 @@ const SHOOT_DETAIL_IDS: Record<string, string> = {
   // An installed plugin YouCoded turned off.
   'turned-off': 'tab-tidy',
 };
+
+type Listed =
+  | { kind: "skill"; entry: SkillEntry; pluginBadge?: { name: string; onClick: () => void } }
+  | { kind: "theme"; entry: ThemeRegistryEntryWithStatus };
 
 interface Props {
   onExit(): void;
@@ -72,6 +84,7 @@ export default function MarketplaceScreen({
 }: Props) {
   const phonePage = usePhoneLayout();
   const mp = useMarketplace();
+  const updates = useUpdates();
   // Without community totals the chips vanish, which reads as "nobody installed anything", so
   // a load error is shown.
   const stats = useMarketplaceStats();
@@ -89,6 +102,17 @@ export default function MarketplaceScreen({
   const [detail, setDetail] = useState<DetailTarget | null>(null);
   // Photo-only build: a DRAWN pages-sharing design can fill the area under the band. Always null in the real app (share-drawing-tray.ts).
   const drawn = useDrawnSlot('marketplace');
+  const withPages = pagesOffered();
+  const [pagesAsked] = useState(takePagesTabAsk);
+  const [onPages, setOnPages] = useState(() => pagesAsked && withPages);
+  const pages = usePagesBrowse(withPages);
+  useScreenOpen('marketplace/pages', () => setOnPages(true));
+  // Asked for while this screen is already open (Pages raised over it on a phone).
+  useEffect(() => {
+    const onAsk = () => { if (takePagesTabAsk() && withPages) setOnPages(true); };
+    window.addEventListener(OPEN_MARKETPLACE_EVENT, onAsk);
+    return () => window.removeEventListener(OPEN_MARKETPLACE_EVENT, onAsk);
+  }, [withPages]);
   // Photo-only: `shoot` opens a tab, search or detail by name.
   useScreenOpen('marketplace/skills', () => setFilter({ ...emptyFilter(), type: 'plugin' }));
   useScreenOpen('marketplace/refresh-failed', () => { setFilter({ ...emptyFilter(), type: 'plugin' }); void mp.refresh(); });
@@ -231,8 +255,14 @@ export default function MarketplaceScreen({
   }, [mp.installedSkills]);
 
   // A bundle member counts as installed when its bundle is: there is no per-item install.
-  const isInstalled = (s: SkillEntry): boolean =>
-    installedIds.has(s.id) || (!!s.catalog?.partOf && installedIds.has(s.catalog.partOf.id));
+  const isInstalled = (s: SkillEntry): boolean => {
+    if (installedIds.has(s.id)) return true;
+    const parent = s.catalog?.partOf?.id;
+    if (!parent || !installedIds.has(parent)) return false;
+    // A bundle installed in part holds only the parts it lists.
+    const parts = mp.packages?.[parent]?.parts;
+    return !parts || parts.includes(partRef(s) ?? '');
+  };
 
   const skillById = useMemo(() => {
     const m = new Map<string, SkillEntry>();
@@ -255,10 +285,43 @@ export default function MarketplaceScreen({
     return new Set(source.flatMap((r) => r.slugs));
   }, [mp.featured.rails]);
 
+  // Below the quality bar stays findable: searching and "Show everything" reach the whole store.
+  const [everything, setEverything] = useState(false);
+  const factsOf = useCallback((item: Listed): Rankable & Topics => {
+    if (item.kind === "theme") {
+      const t = item.entry;
+      const likes = stats.themes[t.slug];
+      return { name: t.name, picked: pickSlugs.has(t.slug), checked: true, installs: likes?.installs, added: t.updated, jobs: [], areas: [], coding: false };
+    }
+    const e = item.entry;
+    const st = stats.plugins[e.id];
+    const votes = (st?.thumbs_up ?? 0) + (st?.thumbs_down ?? 0);
+    return {
+      name: e.displayName, picked: pickSlugs.has(e.id), builtByUs: e.catalog?.origin.tier === "youcoded",
+      checked: e.catalog?.scan.status === "checked", installs: st?.installs ?? e.installs,
+      rating: votes ? (st!.thumbs_up ?? 0) / votes : undefined, ratings: votes, added: e.publishedAt ?? e.updatedAt,
+      ...topicsOf(e),
+    };
+  }, [stats.plugins, stats.themes, pickSlugs]);
+  // Sorting asks for the same row's facts many times over ~4800 rows: work each out once.
+  const facts = useMemo(() => {
+    const cache = new WeakMap<object, Rankable & Topics>();
+    return (item: Listed): Rankable & Topics => {
+      let hit = cache.get(item.entry);
+      if (!hit) cache.set(item.entry, hit = factsOf(item));
+      return hit;
+    };
+  }, [factsOf]);
+  const showcased = useCallback((s: SkillEntry) => isInstalled(s) || isShowcased(s, isInstallableSource(s), pickSlugs.has(s.id)), [installedIds, pickSlugs]);
+
   const filtered = useMemo(() => {
-    if (mode !== "search") return [];
+    if (mode !== "search") return { list: [] as Listed[], hidden: 0, otherAudience: 0 };
     const q = filter.query.trim().toLowerCase();
     const picksOnly = filter.view === "picks";
+    // Typed words search the whole store; only the dropdowns narrow it.
+    const narrowed = !q && !picksOnly;
+    let hidden = 0;
+    let otherAudience = 0;
 
     const skillPass = (s: SkillEntry): boolean => {
       // A type tab or typed search shows bundle members too; chips alone keep the grouped view.
@@ -269,32 +332,32 @@ export default function MarketplaceScreen({
         return false;
       }
       if (picksOnly && !pickSlugs.has(s.id)) return false;
-      if (filter.vibe && !(s.lifeArea || []).includes(filter.vibe)) return false;
+      const topics = topicsOf(s);
+      if (filter.job && !topics.jobs.includes(filter.job)) return false;
+      if (filter.area && !topics.areas.includes(filter.area)) return false;
       if (q) {
         const hay = `${s.displayName} ${s.description} ${s.tagline || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
+      } else if (filter.audience !== "all" && filter.job !== "Coding tools" && topics.coding !== (filter.audience === "coding")) {
+        if (filter.audience === "everyday") otherAudience += 1;
+        return false;
       }
+      if (narrowed && !showcased(s)) { hidden += 1; if (!everything) return false; }
       return true;
     };
     const themePass = (t: ThemeRegistryEntryWithStatus): boolean => {
       if (filter.type !== null && filter.type !== "theme") return false;
       if (picksOnly && !pickSlugs.has(t.slug)) return false;
-      if (filter.vibe) return false; // themes have no lifeArea
+      if (filter.job || filter.area) return false; // themes have no topics
       if (q) {
         const hay = `${t.name} ${t.description || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
-      }
+      } else if (filter.audience === "coding") return false;
       return true;
     };
 
-    const skills = mp.skillEntries.filter(skillPass);
-    const themes = mp.themeEntries.filter(themePass);
-
-    const combined: Array<
-      | { kind: "skill"; entry: SkillEntry; pluginBadge?: { name: string; onClick: () => void } }
-      | { kind: "theme"; entry: ThemeRegistryEntryWithStatus }
-    > = [
-      ...skills.map((entry) => ({
+    const combined: Listed[] = [
+      ...mp.skillEntries.filter(skillPass).map((entry) => ({
         kind: "skill" as const,
         entry,
         // WHY built here: a fresh `pluginBadge` object per render would defeat the card's memo.
@@ -303,23 +366,12 @@ export default function MarketplaceScreen({
           onClick: () => setDetail({ kind: "skill", id: entry.catalog!.partOf!.id }),
         } : undefined,
       })),
-      ...themes.map((entry) => ({ kind: "theme" as const, entry })),
+      ...mp.themeEntries.filter(themePass).map((entry) => ({ kind: "theme" as const, entry })),
     ];
-
-    // Skills use `updatedAt`, themes `updated`.
-    const recency = (item: typeof combined[number]): string =>
-      item.kind === "skill" ? (item.entry.updatedAt || "") : (item.entry.updated || "");
-
-    if (filter.view === "popular") {
-      combined.sort((a, b) => (
-        (b.kind === "skill" ? (b.entry.installs || 0) : 0) -
-        (a.kind === "skill" ? (a.entry.installs || 0) : 0)
-      ));
-    } else if (filter.view === "new") {
-      combined.sort((a, b) => recency(b).localeCompare(recency(a)));
-    }
-    return combined;
-  }, [mode, filter, mp.skillEntries, mp.themeEntries, pickSlugs]);
+    const compare = compareBy(filter.sort);
+    combined.sort((a, b) => compare(facts(a), facts(b)));
+    return { list: combined, hidden, otherAudience };
+  }, [mode, filter, mp.skillEntries, mp.themeEntries, pickSlugs, facts, showcased, everything]);
 
   const open = (t: DetailTarget) => setDetail(t);
 
@@ -338,21 +390,25 @@ export default function MarketplaceScreen({
   // Both chunked grids scroll this one container.
   const scrollRef = useRef<HTMLDivElement>(null);
   // WHY memoized: a fresh `item` object per render would redraw every card on each install click.
-  const exploreItems = useMemo(
-    () => mp.skillEntries
-      .filter((s) => !s.catalog?.partOf)
-      .map((entry) => ({ kind: "skill" as const, entry })),
-    [mp.skillEntries],
-  );
+  const browse = useMemo(() => {
+    const top = mp.skillEntries.filter((s) => !s.catalog?.partOf);
+    const bar = top.filter((s) => showcased(s) && !topicsOf(s).coding).map((entry) => ({ kind: "skill" as const, entry }));
+    const compare = compareBy("recommended");
+    bar.sort((a, b) => compare(facts(a), facts(b)));
+    const items = everything ? [...bar, ...top.filter((s) => !(showcased(s) && !topicsOf(s).coding)).map((entry) => ({ kind: "skill" as const, entry }))] : bar;
+    return { items, hidden: top.length - bar.length, rows: automaticRows(bar, facts, Date.now()) };
+  }, [mp.skillEntries, facts, showcased, everything]);
   // Reset on the filter's values only, never install state, so installing mid-scroll does not
   // collapse the list.
   const filterKey = JSON.stringify(filter);
-  const explore = useChunkedReveal(exploreItems, {
+  const explore = useChunkedReveal(browse.items, {
     resetKey: filterKey,
     rootRef: scrollRef,
     active: mode === "discovery",
+    // This grid sits under the featured rows: 50 cards nobody could see were built on every open.
+    firstChunk: 8,
   });
-  const searchReveal = useChunkedReveal(filtered, {
+  const searchReveal = useChunkedReveal(filtered.list, {
     resetKey: filterKey,
     rootRef: scrollRef,
     active: mode === "search",
@@ -377,6 +433,7 @@ export default function MarketplaceScreen({
       {!mp.loading && !filter.query && filter.type === 'plugin' && <ScreenMark name="marketplace/skills" />}
       {!mp.loading && !filter.query && filter.type === 'theme' && <ScreenMark name="marketplace/themes" />}
       {!mp.loading && filter.query.trim() !== '' && <ScreenMark name="marketplace/search" />}
+      {onPages && pages.browse.kind === 'ready' && <ScreenMark name="marketplace/pages" />}
       {/* Outside the scroller, so the wallpaper stays pinned. */}
       <WallpaperBackdrop />
       <ScreenBand
@@ -407,7 +464,7 @@ export default function MarketplaceScreen({
               size="lg"
               type="button"
               onClick={onOpenLibrary}
-              className="panel-glass py-1"
+              className="panel-glass py-1 relative"
               aria-label="Open your library"
               title="Your library"
             >
@@ -415,12 +472,13 @@ export default function MarketplaceScreen({
               <span className="sm:hidden inline-flex p-0.5" aria-hidden>
                 <LibraryIcon className="w-4.5 h-4.5" />
               </span>
+              <UpdateCount count={updates.length} />
             </Button>
           )}
         </div>
       </div>
 
-      {mode === "discovery" && mp.featured.hero && mp.featured.hero.length > 0 && (
+      {!onPages && mode === "discovery" && mp.featured.hero && mp.featured.hero.length > 0 && (
         <div className="px-3 sm:px-4">
           <MarketplaceHero
             slots={mp.featured.hero}
@@ -431,7 +489,10 @@ export default function MarketplaceScreen({
       )}
 
       <div className="px-3 sm:px-4 mt-2">
-        <MarketplaceFilterBar value={filter} onChange={setFilter} />
+        <MarketplaceFilterBar value={filter} onChange={setFilter} pagesTab={withPages ? {
+          active: onPages, icon: <PagesIcon className="w-4 h-4" />, onPick: () => setOnPages(true), onLeave: () => setOnPages(false),
+          count: pages.browse.kind === 'ready' && pages.browse.pages ? pages.browse.pages.length : null,
+        } : undefined} />
       </div>
       {/* Our own refresh failed while an older list is showing (`registryError`, not `error`, which
           also covers installed-skills reads). */}
@@ -448,7 +509,9 @@ export default function MarketplaceScreen({
 
       {/* Small gap: each rail's pt-3/pb-6 shadow buffers already space the sections. */}
       <div className="px-3 sm:px-4 mt-2 flex flex-col gap-2 pb-12">
-        {mode === "discovery" ? (
+        {onPages ? (
+          <MarketplacePages browse={pages.browse} retry={pages.retry} query={filter.query} />
+        ) : mode === "discovery" ? (
           <>
             {/* Integrations rail, above the curated rails: connecting is the highest-value setup step. */}
             {integrations.length > 0 && (
@@ -517,10 +580,26 @@ export default function MarketplaceScreen({
               );
             })}
 
+            {/* Rows that fill themselves. Hand-picked rows stay above them. */}
+            {browse.rows.map((row) => (
+              <MarketplaceRail key={row.title} title={row.title}>
+                {row.items.map((item) => (
+                  <MarketplaceCard
+                    key={item.entry.id}
+                    item={item}
+                    installed={isInstalled(item.entry)}
+                    updateAvailable={!!mp.updateAvailable[item.entry.id]}
+                    onOpen={openEntry}
+                  />
+                ))}
+              </MarketplaceRail>
+            ))}
+
             {/* Every skill, chunked: a fixed cap would hide part of the catalog. No content-visibility:auto,
                 its paint containment clips card glows. */}
             <section className="flex flex-col gap-2">
-              <h3 className="text-base font-medium text-fg px-1">Explore everything</h3>
+              <h3 className="text-base font-medium text-fg px-1">Explore</h3>
+              {everything && <ShowEverything hidden={browse.hidden} everything onChange={setEverything} />}
               {registryState ?? (
                 <MarketplaceGrid
                   sentinel={explore.hasMore && (
@@ -539,22 +618,34 @@ export default function MarketplaceScreen({
                   ))}
                 </MarketplaceGrid>
               )}
+              {!everything && !explore.hasMore && <ShowEverything hidden={browse.hidden} everything={false} onChange={setEverything} />}
             </section>
           </>
         ) : (
           <section>
+            {filtered.otherAudience > 0 && (
+              <div className="flex justify-center pb-2">
+                <Button variant="secondary" size="sm" onClick={() => setFilter({ ...filter, audience: "all" })}>
+                  Include coding ({filtered.otherAudience} more)
+                </Button>
+              </div>
+            )}
             {/* While nothing has loaded, show the registry state, not "no match". */}
-            {registryState ?? (filtered.length === 0 ? (
-              <EmptyState
-                message="Nothing matches those filters."
-                action={{ label: "Clear filters", onClick: () => setFilter(emptyFilter()) }}
-              />
+            {registryState ?? (filtered.list.length === 0 ? (
+              <>
+                <EmptyState
+                  message="Nothing matches those filters."
+                  action={{ label: "Clear filters", onClick: () => setFilter(emptyFilter()) }}
+                />
+                <ShowEverything hidden={filtered.hidden} everything={everything} onChange={setEverything} />
+              </>
             ) : (
               <>
                 {/* The whole match count, not just what is drawn. */}
                 <h3 className="text-sm text-fg-dim px-1 mb-2">
-                  {filtered.length} result{filtered.length === 1 ? "" : "s"}
+                  {filtered.list.length} result{filtered.list.length === 1 ? "" : "s"}
                 </h3>
+                {everything && <ShowEverything hidden={filtered.hidden} everything onChange={setEverything} />}
                 <MarketplaceGrid
                   sentinel={searchReveal.hasMore && (
                     <div ref={searchReveal.sentinelRef} className="col-span-full h-px" aria-hidden />
@@ -571,6 +662,7 @@ export default function MarketplaceScreen({
                     />
                   ))}
                 </MarketplaceGrid>
+                {!everything && !searchReveal.hasMore && <ShowEverything hidden={filtered.hidden} everything={everything} onChange={setEverything} />}
               </>
             ))}
           </section>
@@ -630,6 +722,18 @@ export default function MarketplaceScreen({
   );
 }
 
+
+/** The way below the quality bar: unchecked, barely described and not-installable listings. */
+function ShowEverything({ hidden, everything, onChange }: { hidden: number; everything: boolean; onChange(next: boolean): void }) {
+  if (hidden === 0) return null;
+  return (
+    <div className="flex justify-center pt-4">
+      <Button variant="secondary" size="sm" onClick={() => onChange(!everything)}>
+        {everything ? "Show the best only" : `Show everything (${hidden} more)`}
+      </Button>
+    </div>
+  );
+}
 
 /**
  * The undo for "Hide everything from <maker>" (ReportItemButton.tsx). Draws nothing until

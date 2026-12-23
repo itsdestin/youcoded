@@ -44,10 +44,15 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'native.submitAdminPassword',
   // So the context panel has file text without a filesystem.
   'native.sessionContextText', 'native.onSessionContext',
-  'fs.readHead',
+  'fs.readHead', 'fs.findFiles', 'fs.savePastedText',
+  // Your assistants, held in memory.
+  'assistants.list', 'assistants.save', 'assistants.remove',
   // Specialists, served as fixtures.
   'specialists.list', 'specialists.getDelegatedModels', 'specialists.setDelegatedModel',
   'specialists.steer', 'specialists.interrupt', 'on.specialistEvent',
+  'mcp.list', 'mcp.check', 'mcp.save', 'mcp.setEnabled', 'mcp.remove', 'mcp.signIn', 'mcp.cancelSignIn',
+  'mcp.signOut', 'mcp.signInStatus',
+  'linkedAgents.list', 'linkedAgents.setEnabled', 'linkedAgents.add', 'linkedAgents.remove',
   'specialists.read', 'specialists.save', 'specialists.delete',
   // Voice prompting.
   'voice.status', 'voice.download', 'voice.start', 'voice.stop', 'voice.cancel', 'voice.onEvent',
@@ -57,7 +62,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'dev.logTail', 'dev.summarizeIssue', 'dev.submitIssue',
   'dev.setupWorkspace', 'dev.setupStatus', 'dev.clearSetupStatus',
   'shell.openPath',
-  'chatsearch.resolve', 'chatsearch.read',
+  'chatsearch.resolve', 'chatsearch.read', 'chatsearch.search',
   'defaults.get', 'defaults.set', 'detach.openDetached',
   'tags.list', 'tags.create', 'tags.update', 'tags.delete',
   'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionRenamed',
@@ -65,11 +70,11 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'theme.list', 'theme.readFile', 'theme.onReload',
   'firstRun.getState',
   'firstRun.localSetup', 'firstRun.localDownload',
-  'firstRun.resumeLocalDownload', 'firstRun.connectLocalApp', 'claudeCode.install',
+  'firstRun.resumeLocalDownload', 'firstRun.connectLocalApp', 'firstRun.continueWithoutGit', 'claudeCode.install',
   'artifacts.listProjectsIndex', 'artifacts.listSession', 'artifacts.listProject',
   'artifacts.listAllFiles', 'artifacts.listFolder', 'artifacts.get', 'artifacts.checkExistence',
   'artifacts.searchContent', 'artifacts.watchProject', 'artifacts.unwatchProject',
-  'artifacts.readBinary', 'artifacts.save',
+  'artifacts.readBinary', 'artifacts.save', 'artifacts.versions', 'artifacts.restoreVersion',
   'syncSpaces.status', 'syncSpaces.syncNow', 'syncSpaces.stopProject', 'syncSpaces.removeProject',
   'syncSpaces.renameProject', 'syncSpaces.setProjectDescription',
   'syncSpaces.listDevices', 'syncSpaces.renameDevice', 'syncSpaces.removeDevice',
@@ -110,7 +115,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'appearance.set', 'appearance.broadcast', 'appearance.onSync',
   // The slash-command list the "/" drawer shows (the real lists, so a native chat's missing Claude Code commands can be photographed).
   'commands.list',
-  'skills.listMarketplace', 'skills.list', 'skills.getFavorites', 'skills.setFavorite', 'skills.getFeatured',
+  'skills.listMarketplace', 'skills.list', 'skills.getFavorites', 'skills.setFavorite', 'skills.getFeatured', 'skills.updates', 'skills.getLists', 'skills.setList', 'skills.createOwn',
   'marketplace.getPackages', 'theme.marketplace',
   // Marketplace integrations (fixtures/marketplace/integrations.ts).
   'integrations.list', 'integrations.status', 'integrations.install', 'integrations.connect', 'integrations.uninstall',

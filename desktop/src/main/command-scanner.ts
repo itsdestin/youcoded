@@ -1,6 +1,27 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { CommandEntry } from '../shared/types';
+import { pluginsRoot } from './plugin-home';
+
+/** Folders in `dir`: links and the installer's dot-named half-finished copies are not plugins. */
+async function foldersIn(dir: string): Promise<string[]> {
+  try {
+    return (await fs.promises.readdir(dir, { withFileTypes: true }))
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name);
+  } catch { return []; } // benign: a folder that is missing or unlistable offers no commands
+}
+
+/** Every plugin whose commands are offered. WHY pluginsRoot() as well as Claude Code's marketplaces: our own plugins
+ *  live there, and their old addresses are only links, which a real-folders walk skips. */
+export async function commandPluginDirs(claudeDir: string): Promise<Array<{ slug: string; root: string }>> {
+  const marketplaces = path.join(claudeDir, 'plugins', 'marketplaces');
+  const parents = [pluginsRoot(), ...(await foldersIn(marketplaces)).map((m) => path.join(marketplaces, m, 'plugins'))];
+  const found = new Map<string, string>(); // folder -> slug; before the move pluginsRoot() is one of the marketplaces
+  for (const parent of parents) {
+    for (const slug of await foldersIn(parent)) found.set(path.join(parent, slug), slug);
+  }
+  return [...found].map(([root, slug]) => ({ slug, root }));
+}
 
 // One CommandEntry per `.md` file in `dir`: name from the file stem, description from the frontmatter.
 export function scanCommandsFromDir(dir: string): CommandEntry[] {

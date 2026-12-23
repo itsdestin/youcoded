@@ -135,7 +135,7 @@ export function AntigravityBlock() {
         }}
         status={line}
         detail={detail}
-        notice={signInNotice('antigravity', signIn.phase, false, canSignIn, '')}
+        notice={signInNotice('antigravity', signIn, false, canSignIn, '')}
         action={open ? (
           <Button variant="secondary" size="sm" onClick={() => cancelSignIn('antigravity')}>Cancel</Button>
         ) : withPlugin(plugin.button, !canSignIn || (status?.testCopy && !missing) ? null : status?.state === 'signed-in' ? (

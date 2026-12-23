@@ -44,3 +44,15 @@ export function PartialFileBanner({ sizeBytes, onLoadFull, onOpenExternally }: {
     </div>
   );
 }
+
+/** A file that is not UTF-8 (many Excel CSV exports): readable, with no Edit button. Same spot
+ *  and shape as the bar above, which explains why the button is missing. */
+export function OlderEncodingBanner() {
+  return (
+    <div className="absolute bottom-4 left-4 right-4 z-20 rounded-full bg-panel border border-edge shadow-lg px-4 py-2
+                    text-sm text-fg-2 truncate">
+      <span className="font-semibold text-fg">View only</span>
+      {' — '}saved in an older text format
+    </div>
+  );
+}

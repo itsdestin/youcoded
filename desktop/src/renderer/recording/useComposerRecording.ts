@@ -14,7 +14,6 @@ function recordingProblemCopy(kind: RecordingProblem, detail?: string): string {
     case 'limit': return 'The recording stopped at 10 minutes. What was recorded is attached.';
     case 'lost': return 'The microphone stopped sending sound, so the recording ended there. What was recorded is attached.';
     case 'mic': return detail ?? 'The microphone could not be opened.';
-    case 'save': return `The recording could not be saved.${detail ? ` ${detail}` : ''}`;
     case 'no-written-copy':
       return detail === 'not-ready' ? 'The recording is attached, but this assistant cannot hear sound and the built-in speech to text is not set up yet, so it will not know what was said.'
         : detail === 'unsupported' ? 'The recording is attached, but this assistant cannot hear sound and this device cannot write the recording out, so it will not know what was said.'

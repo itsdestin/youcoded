@@ -89,7 +89,7 @@ describe('editing keys after the box lost focus', () => {
 
 describe('sending while a recording is being made', () => {
   beforeEach(() => {
-    vi.spyOn(recorder, 'useRecorder').mockImplementation(() => ({ available: true, phase: recordingPhase, level: 0, seconds: 1, micSilent: false, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }));
+    vi.spyOn(recorder, 'useRecorder').mockImplementation(() => ({ available: true, phase: recordingPhase, level: 0, seconds: 1, micSilent: false, unsaved: null, retry: vi.fn(), discard: vi.fn(), start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }));
   });
 
   for (const phase of ['recording', 'saving'] as const) {

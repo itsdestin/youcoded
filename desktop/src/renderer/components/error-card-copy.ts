@@ -3,6 +3,8 @@
 // sentence names only what main KNOWS (provider-failure.ts); an 'unknown' error
 // keeps the provider's own words.
 
+import { splitEngineOutput } from '../../shared/engine-output';
+
 /** What the card offers, in display order (Try again last, at the right). */
 export type ErrorCardAction = 'open-settings' | 'add-credit' | 'billing' | 'switch-model' | 'summarise' | 'report-bug' | 'restart-engine' | 'try-again';
 
@@ -83,6 +85,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
       // No key, switched off or removed: main's own sentence already says which.
       if (code === 'not-set-up') return plain(words || `${who} isn't set up.`, ['switch-model', 'open-settings']);
       if (code === 'key-rejected') return plain(`${who} didn't accept your API key.`, ['open-settings']);
+      // ChatGPT has no key, and a 403 with no reason may be a firewall: say only that it refused.
+      if (code === 'no-access' && providerType === 'chatgpt') return plain(`${who} refused this request.`, ['switch-model', 'try-again']);
       if (code === 'no-access') return plain(`${yours} key doesn't have access to this model.`, ['switch-model', 'open-settings']);
       if (code === 'model-unavailable') return plain(`${who} doesn't offer this model, or no longer does.`, ['switch-model']);
       const fix: ErrorCardAction = billingUrl(providerType) ? 'billing' : 'open-settings';
@@ -99,7 +103,7 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
         : code === 'not-gguf' ? "This file isn't a valid model file."
         : code === 'damaged' ? 'This model file looks damaged or incomplete.'
         : code === 'unsupported' ? "The local engine can't load this model."
-        : code === 'out-of-memory' ? "There isn't enough memory to load this model."
+        : code === 'out-of-memory' ? "There isn't enough memory to load this model. A shorter context length in its settings (Assistant settings → Local models) often helps."
         : "The model couldn't be loaded.";
       if (code === 'unknown-load-failure') return { line: words || line, details: null, actions: ['switch-model', 'report-bug', 'try-again'] };
       return plain(line, code === 'out-of-memory' || code === 'drive-away' ? ['switch-model', 'try-again'] : ['switch-model']);
@@ -114,7 +118,10 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
       return plain(`${who} refused this request under its content rules. Rewording it may help.`, ['switch-model']);
     default:
       // Unknown: the provider's words ARE the line, never a guessed cause.
-      return { line: words || 'The model request failed.', details: null, actions: ['report-bug', 'try-again'] };
+    {
+      const engine = splitEngineOutput(words);
+      return { line: engine.line || 'The model request failed.', details: engine.output, actions: ['report-bug', 'try-again'] };
+    }
   }
 }
 

@@ -12,6 +12,7 @@ import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { Tooltip } from './ui';
 import { attachmentPreviewFor } from '../utils/remote-attachment-previews';
 import { fileUrlFromPath } from '../utils/sounds';
+import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
 
 // ── Head cache ───────────────────────────────────────────────────────────────
 // Keyed by path, holding the promise so chips share one read.
@@ -64,6 +65,7 @@ function useFileHead(path: string, enabled: boolean): HeadState {
 // ── Pieces ───────────────────────────────────────────────────────────────────
 
 export function fileNameOf(path: string): string {
+  if (isPastedTextPath(path)) return PASTED_TEXT_LABEL;
   return path.replace(/\\/g, '/').split('/').pop() || path;
 }
 
@@ -111,24 +113,34 @@ interface Props {
   onRemove: () => void;
   /** Image source override (tests, mock-up page). */
   imageSrc?: string;
+  /** Makes the card itself a button. */
+  onOpen?: () => void;
 }
 
-export function AttachmentChip({ path, name, onRemove, imageSrc }: Props) {
-  const label = name ?? fileNameOf(path);
+export function AttachmentChip({ path, name, onRemove, imageSrc, onOpen }: Props) {
+  // A saved paste's file name is the app's bookkeeping, never shown.
+  const label = isPastedTextPath(path) ? PASTED_TEXT_LABEL : name ?? fileNameOf(path);
   const kind = fileKind(path);
+  const face = (
+    <>
+      <div className="flex-1 min-h-0 bg-inset overflow-hidden">
+        <Preview path={path} imageSrc={imageSrc} />
+      </div>
+      <div className="flex items-center gap-1 px-1.5 h-5 border-t border-edge bg-panel text-fg text-xs shrink-0">
+        <span className="text-fg-dim shrink-0"><FileKindIcon kind={kind} size={12} /></span>
+        <span className="truncate min-w-0">{label}</span>
+      </div>
+    </>
+  );
   return (
     <Tooltip text={label}>
       <div
         data-file-kind={kind}
         className="relative shrink-0 w-32 h-24 rounded-md border border-edge bg-panel overflow-hidden flex flex-col"
       >
-        <div className="flex-1 min-h-0 bg-inset overflow-hidden">
-          <Preview path={path} imageSrc={imageSrc} />
-        </div>
-        <div className="flex items-center gap-1 px-1.5 h-5 border-t border-edge bg-panel text-fg text-xs shrink-0">
-          <span className="text-fg-dim shrink-0"><FileKindIcon kind={kind} size={12} /></span>
-          <span className="truncate min-w-0">{label}</span>
-        </div>
+        {onOpen
+          ? <button type="button" onClick={onOpen} aria-label={`Open ${label}`} className="flex-1 min-h-0 flex flex-col text-left">{face}</button>
+          : face}
         {/* In-card remover (CloseButton's 28px would cover too much), always visible with a fill so
             it reads over a photo. Shared raised + icon-xs variants keep the touch hit area. */}
         <Button

@@ -37,7 +37,8 @@ export function CsvView({ path, content }: ArtifactViewProps) {
   const grid = useMemo(() => {
     if (content == null) return null;
     const ext = path.split('.').pop()?.toLowerCase();
-    const rows = parseDelimited(content, detectDelimiter(content, ext));
+    // One row past the cap, so the note knows there is more.
+    const rows = parseDelimited(content, detectDelimiter(content, ext), MAX_ROWS + 1);
     const rowsTruncated = rows.length > MAX_ROWS;
     const usedRows = rowsTruncated ? rows.slice(0, MAX_ROWS) : rows;
     const rawCols = usedRows.reduce((m, r) => Math.max(m, r.length), 0);

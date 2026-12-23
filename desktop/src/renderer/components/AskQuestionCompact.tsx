@@ -10,7 +10,7 @@ import { UnconfirmedNote } from './tool-card/use-permission-respond';
  */
 export function AskQuestionCompact({
   questions, keyFor, answers, text, setText, textRefs, responding, unconfirmed, focusedOption, allAnswered,
-  onSelect, onSubmit, onDeny,
+  onSelect, onSubmit, onDeny, onFocusOption,
 }: {
   questions: AskQuestion[];
   keyFor: (question: string, index: number) => string;
@@ -25,6 +25,7 @@ export function AskQuestionCompact({
   onSelect: (key: string, label: string, multiSelect: boolean) => void;
   onSubmit: () => void;
   onDeny: () => void;
+  onFocusOption: (index: number) => void;
 }) {
   // Which question shows, and which notes were opened.
   const [step, setStep] = useState(0);
@@ -41,7 +42,7 @@ export function AskQuestionCompact({
   // The flat keyboard index of this question's first choice, so the focus ring lands on the chip it means.
   const firstIdx = questions.slice(0, qi).reduce((n, qq) => n + qq.options.length + 1, 0);
   return (
-    <div className="question-compact border-t border-edge px-2.5 py-1.5 space-y-1.5">
+    <div data-ask-card className="question-compact border-t border-edge px-2.5 py-1.5 space-y-1.5">
       <div className="text-xs font-medium text-fg-2">
         {questions.length > 1 && <span className="text-fg-muted mr-1">{qi + 1}/{questions.length}</span>}
         {q.question}
@@ -53,6 +54,8 @@ export function AskQuestionCompact({
           const chip = (
               <button
                 disabled={responding}
+                data-ask-option={firstIdx + oi}
+                onFocus={() => onFocusOption(firstIdx + oi)}
                 aria-label={isOther ? `${OTHER_LABEL} — ${OTHER_DESCRIPTION}` : undefined}
                 onClick={() => {
                   onSelect(key, opt.label, q.multiSelect);

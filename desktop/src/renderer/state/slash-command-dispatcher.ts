@@ -88,8 +88,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
     return { handled: false };
   }
 
-  // Command lowercased; args keep their case.
-  const spaceIdx = trimmed.search(/\s/); // a new line ends the command word too
+  // Command lowercased; args keep their case. Any space ends the word: a new line after it starts the args.
+  const spaceIdx = trimmed.search(/\s/);
   const cmd = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
   const args = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1);
 
@@ -274,7 +274,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
       // so an installed skill can never shadow a built-in.
       const skill = cmd.slice(1);
       if (!skill) return { handled: false };
-      return { handled: false, nativeAction: { kind: 'invoke-skill', skill, ...(args ? { args } : {}) } };
+      // trimStart: a name followed by a blank line would otherwise start the arguments with empty lines.
+      return { handled: false, nativeAction: { kind: 'invoke-skill', skill, ...(args ? { args: args.trimStart() } : {}) } };
     }
   }
 }

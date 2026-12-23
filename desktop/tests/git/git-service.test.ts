@@ -558,3 +558,56 @@ describe('file names Git has to quote', () => {
     });
   });
 });
+
+// A new picture or document has no lines: read as text it is a page of symbols with meaningless counts.
+describe.skipIf(!hasGit())('git-service: binary and oversized changes', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-git-bin-')));
+    invalidateRepoRootCache();
+    sh(root, ['init', '-b', 'main']);
+    sh(root, ['config', 'core.autocrlf', 'false']); // Windows runners would write restored files back with CRLF
+    await fs.promises.writeFile(path.join(root, 'big.csv'), 'a\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'initial']);
+  });
+  afterEach(async () => {
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+  });
+
+  it('a new binary file is binary, with no counts and no lines', async () => {
+    await fs.promises.writeFile(path.join(root, 'pic.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0a, 0x00, 0x01, 0x0a, 0xff]));
+    expect((await gitFileStatus(root, 'pic.png')).counts).toEqual({ added: 0, removed: 0 });
+    const r = await gitFileReview(root, 'pic.png');
+    expect(r.uncommitted).toMatchObject({ binary: true, hunks: [], counts: { added: 0, removed: 0 } });
+  });
+
+  it('a change too large to diff still answers, with the history', async () => {
+    await fs.promises.writeFile(path.join(root, 'big.csv'), `${'x'.repeat(100)}\n`.repeat(180_000));
+    const r = await gitFileReview(root, 'big.csv');
+    expect(r.ok).toBe(true);
+    expect(r.uncommitted).toMatchObject({ binary: true, hunks: [], inHead: true });
+    expect(r.log.map((e) => e.subject)).toEqual(['initial']);
+  });
+
+  it('offers review for a file whose folder was deleted', async () => {
+    await fs.promises.mkdir(path.join(root, 'docs', 'old'), { recursive: true });
+    await fs.promises.writeFile(path.join(root, 'docs', 'old', 'note.md'), 'one\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'note']);
+    await fs.promises.rm(path.join(root, 'docs'), { recursive: true });
+    invalidateRepoRootCache();
+    expect(await gitFileStatus(root, 'docs/old/note.md')).toMatchObject({ isRepo: true, counts: { added: 0, removed: 1 }, hasHistory: true });
+    const r = await gitFileReview(root, 'docs/old/note.md');
+    expect(r.uncommitted).toMatchObject({ inHead: true, counts: { added: 0, removed: 1 } });
+    expect(await gitDiscard(root, 'docs/old/note.md')).toEqual({ ok: true });
+    expect(await fs.promises.readFile(path.join(root, 'docs', 'old', 'note.md'), 'utf8')).toBe('one\n');
+  });
+
+  it('unstaging a renamed file also unstages the old name’s deletion', async () => {
+    sh(root, ['mv', 'big.csv', 'small.csv']);
+    expect(await gitUnstage(root, 'small.csv')).toEqual({ ok: true });
+    expect(sh(root, ['diff', '--cached', '--name-status'])).toBe('');
+    expect(await fs.promises.readFile(path.join(root, 'small.csv'), 'utf8')).toBe('a\n');
+  });
+});

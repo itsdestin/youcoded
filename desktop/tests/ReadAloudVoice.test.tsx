@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 
 const engine = vi.hoisted(() => ({ status: { available: true, voices: [{ id: 'v-a', name: 'Alice', lang: 'en-US' }, { id: 'v-b', name: 'Bob', lang: 'en-GB' }] } as any }));
 const fakeStore = vi.hoisted(() => {
@@ -503,3 +503,19 @@ describe('voices in other languages', () => {
     expect(screen.queryByLabelText(/^Download: YouCoded basic · German/, { selector: 'button' })).toBeNull();
   });
 });
+
+describe('a download already running when the card opens', () => {
+  it('its bar moves and the voice turns ready, from the download events', async () => {
+    install({ mode: 'basic', basic: { state: 'downloading', percent: 30 } });
+    let emit!: (e: any) => void;
+    (window as any).claude.tts.onEvent = (cb: (e: any) => void) => { emit = cb; return () => {}; };
+    render(<ReadAloudVoice />);
+    await openList();
+    await screen.findByText(/Downloading 30%/);
+    act(() => emit({ type: 'readiness', lang: 'en', state: { state: 'downloading', percent: 60 } }));
+    expect(await screen.findByText(/Downloading 60%/)).toBeTruthy();
+    act(() => emit({ type: 'readiness', lang: 'en', state: { state: 'ready' } }));
+    expect(screen.queryByText(/Downloading/)).toBeNull();
+  });
+});
+

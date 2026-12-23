@@ -2,6 +2,7 @@ import { useEffect, useRef, useCallback, type MutableRefObject, type SetStateAct
 import { cycleTarget, useNativePermissionCycle, usePageChatPermission, type PermissionLatest } from './usePermissionCycles';
 import { type ModelAlias } from '../components/StatusBar';
 import { isTypingTarget } from '../utils/is-typing-target';
+import { usePopupOpen } from './use-esc-close';
 import { isClaudeCode } from '../../shared/session-capabilities';
 import { useChatStore } from '../state/chat-context';
 import { sendBlock } from '../state/pty-input-gate';
@@ -11,7 +12,6 @@ import type { NativePermissionMode } from '../../shared/permission-types';
 import { useAgyModeCycle } from './useAgyModeCycle';
 import { usePhoneSessionActions } from './usePhoneSessionActions';
 import { useFirstTimeGate } from '../components/FirstTimeWarning';
-import { usePopupOpen } from './use-esc-close';
 import type { SessionRegistry } from './useSessionRegistry';
 
 export function usePermissionCycling({ sessionId, registry, showBlockedSend, cycleNativeNow, cycleClaudeNow }: {
@@ -39,6 +39,9 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
     next.forEach((mode, id) => { if (before.get(id) !== mode) registry.dispatch({ type: 'nativeMode', id, mode }); });
   }, [registry]);
   const cycleNativePermission = useNativePermissionCycle({ latest, setNativePermissionModes, gateFullAuto, cycleNativeNow });
+
+  // With a popup open the key is the popup's (Shift+Tab moves focus back), not the hidden chat's.
+  const popupOpen = usePopupOpen();
 
   // Shift+Tab in chat view (terminal view sends it to the PTY itself).
   const cyclePermissionRef = useRef<(() => void) | null>(null);
@@ -87,7 +90,6 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
   }, [gateSkip, cycleClaudeNow, cycleAgyMode, showBlockedSend]);
   cyclePermissionRef.current = cyclePermission;
 
-  const popupOpen = usePopupOpen();
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // Shift+Tab in a text editor is outdent; in a popup it moves back a control, and must not change the mode behind it.

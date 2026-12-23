@@ -34,6 +34,40 @@ function DispatchCapture() {
   return null;
 }
 
+describe('InputBar — something shared in from another phone app', () => {
+  beforeEach(() => {
+    (global as any).ResizeObserver = NoopResizeObserver;
+    (window as any).claude = {
+      native: { supported: true, send: vi.fn() },
+      session: { sendInput: vi.fn() },
+      skills: {
+        list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]),
+        getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]),
+      },
+    };
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it('lands after what was typed, with its file attached, and is not sent', () => {
+    const ref = React.createRef<InputBarHandle>();
+    render(<ChatProvider><SkillProvider><InputBar ref={ref} sessionId="sess-share" provider="native" /></SkillProvider></ChatProvider>);
+    const box = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'what is this' } });
+    act(() => ref.current!.addShared('sess-share', 'https://example.com/a', ['/data/x/photo.jpg']));
+    expect(box.value).toBe('what is this\n\nhttps://example.com/a');
+    expect(ref.current!.readDraftPayload().attachments).toEqual(['/data/x/photo.jpg']);
+    expect((window as any).claude.native.send).not.toHaveBeenCalled();
+  });
+
+  it("goes to a chat that is not on screen without touching this one's box", () => {
+    const ref = React.createRef<InputBarHandle>();
+    render(<ChatProvider><SkillProvider><InputBar ref={ref} sessionId="sess-share" provider="native" /></SkillProvider></ChatProvider>);
+    act(() => ref.current!.addShared('sess-other', 'words', []));
+    expect((screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement).value).toBe('');
+    expect(ref.current!.readDraftPayload('sess-other').text).toBe('words');
+  });
+});
+
 describe('InputBar — context-menu image paste', () => {
   const saveClipboardImage = vi.fn<() => Promise<string | null>>();
 

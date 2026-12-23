@@ -30,6 +30,7 @@ import { createSkillCatalog } from './harness/skills/skill-catalog';
 import { sessionDiscovery } from './session-discovery';
 import { startAdminPassword } from './harness/admin-password-startup';
 import { AcceptedHistoryStore } from './harness/accepted-history-store';
+import { installFileVersions } from './artifacts/file-versions';
 import { ImagePreparer } from './harness/image-prepare';
 import { IMAGE_CACHE_DIR_NAME } from './harness/image-support';
 import { createResizeService } from './image-resize-service';
@@ -42,7 +43,7 @@ import { StepGuardSettings } from './harness/step-guard-settings';
 import { ContextSettingsStore } from './harness/context-settings-store';
 import { McpRegistry } from './harness/mcp/mcp-registry';
 import { McpManager } from './harness/mcp/mcp-manager';
-import { createConnection } from './harness/mcp/mcp-client';
+import { McpConnections } from './harness/mcp/mcp-connections';
 import { SearchKeyStore } from './harness/search/search-key-store';
 import { SearchService } from './harness/search/search-service';
 import { SearchChain } from './harness/search/search-chain';
@@ -106,7 +107,7 @@ export interface CreateRuntimeDeps {
 export type RemoteNativeRuntime = Pick<NativeRuntime,
   'nativeHost' | 'agy' | 'providerRegistry' | 'modelCatalog' | 'engineManager' | 'modelManager' | 'searchKeyStore'
   | 'searchService' | 'permissionStore' | 'stepGuardSettings' | 'contextSettings' | 'specialistCatalog'
-  | 'chatgptAuth' | 'claudeAccount' | 'openRouterSignIn' | 'resolvePortableModel'
+  | 'chatgptAuth' | 'claudeAccount' | 'openRouterSignIn' | 'resolvePortableModel' | 'mcpConnections'
   // sessionState: artifact channels match a session's files to its conversation through the one id map.
   | 'sessionState'
   // records, fills: the phone fills a screen from the record (session:open), holding its pushes meanwhile.
@@ -139,6 +140,8 @@ export interface NativeRuntime {
   chatgptAuth: ChatGptAuth | null;
   providerRegistry: ProviderRegistry;
   openRouterSignIn: OpenRouterSignIn;
+  /** Settings → Connections: what chats' tool connections are made through. */
+  mcpConnections: McpConnections;
   modelCatalog: ModelCatalog;
   claudeAccount: ClaudeAccount;
   searchKeyStore: SearchKeyStore;
@@ -235,7 +238,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // A custom endpoint's own /models list is asked with its saved key (model-catalog endpointModels).
     endpointKey: (id) => providerRegistry.endpointKey(id),
     // "Check for new models" also asks the ChatGPT plan for its current list.
-    ...(chatgptForUi ? { refreshChatgpt: () => chatgptForUi.refreshModels() } : {}),
+    ...(chatgptForUi ? { refreshChatgpt: () => chatgptForUi.refreshModels({ asked: true }) } : {}),
   });
   // One instance for the process: its cache saves repeat `claude auth status` spawns, and a
   // paired browser gets the desktop's real answer.
@@ -249,7 +252,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // Construction is side-effect-free: servers connect only in acquire(), per session, so an install
   // without mcp.json creates and spawns nothing.
   const mcpRegistry = new McpRegistry(nativeHome, secretsStore);
-  const mcpManager = new McpManager({ registry: mcpRegistry, connectionFactory: createConnection });
+  const mcpConnections = new McpConnections({ registry: mcpRegistry, secrets: secretsStore, openExternal: (url) => platform.openExternal(url) });
+  // Through mcpConnections, so a chat sends the sign-in made on the Connections screen.
+  const mcpManager = new McpManager({ registry: mcpRegistry, connectionFactory: (server) => mcpConnections.connectionFor(server) });
   // One instance for the app: its per-source state lets only a changed folder be re-read.
   const specialistCatalog = new SpecialistCatalog({ home: nativeHome });
   // Accepted-history continuation is profile-private: userData, never the syncable NativeHome.
@@ -265,6 +270,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const reasoningFactsFor = async (binding: ModelBinding): Promise<ReasoningFacts | null> => {
     try { return await modelCatalog.reasoningFactsFor(binding, await providerRegistry.list(), { cacheOnly: true }); } catch { return null; }
   };
+  const fileVersions = installFileVersions(userDataDir);
   const nativeHost = new NativeSessionHost(
     new SessionStore(nativeHome),
     // Pass the per-turn opts (e.g. serialToolCalls for small local models) straight through.
@@ -321,6 +327,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // Services handed to every native tool's ToolContext.
     {
       search: searchService,
+      // Keeps what Write and Edit replace; a helper's change is listed under the chat that hired it.
+      // Return type written out: without it the build's type check sees nativeHost referring to itself.
+      fileVersions: { keep: (p: string, before: Buffer, sessionId: string): Promise<void> => fileVersions.keep(p, before, nativeHost.rootChatOf(sessionId)) },
       // Its presence attaches the Browser tools (syncBrowserTools).
       ...(deps.browser ? { browser: deps.browser } : {}),
       // Its presence attaches MakeDocument (syncDocumentTool).
@@ -334,7 +343,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       modelCatalog: async () => modelCatalog.get(await providerRegistry.list()),
     },
     // Discovery walks skill trees synchronously, so it runs on a worker before a session is built.
-    async (cwd) => createSkillCatalog(await sessionDiscovery.skills(cwd)),
+    async (cwd) => createSkillCatalog(await sessionDiscovery.skills(cwd), undefined, () => sessionDiscovery.skills(cwd)),
     mcpManager,
     nativeHome, // backs the host's DelegationLedger
     specialistCatalog,
@@ -560,13 +569,14 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
 
   return {
     nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
-    chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, modelCatalog, claudeAccount,
+    chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, mcpConnections, modelCatalog, claudeAccount,
     searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, agy, modelManager, namingSettings,
     sessionNamer, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
     stampProviderTypes, sessionState, records, fills, replyAttention, replyScreens,
     onTitleApplied: (listener) => { titleListeners.push(listener); },
     cleanup: () => {
       openRouterSignIn.dispose();
+      mcpConnections.dispose();
       offRegistry();
       skillsSync.dispose();
       agyReports.stop();

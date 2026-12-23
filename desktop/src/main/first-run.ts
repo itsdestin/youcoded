@@ -5,7 +5,7 @@ import { EventEmitter } from 'events';
 import { log } from './logger';
 import { returnToApp } from './headless/host-bridge';
 // WHY shared: first launch and "Sign in again" must open Claude's login the same way.
-import { openClaudeLogin, NO_LOGIN_LINK_MESSAGE } from './claude-sign-in';
+import { openClaudeLogin, NO_LOGIN_LINK_MESSAGE, SIGN_IN_ENDED_MESSAGE } from './claude-sign-in';
 import { canRunPrograms } from './headless/host-bridge';
 import { claudeBox, claudeBoxSetUp, onClaudeBoxProgress } from './claude-box';
 import {
@@ -29,7 +29,7 @@ import {
 } from './prerequisite-installer';
 import type { ChatGptAuth } from './providers/chatgpt-auth';
 import type { CuratedModel, DownloadProgress } from '../shared/model-manager-types';
-import { writeSetupDownload } from './first-run-local';
+import { ensureSetupRunner, readSetupDownload, writeSetupDownload } from './first-run-local';
 import { noteMilestone } from './analytics-service';
 import { checkInternet } from './network-check';
 import { atomicWrite } from './atomic-write';
@@ -98,6 +98,10 @@ export function flushFirstRunWrites(): Promise<void> {
   return firstRunWriteChain;
 }
 
+export function setupDownloadPending(): boolean {
+  return readSetupDownload(STATE_DIR) !== null;
+}
+
 /** The wizard's state folder — also where first-run-local keeps the record of
  *  the download setup finished on, so it follows the same dev-instance redirect. */
 export function firstRunStateDir(): string {
@@ -147,11 +151,14 @@ export async function setupIsUsable(io: {
   hasUsableProvider: () => Promise<boolean>;
   /** As last heard, from our own file: agy is never started to decide a launch. */
   antigravitySignedInLastTime: () => Promise<boolean>;
+  /** Setup finished on a local model that is still arriving: not a reason to ask for a sign-in again. */
+  setupDownloadPending?: () => boolean;
   /** `claude auth status`. Reports not-installed on any throw. */
   detectAuth: () => Promise<{ installed: boolean }>;
 }): Promise<boolean> {
   if (io.isSignedIn()) return true;
   if (await io.hasUsableProvider()) return true;
+  if (io.setupDownloadPending?.()) return true;
   if (await io.antigravitySignedInLastTime()) return true;
   return (await io.detectAuth()).installed;
 }
@@ -165,6 +172,10 @@ export class FirstRunManager extends EventEmitter {
   private authRound = 0;
   private activeSignIn: { cancelSignIn(): Promise<boolean> } | null = null;
   private stopOAuth: (() => void) | null = null;
+  /** The way in last pressed that can leave a failed row, for Try again. */
+  private lastWay: (() => Promise<unknown>) | null = null;
+  /** The newest key check: the next one waits, so a superseded one cannot remove its provider. */
+  private keyCheck: Promise<void> = Promise.resolve();
   /** Test hook: the app's own online check. */
   checkInternet: () => Promise<boolean> = checkInternet;
 
@@ -226,6 +237,7 @@ export class FirstRunManager extends EventEmitter {
       if (!disk.sufficient) {
         this.updateState({
           lastError: `Insufficient disk space: ${disk.availableMB} MB available (need >= 500 MB)`,
+          stopReason: 'disk',
         });
         this.noteSetupFailure('disk');
         this.running = false;
@@ -355,6 +367,7 @@ export class FirstRunManager extends EventEmitter {
     for (const { name, install, detect, label } of installable) {
       const prereq = this.state.prerequisites.find((p) => p.name === name);
       if (prereq?.status === 'installed') continue;
+      if (name === 'git' && this.state.gitSkipped) { this.updatePrereq(name, { status: 'skipped' }); continue; }
 
       // Re-detect first: it may have been installed by hand or by a part-successful attempt,
       // and re-running install() can then fail forever.
@@ -386,6 +399,7 @@ export class FirstRunManager extends EventEmitter {
         });
         this.updateState({
           lastError: `Failed to install ${label}: ${result.error}`,
+          stopReason: await this.stopReasonFor(result.error),
         });
         log('ERROR', 'first-run', `${label} installation failed`, {
           error: result.error,
@@ -413,6 +427,8 @@ export class FirstRunManager extends EventEmitter {
   /** Called from IPC when the user chooses OAuth login. */
   async handleOAuthLogin(): Promise<{ url: string | null }> {
     const round = ++this.authRound;
+    this.lastWay = () => this.handleOAuthLogin();
+    this.startWay();
     this.noteSetupChoice('claude');
     this.updateState({ authMode: 'oauth', statusMessage: 'Waiting for you to log in...', lastError: undefined });
     this.updatePrereq('auth', { status: 'installing' });
@@ -427,10 +443,13 @@ export class FirstRunManager extends EventEmitter {
       this.updateState({ statusMessage: 'Installing Node.js...' });
       const nodeResult = await ensureNode();
       if (!nodeResult.success) {
+        // Asked before the round check: a Cancel during this internet check must win.
+        const stopReason = await this.stopReasonFor(nodeResult.error);
+        if (round !== this.authRound) return this.abandonInstall(); // cancelled: no card for it
         this.updatePrereq('node', { status: 'failed', error: nodeResult.error });
         this.updatePrereq('claude', { status: 'skipped' });
         this.updatePrereq('auth', { status: 'waiting' });
-        this.updateState({ authMode: 'none', lastError: `Failed to install Node.js, which Claude Code needs: ${nodeResult.error}` });
+        this.updateState({ authMode: 'none', lastError: `Failed to install Node.js, which Claude Code needs: ${nodeResult.error}`, stopReason });
         log('ERROR', 'first-run', 'Node.js install failed', { error: nodeResult.error });
         return { url: null };
       }
@@ -451,9 +470,11 @@ export class FirstRunManager extends EventEmitter {
       let installed: Awaited<ReturnType<typeof installClaude>>;
       try { installed = await installClaude(); } finally { stopProgress(); this.state.claudeInstall = undefined; }
       if (!installed.success) {
+        const stopReason = await this.stopReasonFor(installed.error);
+        if (round !== this.authRound) return this.abandonInstall();
         this.updatePrereq('claude', { status: 'failed', error: installed.error });
         this.updatePrereq('auth', { status: 'waiting' });
-        this.updateState({ authMode: 'none', lastError: `Failed to install Claude Code: ${installed.error}` });
+        this.updateState({ authMode: 'none', lastError: `Failed to install Claude Code: ${installed.error}`, stopReason });
         log('ERROR', 'first-run', 'Claude Code install failed', { error: installed.error });
         return { url: null };
       }
@@ -465,9 +486,13 @@ export class FirstRunManager extends EventEmitter {
 
     // openClaudeLogin waits for the auth link (or gives up and ends the process). WHY stopOAuth is
     // set before that wait: Cancel must end it, or it holds the callback port a retry needs.
+    let linked = false;
     const oauth = await openClaudeLogin(() => {
       const l = startOAuthLogin();
       this.stopOAuth = () => l.kill();
+      // Denied, or the CLI crashed, after the browser opened: say so now instead of waiting out the timeout.
+      // (Before the link, no link is what gets reported.)
+      l.onExit((code) => { if (code !== 0 && linked && round === this.authRound) this.claudeLoginEnded(); });
       return l;
     });
     if (round !== this.authRound) { oauth?.kill(); return { url: null }; } // cancelled while waiting
@@ -475,16 +500,18 @@ export class FirstRunManager extends EventEmitter {
 
     if (!oauth || !url) {
       this.stopOAuth = null; // openClaudeLogin already ended the process
-      this.updateState({ lastError: NO_LOGIN_LINK_MESSAGE });
+      this.updateState({ authMode: 'none', lastError: NO_LOGIN_LINK_MESSAGE });
       this.noteSetupFailure('claudenolink');
       this.updatePrereq('auth', { status: 'failed', error: 'No login URL' });
       return { url: null };
     }
 
     log('INFO', 'first-run', 'OAuth URL captured, polling for auth completion');
+    linked = true;
 
     // The caller opens the URL; auth completion is polled in the background.
-    void pollAuthStatus(CLAUDE_FIRST_RUN_TIMEOUT_MS, 2000).then((success) => {
+    void pollAuthStatus(CLAUDE_FIRST_RUN_TIMEOUT_MS, 2000, () => round !== this.authRound).then((success) => {
+      linked = false; // from here an exit is our own kill, not a failed login
       oauth.kill();
       if (round !== this.authRound) return; // cancelled meanwhile — the buttons are already back
       this.stopOAuth = null;
@@ -503,6 +530,7 @@ export class FirstRunManager extends EventEmitter {
       }
     }).catch((err: unknown) => {
       // The poll itself failed: report the real reason, never an endless spinner or an unhandled rejection.
+      linked = false;
       oauth.kill();
       if (round !== this.authRound) return;
       const detail = err instanceof Error ? err.message : String(err);
@@ -515,6 +543,45 @@ export class FirstRunManager extends EventEmitter {
     return { url };
   }
 
+
+  /** The plain reason behind a failed install, when there is one. */
+  private async stopReasonFor(error: string | undefined): Promise<'offline' | 'disk' | undefined> {
+    // A disk can fill during the download, after the free-space check before setup passed.
+    if (/ENOSPC|no space left|not enough space/i.test(error ?? '')) return 'disk';
+    return this.offlineReason();
+  }
+
+  private async offlineReason(): Promise<'offline' | undefined> {
+    // benign: a check that cannot say counts as online, so the card keeps naming the failed install
+    return (await this.checkInternet().catch(() => true)) ? undefined : 'offline';
+  }
+
+  /** An install that failed after Cancel: put its rows away quietly. */
+  private abandonInstall(): { url: null } {
+    for (const p of this.state.prerequisites) {
+      if (p.status === 'installing' && (p.name === 'claude' || p.name === 'node')) this.updatePrereq(p.name, { status: 'skipped' });
+    }
+    return { url: null };
+  }
+
+  private claudeLoginEnded(): void {
+    this.authRound++; // stops the status checks
+    this.stopOAuth?.();
+    this.stopOAuth = null;
+    returnToApp();
+    this.updateState({ authMode: 'none', lastError: SIGN_IN_ENDED_MESSAGE });
+    this.noteSetupFailure('claudeended');
+    this.updatePrereq('auth', { status: 'failed', error: 'Ended early' });
+  }
+
+  /** A new way in: the last one's failure must not be blamed for what happens next. */
+  private startWay(): void {
+    for (const p of this.state.prerequisites) {
+      if (p.status !== 'failed') continue;
+      if (p.name === 'auth') this.updatePrereq(p.name, { status: 'waiting', error: undefined });
+      else if (p.name === 'claude' || p.name === 'node') this.updatePrereq(p.name, { status: 'skipped', error: undefined });
+    }
+  }
 
   /** Setup is over: on to the app. COMPLETE is what makes the next launch skip setup. */
   private openApp(): void {
@@ -534,41 +601,53 @@ export class FirstRunManager extends EventEmitter {
   /** Key for YouCoded's own assistant, tested before setup finishes. WHY no failed 'auth' row on
    * a bad key: its "Try again" re-runs the whole install pass; the key page stays open instead. */
   async handleNativeApiKey(key: string, service: NativeKeyService, deps: FirstRunNativeDeps): Promise<void> {
+    const round = ++this.authRound;
+    this.startWay();
     this.updateState({ authMode: 'apikey', lastError: undefined });
+    const before = this.keyCheck;
+    let done!: () => void;
+    this.keyCheck = new Promise<void>((resolve) => { done = resolve; });
+    await before;
+    try {
+      await this.checkAndSaveKey(round, key, service, deps);
+    } finally {
+      done();
+    }
+  }
+
+  private async checkAndSaveKey(round: number, key: string, service: NativeKeyService, deps: FirstRunNativeDeps): Promise<void> {
+    if (round !== this.authRound) return; // Back was pressed while an earlier check finished
     this.noteSetupChoice('key');
     if (service !== 'openrouter' && !isDirectProvider(service)) {
       this.updateState({ lastError: 'That kind of key is not supported here.' });
       this.noteSetupFailure('keyunsupported');
       return;
     }
+    let id = 'openrouter';
+    let created = false;
+    // A key that did not go in leaves no half-made provider in Settings.
+    const undo = async () => { if (created) await deps.providers.remove(id).catch(() => { /* benign: an entry with no key answers nothing */ }); };
     try {
-      let id = 'openrouter';
       if (service !== 'openrouter') {
         const existing = (await deps.providers.list()).find((p) => p.type === service);
+        created = !existing;
         id = existing?.id ?? await deps.providers.upsert({ type: service, label: PROVIDERS[service].keyLabel, enabled: true });
       }
-      if (service === 'openrouter') {
-        // Check BEFORE saving: a refused key never lands, but one that cannot be checked is saved
-        // and setup continues, so an offline first run is not stranded.
-        const check = await deps.providers.testConnection(id, key.trim());
-        if (check.verdict === 'rejected' || (!check.ok && check.verdict !== 'unchecked')) {
-          this.updateState({ lastError: check.message });
-          this.noteSetupFailure(check.verdict === 'rejected' ? 'keyrejected' : 'keycheckfailed');
-          return;
-        }
-        await deps.providers.setKey(id, key.trim());
-      } else {
-        await deps.providers.setKey(id, key.trim());
-        const check = await deps.providers.testConnection(id);
-        if (!check.ok) {
-          this.updateState({ lastError: `Couldn't verify the key: ${check.message}` });
-          this.noteSetupFailure('keyunverified');
-          return;
-        }
+      // Check BEFORE saving: a refused key never lands, but one that cannot be checked is saved and setup
+      // continues, so an offline first run is not stranded.
+      const check = await deps.providers.testConnection(id, key.trim());
+      if (round !== this.authRound) return undo(); // Back was pressed
+      if (check.verdict === 'rejected' || (!check.ok && check.verdict !== 'unchecked')) {
+        await undo();
+        this.updateState({ lastError: check.message });
+        this.noteSetupFailure(check.verdict === 'rejected' ? 'keyrejected' : 'keycheckfailed');
+        return;
       }
+      await deps.providers.setKey(id, key.trim());
       log('INFO', 'first-run', 'API key setup succeeded', { service });
       this.finishNativeSetup({ setupProvider: id });
     } catch (err) {
+      await undo();
       const detail = err instanceof Error ? err.message : String(err);
       log('ERROR', 'first-run', 'API key setup failed', { service, detail });
       this.updateState({ lastError: `Couldn't save the key: ${detail}` });
@@ -583,6 +662,7 @@ export class FirstRunManager extends EventEmitter {
     const label = /^https?:\/\//i.test(name) ? 'Local endpoint' : name;
     let id: string | null = null;
     let created = false;
+    this.startWay();
     this.noteSetupChoice('local');
     try {
       const existing = (await deps.providers.list()).find((p) => p.type === 'openai-compatible' && p.baseUrl === url);
@@ -610,7 +690,8 @@ export class FirstRunManager extends EventEmitter {
   /** A download from the local setup card finishes setup: the app opens and keeps downloading (the band
    *  reads the record written here). Only on the sign-in step, and only the first download. */
   async handleSetupDownloadProgress(p: DownloadProgress, deps: FirstRunNativeDeps): Promise<void> {
-    if (this.setupDownloadClaimed || this.state.currentStep !== 'AUTHENTICATE' || p.state !== 'downloading') return;
+    // Bytes, not the start event: a download the server refuses must leave setup where it is.
+    if (this.setupDownloadClaimed || this.state.currentStep !== 'AUTHENTICATE' || p.state !== 'downloading' || p.receivedBytes <= 0) return;
     this.setupDownloadClaimed = true;
     this.noteSetupChoice('download');
     let label = p.repo.split('/').pop() ?? p.repo;
@@ -623,9 +704,7 @@ export class FirstRunManager extends EventEmitter {
     } catch (err) {
       log('WARN', 'first-run', 'Could not record the setup download', { error: String(err) });
     }
-    if (!deps.engine.installed()) {
-      void deps.engine.install().catch((err) => log('WARN', 'first-run', 'Model runner install failed', { error: String(err) }));
-    }
+    void ensureSetupRunner(deps.engine);
     log('INFO', 'first-run', 'Local model download started — finishing setup', { repo: p.repo, quant: p.quant });
     this.finishNativeSetup({ authMode: 'local', setupProvider: 'local' });
   }
@@ -633,6 +712,8 @@ export class FirstRunManager extends EventEmitter {
   /** Opens the browser through ChatGptAuth and waits. Never sees a token. */
   async handleChatGptLogin(auth: ChatGptSignInAuth): Promise<void> {
     const round = ++this.authRound;
+    this.lastWay = () => this.handleChatGptLogin(auth);
+    this.startWay();
     this.noteSetupChoice('chatgpt');
     this.updateState({ authMode: 'chatgpt', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     this.updatePrereq('auth', { status: 'installing' });
@@ -645,6 +726,7 @@ export class FirstRunManager extends EventEmitter {
   /** Waits for OpenRouter's sign-in, which checks and saves the key itself. Never sees the key. */
   async handleOpenRouterLogin(auth: OpenRouterSignInAuth): Promise<void> {
     const round = ++this.authRound;
+    this.startWay();
     this.noteSetupChoice('openrouter');
     this.updateState({ authMode: 'openrouter', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     if (await this.stoppedForNoInternet(round)) return;
@@ -656,6 +738,7 @@ export class FirstRunManager extends EventEmitter {
    *  Google's page and this waits. Never sees a token. */
   async handleAntigravityLogin(auth: AntigravitySignInAuth): Promise<void> {
     const round = ++this.authRound;
+    this.startWay();
     this.noteSetupChoice('antigravity');
     this.updateState({ authMode: 'antigravity', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     const finished = { authMode: 'antigravity' as const };
@@ -710,6 +793,12 @@ export class FirstRunManager extends EventEmitter {
   /** The wait screen's Cancel: back to the sign-in choices, with no error line. */
   async cancelAuth(): Promise<void> {
     const mode = this.state.authMode;
+    // The key page's Back: drop its refusal line, and whatever check is still out.
+    if (mode === 'apikey') {
+      this.authRound++;
+      this.updateState({ authMode: 'none', lastError: undefined });
+      return;
+    }
     if (mode !== 'oauth' && mode !== 'chatgpt' && mode !== 'openrouter' && mode !== 'antigravity') return;
     this.authRound++;
     const signIn = this.activeSignIn;
@@ -728,6 +817,10 @@ export class FirstRunManager extends EventEmitter {
 
   /** Clear errors, reset failed prerequisites to 'waiting', and re-run. */
   async retry(): Promise<void> {
+    // On the sign-in step the failed thing is a way in; run() would only clear the card.
+    const again = this.state.currentStep === 'AUTHENTICATE'
+      && this.state.prerequisites.some((p) => p.status === 'failed' && (p.name === 'claude' || p.name === 'node' || p.name === 'auth'))
+      ? this.lastWay : null;
     this.updateState({ lastError: undefined });
 
     for (const prereq of this.state.prerequisites) {
@@ -736,6 +829,16 @@ export class FirstRunManager extends EventEmitter {
       }
     }
 
+    if (again) await again();
+    else await this.run();
+  }
+
+  /** Offline, no admin rights or a closed password window must not end setup: only the features that use Git wait for it. */
+  async continueWithoutGit(): Promise<void> {
+    if (this.running || this.state.prerequisites.find((p) => p.name === 'git')?.status !== 'failed') return;
+    this.updateState({ gitSkipped: true, lastError: undefined });
+    this.updatePrereq('git', { status: 'skipped', error: undefined });
+    this.noteSetupChoice('nogit');
     await this.run();
   }
 
@@ -751,9 +854,10 @@ export class FirstRunManager extends EventEmitter {
   }
 
   /** Force the state machine to a specific step (e.g., re-trigger auth from normal mode) */
-  forceStep(step: FirstRunStep): void {
+  forceStep(step: FirstRunStep, opts: { reopened?: boolean } = {}): void {
     this.state = this.defaultState();
     this.state.currentStep = step;
+    this.state.reopened = opts.reopened;
     if (step === 'AUTHENTICATE' || step === 'LAUNCH_WIZARD') {
       for (const p of this.state.prerequisites) {
         if (p.name !== 'auth') p.status = 'installed';
@@ -783,6 +887,7 @@ export class FirstRunManager extends EventEmitter {
   private updateState(updates: Partial<FirstRunState>): void {
     // `lastErrorOffline` describes the current lastError only: any other write to lastError retires it.
     if ('lastError' in updates && !('lastErrorOffline' in updates)) updates = { ...updates, lastErrorOffline: undefined };
+    if ('lastError' in updates && !('stopReason' in updates)) updates = { ...updates, stopReason: undefined };
     Object.assign(this.state, updates);
     this.saveState();
     this.emitState();

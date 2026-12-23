@@ -69,6 +69,8 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
     return switchSessionModel(sessionId, alias, true);
   }, [sessionId, switchSessionModel]);
 
+  // With a popup open the key is the popup's (Space presses its button), not the hidden chat's. Same rule as
+  // Shift+Tab (usePermissionCycling): a floating card beside the chat only counts with focus inside it.
   const popupOpen = usePopupOpen();
   useEffect(() => {
     // One switch per press. Tracked here as well as e.repeat, which Linux does not reliably set.

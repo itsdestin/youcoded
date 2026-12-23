@@ -15,6 +15,7 @@ import * as zlib from 'zlib';
 import * as electron from 'electron';
 import { formatBytes } from '../../shared/format-bytes';
 import type { DigestPin, VoiceArchive } from './voice-pin';
+import { VOICE_NO_SPACE_START } from '../../shared/voice-types';
 import { fetchToFile, type OpenWrite } from '../download-stream';
 import { fileDigest } from '../file-digest';
 import {
@@ -75,6 +76,15 @@ interface CompleteMarker {
   archiveDigest?: string;
 }
 
+const shared = new Map<string, VoiceAssets>();
+/** The app's one installer for a data folder. Voice typing and Read aloud must use the same one, or their
+ *  downloads cannot see each other. `fetchImpl` is for tests. */
+export function sharedVoiceAssets(userDataPath: string, fetchImpl?: VoiceFetch): VoiceAssets {
+  let assets = shared.get(userDataPath);
+  if (!assets) shared.set(userDataPath, (assets = new VoiceAssets(userDataPath, fetchImpl)));
+  return assets;
+}
+
 export class VoiceAssets {
   private fetchImpl: VoiceFetch;
 
@@ -86,6 +96,8 @@ export class VoiceAssets {
     /** Test seam; after `unpack`, which tests pass third. */
     private openWrite: OpenWrite = fs.createWriteStream,
     private stallMs = 60_000,
+    /** Waits before trying a failed download again. */
+    private retryDelaysMs: number[] = [1_000, 4_000, 10_000],
   ) {
     this.fetchImpl = fetchImpl ?? defaultFetch;
   }
@@ -114,8 +126,13 @@ export class VoiceAssets {
   }
 
   private fileSetInFlight = new Map<string, Promise<void>>();
-  /** One at a time: sets share the runtime and delete each other's scratch. */
-  private fileSetTurn: Promise<unknown> = Promise.resolve();
+  /** Every install takes its turn here, voice typing's too: they share the runtime folder, its archive and scratch. */
+  private turn: Promise<unknown> = Promise.resolve();
+  private inTurn<T>(run: () => Promise<T>): Promise<T> {
+    const p = this.turn.then(run);
+    this.turn = p.catch(() => {}); // benign: the next install only waits for this one to end; its own caller got the error
+    return p;
+  }
 
   /** Overridable to test a full disk. */
   protected async freeBytes(dir: string): Promise<number> {
@@ -135,15 +152,8 @@ export class VoiceAssets {
   async installFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void): Promise<void> {
     const running = this.fileSetInFlight.get(set.id);
     if (running) return running;
-    const turn = this.fileSetTurn;
-    const p = (async () => {
-      await turn;
-      // Wait for voice typing's install: they share the runtime folder and scratch.
-      await this.inFlight?.catch(() => {}); // benign: waiting for the earlier install to settle; its own caller already got its error
-      await this.runInstallFileSet(set, onProgress);
-    })().finally(() => this.fileSetInFlight.delete(set.id));
+    const p = this.inTurn(() => this.runInstallFileSet(set, onProgress)).finally(() => this.fileSetInFlight.delete(set.id));
     this.fileSetInFlight.set(set.id, p);
-    this.fileSetTurn = p.catch(() => {}); // benign: the next install only waits for this one to end; its own caller got the error
     return p;
   }
 
@@ -232,8 +242,7 @@ export class VoiceAssets {
       onProgress({ phase: 'ready' });
     } catch (e: unknown) {
       // A disk filling mid-download reads like the pre-check.
-      const full = (e as { code?: string })?.code === 'ENOSPC' || /ENOSPC/.test(e instanceof Error ? e.message : String(e));
-      const err = full ? new Error(noSpaceMessage(totalBytes)) : e;
+      const err = isDiskFull(e) ? new Error(noSpaceMessage(totalBytes)) : e;
       onProgress({ phase: 'error', message: err instanceof Error ? err.message : String(err) });
       throw err;
     } finally {
@@ -266,8 +275,7 @@ export class VoiceAssets {
   /** Idempotent; a concurrent call joins. */
   async install(onProgress: (p: VoiceAssetProgress) => void): Promise<InstalledVoiceAssets> {
     if (this.inFlight) return this.inFlight;
-    // Wait for a read-aloud install: one runtime folder.
-    this.inFlight = (async () => { await Promise.allSettled([...this.fileSetInFlight.values()]); return this.runInstall(onProgress); })().finally(() => { this.inFlight = null; });
+    this.inFlight = this.inTurn(() => this.runInstall(onProgress)).finally(() => { this.inFlight = null; });
     return this.inFlight;
   }
 
@@ -292,7 +300,20 @@ export class VoiceAssets {
     const modelFinal = this.modelRoot();
     fs.mkdirSync(root, { recursive: true });
 
-    const totalBytes = totalDownloadBytes(runtime);
+    // Read aloud may have installed the runtime already.
+    const needRuntime = !this.isComplete(runtimeFinal);
+    const totalBytes = totalDownloadBytes(runtime) - (needRuntime ? 0 : runtime.bytes + VOICE_WRAPPERS.bytes);
+    // Check space up front, as Read aloud does; what is already part-downloaded needs no more room.
+    const have = await Promise.all(
+      [...(needRuntime ? [runtime.npmPackage, VOICE_WRAPPERS.npmPackage].map((n) => `${n}-${SHERPA_VERSION}.tgz`) : []), ...VOICE_MODEL_FILES.map((f) => f.name)]
+        .map((name) => fsp.stat(path.join(root, `${name}.download`)).then((st) => st.size, () => 0)));
+    const needed = totalBytes - have.reduce((n, b) => n + b, 0);
+    const free = await this.freeBytes(root).catch(() => Infinity);
+    if (free < needed) {
+      const message = noSpaceMessage(needed);
+      onProgress({ phase: 'error', message });
+      throw new Error(message);
+    }
     let carried = 0; // bytes from earlier archives; keeps the bar monotonic
     const report = (receivedInThisArchive: number) => {
       const receivedBytes = carried + receivedInThisArchive;
@@ -312,10 +333,12 @@ export class VoiceAssets {
     }));
 
     try {
-      await this.getVerified(runtime, runtimeArchive, report);
-      carried += runtime.bytes;
-      await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report);
-      carried += VOICE_WRAPPERS.bytes;
+      if (needRuntime) {
+        await this.getVerified(runtime, runtimeArchive, report);
+        carried += runtime.bytes;
+        await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report);
+        carried += VOICE_WRAPPERS.bytes;
+      }
       for (const { file, dest } of modelDownloads) {
         await this.getVerified(
           { label: `the speech model's ${file.name}`, url: file.url, digest: file.digest, bytes: file.bytes, requiredRelPaths: [] },
@@ -329,16 +352,18 @@ export class VoiceAssets {
 
       // Runtime: both tarballs are rooted at `package/`, so wrappers' require of
       // './sherpa-onnx.node' resolves. Order matters: the wrapper's package.json wins.
-      const runtimePartial = `${runtimeFinal}.unpacking`;
-      fs.rmSync(runtimePartial, { recursive: true, force: true });
-      fs.mkdirSync(runtimePartial, { recursive: true });
-      await unpackTarGz(runtimeArchive, runtimePartial);
-      await unpackTarGz(wrapperArchive, runtimePartial);
-      requireLayout(runtimePartial, runtime.requiredRelPaths, 'speech runtime');
-      requireLayout(runtimePartial, VOICE_WRAPPERS.requiredRelPaths, 'speech runtime');
-      writeMarkerAndRename(runtimePartial, runtimeFinal, [
-        ...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths,
-      ]);
+      if (needRuntime) {
+        const runtimePartial = `${runtimeFinal}.unpacking`;
+        fs.rmSync(runtimePartial, { recursive: true, force: true });
+        fs.mkdirSync(runtimePartial, { recursive: true });
+        await unpackTarGz(runtimeArchive, runtimePartial);
+        await unpackTarGz(wrapperArchive, runtimePartial);
+        requireLayout(runtimePartial, runtime.requiredRelPaths, 'speech runtime');
+        requireLayout(runtimePartial, VOICE_WRAPPERS.requiredRelPaths, 'speech runtime');
+        writeMarkerAndRename(runtimePartial, runtimeFinal, [
+          ...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths,
+        ]);
+      }
 
       // The model files only need moving; renames are atomic.
       const modelPartial = `${modelFinal}.unpacking`;
@@ -356,10 +381,10 @@ export class VoiceAssets {
       onProgress({ phase: 'ready' });
       return this.paths();
     } catch (e: unknown) {
-      // The real reason; the card prints it verbatim.
-      const message = e instanceof Error ? e.message : String(e);
-      onProgress({ phase: 'error', message });
-      throw e;
+      // The real reason; the card prints it verbatim. A disk filling mid-download reads like the pre-check.
+      const err = isDiskFull(e) ? new Error(noSpaceMessage(totalBytes)) : e;
+      onProgress({ phase: 'error', message: err instanceof Error ? err.message : String(err) });
+      throw err;
     } finally {
       // Scratch goes; partial downloads stay for resume.
       fs.rmSync(`${runtimeFinal}.unpacking`, { recursive: true, force: true });
@@ -367,15 +392,30 @@ export class VoiceAssets {
     }
   }
 
-  /** Download (resumable) and check the pin before unpacking. */
+  /** Download (resumable) and check the pin before unpacking. A dropped connection, a stall or a busy server is
+   *  tried again from where it stopped; a wrong fingerprint is fetched once more from the start. */
   private async getVerified(
     archive: VoiceArchive, dest: string, report: (received: number) => void,
   ): Promise<void> {
-    await this.download(archive, dest, report);
-    const actual = await fileDigest(dest, archive.digest);
-    if (actual !== archive.digest.digest) {
+    let hiccups = 0;
+    let refetched = false;
+    for (;;) {
+      let status = 0;
+      let actual: string;
+      try {
+        const short = await this.download(archive, dest, report, (s) => { status = s; });
+        actual = await fileDigest(dest, archive.digest);
+        if (actual === archive.digest.digest) return;
+        // Ended before the length the server gave: the part-file is good so far, so the next request resumes it.
+        if (short) throw new Error(`Could not download ${archive.label}: the connection ended before the whole file arrived.`);
+      } catch (e) {
+        if (hiccups >= this.retryDelaysMs.length || !worthRetrying(e, status)) throw e;
+        await new Promise((r) => setTimeout(r, this.retryDelaysMs[hiccups++]));
+        continue;
+      }
       // Or a corrupt file is "resumed" forever.
       fs.rmSync(dest, { force: true });
+      if (!refetched) { refetched = true; continue; }
       throw new Error(
         `${capitalise(archive.label)} did not download correctly — its ${describeDigest(archive.digest)} `
         + `should be ${archive.digest.digest} but the downloaded file is ${actual}. `
@@ -386,8 +426,8 @@ export class VoiceAssets {
 
   /** Range resume; npm and GitHub both support it. */
   private async download(
-    archive: VoiceArchive, dest: string, report: (received: number) => void,
-  ): Promise<void> {
+    archive: VoiceArchive, dest: string, report: (received: number) => void, onHttpError: (status: number) => void,
+  ): Promise<boolean> {
     let start = 0;
     try { start = fs.statSync(dest).size; } catch { /* no partial file yet */ }
 
@@ -395,26 +435,39 @@ export class VoiceAssets {
     // and restarts from zero).
     if (start >= archive.bytes) {
       const good = await digestMatches(dest, archive.digest);
-      if (good) { report(archive.bytes); return; }
+      if (good) { report(archive.bytes); return false; }
       fs.rmSync(dest, { force: true }); // fetchToFile then starts from zero
     }
 
     // Range/416/restart live in download-stream.ts. The net-failure wrapper applies
     // only to the fetch call; the pre-check above re-fetches corrupt files silently.
-    await fetchToFile({
+    let expected: number | null = null;
+    const { bytes } = await fetchToFile({
       fetchImpl: this.fetchImpl, url: archive.url, dest, openWrite: this.openWrite,
       // Downloads take turns, so a silent stall would block all later ones.
       stall: { ms: this.stallMs, message: `Could not download ${archive.label}: nothing arrived for a minute. Try again; it carries on from where it stopped.` },
       errors: {
-        http: (status) => `Could not download ${archive.label}: the server responded with HTTP ${status}.`,
+        http: (status) => { onHttpError(status); return `Could not download ${archive.label}: the server responded with HTTP ${status}.`; },
         empty: () => `Could not download ${archive.label}: the server sent an empty response.`,
         network: (e) => `Could not download ${archive.label}: ${networkReason(e)}`,
       },
-      onProgress: (received) => report(received),
+      onProgress: (received, total) => { expected = total; report(received); },
     });
+    return expected !== null && bytes < expected;
   }
 }
 
+
+// Follows `cause`: download-stream.ts wraps a full disk in its own sentence, which voice replaces with its own.
+const isDiskFull = (e: unknown): boolean => (e as { code?: string })?.code === 'ENOSPC' || /ENOSPC/.test(e instanceof Error ? e.message : String(e))
+  || (e instanceof Error && e.cause !== undefined && isDiskFull(e.cause));
+
+/** Not a full or refused disk, and not an answer that would be the same next time (404 and other 4xx). */
+function worthRetrying(e: unknown, httpStatus: number): boolean {
+  const code = (e as { code?: string })?.code ?? '';
+  if (isDiskFull(e) || ['EDQUOT', 'EACCES', 'EPERM', 'EROFS'].includes(code)) return false;
+  return !httpStatus || httpStatus >= 500 || httpStatus === 408 || httpStatus === 429;
+}
 
 /** True if the file already matches the pin. */
 async function digestMatches(file: string, pin: DigestPin): Promise<boolean> {
@@ -429,7 +482,7 @@ function describeDigest(pin: DigestPin): string {
 
 /** One sentence for both the up-front check and mid-download. */
 function noSpaceMessage(neededBytes: number): string {
-  return `There is not enough free space on this computer for the voice. About ${formatBytes(neededBytes)} is needed.`;
+  return `${VOICE_NO_SPACE_START} on this computer for the voice. About ${formatBytes(neededBytes)} is needed.`;
 }
 function capitalise(s: string): string {
   return s.length > 0 ? s[0].toUpperCase() + s.slice(1) : s;
