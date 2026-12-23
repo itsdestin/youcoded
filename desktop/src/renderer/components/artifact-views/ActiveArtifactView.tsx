@@ -574,6 +574,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // The refused-quit prompt's Discard reaches the latest cancel.
   const cancelRef = useRef(handleCancel);
   cancelRef.current = handleCancel;
+  // …and so does its Save.
+  const saveRef = useRef(handleSave);
+  saveRef.current = handleSave;
 
   // ── Conflict resolution actions ──
   const resolveKeepMine = useCallback(() => {
@@ -644,7 +647,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', handler);
     // Listed and discardable in the refused-quit prompt (file name only).
-    const release = holdUnsavedEditor({ name: artifact.path.split(/[\\/]/).pop() || artifact.path, discard: () => cancelRef.current() });
+    const release = holdUnsavedEditor({ name: artifact.path.split(/[\\/]/).pop() || artifact.path, save: () => saveRef.current(), discard: () => cancelRef.current() });
     return () => { window.removeEventListener('beforeunload', handler); release(); };
   }, [dirty]);
 
