@@ -97,7 +97,7 @@ describe('copy a chat\'s project through two real services', () => {
   it('a folder already where the copy goes, answered "same project": the two are combined, nothing replaced, and sync goes both ways', async () => {
     folderA = path.join(path.dirname(folderA), `same-proj-${crypto.randomBytes(4).toString('hex')}`);
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'both.txt'), 'from A\n'); fs.writeFileSync(path.join(folderA, 'onlyA.txt'), 'a\n');
-    const { A, B } = await setup();
+    const { B } = await setup();
     const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
     const first = await settle(B.svc.fetchProjectFacts(CHAT), 'where it would go'); if (!first.ok) throw new Error(first.failure.reason);
     const dest = first.facts.destination;
