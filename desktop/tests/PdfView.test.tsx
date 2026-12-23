@@ -69,3 +69,20 @@ describe('PdfView', () => {
     await vi.waitFor(() => expect(renders[1].mock.calls.length).toBe(3));
   });
 });
+
+describe('PdfView page number', () => {
+  it('shows "of N", and jumps to the page a citation asked for', async () => {
+    PAGES = 12;
+    delete (globalThis as any).IntersectionObserver;
+    const { PdfView } = await import('../src/renderer/components/artifact-views/PdfView');
+    const { requestPdfPage } = await import('../src/renderer/components/artifact-views/pdf-page-request');
+    requestPdfPage('cited', 3);
+    render(<PdfView {...({ path: 'a.pdf', artifactId: 'cited', absolutePath: '/p/a.pdf', content: null, isEditable: false } as any)} />);
+    await screen.findByText('of 12');
+    await vi.waitFor(() => expect(screen.getByLabelText('Page number')).toHaveValue('3'));
+    // Typing a number and Enter jumps too.
+    fireEvent.change(screen.getByLabelText('Page number'), { target: { value: '9' } });
+    fireEvent.keyDown(screen.getByLabelText('Page number'), { key: 'Enter' });
+    await vi.waitFor(() => expect(screen.getByLabelText('Page number')).toHaveValue('9'));
+  });
+});

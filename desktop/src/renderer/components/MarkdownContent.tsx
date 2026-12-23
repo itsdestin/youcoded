@@ -8,6 +8,7 @@ import { visitParents } from 'unist-util-visit-parents';
 import { rehypeLinkTokens } from './rehype-link-tokens';
 import { rehypeFileLinks } from './rehype-file-links';
 import { Button } from './ui';
+import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 import { FilepathToken } from './FilepathToken';
 import { BareFileCode } from './BareFileCode';
 import { CONVERSATIONS_FENCE, parseConversationRefs } from '../../shared/chatsearch-refs';
@@ -189,13 +190,20 @@ const rehypePluginsStable: PluggableList = [
   rehypeMarkBlockCode,
   [rehypeLinkTokens, { filepaths: false }],
 ];
-const rehypePluginsWithFilepaths: PluggableList = [
+const filepathPlugins = (root?: string): PluggableList => [
   rehypeSafeDisclosures,
   rehypeHighlightShared,
   rehypeMarkBlockCode,
-  [rehypeLinkTokens, { filepaths: true }],
-  rehypeFileLinks, // `file://` links, only here: a click needs a session to resolve against
+  [rehypeLinkTokens, { filepaths: true, root }],
+  rehypeFileLinks, // links to files, only here: a click needs a session to resolve against
 ];
+// One stable array per chat folder, or every render would parse every message again.
+const filepathPluginsByRoot = new Map<string, PluggableList>();
+function rehypePluginsWithFilepaths(root = ''): PluggableList {
+  let plugins = filepathPluginsByRoot.get(root);
+  if (!plugins) filepathPluginsByRoot.set(root, plugins = filepathPlugins(root));
+  return plugins;
+}
 const rehypePluginsPreview: PluggableList = [
   [rehypeSafeDisclosures, { disclosures: false }],
   rehypeHighlightShared,
@@ -831,11 +839,13 @@ const GroupPage = React.memo(function GroupPage({ groups, startsPainted, rehypeP
   && a.groups.length === b.groups.length && a.groups.every((g, i) => g === b.groups[i]));
 
 export default React.memo(function MarkdownContent({ content, sessionId, preview, incremental, live = false, progressive = false, onProgressive }: Props) {
-  // Both plugin arrays are module constants. The filepath half needs a session to resolve a click.
+  // The chat's folder: a path under it may carry spaces.
+  const sessionCwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
+  // Stable plugin arrays. The filepath half needs a session to resolve a click.
   const rehypePlugins = preview
     ? rehypePluginsPreview
     : sessionId
-      ? rehypePluginsWithFilepaths
+      ? rehypePluginsWithFilepaths(sessionCwd)
       : rehypePluginsStable;
 
   const components = useMemo(() => {
@@ -853,10 +863,12 @@ export default React.memo(function MarkdownContent({ content, sessionId, preview
         // Inside a code block a chip would break the monospace grid, so the underline variant keeps the path as written.
         const inCode = (p['data-in-code'] ?? props['data-in-code']) !== undefined;
         const raw = (p['data-raw'] as string) ?? props['data-raw'] ?? path;
+        // The page a PDF citation asks for.
+        const page = Number(p['data-page'] ?? props['data-page']) || undefined;
         if (inCode) {
-          return <FilepathToken path={path} sessionId={sessionId} variant="inline" label={raw} />;
+          return <FilepathToken path={path} sessionId={sessionId} page={page} variant="inline" label={raw} />;
         }
-        return <FilepathToken path={path} sessionId={sessionId} />;
+        return <FilepathToken path={path} sessionId={sessionId} page={page} />;
       },
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps

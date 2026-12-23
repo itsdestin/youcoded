@@ -11,6 +11,8 @@ interface Props {
   variant?: 'pill' | 'inline';
   /** Text for the 'inline' variant. Defaults to the basename. */
   label?: string;
+  /** Open a PDF at this page (a citation's `#page=N`). */
+  page?: number;
 }
 
 // Inline SVG so the icon inherits currentColor.
@@ -47,7 +49,7 @@ function resolveForMenu(p: string, cwd?: string): string {
   return p;
 }
 
-export function FilepathToken({ path, sessionId, variant = 'pill', label }: Props) {
+export function FilepathToken({ path, sessionId, variant = 'pill', label, page }: Props) {
   // Optional: rendered without ArtifactProvider too, where a click is a no-op.
   // Narrow selector: only this session's cwd.
   const sessionCwd = useArtifactSelectorOptional((s) => s.sessionCwd?.[sessionId]);
@@ -58,7 +60,7 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label }: Prop
 
   // Shared with DeliverablesCard.
   const openFile = useOpenFilepath(sessionId);
-  const onClick = () => { void openFile(path); };
+  const onClick = () => { void openFile(path, page ? { page } : undefined); };
 
   if (variant === 'inline') {
     return (

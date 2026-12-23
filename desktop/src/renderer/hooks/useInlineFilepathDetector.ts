@@ -14,7 +14,7 @@ const PATH_RE = /(?:^|(?<=\s|[\(\[\{,'"\`>]))((?:[a-zA-Z]:[\\/]|~[\\/]|\.{1,2}[\
 
 // Protocol-less domains would pill as bare-relative paths. A short TLD list, so dotted
 // folders like `docs.old/` still work.
-const DOMAIN_FIRST_SEGMENT_RE = /^(?:[\w-]+\.)+(?:com|org|net|io|dev|ai|co|app|edu|gov|me|us|uk)$/i;
+export const DOMAIN_FIRST_SEGMENT_RE = /^(?:[\w-]+\.)+(?:com|org|net|io|dev|ai|co|app|edu|gov|me|us|uk)$/i;
 
 // Extensionless files. A closed, case-sensitive list (an open rule pills `and/or`); same
 // at-least-one-folder rule.
@@ -63,9 +63,39 @@ export interface FilepathMatch {
   end: number;
 }
 
-export function detectFilepaths(text: string): FilepathMatch[] {
-  // Spaced whole-line paths win overlaps, or the plain rule pills a tail of the line.
-  const out: FilepathMatch[] = spacedLinePaths(text);
+// A path INSIDE the chat's folder may carry spaces mid-sentence: the folder marks where it starts, so it is not
+// ambiguous there. A name never starts or ends with a space; the lazy quantifiers stop at the first ".ext".
+const WORDS = String.raw`[^\s\\/<>"|*?\x60:]+(?: +[^\s\\/<>"|*?\x60:]+)*?`;
+const UNDER_ROOT_RE = new RegExp(
+  String.raw`^(?:${WORDS}[\\/])*?${WORDS}\.(?=[a-zA-Z0-9]{0,7}[a-zA-Z])([a-zA-Z0-9]{1,8})(?=$|[\s\)\]\},'"\x60<:;]|[.!?](?:\s|$))`,
+);
+// One path's worth of text, so a long line cannot make the match backtrack far.
+const PATH_MAX_CHARS = 400;
+
+function pathsUnderRoot(text: string, root: string): FilepathMatch[] {
+  const base = root.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (base.length < 2) return [];
+  const flat = text.replace(/\\/g, '/');
+  const needle = `${base}/`;
+  const out: FilepathMatch[] = [];
+  for (let at = flat.indexOf(needle); at !== -1; at = flat.indexOf(needle, at + 1)) {
+    if (out.length > 0 && at < out[out.length - 1].end) continue;
+    const from = at + needle.length;
+    const m = UNDER_ROOT_RE.exec(text.slice(from, from + PATH_MAX_CHARS));
+    if (!m || !looksLikeExtension(m[1])) continue;
+    const end = from + m[0].length;
+    out.push({ path: text.slice(at, end), start: at, end });
+  }
+  return out;
+}
+
+export function detectFilepaths(text: string, root?: string): FilepathMatch[] {
+  // Spaced paths (under the chat's folder, or a whole line) win overlaps, or the plain rule pills a tail of them.
+  const under = root ? pathsUnderRoot(text, root) : [];
+  const out: FilepathMatch[] = under.length === 0 ? spacedLinePaths(text) : [
+    ...under,
+    ...spacedLinePaths(text).filter((p) => !under.some((u) => p.start < u.end && u.start < p.end)),
+  ].sort((a, b) => a.start - b.start);
   // A forward pointer, not `out.some` per match (quadratic on a pasted log): every pass yields
   // increasing, non-overlapping matches.
   const spaced = out.slice();
