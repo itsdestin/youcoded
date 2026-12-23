@@ -136,3 +136,29 @@ describe('the last screen only promises a tour that will happen', () => {
     expect(screen.queryByText(promise)).toBeNull();
   });
 });
+
+describe('Enter submits setup’s two text fields', () => {
+  it('the API key, once, however often it is pressed', async () => {
+    const submitApiKey = vi.fn(() => new Promise<void>(() => {}));
+    await view({ authMode: 'apikey' }, { submitApiKey });
+    const box = screen.getByLabelText('API key');
+    fireEvent.change(box, { target: { value: 'sk-ant-api03-abcdefgh' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(submitApiKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('a local app’s address', async () => {
+    const connectLocalApp = vi.fn(async () => ({ ok: true }));
+    await view({}, { connectLocalApp });
+    (window as any).claude.models = { detectEndpoints: async () => [] };
+    fireEvent.click(screen.getByText('Free, on this computer'));
+    fireEvent.click(screen.getByRole('button', { name: 'Use a local model' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use an app on this computer' }));
+    await act(async () => {});
+    const box = screen.getByLabelText('Enter the address for your local endpoint');
+    fireEvent.change(box, { target: { value: 'http://localhost:11434' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:11434', 'http://localhost:11434');
+  });
+});

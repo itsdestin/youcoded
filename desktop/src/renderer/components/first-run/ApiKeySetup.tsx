@@ -16,7 +16,7 @@ export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit
   // The check can take seconds on a slow connection; without this people press again.
   const [checking, setChecking] = useState(false);
   const submit = async () => {
-    if (!keyService) return;
+    if (!keyService || checking) return;
     setChecking(true);
     try { await onSubmit(apiKey, keyService); } finally { setChecking(false); }
   };
@@ -38,6 +38,7 @@ export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit
         placeholder="Paste your API key"
         value={apiKey}
         onChange={(e) => setApiKey(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit(); }}
       />
       {recognised && (
         <p className="text-xs text-fg-dim text-center">{KEY_SERVICE_LABEL[recognised]} key</p>

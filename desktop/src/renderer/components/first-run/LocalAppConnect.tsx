@@ -94,6 +94,7 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
           placeholder="http://localhost:8080/v1"
           value={address}
           onChange={(e) => { setAddress(e.target.value); setAddressError(null); }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && address.trim()) connectAddress(); }}
         />
         {addressError && <FieldError as="p">{addressError}</FieldError>}
         <p className="text-2xs text-fg-muted">
