@@ -1,6 +1,8 @@
 // A new computer has no Git when the app starts, so the built-in skills cannot be fetched at launch. They must be
 // fetched again when setup ends, or the whole first session is without them.
 import { EventEmitter } from 'events';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BUNDLED_PLUGIN_IDS } from '../src/shared/bundled-plugins';
 
@@ -71,5 +73,13 @@ describe('built-in skills after first setup', () => {
     await Promise.all([p.ensureBundledPluginsInstalled(), p.ensureBundledPluginsInstalled()]);
     expect(most).toBe(1);
     expect(inst.installPlugin).toHaveBeenCalledTimes(BUNDLED_PLUGIN_IDS.length);
+  });
+});
+
+// The two boot paths are too big to run here; dropping either call would leave the tests above green.
+describe('both boot paths ask for it', () => {
+  it.each(['main/main.ts', 'main/headless/headless-boot.ts'])('%s wires the first wizard and the reopened one', (file) => {
+    const source = readFileSync(join(__dirname, '../src', file), 'utf8');
+    expect(source.match(/installBuiltInsWhenSetupEnds\(\w+, skillProvider\)/g)).toHaveLength(2);
   });
 });
