@@ -783,7 +783,9 @@ describe('Browser, live', () => {
       await vi.waitFor(async () => {
         await page.evaluate(() => { document.body.style.background = `#${Math.floor(Math.random() * 900 + 100)}`; });
         const g = frames.filter((x) => x.width === 600).at(-1);
-        expect(g && jpegWidth(Buffer.from(g.data, 'base64'))).toBe(1200);
+        // The message is for the Mac runner, where this stalls and nobody can watch: what did arrive, and what the page is.
+        const seen = `frames ${frames.length}, last ${frames.slice(-6).map((x) => `${x.width}:${jpegWidth(Buffer.from(x.data, 'base64'))}`).join(' ')}, page ${await page.evaluate(() => `${window.innerWidth}x${window.devicePixelRatio}`)}`;
+        expect(g && jpegWidth(Buffer.from(g.data, 'base64')), seen).toBe(1200);
       }, { timeout: 15_000 });
     } finally {
       service.off('frame', onFrame);
