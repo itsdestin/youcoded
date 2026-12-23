@@ -103,3 +103,19 @@ describe('Add a page', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 });
+
+describe('adding on a device that cannot open someone else\'s page', () => {
+  afterEach(() => { delete (window as { __PLATFORM__?: string }).__PLATFORM__; });
+  it('says so before Add on the Android app, and only there', async () => {
+    const words = 'This page comes from someone else. For now it can only be opened on your computer.';
+    setup({ inspect: async () => ok() });
+    await toConfirm();
+    expect(screen.queryByText(words)).toBeNull();
+    cleanup();
+    (window as { __PLATFORM__?: string }).__PLATFORM__ = 'android';
+    setup({ inspect: async () => ok() });
+    await toConfirm();
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled();
+  });
+});

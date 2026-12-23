@@ -19,7 +19,7 @@ import { useAppBackButton } from './hooks/useAppBackButton';
 import { useHostStatusData } from './hooks/useHostStatusData';
 import { useChatFeeds } from './hooks/useChatFeeds';
 import { useArtifactFeeds } from './hooks/useArtifactFeeds';
-import { arriving, matchModelAlias, matchPermissionMode } from './state/session-registry';
+import { arriving, matchModelAlias, matchPermissionMode, type EndedInfo } from './state/session-registry';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
@@ -65,6 +65,7 @@ import { DevWindowLabel } from './components/DevWindowLabel';
 
 import ErrorBoundary from './components/ErrorBoundary';
 import { Button, ErrorState, LoadingState, StatusStrip } from './components/ui';
+import { ConnectionStrip } from './components/ConnectionStrip';
 import ViewToggleHint from './components/ViewToggleHint';
 import { runLeaseTakeoverGate } from './state/resume-lease-gate';
 import { createDrawerFilterStore } from './state/drawer-filter-store';
@@ -116,7 +117,7 @@ import CommandDrawer from './components/CommandDrawer';
 import { TerminalScrollButtons } from './components/TerminalToolbar';
 import { InitializingCover } from './components/InitializingCover';
 import { composerDisabled, composerDisabledReason, usePendingPromptActive, startedIds, announcedAsStarted } from './state/startup-dialog-store';
-import MovedGate from './components/MovedGate';
+import MovedGate, { EndedGate } from './components/MovedGate';
 import { readBuddyStyle } from './components/BuddyStyleRow';
 import QuitSessionsPrompt from './components/QuitSessionsPrompt';
 import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
@@ -147,7 +148,8 @@ import { deferredScreen } from './components/deferred-screen';
 import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
 import FloatingNotices from './components/FloatingNotices';
-import { showRoutineToast } from './state/floating-notices';
+import { showRoutineToast, showNeedsYou, closeNeedsYou } from './state/floating-notices';
+import { plainMessage } from './utils/ipc-error';
 import type { ScreenNoticeData } from './components/ScreenNotice';
 import { BugReportPopup } from './components/development/BugReportPopup';
 import { AgyStartError } from './components/AgyStartError';
@@ -159,7 +161,7 @@ import { agyErrorCopy } from './utils/agy-error-copy';
 import { reportAgyFailure } from './state/agy-sign-in-retry';
 import { AgyNoticeDeclined, createWithAgyNotice, gateAgyNotice, type StartAnswer } from './state/agy-notice';
 import { AgyNoticeDialog } from './components/AgyNoticeDialog';
-import { reconcilePending, confirmPending } from './state/pending-action';
+import { reconcilePending, confirmPending, isPending } from './state/pending-action';
 import { refusedWhileDisconnected } from './state/not-connected';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
 import { useTakeoverPrompts } from './hooks/use-takeover-prompts';
@@ -226,6 +228,8 @@ const LibraryScreen = deferredScreen(() => import('./components/library/LibraryS
 /** Screens rendered only while open: fetched ahead once screens may load, so the first open is not a download. */
 const OPENED_ON_DEMAND = [GamePanel, MarketplaceScreen, LibraryScreen];
 
+const startFailedText = (why: string) => (why ? `Couldn't start the session: ${why}` : "Couldn't start the session.");
+
 function AppInner() {
   // Dev-only: counts AppInner's own renders (see AppInnerProfiler). No deps, so a child re-rendering by itself is not counted.
   // The hook call is unconditional (rules of hooks).
@@ -239,7 +243,7 @@ function AppInner() {
   // registry.get(), which is current; the render reads the fields below.
   const [chats, registry] = useSessionRegistry();
   const { sessions, views: viewModes, permissionModes, nativeModes: nativePermissionModes, models: sessionModels,
-    started: initializedSessions, quiet: quietStarts, moved: movedSessions } = chats;
+    started: initializedSessions, quiet: quietStarts, moved: movedSessions, ended: endedSessions } = chats;
   // A past chat opened on the phone (state/past-chat-reader.ts): a renderer-only tab drawn by the real chat
   // screen, kept out of `sessions` (so out of the session lists, restore and every count). `resuming` from the
   // first Send until the restarted session takes its timeline over (adoptPastTab).
@@ -715,7 +719,7 @@ function AppInner() {
       if (info.provider === 'native') registry.askNativeMode(info.id);
     });
 
-    const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null) => {
+    const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null, resume?: EndedInfo['resume']) => {
       forgetNativeStartup(id);
       const refused = unansweredRef.current.get(id);
       unansweredRef.current.delete(id);
@@ -738,6 +742,16 @@ function AppInner() {
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
       forgetAgySide(id); // WHY: a resumed Antigravity chat reuses this id and must not show this one's commands/mode/usage
+      // A chat that crashed or could not start stays, to say so and offer a way back. A shell tab's code is only its last
+      // command's, and a chat the person is closing just goes.
+      const crashed = exitCode !== 0 ? registry.get().sessions.find((s) => s.id === id) : undefined;
+      if (crashed && crashed.provider !== 'shell' && !isPending(`close:${id}`)) {
+        const messages = chatStore.getState().get(id)?.timeline ?? [];
+        const talked = !!crashed.resumeSessionId || messages.some((e) => e.kind === 'user');
+        registry.dispatch({ type: 'ended', id, info: { talked, readable: messages.length > 0, resume } });
+        forgetPendingSwitch(id);
+        return;
+      }
       const remaining = registry.get().sessions.filter((s) => s.id !== id);
       registry.dispatch({ type: 'remove', id });
       // Auto-switch to another session when closing the active one
@@ -1406,15 +1420,18 @@ function AppInner() {
       // Never a silent return to the empty screen.
       setStartingSession(false);
       if (err instanceof AgyNoticeDeclined) return 'declined'; // the person's own Cancel: no chat, no error, and the form that asked comes back
-      // WHY the notice instead of setStartFailed when other chats are open: the in-place AgyStartError is drawn only on the empty screen, so
-      // setting it here would leave a stale error that appears when the LAST chat is later closed. An Antigravity start failure (not installed,
-      // signed out ...) must still not vanish silently behind a chat that is already open.
+      // WHY a notice when other chats are open: the in-place error is drawn only on the empty screen, so setting it here would say
+      // nothing now and leave a stale error for when the LAST chat is closed.
       const agy = agyErrorCopy(err?.message);
-      const otherChatsOpen = !!agy && registry.get().sessions.length > 0;
+      const why = err?.message ? plainMessage(err) : '';
       // WHY startArgs and not whatever startArgsRef holds by now: another chat may have been started while this one was still starting, and
       // "again" must mean the chat that failed.
-      if (!otherChatsOpen) { startArgsRef.current = startArgs; setStartFailed(err?.message ? String(err.message) : ''); }
-      if (agy && otherChatsOpen) reportAgyFailure({ copy: agy, retry: () => { setStartFailed(null); void (createSession as any)(...startArgs!); } });
+      const again = () => { setStartFailed(null); void (createSession as any)(...startArgs!); };
+      if (registry.get().sessions.length === 0) { startArgsRef.current = startArgs; setStartFailed(why); }
+      else if (agy) reportAgyFailure({ copy: agy, retry: again });
+      else {
+        const notice = showNeedsYou({ message: startFailedText(why), tone: 'error', action: { label: 'Try again', onClick: () => { closeNeedsYou(notice); again(); } } });
+      }
       return;
     }
     if (epoch !== sessionEpochRef.current) return;
@@ -1424,7 +1441,7 @@ function AppInner() {
     // resolves the header-derived harnessId, so a resumed pill's announcement
     // can carry undefined; the returned SessionInfo has the resolved identity.
     if (info?.harnessId) {
-      registry.dispatch({ type: 'patch', id: info.id, patch: { harnessId: info.harnessId } });
+      registry.dispatch({ type: 'patch', id: info.id, patch: { harnessId: info.harnessId, harnessName: info.harnessName } });
     }
     // Launch-in-new-window: hand the freshly-created session off to a peer
     // window via the same ownership-transfer path used by drag-detach.
@@ -1450,6 +1467,12 @@ function AppInner() {
     // WHY: drop the gone session's file-pane entries too (they were never freed).
     dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
   }, [dispatch, dispatchArtifact, registry]);
+  // The person is done with a chat that ended by itself: the computer is told too, or Welcome back offers it again.
+  const dismissEnded = useCallback((id: string) => {
+    // benign: the chat is already gone there; this only drops it from Welcome back.
+    void Promise.resolve(window.claude.session.destroy(id)).catch(() => {});
+    removeSessionLocally(id);
+  }, [removeSessionLocally]);
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
   useEffect(() => { goneRef.current = removeSessionLocally; }, [removeSessionLocally]);
   // A phone's instant Close and mode chip; the computer's own window acts directly.
@@ -1605,7 +1628,7 @@ function AppInner() {
       if (!nativeSession) return false; // user declined the handoff / retry
       // The create reply carries the harness id the announcement could not; without it the tab reads "Assistant".
       if (nativeSession.harnessId) {
-        registry.dispatch({ type: 'patch', id: nativeSession.id, patch: { harnessId: nativeSession.harnessId } });
+        registry.dispatch({ type: 'patch', id: nativeSession.id, patch: { harnessId: nativeSession.harnessId, harnessName: nativeSession.harnessName } });
       }
       // A reused writer stays in its owner window; transferring from here
       // would create an empty window before ownership validation refuses it.
@@ -1802,6 +1825,25 @@ function AppInner() {
   const sessionInitialized = sessionId ? (initializedSessions.has(sessionId) || isPastTabId(sessionId)) : true;
   // A taken-over chat's details: <MovedGate> is drawn over its dead views.
   const movedGate = sessionId ? movedSessions.get(sessionId) : undefined;
+  const endedGate = sessionId ? endedSessions.get(sessionId) : undefined;
+  // Close and Resume (or Try again) for a chat that ended by itself: on its cover, or on its notice under the messages.
+  const endedActions = (id: string) => {
+    const info = endedSessions.get(id);
+    if (!info) return undefined;
+    const was = sessions.find((s) => s.id === id);
+    return {
+      talked: info.talked,
+      onClose: () => dismissEnded(id),
+      onAgain: () => {
+        // Only Claude Code resumes under a new id; the others reuse this one, so closing it would end the new chat.
+        if (info.resume && (!was?.provider || was.provider === 'claude')) dismissEnded(id); else removeSessionLocally(id);
+        const r = info.resume;
+        if (!info.talked) { if (was) void createSession(was.cwd, was.skipPermissions, was.model, was.provider); }
+        else if (r) void handleResumeSession(r.claudeSessionId, r.projectSlug, r.projectPath, undefined, undefined, undefined, was?.provider);
+        else setResumeRequested(true); // no ids here: the person picks it from the list
+      },
+    };
+  };
 
   // The init warning's button is a one-way door: switching to terminal view also
   // hides the overlay that named the toggle. This coach mark is the way back.
@@ -2012,6 +2054,8 @@ function AppInner() {
     // WHY: a pending tab is not a writer. Closing it invalidates admission
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
     if (pendingRef.current?.close(id)) { removeSessionLocally(id); return; }
+    // Already gone on the computer: nothing to ask about, and destroy() would answer nothing.
+    if (registry.get().ended.has(id)) { dismissEnded(id); return; }
     // "Don't show again" closes without flags. session:destroy is keyed by id, so it also works for another window's chat.
     // Messages still waiting are lost by closing, so then the prompt shows anyway.
     if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chatStore.getState().get(id)?.queuedMessages.length) {
@@ -2021,7 +2065,7 @@ function AppInner() {
       setClosePromptName(name);
       setClosePromptFor(id);
     }
-  }, [removeSessionLocally, closeNow, chatStore]);
+  }, [removeSessionLocally, closeNow, chatStore, dismissEnded]);
   const handleReorderSessions = useCallback((fromIndex: number, toIndex: number) => {
     registry.dispatch({ type: 'reorder', from: fromIndex, to: toIndex });
   }, [registry]);
@@ -2042,7 +2086,7 @@ function AppInner() {
   const startFailedNotice = (
     <ErrorState
       variant="inline"
-      message={startFailed ? `Couldn't start the session: ${startFailed}` : "Couldn't start the session."}
+      message={startFailedText(startFailed ?? '')}
       onRetry={retryStart}
     />
   );
@@ -2187,6 +2231,7 @@ function AppInner() {
                       gamePane={s.id === sessionId ? activeSidePane : null}
                       {...chatViewProps}
                       filling={remoteWatch.isFilling(s.id)}
+                      ended={endedActions(s.id)}
                       modelLoadingDemo={s.id === sessionId /* the workbench's ?modelLoading= demo applies to the visible chat only */}
                     />
                   </ErrorBoundary>}
@@ -2227,7 +2272,7 @@ function AppInner() {
               )}
               {/* Initializing cover — chat view only (terminal view stays usable during
                  init), and never over a waiting prompt card. */}
-              {!sessionInitialized && sessionId && !quietStarts.has(sessionId) && currentViewMode !== 'terminal' && !movedGate && !pendingPromptActive && (
+              {!sessionInitialized && sessionId && !quietStarts.has(sessionId) && currentViewMode !== 'terminal' && !movedGate && !endedGate && !pendingPromptActive && (
                 <InitializingCover sessionId={sessionId} onOpenTerminal={() => { setBackToChatHint(true); handleToggleView('terminal'); }}>
                   {/* select-none: a status line, not content (ast-grep chrome-root-select-none-app). */}
                   <p className="text-sm text-fg-dim font-medium select-none">Initializing session...</p>
@@ -2260,6 +2305,9 @@ function AppInner() {
                   }}
                 />
               )}
+              {endedGate && !endedGate.readable && sessionId && (
+                <EndedGate {...endedActions(sessionId)!} />
+              )}
               {currentViewMode === 'chat' && (
                 <CommandDrawer
                   open={drawerOpen}
@@ -2287,7 +2335,7 @@ function AppInner() {
                 {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker). The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
                 {!isShellSession && (<>
-                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} covered={activeView === 'marketplace' || activeView === 'library' || artifactState.projectViewOpen || artifactState.pageViewOpen} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} onDrawerKey={drawerFilterStore.key} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} disabledReason={composerDisabledReason({ moved: !!movedGate, started: sessionInitialized, promptWaiting: pendingPromptActive })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} covered={activeView === 'marketplace' || activeView === 'library' || artifactState.projectViewOpen || artifactState.pageViewOpen} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} onDrawerKey={drawerFilterStore.key} disabled={composerDisabled({ moved: !!movedGate || !!endedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} disabledReason={composerDisabledReason({ ended: !!endedGate, moved: !!movedGate, started: sessionInitialized, promptWaiting: pendingPromptActive })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
                   // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);
@@ -2353,7 +2401,8 @@ function AppInner() {
             {/* "No active session" reads as an error to a first-timer. A phone still catching up must not invite a new chat. The title is
                 select-none: not content. */}
             {remoteCatchingUp ? (
-              <StatusStrip tone="busy" detail="Loading the newest messages…">Catching up with your computer…</StatusStrip>
+              /* The same band a chat shows: a computer that stays away is named as unreachable, with the way out. */
+              <ConnectionStrip sessionId="" noDraft {...phoneConnection} />
             ) : phoneFirstSession ? null /* the phone draws its own screen (PhoneFirstSessionFrame), including the starting and failed states */ : phoneWaitSlow ? (
               <StatusStrip tone="busy" detail="This can take a moment on a slow connection.">Looking for your chats…</StatusStrip>
             ) : startingSession ? (

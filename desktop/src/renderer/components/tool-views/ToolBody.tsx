@@ -40,6 +40,7 @@ import { RunStatusLine } from '../specialists/RunStatusLine';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
 import { shellEndKind, shellFacts, specialistFacts } from '../../state/native-run-facts';
 import { whenEditsSaved } from '../artifact-views/dirty-editor-guard';
+import { copyText } from '../context-menu/clipboard';
 
 // Parsed views for expanded tool cards: one dispatcher and inline view functions.
 // Falls back to a polished raw view for anything we haven't specialized.
@@ -241,11 +242,9 @@ function Chip({ children, tone = 'neutral' }: { children: React.ReactNode; tone?
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const handle = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch { /* clipboard may be blocked — silently ignore */ }
+    if (!(await copyText(text))) { announceFailed('copy'); return; }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
   return (
     <Tooltip text="Copy">
