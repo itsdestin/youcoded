@@ -1285,6 +1285,9 @@ theme.writeFile#0 | theme:write-file {} wait 30000 | = | = | "<undefined>"
 theme.writeFile#1 | theme:write-file {"slug":"s0","content":"s1"} wait 30000 | = | = | "<undefined>"
 theme.writeFile#2 | theme:write-file {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"content":{"raw":true}} wait 30000 | = | = | "<undefined>"
 tts.ack |  | "<undefined>" | "<undefined>" | "<undefined>"
+tts.cancelDownload#0 | tts:download {"cancel":true} wait 30000 | = | = | reject unsupported
+tts.cancelDownload#1 | tts:download {"lang":"s0","cancel":true} wait 30000 | = | = | reject unsupported
+tts.cancelDownload#2 | tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cancel":true} wait 30000 | = | = | reject unsupported
 tts.download#0 | tts:download {} wait 30000 | = | = | reject unsupported
 tts.download#1 | tts:download {"lang":"s0"} wait 30000 | = | = | reject unsupported
 tts.download#2 | tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported

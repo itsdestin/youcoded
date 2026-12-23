@@ -2125,6 +2125,8 @@ export function installShim(): void {
           : invokeAndroidHost('voice:status'),
       download: (): Promise<void> =>
         targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:download'),
+      cancelDownload: (): Promise<void> =>
+        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:download', { cancel: true }),
       start: (): Promise<void> =>
         targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:start'),
       stop: (): Promise<void> =>

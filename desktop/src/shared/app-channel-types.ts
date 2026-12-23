@@ -155,7 +155,7 @@ export interface AppChannelTypes {
 
   // ── Voice (the computer's own microphone and speech engine) ──
   'voice:status': { request: void; response: unknown };
-  'voice:download': { request: void; response: unknown };
+  'voice:download': { request: { cancel?: boolean } | void; response: unknown };
   'voice:start': { request: void; response: Nothing };
   'voice:stop': { request: void; response: Nothing };
   'voice:cancel': { request: void; response: Nothing };

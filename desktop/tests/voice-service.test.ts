@@ -476,6 +476,19 @@ describe('voice-service: exactly one ending per start', () => {
     expect(removeIfDamaged).toHaveBeenCalledTimes(1);
   });
 
+  it('7h. Cancel stops the download and puts the download card back, without an error', async () => {
+    const h = harness({ installed: false });
+    const assets = (h.service as any).deps.assets;
+    let report!: (p: any) => void;
+    assets.install = vi.fn((on: any, signal: AbortSignal) => new Promise((_res, rej) => { report = on; signal.addEventListener('abort', () => rej(signal.reason)); }));
+    const running = h.service.download(1);
+    report({ phase: 'downloading', receivedBytes: 1, totalBytes: 10, percent: 10 });
+    h.service.cancelDownload();
+    await expect(running).resolves.toBeUndefined();
+    report({ phase: 'downloading', receivedBytes: 2, totalBytes: 10, percent: 20 }); // a late slice must not bring the bar back
+    expect(h.service.status().state).toBe('needs-download');
+  });
+
   it('8. a second window is refused, with a reason a person can act on', async () => {
     const h = harness();
     await h.service.start(1);

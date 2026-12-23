@@ -14,6 +14,7 @@ export function deviceVoiceEngine(): DeviceVoice { return (device ??= createDevi
 const bridge: TtsBridge = {
   status: () => window.claude.tts.status(),
   download: (lang) => window.claude.tts.download(lang),
+  cancelDownload: (lang) => window.claude.tts.cancelDownload(lang),
   speak: (r) => window.claude.tts.speak(r),
   stop: (id) => window.claude.tts.stop(id),
   ack: (id, seq) => window.claude.tts.ack(id, seq),

@@ -18,7 +18,7 @@ function install(query = '/', scenario: 'default' | 'empty' | 'stress' = 'defaul
   return window.claude as Window['claude'] & { voiceVocabulary: { get: () => Promise<string[]>; save: (phrases: string[]) => Promise<void> } };
 }
 function mount(phase: 'idle' | 'listening' = 'idle') {
-  const handlers = { onStart: vi.fn(), onStop: vi.fn(), onDownload: vi.fn(), onRecheck: vi.fn(), onClearError: vi.fn() };
+  const handlers = { onStart: vi.fn(), onStop: vi.fn(), onDownload: vi.fn(), onCancelDownload: vi.fn(), onRecheck: vi.fn(), onClearError: vi.fn() };
   render(<EscCloseProvider><VoiceButton phase={phase} readiness={{ state: 'ready', engine: 'Parakeet' }} level={0} seconds={0} error={null} {...handlers} /></EscCloseProvider>);
   return handlers;
 }

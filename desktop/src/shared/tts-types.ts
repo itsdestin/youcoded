@@ -167,7 +167,7 @@ export type TtsSpeakResult =
 
 export interface TtsChannelTypes {
   'tts:status': { request: void; response: TtsStatus };
-  'tts:download': { request: { lang?: BasicLang } | void; response: { ok: boolean; error?: string } };
+  'tts:download': { request: { lang?: BasicLang; cancel?: boolean } | void; response: { ok: boolean; error?: string } };
   'tts:speak': { request: TtsSpeakRequest; response: TtsSpeakResult };
   'tts:stop': { request: { readId: string }; response: { ok: true } };
   /** The page has finished playing this sentence's sound; the voice may make another (a bounded queue). */
@@ -178,6 +178,8 @@ export interface TtsBridge {
   status: () => Promise<TtsStatus>;
   /** Which language's voice to fetch; absent = English. */
   download: (lang?: BasicLang) => Promise<{ ok: boolean; error?: string }>;
+  /** Stop that download; what arrived is kept. */
+  cancelDownload: (lang?: BasicLang) => Promise<{ ok: boolean }>;
   speak: (req: TtsSpeakRequest) => Promise<TtsSpeakResult>;
   stop: (readId: string) => Promise<{ ok: true }>;
   ack: (readId: string, seq: number) => void;

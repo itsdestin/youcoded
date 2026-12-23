@@ -291,6 +291,30 @@ describe('VoiceAssets — installing', () => {
   });
 });
 
+describe('VoiceAssets — cancelling a download', () => {
+  it('rejects at once, asks for nothing more, and a later download finishes', async () => {
+    const stop = new AbortController();
+    const asked: string[] = [];
+    let hang = true;
+    // The first model file never answers: the state a Cancel is pressed in.
+    const fetchImpl: VoiceFetch = (url, init) => {
+      asked.push(url);
+      if (!hang || !url.startsWith('https://models.test/')) return fetchServing(url, init);
+      return new Promise((_res, rej) => init?.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))));
+    };
+    const assets = new VoiceAssets(userData, fetchImpl);
+    const running = assets.install(() => {}, stop.signal);
+    await vi.waitFor(() => expect(asked.some((u) => u.startsWith('https://models.test/'))).toBe(true));
+    const before = asked.length;
+    stop.abort();
+    await expect(running).rejects.toThrow(/abort/i);
+    expect(asked.length).toBe(before);
+    hang = false;
+    await assets.install(() => {});
+    expect(assets.installed()).not.toBeNull();
+  });
+});
+
 describe('VoiceAssets — a half-unpacked folder is never ready', () => {
   it('answers null while an unpack is still in its .unpacking scratch folder', () => {
     // Exactly the on-disk state a crash mid-unpack leaves: every file present,

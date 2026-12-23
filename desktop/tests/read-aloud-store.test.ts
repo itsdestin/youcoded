@@ -31,6 +31,7 @@ function setup(st: TtsStatus, speak?: (req: any) => Promise<TtsSpeakResult>, opt
   const bridge: TtsBridge = {
     status: vi.fn(async () => st),
     download: vi.fn(async () => ({ ok: true })),
+    cancelDownload: vi.fn(async () => ({ ok: true })),
     speak: vi.fn(speak ?? (async () => ({ ok: true as const, via: 'builtin' as const }))),
     stop: vi.fn(async () => ({ ok: true as const })),
     ack: vi.fn(),
@@ -92,6 +93,19 @@ describe('the read-aloud store', () => {
     expect(t.bridge.download).toHaveBeenCalled();
     expect(t.bridge.speak).toHaveBeenCalled();
     expect(t.store.get().phase).toBe('reading');
+  });
+
+  it('Cancel on the download card stops the download itself and reads nothing', async () => {
+    const t = setup(status({ basic: { state: 'needs-download', sizeMb: 65 } }));
+    let done!: (r: { ok: boolean }) => void;
+    (t.bridge.download as any).mockImplementation(() => new Promise((res) => { done = res; }));
+    await t.store.start('m1', 'One.');
+    const running = t.store.download();
+    t.store.cancelDownload();
+    done({ ok: true }); await running;
+    expect(t.bridge.cancelDownload).toHaveBeenCalledWith('en');
+    expect(t.store.get().phase).toBe('idle');
+    expect(t.bridge.speak).not.toHaveBeenCalled();
   });
 
   it('Not now drops the offer and reads nothing', async () => {

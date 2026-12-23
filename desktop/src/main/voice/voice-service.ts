@@ -39,7 +39,7 @@ export interface VoiceWorkerHandle {
 /** The slice of VoiceAssets used here. */
 export interface VoiceAssetsApi {
   installed(): InstalledVoiceAssets | null;
-  install(onProgress: (p: VoiceAssetProgress) => void): Promise<InstalledVoiceAssets>;
+  install(onProgress: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<InstalledVoiceAssets>;
   /** After a load failure: forget an install whose files are cut short. True if it did. */
   removeIfDamaged?(): Promise<boolean>;
 }
@@ -121,6 +121,7 @@ export class VoiceService {
   private downloadState: VoiceReadiness | null = null;
   /** Every window that pressed Download or asked while it ran: each gets the progress. */
   private watching = new Set<number>();
+  private downloadStop: AbortController | null = null;
 
   constructor(private deps: VoiceServiceDeps) {}
 
@@ -146,23 +147,25 @@ export class VoiceService {
       return this.downloading;
     }
     const tell = (readiness: VoiceReadiness) => { for (const id of this.watching) this.push(id, { type: 'readiness', readiness }); };
+    const stop = this.downloadStop = new AbortController();
     const run = (async () => {
       try {
         // Shown at once: the install may first wait for a Read aloud voice to finish downloading.
         this.downloadState = { state: 'downloading', engine: VOICE_ENGINE_LABEL, sizeMb: this.downloadSizeMb(), percent: 0 };
         tell(this.downloadState);
         await this.deps.assets.install((p) => {
+          if (stop.signal.aborted) return; // a last slice must not bring the bar back
           const readiness = this.readinessForProgress(p);
           if (!readiness) return;
           // Held for status() mid-download.
           this.downloadState = readiness.state === 'ready' ? null : readiness;
           tell(readiness);
-        });
+        }, stop.signal);
       } catch (e) {
         // The reason travels on the rejection, verbatim.
         this.downloadState = null;
         tell(this.status());
-        throw e;
+        if (!stop.signal.aborted) throw e; // Cancel is not a failure
       } finally {
         this.downloading = null;
         this.watching.clear();
@@ -170,6 +173,11 @@ export class VoiceService {
     })();
     this.downloading = run;
     return run;
+  }
+
+  /** What arrived stays on disk, so a later download carries on. Unpacking is left to finish. */
+  cancelDownload(): void {
+    if (this.downloadState?.state === 'downloading') this.downloadStop?.abort();
   }
 
   /** Open the mic for one window; refuses with a reason. */

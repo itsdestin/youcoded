@@ -73,6 +73,9 @@ export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visib
           <p className="text-xs font-semibold text-fg mb-1.5">Getting the voice ready</p>
           <ProgressBar percent={s.percent} showLabel aria-label="Voice download" />
           <p className="text-2xs text-fg-muted mt-2">Once only. It starts reading when it is done.</p>
+          <div className="flex justify-end mt-3">
+            <Button variant="secondary" size="sm" onClick={() => store.cancelDownload()}>Cancel</Button>
+          </div>
         </>
       )}
       {s.phase === 'failed' && (

@@ -405,6 +405,10 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     try { await bridge.download(); } catch (err) { setError(describe(err)); }
   }, [bridge]);
 
+  const cancelDownload = useCallback(async () => {
+    try { await bridge?.cancelDownload(); } catch (err) { setError(describe(err)); }
+  }, [bridge]);
+
   /** Answers whether the mic can listen now. */
   const recheck = useCallback(async (): Promise<boolean> => {
     if (!bridge) return false;
@@ -427,6 +431,6 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     // The hardware's verdict beats the model folder's.
     readiness: micBlock ?? readiness,
     micBlocked: micBlock !== null,
-    phase, level, seconds, error, notice, micSilent, refused, startFailed: error !== null && error === startFailure, start, stop, cancel, download, recheck, clearError,
+    phase, level, seconds, error, notice, micSilent, refused, startFailed: error !== null && error === startFailure, start, stop, cancel, download, cancelDownload, recheck, clearError,
   };
 }

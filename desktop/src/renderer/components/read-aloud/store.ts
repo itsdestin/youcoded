@@ -256,6 +256,12 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       set({ ...IDLE, phase: 'reading', key: p.key, sessionId: p.sessionId, playing: true });
       await begin(p.key, p.sentences);
     },
+    /** The download card's Cancel: the card goes and the download itself stops. */
+    cancelDownload() {
+      const lang = state.offer?.lang ?? 'en';
+      self.dismissOffer();
+      void bridge.cancelDownload(lang).catch(() => {}); // benign: it then finishes by itself and is ready next time
+    },
     /** The first-time card's way out of a wrong guess: read this message with the person's own voice, downloading nothing. */
     async readWithOwnVoice() {
       const p = pending; if (!p || !state.offer?.instead) return;

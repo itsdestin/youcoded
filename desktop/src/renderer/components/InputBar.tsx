@@ -1492,6 +1492,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               onStart={startVoice}
               onStop={() => { void voice.stop(); }}
               onDownload={() => { void voice.download(); }}
+              onCancelDownload={() => { void voice.cancelDownload(); }}
               micBlocked={voice.micBlocked}
               onRecheck={voice.recheck}
               onClearError={voice.clearError}

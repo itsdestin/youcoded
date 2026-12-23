@@ -44,7 +44,7 @@ export interface InstalledVoiceAssets {
 /** `net.fetch` isn't assignable to `typeof fetch`. */
 export type VoiceFetch = (
   url: string,
-  init?: { headers?: Record<string, string> },
+  init?: { headers?: Record<string, string>; signal?: AbortSignal },
 ) => Promise<Response>;
 
 // Lazy namespace access: the electron test stub has no `net`.
@@ -130,10 +130,12 @@ export class VoiceAssets {
   private fileSetInFlight = new Map<string, Promise<void>>();
   /** Every install takes its turn here, voice typing's too: they share the runtime folder, its archive and scratch. */
   private turn: Promise<unknown> = Promise.resolve();
-  private inTurn<T>(run: () => Promise<T>): Promise<T> {
-    const p = this.turn.then(run);
+  private inTurn<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const p = this.turn.then(() => { signal?.throwIfAborted(); return run(); });
     this.turn = p.catch(() => {}); // benign: the next install only waits for this one to end; its own caller got the error
-    return p;
+    if (!signal) return p;
+    // A cancelled install answers at once, even while still waiting behind another; `turn` still waits for it to end.
+    return Promise.race([p, new Promise<never>((_r, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))]);
   }
 
   /** Overridable to test a full disk. */
@@ -151,15 +153,15 @@ export class VoiceAssets {
   }
 
   /** Downloads what is missing, verifies, installs. Same-set calls join. */
-  async installFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void): Promise<void> {
+  async installFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<void> {
     const running = this.fileSetInFlight.get(set.id);
     if (running) return running;
-    const p = this.inTurn(() => this.runInstallFileSet(set, onProgress)).finally(() => this.fileSetInFlight.delete(set.id));
+    const p = this.inTurn(() => this.runInstallFileSet(set, onProgress, signal), signal).finally(() => this.fileSetInFlight.delete(set.id));
     this.fileSetInFlight.set(set.id, p);
     return p;
   }
 
-  private async runInstallFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void): Promise<void> {
+  private async runInstallFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<void> {
     if (this.fileSetInstalled(set)) { onProgress({ phase: 'ready' }); return; }
     const runtime = pickRuntime(process.platform, process.arch);
     if (!runtime) {
@@ -192,19 +194,19 @@ export class VoiceAssets {
     const wrapperArchive = path.join(root, `${VOICE_WRAPPERS.npmPackage}-${SHERPA_VERSION}.tgz.download`);
     try {
       if (needRuntime) {
-        await this.getVerified(runtime, runtimeArchive, report); carried += runtime.bytes;
-        await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report); carried += VOICE_WRAPPERS.bytes;
+        await this.getVerified(runtime, runtimeArchive, report, signal); carried += runtime.bytes;
+        await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report, signal); carried += VOICE_WRAPPERS.bytes;
       }
       for (const f of set.files) {
         const dest = path.join(partDir, ...f.rel.split('/'));
         await fsp.mkdir(path.dirname(dest), { recursive: true });
-        await this.getVerified({ label: `${set.label}'s ${f.rel}`, url: f.url, digest: f.digest, bytes: f.bytes, requiredRelPaths: [] }, dest, report);
+        await this.getVerified({ label: `${set.label}'s ${f.rel}`, url: f.url, digest: f.digest, bytes: f.bytes, requiredRelPaths: [] }, dest, report, signal);
         carried += f.bytes;
       }
       const archiveFile = path.join(partDir, 'voice.tar.bz2');
       if (set.archive) {
         await fsp.mkdir(partDir, { recursive: true });
-        await this.getVerified({ label: `${set.label}`, url: set.archive.url, digest: set.archive.digest, bytes: set.archive.bytes, requiredRelPaths: [] }, archiveFile, report);
+        await this.getVerified({ label: `${set.label}`, url: set.archive.url, digest: set.archive.digest, bytes: set.archive.bytes, requiredRelPaths: [] }, archiveFile, report, signal);
         carried += set.archive.bytes;
       }
       report(0);
@@ -296,13 +298,13 @@ export class VoiceAssets {
   private inFlight: Promise<InstalledVoiceAssets> | null = null;
 
   /** Idempotent; a concurrent call joins. */
-  async install(onProgress: (p: VoiceAssetProgress) => void): Promise<InstalledVoiceAssets> {
+  async install(onProgress: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<InstalledVoiceAssets> {
     if (this.inFlight) return this.inFlight;
-    this.inFlight = this.inTurn(() => this.runInstall(onProgress)).finally(() => { this.inFlight = null; });
+    this.inFlight = this.inTurn(() => this.runInstall(onProgress, signal), signal).finally(() => { this.inFlight = null; });
     return this.inFlight;
   }
 
-  private async runInstall(onProgress: (p: VoiceAssetProgress) => void): Promise<InstalledVoiceAssets> {
+  private async runInstall(onProgress: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<InstalledVoiceAssets> {
     const already = this.installed();
     if (already) {
       onProgress({ phase: 'ready' });
@@ -357,15 +359,15 @@ export class VoiceAssets {
 
     try {
       if (needRuntime) {
-        await this.getVerified(runtime, runtimeArchive, report);
+        await this.getVerified(runtime, runtimeArchive, report, signal);
         carried += runtime.bytes;
-        await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report);
+        await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report, signal);
         carried += VOICE_WRAPPERS.bytes;
       }
       for (const { file, dest } of modelDownloads) {
         await this.getVerified(
           { label: `the speech model's ${file.name}`, url: file.url, digest: file.digest, bytes: file.bytes, requiredRelPaths: [] },
-          dest, report,
+          dest, report, signal,
         );
         carried += file.bytes;
       }
@@ -418,21 +420,22 @@ export class VoiceAssets {
   /** Download (resumable) and check the pin before unpacking. A dropped connection, a stall or a busy server is
    *  tried again from where it stopped; a wrong fingerprint is fetched once more from the start. */
   private async getVerified(
-    archive: VoiceArchive, dest: string, report: (received: number) => void,
+    archive: VoiceArchive, dest: string, report: (received: number) => void, signal?: AbortSignal,
   ): Promise<void> {
     let hiccups = 0;
     let refetched = false;
     for (;;) {
       let status = 0;
       let actual: string;
+      signal?.throwIfAborted();
       try {
-        const short = await this.download(archive, dest, report, (s) => { status = s; });
+        const short = await this.download(archive, dest, report, (s) => { status = s; }, signal);
         actual = await fileDigest(dest, archive.digest);
         if (actual === archive.digest.digest) return;
         // Ended before the length the server gave: the part-file is good so far, so the next request resumes it.
         if (short) throw new Error(`Could not download ${archive.label}: the connection ended before the whole file arrived.`);
       } catch (e) {
-        if (hiccups >= this.retryDelaysMs.length || !worthRetrying(e, status)) throw e;
+        if (signal?.aborted || hiccups >= this.retryDelaysMs.length || !worthRetrying(e, status)) throw e;
         await new Promise((r) => setTimeout(r, this.retryDelaysMs[hiccups++]));
         continue;
       }
@@ -449,7 +452,7 @@ export class VoiceAssets {
 
   /** Range resume; npm and GitHub both support it. */
   private async download(
-    archive: VoiceArchive, dest: string, report: (received: number) => void, onHttpError: (status: number) => void,
+    archive: VoiceArchive, dest: string, report: (received: number) => void, onHttpError: (status: number) => void, signal?: AbortSignal,
   ): Promise<boolean> {
     let start = 0;
     try { start = fs.statSync(dest).size; } catch { /* no partial file yet */ }
@@ -466,7 +469,7 @@ export class VoiceAssets {
     // only to the fetch call; the pre-check above re-fetches corrupt files silently.
     let expected: number | null = null;
     const { bytes } = await fetchToFile({
-      fetchImpl: this.fetchImpl, url: archive.url, dest, openWrite: this.openWrite,
+      fetchImpl: this.fetchImpl, url: archive.url, dest, openWrite: this.openWrite, signal,
       // Downloads take turns, so a silent stall would block all later ones.
       stall: { ms: this.stallMs, message: `Could not download ${archive.label}: nothing arrived for a minute. Try again; it carries on from where it stopped.` },
       errors: {
