@@ -380,7 +380,8 @@ function DocumentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
   );
 }
 
-/** The comment tools: the file (opening it shows its comments), the words commented on and what was said. */
+/** The comment tools: the file (opening it shows its comments), the words commented on and what was said.
+ *  Never the tool's answer: it is written for the model (ids, or JSON under Claude Code). */
 function CommentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
   const place = (tool.input.newSelector ?? tool.input.selector) as { selector?: { exact?: unknown; cell?: unknown; sheet?: unknown } } | undefined;
   const quote = asString(place?.selector?.exact);
@@ -392,7 +393,6 @@ function CommentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: str
       {quote && <div className="text-xs text-fg-muted break-words">On “{quote}”</div>}
       {cell && <div className="text-xs text-fg-muted">On cell {cell}</div>}
       {said && <CollapsibleBlock maxLines={20}>{said}</CollapsibleBlock>}
-      {appToolOf(tool.toolName)?.bare === 'ReadFileComments' && tool.response && <CollapsibleBlock maxLines={20}>{tool.response}</CollapsibleBlock>}
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
   );
