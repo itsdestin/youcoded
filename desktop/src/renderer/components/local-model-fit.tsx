@@ -2,6 +2,7 @@ import { Button, ProgressBar, AnchorTip, Pill } from './ui';
 import type { PillTone } from './ui/Pill';
 import type { QuantOption, FitEstimate, DownloadProgress } from '../../shared/model-manager-types';
 import { formatGb } from '../../shared/format-bytes';
+import { announceFailed } from '../utils/announce';
 import { quantOptionKey } from '../../shared/model-manager-types';
 import { resolveModelBrand } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
@@ -106,7 +107,7 @@ export function DownloadProgressRow({ dl }: { dl: DownloadProgress }) {
           {dl.parts > 1 ? ` · part ${dl.currentPart} of ${dl.parts}` : ''}
         </p>
         {/* Pause keeps every byte, so it is not red. */}
-        <Button variant="ghost" size="sm" onClick={() => void window.claude.models.downloadCancel(dl.downloadId)}>
+        <Button variant="ghost" size="sm" onClick={() => void window.claude.models.downloadCancel(dl.downloadId).catch((e) => announceFailed('pause the download', e))}>
           Pause
         </Button>
       </div>

@@ -113,7 +113,8 @@ export function installTrackingKey(kind: 'skill' | 'theme', idOrSlug: string): s
 /** The three mutations that share one install-progress key. */
 export type InstallOp = 'install' | 'uninstall' | 'update';
 /** A recent failure for a key: which operation failed, in its own words. */
-export type InstallFailure = { op: InstallOp; message: string; at: number };
+/** `part`: what an install asked for (a part's name, or '*' for the rest), so "Try again" repeats it. */
+export type InstallFailure = { op: InstallOp; message: string; at: number; part?: string };
 
 /**
  * The failure a mutation channel answered, or null. Install/uninstall resolve
@@ -332,8 +333,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   }, []);
   // A failure stays until retried, superseded, dismissed or its page closed: it is the only
   // explanation the person gets.
-  const recordInstallError = useCallback((key: string, op: InstallOp, message: string) => {
-    setInstallError(prev => { const n = new Map(prev); n.set(key, { op, message, at: Date.now() }); return n; });
+  const recordInstallError = useCallback((key: string, op: InstallOp, message: string, part?: string) => {
+    setInstallError(prev => { const n = new Map(prev); n.set(key, { op, message, at: Date.now(), ...(part ? { part } : {}) }); return n; });
   }, []);
   const dismissInstallError = useCallback((key: string) => {
     setInstallError(prev => { if (!prev.has(key)) return prev; const n = new Map(prev); n.delete(key); return n; });
@@ -358,7 +359,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         console.warn("[marketplace] install telemetry threw (non-fatal):", err);
       }
     } catch (err: any) {
-      recordInstallError(key, 'install', err?.message || '');
+      recordInstallError(key, 'install', err?.message || '', part);
       clearInstalling(key);
       throw err;
     }

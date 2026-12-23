@@ -77,8 +77,14 @@ export default function MarketplaceDetailOverlay({
     const member = (name: string): SkillEntry | null =>
       mp.skillEntries.find((e) => e.id === `${entry.id}/${name}`) ?? null;
     const favorited = mp.favorites.includes(target.id);
-    const errEntry = mp.installError.get(installTrackingKey('skill', target.id));
-    // A part's install is tracked under its bundle.
+    // A part's install is tracked under its bundle. The key is shared with uninstall and update: only an INSTALL
+    // failure feeds "Try again".
+    const installFailure = [entry.id, bundleId].flatMap((id) => {
+      const failure = id ? mp.installError.get(installTrackingKey('skill', id)) : undefined;
+      // One part's failure belongs to that part's page only, not to its neighbours or the bundle.
+      const elsewhere = failure?.part && failure.part !== '*' && failure.part !== ref;
+      return id && failure?.op === 'install' && !elsewhere ? [{ id, ...failure }] : [];
+    })[0];
     const busy = busyOp(installTrackingKey('skill', target.id)) ?? (bundleId ? busyOp(installTrackingKey('skill', bundleId)) : null);
     return (
       <SkillDetail
@@ -88,8 +94,10 @@ export default function MarketplaceDetailOverlay({
         installed={installed}
         favorited={favorited}
         busy={busy}
-        // The key is shared with uninstall and update: only an INSTALL failure feeds "Try again".
-        installError={errEntry?.op === 'install' ? errEntry.message : (bundleId && mp.installError.get(installTrackingKey('skill', bundleId))?.op === 'install' ? mp.installError.get(installTrackingKey('skill', bundleId))!.message : null)}
+        installError={installFailure ? installFailure.message : null}
+        // WHY the recorded part: retrying a failed "Install just this" must never install the whole bundle.
+        // benign: a failed install is kept in installError and shown on this page
+        onRetryPart={installFailure?.part ? () => mp.installSkill(installFailure.id, installFailure.part).catch(() => undefined) : undefined}
         updateAvailable={!!mp.updateAvailable[target.id]}
         onNavigate={onNavigate}
         member={member}
@@ -217,13 +225,15 @@ function InstallingButton({ op }: { op: InstallOp }) {
 function SkillDetail({
   entry, screen, onClose, installed, favorited, busy, installError, updateAvailable,
   onInstall, onUninstall, onToggleFavorite, onShare, onNavigate, member,
-  onInstallPart, partial, onInstallRest,
+  onInstallPart, partial, onInstallRest, onRetryPart,
 }: {
   // Set on a part that can be installed without the rest of its bundle.
   onInstallPart?(): void;
   // Only some of this bundle is installed.
   partial?: boolean;
   onInstallRest?(): void;
+  // Set when the failed install asked for only some of a bundle.
+  onRetryPart?(): void;
   entry: SkillEntry;
   screen: string;
   onClose(): void;
@@ -273,7 +283,7 @@ function SkillDetail({
           {catalog?.partOf ? `Uninstall ${catalog.partOf.displayName}` : 'Uninstall'}
         </Button>
         {!partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} disabled={busy === 'update'} />}
-        {partial && onInstallRest && <Button size="lg" variant={updateAvailable ? 'secondary' : 'primary'} onClick={onInstallRest} {...offlineInstall} disabled={busy === 'update' || offlineInstall.disabled}>Install the rest</Button>}
+        {partial && onInstallRest && !installError && <Button size="lg" variant={updateAvailable ? 'secondary' : 'primary'} onClick={onInstallRest} {...offlineInstall} disabled={busy === 'update' || offlineInstall.disabled}>Install the rest</Button>}
         {updateAvailable && <UpdateButton id={entry.id} kind="skill" variant="button" primary block />}
       </DetailActions>
     );
@@ -340,7 +350,8 @@ function SkillDetail({
           (as a downloaded program or an online service); add it from its maker’s page.
         </Callout>
       )}
-      {!installed && installable && !busy && installError && <InstallFailed name={entry.displayName} message={installError} onRetry={onInstall} />}
+      {/* A bundle installed in part is "installed", yet its "Install the rest" can fail too. */}
+      {(partial || (!installed && installable)) && !busy && installError && <InstallFailed name={entry.displayName} message={installError} onRetry={onRetryPart ?? onInstall} />}
       {installed && bundled && <p className="text-xs text-fg-muted">{BUNDLED_REASON}</p>}
     </DetailIdentity>
   );
