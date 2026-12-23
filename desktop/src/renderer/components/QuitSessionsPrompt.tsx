@@ -4,6 +4,7 @@
 // row as Close window — `panel` width so that row fits.
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, Dialog, Toggle } from './ui';
+import { useAutomations } from './automations/use-automations';
 
 export default function QuitSessionsPrompt({ count, onCancel, onConfirm, reason }: {
   count: number;
@@ -13,6 +14,8 @@ export default function QuitSessionsPrompt({ count, onCancel, onConfirm, reason 
   onConfirm: (reopen: boolean) => void;
 }) {
   const [reopen, setReopen] = useState(false);
+  // Not on a restart: the app is back at once.
+  const automationsStop = useAutomations().jobs.some((j) => j.enabled) && !reason;
   const title = reason === 'update' ? 'Restart to update' : reason === 'restart' ? 'Restart YouCoded' : 'Close window';
   return (
     // layer={3}: L3 Critical, like other destructive confirmations. No Enter-to-confirm: closing
@@ -36,6 +39,7 @@ export default function QuitSessionsPrompt({ count, onCancel, onConfirm, reason 
         <p className="text-2xs text-fg-muted leading-snug">
           {reason ? 'Restarting' : 'Closing this window'} will end your active sessions. Would you like an offer to resume these sessions the next time you launch YouCoded?
         </p>
+        {automationsStop && <p className="text-2xs text-fg-muted leading-snug">Automations don’t run while YouCoded is closed.</p>}
       </div>
     </Dialog>
   );
