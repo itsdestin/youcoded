@@ -1155,6 +1155,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   contentInfo={contentInfo}
                   contentState={contentState}
                   onRetryRead={retryRead}
+                  // Re-list, so the file's small picture is redrawn from its new time.
+                  onRestored={() => setListRetry((n) => n + 1)}
                   projectRoot={projectRoot}
                   projectId={projectId}
                   projectName={projectName}
