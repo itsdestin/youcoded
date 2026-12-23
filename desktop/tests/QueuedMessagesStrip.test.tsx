@@ -75,7 +75,7 @@ describe('QueuedMessagesStrip', () => {
   it('lets a row with a note put its buttons under the words when there is no room beside them', () => {
     render(<QueuedMessagesStrip queuedMessages={[{ queueId: 'a', content: 'unknown delivery', timestamp: 0, status: 'uncertain' }]} onCancel={vi.fn()} />);
     const note = screen.getAllByText(/Dismiss puts the words back/).at(-1)!;
-    expect(note.parentElement!.className).toContain('min-w-[12rem]');
+    expect(note.parentElement!.className).toContain('min-w-48');
     expect(note.parentElement!.parentElement!.className).toContain('flex-wrap');
   });
 });
