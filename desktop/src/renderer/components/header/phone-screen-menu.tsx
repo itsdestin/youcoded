@@ -1,13 +1,14 @@
 // The phone layout's session menu (hooks/use-phone-layout.ts): a full screen with Active and Previous
 // sessions. SessionStrip only places these pieces (the top, the past chats, the search filter).
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, CloseButton, SearchFilterPill, SectionLabel, Select, Toggle } from '../ui';
+import { Button, CloseButton, EmptyState, SearchFilterPill, SectionLabel, Select, Toggle } from '../ui';
 import type { TagRecord } from '../../../shared/tags';
 import type { PortableModelRef } from '../../../shared/types';
 import { useTagRegistry } from '../../hooks/useTagRegistry';
 import { resolveModelBrand } from '../provider-brand';
 import { sessionRuntimeLabel } from './session-runtime-label';
 import { claudeAliasForModelId } from '../../../shared/model-ids';
+import { COPY } from '../../../shared/chatsearch-refs';
 import { PhoneSessionCard, PhoneCardGroup, type PhoneCardActions, type PhoneCardModel } from './phone-session-card';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
@@ -407,6 +408,7 @@ interface PastRow {
   sessionId: string; name: string; projectSlug: string; projectPath: string; lastModified: number; provider?: string;
   flags?: { complete?: boolean; priority?: boolean }; tags?: string[]; note?: string;
   lastUsedModel?: PortableModelRef;
+  missingProject?: boolean; notSyncedYet?: boolean;
 }
 
 /** Every past chat not open now, newest first, filtered by the search box.
@@ -444,12 +446,13 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
     }
     setFacets({ projects: [...projects].map(([path, name]) => ({ path, name })).sort((a, b) => a.name.localeCompare(b.name)), tagIds: [...tags] });
   }, [rows]);
-  const matching = useMemo(() => {
-    const out = (rows ?? []).filter((x) => (f.showComplete || !x.flags?.complete)
-      && (!f.project || x.projectPath === f.project)
+  const [matching, hiddenComplete] = useMemo(() => {
+    const all = (rows ?? []).filter((x) => (!f.project || x.projectPath === f.project)
       && (!f.tag || !!x.tags?.includes(f.tag))
       && matchesScreenQuery(x.name, q));
-    return f.oldestFirst ? out.reverse() : out;
+    const out = f.showComplete ? all : all.filter((x) => !x.flags?.complete);
+    // Without saying so, a chat marked Complete looks deleted.
+    return [f.oldestFirst ? out.reverse() : out, out.length ? 0 : all.length] as const;
   }, [rows, q, f]);
   // Root null = the viewport: the observer still sees the session list's own scroller clip the sentinel.
   const root = useRef<HTMLElement | null>(null);
@@ -469,7 +472,9 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
     <div className="pt-1">
       {/* Its filters live in the search box (MenuFilterPanel). */}
       <SectionLabel className="mx-3 mt-2">Previous sessions</SectionLabel>
-      {matching.length === 0 && <p className="mx-3 my-2 text-sm-tight text-fg-muted">{q || activeFilterCount(f) > 0 ? 'No past chats match.' : 'No past chats yet.'}</p>}
+      {hiddenComplete > 0 ? <EmptyState message={`${hiddenComplete} completed ${hiddenComplete === 1 ? 'chat is' : 'chats are'} hidden.`}
+        action={{ label: 'Show complete', onClick: () => setFilters({ ...f, showComplete: true }) }} />
+      : matching.length === 0 && <p className="mx-3 my-2 text-sm-tight text-fg-muted">{q || activeFilterCount(f) > 0 ? 'No past chats match.' : 'No past chats yet.'}</p>}
       {/* No day headings: each card says how long ago. One group, newest first. */}
       {visible.length > 0 && (
         <PhoneCardGroup>
@@ -508,6 +513,9 @@ const PastChatCard = React.memo(function PastChatCard({ row: r, tagsById, action
     tags: (r.tags ?? []).map((id) => tagsById.get(id)).filter((t): t is TagRecord => !!t),
     note: !!r.note,
     complete: !!r.flags?.complete,
+    // Resume's own words. A chat that has not synced has nothing to show, so it is not tappable.
+    blocked: r.missingProject ? COPY.resumeMissingProject : r.notSyncedYet ? COPY.resumeNotSynced : undefined,
+    unopenable: !!r.notSyncedYet,
   };
   return <PhoneSessionCard model={model} actions={actions} />;
 });

@@ -35,18 +35,16 @@
     } catch (e) {}
   </script>
   <!-- A phone caches this page for a week (remote-static-policy), so a cached copy asks in the background whether the
-       computer still serves this version and reloads if not, once per version. Inline so it works even if the app no
-       longer loads. -->
+       computer still serves this version and reloads if not, once per version. The app asks again after a reconnect: the
+       computer may have updated under an open tab. Inline so it works even if the app no longer loads. -->
   <script>
     (function () {
       if (!/^https?:$/.test(location.protocol)) return;
       // The Android app's own bundled page is https too, not a computer's copy.
       if (location.hostname === 'appassets.androidplatform.net') return;
-      addEventListener('load', function () {
+      var entry = function (doc) { var s = doc.querySelector('script[type="module"][src]'); return s && s.getAttribute('src'); };
+      var check = window.__ycCheckPageVersion = function () {
         try {
-          var nav = performance.getEntriesByType('navigation')[0];
-          if (nav && nav.transferSize > 0) return;   // fetched from the computer just now: already current
-          var entry = function (doc) { var s = doc.querySelector('script[type="module"][src]'); return s && s.getAttribute('src'); };
           fetch(location.href.split('#')[0], { cache: 'no-cache' }).then(function (r) { return r.ok ? r.text() : null; }).then(function (html) {
             var served = html && entry(new DOMParser().parseFromString(html, 'text/html'));
             if (!served || served === entry(document) || sessionStorage.getItem('yc-page-reloaded') === served) return;
@@ -54,6 +52,11 @@
             location.reload();
           }).catch(function () {});
         } catch (e) {}
+      };
+      addEventListener('load', function () {
+        var nav = performance.getEntriesByType('navigation')[0];
+        if (nav && nav.transferSize > 0) return;   // fetched from the computer just now: already current
+        check();
       });
     })();
   </script>

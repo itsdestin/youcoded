@@ -3,6 +3,7 @@
 import type { ModelBinding } from '../shared/provider-types';
 import type { NativeRuntime } from './create-runtime';
 import { checkNamingModel } from './naming-model-check';
+import { normalizeManualName } from './conversations/naming-core';
 import { sessionProviderFor } from './ipc/session';
 import { emitConversationMetaChanged, resolveSessionName, setManualSessionName } from './conversations/service';
 
@@ -10,11 +11,13 @@ export interface NamingOpsDeps {
   runtime: Pick<NativeRuntime, 'namingSettings' | 'modelCatalog' | 'providerRegistry' | 'sessionNamer' | 'queueTitle' | 'publishNamingMode'>;
   /** The id the chat is saved under; null when it ended before it had one. */
   storeIdOf: (sessionId: string) => string | null;
+  /** A plain terminal: no conversation, so nothing of it is ever saved. */
+  isShell: (sessionId: string) => boolean;
   /** Paint a new name on every screen, under the DESKTOP id the rows are keyed by. */
   onRenamed: (desktopId: string, name: string) => void;
 }
 
-export function createSessionNamingOps({ runtime, storeIdOf, onRenamed }: NamingOpsDeps) {
+export function createSessionNamingOps({ runtime, storeIdOf, isShell, onRenamed }: NamingOpsDeps) {
   const { namingSettings, modelCatalog, providerRegistry, sessionNamer, queueTitle, publishNamingMode } = runtime;
 
   const get = async () => {
@@ -60,6 +63,13 @@ export function createSessionNamingOps({ runtime, storeIdOf, onRenamed }: Naming
   };
 
   const rename = async (sessionId: string, title: string) => {
+    // A terminal has no conversation: a stored name would become a Resume row that can never be opened.
+    if (isShell(sessionId)) {
+      const name = normalizeManualName(String(title ?? ''));
+      if (!name) return { ok: false, error: 'Enter a name.' };
+      onRenamed(sessionId, name);
+      return { ok: true, name };
+    }
     // The store is keyed by the resolved id, the broadcast by the id the screen asked with; they differ for Claude Code.
     const resolved = storeIdOf(sessionId);
     if (resolved === null) return { ok: false, error: "This session ended before anything was saved, so it can't be renamed." };

@@ -25,4 +25,20 @@ describe('static asset cache key', () => {
     expect(keys).toEqual(new Set(['/assets/x.js']));
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  // Answering a gone script with the page itself (200, text/html) hides that the computer updated.
+  it('answers a missing /assets/ file with 404, not the page', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'static-gone-'));
+    fs.writeFileSync(path.join(dir, 'index.html'), '<html></html>');
+    const { RemoteServer } = await import('../src/main/remote-server');
+    const server: any = new RemoteServer(Object.assign(new EventEmitter(), {}) as any, Object.assign(new EventEmitter(), {}) as any, { enabled: true, port: 0 } as any);
+    const status = async (url: string) => {
+      const res: any = { writeHead: vi.fn(), end: () => {} };
+      await new Promise<void>((resolve) => { res.end = () => resolve(); server.handleHttpRequest({ url, headers: {} }, res, dir); });
+      return res.writeHead.mock.calls[0][0];
+    };
+    expect(await status('/assets/gone-123.js')).toBe(404);
+    expect(await status('/some/app/address')).toBe(200);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });

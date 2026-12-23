@@ -45,6 +45,7 @@ export function useRemoteAccess(open: boolean) {
   const passwordResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(passwordResetTimer.current), []);
   const [loading, setLoading] = useState(true);
+  const [readFailed, setReadFailed] = useState(false);
   const [showAddDevice, setShowAddDevice] = useState(false);
   const [showSetupQR, setShowSetupQR] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -85,18 +86,21 @@ export function useRemoteAccess(open: boolean) {
   function loadRemotePanel() {
     const claude = (window as any).claude;
     if (!claude?.remote) return;
-    Promise.all([
+    // Settled one by one: a failed read must not throw away the others, or pass for "off".
+    Promise.allSettled([
       claude.remote.getConfig(),
       claude.remote.detectTailscale(),
       claude.remote.devices?.list?.() ?? [],
       claude.remote.getStatus?.() ?? null,
-    ]).then(([cfg, ts, cls, st]: [RemoteConfig, TailscaleInfo, RemoteDeviceRow[], RemoteStatus | null]) => {
-      setConfig(cfg);
-      setTailscale(ts);
-      setClients(cls);
-      setRemoteStatus(st);
+    ]).then(([cfg, ts, cls, st]) => {
+      if (cfg.status === 'fulfilled') setConfig(cfg.value);
+      if (ts.status === 'fulfilled') setTailscale(ts.value);
+      if (cls.status === 'fulfilled') setClients(cls.value as RemoteDeviceRow[]);
+      if (st.status === 'fulfilled') setRemoteStatus(st.value as RemoteStatus | null);
+      for (const r of [cfg, ts, cls, st]) if (r.status === 'rejected') console.warn('[remote] reading the remote access settings failed:', r.reason);
+      setReadFailed(cfg.status === 'rejected' || ts.status === 'rejected');
       setLoading(false);
-    }).catch(() => setLoading(false));
+    });
   }
   useOnRemoteReconnect(() => { if (open) loadRemotePanel(); });
 
@@ -238,6 +242,9 @@ export function useRemoteAccess(open: boolean) {
   }, [tailscale]);
 
   return {
+    // Only while there is nothing to show: a failed refresh keeps the last answer.
+    unread: readFailed && (!config || !tailscale),
+    retryRead: () => { setLoading(true); loadRemotePanel(); },
     config, tailscale, clients, status: remoteStatus, loading, newPassword, setNewPassword: editPassword,
     confirmPassword, setConfirmPassword: editConfirm, passwordStatus, copied,
     showSetupQR, setShowSetupQR, showAddDevice, setShowAddDevice, enableError, setupStatus, setupError, setupDetails, setupCheck,
