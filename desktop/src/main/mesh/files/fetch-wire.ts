@@ -18,7 +18,9 @@ export const KIND_FETCH_CHUNK = 'fetch.chunk';
 export const KIND_FETCH_END = 'fetch.end';
 // WHY (slow holders): a holder that is still working out an answer tells the asker so each time the question is repeated, so the asker keeps waiting instead of giving up on a phone or a big project. Older builds ignore the kind.
 export const KIND_FETCH_WORKING = 'fetch.working';
-export const FETCH_KINDS: ReadonlySet<string> = new Set([KIND_FETCH_PROBE, KIND_FETCH_INFO, KIND_FETCH_BEGIN, KIND_FETCH_HEAD, KIND_FETCH_GET, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_WORKING]);
+/** A chat's side files (mesh/side-files): "what is beside this chat?" (no `want`) or "send these". Answered with the same head / pieces / end as a project copy. */
+export const KIND_FETCH_SIDE = 'fetch.side';
+export const FETCH_KINDS: ReadonlySet<string> = new Set([KIND_FETCH_PROBE, KIND_FETCH_INFO, KIND_FETCH_BEGIN, KIND_FETCH_HEAD, KIND_FETCH_GET, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_WORKING, KIND_FETCH_SIDE]);
 
 /** One piece. WHY 256 KiB: a sealed frame must stay well under the relay's 1 MiB, and a smaller piece means a cancel or a lost piece costs little. */
 export const FETCH_CHUNK_LEGACY = 256 * 1024;
@@ -112,6 +114,20 @@ export function parseHeadBody(body: unknown): HeadBody {
     if (!m.ok) return { id, ok: false, reason: refusal(m.reason), ...(m.why !== undefined ? { why: whyOf(m.why) } : {}), ...(m.need !== undefined ? { need: asUint(m.need, 'need', Number.MAX_SAFE_INTEGER) } : {}), ...(m.free !== undefined ? { free: asUint(m.free, 'free', Number.MAX_SAFE_INTEGER) } : {}) };
     return { id, ok: true, total: asUint(m.total, 'total', FETCH_MAX_BYTES), sha: asBytes(m.sha, 'sha', 32), tip: text(m.tip, 'tip', SHA1, 40), count: asUint(m.count, 'count', 1 << 28) };
   }) as HeadBody;
+}
+
+// ---- side files ----------------------------------------------------------------------------------------------------------------------
+/** One wanted file: its key (side-files/list.ts), how many bytes of it the asker already holds, and their SHA-256 (hex): the holder sends only the rest when its file begins with exactly those. */
+export interface SideWant { key: string; have: number; sha: string }
+export interface SideBody { id: string; chat: string; want?: SideWant[] }
+export const MAX_SIDE_WANTS = 2000;
+export const sideBody = (b: SideBody): CborValue => ({ id: b.id, chat: b.chat, ...(b.want ? { want: b.want.map((w) => [w.key, w.have, w.sha]) } : {}) });
+export function parseSideBody(body: unknown): SideBody {
+  return guard(() => {
+    const m = asMap(body, 'side'); onlyKeys(m, ['id', 'chat', 'want'], 'side');
+    const want = m.want === undefined ? undefined : asArray(m.want, 'want', MAX_SIDE_WANTS).map((e) => { const [k, h, s] = asArray(e, 'want', 3); return { key: asText(k, 'key', 1024), have: asUint(h, 'have'), sha: text(s, 'sha', /^([0-9a-f]{64})?$/, 64) }; });
+    return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), ...(want ? { want } : {}) };
+  }) as SideBody;
 }
 
 // ---- get / chunk / end ------------------------------------------------------------------------------------------------------------

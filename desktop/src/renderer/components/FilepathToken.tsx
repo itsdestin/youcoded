@@ -1,4 +1,5 @@
 import { useArtifactSelectorOptional } from '../state/ArtifactContext';
+import { originalFileName } from '../../shared/upload-name';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
 import { Tooltip } from './ui';
 
@@ -10,6 +11,8 @@ interface Props {
   variant?: 'pill' | 'inline';
   /** Text for the 'inline' variant. Defaults to the basename. */
   label?: string;
+  /** A message's own attachment chip: the message's time, so the version attached then opens. */
+  attachedAt?: number;
 }
 
 // Inline SVG so the icon inherits currentColor.
@@ -46,18 +49,18 @@ function resolveForMenu(p: string, cwd?: string): string {
   return p;
 }
 
-export function FilepathToken({ path, sessionId, variant = 'pill', label }: Props) {
+export function FilepathToken({ path, sessionId, variant = 'pill', label, attachedAt }: Props) {
   // Optional: rendered without ArtifactProvider too, where a click is a no-op.
   // Narrow selector: only this session's cwd.
   const sessionCwd = useArtifactSelectorOptional((s) => s.sessionCwd?.[sessionId]);
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   // Basename inline; the full path is in the tooltip.
-  const name = path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? path;
+  const name = originalFileName(path.replace(/[\\/]+$/, '')) || path;
   const menuPath = resolveForMenu(path, sessionCwd);
 
   // Shared with DeliverablesCard.
   const openFile = useOpenFilepath(sessionId);
-  const onClick = () => { void openFile(path); };
+  const onClick = () => { void openFile(path, attachedAt); };
 
   if (variant === 'inline') {
     return (

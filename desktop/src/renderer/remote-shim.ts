@@ -2,11 +2,12 @@
 
 // Type-only, plus table-error-flag: importing it from backend-contract would pull the whole contract into the
 // Android bundle.
+import { requestHostPick } from './state/host-file-picker';
 import { rememberAttachmentPreview } from './utils/remote-attachment-previews';
 import { decodeBinaryFrame } from '../shared/binary-frame';
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
 import type { VoiceReadiness } from '../shared/voice-types';
-import { isAndroidAppPage } from './android-page';
+import { isAndroidAppPage, phoneOs } from './android-page';
 import { isConnectionAllowed, TAILSCALE_ONLY_MESSAGE } from '../shared/cleartext-hosts';
 import type { RemoteBridge } from '../shared/backend-contract';
 import { TABLE_ERROR_FLAG } from '../shared/table-error-flag';
@@ -29,6 +30,7 @@ import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has run (remote-timings.ts)
 import { announce } from './utils/announce';
 import { openTab } from './utils/open-tab';
+import { setThemeFilesBase } from './themes/theme-file-address';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
@@ -395,6 +397,9 @@ let preservePlatform = false;
 const VOICE_REMOTE_REASON =
   'Voice typing is off while you are connected to another computer. '
   + "Disconnect to use this phone's microphone.";
+
+/** A large file is copied before the app answers. */
+const SAVE_TIMEOUT_MS = 30 * 60_000;
 
 /** The Android app on its own bridge. Both halves matter: `!targetUrl` alone is also true of a plain browser
  * tab, where the mic must not appear. */
@@ -1102,13 +1107,20 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           markConnection('signed-in');
           if (msg.pipelined === true) rememberPipelines(getWsUrl());
           hostBinaryFrames = msg.binaryFrames === true;
+          const themeFiles = typeof msg.themeFiles === 'string' && msg.themeFiles.startsWith('/theme-files/') ? msg.themeFiles : null;
           // What this screen may do, before anything announces the connection. Replaced on EVERY auth:ok; an older
           // host gets conservative defaults.
           const bridge = window.claude;
           if (bridge) {
             bridge.capabilities = normalizeCapabilities(msg.capabilities);
+            if (themeFiles) {
+              bridge.capabilities.themePictures = true;
+              // The Android app's page is on another address than the computer, where a mascot's drawing cannot be fetched.
+              bridge.capabilities.themeRigs = !targetUrl;
+            }
             bridge.protocolVersion = normalizeProtocolVersion(msg.protocolVersion);
           }
+          setThemeFilesBase(themeFiles ? absoluteHostUrl(themeFiles) : null);
           // Read by App through `remote.focus`.
           hostFocusSessionId = typeof msg.focus?.sessionId === 'string' ? msg.focus.sessionId : null;
           reconnectDelay = 1000;
@@ -1580,6 +1592,8 @@ export async function disconnectFromHost(): Promise<void> {
 }
 
 /** Browser file picker; uploads each file to the desktop and returns the desktop paths. */
+const canPickHostFiles = (): boolean => normalizeCapabilities(window.claude?.capabilities).pickHostFiles;
+
 async function pickAndUploadFiles(): Promise<string[]> {
   const paths: string[] = [];
   const files = await new Promise<FileList | null>((resolve) => {
@@ -1593,17 +1607,13 @@ async function pickAndUploadFiles(): Promise<string[]> {
       resolve(input.files);
       document.body.removeChild(input);
     });
-    // Cancel fires no 'change', so watch for focus returning.
-    const onFocus = () => {
-      setTimeout(() => {
-        if (!input.files?.length) {
-          resolve(null);
-          if (input.parentNode) document.body.removeChild(input);
-        }
-        window.removeEventListener('focus', onFocus);
-      }, 300);
-    };
-    window.addEventListener('focus', onFocus);
+    // WHY the browser's own 'cancel' event (2026-12-22): the old code guessed "cancelled" 300 ms after the page got focus
+    // back, but a browser may report the chosen file later than that (a big photo, a slow system picker), and the file was
+    // then dropped without a word.
+    input.addEventListener('cancel', () => {
+      resolve(null);
+      input.remove();
+    });
     input.click();
   });
 
@@ -1885,14 +1895,20 @@ export function installShim(): void {
       },
     },
     dialog: {
-      openFile: () => targetUrl
-        ? pickAndUploadFiles()                   // Remote — pick on device, upload to desktop
+      // WHY `|| !isAndroidAppPage()` (2026-12-22): a browser opened straight on the computer's address never has a targetUrl,
+      // so Attach asked the COMPUTER to open its own picker, was refused, and the button did nothing.
+      openFile: (anchor?: Element | null) => (targetUrl || !isAndroidAppPage())
+        // Remote: this device's files (uploaded) or the computer's own. An older computer cannot list its files.
+        ? (canPickHostFiles() ? requestHostPick({ kind: 'files', anchor, fromDevice: pickAndUploadFiles }) : pickAndUploadFiles())
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
         : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? []).catch(() => [] as string[])
         : invoke('dialog:open-file')             // Local Android — native file picker
             .then((r: any) => r?.paths ?? r ?? [])
             .catch(() => [] as string[]),
-      openFolder: () => invoke('dialog:open-folder').catch(() => null),
+      // Only ever the computer's folders: a project lives there.
+      openFolder: () => canPickHostFiles()
+        ? requestHostPick({ kind: 'folder' }).then((picked) => picked[0] ?? null)
+        : invoke('dialog:open-folder').catch(() => null),
       openSound: () => invoke('dialog:open-sound').catch(() => null),
       // Over remote, upload the pasted picture. `
       // 
@@ -2008,6 +2024,12 @@ export function installShim(): void {
       download: async (absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }) => {
         const res = await invoke('artifacts:download', { absolutePath, ...opts });
         if (!res || res.ok !== true || typeof res.url !== 'string') return res;
+        // WHY not a browser download on the phone alone: the page cannot say when one ends. The app reads the same
+        // link from its own backend (so the same rules decide) and streams it into Downloads.
+        if (isAndroidLocal() && phoneOs() === 'android') {
+          const saved = await invokeAndroidHost('android:save-download', { url: `${localBridgeUrl().replace(/^ws/, 'http')}${res.url}` }, SAVE_TIMEOUT_MS);
+          return { ...res, name: saved?.name ?? res.name };
+        }
         const url = absoluteHostUrl(res.url);
         openAsDownload(url, typeof res.name === 'string' ? res.name : '');
         return { ...res, url };

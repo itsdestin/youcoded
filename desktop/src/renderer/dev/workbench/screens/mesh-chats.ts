@@ -58,6 +58,8 @@ const LIST: readonly ScreenEntry[] = [
   T('chat/resume/sync-problems', { viewport: DESK, params: { ...params(), problems: 'some' }, waitMs: 800 }),
   T('chat/resume/sync-problems#phone', { viewport: PHONE, mark: 'chat/resume/sync-problems', params: { ...params(), problems: 'some' }, waitMs: 800 }),
   T('chat/resume/sync-problems-confirm', { viewport: DESK, params: { ...params(), problems: 'stopped' }, waitMs: 800 }),
+  T('chat/resume/sync-problems-confirm#diverged', { viewport: DESK, mark: 'chat/resume/sync-problems-confirm', params: { ...params(), problems: 'diverged' }, waitMs: 800 }),
+  T('chat/resume/sync-problems-confirm#diverged-phone', { viewport: PHONE, mark: 'chat/resume/sync-problems-confirm', params: { ...params(), problems: 'diverged' }, waitMs: 800 }),
   T('chat/resume/sync-problems-confirm#phone', { viewport: PHONE, mark: 'chat/resume/sync-problems-confirm', params: { ...params(), problems: 'stopped' }, waitMs: 800 }),
 ];
 // WHY the phone entries run as the Android app (`phone=1`, dev/workbench/mesh-mock.ts): a phone's own row reads "This phone", not "This computer" (Destin).

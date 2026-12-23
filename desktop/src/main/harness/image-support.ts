@@ -154,9 +154,13 @@ function judgeImage(absPath: string, mediaType: string, data: Buffer, limits?: I
 
 const PRELOAD_CONCURRENCY = 4;
 
+// A chat moved from another device names its pictures by that device's paths; this answers with the copy held here. Set by the app (it needs the Mesh, which the harness does not).
+let travelledCopy: ((absPath: string, sessionId: string) => Promise<string | null>) | null = null;
+export const setTravelledCopy = (find: typeof travelledCopy): void => { travelledCopy = find; };
+
 // Reads pictures off the engine thread before a resume, answering like readImageFromDisk; unseen paths
 // fall back to the sync reader.
-export async function preloadImages(paths: Iterable<string>, limits?: ImageLimits, stopped: () => boolean = () => false): Promise<(absPath: string) => ImageReadResult> {
+export async function preloadImages(paths: Iterable<string>, limits?: ImageLimits, stopped: () => boolean = () => false, sessionId = ''): Promise<(absPath: string) => ImageReadResult> {
   const done = new Map<string, ImageReadResult>();
   const queue = [...new Set(paths)].filter((p) => deliverableImageMediaType(p));
   const worker = async () => {
@@ -164,10 +168,14 @@ export async function preloadImages(paths: Iterable<string>, limits?: ImageLimit
     for (let p = queue.shift(); p !== undefined && !stopped(); p = queue.shift()) {
       const mediaType = deliverableImageMediaType(p)!;
       try {
-        const st = await fs.promises.stat(p);
+        let file = p;
+        const st = await fs.promises.stat(p).catch(async (e) => {
+          const copy = await travelledCopy?.(p, sessionId); if (!copy) throw e;
+          file = copy; return fs.promises.stat(copy);
+        });
         if (st.size > MAX_ATTACHMENT_BYTES) { done.set(p, { ok: false, reason: 'too-many-bytes' }); continue; }
-        const data = await fs.promises.readFile(p);
-        done.set(p, judgeImage(p, mediaType, data, limits));
+        const data = await fs.promises.readFile(file);
+        done.set(p, judgeImage(file, mediaType, data, limits));
       } catch { done.set(p, { ok: false, reason: 'missing' }); }
     }
   };

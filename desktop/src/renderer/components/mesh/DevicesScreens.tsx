@@ -65,7 +65,7 @@ export function listScreen(p: {
     ? <div className="space-y-2"><Button className="w-full" onClick={p.onAdd}>{W.addDevice}</Button><Button variant="secondary" className="w-full" onClick={p.onJoin}>{W.joinOther}</Button></div>
     : <Button className="w-full" onClick={p.onJoin}>{W.listJoin}</Button>;
   const old = s.inSet && s.keepOldChats !== undefined && deviceNoun() !== 'phone' && b?.setKeepOldChats
-    ? <SwitchRow kind="old" enabled={s.keepOldChats} busy={busy} onToggle={() => void run(() => b.setKeepOldChats!(!s.keepOldChats))} /> : null;
+    ? <SwitchRow kind="old" enabled={s.keepOldChats} bytes={s.keepOldChatsBytes} busy={busy} onToggle={() => void run(() => b.setKeepOldChats!(!s.keepOldChats))} /> : null;
   const cache = s.inSet && s.cloudCaching !== undefined && b?.setCloudCaching
     ? <SwitchRow kind="cache" enabled={s.cloudCaching} busy={busy} onToggle={() => void run(() => b.setCloudCaching!(!s.cloudCaching))} /> : null;
   const body = (

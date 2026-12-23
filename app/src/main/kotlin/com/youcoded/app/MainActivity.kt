@@ -92,6 +92,10 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         pendingMic?.invoke(granted); pendingMic = null
     }
+    private var pendingSave: ((Boolean) -> Unit)? = null
+    private val savePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        pendingSave?.invoke(granted); pendingSave = null
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private var pendingHostPick: ((List<Uri>) -> Unit)? = null
     // The paperclip's picker (HostJsBridge "android:pick-files"): separate from the WebView's own file chooser below.
@@ -331,6 +335,16 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         pendingMic?.invoke(null)
         pendingMic = done
         micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    override fun ensureSavePermission(done: (Boolean) -> Unit) {
+        // Android 10 and later put files in Downloads without asking.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q ||
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) { done(true); return }
+        if (isFinishing || isDestroyed) { done(false); return }
+        pendingSave?.invoke(false)
+        pendingSave = done
+        savePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
 
     override fun pickFiles(done: (List<Uri>) -> Unit) {

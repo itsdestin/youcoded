@@ -1,5 +1,6 @@
 // The integration detail page, on the same shell as the others (DetailPage.tsx). Only what an
 // integration DOES differs: Install / Connect / Uninstall and the "finish setup" command.
+import { isRemoteMode } from '../../platform';
 import React, { useState } from "react";
 import type { IntegrationEntry, IntegrationState } from "../../../shared/types";
 import { platformListDisplay } from "../../../shared/platform-display";
@@ -172,6 +173,7 @@ function SetupHint({ command, onDismiss, onOpenSetupSession }: {
       }
     >
       To finish setup, run <code className="px-1 py-0.5 rounded bg-inset text-fg font-mono">{command}</code> in any chat.
+      {isRemoteMode() && ' If it asks you to sign in, that page opens on your computer.'}
     </Callout>
   );
 }

@@ -48,7 +48,7 @@ function superHostVariant(v: string): MeshState | null {
 }
 
 const CODE = 'K7M2-X9QD-4TPA-W6RB-3HN'; // 19 letters and digits in groups of four, as the engine shows it
-const base = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', cloudCaching: true, keepOldChats: false, devices, hosting: null, joining: null, stale: null, ...more });
+const base = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', cloudCaching: true, keepOldChats: false, keepOldChatsBytes: 2_400_000_000, devices, hosting: null, joining: null, stale: null, ...more });
 const hosting = (stage: MeshHosting['stage'], more: Partial<MeshHosting> = {}): MeshHosting => ({ stage, code: CODE, expiresAtMs: NOW + 4 * 60_000, ...more });
 // everyone who ends up together when the practice Phone joins
 const NETWORK = ['Desktop', 'Home server', 'Laptop', 'Phone'];
@@ -124,7 +124,7 @@ const ok: MeshAck = { ok: true };
 /** Who added whom, by device id (the engine reads it from the signed roster by id, so two devices with one name still behave). */
 const ADDER: Record<string, string> = { phone: 'desktop', home: 'desktop', laptop: 'phone', tablet: 'phone' };
 
-// Project copy (owner decks mesh-sync-project-copy and -2): `?copy=` scripts the engine's side. Offer: `ok` (default), `off` (the other device is off), `nospace` (the facts say it does not fit).
+// Project copy (owner decks mesh-sync-project-copy and -2): `?copy=` scripts the engine's side. Offer: `ok` (default), `off` (the other device is off), `nospace` (the facts say it does not fit), `same` (a folder is already there).
 // Strip, shown at once as the engine's latest state of the chat `claude-code:wb-copy` (the practice chat wb-1 is given that chat id): `copying`, `waiting`, `done`, `done-late`, `stopped`, `nospace-failed`, `held`, `failed`.
 // `run` = started by the confirmation, then plays progress, a wait, and done. Nothing here is ever loaded by the real app.
 const COPY_CHAT = 'claude-code:wb-copy';
@@ -227,6 +227,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
       const c = copyParam();
       if (c === 'off') return { ok: false, failure: { reason: 'holder-offline', holderName: 'Desktop' } };
       if (c === 'nospace') return { ok: true, facts: { ...COPY_FACTS, needBytes: 3 * GB, freeBytes: GB, enough: false } };
+      if (c === 'same') return { ok: true, facts: { ...COPY_FACTS, existing: true } };
       return { ok: true, facts: COPY_FACTS };
     },
     fetchProject: async () => {
@@ -244,6 +245,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
       const at = Date.now();
       if (v === 'many') return { ok: true as const, canResetup: true, projects: Array.from({ length: 1000 }, (_, i) => ({ project: `p${i}`, name: `project-${i}`, folder: `/home/destin/project-${i}`, items: [{ reason: 'file-over-limit', path: `big-${i}.mov`, at }], chatIds: [] })) };
       if (v === 'stopped') return { ok: true as const, canResetup: true, projects: [{ project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }], chatIds: [] }] };
+      if (v === 'diverged') return { ok: true as const, canResetup: true, projects: [{ project: 'pd', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'diverged', device: 'phone', at }], chatIds: [] }] };
       if (v !== 'some') return { ok: true as const, canResetup: false, projects: [] };
       return { ok: true as const, canResetup: true, projects: [
         { project: 'pa', name: 'youcoded', folder: '/home/destin/youcoded', items: [{ reason: 'file-over-limit', path: 'raw-video.mov', at }], chatIds: [] },

@@ -78,6 +78,12 @@ export function versionAtLeast(v: readonly number[], min: readonly number[]): bo
   return true;
 }
 
+/** Set once the installed git is known to be older than 2.36, which does not know `core.fsync`. */
+let flushByOldName = false;
+/** What an older git needs so that a new object is on the disk before anything names it, as `core.fsync` does from 2.36 on. Empty on newer ones, which warn about the old name. */
+export const oldGitFlush = (): string[] => (flushByOldName ? ['-c', 'core.fsyncObjectFiles=true'] : []);
+export function noteGitVersion(v: readonly number[] | null): void { flushByOldName = v !== null && !versionAtLeast(v, [2, 36, 0]); }
+
 export class CarrierGit {
   constructor(private readonly o: { gitDir: string; cwd: string; timeoutMs?: number }) {}
   get gitDir(): string { return this.o.gitDir; }
@@ -90,7 +96,7 @@ export class CarrierGit {
       '-c', `core.attributesFile=${os.devNull}`, '-c', `core.excludesFile=${os.devNull}`,
       '-c', 'diff.external=', '-c', 'core.autocrlf=false', '-c', 'core.symlinks=false',
       '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'core.untrackedCache=false',
-      '-c', 'core.fsync=committed', '-c', 'core.fsyncMethod=batch',
+      '-c', 'core.fsync=committed', '-c', 'core.fsyncMethod=batch', ...oldGitFlush(),
       // WHY off on Windows only: git there refuses to put a name Windows cannot write into the index at all, which would refuse the whole update again. The files are still
       // never written (skip-worktree), and the names this guard exists for (.git look-alikes) are refused by inbound.ts before git sees them.
       ...(process.platform === 'win32' ? ['-c', 'core.protectNTFS=false'] : []),
@@ -165,7 +171,9 @@ export async function installedGitVersion(): Promise<[number, number, number] | 
   const g = new CarrierGit({ gitDir: path.join(os.tmpdir(), 'no-such-git-dir'), cwd: os.tmpdir() });
   // `git --version` needs no repository: GIT_DIR pointing nowhere is harmless for it.
   const r = await g.run(['--version'], { ok: true });
-  return parseGitVersion(r.out);
+  const v = parseGitVersion(r.out);
+  noteGitVersion(v);
+  return v;
 }
 
 /** What `<git dir>/info/attributes` must say. WHY: that file outranks every `.gitattributes` in the project's tree, which is written by whoever

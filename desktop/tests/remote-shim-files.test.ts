@@ -51,7 +51,7 @@ describe('remote-shim — downloads', () => {
   let shim: typeof import('../src/renderer/remote-shim');
   let clicks: { href: string; download: string }[];
 
-  async function loadShim(storedTarget: string | null, authExtras: Record<string, unknown> = {}) {
+  async function loadShim(storedTarget: string | null, authExtras: Record<string, unknown> = {}, protocol = 'http:') {
     vi.resetModules();
     FakeWebSocket.instances = [];
     (globalThis as any).WebSocket = FakeWebSocket;
@@ -64,7 +64,7 @@ describe('remote-shim — downloads', () => {
     };
     Object.defineProperty(window, 'location', {
       configurable: true,
-      value: { protocol: 'http:', search: '', host: 'desk:9900', origin: 'http://desk:9900', href: 'http://desk:9900/' },
+      value: { protocol, search: '', host: 'desk:9900', origin: 'http://desk:9900', href: 'http://desk:9900/' },
     });
     delete (window as any).claude;
     // jsdom does not navigate on an anchor click; record what would have opened.
@@ -193,6 +193,79 @@ describe('remote-shim — downloads', () => {
       expect(Buffer.from(req.payload.data, 'base64').equals(Buffer.from(bytes))).toBe(true);
       ws.receive({ type: 'file:upload:response', id: req.id, payload: { path: '/tmp/u/big.png' } });
       await pending;
+    });
+  });
+
+  // WHY (2026-12-22): a browser opened straight on the computer's address has no saved target. Attach used to ask the computer
+  // for ITS picker there, was refused, and did nothing. It must open the browser's own picker, and wait for a slow answer.
+  describe('window.claude.dialog.openFile in a plain browser tab', () => {
+    async function pressAttach() {
+      const ws = await loadShim(null);
+      let input: HTMLInputElement | undefined;
+      vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) { input = this; });
+      const pending = (window as any).claude.dialog.openFile();
+      expect(input?.type).toBe('file');
+      return { ws, input: input!, pending };
+    }
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it('opens the browser picker and uploads a file that is reported long after the page regains focus', async () => {
+      const { ws, input, pending } = await pressAttach();
+      window.dispatchEvent(new Event('focus'));
+      vi.advanceTimersByTime(400); // this suite runs on fake timers
+      Object.defineProperty(input, 'files', { value: [new File([new Uint8Array([1])], 'notes.pdf')] });
+      input.dispatchEvent(new Event('change'));
+      await vi.waitFor(() => expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(true));
+      const req = ws.frames().find((f) => f.type === 'file:upload');
+      ws.receive({ type: 'file:upload:response', id: req.id, payload: { path: '/tmp/uploads/notes.pdf' } });
+      await expect(pending).resolves.toEqual(['/tmp/uploads/notes.pdf']);
+      expect(ws.frames().some((f) => f.type === 'dialog:open-file')).toBe(false);
+    });
+
+    it('answers with nothing when the person cancels', async () => {
+      const { input, pending } = await pressAttach();
+      input.dispatchEvent(new Event('cancel'));
+      await expect(pending).resolves.toEqual([]);
+    });
+  });
+
+  describe('window.claude.dialog on a computer that can list its files', () => {
+    it('asks where from, and hands back what was chosen; this device\'s picker opens inside the press', async () => {
+      await loadShim(null, { capabilities: { pickHostFiles: true } });
+      const { hostPick } = await import('../src/renderer/state/host-file-picker');
+      const off = hostPick.subscribe(() => {});
+      const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+      const pending = (window as any).claude.dialog.openFile(null);
+      expect(click).not.toHaveBeenCalled();
+      void hostPick.get()!.fromDevice!();
+      expect(click).toHaveBeenCalledTimes(1);
+      hostPick.get()!.answer(['/home/me/a.png']);
+      await expect(pending).resolves.toEqual(['/home/me/a.png']);
+      off();
+    });
+    it('a folder is only ever the computer\'s, and cancel is null', async () => {
+      await loadShim(null, { capabilities: { pickHostFiles: true } });
+      const { hostPick } = await import('../src/renderer/state/host-file-picker');
+      const off = hostPick.subscribe(() => {});
+      const pending = (window as any).claude.dialog.openFolder();
+      expect(hostPick.get()).toMatchObject({ kind: 'folder' });
+      expect(hostPick.get()!.fromDevice).toBeUndefined();
+      hostPick.get()!.answer([]);
+      await expect(pending).resolves.toBeNull();
+      off();
+    });
+  });
+
+  // The other side of the same test: only the phone app's own page asks its backend for a picker (no AndroidHost here).
+  describe('window.claude.dialog.openFile on the phone app page with no computer', () => {
+    it('asks its own backend, and opens no browser picker', async () => {
+      const ws = await loadShim(null, {}, 'file:');
+      const click = vi.spyOn(HTMLInputElement.prototype, 'click');
+      const pending = (window as any).claude.dialog.openFile();
+      const req = ws.frames().find((f) => f.type === 'dialog:open-file');
+      ws.receive({ type: 'dialog:open-file:response', id: req.id, payload: { paths: ['/sdcard/a.txt'] } });
+      await expect(pending).resolves.toEqual(['/sdcard/a.txt']);
+      expect(click).not.toHaveBeenCalled();
     });
   });
 

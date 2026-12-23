@@ -414,6 +414,9 @@ export function bridgeMethods(wire: BridgeWire) {
     },
     fs: {
       readHead: (filePath: string, maxBytes?: number) => call('fs:read-head', { filePath, maxBytes }),
+      places: (foldersOnly?: boolean) => call('fs:places', { foldersOnly }),
+      list: (dir: string, foldersOnly?: boolean) => call('fs:list', { dir, foldersOnly }),
+      search: (query: string, dir?: string, foldersOnly?: boolean) => call('fs:search', { query, dir, foldersOnly }),
     },
     arcade: {
       status: () => call('arcade:status'),
@@ -486,7 +489,7 @@ export function bridgeMethods(wire: BridgeWire) {
       listFolder: (projectId: string, relDir: string, opts?: { sort?: 'name' | 'recent'; offset?: number; limit?: number; snapshot?: string; namesOnly?: boolean }) => call('artifacts:list-folder', { projectId, relDir, opts }),
       // One tapped chat path; `sessionId` also searches beside that chat's files (dropped for a phone). Its
       // { ok:false, error } is data the caller words, so it is not in REJECT_ON_NOT_OK.
-      resolvePath: (projectRoot: string, filePath: string, sessionId?: string) => call('artifacts:resolve-path', { projectRoot, path: filePath, sessionId }),
+      resolvePath: (projectRoot: string, filePath: string, sessionId?: string, at?: number) => call('artifacts:resolve-path', { projectRoot, path: filePath, sessionId, at }),
       // `full` reads up to FULL_READ_MAX_BYTES for a file shown as a prefix.
       get: (projectRoot: string, artifactId: string, opts?: { full?: boolean }) => call('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
       // opts: { baseMtimeMs?, confirmed? } — concurrency token + confirm-tier ack

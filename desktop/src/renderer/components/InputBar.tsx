@@ -13,6 +13,7 @@ import TerminalToolbar, { consumeCtrlLetter } from './TerminalToolbar';
 import { Button } from './ui';
 import { AttachmentChip } from './AttachmentChip';
 import { MeshCopyStripGate, MeshWatchStripGate } from './mesh/mesh-gate';
+import { originalFileName } from '../../shared/upload-name';
 // Reference tokens ride INSIDE the draft as invisible markers, with a pill drawn over each by the mirror layer
 // below (why: compose-ref.ts header).
 import { makeDraftToken, splitDraftTokens, draftTokenRanges, expandDraftTokens, draftRef, dispatchRefHover, jumpToRef, type ComposeRef } from './context-menu/compose-ref';
@@ -171,13 +172,9 @@ function isImagePath(p: string): boolean {
 /** A tab's draft as last saved by its message box (every change is saved under the tab's id), or null when there is none. */
 function savedDraftOf(id: string): { text: string; attachments: Attachment[] } | null {
   const saved = readComposerDraft(`composer:${id}`);
-  return saved ? { text: saved.text, attachments: (saved.attachments ?? []).map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })) } : null;
+  return saved ? { text: saved.text, attachments: chipsFor(saved.attachments ?? []) } : null;
 }
-function fileNameFromPath(p: string): string {
-  return p.replace(/\\/g, '/').split('/').pop() || p;
-}
-
-const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
+const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: originalFileName(path), isImage: isImagePath(path) }));
 
 const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
   const startup = useNativeStartup(provider === 'native' ? sessionId : null);
@@ -191,7 +188,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const [text, setTextState] = useState(() => readComposerDraft(`composer:${draftKey}`)?.text ?? '');
   const [attachments, setAttachmentsState] = useState<Attachment[]>(() =>
     (readComposerDraft(`composer:${draftKey}`)?.attachments ?? []).map((path) =>
-      ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })));
+      ({ path, name: originalFileName(path), isImage: isImagePath(path) })));
   const textValue = useRef(text); const filesValue = useRef<Attachment[]>(attachments);
   const initialDraftAuthority = useRef(false);
   if (!initialDraftAuthority.current) {
@@ -261,7 +258,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     if (prev === sessionId && prevKey === draftKey) {
       const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
       const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
-      if(recovered&&draftAuthority.current.snapshot().empty){setText(tokenizeComposeRefs(recovered.text));setAttachments(recovered.files.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));}
+      if(recovered&&draftAuthority.current.snapshot().empty){setText(tokenizeComposeRefs(recovered.text));setAttachments(recovered.files.map(path=>({path,name:originalFileName(path),isImage:isImagePath(path)})));}
       draftStorageSession.current=sessionId;return;
     }
     // WHY nothing is saved, loaded or merged when only the TAB changes (the chat moved to another device and the window swaps its old tab for the new one): both tabs are views of ONE draft (state/chat-draft.ts), so the box keeps exactly
@@ -295,8 +292,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
     const restored = draftsRef.current.get(draftKey) ?? (saved ? {
       text: saved.text, attachments: (saved.attachments ?? []).map((path) =>
-        ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })),
-    } : recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:recovered.files.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)}))} : undefined);
+        ({ path, name: originalFileName(path), isImage: isImagePath(path) })),
+    } : recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:recovered.files.map(path=>({path,name:originalFileName(path),isImage:isImagePath(path)}))} : undefined);
     setText(restored?.text ?? '');
     setAttachments(restored?.attachments ?? []);
     draftStorageSession.current=sessionId;prevSessionRef.current = sessionId;prevKeyRef.current = draftKey;
@@ -336,7 +333,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // WHY: detach transfers only file paths, not stale window-local objects;
     // rebuild the same attachment chips without turning them into a send.
     if (initialAttachments?.length) setAttachments(initialAttachments.map((path) =>
-      ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })));
+      ({ path, name: originalFileName(path), isImage: isImagePath(path) })));
     // Focus so the user can edit or submit immediately. A message a page wrote gets the caret at its START
     // (a long one shows its beginning); every other prefill keeps it at the end.
     const caret = takeCaretAtStart(initialInput ?? '') ? 0 : (initialInput ?? '').length;
@@ -387,7 +384,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (!draftAuthority.current.fill(before,shown,paths)) return false;
       // Commit refs synchronously before scheduling React so two in-flight edit
       // responses cannot both see an empty draft or discard attachment-only input.
-      setText(shown); setAttachments(paths.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));
+      setText(shown); setAttachments(paths.map(path=>({path,name:originalFileName(path),isImage:isImagePath(path)})));
       if (inputRef.current) inputRef.current.value = shown;
       return true;
     },
@@ -443,7 +440,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const draftText = paths?.length ? tokenizeComposeRefs(sentText) : sentText;
       setText(draftText);
       if (paths?.length) setAttachments((cur) => [...cur, ...paths.filter((p) => !cur.some((a) => a.path === p))
-        .map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }))]);
+        .map((path) => ({ path, name: originalFileName(path), isImage: isImagePath(path) }))]);
       requestAnimationFrame(() => {
         if (inputRef.current) {
           inputRef.current.focus();
@@ -567,7 +564,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     if (getWatchState(sessionId)) {
       const have = new Set(attachmentsRef.current.flatMap((a) => [a.path, a.local ?? '']));
       const fresh = paths.filter((p) => !have.has(p));
-      setAttachments((prev) => [...prev, ...fresh.map((p) => ({ path: p, local: p, name: fileNameFromPath(p), isImage: isImagePath(p), upload: { state: 'uploading' as const } }))]);
+      setAttachments((prev) => [...prev, ...fresh.map((p) => ({ path: p, local: p, name: originalFileName(p), isImage: isImagePath(p), upload: { state: 'uploading' as const } }))]);
       for (const p of fresh) void runUpload(p, sessionId);
       return;
     }
@@ -575,7 +572,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const existing = new Set(prev.map((a) => a.path));
       const newOnes = paths
         .filter((p) => !existing.has(p))
-        .map((p) => ({ path: p, name: fileNameFromPath(p), isImage: isImagePath(p) }));
+        .map((p) => ({ path: p, name: originalFileName(p), isImage: isImagePath(p) }));
       return [...prev, ...newOnes];
     });
   }, [sessionId, runUpload]);
@@ -596,7 +593,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useEffect(() => registerComposer({
     append: (key, words, paths) => {
       const shown = tokenizeComposeRefs(words);
-      const mk = (ps: string[]) => ps.map(path => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
+      const mk = (ps: string[]) => ps.map(path => ({ path, name: originalFileName(path), isImage: isImagePath(path) }));
       if (key === draftKeyRef.current) {
         setText((cur) => mergeWords(cur, shown));
         if (paths.length) setAttachments((cur) => [...cur, ...mk(paths.filter(p => !cur.some(a => a.path === p)))]);
@@ -617,7 +614,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if ((!d?.text && !d?.paths?.length) || !d.sessionId || draftKeyOf(d.sessionId) !== draftKeyOf(sessionId) || sessionId !== draftAuthority.current.snapshot().sessionId || !draftAuthority.current.snapshot().empty) return;
       // Restored text carries sent-form reference markers; show them as chips again, not raw marker text.
       setText(tokenizeComposeRefs(d.text ?? ''));
-      if(d.paths)setAttachments(d.paths.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));
+      if(d.paths)setAttachments(d.paths.map(path=>({path,name:originalFileName(path),isImage:isImagePath(path)})));
       // Tells settleSavedQueueSends the words are back on screen, so it may forget its saved copy.
       d.restored = true;
     };
@@ -1098,7 +1095,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   const handleAttachClick = useCallback(async () => {
     try {
-      const paths = await window.claude.dialog.openFile();
+      const paths = await window.claude.dialog.openFile(formRef.current);
       if (paths.length > 0) {
         addFiles(paths);
       }

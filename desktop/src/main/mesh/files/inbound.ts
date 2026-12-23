@@ -14,6 +14,8 @@
 //   too-many/too-deep the tree has more entries or deeper folders than a project this app would ever send.
 //   (kept, not refused) never-sync paths are DROPPED (stay in history, never written), and so are, on Windows only, names Windows cannot write. "executes" paths are only
 //                     listed: since 2026-12-11 files from a paired device are applied without asking.
+import { MAYBE_GENERATED } from './generated';
+import { KEYNOTE_MARKS, keyNamed } from './keynote';
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, isNeverSyncPath } from '../../sync-spaces/guards';
 
 type IssueCode = 'unsafe-name' | 'link' | 'too-big' | 'too-many' | 'too-deep';
@@ -47,10 +49,9 @@ const SHORT_YOUCODED = /^youcod~\d+$/;
 
 // Folder names of DEFAULT_IGNORES ('node_modules/' -> 'node_modules'): an incoming file inside one would be skipped by sync everywhere,
 // so its only purpose is to plant files where nothing looks (a build folder that a tool then runs).
-const IGNORED_DIRS = new Set(DEFAULT_IGNORES.filter((p) => p.endsWith('/') && !p.includes('*')).map((p) => p.slice(0, -1).toLowerCase()));
-// WHY these are also ordinary words: a person's "Build" or "Out" folder is not skipped by a case-sensitive sender, so refusing it here stopped their whole project for good.
-// They count only as written in DEFAULT_IGNORES; the others are tool folders under any spelling.
-const ORDINARY_WORDS = new Set(['build', 'dist', 'out', 'target']);
+const MAX_ATTRIBUTES_BYTES = 1024 * 1024;
+// WHY not the ordinary words (generated.ts): a person's own "build" or "out" folder syncs, so it must be taken in.
+const IGNORED_DIRS = new Set(DEFAULT_IGNORES.filter((p) => p.endsWith('/') && !p.includes('*')).map((p) => p.slice(0, -1).toLowerCase()).filter((d) => !MAYBE_GENERATED.includes(d)));
 
 // Device names Windows reserves, with or without an extension ("CON", "aux.c").
 const WINDOWS_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(\..*)?$/i;
@@ -79,7 +80,7 @@ export function unsafeNameReason(p: string): string | null {
     if (f === '.git' || SHORT_GIT.test(f)) return 'names git\'s own folder';
     if (f === '.youcoded' || SHORT_YOUCODED.test(f)) return 'names this app\'s own folder';
     // A directory component of DEFAULT_IGNORES (the last component may be a plain file named like one, e.g. a file "build": allowed).
-    if (i < parts.length - 1 && IGNORED_DIRS.has(f) && (c === f || !ORDINARY_WORDS.has(f))) return `inside a skipped folder (${f})`;
+    if (i < parts.length - 1 && IGNORED_DIRS.has(f)) return `inside a skipped folder (${f})`;
   }
   return null;
 }
@@ -149,8 +150,17 @@ const compiled = NEVER_SYNC_INBOUND.map((r) => ({ r, re: r.kind === 'glob' ? glo
 // "name (from Laptop, 2026-07-03).ext" -> "name.ext": a copy of a secret holds the same secret (as guards.ts isNeverSyncPath does).
 const COPY_SUFFIX = / \(from [^()]*\)/g;
 
-/** The id of the first never-sync rule this path trips, or null. Case-insensitive, Unicode-normalised, sees through copy suffixes. */
-export function neverSyncRule(p: string): string | null {
+/** The id of the first never-sync rule this path trips, or null. Case-insensitive, Unicode-normalised, sees through copy suffixes.
+ *  `keynotes`: the "*.key" paths shown to be Keynote presentations (keynote.ts). Given it, those are ordinary files, and everything
+ *  under any other "*.key" folder is secret. */
+export function neverSyncRule(path: string, keynotes?: ReadonlySet<string>): string | null {
+  let p = path;
+  if (keynotes) {
+    const named = keyNamed(path);
+    if (named.some((k) => k !== path && !keynotes.has(k))) return 'key';
+    // (from the longest down, so that each cut is made where the path still reads as it was)
+    for (const k of named.filter((n) => keynotes.has(n)).reverse()) p = `${p.slice(0, k.length - 4)}.presentation${p.slice(k.length)}`;
+  }
   for (const candidate of [p, p.replace(COPY_SUFFIX, '')]) {
     const parts = candidate.split('/').map(foldComponent);
     const base = parts[parts.length - 1] ?? '';
@@ -201,6 +211,8 @@ export interface ScanOptions {
   windowsNames?: boolean;
   /** More paths this device never writes, beside the never-sync list (the app's own folders in the Personal share). */
   keepOut?: (p: string) => boolean;
+  /** Object ids of the "*.key" files that are Keynote presentations (project.ts keynoteBlobs). Without it every "*.key" is secret. */
+  keynoteBlobs?: ReadonlySet<string>;
   /** Names this device set aside before: of two names it takes for one, the other is written (project.ts keepOneName). */
   setAside?: ReadonlySet<string>;
 }
@@ -218,15 +230,19 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
   const seenDirs = new Map<string, string>();
   // WHY the ones already set aside go last: the name a device has keeps being the one it has
   const ordered = o.setAside?.size ? [...entries].sort((a, b) => Number(o.setAside!.has(a.path)) - Number(o.setAside!.has(b.path))) : entries;
+  // the presentations this tree holds: a file by what is in it, a folder by what it holds at its top
+  const keynotes = o.keynoteBlobs && new Set(entries.flatMap((e) => keyNamed(e.path).filter((k) => (k === e.path ? o.keynoteBlobs!.has(e.oid) : KEYNOTE_MARKS.includes(e.path.slice(k.length + 1).split('/')[0])))));
   for (const e of ordered) {
     const bad = unsafeNameReason(e.path);
     if (bad) { issues.push({ code: 'unsafe-name', path: e.path, detail: bad }); continue; }
     if (e.mode === '120000' || e.mode === '160000' || e.type === 'commit') { issues.push({ code: 'link', path: e.path, detail: e.mode === '120000' ? 'symbolic link' : 'submodule' }); continue; }
     if (e.mode !== '100644' && e.mode !== '100755') { issues.push({ code: 'unsafe-name', path: e.path, detail: `unexpected file mode ${e.mode}` }); continue; }
     if (e.path.split('/').length > MAX_TREE_DEPTH) issues.push({ code: 'too-deep', path: e.path, detail: 'folders nested too deep' });
-    if (e.size !== null && e.size > max) issues.push({ code: 'too-big', path: e.path, detail: `${e.size} bytes` });
+    // WHY a much smaller cap for this one name: git parses it on its own, and the versions before 2.39.1 overflow on a huge one (CVE-2022-23521)
+    const limit = foldComponent(e.path.split('/').pop()!) === '.gitattributes' ? Math.min(max, MAX_ATTRIBUTES_BYTES) : max;
+    if (e.size !== null && e.size > limit) issues.push({ code: 'too-big', path: e.path, detail: `${e.size} bytes` });
     // WHY before the collision check: a file that is never written cannot collide with one that is ("notes." beside "notes"). A secret stays in `dropped`.
-    if (windows && windowsCannotWrite(e.path)) { (neverSyncRule(e.path) || o.keepOut?.(e.path) ? dropped : unwritable).push(e.path); continue; }
+    if (windows && windowsCannotWrite(e.path)) { (neverSyncRule(e.path, keynotes) || o.keepOut?.(e.path) ? dropped : unwritable).push(e.path); continue; }
     if (folds) {
       const key = e.path.split('/').map(foldComponent).join('/');
       const parts = key.split('/');
@@ -238,7 +254,7 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
       seen.set(key, e.path);
       for (const dir of dirs) if (!seenDirs.has(dir)) seenDirs.set(dir, e.path);
     }
-    if (neverSyncRule(e.path) || o.keepOut?.(e.path)) dropped.push(e.path);
+    if (neverSyncRule(e.path, keynotes) || o.keepOut?.(e.path)) dropped.push(e.path);
   }
   return { issues, dropped, unwritable, aside };
 }

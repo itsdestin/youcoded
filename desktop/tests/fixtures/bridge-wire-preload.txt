@@ -106,9 +106,9 @@ artifacts.removeRecord#2 | invoke artifacts:remove-record {"projectRoot":{"sessi
 artifacts.rename#0 | invoke artifacts:rename {"projectRoot":"<undefined>","artifactId":"<undefined>","newName":"<undefined>"} | = | = | =
 artifacts.rename#1 | invoke artifacts:rename {"projectRoot":"s0","artifactId":"s1","newName":"s2"} | = | = | =
 artifacts.rename#2 | invoke artifacts:rename {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true},"newName":3} | = | = | =
-artifacts.resolvePath#0 | invoke artifacts:resolve-path {"projectRoot":"<undefined>","path":"<undefined>","sessionId":"<undefined>"} | = | = | =
-artifacts.resolvePath#1 | invoke artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2"} | = | = | =
-artifacts.resolvePath#2 | invoke artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3} | = | = | =
+artifacts.resolvePath#0 | invoke artifacts:resolve-path {"projectRoot":"<undefined>","path":"<undefined>","sessionId":"<undefined>","at":"<undefined>"} | = | = | =
+artifacts.resolvePath#1 | invoke artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2","at":"s3"} | = | = | =
+artifacts.resolvePath#2 | invoke artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3,"at":true} | = | = | =
 artifacts.save#0 | invoke artifacts:save {"projectRoot":"<undefined>","projectId":"<undefined>","projectName":"<undefined>","artifactId":"<undefined>","content":"<undefined>","sessionId":"<undefined>"} | = | = | =
 artifacts.save#1 | invoke artifacts:save {"projectRoot":"s0","projectId":"s1","projectName":"s2","artifactId":"s3","content":"<undefined>","sessionId":"<undefined>"} | = | = | =
 artifacts.save#2 | invoke artifacts:save {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectId":{"raw":true},"projectName":3,"artifactId":true,"content":"<undefined>","sessionId":"<undefined>"} | = | = | =
@@ -381,9 +381,18 @@ folders.rename#2 | invoke folders:rename {"folderPath":{"sessionId":"s","id":"i"
 folders.setDescription#0 | invoke folders:set-description {"folderPath":"<undefined>","description":"<undefined>"} | = | = | =
 folders.setDescription#1 | invoke folders:set-description {"folderPath":"s0","description":"s1"} | = | = | =
 folders.setDescription#2 | invoke folders:set-description {"folderPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"description":{"raw":true}} | = | = | =
+fs.list#0 | invoke fs:list {"dir":"<undefined>","foldersOnly":"<undefined>"} | = | = | =
+fs.list#1 | invoke fs:list {"dir":"s0","foldersOnly":"s1"} | = | = | =
+fs.list#2 | invoke fs:list {"dir":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"foldersOnly":{"raw":true}} | = | = | =
+fs.places#0 | invoke fs:places {"foldersOnly":"<undefined>"} | = | = | =
+fs.places#1 | invoke fs:places {"foldersOnly":"s0"} | = | = | =
+fs.places#2 | invoke fs:places {"foldersOnly":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 fs.readHead#0 | invoke fs:read-head {"filePath":"<undefined>","maxBytes":"<undefined>"} | = | = | =
 fs.readHead#1 | invoke fs:read-head {"filePath":"s0","maxBytes":"s1"} | = | = | =
 fs.readHead#2 | invoke fs:read-head {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"maxBytes":{"raw":true}} | = | = | =
+fs.search#0 | invoke fs:search {"query":"<undefined>","dir":"<undefined>","foldersOnly":"<undefined>"} | = | = | =
+fs.search#1 | invoke fs:search {"query":"s0","dir":"s1","foldersOnly":"s2"} | = | = | =
+fs.search#2 | invoke fs:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"dir":{"raw":true},"foldersOnly":3} | = | = | =
 getFavorites | invoke favorites:get  | = | = | =
 getIncognito | invoke game:getIncognito  | = | = | =
 getPlatform | invoke platform:get  | = | = | =

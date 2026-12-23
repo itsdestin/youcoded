@@ -1,4 +1,5 @@
 import { setBrowserAskListener } from './ipc/browser';
+import { setTravelledCopy } from './harness/image-support';
 import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
 import type { AgySideUpdateEvent } from '../shared/agy-side-update';
 import { createSessionNamingOps } from './session-naming-ops';
@@ -286,7 +287,9 @@ export function registerIpcHandlers(
     // The held-message card names the sender by your title.
     peerTitles: createPeerTitleCache(() => loadPeerTitles(sessionManager.listSessions(), sessionIdMap)),
   });
-  claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'));
+  claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'),
+    // the chat's id, not a placed file's (see chatKeysFor)
+    (id, paths) => { const claudeId = sessionIdMap.get(id); if (claudeId) activeMeshUi()?.keepAttachments('claude-code', claudeId, paths); });
   runtime.records.onScreenNeedChange((id) => screens.refresh(id));
   // Phone terminal replay keeps at most 4M units while remote is on; the host screen/input gate always receives every live chunk.
   sessionManager.setChunkNoter((id, data) => (remoteServer?.isRunning() ? runtime.records.notePty(id, data) : null));
@@ -404,6 +407,8 @@ export function registerIpcHandlers(
       const elsewhere = await activeMeshUi()?.chatElsewhere(resumed.kind, resumed.id);
       checkWindow();
       if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);
+      await activeMeshUi()?.restoreBeforeStart(resumed.kind, resumed.id);   // local disk only, time-limited, never throws; before anything looks for the chat's file
+      checkWindow();
     }
     if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && !opts.contextNote && sharesWithDevices(opts.provider) && opts.cwd) {
       // WHY the alias first: the chat records the folder as the other device has it; a project copied to this device lives at this device's own place for it (and the chat resumes THERE)
@@ -482,6 +487,16 @@ export function registerIpcHandlers(
           if (ui && chat && keptMode && !modeUnread) await ui.setSetting(chat, 'permissionMode', keptMode);
         } else opts = await resolveResumeMode(opts, from, deps);
       } catch (cause) { modeUnread = true; log('ERROR', 'IPC', 'could not apply the permission mode the chat had; it starts the way this device starts any chat', { error: String(cause) }); /* benign: the safe direction */ }
+      checkWindow();
+    }
+    opts = { ...opts, readDirs: undefined };   // only this function names them: never what a screen sent
+    // WHY after the permission mode is decided: that step reads `contextNote` as "this is a moved or chat-only start", which this note does not make it
+    if (opts.resumeSessionId && sharesWithDevices(opts.provider)) {
+      // a reminder that cannot be made never fails a start
+      try {
+        const attached = await activeMeshUi()?.attachedNote(meshKindOf(opts.provider), opts.resumeSessionId);
+        if (attached) opts = { ...opts, contextNote: [opts.contextNote, attached.note].filter(Boolean).join('\n\n'), ...(attached.dir ? { readDirs: [attached.dir] } : {}) };
+      } catch (cause) { log('WARN', 'IPC', 'could not list the files attached on another device', { error: String(cause) }); }
       checkWindow();
     }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
@@ -1184,8 +1199,17 @@ export function registerIpcHandlers(
 
   // Native transcript events ride the SAME channel as CC's — the reducer
   // consumes an identical event shape regardless of runtime.
+  setTravelledCopy(async (p, sessionId) => {
+    const ui = activeMeshUi(); if (!ui?.attachmentCopy) return null;
+    return (await ui.attachmentCopy(p, { chats: [ui.chatKeyFor('native', sessionId)], lookAtPath: false }))?.copy ?? null;
+  });
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
+    // WHY both lists: the chat names the file as attached, and the model's history is rebuilt from the shrunk copy when there is one
+    if (event.type === 'user-message') {
+      const d = event.data as { attachments?: string[]; modelAttachments?: string[] };
+      if (d.attachments?.length) activeMeshUi()?.keepAttachments('native', event.sessionId, [...new Set([...d.attachments, ...(d.modelAttachments ?? [])])]);
+    }
     // The turn resets on every screen; the divider itself comes only from the record's own `clear` line.
     if (event.type === 'context-clear') { liveFacts.nativeCleared(event.sessionId, event.uuid, event.timestamp); mediaSupport.asks.clearChat(event.sessionId, 'transcript'); }
     // This line is what puts native conversations in the store. A native id IS the store's record id.
@@ -1539,8 +1563,10 @@ export function registerIpcHandlers(
     remoteBroadcast: (msg) => remoteServer?.broadcast(msg),
   });
 
-  // Repo changes go to every window, never a phone.
-  initGitWatchers((evt) => broadcastGitChanged(sendToWindows, evt.repoRoot));
+  initGitWatchers((evt) => broadcastGitChanged((channel, payload) => {
+    sendToWindows(channel, payload);
+    remoteServer?.broadcast({ type: channel, payload });
+  }, evt.repoRoot));
 
   // `cleanup` returns the engine-stop promise so quit can await it, or the engine is orphaned holding its port.
   // `hasUsableProvider` keeps an install with a working provider and no Claude login from being locked at sign-in.

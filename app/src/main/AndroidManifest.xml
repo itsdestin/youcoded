@@ -12,6 +12,8 @@
     <!-- WHY: Mesh keeps a chat the phone runs going with the screen off. Android may stop background apps to save power; this lets the app ASK the person
          (the system's own question, never silently) to be left running. Without this line the question cannot be opened. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- WHY: the Download button saves into the phone's Downloads. Only Android 9 asks leave for that; later versions need none. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- WHY: voice prompting. Android only lets an app ASK the user for the
          microphone at runtime if the app also declares it here up front; without

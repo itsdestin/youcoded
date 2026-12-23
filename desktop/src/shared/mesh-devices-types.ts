@@ -165,6 +165,8 @@ export interface MeshState {
   cloudCaching?: boolean;
   /** "Save old chats in full": this computer's own choice. Absent on a phone. */
   keepOldChats?: boolean;
+  /** Stored here for chats that only that switch keeps. Absent: nothing stored, or not measured yet. */
+  keepOldChatsBytes?: number;
   /** This device is in a set (a set of one counts once the Mesh has made it). */
   inSet?: boolean;
   /** 'ready' when the relay is connected; anything else is the engine's own word ('none', 'connecting', ...). */
@@ -321,6 +323,7 @@ export type MeshBackupProvider = 'github' | 'drive' | 'icloud';
 export type MeshRestoreFromBackupResult = MeshRestoreFromGithubResult | { ok: false; failure: { reason: 'not-available' } };
 export type MeshResetupResult = { ok: true } | { ok: false; failure: { reason: string } };
 export interface MeshFetchFacts {
+  /** a folder is already where the copy would go: ask "Is this the same project?" */ existing?: boolean;
   /** the chat these facts are about (the window may have named it only by a watched version) */
   chat: string;
   /** the device that has the project (hex id) and its name */
@@ -373,7 +376,7 @@ export interface MeshChannelTypes {
   'mesh:watch-call': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchCallResult };
   'mesh:fetch-project-facts': { request: { chatId?: string; version?: string }; response: MeshFetchFactsResult };
   'mesh:fetch-project-active': { request: Record<string, never>; response: { jobs: MeshFetchEvent[] } };
-  'mesh:fetch-project': { request: { chatId: string }; response: MeshFetchStartResult };
+  'mesh:fetch-project': { request: { chatId: string; existing?: 'combine' | 'apart' }; response: MeshFetchStartResult };
   'mesh:fetch-project-cancel': { request: { job: string }; response: { ok: boolean } };
   'mesh:note-switched': { request: Record<string, never>; response: { ok: boolean } };
   'mesh:sync-problems': { request: Record<string, never>; response: MeshSyncProblemsResult };
@@ -435,7 +438,7 @@ export interface MeshBridge {
   fetchProjectFacts?(req: { chatId?: string; version?: string }): Promise<MeshFetchFactsResult>;
   /** The copies that are running or waiting, each as its latest event (so a window opened later shows them). */
   fetchProjectActive?(): Promise<{ jobs: MeshFetchEvent[] }>;
-  fetchProject?(req: { chatId: string }): Promise<MeshFetchStartResult>;
+  fetchProject?(req: { chatId: string; existing?: 'combine' | 'apart' }): Promise<MeshFetchStartResult>;
   cancelFetchProject?(req: { job: string }): Promise<{ ok: boolean }>;
   /** Say in the app log that a chat switched to its project's files. Carries nothing. */
   noteSwitched?(): Promise<{ ok: boolean }>;

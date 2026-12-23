@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import inspector from 'node:inspector';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, it } from 'vitest';
 import { cc } from './support/store/fixtures';
 import { JoinWorld, sleep, until } from './join-world';
 
@@ -134,14 +134,15 @@ describe.runIf(N > 0 && !(DEVICES > 1))('measure a join', () => {
       if (!all && complete === N) { all = t(t0); say(`everything ${all}; ${spent()}`); }
       if (!pinged && W.inboxTexts(full).includes('ping')) pinged = t(t0);
       if (performance.now() - last > 30_000) { last = performance.now(); for (const n of ['A', 'B']) say(`${n} counters ${JSON.stringify((W.get(n) as any).rep.counters())}`); say(`at ${t(t0)}: listed ${rows.length}, named ${named}, complete ${complete}, queued ${W.get('A').outboxFrames()}/${W.get('B').outboxFrames()} (most ${queue})`); }
+      // settle: the measurement samples once a second
       await sleep(1000);
     }
     clearInterval(sampler);
     // the quiet minutes afterwards: how many messages each device sends in the relay's 10 s window (project files may only use what is left under 120)
     const quiet: Record<string, number[]> = { A: [], B: [] };
+    // settle: a measurement window, nothing is waited for
     for (let i = 0; i < 18; i++) { await sleep(10_000); for (const n of ['A', 'B']) quiet[n].push(W.get(n).sendWindow().messages); }
     say(`messages per 10 s afterwards: A ${quiet.A.join(' ')} | B ${quiet.B.join(' ')}`);
     say(`RESULT names ${names || 'not yet'} | new chat line ${message || 'not yet'} | short message back ${pinged || 'not yet'} | everything ${all || 'not yet'} | longest queue ${queue} | gave up after ${t(t0)}; load ${fs.readFileSync('/proc/loadavg', 'utf8').split(' ')[0]}`);
-    expect(true).toBe(true);
   }, (MINUTES + 90) * 60_000);
 });
