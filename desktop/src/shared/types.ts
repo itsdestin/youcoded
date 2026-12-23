@@ -113,8 +113,10 @@ export interface SessionInfo {
   provider: SessionProvider;
   /** provider='shell' only: the spawned shell ('fish', 'zsh', …), used as the session's label. */
   shellName?: string;
-  /** Native only: the RESOLVED preset id ('assistant' | 'coder'; a stored 'chat' resolves to 'assistant'). */
+  /** Native only: the RESOLVED preset id ('assistant' | 'coder' or one of the person's own; a stored 'chat' resolves to 'assistant'). */
   harnessId?: string;
+  /** Native only, for one of the person's own assistants: its name, for the labels. */
+  harnessName?: string;
   /** Model alias the session was started with (e.g. 'claude-sonnet-4-6') */
   model?: string;
   /** The saved conversation this session resumed, so a pending handoff tab recognises its own creation push. */
@@ -1015,6 +1017,14 @@ export interface BuddyShowResult {
   reason?: string;
 }
 
+/** A screen only the main window has, asked for from a buddy button. */
+type BuddyScreen = 'resume' | 'providers' | 'model';
+/** `keyBox`: open the OpenRouter key box too ("Paste a new key").
+ *  @public (app-channel-types.ts and preload.ts, by import()) */
+export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean };
+/** What main forwards to the main window for `show`. */
+export type BuddyShowRequest = { type: '_BUDDY_SHOW'; show: BuddyScreen; keyBox?: boolean; sessionId: string | null };
+
 /** @public (backend-contract.ts, by import()) */
 export interface BuddyApi {
   // The Linux/KDE helper. Optional because this screen also runs in remote browsers and Android, where `?.()` should
@@ -1037,7 +1047,8 @@ export interface BuddyApi {
   onAttentionSummary(cb: (summary: AttentionSummary) => void): () => void;
   // Main hides, captures, restores and pushes the PNG path on BUDDY_ATTACH_FILE.
   captureDesktop(): Promise<string | null>;
-  onAttachFile(cb: (filePath: string) => void): () => void;
+  /** Null: the capture failed. */
+  onAttachFile(cb: (filePath: string | null) => void): () => void;
   // ── Buddy upgrades (action bar, dismiss, dock/peek) ──
   /** Fire-and-forget: mascot renderer signals drag release (edge-snap check). */
   dragEnded(): void;
@@ -1046,7 +1057,7 @@ export interface BuddyApi {
    *  through to whatever is behind (Windows/macOS). */
   mascotHit(over: boolean): void;
   /** Restore + focus main; a buddy resume is re-resolved through main's admission flow. */
-  openMain(request?: { resume: string }): Promise<void>;
+  openMain(request?: BuddyOpenMainRequest): Promise<void>;
   /** Hide the buddy for this app run only (preference stays enabled). */
   dismiss(): Promise<void>;
   getStatus(): Promise<{ dismissed: boolean; visible: boolean }>;

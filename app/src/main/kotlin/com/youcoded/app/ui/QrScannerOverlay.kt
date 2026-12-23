@@ -2,8 +2,12 @@ package com.youcoded.app.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -30,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.youcoded.app.ui.theme.CascadiaMono
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -80,6 +86,20 @@ fun QrScannerOverlay(
         if (!hasCameraPermission) {
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
+    }
+
+    // Back closes the scanner, not what is behind it: registered after the activity's own callback, so it wins.
+    BackHandler { onDismiss() }
+
+    // Permission may be granted in the phone's settings while this is open.
+    DisposableEffect(lifecycleOwner) {
+        val watcher = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCameraPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(watcher)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(watcher) }
     }
 
     Box(
@@ -243,7 +263,36 @@ fun QrScannerOverlay(
                     fontFamily = CascadiaMono,
                     color = Color(0xFF999999),
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    // Once refused twice Android never asks again, so say both ways on.
+                    "Or close this and use Enter manually.",
+                    fontSize = 12.sp,
+                    fontFamily = CascadiaMono,
+                    color = Color(0xFF999999),
+                )
                 Spacer(Modifier.height(16.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF333333))
+                        .clickable {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Open phone settings",
+                        fontSize = 13.sp,
+                        fontFamily = CascadiaMono,
+                        color = Color(0xFFE0E0E0),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))

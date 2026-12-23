@@ -148,6 +148,15 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/resume', 'dialog'),
   { ...chat('chat/resume#failed', 'dialog'), params: { resumeNotice: 'failed' } },
   { ...chat('chat/resume#unavailable', 'dialog'), params: { resumeNotice: 'unavailable' } },
+  // Searching inside chats: a name match with chats that only mention it, then nothing, still reading, and failed.
+  { ...chat('chat/resume#search', 'dialog'), open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'chat' }], waitMs: 1200 },
+  // Opening a chat that matched by what was said: the preview lands on that message, words highlighted.
+  { ...chat('chat/resume#search-preview', 'dialog'), open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'bottom' }, 'theme contrast pass'], waitMs: 1500 },
+  { ...chat('chat/resume#search-none', 'dialog'), open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'zebra' }], waitMs: 1200 },
+  { ...chat('chat/resume#search-building', 'dialog'), params: { contentSearch: 'building' }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'bottom' }], waitMs: 1200 },
+  { ...chat('chat/resume#search-failed', 'dialog', 'error-state'), params: { fail: 'chatsearch.search' }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'scroll' }], waitMs: 1200 },
+  { ...chat('chat/resume#search-phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'bottom' }], waitMs: 1200 },
+  { ...chat('chat/resume#tags-menu', 'dialog'), open: ['Tags'] },
   { ...chat('chat/handoff', 'view'), session: 'wb-1' },
   { ...chat('chat/handoff#note', 'view'), session: 'wb-1', params: { handoffNote: '1' } },
   { ...chat('chat/resume#stress', 'dialog'), scenario: 'stress' },
@@ -248,6 +257,8 @@ export const CHAT: readonly ScreenEntry[] = [
     escapeStepsBack: 'Recovery requires an explicit Resume or Start fresh choice; Escape must leave the popup open.' },
   { name: 'welcome#returning', tags: ['view'], scenario: 'returning' },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
+  // A YouCoded-engine model picked, so the preset tiles (the built-in two and your own) are showing.
+  { name: 'welcome/new-session#own-assistants', tags: ['view'], scenario: 'empty', open: [{ do: 'click', target: { role: 'button', label: 'Model' } }, 'Claude Sonnet 4.6 · OpenRouter'] },
   // The new-chat form's plain terminal (the computer only), and the Skip permissions switch once Settings unlocks it.
   { name: 'welcome#model-list', tags: ['view'], scenario: 'empty', open: ['Model'] },
   { name: 'welcome#terminal', tags: ['view'], scenario: 'empty', open: ['Model', 'Terminal · No assistant'] },

@@ -45,6 +45,8 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // So the context panel has file text without a filesystem.
   'native.sessionContextText', 'native.onSessionContext',
   'fs.readHead', 'fs.findFiles', 'fs.savePastedText',
+  // Your assistants, held in memory.
+  'assistants.list', 'assistants.save', 'assistants.remove',
   // Specialists, served as fixtures.
   'specialists.list', 'specialists.getDelegatedModels', 'specialists.setDelegatedModel',
   'specialists.steer', 'specialists.interrupt', 'on.specialistEvent',
@@ -60,7 +62,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'dev.logTail', 'dev.summarizeIssue', 'dev.submitIssue',
   'dev.setupWorkspace', 'dev.setupStatus', 'dev.clearSetupStatus',
   'shell.openPath',
-  'chatsearch.resolve', 'chatsearch.read',
+  'chatsearch.resolve', 'chatsearch.read', 'chatsearch.search',
   'defaults.get', 'defaults.set', 'detach.openDetached',
   'tags.list', 'tags.create', 'tags.update', 'tags.delete',
   'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionRenamed',

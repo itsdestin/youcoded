@@ -349,7 +349,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       modelCatalog: async () => modelCatalog.get(await providerRegistry.list()),
     },
     // Discovery walks skill trees synchronously, so it runs on a worker before a session is built.
-    async (cwd) => createSkillCatalog(await sessionDiscovery.skills(cwd)),
+    async (cwd) => createSkillCatalog(await sessionDiscovery.skills(cwd), undefined, () => sessionDiscovery.skills(cwd)),
     mcpManager,
     nativeHome, // backs the host's DelegationLedger
     specialistCatalog,

@@ -1,4 +1,5 @@
 import { getCapabilities } from '../../platform';
+import { openFile } from '../../utils/open-file';
 import { LONG_PASTE_CHARS } from '../../../shared/pasted-text';
 import { PASTE_TEXT_EVENT } from '../composer/use-long-paste';
 import { readAloud } from '../read-aloud/instance';
@@ -279,7 +280,7 @@ function filePillMenu(el: HTMLElement): MenuEntry[] {
   const entries: MenuEntry[] = [];
   if (getCapabilities().openInOs) {
     entries.push(
-      { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', primary: true, run: () => shell()?.openPath(abs) },
+      { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', primary: true, run: () => openFile(abs) },
       { type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: () => shell()?.showItemInFolder(abs) },
       { type: 'sep' },
     );

@@ -37,6 +37,7 @@ import type { BrowserBridge, BrowserChannelTypes } from './browser-types';
 import type { MediaBridge, MediaChannelTypes } from './media-types';
 import type { TtsBridge, TtsChannelTypes } from './tts-types';
 import type { OfficeChannelTypes } from './office-channel-types';
+import type { ChatImportBridge, ChatImportChannelTypes } from './chat-import-types';
 export type { MarketplaceThumbs } from './marketplace-channel-types';
 import type {
   NativeSendResult, SessionContext, SessionContextText,
@@ -590,6 +591,7 @@ export const IPC = {
   PAGESHARE_ADD: 'pageshare:add',
   PAGESHARE_UPDATES: 'pageshare:updates',
   PAGESHARE_LISTING: 'pageshare:listing', // read: the marketplace's own description of the page this one was published as (null when it does not know)
+  PAGESHARE_BROWSE: 'pageshare:browse', // read: every page published in the marketplace, for its Pages tab
   PAGESHARE_STATE: 'pageshare:state', // read: is this page shared, with a link or in the marketplace, and has it changed since
   PAGESHARE_UPDATE_APPLY: 'pageshare:update-apply',
   PAGESHARE_KEEP_CHANGES: 'pageshare:keep-changes',
@@ -631,6 +633,10 @@ export const IPC = {
   SPECIALISTS_SAVE: 'specialists:save',
   SPECIALISTS_DELETE: 'specialists:delete',
   SPECIALISTS_EVENT: 'specialists:event',
+  // The person's own assistants (main/harness/preset-store.ts). Phones may list them; save and remove are desktopOnly.
+  ASSISTANTS_LIST: 'assistants:list',
+  ASSISTANTS_SAVE: 'assistants:save',
+  ASSISTANTS_REMOVE: 'assistants:remove',
   // Outside agents (Settings → Specialists → Other agents). The computer's own window only.
   LINKED_AGENTS_LIST: 'linked-agents:list',
   LINKED_AGENTS_SET_ENABLED: 'linked-agents:set-enabled',
@@ -714,6 +720,11 @@ export const IPC = {
   OFFICE_DISMISS: 'office:dismiss',
   OFFICE_COMMENTS_ANSWER: 'office:comments-answer',
   OFFICE_COMMENTS_CHANGED: 'office:comments-changed',
+  // Past chats from a ChatGPT or Claude export (main/ipc/chat-import.ts). Desktop window only.
+  CHAT_IMPORT_PICK: 'chat-import:pick',
+  CHAT_IMPORT_RUN: 'chat-import:run',
+  CHAT_IMPORT_PROGRESS: 'chat-import:progress',
+  CHAT_IMPORT_CANCEL: 'chat-import:cancel',
   // Pushes from main (no request): a restore replaced the open file; close-time journal request; a refused quit's
   // list; a comment request for the editor.
   OFFICE_CHANGED: 'office:changed',
@@ -802,6 +813,7 @@ export const IPC = {
   ARTIFACTS_WATCH_PROJECT: 'artifacts:watch-project',
   CHATSEARCH_READ: 'chatsearch:read',
   CHATSEARCH_RESOLVE: 'chatsearch:resolve',
+  CHATSEARCH_SEARCH: 'chatsearch:search',
   DOC_COMMENTS_ADD: 'docComments:add',
   DOC_COMMENTS_CHANGED: 'docComments:changed',
   DOC_COMMENTS_DELETE: 'docComments:delete',
@@ -914,7 +926,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
  *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
  *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
  *  when it moves into the table. */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes, McpChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes, McpChannelTypes, ChatImportChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -1048,7 +1060,7 @@ interface SessionBridge {
  *  return a handle for `off()`. */
 interface BridgeListeners {
   sessionCreated(cb: (info: any) => void): BridgeHandler;
-  sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null) => void): BridgeHandler;
+  sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => void): BridgeHandler;
   ptyOutput(cb: (sessionId: string, data: string) => void): BridgeHandler;
   ptyOutputForSession(sessionId: string, cb: (data: string) => void): () => void;
   ptyResetForSession(sessionId: string, cb: () => void): () => void;
@@ -1107,6 +1119,7 @@ type Ask<N extends keyof ChannelTypes> = ChannelTypes[N]['request'];
 type Push<T> = (cb: (payload: T) => void) => () => void;
 
 interface ClaudeApi {
+  assistants: Shared['assistants'];
   commands: Shared['commands'];
   integrations: Shared['integrations'];
   model: Shared['model'];
@@ -1415,7 +1428,7 @@ interface ClaudeApi {
     clear: (sessionId: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
     // /skill-name: loads a skill's instructions as a turn, which works on every model (small windows get no Skill tool).
     // `reason`: not-a-skill | unreadable | turn-in-flight | not-live | queue-full | error.
-    invokeSkill: (sessionId: string, skill: string, args?: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
+    invokeSkill: (sessionId: string, skill: string, args?: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string; file?: string }>;
     setBinding: (sessionId: string, binding: { providerId: string; modelId: string }) => Promise<boolean>;
     // Switches only if the chat fits the model; else 'needs-summary' (nothing changed) until summarize=true.
     switchModel: (sessionId: string, binding: { providerId: string; modelId: string; /** Antigravity only: set the thinking level (modelId ''). */ effort?: string; /** Antigravity only: set its mode (modelId ''). */ mode?: string }, summarize?: boolean) => Promise<import('./types').NativeSwitchResult>;
@@ -1534,6 +1547,7 @@ interface ClaudeApi {
   // usual buttons. The remote client and the phone carry it, but their hosts refuse every call (desktop only).
   // Shape: shared/office-types.ts.
   office?: OfficeBridge;
+  chatImport: ChatImportBridge;
   // Model manager: catalog, HF search, downloads, endpoint detectors, engine backend switch.
   models: {
     curated: () => Promise<any[]>;
