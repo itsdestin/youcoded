@@ -24,6 +24,7 @@ import { ProviderIcon } from './ProviderIcon';
 import { toolOutcome } from '../utils/tool-outcome';
 import { Tooltip } from './ui';
 import { ClaudeSignInNotice, ClaudeConnectionNotice } from './SignInNotices';
+import { ClaudeErrorNotice } from './ClaudeErrorNotice';
 import { formatUsd } from './media/media-copy';
 
 interface Props {
@@ -489,12 +490,15 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
             </ReadAloudShell>
           </div>
         );
-        // Claude Code's own connection-error reply on the LATEST turn becomes the No internet card only if the connection
-        // check confirms offline.
-        const connectionError = bubble.text?.apiError === 'server_error' || bubble.text?.apiError === 'unknown';
-        return connectionError && latest
-          ? <ClaudeConnectionNotice key={bubble.key} fallback={normal} />
-          : normal;
+        // Claude Code's other error replies on the LATEST turn get the error card: nothing else offers a way on. A plan
+        // limit is left to LimitResumeRow.
+        const apiError = bubble.text?.apiError;
+        if (!latest || !isLastBubble || hasTools || !apiError || apiError === 'rate_limit' || /^you.ve hit your\b/i.test(bubble.text!.content)) return normal;
+        const card = <ClaudeErrorNotice key={bubble.key} sessionId={sessionId} words={bubble.text!.content} />;
+        // A connection error becomes the No internet card only if the connection check confirms offline.
+        return apiError === 'server_error' || apiError === 'unknown'
+          ? <ClaudeConnectionNotice key={bubble.key} fallback={card} />
+          : card;
       })}
     </>
   );
