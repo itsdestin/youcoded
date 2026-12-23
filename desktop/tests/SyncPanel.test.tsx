@@ -583,7 +583,9 @@ describe('Settings row — Backup & sync warnings freshness', () => {
     await waitFor(() => {
       expect(container.textContent).toContain('Sync failing');
     }, { timeout: 3000 });
-    expect(container.textContent).toContain('2');
+    // One, not two: sync is on here, so the stored "No sync configured" is out of date and is not counted.
+    expect(container.textContent).toContain('1');
+    expect(container.textContent).not.toContain('2');
   });
 
   it('clears the row when a status:data push reports the warnings are gone', async () => {
