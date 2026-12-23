@@ -42,14 +42,17 @@ describe('size and shape caps', () => {
   it('folders nested too deep are refused', () => { expect(scanTree([file(Array(70).fill('d').join('/') + '/f')]).issues.some((i) => i.code === 'too-deep')).toBe(true); });
 });
 
-describe('case and form collisions (only where the file system folds names)', () => {
-  it('two entries that differ by case collide where names fold', () => {
-    const s = scanTree([file('A.txt'), file('a.txt')], { foldsNames: true });
-    expect(s.issues.map((i) => i.code)).toContain('collision');
+describe('two names one for a file system that folds names (only there)', () => {
+  const scan = (names: string[], setAside?: string[]) => scanTree(names.map((n) => file(n)), { foldsNames: true, ...(setAside ? { setAside: new Set(setAside) } : {}) });
+  it('one is set aside and the update is not refused', () => {
+    expect(scan(['A.txt', 'a.txt', 'b.txt'])).toMatchObject({ issues: [], unwritable: ['a.txt'], aside: ['a.txt'] });
+    expect(scan(['A.txt', 'a.txt'], ['A.txt'])).toMatchObject({ unwritable: ['A.txt'] });
   });
-  it('NFC and NFD forms collide', () => { expect(scanTree([file('\u00e9.txt'), file('e\u0301.txt')], { foldsNames: true }).issues.length).toBeGreaterThan(0); });
-  it('a file and a folder of the same folded name collide', () => { expect(scanTree([file('Docs'), file('docs/x')], { foldsNames: true }).issues.length).toBeGreaterThan(0); });
-  it('the same entries are fine where names do not fold (Linux)', () => { expect(scanTree([file('A.txt'), file('a.txt')], { foldsNames: false }).issues).toEqual([]); });
+  it('NFC and NFD forms, and a file against a folder, are the same', () => {
+    expect(scan(['\u00e9.txt', 'e\u0301.txt']).aside).toHaveLength(1);
+    expect(scan(['Docs', 'docs/x', 'docs/y']).aside).toEqual(['docs/x', 'docs/y']);
+  });
+  it('the same entries are fine where names do not fold (Linux)', () => { expect(scanTree([file('A.txt'), file('a.txt')], { foldsNames: false })).toMatchObject({ issues: [], aside: [] }); });
 });
 
 describe('never-sync paths are dropped inbound, case-insensitively (G-7, D-11)', () => {

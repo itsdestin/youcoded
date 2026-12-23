@@ -87,12 +87,9 @@ describe('git version gate', () => {
     expect(parseGitVersion('git version 2.43.0.windows.1')).toEqual([2, 43, 0]);
     expect(parseGitVersion('nonsense')).toBeNull();
   });
-  it('2.45.1 and later pass, earlier refuse', () => {
-    expect(versionAtLeast([2, 45, 1], MIN_GIT_VERSION)).toBe(true);
-    expect(versionAtLeast([2, 56, 0], MIN_GIT_VERSION)).toBe(true);
-    expect(versionAtLeast([2, 45, 0], MIN_GIT_VERSION)).toBe(false);
-    expect(versionAtLeast([2, 39, 9], MIN_GIT_VERSION)).toBe(false);
-    expect(versionAtLeast([1, 99, 99], MIN_GIT_VERSION)).toBe(false);
+  it('the git that supported systems ship is enough: Ubuntu 22.04, Debian 12, macOS', () => {
+    for (const has of ['git version 2.34.1', 'git version 2.39.5', 'git version 2.39.5 (Apple Git-154)', 'git version 2.43.0', 'git version 2.56.0']) expect(versionAtLeast(parseGitVersion(has)!, MIN_GIT_VERSION), has).toBe(true);
+    for (const has of ['git version 2.33.9', 'git version 2.30.2', 'git version 1.99.99']) expect(versionAtLeast(parseGitVersion(has)!, MIN_GIT_VERSION), has).toBe(false);
   });
 });
 
