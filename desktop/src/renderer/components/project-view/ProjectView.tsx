@@ -388,7 +388,8 @@ export function ProjectView(props: ProjectViewProps) {
     prevHeroProjectRef.current = id;
     if (projectChanged) {
       // Clear the previous project's data at once; tabs seed from cache or show "Loading…".
-      setHeroStats({ files: 0, conversations: 0, contextFiles: 0, activeLabel: '…' });
+      // null shows as a dash: a zero here would read as an empty project.
+      setHeroStats({ files: null, conversations: null, contextFiles: null, activeLabel: '…' });
       setHeroRepo(null);
       setConversations(convCache.current.get(id) ?? null);
       setContext(ctxCache.current.get(id) ?? null);
