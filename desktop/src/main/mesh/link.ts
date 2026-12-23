@@ -20,7 +20,7 @@
 //   files.bundle-chunk      project-file bundles, now LIVE pieces (never stored at the relay): paced and resumed by the receiver's files.bundle-have; a quiet transfer is offered again after 20 s or at the receiver's next hello; a
 //                           restart re-sends from scratch
 //   note                    test mode stand-in; nothing heals it (never sent in a real run)
-//   LIVE ONLY (no outbox, repeated by their senders, nothing to heal): fetch.* (files/fetch.ts), rep.sum rep.heads rep.intro rep.want rep.ack rep.nak, ctl.sum ctl.have, files.tip files.want files.bundle-chunk files.bundle-have, reg-ask reg-answer
+//   LIVE ONLY (no outbox, repeated by their senders, nothing to heal): fetch.* (files/fetch.ts), rep.sum rep.heads rep.intro rep.want rep.ack rep.nak, ctl.sum ctl.have, files.tip files.want files.bundle-chunk files.bundle-have files.large-get files.large-piece, reg-ask reg-answer
 //
 // RECEIVING. A carrier "ring" (live doorbell) or a (re)connect makes the link fetch each followed group after its
 // cursor. Every frame goes through FrameReceiver.open, which authenticates, decrypts and verifies the signature.
@@ -904,6 +904,8 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   'rep.nak': { durable: false, heal: 'live, repeated by its sender' },
   'ctl.sum': { durable: false, heal: 'live, repeated by its sender' },
   'ctl.have': { durable: false, heal: 'live, repeated by its sender' },
+  'files.large-get': { durable: false, heal: 'live; the fetching device asks again after a pause (files/large-fetch.ts)' },
+  'files.large-piece': { durable: false, heal: 'live; a piece that does not come is asked for again' },
   'files.tip': { durable: false, heal: 'live, repeated by its sender' },
   'files.want': { durable: false, heal: 'live, repeated by its sender' },
   'reg-ask': { durable: false, heal: 'live, repeated by its sender' },
