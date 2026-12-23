@@ -1,5 +1,6 @@
 // The one shell for every Marketplace detail page: the shared popup, a top card about the item,
 // then labelled cards. Two columns (reading left, short facts right), one at phone width.
+import { NO_INTERNET_MESSAGE } from '../../../shared/no-internet';
 import React from 'react';
 import { Button, Callout, CARD_LEVEL_1, Dialog, SectionLabel } from '../ui';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
@@ -116,7 +117,7 @@ export function DetailIdentity({
   actions?: React.ReactNode;
   /** `row`: icon | name + description | buttons on one centre line. `top`: icon beside the name. */
   iconLayout?: 'top' | 'row';
-  /** Keep quick actions on the name's line in the narrow column; the name wraps between words. */
+  /** Keep quick actions on the name's line in the narrow column while they fit; the name wraps between words. */
   quickActionsOnTitle?: boolean;
 }) {
   const phone = useNarrowViewport();
@@ -156,9 +157,10 @@ export function DetailIdentity({
   }
   return (
     <div className={`${CARD_LEVEL_1} p-4 space-y-3`} data-detail-identity>
-      <div className="flex gap-3 items-start">
+      {/* On the name's line, the icons drop under it when the longest word leaves them no room, rather than over it. */}
+      <div className={`flex gap-3 items-start ${quickActionsOnTitle ? 'flex-wrap' : ''}`}>
         {icon}
-        <div className="min-w-0 flex-1 space-y-1">{nameLine}</div>
+        <div className={`${quickActionsOnTitle ? 'min-w-min' : 'min-w-0'} flex-1 space-y-1`}>{nameLine}</div>
         {quick}
       </div>
       {chipRow}
@@ -196,10 +198,12 @@ export function DetailActions({ children }: { children: React.ReactNode }) {
  * sentence, "Try again", the operation's own words under Details.
  */
 export function InstallFailed({ name, message, onRetry }: { name: string; message: string; onRetry(): void }) {
+  // Offline is the whole reason, so it is said up front rather than folded under Details.
+  const offline = message === NO_INTERNET_MESSAGE;
   return (
     <div className="space-y-2">
-      <Callout tone="danger" details={message} actions={<Button size="sm" onClick={onRetry}>Try again</Button>}>
-        {name} couldn&rsquo;t be installed.
+      <Callout tone="danger" details={offline ? undefined : message} actions={<Button size="sm" onClick={onRetry}>Try again</Button>}>
+        {name} couldn&rsquo;t be installed.{offline ? ` ${NO_INTERNET_MESSAGE}` : ''}
       </Callout>
     </div>
   );

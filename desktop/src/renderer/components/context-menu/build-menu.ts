@@ -1,4 +1,5 @@
 import { getCapabilities } from '../../platform';
+import { composeInsert } from './compose-insert';
 import { openFile } from '../../utils/open-file';
 import { LONG_PASTE_CHARS } from '../../../shared/pasted-text';
 import { PASTE_TEXT_EVENT } from '../composer/use-long-paste';
@@ -31,6 +32,8 @@ export type MenuEntry =
       kbd?: string;
       primary?: boolean;
       disabled?: boolean;
+      /** The row a list opens at (a web page's drop-down). */
+      current?: boolean;
       run: () => void | Promise<void>;
     }
   | { type: 'sep' };
@@ -120,8 +123,8 @@ function selectElementContents(el: Element): void {
 }
 
 // "Ask about this" puts a reference pill in the composer's sentence (InputBar handles it).
-function addReference(ref: ComposeRef): void {
-  window.dispatchEvent(new CustomEvent('youcoded:compose-insert', { detail: { ref } }));
+function addReference(ref: ComposeRef, from: Element): void {
+  composeInsert({ ref }, from);
 }
 
 /** "line N" / "lines N-M" from describeArtifactSelection's own strings, or
@@ -229,11 +232,11 @@ function editableMenu(el: HTMLTextAreaElement | HTMLInputElement, canAttachClipb
         restore();
         // The message box turns a very long paste into a card (composer/use-long-paste.ts).
         const taken = canAttachClipboardImage && t.length > LONG_PASTE_CHARS
-          && !window.dispatchEvent(new CustomEvent(PASTE_TEXT_EVENT, { detail: { text: t }, cancelable: true }));
+          && !el.dispatchEvent(new CustomEvent(PASTE_TEXT_EVENT, { detail: { text: t }, bubbles: true, cancelable: true }));
         if (!taken) document.execCommand('insertText', false, t);
       } else if (t === '' && canAttachClipboardImage) {
         // InputBar owns attachment state and the save route.
-        window.dispatchEvent(new CustomEvent('youcoded:composer-paste-image'));
+        el.dispatchEvent(new CustomEvent('youcoded:composer-paste-image', { bubbles: true }));
       }
     } },
     { type: 'sep' },
@@ -339,7 +342,7 @@ function imageMenu(img: HTMLImageElement, target: HTMLElement): MenuEntry[] {
     quote: `Picture${alt ? `: ${alt}` : ''}${madeId ? ` (media id ${madeId})` : src ? ` (${src})` : ''}`.slice(0, 2000),
     entryKey: entryKeyOf(target),
   };
-  entries.push({ type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, run: () => addReference(ref) });
+  entries.push({ type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, run: () => addReference(ref, target) });
   return entries;
 }
 
@@ -364,7 +367,7 @@ function codeMenu(pre: HTMLElement, target: HTMLElement): MenuEntry[] {
     quote: code.slice(0, 2000), entryKey: entryKeyOf(target),
   };
   return [
-    { type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, disabled: !code, run: () => addReference(ref) },
+    { type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, disabled: !code, run: () => addReference(ref, target) },
     { type: 'item', id: 'copy-code', label: 'Copy code block', icon: 'code', disabled: !code, run: () => void copyText(code) },
     { type: 'sep' },
     ...textBasics(closestBubble(target)),
@@ -412,7 +415,7 @@ function cellEntries(td: HTMLElement, path: string, projectRoot: string | undefi
   return [
     {
       type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true,
-      run: () => addReference({ id: genRefId(), kind: 'doc', path, fileName: baseName(path), label, cell, sheet, quote: value }),
+      run: () => addReference({ id: genRefId(), kind: 'doc', path, fileName: baseName(path), label, cell, sheet, quote: value }, td),
     },
     {
       type: 'item', id: 'comment', label: 'Add comment', icon: 'comment',
@@ -493,7 +496,7 @@ function artifactMenu(container: HTMLElement, target?: HTMLElement): MenuEntry[]
       label: 'Ask about this',
       icon: 'ask',
       primary: true,
-      run: () => addReference(buildDocRef(asked, ref, path)),
+      run: () => addReference(buildDocRef(asked, ref, path), container),
     });
     // "Add comment" opens an empty card to batch later; it sends nothing.
     entries.push({
@@ -525,7 +528,7 @@ function textMenu(target: HTMLElement): MenuEntry[] {
       : `“${truncateQuote(quote, 28)}”`;
     // quote + entryKey let the chip light up this message again (chat-ref-highlight.ts).
     const ref: ComposeRef = { id: genRefId(), kind: 'chat', label, quote: quote.slice(0, 2000), entryKey: entryKeyOf(target) };
-    entries.push({ type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, run: () => addReference(ref) });
+    entries.push({ type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, run: () => addReference(ref, target) });
   }
   // Read aloud; on the message already reading it becomes Stop reading.
   const readEl = target.closest<HTMLElement>('[data-read-key]');

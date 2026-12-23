@@ -95,7 +95,8 @@ const MAX_RECONNECT_ATTEMPTS = 10;
 /** Why a sign-in failed, on the error connect() rejects with. Only `refused` is the computer's answer about
  * the saved key; the others say nothing, so the key must not be deleted for them. */
 export type SignInFailure =
-  | { kind: 'refused'; reason: string }
+  // busy: refused without the password being looked at.
+  | { kind: 'refused'; reason: string; busy?: boolean }
   | { kind: 'unreachable' | 'closed' | 'no-answer' };
 export type SavedKeySignInEvent =
   | { type: 'refused'; reason: string }
@@ -999,6 +1000,8 @@ function routePush(type: string, payload: any): void {
         typeof payload?.exitCode === 'number' ? payload.exitCode : 0,
         // What the desktop is showing, for a phone whose conversation went away.
         typeof payload?.focus?.sessionId === 'string' ? payload.focus.sessionId : null,
+        // A crashed chat's ids, so Resume reopens it.
+        ...(payload?.resume ? [payload.resume] : []),
       );
       break;
     case 'session:renamed':
@@ -1223,7 +1226,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           // Forget the saved key only if it was the one tried and can never work.
           if (isToken && KEY_IS_DEAD.has(reason)) localStorage.removeItem('youcoded-remote-token');
           setConnectionState('disconnected');
-          reject(signInError(msg.reason || 'Authentication failed', { kind: 'refused', reason }));
+          reject(signInError(msg.reason || 'Authentication failed', { kind: 'refused', reason, ...(msg.busy === true ? { busy: true } : {}) }));
           socket.close();
         }
         return;
@@ -1345,7 +1348,8 @@ function fallBackToLocalRuntime(reason: string): void {
   forgetLastComputer();
   forgetConversationPhase();
   // Mode changes with capabilities, on the local runtime's auth:ok.
-  connect('android-local', false).then(() => import('./platform')).then(({ setConnectionMode }) => setConnectionMode('local')).catch(() => {});
+  // A slow sign-in is tried again (retryLocalBridge sets the mode too), or the phone sits on a dead screen.
+  connect('android-local', false).then(() => import('./platform')).then(({ setConnectionMode }) => setConnectionMode('local')).catch(() => retryLocalBridge());
 }
 
 function onSavedKeyAttemptFailed(err: unknown, token: string): void {
@@ -1543,10 +1547,14 @@ export function retryLocalBridge(): void {
   const delay = Math.min(500 * Math.pow(2, localRetryCount), MAX_LOCAL_RETRY_DELAY_MS);
   localRetryTimer = setTimeout(async () => {
     localRetryTimer = null;
+    // Pointed at a computer since this was scheduled: the phone's own token must not be sent there.
+    if (targetUrl) return;
     localRetryCount = Math.min(localRetryCount + 1, 10);
     try {
       await connect('android-local', false);
       localRetryCount = 0; // Reset on success
+      // A retry after leaving a computer: the screen is still in that computer's mode.
+      if (isAndroidAppPage()) setConnectionMode('local');
     } catch {
       retryLocalBridge(); // Schedule next attempt
     }
@@ -1610,7 +1618,7 @@ export async function connectToHost(host: string, port: number, password: string
     targetUrl = null;
     preservePlatform = false;
     localStorage.removeItem('youcoded-remote-target');
-    connect('android-local', false).catch(() => {});
+    connect('android-local', false).catch(() => retryLocalBridge());
     throw err;
   }
 }
@@ -1634,7 +1642,12 @@ export async function disconnectFromHost(): Promise<void> {
   forgetLastComputer();
   preservePlatform = false;
 
-  await connect('android-local', false);
+  try {
+    await connect('android-local', false);
+  } catch (err) {
+    retryLocalBridge();
+    throw err;
+  }
 
   setConnectionMode('local');
 }
@@ -1653,9 +1666,8 @@ async function pickAndUploadFiles(onUploading?: () => void): Promise<string[]> {
       resolve(input.files);
       document.body.removeChild(input);
     });
-    // WHY the browser's own 'cancel' event (2026-12-22): the old code guessed "cancelled" 300 ms after the page got focus
-    // back, but a browser may report the chosen file later than that (a big photo, a slow system picker), and the file was
-    // then dropped without a word.
+    // WHY the browser's own 'cancel' event and not a focus timer: a browser may report the chosen file well after the
+    // page has focus again (a big photo, a slow system picker), and a guess drops it without a word.
     input.addEventListener('cancel', () => {
       resolve(null);
       input.remove();
@@ -1945,8 +1957,8 @@ export function installShim(): void {
       },
     },
     dialog: {
-      // WHY `|| !isAndroidAppPage()` (2026-12-22): a browser opened straight on the computer's address never has a targetUrl,
-      // so Attach asked the COMPUTER to open its own picker, was refused, and the button did nothing.
+      // WHY `|| !isAndroidAppPage()`: a browser opened straight on the computer's address never has a targetUrl,
+      // and must not ask the computer to open its own picker (refused).
       openFile: (onUploading?: () => void) => (targetUrl || !isAndroidAppPage())
         ? pickAndUploadFiles(onUploading)                   // Remote — pick on device, upload to desktop
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
@@ -2134,8 +2146,8 @@ export function installShim(): void {
       save: (_phrases: string[]): Promise<void> => Promise.reject(new Error('Custom voice vocabulary is only available on the desktop.')),
     },
     voice: {
-      // Every method refuses once pointed at a desktop: pairing mid-session only sets `targetUrl`, and the
-      // composer already holds this bridge, so a live mic would send to a host with no handlers and hang.
+      // Listening is refused once pointed at a desktop (pairing mid-session only sets `targetUrl`). Turning the mic
+      // OFF never is: a box still listening as the phone connects cancels on its way out, after `targetUrl` is set.
       status: (): Promise<VoiceReadiness> =>
         targetUrl
           // Resolve, don't reject: the composer shows the sentence on its card.
@@ -2147,10 +2159,8 @@ export function installShim(): void {
         targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:download', { cancel: true }),
       start: (): Promise<void> =>
         targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:start'),
-      stop: (): Promise<void> =>
-        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:stop'),
-      cancel: (): Promise<void> =>
-        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:cancel'),
+      stop: (): Promise<void> => invokeAndroidHost('voice:stop'),
+      cancel: (): Promise<void> => invokeAndroidHost('voice:cancel'),
       onEvent: (cb: (e: unknown) => void) => {
         if (targetUrl) return () => {};
         const handler: Callback = (payload: any) => cb(payload);
@@ -2356,7 +2366,6 @@ export function installShim(): void {
       get recordingAvailable() { return hasAndroidHost() && targetUrl === null; },
     },
     tts: createRemoteTtsBridge({ invoke, addListener, removeListener }),
-    // multiGpuDetected:false hides the section.
     performance: {
       ...shared.performance,
       // Fixed, not invoke: the host's answer is about its own screen.

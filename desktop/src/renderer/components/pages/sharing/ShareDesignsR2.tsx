@@ -11,6 +11,7 @@ import {
 } from '../../ui';
 import { DetailPage, DetailActions, DetailIdentity } from '../../marketplace/DetailPage';
 import { CapabilityIcon } from '../../marketplace/type-icons';
+import { useOfflineInstall } from '../../marketplace/InstallFavoriteCorner';
 import { CountChip } from '../../marketplace/FactChips';
 import { AuthorBadge } from '../../marketplace/TrustBadges';
 import {
@@ -89,7 +90,7 @@ export function PublishPopupR2({ name, step, layer, onBack, onClose, screen, sum
             <section>
               <SectionLabel className="mb-2">Include with the page</SectionLabel>
               <div className={`${CARD_LEVEL_1} p-3`}>
-                <SettingRow variant="item" title="Your entries" description={`${summary.entriesLine}. Off: the page arrives empty.`}
+                <SettingRow variant="item" title="Your entries" description={`${summary.entriesLine}. Off: they are left out. Anything written on the page itself is still included.`}
                   control={<Toggle checked={summary.includeEntries} onChange={summary.onIncludeEntries} aria-label="Include your entries" />} />
               </div>
             </section>
@@ -217,14 +218,15 @@ const icon = (kind: React.ComponentProps<typeof CapabilityIcon>['kind']) => <spa
  *  WHY plain rows and not the drawing's opening rows: the opened rows held sample buttons ("View", "Ask the assistant") that have nothing
  *  to do for a real page; the row's own two lines (what it does, its limit) are the whole truth, so there is nothing to open. */
 export function ListingDetails({ facts, onClose, screen, layer }: { facts: ListingFacts; onClose: () => void; screen: string; layer?: 2 | 3 }) {
+  const offlineInstall = useOfflineInstall(); // both buttons download the page
   const identity = (
     <DetailIdentity icon={<PageTile icon={facts.icon} />} name={facts.name}
       chips={<><NotReviewedChip />{facts.author && <AuthorBadge author={facts.author} />}{facts.installs !== null && <CountChip n={facts.installs} word="install" />}</>}
       description={facts.description}
       // WHY secondary first: the shared buttons stack bottom-up, so the drawn order (Install on top, Create your own under it) is this order reversed.
       actions={(facts.onInstall || facts.onCreateOwn) ? <DetailActions>
-        {facts.onCreateOwn && <Button variant="secondary" size="lg" onClick={facts.onCreateOwn}>Create your own</Button>}
-        {facts.onInstall && <Button size="lg" onClick={facts.onInstall}>Install</Button>}
+        {facts.onCreateOwn && <Button variant="secondary" size="lg" onClick={facts.onCreateOwn} {...offlineInstall}>Create your own</Button>}
+        {facts.onInstall && <Button size="lg" onClick={facts.onInstall} {...offlineInstall}>Install</Button>}
       </DetailActions> : undefined} />
   );
   const sections = [

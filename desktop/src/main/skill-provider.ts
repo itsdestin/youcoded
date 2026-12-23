@@ -626,8 +626,7 @@ export class LocalSkillProvider {
     const { forkPublish } = await import('./github-fork-publish');
     const result = await forkPublish({
       upstreamRepo: UPSTREAM_REPO,
-      // WHY master: wecoded-marketplace's default branch is `master`; forkPublish used to assume `main`
-      // and so could not find the base to branch from (found while building page sharing).
+      // WHY: wecoded-marketplace's default branch is not forkPublish's `main`.
       baseBranch: 'master',
       branchName,
       files: publishFiles,

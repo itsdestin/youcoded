@@ -11,9 +11,12 @@ import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 // session at create.
 export type PresetId = string;
 
-/** A project folder picked → Coder, else Assistant. "No folder" is a non-empty sentinel that
- *  still counts as no folder. */
-export function defaultPresetFor(cwd: string): PresetId { return cwd.trim() && cwd !== NO_FOLDER_CWD ? 'coder' : 'assistant'; }
+/** A project folder picked → Coder, else Assistant. "No folder" is a non-empty sentinel that still counts
+ *  as no folder, and so does the home folder: it is where a new install starts, and someone who never chose
+ *  a project must not get a coding agent that edits files without asking. */
+export function defaultPresetFor(cwd: string, home?: string | null): PresetId {
+  return cwd.trim() && cwd !== NO_FOLDER_CWD && cwd !== home ? 'coder' : 'assistant';
+}
 
 // Follows the folder heuristic until the user picks a card, then latches. Re-arm is keyed on
 // `active` (form opening), not on cwd: the folder is often unchanged after a create.
@@ -22,19 +25,28 @@ export function usePreset({ active, cwd }: { active: boolean; cwd: string }): {
   setPreset: (p: PresetId) => void;   // marks touched (latches the manual pick)
 } {
   const [preset, setPresetState] = useState<PresetId>(() => defaultPresetFor(cwd));
+  const [home, setHome] = useState<string | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    Promise.resolve(window.claude?.folders?.list?.())
+      .then((rows) => { if (alive && Array.isArray(rows)) setHome(rows.find((r) => r?.home)?.path ?? null); })
+      .catch(() => { /* benign: not known, so the folder rule alone decides */ });
+    return () => { alive = false; };
+  }, [active]);
   // Manual pick made this open?
   const touched = useRef(false);
   const prevActive = useRef(active);
 
   useEffect(() => {
-    if (!touched.current) setPresetState(defaultPresetFor(cwd));
-  }, [cwd]);
+    if (!touched.current) setPresetState(defaultPresetFor(cwd, home));
+  }, [cwd, home]);
 
   // On each open, drop the latch and re-derive from the current cwd.
   useEffect(() => {
     if (active && !prevActive.current) {
       touched.current = false;
-      setPresetState(defaultPresetFor(cwd));
+      setPresetState(defaultPresetFor(cwd, home));
     }
     prevActive.current = active;
     // cwd is read but deliberately not a dependency.

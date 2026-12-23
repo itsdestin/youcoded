@@ -36,6 +36,7 @@ import { ErrorState, FoldRow, Tooltip } from './ui';
 import { getCapabilities, deviceNoun } from '../platform';
 import { featureWorks } from '../feature-gate';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
+import { useNetworkOnline } from '../hooks/useNetworkOnline';
 import VocabularyPanel from './voice/VoiceVocabulary';
 
 /**
@@ -129,6 +130,8 @@ function Spinner() {
     </svg>
   );
 }
+
+const OFFLINE_VOICE = "You're offline. Voice needs a one-time 650 MB download first.";
 
 // Failures the app words itself, safe to show as the card's sentence; anything else stays under Details behind the
 // general one. A phone adds its error's name in brackets, which goes under Details too.
@@ -253,6 +256,8 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
   // show the offer card with that reason and Retry.
   const downloadFailed = !!error && state === 'needs-download';
   const diskFull = !!error?.startsWith(VOICE_NO_SPACE_START);
+  // Chromium says ERR_INTERNET_DISCONNECTED only with no connection at all.
+  const offline = !useNetworkOnline() || !!(downloadFailed && error?.includes('ERR_INTERNET_DISCONNECTED'));
 
   const label = downloadFailed ? 'Voice download failed — see why'
     : error ? (state === 'ready' && !listening ? 'Voice stopped — tap to try again' : 'Voice stopped — see why')
@@ -276,12 +281,13 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
         </p>
         <p className="text-2xs text-fg-2 leading-snug mt-2">Understands English and 24 other European languages.</p>
         {/* Written out, not computed from `sizeMb`, so it does not shift when the engine pin moves. */}
-        <p className="text-2xs text-fg-muted mt-2">One-time download: about 650 MB.</p>
+        {/* A failed download says the offline sentence in its own box. */}
+        {!(offline && downloadFailed) && <p className="text-2xs text-fg-muted mt-2">{offline ? OFFLINE_VOICE : 'One-time download: about 650 MB.'}</p>}
         {downloadFailed ? (
           // The computer's own words go under Details and the sentence is fixed, except a full disk, which is ours.
           <div className="mt-3 space-y-2">
             <ErrorState
-              message={diskFull ? error : "The voice download didn't finish."}
+              message={diskFull ? error : offline ? OFFLINE_VOICE : "The voice download didn't finish."}
               moreActions={[{ label: 'Not now', onClick: () => { onClearError(); setOpen(false); } }]}
               onRetry={onDownload}
               details={diskFull ? undefined : error}
@@ -290,7 +296,7 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
         ) : (
           <div className="flex justify-end gap-2 mt-3">
             <Button variant="secondary" size="sm" onClick={() => { onClearError(); setOpen(false); }}>Not now</Button>
-            <Button variant="primary" size="sm" onClick={onDownload}>Download</Button>
+            <Button variant="primary" size="sm" onClick={onDownload} disabled={offline}>Download</Button>
           </div>
         )}
       </>

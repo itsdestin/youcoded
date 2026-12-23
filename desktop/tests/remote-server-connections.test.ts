@@ -711,12 +711,14 @@ describe('RemoteServer — reliability', () => {
       }
       try {
         bindUi({ getCommands: async () => [{ name: '/compact' }], emitUiAction: () => {} });
-        bindAppearance({ getThemeFavorites: () => ['meadow-mist'], setThemeFavorite: () => {} });
+        bindAppearance({ getThemeFavorites: () => ['meadow-mist'], setThemeFavorite: () => {}, offeredThemes: () => new Set<string>(), starThemesOnce: () => false });
         const ws = await signIn(server, {});
         await send(ws, { type: 'theme:list', id: 't1' });
         await send(ws, { type: 'commands:list', id: 'c1' });
         await send(ws, { type: 'appearance:get-favorite-themes', id: 'f1' });
         await send(ws, { type: 'platform:get', id: 'g1' });
+        // The first listing of a theme reads its manifest (to star a locally built one), so wait for the reply.
+        await vi.waitFor(() => expect(ws.ofType('theme:list:response')).toHaveLength(1));
         expect([...ws.ofType('theme:list:response')[0].payload].sort()).toEqual(expect.arrayContaining(['golden-sunbreak', 'meadow-mist']));
         expect(ws.ofType('commands:list:response')[0].payload).toEqual([{ name: '/compact' }]);
         expect(ws.ofType('appearance:get-favorite-themes:response')[0].payload).toEqual(['meadow-mist']);
@@ -774,6 +776,19 @@ describe('RemoteServer — session focus', () => {
     server.clients.add(client);
     return { server, frames, client, getFocusSessionId };
   }
+
+  describe('a crashed chat', () => {
+    it('carries the ids a phone needs to resume it, once', async () => {
+      const { server, frames } = await makeServer(null);
+      const resume = { claudeSessionId: 'c1', projectSlug: '-p', projectPath: '/p' };
+      server.noteCrashResume('s1', resume);
+      server.onSessionExit('s1', 1);
+      server.announceClosed('s1');
+      expect(frames[0].payload.resume).toEqual(resume);
+      expect(frames[1].payload).toMatchObject({ sessionId: 's1', exitCode: 0 });
+      expect(frames[1].payload.resume).toBeUndefined();
+    });
+  });
 
   describe('session:destroyed carries the desktop\'s focus', () => {
     it('reports the cache as it is, even when it still names the session going away — the phone falls back', async () => {

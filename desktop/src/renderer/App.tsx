@@ -124,7 +124,7 @@ import MovedGate, { EndedGate } from './components/MovedGate';
 import { getVisibleScreenText, lastLines } from './hooks/terminal-registry';
 import { readBuddyStyle } from './components/BuddyStyleRow';
 import QuitSessionsPrompt from './components/QuitSessionsPrompt';
-import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { COPY } from '../shared/chatsearch-refs'; import { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
+import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { COPY } from '../shared/chatsearch-refs'; import { CLOSE_PROMPT_SUPPRESS_KEY, closeStops } from './components/CloseSessionPrompt';
 import PreferencesPopup from './components/PreferencesPopup';
 import { loadLastBinding, defaultRuntime, type Runtime } from './components/RuntimeBinding';
 import { type ModelChoice } from './components/model/ModelPicker';
@@ -589,7 +589,11 @@ function AppInner() {
   useEffect(() => {
     const open = (e: Event) => {
       const sid = (e as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
-      if (typeof sid === 'string' && sid) showTerminalView(sid);
+      if (typeof sid !== 'string' || !sid) return;
+      // WHY: asked from the chat beside a page too, where the terminal would open unseen underneath it.
+      const found = registry.find(sid);
+      if (found && found.provider !== 'antigravity') { setSessionId(sid); uncoverChatRef.current(); }
+      showTerminalView(sid);
     };
     window.addEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
     return () => window.removeEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
@@ -1858,6 +1862,7 @@ function AppInner() {
     const was = sessions.find((s) => s.id === id);
     return {
       talked: info.talked,
+      provider: was?.provider,
       said: info.said,
       onClose: () => dismissEnded(id),
       onAgain: () => {
@@ -2083,15 +2088,16 @@ function AppInner() {
     // Already gone on the computer: nothing to ask about, and destroy() would answer nothing.
     if (registry.get().ended.has(id)) { dismissEnded(id); return; }
     // "Don't show again" closes without flags. session:destroy is keyed by id, so it also works for another window's chat.
-    // Messages still waiting are lost by closing, so then the prompt shows anyway.
-    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chatStore.getState().get(id)?.queuedMessages.length) {
+    // Work in progress and messages still waiting are lost by closing, so then the prompt shows anyway.
+    const chat = chatStore.getState().get(id);
+    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chat?.queuedMessages.length && !closeStops(sessionStatuses.get(id), chat?.isThinking)) {
       lastClosedRef.current = { id, name };
       closeNow(id, name);
     } else {
       setClosePromptName(name);
       setClosePromptFor(id);
     }
-  }, [removeSessionLocally, closeNow, chatStore, dismissEnded]);
+  }, [removeSessionLocally, closeNow, chatStore, dismissEnded, sessionStatuses]);
   const handleReorderSessions = useCallback((fromIndex: number, toIndex: number) => {
     registry.dispatch({ type: 'reorder', from: fromIndex, to: toIndex });
   }, [registry]);
@@ -2361,14 +2367,17 @@ function AppInner() {
                  inert disables focus/keyboard/paste when hidden so keystrokes
                  reach xterm instead of the buried textarea. */}
               <div ref={bottomBarRef} className={`chrome-wrapper chrome-wrapper--bottom bg-canvas${currentViewMode === 'chat' ? ' bottom-float' : isTerminalTouch ? ' bottom-float bottom-docked' : ''}`} {...(currentViewMode !== 'chat' && !phoneTerminalLayout() ? { inert: true, style: { position: 'absolute', width: 0, height: 0, overflow: 'hidden' } as React.CSSProperties } : {})}>
-                {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker). The wrapper stays mounted because
+                {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker), except on a phone: the terminal
+                    there is look-only, so the box and its keys are the only way to type. The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
-                {!isShellSession && (<>
-                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} covered={activeView === 'marketplace' || activeView === 'library' || artifactState.projectViewOpen || artifactState.pageViewOpen} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} onDrawerKey={drawerFilterStore.key} disabled={composerDisabled({ moved: !!movedGate || !!endedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} disabledReason={composerDisabledReason({ ended: !!endedGate, moved: !!movedGate, started: sessionInitialized, promptWaiting: pendingPromptActive })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
+                {(!isShellSession || isTerminalTouch) && (
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} covered={activeView === 'marketplace' || activeView === 'library' || artifactState.projectViewOpen || artifactState.pageViewOpen} onOpenDrawer={isShellSession ? undefined : handleOpenDrawer /* "/usr/bin" is a path there, not a command */} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} onDrawerKey={drawerFilterStore.key} disabled={composerDisabled({ moved: !!movedGate || !!endedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} disabledReason={composerDisabledReason({ ended: !!endedGate, moved: !!movedGate, started: sessionInitialized, promptWaiting: pendingPromptActive })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
                   // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);
                 }} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} folder={pastTab && sessionId === pastTab.tabId ? pastTab.chat.projectPath : currentSession?.cwd} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
+                )}
+                {!isShellSession && (
                 <StatusBar
                   statusData={statusBarData}
                   onOpenSync={handleOpenSync}
@@ -2402,7 +2411,7 @@ function AppInner() {
                   turnsWithUsage={turnsWithUsage}
                   nativeTotals={sessionTotals}
                 />
-                </>)}
+                )}
               </div>
           </>
         ) : (
@@ -2527,7 +2536,7 @@ function AppInner() {
                           setWelcomeFormOpen(true);
                         });
                       }, gateAgyNotice)}
-                      disabled={welcomeForm.nb.nativeCreateBlocked || welcomeForm.folderMissing}
+                      disabled={welcomeForm.createBlocked}
                       variant={welcomeForm.willSkip ? 'danger' : 'primary'}
                       size="lg"
                       className="flex-1 py-1.5"
@@ -2735,6 +2744,7 @@ function AppInner() {
         chatId={closePromptFor}
         name={sessions.find((s) => s.id === closePromptFor)?.name ?? closePromptName /* WHY live first: the prompt renames now; a peer window's chat keeps its captured name */}
         waitingMessages={closePromptFor ? chatStore.getState().get(closePromptFor)?.queuedMessages.length : 0}
+        stops={closePromptFor ? closeStops(sessionStatuses.get(closePromptFor), chatStore.getState().get(closePromptFor)?.isThinking) : undefined}
         onDismiss={() => { setClosePromptFor(null); setClosePromptName(undefined); }}
         onClose={(id) => {
           // WHY the captured name first, unlike the title shown: a chat in another window is in no list here.
@@ -2902,7 +2912,7 @@ function AppInnerProfiler({ children }: { children: React.ReactNode }) {
 }
 
 // The launch path for the buddy, extracted from the effect below so it is testable.
-export async function bootBuddyOnLaunch(): Promise<void> {
+export async function bootBuddyOnLaunch(triesLeft = 3): Promise<void> {
   if (buddyMode) return;
   // Gated on window.claude.window: the remote shim's buddy.show() throws (optional chaining does not help), and getPlatform()
   // is not one value on remote screens.
@@ -2915,7 +2925,11 @@ export async function bootBuddyOnLaunch(): Promise<void> {
     if ((await window.claude.buddy?.getStatus?.())?.dismissed) return;
     // Floating mascot or taskbar icon — whichever Settings last saved.
     const res = await window.claude.buddy?.show?.(readBuddyStyle());
-    if (res && res.ok === false) localStorage.setItem('youcoded-buddy-enabled', '0');
+    if (res && res.ok === false) {
+      // KDE not answering (slow just after login) is no verdict: keep it on and ask again shortly.
+      if (!res.unanswered) localStorage.setItem('youcoded-buddy-enabled', '0');
+      else if (triesLeft > 0) setTimeout(() => void bootBuddyOnLaunch(triesLeft - 1), 8000);
+    }
   } catch { /* a throwing bridge is not a refusal — leave the preference alone */ }
 }
 

@@ -16,6 +16,7 @@ import { onePaneLayout } from '../device';
 import { onConnectionModeChange } from '../platform';
 import SessionPreviewPane from './SessionPreviewPane';
 import { previewLaneFor, type ChatsearchProvider } from '../../shared/chatsearch-refs';
+import { IMPORTED_CHATS_FOLDER } from '../../shared/chat-import-types';
 import { ResumeFilterPopover } from './ResumeFilterPopover';
 import {
   applyFilters,
@@ -193,6 +194,7 @@ interface PastSession {
   // True when the conversation's project folder is not on THIS device (synced
   // in from elsewhere). Resume is disabled — there's no cwd to resume into.
   missingProject?: boolean;
+  folderGone?: boolean;
   // True when the folder IS here but the transcript hasn't been materialized
   // into ~/.claude/projects yet (sync in flight). Resume is disabled too —
   // distinct flag so the note can say so accurately.
@@ -203,6 +205,20 @@ interface PastSession {
   // `message.model`. Absent when the transcript records no real model (`<synthetic>` lines are skipped). Do NOT
   // fall back to the app default: that would print a guess as history.
   lastUsedModel?: import('../../shared/types').PortableModelRef;
+}
+
+/** Says where imported chats are, only if there are some. */
+function ImportedChatsHint() {
+  const [has, setHas] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve(window.claude?.folders?.list?.())
+      .then((rows) => { if (alive && Array.isArray(rows)) setHas(rows.some((r) => r?.nickname === IMPORTED_CHATS_FOLDER && r.exists !== false)); })
+      .catch(() => { /* benign: not known, so nothing is claimed */ });
+    return () => { alive = false; };
+  }, []);
+  if (!has) return null;
+  return <p className="px-4 -mt-4 pb-6 text-center text-xs text-fg-muted">Chats you imported are in Projects, under Imported chats.</p>;
 }
 
 interface Props {
@@ -789,7 +805,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     }
     const row = (s: PastSession) => ({ kind: 'row' as const, session: s, showPath: true });
     if (found?.inside.length) {
-      const header = { kind: 'header' as const, key: 'header:inside', label: 'Found in your messages', first: found.details.length === 0 };
+      const header = { kind: 'header' as const, key: 'header:inside', label: 'Found in messages', first: found.details.length === 0 };
       return [...found.details.map(row), header, ...found.inside.map(row)];
     }
     return flatSorted.map(row);
@@ -1298,7 +1314,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
             no Resume button?", asked at the moment it is asked. */}
         {s.missingProject ? (
           <div className="px-3 py-2.5 text-2xs text-fg-muted">
-            Project folder not on this device — you can read this conversation, but it has to be resumed where its folder lives.
+            {s.folderGone
+              ? `The folder this chat was in (${s.projectPath.split(/[\\/]/).filter(Boolean).pop()}) is gone. You can still read the chat; put the folder back to resume it.`
+              : 'Project folder not on this device — you can read this conversation, but it has to be resumed where its folder lives.'}
           </div>
         ) : (<>
         {/* No folder chip: the header card at the top of the sheet already names the folder. */}
@@ -1685,11 +1703,15 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                 // Nor while older chats are still being read: the line above already says so.
                 null
               ) : filtered.length === 0 ? (
-                <EmptyState
-                  message={hiddenComplete ? `${hiddenComplete} completed ${hiddenComplete === 1 ? 'session is' : 'sessions are'} hidden.`
-                    : search.trim() || filtersActive ? 'No matching sessions' : 'No previous sessions found'}
-                  action={emptyAction}
-                />
+                <>
+                  <EmptyState
+                    message={hiddenComplete ? `${hiddenComplete} completed ${hiddenComplete === 1 ? 'session is' : 'sessions are'} hidden.`
+                      : search.trim() || filtersActive ? 'No matching sessions' : 'No previous sessions found'}
+                    action={emptyAction}
+                  />
+                  {/* Chats brought in from another app are files, not sessions, so this search never finds them. */}
+                  {search.trim() && <ImportedChatsHint />}
+                </>
               ) : (
                 // ONE list for both modes — grouped (project header + its rows,
                 // only when the Projects filter is active) and flat chronological

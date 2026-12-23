@@ -3,6 +3,7 @@
 import { app, dialog } from 'electron';
 import fs from 'fs';
 import path from 'path';
+import { bringForward } from './live-window';
 
 let builtUserData: string | null = null;
 
@@ -43,7 +44,7 @@ export async function quitSecondCopy(): Promise<void> {
 interface SecondLaunchDeps {
   closing(): boolean;
   reopenAfterExit(): void;
-  window(): { isMinimized(): boolean; restore(): void; show(): void; focus(): void } | null;
+  window(): Parameters<typeof bringForward>[0] | null;
 }
 
 /** Someone started the app again while this copy runs. */
@@ -51,8 +52,5 @@ export function handleSecondLaunch(d: SecondLaunchDeps): void {
   // Teardown takes seconds; without this the click does nothing and the app is then gone.
   if (d.closing()) { d.reopenAfterExit(); return; }
   const win = d.window();
-  if (!win) return; // still starting: the window is on its way
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  if (win) bringForward(win); // none: still starting, the window is on its way
 }

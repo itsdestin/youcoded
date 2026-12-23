@@ -116,6 +116,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         rematchRequested: false,
         opponentWantsRematch: false,
         opponentDisconnected: false,
+        roomDown: false,
       };
 
     case 'GAME_STATE': {
@@ -139,8 +140,17 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         ].slice(-GAME_CHAT_LIMIT),
       };
 
+    case 'ROOM_CONNECTION':
+      return { ...state, roomDown: action.down };
+
     case 'OPPONENT_DISCONNECTED':
       return { ...state, opponentDisconnected: true };
+
+    // The opponent pressed Leave: there is nobody to wait for. A finished game keeps its result on
+    // screen (the `player-left` that follows stops a rematch).
+    case 'OPPONENT_LEFT':
+      if (state.screen !== 'playing') return state;
+      return gameReducer(state, { type: 'RETURN_TO_LOBBY', notice: `${state.opponent ?? 'Your opponent'} left the game.` });
 
     case 'OPPONENT_RECONNECTED':
       return { ...state, opponentDisconnected: false, opponent: action.username };
@@ -181,15 +191,19 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         matchesStarted: 0,
         record: null,
         chatMessages: [],
-        challengeCode: null,
-        challengeGame: null,
+        // challengeCode/challengeGame stay: they belong to a challenge still waiting for an answer,
+        // and Accept needs them (CLEAR_CHALLENGE drops all three together).
         rematchRequested: false,
         opponentWantsRematch: false,
         opponentDisconnected: false,
+        roomDown: false,
         partyError: null,
         roomEnded: null,
         lobbyNotice: action.notice ?? state.lobbyNotice,
       };
+
+    case 'CLEAR_LOBBY_NOTICE':
+      return { ...state, lobbyNotice: null };
 
     case 'CHALLENGE_RECEIVED':
       // Opens the panel so a challenge is seen even when it is closed.

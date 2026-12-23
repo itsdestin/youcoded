@@ -16,12 +16,12 @@ export type PageShareFailure = { ok: false; code: string; message: string; probl
 
 interface PrepareAnswerOk {
   ok: true; prepId: string;
-  /** Plain list for the Share popup ("Left out your entries"). */
+  /** Plain list for the Share popup ("Left out your saved entries"). */
   changes: string[];
   /** Folder contents that do not travel. */
   notIncluded: string[];
   /** What "Your entries" would carry. */
-  entries: Array<{ key: string; count: number }>;
+  entries: Array<{ key: string; count: number; /** One value, not a list: named without a number. */ single?: true }>;
   size: number; tooBig: boolean;
   largeFiles: Array<{ path: string; size: number }>;
   /** How many keys or tokens were found (they block sharing) and how many things look personal (the person is asked). */

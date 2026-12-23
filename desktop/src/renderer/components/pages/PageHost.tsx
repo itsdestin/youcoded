@@ -3,6 +3,7 @@
 // a page's links and window.open come to the host, which opens an allowed site or asks first. Its
 // document is fixed at load; theme and data changes are posted in, so a page keeps its state. A
 // pinned button opens a page "focused": same band, no list.
+import type { SessionInfo } from '../../../shared/types';
 import { openTab } from '../../utils/open-tab';
 import WallpaperBackdrop from '../WallpaperBackdrop';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,12 +32,11 @@ import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
 import { HOME_TAB, officeDocFor, previewOfficeComments, previewOfficeTabs, revealInline, selectTab, useOfficeTabs } from '../office/office-store';
 import { OfficeAlerts } from '../office/OfficeAlerts';
 import { PageGlyph, PagesIcon, PinGlyph } from './page-icons';
-import { copyText } from '../context-menu/clipboard';
 import { PagesEmptyCard } from './PagesEmptyCard';
 import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages';
 import { pageChangeNotices } from './page-change-notices';
-import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
+import { copyUnsavedPageData, discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
 import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
 import { getCapabilities, isAndroid } from '../../platform';
 import { usePageSockets } from './use-page-sockets';
@@ -44,6 +44,7 @@ import { useWallFrame, foreignPageNeedsWall, WALL_FAILED_MESSAGE, OPENS_ON_COMPU
 import { PAGE_EDGES_MESSAGE, PAGE_KIT_CSS } from './page-kit';
 import { PageApproval, needsApproval } from './page-connections';
 import { answerPageChats } from './page-chats';
+import { usePhonePlaces } from '../header/phone-place-nav';
 import { PageFreshness } from './PageFreshness';
 import { PageCodeChanged } from './PageCodeChanged';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
@@ -52,7 +53,7 @@ import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, u
 // WHY: lets a design drawing (photo-only build) fill the strip above the chat's message box; null in the real app.
 import { useDrawnTray } from './sharing/share-drawing-tray';
 import { PageNotesStrip, usePageNotes } from './sharing/PageNotes';
-import { writeComposerDraft } from '../composer-draft-recovery';
+import { addToStoredDraft } from '../composer-draft-recovery';
 import { AddPageButton } from './sharing/PageAdd';
 import { PageSettingsDialog } from './PageSettings';
 import { PageOpenWebsite } from './PageOpenWebsite';
@@ -117,7 +118,7 @@ interface PageHostProps {
   /** Page settings' Edit in chat, the same as the library's (step 1 review). */
   onEditPage?: (page: PageSummary) => void;
   /** The app's open chats (id and name), for the page assistant's title, and to notice its chat was closed. */
-  sessions?: ReadonlyArray<{ id: string; name: string }>;
+  sessions?: ReadonlyArray<Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'provider' | 'cwd' | 'model' | 'providerType'>>>;
   /** A chat's permission mode and its cycle, from App (which owns every session's mode), for the page chat's chip. */
   chatPermission?: (sessionId: string) => { mode: PermissionMode | NativePermissionMode | 'unknown'; cycle: () => void } | null;
 }
@@ -129,7 +130,7 @@ const WORKBENCH_PAGE_CHAT = 'wb-1';
 type Load =
   | { state: 'idle' }
   | { state: 'loading' }
-  | { state: 'ready'; page: PageDocument; doc: string }
+  | { state: 'ready'; page: PageDocument; doc: string; tick: number }
   | { state: 'failed'; failure: PageLoadFailure };
 
 /** The page's assistant, floating over a page's bottom right (step 3 design, round 3: Destin picked
@@ -149,6 +150,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const narrow = useNarrowViewport();
   // WHY onePaneLayout, not width alone: a foldable's inner screen is wide but still a phone.
   const phoneLayout = onePaneLayout(narrow);
+  const phonePlaces = usePhonePlaces();
   // Phone: the list and the page are two full-width screens that slide between each other.
   const [phoneListOpen, setPhoneListOpen] = useState(true);
   const openPageId = pageId;
@@ -194,6 +196,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // The ask in the photo-only build: the analytics practice page (allowed to reach
   // YouCoded's service, not GitHub) wanting to open a GitHub address whose end
   // carries more than a plain link would.
+  // The question belongs to the page that asked: "Open" would otherwise be recorded for the next one.
+  // Only when leaving a page: the photo-only build sets the page and its question in one step.
+  const askPageRef = useRef(pageId);
+  useEffect(() => { if (askPageRef.current !== null && askPageRef.current !== pageId) setOpenAsk(null); askPageRef.current = pageId; }, [pageId]);
   // YouCoded's own file chooser (pages-finish step 2), shown to a page used from a
   // phone's browser; in the photo-only build, on the Budget practice page.
   const [chooser, setChooser] = useState<FileChooserMode | null>(null);
@@ -361,7 +367,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         try { frameDataRef.current = JSON.stringify(data ?? null); } catch { frameDataRef.current = 'null'; }
         const seeNow = paneIsGlass();
         // The document's policy is built from THIS page's connections.
-        setLoad({ state: 'ready', page: r.page, doc: prepareHostedDocument(r.page.html, readThemeCss(document.documentElement, seeNow), PAGE_KIT_CSS, data, r.page.connections ?? [], seeNow) });
+        setLoad({ state: 'ready', tick: reloadTick, page: r.page, doc: prepareHostedDocument(r.page.html, readThemeCss(document.documentElement, seeNow), PAGE_KIT_CSS, data, r.page.connections ?? [], seeNow) });
       } else setLoad({ state: 'failed', failure: r.failure });
     }, () => {
       if (!cancelled) setLoad({ state: 'failed', failure: { kind: 'unreadable', message: 'The page could not be read.' } });
@@ -608,13 +614,20 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const loadedPage = load.state === 'ready' ? load.page : null;
   const saveProblems = usePageSaveProblems();
   const saveProblem = saveProblems.find((p) => p.pageId === pageId) ?? saveProblems[0];
+  // The notice takes its own room above the page: laid over it, the page's title and buttons drew through the words.
+  const [noticeHeight, setNoticeHeight] = useState(0);
+  // The open page still shows what was discarded, so it is read and drawn again.
+  const discardSave = (id: string) => { void discardPageSave(id).then(() => { if (id === pageId) setReloadTick((n) => n + 1); }); };
   const awaitingApproval = needsApproval(loadedPage ?? summary);
 
   // The page's assistant (pages-finish step 3): its own chat, started or reopened when its button is pressed.
   const assistantPage = open && summary && summary.home.kind !== 'builtin' ? summary : null;
   const assistant = usePageAssistant(assistantPage);
   const chatSessionId = isWorkbenchMode() ? WORKBENCH_PAGE_CHAT : assistant.sessionId;
-  const chatSessionName = sessions?.find((s) => s.id === chatSessionId)?.name ?? 'New chat';
+  const chatSession = sessions?.find((s) => s.id === chatSessionId);
+  const chatSessionName = chatSession?.name ?? 'New chat';
+  // A chat another window holds is not in this window's list; the page's own list of chats still knows its engine.
+  const chatInfo = chatSession ?? assistant.chats.find((c) => c.sessionId === chatSessionId);
   // Edit in chat (Page settings, the library): the page opens with its assistant open.
   const pageChatAsk = useArtifactSelector((s) => s.pageChatAsk);
   useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk]);
@@ -628,17 +641,19 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const drawnTray = useDrawnTray();
   // The notes that came with someone else's page, asked about above the message box (PageNotes.tsx).
   const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
-  const [keepMessage, setKeepMessage] = useState<string | null>(null);
+  const [keepMessage, setKeepMessage] = useState<{ pageId: string; text: string } | null>(null);
   const [draftTick, setDraftTick] = useState(0);
-  const onKeepChanges = (message: string) => { setKeepMessage(message); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
+  const onKeepChanges = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
   useEffect(() => {
-    if (!keepMessage || !chatSessionId) return;
-    writeComposerDraft(`composer:${chatSessionId}`, { text: keepMessage, attachments: [] });
+    // Only into that page's own chat: the update can finish after another page is shown.
+    if (!keepMessage || !chatSessionId || keepMessage.pageId !== pageId) return;
+    addToStoredDraft(chatSessionId, { text: keepMessage.text, attachments: [] });
     setKeepMessage(null); setDraftTick((n) => n + 1);
-  }, [keepMessage, chatSessionId]);
+  }, [keepMessage, chatSessionId, pageId]);
   const bannerShown = usePageBannerShown(summary?.id ?? null);
   // WHY the room: the banner sits across the top of the page's pane; one line on a computer, more on a phone where its words wrap.
   const bannerInset = bannerShown && load.state === 'ready' && !awaitingApproval ? (phoneLayout ? 84 : 52) : 0;
+  const frameInset = bannerInset + (saveProblem ? noticeHeight : 0);
   // WHY a ref and only [chatOpen, page] as triggers: `open` changes with the chat's status, and re-running on that
   // would retry a failed start by itself, over and over; a failure waits for Try again.
   const openAssistantRef = useRef(assistant.open);
@@ -745,12 +760,18 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           </div>
         ) : undefined}
         icon={summary ? <PageGlyph icon={summary.icon} customIcon={summary.customIcon} className="w-4 h-4" /> : <PagesIcon className="w-4 h-4" />}
-        // One row of its own: the phone's top bar puts this inside a heading, where each part would start a new line.
-        title={<span className="flex items-center gap-2 min-w-0">
-          <span className="truncate">{title || 'Pages'}</span>
-          {/* Freshness is the app's, not the page's: the app made the request. */}
-          {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
-          {summary && !awaitingApproval && <PageCodeChanged page={summary} />}
+        // Its own gap: a phone's header puts this inside a heading, where the name and its buttons would
+        // otherwise sit inline, touching. A phone wraps the buttons under a long name instead of crushing
+        // the name to "Tr…"; the computer's one-line band never wraps.
+        title={<span className={`flex items-center gap-x-2 gap-y-1 min-w-0 ${phoneLayout ? 'flex-wrap' : ''}`}>
+          {/* WHY a second group: on a computer the name is cut short first, then the notes, so the two buttons
+              after them are never pushed under the window's own. A phone lays every part out in the one row. */}
+          <span data-page-band-notes={phonePlaces ? undefined : true} className={phonePlaces ? 'contents' : 'flex min-w-0 items-center gap-2 overflow-hidden py-1'}>
+            <span className={phonePlaces ? 'truncate max-w-full' : 'truncate min-w-16 max-w-max flex-1'}>{title || 'Pages'}</span>
+            {/* Freshness is the app's, not the page's: the app made the request. */}
+            {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
+            {summary && !awaitingApproval && <PageCodeChanged page={summary} />}
+          </span>
           {/* WHY (approved: "Sharing happens in a three-step popup opened from a Share button on the page"): not on a built-in page, which is not the person's to share. */}
           {summary && !awaitingApproval && summary.home.kind !== 'builtin' && <PageShareButton pageId={summary.id} name={summary.name} />}
           {/* The page's Settings window (pages-finish deck 2, Q-settingswindow:
@@ -854,7 +875,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
             <div className="absolute inset-0"><AutomationsView visible={open && isAutomations} /></div>
           )}
           {open && <>
-          {saveProblem && <PageSaveNotice problem={saveProblem} />}
+          {saveProblem && <PageSaveNotice problem={saveProblem} top={bannerInset} onDiscard={discardSave} onHeight={setNoticeHeight} />}
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && !listOnTop && <ScreenMark name="pages" />}
           {load.state === 'ready' && pageId && <ScreenMark name={`pages/${pageFocus ? 'focus' : 'page'}/${pageId}`} />}
           {load.state === 'idle' && !loaded && <LoadingState what="pages" />}
@@ -896,6 +917,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           )}
           {load.state === 'ready' && !awaitingApproval && ((wallFrame.mode === 'srcdoc' && !foreignPageNeedsWall(summary?.foreign)) || wallFrame.mode === 'ready') && (
             <iframe
+              // WHY: a reload asked for on purpose (Discard, Put back) must be a new frame even when the document reads
+              // the same, or the page keeps what it was showing.
+              key={load.tick}
               ref={frameRef}
               // WHY one or the other: on the computer the page loads from its own walled-off address; elsewhere it is the in-page
               // frame it has always been. Never both, and never a silent fall back from one to the other.
@@ -904,7 +928,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               // pages by it, and refuses to let one navigate itself away (design §4).
               name={PAGE_FRAME_NAME}
               sandbox="allow-scripts allow-forms"
-              style={bannerInset ? { top: bannerInset, height: `calc(100% - ${bannerInset}px)` } : undefined}
+              style={frameInset ? { top: frameInset, height: `calc(100% - ${frameInset}px)` } : undefined}
               className={`scroll-mask-frame absolute inset-0 w-full h-full border-0 ${seeThrough ? '' : 'bg-canvas'}`}
               title={title}
             />
@@ -917,7 +941,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* WHY (pages sharing, approved update banner): the notice for a page that has a newer version; the frame above gives up its room. */}
           {load.state === 'ready' && !awaitingApproval && summary && <PageUpdateBanner pageId={summary.id} name={summary.name} onKeepChanges={onKeepChanges} />}
           {showChat && summary && (
-            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} sessionName={chatSessionName}
+            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} chat={chatInfo} sessionName={chatSessionName}
               status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
@@ -977,19 +1001,31 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
 }
 
 /** Unsaved data: retrying, or (final) held until copied or discarded. */
-function PageSaveNotice({ problem }: { problem: SaveProblem }) {
+function PageSaveNotice({ problem, top, onDiscard, onHeight }: { problem: SaveProblem; top: number; onDiscard: (pageId: string) => void; onHeight: (px: number) => void }) {
   const text = `Latest changes to “${problem.name}” are not saved. ${problem.message}`;
-  const copy = { label: 'Copy unsaved data', onClick: () => { void copyText(JSON.stringify(unsavedPageData(problem.pageId)?.data ?? null)); } };
+  const copy = { label: 'Copy unsaved data', onClick: () => copyUnsavedPageData(problem.pageId) };
+  // The words wrap differently on every width, so the room it needs is measured.
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => onHeight(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [onHeight]);
   return (
-    <div className="absolute inset-x-0 top-0 z-10 p-3">
-      {problem.final ? (
-        <Callout tone="danger" role="alert" actions={<>
-          <Button variant="secondary" size="sm" onClick={() => discardPageSave(problem.pageId)}>Discard</Button>
-          <Button variant="primary" size="sm" onClick={copy.onClick}>{copy.label}</Button>
-        </>}>{text}</Callout>
-      ) : (
-        <ErrorState message={`${text} Still trying.`} onRetry={() => retryPageSave(problem.pageId)} moreActions={[copy]} />
-      )}
+    <div ref={boxRef} className="absolute inset-x-0 z-10 p-3" style={{ top }}>
+      {/* Solid behind the see-through tint: it can still lie over a built-in screen. */}
+      <div className="rounded-lg bg-panel">
+        {problem.final ? (
+          <Callout tone="danger" role="alert" actions={<>
+            <Button variant="secondary" size="sm" onClick={() => onDiscard(problem.pageId)}>Discard</Button>
+            <Button variant="primary" size="sm" onClick={copy.onClick}>{copy.label}</Button>
+          </>}>{text}</Callout>
+        ) : (
+          <ErrorState message={`${text} Still trying.`} onRetry={() => retryPageSave(problem.pageId)} moreActions={[copy]} />
+        )}
+      </div>
     </div>
   );
 }

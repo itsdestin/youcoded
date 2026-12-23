@@ -5,6 +5,7 @@ import { plainMessage } from '../utils/ipc-error';
 import { Button } from './ui';
 import { ProgressBar } from './ui/ProgressBar';
 import { StatusStrip } from './ui/StatusStrip';
+import { useHoldGuide } from './guide/guide-hold';
 import type { SetupDownloadStatus } from '../../shared/first-run-types';
 
 /**
@@ -72,6 +73,9 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
     window.claude?.firstRun?.resumeLocalDownload?.()?.catch((e: unknown) => setRefusal(plainMessage(e, 'The download did not resume.')));
   }, []);
 
+  // On the welcome screen the buddy's tip sits over this band's button, so tips wait (in a chat they clear it).
+  useHoldGuide(sessionId === null && !!status && status.state !== 'done', 'tips');
+
   if (!status || status.state === 'done') return null;
 
   if (status.state === 'stopped') {
@@ -104,7 +108,11 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
 
   return (
     <div className="px-2 sm:px-3 pb-1.5">
-      <StatusStrip tone="busy" detail={left}>
+      <StatusStrip
+        tone="busy"
+        detail={left}
+        action={status.downloadId && <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(status.downloadId!)}>Pause</Button>}
+      >
         <span className="flex items-center gap-3">
           <span className="shrink-0">Downloading {status.modelLabel}</span>
           <ProgressBar percent={status.percent} showLabel className="flex-1 min-w-0" aria-label={`Downloading ${status.modelLabel}`} />

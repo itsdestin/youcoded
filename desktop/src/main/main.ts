@@ -24,7 +24,7 @@ import { PendingAcquireQueue } from './pending-acquire';
 import { bindApp } from './ipc/app';
 import { startDesktopAlerts } from './system-notifications-desktop';
 import { bindWindow } from './ipc/window';
-import { pickLiveWindow } from './live-window';
+import { bringForward, pickLiveWindow } from './live-window';
 import { bindDetach } from './ipc/detach';
 import { registerIpcHandlers } from './ipc-handlers';
 import { RemoteServer } from './remote-server';
@@ -558,9 +558,7 @@ function bindWindowPlumbing() {
     // closed while another stays open; the dead reference hid the prompt.
     const win = pickLiveWindow(from === undefined ? null : webContents.fromId(from), mainWindow);
     if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
+    bringForward(win);
     updateAskedIn = win.webContents.id;
     updatePromptTracker.shownIn(win.webContents.id);
     return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason });

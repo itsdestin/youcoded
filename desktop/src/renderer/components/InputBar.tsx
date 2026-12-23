@@ -90,8 +90,7 @@ export interface InputBarHandle {
   hasDraft: () => boolean;
   /** Take focus after the user switched session — only when that is safe (see the method). */
   focusAfterSwitch: () => void;
-  /** Read the unsent draft before a pending tab is rebound to an admitted writer. */
-  readDraft: (sessionId?: string) => string;
+  /** Any chat's unsent words and files. */
   readDraftPayload: (sessionId?: string) => { text: string; attachments: string[] };
   /** Carry text and attachments to an admitted session without submitting either. Joined with what is already in that box. */
   transferDraft: (fromId: string, toId: string) => void;
@@ -190,9 +189,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // WHY: crash recovery and queue checkout share the same synchronous draft authority;
   // restored text/files must block a late edit response just like newly typed input.
   const [text, setTextState] = useState(() => readComposerDraft(`composer:${sessionId}`)?.text ?? '');
-  const [attachments, setAttachmentsState] = useState<Attachment[]>(() =>
-    (readComposerDraft(`composer:${sessionId}`)?.attachments ?? []).map((path) =>
-      ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })));
+  const [attachments, setAttachmentsState] = useState<Attachment[]>(() => chipsFor(readComposerDraft(`composer:${sessionId}`)?.attachments ?? []));
   const textValue = useRef(text); const filesValue = useRef<Attachment[]>(attachments);
   const initialDraftAuthority = useRef(false);
   if (!initialDraftAuthority.current) {
@@ -269,7 +266,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     draftStorageSession.current=null;
     if (prev === sessionId) {
       const recovered=readQueueTransferDraft(sessionId);
-      if(recovered&&draftAuthority.current.snapshot().empty){setText(tokenizeComposeRefs(recovered.text));setAttachments(recovered.files.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));}
+      if(recovered&&draftAuthority.current.snapshot().empty){setText(tokenizeComposeRefs(recovered.text));setAttachments(chipsFor(recovered.files));}
       draftStorageSession.current=sessionId;return;
     }
     // Save outgoing session's draft (read DOM directly to avoid stale closure)
@@ -294,9 +291,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const saved = readComposerDraft(`composer:${sessionId}`);
     const recovered=readQueueTransferDraft(sessionId);
     const restored = draftsRef.current.get(sessionId) ?? (saved ? {
-      text: saved.text, attachments: (saved.attachments ?? []).map((path) =>
-        ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })),
-    } : recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:recovered.files.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)}))} : undefined);
+      text: saved.text, attachments: chipsFor(saved.attachments ?? []),
+    } : recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:chipsFor(recovered.files)} : undefined);
     setText(restored?.text ?? '');
     setAttachments(restored?.attachments ?? []);
     draftStorageSession.current=sessionId;prevSessionRef.current = sessionId;
@@ -332,8 +328,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     setText(shown);
     // WHY: detach transfers only file paths, not stale window-local objects;
     // rebuild the same attachment chips without turning them into a send.
-    if (initialAttachments?.length) setAttachments(initialAttachments.map((path) =>
-      ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })));
+    if (initialAttachments?.length) setAttachments(chipsFor(initialAttachments));
     // Focus so the user can edit or submit immediately. A message a page wrote gets the caret at its START
     // (a long one shows its beginning); every other prefill keeps it at the end.
     const caret = takeCaretAtStart(initialInput ?? '') ? 0 : shown.length;
@@ -373,15 +368,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // The compact boxes (a page's chat pane) sit beside the main one and do not speak for the window.
   const draftOfRef = useRef(draftOf);
   draftOfRef.current = draftOf;
-  useEffect(() => (compact ? undefined : offerMovingDraft((id) => draftOfRef.current(id))), [compact]);
+  useEffect(() => (compact ? undefined : offerMovingDraft((id) => draftOfRef.current(id), (id, words, files) => returnToDraftRef.current(id, words, files))), [compact]);
+  /** A draft about to be changed. For the chat on screen that is the box's own words as of this moment: two changes can land between
+   *  renders, and what the box shows may carry words still being heard, which must not be written in. */
+  const draftToChange = (id: string): { text: string; attachments: string[] } =>
+    id === sessionId ? { text: textValue.current, attachments: filesValue.current.map((a) => a.path) } : draftOf(id);
   // Through a ref: a send that fails later must write by where the person is NOW, not where they were at Send.
   const returnToDraftRef = useRef<InputBarHandle['returnToDraft']>(() => {});
-  returnToDraftRef.current = (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftOf(id)));
+  returnToDraftRef.current = (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftToChange(id)));
   // Words that were given back and have since gone after all (a skill started by "Try again") leave the box, or Enter
   // would run them twice. Only while they are still exactly what is there; files stay.
   const takeBackRef = useRef<(id: string, words: string) => void>(() => {});
   takeBackRef.current = (id, words) => {
-    const draft = draftOf(id);
+    const draft = draftToChange(id);
     if (draft.text === tokenizeComposeRefs(words)) putDraft(id, { text: '', attachments: draft.attachments });
   };
   useImperativeHandle(ref, () => ({
@@ -395,7 +394,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (!draftAuthority.current.fill(before,shown,paths)) return false;
       // Commit refs synchronously before scheduling React so two in-flight edit
       // responses cannot both see an empty draft or discard attachment-only input.
-      setText(shown); setAttachments(paths.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));
+      setText(shown); setAttachments(chipsFor(paths));
       if (inputRef.current) inputRef.current.value = shown;
       return true;
     },
@@ -415,13 +414,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (active && active !== document.body && active !== el && !active.closest('[data-session-strip]')) return;
       el.focus({ preventScroll: true });
     },
-    readDraft: (id = sessionId) => id === sessionId ? (inputRef.current?.value ?? text) : (draftsRef.current.get(id)?.text ?? ''),
-    readDraftPayload: (id = sessionId) => {
-      const draft = id === sessionId
-        ? { text: inputRef.current?.value ?? text, attachments }
-        : draftsRef.current.get(id);
-      return { text: draft?.text ?? '', attachments: draft?.attachments.map((a) => a.path) ?? [] };
-    },
+    readDraftPayload: (id = sessionId) => draftOf(id),
     transferDraft: (fromId, toId) => {
       // WHY: draft storage is keyed to the visible tab, not the provider's
       // conversation ID. Admission changes that key without sending anything.
@@ -456,8 +449,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // chips again. Files already in the box are kept, the restored ones added after.
       const draftText = paths?.length ? tokenizeComposeRefs(sentText) : sentText;
       setText(draftText);
-      if (paths?.length) setAttachments((cur) => [...cur, ...paths.filter((p) => !cur.some((a) => a.path === p))
-        .map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }))]);
+      if (paths?.length) addFiles(paths);
       requestAnimationFrame(() => {
         if (inputRef.current) {
           inputRef.current.focus();
@@ -584,33 +576,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   }, []);
 
   const addFiles = useCallback((paths: string[]) => {
-    setAttachments((prev) => {
-      const existing = new Set(prev.map((a) => a.path));
-      const newOnes = paths
-        .filter((p) => !existing.has(p))
-        .map((p) => ({ path: p, name: fileNameFromPath(p), isImage: isImagePath(p) }));
-      return [...prev, ...newOnes];
-    });
+    setAttachments((prev) => [...prev, ...chipsFor(paths.filter((p) => !prev.some((a) => a.path === p)))]);
   }, []);
 
   // A paste is saved in the background: by then another chat may be on screen, so it lands in its own chat's draft.
-  const changeDraft = (id: string, change: (d: { text: string; attachments: string[] }) => { text: string; attachments: string[] }) => {
-    if (id === activeSessionRef.current) {
-      const next = change({ text: textValue.current, attachments: filesValue.current.map((a) => a.path) });
-      setText(next.text); setAttachments(chipsFor(next.attachments));
-      return;
-    }
-    const held = draftsRef.current.get(id);
-    const saved = held ? { text: held.text, attachments: held.attachments.map((a) => a.path) } : readComposerDraft(`composer:${id}`);
-    const next = change({ text: saved?.text ?? '', attachments: saved?.attachments ?? [] });
-    draftsRef.current.set(id, { text: next.text, attachments: chipsFor(next.attachments) });
-    writeComposerDraft(`composer:${id}`, next);
-  };
+  // Through a ref, so a late caller reads where the person is now.
+  const changeDraftRef = useRef<(id: string, change: (d: { text: string; attachments: string[] }) => { text: string; attachments: string[] }) => void>(() => {});
+  changeDraftRef.current = (id, change) => putDraft(id, change(draftToChange(id)));
   const longPaste = useLongPaste({
     sessionId,
     enabled: !minimal,
-    attach: (id, path) => changeDraft(id, (d) => ({ text: d.text, attachments: [...new Set([...d.attachments, path])] })),
-    insert: (id, words) => changeDraft(id, (d) => ({ text: d.text + words, attachments: d.attachments })),
+    box: barRef,
+    attach: (id, path) => changeDraftRef.current(id, (d) => ({ text: d.text, attachments: [...new Set([...d.attachments, path])] })),
+    insert: (id, words) => changeDraftRef.current(id, (d) => ({ text: d.text + words, attachments: d.attachments })),
   });
   const uploads = usePendingUploads();
   /** A file that arrives later belongs to the chat it was added in, even if another is shown by then. */
@@ -669,7 +647,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if ((!d?.text && !d?.paths?.length) || d.sessionId !== sessionId || d.sessionId !== draftAuthority.current.snapshot().sessionId || !draftAuthority.current.snapshot().empty) return;
       // Restored text carries sent-form reference markers; show them as chips again, not raw marker text.
       setText(tokenizeComposeRefs(d.text ?? ''));
-      if(d.paths)setAttachments(d.paths.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));
+      if(d.paths)setAttachments(chipsFor(d.paths));
       // Tells settleSavedQueueSends the words are back on screen, so it may forget its saved copy.
       d.restored = true;
       // A bubble kept for these words comes down with that: never two copies.
@@ -680,7 +658,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   }, [sessionId, dispatch]);
 
   useEffect(() => {
-    const listener = () => {
+    const listener = (e: Event) => {
+      // Asked on the other box on screen (the chat beside a page): that one takes it.
+      if (e.target instanceof Node && !barRef.current?.contains(e.target)) return;
       // WHY: the context menu identifies a composer-only image paste, while this
       // component keeps ownership of both clipboard serialization and attachments.
       // Same hold as Ctrl+V: a phone or browser has to upload this picture, and the chat on screen may change meanwhile.
@@ -767,17 +747,20 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useEffect(() => {
     const listener = (e: Event) => {
       const { sessionId: to, ref, path } = (e as CustomEvent<ComposeInsert>).detail ?? {};
+      // Two boxes can be on screen. The one beside a page takes what names its own chat or was asked inside its chat
+      // area (compose-insert.ts); the main one takes everything else. The buddy's small box is its window's only one.
+      const besidePage = !!barRef.current?.closest('[data-page-chat]');
+      const area = e.target instanceof Element ? e.target.closest('[data-chat-drop]') : null;
+      if (besidePage
+        ? (to ? to !== activeSessionRef.current : area !== barRef.current?.closest('[data-chat-drop]'))
+        : !to && area?.matches('[data-page-chat]')) return;
       // A sender that names its chat (the Browser panel, which reads the page first) may answer after the person
       // has switched: it goes into that chat's saved draft, never the one now on screen.
       if (to && to !== activeSessionRef.current) {
-        const saved = readComposerDraft(`composer:${to}`);
-        const held = draftsRef.current.get(to) ?? { text: tokenizeComposeRefs(saved?.text ?? ''), attachments: chipsFor(saved?.attachments ?? []) };
-        const next = {
-          text: ref ? `${held.text}${held.text && !/\s$/.test(held.text) ? ' ' : ''}${makeDraftToken(ref)} ` : held.text,
-          attachments: path ? [...held.attachments, ...chipsFor([path])] : held.attachments,
-        };
-        draftsRef.current.set(to, next);
-        writeComposerDraft(`composer:${to}`, { text: next.text, attachments: next.attachments.map((a) => a.path) });
+        changeDraftRef.current(to, (d) => ({
+          text: ref ? `${d.text}${d.text && !/\s$/.test(d.text) ? ' ' : ''}${makeDraftToken(ref)} ` : d.text,
+          attachments: path ? [...d.attachments, path] : d.attachments,
+        }));
         return;
       }
       if (ref) insertRefs([ref]);
@@ -798,7 +781,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const listener = (e: Event) => {
       const detail = (e as CustomEvent<{ lead?: string; refs?: ComposeRef[] }>).detail;
       const refs = detail?.refs;
-      if (!refs?.length) return;
+      // Comments are only in the main window's own screens, never a side chat's.
+      if (!refs?.length || compact) return;
       endDictation(() => {
         // With a draft or attached files waiting, the comments chip is added and nothing is sent (sending would
         // send the unfinished text too). Never replace the box's text. An empty box keeps the one-click send.
@@ -816,7 +800,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     };
     window.addEventListener('youcoded:compose-send-comments', listener);
     return () => window.removeEventListener('youcoded:compose-send-comments', listener);
-  }, [insertRefs]);
+  }, [insertRefs, compact]);
 
   // An Antigravity command chosen in the drawer. WHY here: the message box owns sending (bubble, queue strip, refusal handling) and its draft.
   // A command that takes arguments only FILLS an empty box (a draft is never overwritten); one that does not is sent now, as `/name` prompt text.
@@ -1027,7 +1011,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // Sent directly, not put in the box first: its bubble is already on screen and the box is the person's own.
     // A refused send takes the bubble down and puts the words in the box.
     heldSendIdRef.current = held.sendId;
-    const ok = sendMessage(held.words, held.paths.map((p) => ({ path: p, name: p.split(/[\\/]/).pop() ?? p } as Attachment)), false);
+    const ok = sendMessage(held.words, chipsFor(held.paths), false);
     const noSend = heldSendIdRef.current !== undefined; // a real send takes the id over
     heldSendIdRef.current = undefined;
     // WHY: Compact, Clear and the usage card are carried out, not sent, and draw no message in an open Antigravity chat; the past chat had drawn one.
@@ -1534,7 +1518,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             onBlur={() => { releaseSpaceHold(); fileMention.close(); }}
             onPaste={handlePaste}
             // Never names the model or provider (utils/assistant-name.ts).
-            placeholder={disabled ? disabledReason : voiceListening ? (voiceStyle.feedback === 'placeholder' ? '' : 'Listening…') : 'Message your assistant...'}
+            placeholder={disabled ? disabledReason : voiceListening ? (voiceStyle.feedback === 'placeholder' ? '' : 'Listening…') : provider === 'shell' ? 'Type a command...' : 'Message your assistant...'}
             disabled={disabled}
             // Text color is transparent so the mirror div behind it shows
             // through (with animated keyword spans). caret-color keeps the
@@ -1553,6 +1537,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             // picked slightly different break points — every subsequent line's
             // offset compounded, so the caret drift got worse the longer the
             // message. Both layers now use overflow-wrap: break-word.
+            data-chat={sessionId}
             className="input-bar-textarea scroll-mask-source scrollbar-none relative block w-full bg-transparent text-sm text-transparent placeholder-fg-muted outline-none disabled:opacity-50 resize-none leading-snug p-0 m-0 align-middle break-words"
           />
           </div>

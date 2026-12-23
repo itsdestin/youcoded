@@ -73,7 +73,7 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
           variant={willSkip ? 'danger' : 'primary'}
           size="lg"
           onClick={onCreate}
-          disabled={form.nb.nativeCreateBlocked || form.folderMissing}
+          disabled={form.createBlocked}
           className="w-full py-1.5"
         >
           {willSkip ? 'Create (dangerous)' : 'Create session'}

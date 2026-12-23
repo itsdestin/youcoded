@@ -1,5 +1,7 @@
 // MakeDocument: a real .xlsx, .docx or .pdf from structured content. Judged and remembered exactly as Write
 // (shared/edit-grants.ts permissionToolName). Attached only where the host can print a PDF (the computer).
+import { tmpStem } from '../../atomic-write';
+import { renameReplacing } from '../../artifacts/cas-write';
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
@@ -103,12 +105,12 @@ async function save(abs: string, data: Buffer, replacing: string | null): Promis
     return;
   }
   const target = await fs.promises.realpath(abs);
-  const temp = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
+  const temp = path.join(path.dirname(target), `.${tmpStem(path.basename(target))}.${randomUUID()}.tmp`);
   try {
     await fs.promises.writeFile(temp, data, { flag: 'wx' });
     // Printing takes a while: a hand edit saved meanwhile must survive.
     if (fingerprintOf(await fs.promises.readFile(target)) !== replacing) throw taken();
-    await fs.promises.rename(temp, target);
+    await renameReplacing(temp, target);
   } catch (err) {
     await removeQuietly(temp);
     throw err;

@@ -2,7 +2,7 @@
 // The window's one Read aloud store and the real bridge wrapper around it (instance.ts), which the
 // store's own tests replace with a fake.
 import { describe, it, expect, vi } from 'vitest';
-import { readAloud } from '../src/renderer/components/read-aloud/instance';
+import { readAloud, quietForMic } from '../src/renderer/components/read-aloud/instance';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
 describe('the Read aloud bridge wrapper', () => {
@@ -18,5 +18,22 @@ describe('the Read aloud bridge wrapper', () => {
     expect(readAloud().get().offer?.lang).toBe('es');
     await readAloud().download();
     expect(download).toHaveBeenCalledWith('es');
+  });
+});
+
+describe('the microphone opens while the voice is still downloading', () => {
+  it('the message is not read into the open mic when the download finishes', async () => {
+    Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true });
+    localStorage.setItem('youcoded-read-aloud-prefs', JSON.stringify({ mode: 'basic', basicVoice: 'es/sofia' }));
+    let arrive!: (r: { ok: boolean }) => void;
+    const speak = vi.fn().mockResolvedValue({ ok: true, via: 'builtin' });
+    Object.assign((window as any).claude.tts, { download: vi.fn(() => new Promise((r) => { arrive = r; })), speak });
+    await readAloud().start('m2', 'Hola, ¿cómo estás? Todo está muy bien por aquí.');
+    const done = readAloud().download();
+    quietForMic();
+    arrive({ ok: true });
+    await done;
+    expect(speak).not.toHaveBeenCalled();
+    expect(readAloud().get().phase).toBe('idle');
   });
 });

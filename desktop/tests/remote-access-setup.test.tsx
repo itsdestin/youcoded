@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent, within } from '@testing-library/react';
 import SettingsPanel from '../src/renderer/components/SettingsPanel';
+import { renderSetupProgress } from '../src/renderer/components/remote-access-setup';
 import { AccountProvider } from '../src/renderer/state/account-context';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
@@ -76,7 +77,7 @@ describe('where the app cannot install Tailscale itself', () => {
     const detectTailscale = vi.fn(async () => missing);
     const openExternal = vi.fn(async () => {});
     const fake = claude({ detectTailscale });
-    (fake as any).openExternal = openExternal;
+    (fake as any).shell = { openExternal };
     await openRemote();
     await click('Set up');
     expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
@@ -203,6 +204,97 @@ describe('the phone app honours "take me to" requests', () => {
     // The open page is the one its list marks as current; the label comes from the page list, so rewording is free.
     const list = screen.getByRole('navigation');
     expect(within(list).getByRole('button', { current: 'page' }).textContent).toBe(PAGES.find((p) => p.id === page)!.label);
+  });
+});
+
+describe('a switched-off server has no QR code to scan', () => {
+  // The fake server: listening only once it has been asked to switch on.
+  function server(start: { enabled: boolean; fails?: string }) {
+    let enabled = start.enabled;
+    let state = 'stopped';
+    return {
+      getConfig: vi.fn(async () => ({ enabled, port: 9900, hasPassword: true, clientCount: 0, keepAwakeHours: 0 })),
+      getStatus: vi.fn(async () => ({ state, port: 9900, reason: state === 'failed' ? start.fails : undefined })),
+      setConfig: vi.fn(async (u: { enabled?: boolean }) => {
+        if (u.enabled && !start.fails) { enabled = true; state = 'listening'; }
+        if (u.enabled && start.fails) { state = 'failed'; return { enabled, error: start.fails }; }
+        return { enabled };
+      }),
+      detectTailscale: vi.fn(async () => running),
+    };
+  }
+  const qr = () => screen.queryByText('Then scan to connect:');
+
+  it('the button says it turns remote access on, does so, and only then shows the code', async () => {
+    const fake = claude(server({ enabled: false }));
+    await openRemote();
+    expect(screen.queryByRole('button', { name: 'Set up remote access' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Add device/ })).toBeNull();
+    await click('Turn on and show QR code');
+    await tick(10);
+    expect((fake.remote as any).setConfig).toHaveBeenCalledWith({ enabled: true });
+    expect(qr()).toBeTruthy();
+  });
+
+  it('shows why, and no code, when the server cannot start', async () => {
+    claude(server({ enabled: false, fails: 'port is busy' }));
+    await openRemote();
+    await click('Turn on and show QR code');
+    await tick(10);
+    expect(qr()).toBeNull();
+    // Once: a second copy of the same red box sat a few lines above the first.
+    expect(screen.getAllByText(/port is busy/)).toHaveLength(1);
+  });
+
+  it('signing in with the server off leads to that button, not to an error with an unknown cause', async () => {
+    const detectTailscale = vi.fn(async () => running).mockResolvedValueOnce(signedOut).mockResolvedValueOnce(signedOut);
+    claude({ ...server({ enabled: false }), detectTailscale });
+    await openRemote();
+    await click('Sign in');
+    await tick(10);
+    screen.getByRole('button', { name: 'Turn on and show QR code' });
+    expect(screen.queryByText(/isn't listening yet/)).toBeNull();
+  });
+
+  it('a switched-on server that never bound is started at the end of setup', async () => {
+    const detectTailscale = vi.fn(async () => running).mockResolvedValueOnce(signedOut).mockResolvedValueOnce(signedOut);
+    const fake = claude({ ...server({ enabled: true }), detectTailscale });
+    await openRemote();
+    await click('Sign in');
+    await tick(10);
+    expect((fake.remote as any).setConfig).toHaveBeenCalledWith({ enabled: true });
+    expect(screen.getByText(`This computer is listening at ${address}.`)).toBeTruthy();
+  });
+});
+
+describe('switched on but never started', () => {
+  // The switch reads On, so the button must not offer to "turn on".
+  it('offers the QR code, starts the server when pressed, and says why once when it cannot', async () => {
+    let asked = 0;
+    claude({
+      getConfig: vi.fn(async () => ({ enabled: true, port: 9900, hasPassword: true, clientCount: 0, keepAwakeHours: 0 })),
+      getStatus: vi.fn(async () => ({ state: 'failed', reason: 'port is busy', port: 9900 })),
+      setConfig: vi.fn(async () => { asked += 1; return { enabled: true, error: 'port is busy' }; }),
+      detectTailscale: vi.fn(async () => running),
+    });
+    await openRemote();
+    expect(screen.queryByRole('button', { name: /Turn on/ })).toBeNull();
+    expect(screen.getAllByText(/port is busy/)).toHaveLength(1);
+    await click('Show QR code');
+    await tick(10);
+    expect(asked).toBe(1);
+    expect(screen.queryByText('Then scan to connect:')).toBeNull();
+  });
+});
+
+describe('Diagnose on a failed setup', () => {
+  it('asks the bug report to diagnose Remote access, and names no model', () => {
+    const report = vi.fn();
+    const noop = () => {};
+    render(<>{renderSetupProgress('error', '', null, noop, report, noop, noop, { details: 'TypeError: x' })}</>);
+    expect(screen.queryByText(/Claude/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Diagnose/ }));
+    expect(report).toHaveBeenCalledWith({ surface: 'Remote access', error: 'TypeError: x', diagnose: true });
   });
 });
 

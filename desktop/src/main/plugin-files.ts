@@ -53,10 +53,14 @@ export function marketplaceHome(): string {
   return path.join(os.homedir(), '.youcoded', 'marketplace');
 }
 
+/** A new address for a kept copy each time, so a later one never overwrites it. */
+export function previousPath(label: string): string {
+  return path.join(marketplaceHome(), 'previous', `${label}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+}
+
 /** Moves a replaced copy somewhere it can be got back from. Never deletes it. */
 export async function keepCopy(dir: string, label: string): Promise<string> {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const dest = path.join(marketplaceHome(), 'previous', `${label}-${stamp}`);
+  const dest = previousPath(label);
   await fs.promises.mkdir(path.dirname(dest), { recursive: true });
   try {
     await fs.promises.rename(dir, dest);
@@ -68,15 +72,20 @@ export async function keepCopy(dir: string, label: string): Promise<string> {
   return dest;
 }
 
+/** Copy a folder tree while nothing else runs. WHY the filter that keeps everything: without one Node copies in
+ *  native code, which on Windows kills the whole app when the path has letters like "ñ" (seen in CI, Node 22). */
+export function copyTreeSync(from: string, to: string): void {
+  fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, filter: () => true });
+}
+
 /** The same for the one-time plugin move at launch, which runs before anything may read a plugin. */
 export function keepCopySync(dir: string, label: string): void {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const dest = path.join(marketplaceHome(), 'previous', `${label}-${stamp}`);
+  const dest = previousPath(label);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   try {
     fs.renameSync(dir, dest);
   } catch {
-    fs.cpSync(dir, dest, { recursive: true, verbatimSymlinks: true });
+    copyTreeSync(dir, dest);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }

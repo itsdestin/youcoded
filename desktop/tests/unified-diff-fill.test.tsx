@@ -200,6 +200,14 @@ describe('UnifiedDiff long diffs draw a slice, then scroll in chunks', () => {
     expect(rowCount(container)).toBe(200);
   });
 
+  // Card #135: lines broke in the middle of words. Only a word too long for the box may be split.
+  it('wraps a long line between words', () => {
+    render(<UnifiedDiff oldStr="" newStr="" structuredPatch={[hunkOf(1)]} />);
+    const cell = screen.getByText('line 1').className;
+    expect(cell).toContain('[overflow-wrap:anywhere]');
+    expect(cell).not.toContain('break-all');
+  });
+
   it('a short diff draws every row with no button and no sentinel', () => {
     const { container } = render(<UnifiedDiff oldStr="" newStr="" structuredPatch={[hunkOf(10)]} />);
     expect(rowCount(container)).toBe(10);

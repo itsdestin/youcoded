@@ -175,7 +175,7 @@ describe('authGithub', () => {
   });
   it('reports failure with stderr', async () => {
     responder = () => fail('denied');
-    expect(await authGithub()).toEqual({ success: false, username: null, error: 'denied' });
+    expect(await authGithub()).toEqual({ success: false, username: null, error: "GitHub sign-in wasn't finished.", details: 'denied' });
   });
 });
 

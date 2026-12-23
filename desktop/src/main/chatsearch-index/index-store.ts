@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../atomic-write';
 import { transcriptSkipReason } from '../conversations/lane-guards';
-import { extractCcUserTurns, extractNativeUserTurns, type IndexTurn } from './index-core';
+import { extractCcReplies, extractCcUserTurns, extractNativeReplies, extractNativeUserTurns, type IndexTurn } from './index-core';
 import {
   CHATSEARCH_FORMAT_VERSION,
   encodeTurnLine,
@@ -25,8 +25,9 @@ export function chatsearchDir(homeRoot: string): string {
   return path.join(homeRoot, '.youcoded', 'chatsearch');
 }
 
-export const turnsPath = (dir: string, provider: string) => path.join(dir, `${provider}-turns.jsonl`);
-export const statePath = (dir: string, provider: string) => path.join(dir, `${provider}-turns.state.json`);
+/** `replies`: the assistant's side, in files of its own (same format). */
+export const turnsPath = (dir: string, provider: string, replies = false) => path.join(dir, `${provider}-${replies ? 'replies' : 'turns'}.jsonl`);
+export const statePath = (dir: string, provider: string, replies = false) => path.join(dir, `${provider}-${replies ? 'replies' : 'turns'}.state.json`);
 export const metaPath = (dir: string, provider: string) => path.join(dir, `${provider}-meta.json`);
 
 /** One builder across processes. Returns a release fn, or null: the caller skips this cycle. */
@@ -55,10 +56,10 @@ export async function acquireBuildLock(dir: string): Promise<(() => void) | null
   return () => { try { fs.rmSync(lock, { recursive: true, force: true }); } catch {} };
 }
 
-export function readState(dir: string, provider: string): TurnsStateFile {
+export function readState(dir: string, provider: string, replies = false): TurnsStateFile {
   const empty: TurnsStateFile = { v: CHATSEARCH_FORMAT_VERSION, provider, conversations: {} };
   try {
-    const parsed = JSON.parse(fs.readFileSync(statePath(dir, provider), 'utf8')) as TurnsStateFile;
+    const parsed = JSON.parse(fs.readFileSync(statePath(dir, provider, replies), 'utf8')) as TurnsStateFile;
     if (!parsed || parsed.v !== CHATSEARCH_FORMAT_VERSION) return empty;
     return { ...empty, ...parsed, conversations: parsed.conversations || {} };
   } catch {
@@ -72,6 +73,8 @@ export interface RefreshTurnsOpts {
   /** Which extractor to use. Defaults to the CC one. */
   lane?: 'claude' | 'native' | 'antigravity';
   conversations: Array<{ id: string; transcriptPath: string }>;
+  /** Index what the assistant said instead of what the person said. */
+  replies?: boolean;
 }
 
 /** Read `[from, from+max)` bytes of a file as UTF-8. */
@@ -111,9 +114,9 @@ function findNextNewlineEnd(p: string, from: number, size: number): number {
  */
 export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, ConversationStats>> {
   const { dir, provider } = opts;
-  const state = readState(dir, provider);
+  const state = readState(dir, provider, opts.replies);
   const stats = new Map<string, ConversationStats>();
-  const file = turnsPath(dir, provider);
+  const file = turnsPath(dir, provider, opts.replies);
 
   // Turns are written before state: a crash between would re-append forever, so truncate the tail past the last
   // committed size. Absent/0 turnsBytes is unknown: truncating would destroy a valid index.
@@ -168,8 +171,8 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
     const { turns, consumedBytes } =
       // AgyStore writes native-format lines.
       opts.lane === 'native' || opts.lane === 'antigravity'
-        ? extractNativeUserTurns(chunk, conv.id, startTurn, isStartOfFile)
-        : extractCcUserTurns(chunk, conv.id, startTurn);
+        ? (opts.replies ? extractNativeReplies : extractNativeUserTurns)(chunk, conv.id, startTurn, isStartOfFile)
+        : (opts.replies ? extractCcReplies : extractCcUserTurns)(chunk, conv.id, startTurn);
 
     // A line bigger than a chunk has no newline, so the offset would never move and later messages would never be
     // indexed: skip past it.
@@ -219,7 +222,7 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
 
   // Written LAST, from a fresh stat: what actually landed on disk.
   state.turnsBytes = fs.statSync(file).size;
-  await atomicWrite(statePath(dir, provider), JSON.stringify(state, null, 2));
+  await atomicWrite(statePath(dir, provider, opts.replies), JSON.stringify(state, null, 2));
   return stats;
 }
 

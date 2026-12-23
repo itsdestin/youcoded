@@ -533,8 +533,7 @@
     "handler": 1
   },
   "main/ipc/appearance.ts": {
-    "settleThemeDefault": 1,
-    "handler": 1
+    "settleThemeDefault": 1
   },
   "main/ipc/artifacts.ts": {
     "handler": 3
@@ -1248,10 +1247,8 @@
     "useAttention": 3
   },
   "renderer/components/browser/BrowserPanel.tsx": {
-    "stop": 1,
-    "<top-level>": 1,
     "load": 1,
-    "BrowserPanel": 2
+    "ChatBrowserPanel": 2
   },
   "renderer/components/buddy/BuddyMascot.tsx": {
     "BuddyMascot": 2,
@@ -1281,9 +1278,6 @@
   "renderer/components/first-time-warnings.ts": {
     "markAcknowledged": 1
   },
-  "renderer/components/game/ArcadeShell.tsx": {
-    "endRun": 1
-  },
   "renderer/components/game/local-best.ts": {
     "recordRun": 1
   },
@@ -1305,7 +1299,7 @@
     "MarketplaceCard": 1
   },
   "renderer/components/marketplace/MarketplaceDetailOverlay.tsx": {
-    "MarketplaceDetailOverlay": 4
+    "MarketplaceDetailOverlay": 3
   },
   "renderer/components/marketplace/MarketplaceScreen.tsx": {
     "MarketplaceScreen": 2
@@ -1359,7 +1353,7 @@
   },
   "renderer/components/project-view/ProjectView.tsx": {
     "runProjectRemove": 1,
-    "ProjectView": 6
+    "ProjectView": 5
   },
   "renderer/components/project-view/hidden-files.ts": {
     "storeShowHidden": 1
@@ -1372,9 +1366,6 @@
     "saveTerminalBottomInset": 1,
     "saveProgramSize": 1
   },
-  "renderer/components/terminal-key-handler.ts": {
-    "createTerminalKeyHandler": 1
-  },
   "renderer/components/terminal-webgl.ts": {
     "releaseWebgl": 1,
     "loseWebglContext": 1
@@ -1383,7 +1374,7 @@
     "usePhoneAbout": 1
   },
   "renderer/components/use-remote-access.tsx": {
-    "useRemoteAccess": 3
+    "useRemoteAccess": 2
   },
   "renderer/dev/workbench/CompareView.tsx": {
     "writePicks": 1
@@ -1446,9 +1437,6 @@
   "renderer/hooks/useSessionTasks.ts": {
     "writeInactive": 1
   },
-  "renderer/hooks/useSpecialists.ts": {
-    "useDelegatedModels": 1
-  },
   "renderer/hooks/useVoiceInput.ts": {
     "useVoiceInput": 3,
     "undoHostStart": 1
@@ -1479,9 +1467,7 @@
     "startEarlyRequests": 2,
     "reconcileUnknownOutcomes": 1,
     "openPtyEarly": 1,
-    "fallBackToLocalRuntime": 1,
     "retireSocket": 1,
-    "connectToHost": 1,
     "uploadPastedImage": 1,
     "list": 1,
     "readFile": 1,

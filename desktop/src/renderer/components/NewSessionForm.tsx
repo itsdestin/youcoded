@@ -1,6 +1,6 @@
 // Owns a new-chat form: choices, model → create, fields. Hosts keep their buttons and what
 // follows Create.
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getCapabilities } from '../platform';
 import { TerminalStartWith } from './TerminalStartWith';
 import FolderSwitcher from './FolderSwitcher';
@@ -10,10 +10,15 @@ import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
 import { useFirstTimeGate, type FirstTimeGateOptions } from './FirstTimeWarning';
 import { isSmallModel } from './first-time-warnings';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
+import { useClaudeStatus, type CatalogRow, type ProviderRow } from './model/availability';
+import { claudeUnavailableReason } from '../../shared/claude-account-types';
+import { RECOMMENDED_OPENROUTER_MODELS, chatgptPlanFamily } from '../../shared/recommended-models';
 import {
   NativeExtras, defaultRuntime, loadLastBinding, persistLastBinding, useNativeBinding, usePreset,
   type Binding, type PresetId, type Runtime,
 } from './RuntimeBinding';
+import { useNetworkOnline } from '../hooks/useNetworkOnline';
+import { ClaudeCannotStart } from './ClaudeCannotStart';
 
 /** The saved defaults a form opens on. */
 export interface NewSessionStart {
@@ -33,6 +38,53 @@ export interface NewSessionPick {
   model: string | undefined;
 }
 
+/** A model to open on when the person has named none. Never just the catalog's first row, which can be a costly one:
+ *  the last one used, then one with no per-use charge (ChatGPT plan, this computer), then the curated picks. */
+export function startingModel(providers: ProviderRow[], catalog: CatalogRow[], last: Binding | null): CatalogRow | undefined {
+  const type = new Map(providers.filter((p) => p.ready).map((p) => [p.id, p.type]));
+  const usable = catalog.filter((m) => type.has(m.providerId));
+  return usable.find((m) => m.providerId === last?.providerId && m.id === last?.modelId)
+    ?? usable.find((m) => type.get(m.providerId) === 'chatgpt' && chatgptPlanFamily(m.id))
+    ?? usable.find((m) => type.get(m.providerId) === 'local-engine')
+    ?? RECOMMENDED_OPENROUTER_MODELS.map((id) => usable.find((m) => m.id === id && type.get(m.providerId) === 'openrouter')).find(Boolean)
+    ?? usable[0];
+}
+
+/** With nothing chosen the form opens on Claude Code. Where that cannot answer (signed out, not installed, or no
+ *  internet) and another model can, it opens on that one instead: a preselection that cannot be used is a dead end.
+ *  Offline only a model on this computer counts. The stand-in is undone once Claude can answer again. */
+function useUsableStartModel({ active, claudeUnusable, runtime, chosen, stoodIn, setRuntime, setBinding }: {
+  active: boolean;
+  claudeUnusable: boolean;
+  runtime: Runtime;
+  chosen: React.RefObject<boolean>;
+  stoodIn: React.RefObject<boolean>;
+  setRuntime: (r: Runtime) => void;
+  setBinding: (b: Binding) => void;
+}) {
+  const online = useNetworkOnline();
+  useEffect(() => {
+    if (!active || chosen.current) return;
+    if (online && !claudeUnusable) {
+      if (stoodIn.current) { stoodIn.current = false; setRuntime(defaultRuntime()); }
+      return;
+    }
+    if (runtime !== 'claude' || !getCapabilities().nativeSessions) return;
+    let cancelled = false;
+    void Promise.all([window.claude.providers.list(), window.claude.providers.catalog()]).then(([list, cat]) => {
+      if (cancelled || chosen.current || !Array.isArray(list) || !Array.isArray(cat)) return;
+      const providers = (list as ProviderRow[]).filter((p) => online || p.type === 'local-engine');
+      const model = startingModel(providers, cat as CatalogRow[], loadLastBinding());
+      if (!model) return;
+      stoodIn.current = true;
+      setBinding({ providerId: model.providerId, modelId: model.id });
+      setRuntime('native');
+      // benign: nothing is chosen, the form stays on Claude and says why it cannot start
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [active, claudeUnusable, online, runtime, chosen, stoodIn, setRuntime, setBinding]);
+}
+
 export function useNewSessionForm({ active, warning }: { active: boolean; warning?: FirstTimeGateOptions }) {
   const [cwd, setCwd] = useState('');
   const [skipSwitch, setDangerous] = useState(false);
@@ -50,6 +102,23 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   const folderMissing = !!cwd && missingPath === cwd && runtime !== 'shell';
   const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
   const nb = useNativeBinding({ active, runtime, binding, setBinding });
+  // Set once a person (or their saved default) has named a model: from then on it is never swapped.
+  const chosen = useRef(false);
+  const stoodIn = useRef(false);
+  // Read again on each open, so signing in is noticed.
+  const { status: claudeStatus, refresh: recheckClaude } = useClaudeStatus(`${active}:${runtime}:${model}`);
+  // The status was read when the form was built: someone may have signed in since.
+  useEffect(() => {
+    if (active && claudeStatus && claudeStatus.state !== 'signed-in') recheckClaude();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+  const claudeReason = claudeUnavailableReason(claudeStatus);
+  useUsableStartModel({ active, claudeUnusable: !!claudeReason, runtime, chosen, stoodIn, setRuntime, setBinding });
+  /** Why the Claude choice on screen cannot start, or null. A Claude model this computer cannot run is left
+   *  unchosen, as an unusable model of any other provider is: never a chat that is dead on arrival, and a model
+   *  the person named is never swapped. */
+  const claudeBlocked = runtime === 'claude' ? claudeReason : null;
+  const createBlocked = nb.nativeCreateBlocked || !!claudeBlocked || folderMissing;
   const { preset, setPreset } = usePreset({ active, cwd });
   const { gate: gateSkip, dialog: skipDialog } = useFirstTimeGate('skip-permissions', warning);
   const { gate: gateSmallModel, dialog: smallModelDialog } = useFirstTimeGate('small-model', warning);
@@ -64,10 +133,12 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
       ? (nb.effectiveBinding
           ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
           : null)
-      : { runtime: 'claude', alias: model };
+      : claudeBlocked ? null : { runtime: 'claude', alias: model };
 
   // Stable: only setters.
   const applyModelChoice = useCallback((c: ModelChoice) => {
+    chosen.current = true;
+    stoodIn.current = false;
     if (c.runtime === 'claude') {
       setRuntime('claude');
       setModel(c.alias);
@@ -87,6 +158,10 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     setDangerous(false);
     setStartWith('');
     setModel(start.model || 'sonnet');
+    // A stand-in lasts one opening.
+    if (stoodIn.current) setRuntime(defaultRuntime());
+    stoodIn.current = false;
+    chosen.current = false;
     if (start.startModel) applyModelChoice(start.startModel);
   }, [applyModelChoice]);
 
@@ -94,7 +169,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
    *  host's Antigravity notice, asked before the form closes. */
   const create = (proceed: (pick: NewSessionPick) => void, agyGate?: (go: () => void) => void) => {
     const picked = runtime === 'native' ? nb.effectiveBinding : null;
-    if (folderMissing || (runtime === 'native' && !picked)) return; // Create is disabled for these too
+    if (folderMissing || claudeBlocked || (runtime === 'native' && !picked)) return; // Create is disabled for these too
     const go = () => {
       // Remembered only once the create goes ahead.
       if (picked) persistLastBinding(picked);
@@ -122,7 +197,8 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     cwd, setCwd, dangerous, setDangerous, skipUnlocked, setSkipUnlocked, model, setModel, agyModel, runtime, setRuntime, setBinding,
     startWith, setStartWith,
     folderMissing, setMissingPath,
-    nb, preset, setPreset, modelChoice, applyModelChoice, load, create, gateSkip, gateSmallModel,
+    nb, preset, setPreset, modelChoice, applyModelChoice, load, create, createBlocked, gateSkip, gateSmallModel,
+    claudeBlocked, recheckClaude,
     /** Skip permissions is in force: the Create button says so. */
     willSkip: dangerous && runtime === 'claude',
     /** The two first-time dialogs. Render outside anything a warning hides. */
@@ -156,6 +232,7 @@ export function NewSessionFields({ form, includeTerminal = false, onManageProjec
         <ModelPicker value={form.modelChoice} onSelect={form.applyModelChoice} includeAntigravity onManageModels={onManageModels}
           terminal={includeTerminal && getCapabilities().nativeWindows ? { selected: runtime === 'shell', onSelect: () => form.setRuntime('shell') } : undefined} />
       </div>
+      {form.claudeBlocked && <ClaudeCannotStart reason={form.claudeBlocked} onSignedIn={form.recheckClaude} onManageModels={onManageModels} />}
       {runtime === 'native' && nb.nativeSupported && (
         <NativeExtras nb={nb} preset={form.preset} onPreset={form.setPreset} />
       )}

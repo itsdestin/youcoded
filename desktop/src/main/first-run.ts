@@ -372,7 +372,8 @@ export class FirstRunManager extends EventEmitter {
         continue;
       }
 
-      if (this.noRoomToDownload()) return;
+      // A failed Git row is what offers "Continue without Git".
+      if (this.noRoomToDownload(name === 'git' ? name : undefined)) return;
 
       this.updatePrereq(name, { status: 'installing' });
       this.updateState({
@@ -452,6 +453,8 @@ export class FirstRunManager extends EventEmitter {
       }
       const nodeNow = await detectNode();
       this.updatePrereq('node', { status: 'installed', version: nodeNow.version });
+      // Cancelled while Node.js was installing: keep it, start nothing further.
+      if (round !== this.authRound) return this.abandonInstall();
     }
 
     // Claude Code installs here, after the click; the card shows it while the 'claude' row is installing.
@@ -543,17 +546,17 @@ export class FirstRunManager extends EventEmitter {
 
 
   /** True, with the disk card shown, when there is too little room for a download about to start. Asked only
-   *  then: an API key or a browser sign-in needs almost no space. `row` = the download a sign-in was about to start. */
-  private noRoomToDownload(row?: 'node' | 'claude'): boolean {
+   *  then: an API key or a browser sign-in needs almost no space. `row` = the download to mark failed. */
+  private noRoomToDownload(row?: 'git' | 'node' | 'claude'): boolean {
     const disk = checkDiskSpace();
     if (disk.sufficient) return false;
     const detail = `Insufficient disk space: ${disk.availableMB} MB available (need >= 500 MB)`;
     if (row) {
       // A failed row is what gives the sign-in step its card and Try again.
       this.updatePrereq(row, { status: 'failed', error: detail });
-      this.updatePrereq('auth', { status: 'waiting' });
+      if (row !== 'git') this.updatePrereq('auth', { status: 'waiting' });
     }
-    this.updateState({ lastError: detail, stopReason: 'disk', ...(row ? { authMode: 'none' as const } : {}) });
+    this.updateState({ lastError: detail, stopReason: 'disk', ...(row && row !== 'git' ? { authMode: 'none' as const } : {}) });
     this.noteSetupFailure('disk');
     return true;
   }
@@ -843,7 +846,10 @@ export class FirstRunManager extends EventEmitter {
       this.updateState({ authMode: 'none', lastError: undefined });
       return;
     }
-    if (mode !== 'oauth' && mode !== 'chatgpt' && mode !== 'openrouter' && mode !== 'antigravity') return;
+    if (mode !== 'oauth' && mode !== 'chatgpt' && mode !== 'openrouter' && mode !== 'antigravity') {
+      this.forgetFailedSignIn();
+      return;
+    }
     this.authRound++;
     const signIn = this.activeSignIn;
     this.activeSignIn = null;
@@ -858,6 +864,15 @@ export class FirstRunManager extends EventEmitter {
     if (signIn) await signIn.cancelSignIn().catch(() => false);
   }
 
+
+  /** Leaving for another way in ("All options"): the last way's failure notice goes with it. */
+  private forgetFailedSignIn(): void {
+    if (this.state.currentStep !== 'AUTHENTICATE') return;
+    const failed = this.state.prerequisites.filter((p) => p.status === 'failed');
+    if (!this.state.lastError && failed.length === 0) return;
+    this.updateState({ lastError: undefined });
+    for (const p of failed) this.updatePrereq(p.name, { status: 'waiting', error: undefined });
+  }
 
   /** Clear errors, reset failed prerequisites to 'waiting', and re-run. */
   async retry(): Promise<void> {

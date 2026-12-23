@@ -67,6 +67,8 @@ export interface GameState {
   /** Apart from rematchRequested so our button can read "Accept rematch" and stay pressable. */
   opponentWantsRematch: boolean;
   opponentDisconnected: boolean;
+  /** OUR connection to the game room is down (the library is retrying). */
+  roomDown: boolean;
 }
 
 export type GameAction =
@@ -87,11 +89,14 @@ export type GameAction =
   | { type: 'GAME_STATE'; play: unknown; turnSeat: Seat; outcome?: GameOutcome }
   | { type: 'CHAT_MESSAGE'; from: string; text: string }
   | { type: 'OPPONENT_DISCONNECTED' }
+  | { type: 'OPPONENT_LEFT' }
+  | { type: 'ROOM_CONNECTION'; down: boolean }
   | { type: 'OPPONENT_RECONNECTED'; username: string }
   | { type: 'ROOM_FULL' }
   | { type: 'ROOM_ENDED'; message: string }
   | { type: 'TOGGLE_PANEL' }
   | { type: 'RETURN_TO_LOBBY'; notice?: string }
+  | { type: 'CLEAR_LOBBY_NOTICE' }
   | { type: 'RESET' }
   | { type: 'CHALLENGE_RECEIVED'; from: { id: string; name: string; handle: string | null }; gameType: string; code: string }
   | { type: 'CHALLENGE_ACCEPTED'; by: { id: string; name: string; handle: string | null } }
@@ -152,5 +157,6 @@ export function createInitialGameState(): GameState {
     rematchRequested: false,
     opponentWantsRematch: false,
     opponentDisconnected: false,
+    roomDown: false,
   };
 }

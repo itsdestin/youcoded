@@ -8,6 +8,7 @@ import { Button, FieldError } from "../ui";
 import { Tooltip } from '../ui';
 import type { ItemUpdate } from '../../../shared/update-available';
 import UpdateAskDialog, { announceKept } from './UpdateAskDialog';
+import { useOfflineInstall } from './InstallFavoriteCorner';
 
 // No guessed cause (docs/error-message-standards.md).
 const NO_REASON = "Update failed. No reason was reported.";
@@ -22,6 +23,7 @@ interface Props {
 
 export default function UpdateButton({ id, kind, variant = "pill", block = false, primary = false }: Props) {
   const mp = useMarketplace();
+  const offline = useOfflineInstall(); // an update is a download, like an install
   const [updating, setUpdating] = useState(false);
   // Started from another button (the card under this page, Update all): show it running here too.
   const running = updating || mp.installOps?.get(installTrackingKey(kind, id)) === "update";
@@ -33,7 +35,7 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
 
   const run = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (running) return;
+    if (running || offline.disabled) return;
     await apply();
   };
 
@@ -45,7 +47,10 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
       const result: any = await (confirmed ? mp.update(id, kind, true) : mp.update(id, kind));
       if (result?.needsOk) setAsking(result.needsOk);
       else if (result && result.ok === false) setError(result.error || NO_REASON);
-      else if (result?.keptCopy) announceKept(asking?.name ?? id);
+      else if (result?.keptCopy) {
+        const listed = kind === 'theme' ? mp.themeEntries?.find((t) => t.slug === id)?.name : mp.skillEntries?.find((s) => s.id === id)?.displayName;
+        announceKept(asking?.name ?? listed ?? id);
+      }
     } catch (err: any) {
       // Repeat it beside the pressed button.
       setError(err?.message || NO_REASON);
@@ -69,18 +74,19 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
           variant={primary ? "primary" : "secondary"}
           size="lg"
           onClick={run}
-          disabled={running}
-          title={error || undefined}
+          disabled={running || offline.disabled}
+          title={offline.title ?? (error || undefined)}
         >
           {label}
         </Button>
       ) : (
-        <Tooltip text={(error || undefined) ?? ''}>
+        <Tooltip text={offline.title ?? error ?? ''}>
           <button
             type="button"
             onClick={run}
             disabled={running}
-            className="relative z-10 shrink-0 text-3xs px-2 py-0.5 rounded-full border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            aria-disabled={offline.disabled}
+            className="relative z-10 shrink-0 text-3xs px-2 py-0.5 rounded-full border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-60 aria-disabled:opacity-60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             {label}
           </button>

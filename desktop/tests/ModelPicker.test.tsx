@@ -6,9 +6,10 @@ import ModelPicker, { type ModelChoice } from '../src/renderer/components/model/
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
 import { REVEAL_CHUNK } from '../src/renderer/hooks/use-chunked-reveal';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
-// A failed provider load must not say "You have not set up any model providers": a swallowed error
-// leaves no rows, and a native-only picker would offer "Add provider" to someone who has them.
+// A failed provider load must not say "Choose how answers are powered": a swallowed error
+// leaves no rows, and a native-only picker would offer a first-time choice to someone who has them.
 describe('ModelPicker — a failed provider load is not "no providers set up"', () => {
   function bridge(list: ReturnType<typeof vi.fn>, catalog: ReturnType<typeof vi.fn>) {
     (globalThis as any).window.claude = {
@@ -34,7 +35,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await openPanel();
 
     expect(await screen.findByText(/couldn.t load your models/i)).toBeInTheDocument();
-    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    expect(screen.queryByText('Choose how answers are powered')).toBeNull();
     expect(screen.queryByText(/Error invoking remote method/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
@@ -48,7 +49,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await openPanel();
 
     expect(await screen.findByText(/couldn.t load your models/i)).toBeInTheDocument();
-    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    expect(screen.queryByText('Choose how answers are powered')).toBeNull();
   });
 
   it('a model app on this computer with no models is not told to come back online', async () => {
@@ -73,7 +74,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await openPanel();
 
     expect(await screen.findByText(/provider is saved, but its list of models could not be loaded/i)).toBeInTheDocument();
-    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    expect(screen.queryByText('Choose how answers are powered')).toBeNull();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
@@ -128,7 +129,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await openPanel();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('You have not set up any model providers.')).toBeInTheDocument();
+    expect(await screen.findByText('Choose how answers are powered')).toBeInTheDocument();
   });
 
   // The first load runs with the panel closed, and only an open re-asked — so a read lost
@@ -142,7 +143,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await act(async () => { window.dispatchEvent(new Event(REMOTE_RECONNECTED_EVENT)); });
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     await openPanel();
-    expect(await screen.findByText('You have not set up any model providers.')).toBeInTheDocument();
+    expect(await screen.findByText('Choose how answers are powered')).toBeInTheDocument();
   });
 });
 
@@ -989,7 +990,7 @@ describe('ModelPicker — pickers that choose for the computer keep native model
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
     await waitFor(() => expect((window.claude.providers.catalog as any).mock.calls.length).toBeGreaterThan(0));
     expect(await screen.findByText('These models can only be chosen on your computer.')).toBeInTheDocument();
-    expect(screen.queryByText(/not set up any model providers/)).toBeNull();
+    expect(screen.queryByText(/Choose how answers are powered/)).toBeNull();
   });
 
   it('a saved native model this screen does not list shows its friendly name, not the bare id', async () => {
@@ -1086,6 +1087,81 @@ describe('ModelPicker — placed in the visible area when a keyboard shortens it
       await waitFor(() => expect(panel().style.top).toBe(''));
       expect(panel().style.bottom).toBe('504px'); // 800 - 300 + 4
     } finally { spy.mockRestore(); }
+  });
+});
+
+// Opening the list left the keyboard behind, so typing a model's name went nowhere.
+describe('ModelPicker — opening the list', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+  it('puts the cursor in the search box, and Escape hands it back to the button', async () => {
+    (window as any).claude = { capabilities: DESKTOP_WINDOW_CAPABILITIES, providers: { list: async () => [], catalog: async () => [] }, models: { onDownloadProgress: () => () => {} } };
+    render(<ModelPicker value={null} onSelect={() => {}} />);
+    const trigger = await screen.findByRole('button', { name: 'Model' });
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Search all models' })).toHaveFocus());
+  });
+});
+
+// First run: the model just chosen is still downloading, so no model can be picked yet.
+describe('ModelPicker — a model that is still downloading', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  it('is listed with its progress, instead of "no providers set up"', async () => {
+    let progress: (p: any) => void = () => {};
+    const download = { downloadId: 'd1', repo: 'a/9b', quant: 'Q4', state: 'downloading', receivedBytes: 38, totalBytes: 100, parts: 1, currentPart: 1 };
+    (window as any).claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn(async () => []), catalog: vi.fn(async () => []) },
+      models: {
+        onDownloadProgress: (cb: any) => { progress = cb; return () => {}; },
+        installed: vi.fn(async () => [{ id: 'Qwen3.5-9B-Q4', quant: 'Q4', status: 'unfinished', download }]),
+      },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    expect(await screen.findByText('Downloading 38%')).toBeInTheDocument();
+    expect(screen.getByText('Qwen3.5-9B')).toBeInTheDocument();
+    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    act(() => progress({ ...download, receivedBytes: 40 }));
+    expect(screen.getByText('Downloading 40%')).toBeInTheDocument();
+  });
+});
+
+describe('ModelPicker — the model you were just using, and programs by name', () => {
+  const providers = [{ id: 'mine', type: 'openai-compatible', label: 'Mine', ready: true }];
+  const catalog = [{ id: 'small', providerId: 'mine', label: 'Small One' }, { id: 'big', providerId: 'mine', label: 'Big One' }];
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: queueBrowserStorage() });
+    (window as any).claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue(providers), catalog: vi.fn().mockResolvedValue(catalog) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+  });
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+  const value = (modelId: string): ModelChoice => ({ runtime: 'native', providerId: 'mine', modelId });
+  const search = (text: string) => fireEvent.change(screen.getByLabelText('Search all models'), { target: { value: text } });
+
+  it('keeps the model switched away from in the list, with no search', async () => {
+    const view = render(<ModelPicker value={value('small')} onSelect={() => {}} includeClaude={false} />);
+    await open();
+    expect(screen.queryByRole('button', { name: /Big One/ })).toBeNull();
+    search('one');
+    fireEvent.click(await screen.findByRole('button', { name: /^Big One/ }));
+    view.rerender(<ModelPicker value={value('big')} onSelect={() => {}} includeClaude={false} />);
+    await open();
+    expect(await screen.findByRole('button', { name: /^Small One/ })).toBeInTheDocument();
+  });
+
+  it('a search naming an outside agent says it can be handed tasks', async () => {
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} onManageModels={() => {}} />);
+    await open();
+    search('codex');
+    expect(await screen.findByText('Looking for the Codex program? Your assistant can hand it tasks.')).toBeInTheDocument();
+    search('code'); // part of many model names, not a program's
+    expect(screen.queryByText(/program\? Your assistant/)).toBeNull();
   });
 });
 
