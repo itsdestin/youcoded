@@ -1822,14 +1822,14 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
               }`}>
                 {s && (
                   <>
-                    {/* The header is the list's card drawn again, floating so older messages pass under it.
-                        pointer-events-none on the strip and auto on the card, so the gutter beside it does not
+                    {/* The header is the list's card drawn again, on a solid strip so older messages pass under it
+                        unseen (no half line above or beside the card). pointer-events-none on the strip and auto on the card, so the gutter beside it does not
                         swallow scroll wheels. preview-header-slide / data-tucked slides it away while scrolling
                         back (onPreviewScroll); data-still on the staged frame stops a card for a newly picked
                         conversation sliding in. The open tags/note sheet holds it on screen. */}
                     <div
                       ref={headerStripRef}
-                      className="preview-header-slide absolute inset-x-0 top-0 z-10 pt-2 pointer-events-none"
+                      className="preview-header-slide preview-backdrop absolute inset-x-0 top-0 z-10 pt-2 pointer-events-none"
                       data-tucked={headerTucked && !cloneOrganizeId ? '' : undefined}
                       data-still={arrival === 'staged' ? '' : undefined}
                     >
