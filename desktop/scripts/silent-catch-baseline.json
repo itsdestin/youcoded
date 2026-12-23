@@ -759,7 +759,6 @@
     "finish": 1
   },
   "main/pages/page-program.ts": {
-    "kill": 1,
     "run": 1
   },
   "main/pages/page-socket.ts": {
