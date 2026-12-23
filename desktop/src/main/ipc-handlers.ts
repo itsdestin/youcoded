@@ -983,10 +983,11 @@ export function registerIpcHandlers(
   bindDev({
     ownModel: async (prompt, onlyDefault) => {
       const start = (await readDefaults()).startModel;
-      const binding = start?.runtime === 'native' ? { providerId: start.providerId, modelId: start.modelId }
-        : onlyDefault ? null
-        : sessionManager.listSessions().map((s) => (s.provider === 'native' ? runtime.nativeHost.getBinding(s.id) : null)).reverse().find((b) => !!b)
-          ?? runtime.namingSettings.read().model;
+      // Only a default from the person's own providers carries one; only the app's own chats have a binding.
+      const chosen = start && 'providerId' in start ? { providerId: start.providerId, modelId: start.modelId } : null;
+      const binding = chosen ?? (onlyDefault ? null
+        : sessionManager.listSessions().map((s) => runtime.nativeHost.getBinding(s.id)).reverse().find((b) => !!b)
+          ?? runtime.namingSettings.read().model);
       return binding ? runtime.generateOnce(binding, prompt, 30_000) : null;
     },
   });
