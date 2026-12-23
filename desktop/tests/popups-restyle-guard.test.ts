@@ -1,5 +1,5 @@
-// A popup appended to <body> changes which element is "last child". With #root last, spacing rules made the browser
-// restyle the whole app for every hover hint and menu, so an empty element must stand between #root and the popups.
+// A popup appended to <body> changes which element is "last child". With #root last (the built page), that cost an extra
+// restyle inside the app for every hover hint and menu, so an empty element must stand between #root and the popups.
 import { describe, it, expect } from 'vitest';
 import path from 'path';
 import { readSource } from './helpers/guard-scope';
