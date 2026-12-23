@@ -153,8 +153,8 @@ export default function MarketplaceScreen({
     const match = integrations.find((it) => it.slug === 'google-workspace') ?? integrations[0];
     if (match) setIntegrationDetail(match);
   });
-  // The post-install command is shown to copy, not typed into a new session: typing raced the
-  // CLI's boot and left blank sessions.
+  // The post-install command is shown to copy, and "Open new setup session" puts it in a new chat's message box unsent:
+  // typing it into a starting terminal raced the CLI's boot and left blank sessions.
   const [setupHint, setSetupHint] = useState<{ slug: string; displayName: string; command: string } | null>(null);
 
   // Opens once, then tells the parent to clear its state.

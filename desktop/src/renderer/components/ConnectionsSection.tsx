@@ -430,7 +430,7 @@ function ConnectionForm({ initial, startProgram, programsAllowed, onCancel, onSa
       {!asProgram && (
         <>
           <Field id="connection-address" label="Web address">
-            <TextInput id="connection-address" onPaste={onPaste} value={address} onChange={(e) => setAddress(e.target.value)} onKeyDown={onEnter} placeholder={initial ? 'https://example.com/mcp' : 'Address, or paste what a website gave you'} className="w-full" />
+            <TextInput id="connection-address" onPaste={onPaste} value={address} onChange={(e) => setAddress(e.target.value)} onKeyDown={onEnter} placeholder={initial ? 'https://example.com/mcp' : 'Paste address or setup'} className="w-full" />
           </Field>
           <Field id="connection-key" label="Key (optional)">
             <TextInput id="connection-key" type="password" value={key} onChange={(e) => setKey(e.target.value)} onKeyDown={onEnter}
