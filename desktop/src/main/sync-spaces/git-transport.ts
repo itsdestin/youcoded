@@ -147,7 +147,18 @@ const excludeLineFor = (rel: string) => '/' + rel.replace(/[\\*?[\]!#]/g, '\\$&'
 const pathFromExcludeLine = (line: string) => line.slice(1).replace(/\\(.)/g, '$1');
 
 /** Something that never travels between devices: a shortcut (link), or a folder that is a git repository of its own. */
-export interface LeftOut { path: string; why: 'link' | 'repository' }
+export interface LeftOut { path: string; why: 'link' | 'repository' | 'unreadable' | 'blocked' | 'unwritable' }
+/** What one path can fail with without anything being wrong with the rest. */
+export const CANNOT_HERE = new Set(['EACCES', 'EPERM', 'EBUSY', 'EROFS', 'ENOTDIR', 'EISDIR', 'ENOTEMPTY', 'EEXIST', 'ENAMETOOLONG', 'ELOOP']);
+/** Is there something at this path that cannot be read here (no permission, held by another program)? Asked by opening it, not by reading git's words. */
+export async function isUnreadable(full: string): Promise<boolean> {
+  try {
+    if (!(await fs.promises.lstat(full)).isFile()) return false;
+    const h = await fs.promises.open(full, 'r');
+    try { await h.read(Buffer.alloc(1), 0, 1, 0); } finally { await h.close(); }
+    return false;
+  } catch (e: any) { return e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR' && (CANNOT_HERE.has(e?.code) || e?.code === 'EIO'); }
+}
 
 export class GitTransport implements SyncTransport {
   private deviceName: string;
@@ -174,7 +185,7 @@ export class GitTransport implements SyncTransport {
   private readonly extraIgnores: string[];
   /** Mesh project files only: links and nested repositories are kept out of the history, so they never stop everything else (the other devices refuse an update that holds one). `repositories`: the folders already
    *  left out, which stay out while they are still repositories even once files arriving from another device put entries under them. The GitHub path leaves this off. */
-  private readonly leaveOut?: { repositories: () => string[] };
+  private readonly leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean };
   /** The two-way GitHub sync only: a folder the Mesh had taken over gets its older history back before this touches it. */
   private readonly takeBack: boolean;
   /** What the last push left out (only with `leaveOut`). */
@@ -183,7 +194,7 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[] }; takeBackFromMesh?: boolean }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean }; takeBackFromMesh?: boolean }) {
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
@@ -275,7 +286,7 @@ export class GitTransport implements SyncTransport {
   private async git(space: SyncSpace, args: string[]): Promise<ExecResult> {
     // GIT_LITERAL_PATHSPECS: every path we pass is a real file name. Without it ":x" or
     // "f[1].md" is read as pathspec magic, and a reset can miss an over-cap file.
-    const baseEnv = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root, GIT_LITERAL_PATHSPECS: '1' };
+    const baseEnv = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root, GIT_LITERAL_PATHSPECS: '1', ...(this.leaveOut ? { LC_ALL: 'C' } : {}) };
     // Refuse a sync folder this app did not create BEFORE git reads anything from it.
     await this.ensureTrusted(space);
     const token = this.getAuthToken ? await this.getAuthToken().catch(() => null) : null;
@@ -839,9 +850,15 @@ export class GitTransport implements SyncTransport {
   private async stageAll(space: SyncSpace): Promise<ExecResult> {
     // WHY before the add: a nested repository with no commit yet makes `add -A` fail altogether
     const repos = this.leaveOut ? await this.excludeRepositories(space) : [];
-    const add = await this.git(space, ['add', '-A']);
-    if (add.code !== 0) return add;
-    if (this.leaveOut) await this.unstageLeftOut(space, repos);
+    // WHY --ignore-errors in the Mesh only: one unreadable file must not stop the others being sent; its last committed version stays. The older GitHub sync still reports the failure.
+    let add = await this.git(space, ['add', '-A', ...(this.leaveOut ? ['--ignore-errors'] : [])]);
+    if (this.leaveOut) {
+      const unreadable = await this.unreadableLeft(space, add);
+      if (!unreadable) return add;
+      add = { ...add, code: 0 };
+      await this.unstageLeftOut(space, repos);
+      this.lastLeftOut.push(...unreadable.map((p) => ({ path: p, why: 'unreadable' as const })));
+    } else if (add.code !== 0) return add;
     // Only with something to remove: `git rm` with no paths fails, which would stop the sync.
     if (space.kind === 'personal' && PERSONAL_KEPT_HERE.length > 0) {
       // Ignoring does not untrack. Out of the index (never off disk), so the next commit drops
@@ -868,6 +885,24 @@ export class GitTransport implements SyncTransport {
     return add;
   }
 
+  /** What `add -A` could not take because it cannot be read; null when it failed for any other reason (a full disk, say), which still stops the round. */
+  private async unreadableLeft(space: SyncSpace, add: ExecResult): Promise<string[] | null> {
+    // a folder git cannot look into is only a warning; its committed files stay as they were
+    const dirs = [...add.stderr.matchAll(/could not open directory '(.+?)\/?': /g)].map((m) => m[1]);
+    if (add.code === 0) return dirs;
+    const rest = await this.git(space, ['ls-files', '-m', '-o', '--exclude-standard', '-z']);
+    this.assertLocalOk(space, 'ls-files', rest);
+    const files: string[] = [];
+    for (const p of new Set(rest.stdout.split('\0'))) {
+      if (!p || p.endsWith('/') || dirs.some((d) => p.startsWith(`${d}/`))) continue;
+      const full = path.join(space.root, p);
+      const cannot = (await isUnreadable(full)) || (await fs.promises.lstat(full).then(() => false, (e: any) => e?.code === 'EACCES' || e?.code === 'EPERM'));
+      if (!cannot) return null;
+      files.push(p);
+    }
+    return dirs.length || files.length ? [...dirs, ...files].sort() : null;
+  }
+
   /** What this history's private ignore list always holds. WHY one place: it is written at init and rewritten by excludeRepositories, and the second write must not drop the Personal space's kept-here folders or the carrier's extra ignores. */
   private baseIgnores(space: SyncSpace): string[] {
     return [...DEFAULT_IGNORES, ...(space.kind === 'personal' ? PERSONAL_KEPT_HERE : []), ...this.extraIgnores];
@@ -885,7 +920,9 @@ export class GitTransport implements SyncTransport {
     const known: string[] = [];
     for (const dir of this.leaveOut!.repositories()) if (await fs.promises.lstat(path.join(space.root, dir, '.git')).then(() => true, () => false /* benign: no longer a repository */)) known.push(dir);
     const repos = [...new Set([...found, ...known])];
-    if (repos.length) await fs.promises.writeFile(file, [...base, ...repos.map((r) => `${excludeLineFor(r)}/`)].join('\n') + '\n');
+    // WHY here and not after the add: git itself refuses some of these names ("git~1"), which fails the whole add; and the other devices refuse an update that holds one
+    const unsafe = others.stdout.split('\0').filter((p) => p && !p.endsWith('/') && this.leaveOut!.unsafe?.(p));
+    if (repos.length || unsafe.length) await fs.promises.writeFile(file, [...base, ...repos.map((r) => `${excludeLineFor(r)}/`), ...unsafe.map(excludeLineFor)].join('\n') + '\n');
     return repos;
   }
 

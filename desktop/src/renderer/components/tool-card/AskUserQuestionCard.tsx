@@ -34,7 +34,7 @@ export function AskUserQuestionCard({ tool, requestId, sessionId, onResponded, o
   // the hook deps below.
   const questions = useMemo(() => normalizeQuestions(tool.input), [tool.input]);
   // Antigravity questions are ours end to end like native ones (main/agy/questions.ts), so they answer by position too.
-  const isNative = requestId.startsWith('native-') || requestId.startsWith('agy:');
+  const isNative = requestId.startsWith('native-') || requestId.startsWith('agy-');
   // WHY: native asks have independent request-local positions; Claude Code's
   // legacy answer map and card state were keyed by question wording. Q22 keeps
   // that CC behavior, including duplicates, without inventing CC transport IDs.
@@ -102,7 +102,7 @@ export function AskUserQuestionCard({ tool, requestId, sessionId, onResponded, o
     const annotationsObj: Record<string, { notes: string }> = {};
     // `picked` / `typed` (Antigravity only): its form takes the ticked options and the typed text apart, and the joined line cannot be split
     // again when a label holds a comma. Native and Claude Code answers are unchanged.
-    const sendApart = requestId.startsWith('agy:');
+    const sendApart = requestId.startsWith('agy-');
     const orderedAnswers: Array<{ answer: string; note?: string; picked?: string[]; typed?: string }> = [];
     for (const [qi, q] of questions.entries()) {
       const key = keyFor(q.question, qi);
@@ -122,7 +122,7 @@ export function AskUserQuestionCard({ tool, requestId, sessionId, onResponded, o
     // Destin, watching deck W-13: full parity. A question asked in a chat another device runs: the running device builds the answer from ITS OWN copy of the question
     // (a watching device only says which options were picked) and the first answer from any device wins.
     if (sessionId && getWatchState(sessionId)) {
-      await respond(() => answerWatched({ kind: 'question', requestId, reply: { kind: 'answers', answers: answersObj, ...(hasNotes ? { notes: notesObj } : {}), ...(isNative ? { orderedAnswers } : {}) } }));
+      await respond(() => answerWatched({ kind: 'question', requestId, reply: { kind: 'answers', answers: answersObj, ...(hasNotes ? { notes: notesObj } : {}), ...(isNative && !sendApart ? { orderedAnswers } : {}) } }));
       return;
     }
     await respond(() => window.claude.session.respondToPermission(requestId, {

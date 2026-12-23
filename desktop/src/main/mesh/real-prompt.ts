@@ -4,6 +4,7 @@ import type { RuntimeKind } from './store/chain';
 import type { ChatStore } from './store';
 import { stoppedTurnEnd } from './store/file-messages';
 import { analyseLine } from './store/classify';
+import { writtenByYouCoded } from '../../shared/mesh-chat-kind';
 
 type Parsed = { type?: unknown; isMeta?: unknown; isSidechain?: unknown; isCompactSummary?: unknown; data?: { toolUseId?: unknown }; message?: { content?: unknown } };
 const parseLine = (line: Uint8Array): Parsed | null => {
@@ -12,7 +13,7 @@ const parseLine = (line: Uint8Array): Parsed | null => {
 /** A person's own message: Claude Code `user` line that is not a tool result, not the interrupt marker and not a meta line; native `user-message`. */
 export function isRealUserPrompt(runtime: RuntimeKind, line: Uint8Array): boolean { const o = parseLine(line); return !!o && isPromptObject(runtime, o); }
 function isPromptObject(runtime: RuntimeKind, o: Parsed): boolean {
-  if (runtime === 'native') return o.type === 'user-message';
+  if (writtenByYouCoded(runtime)) return o.type === 'user-message';
   // WHY sidechain and compact-summary lines are not prompts (review S3): a helper agent's own conversation and the summary Claude Code writes when it compacts are `user` lines the person never typed
   if (o.type !== 'user' || o.isMeta === true || o.isSidechain === true || o.isCompactSummary === true) return false;
   const c = o.message?.content;
@@ -27,7 +28,7 @@ function isPromptObject(runtime: RuntimeKind, o: Parsed): boolean {
 /** The tool-call ids a parsed line opens and the ones it answers (Claude Code: `tool_use` / `tool_result` blocks of any assistant / user line, so `server_tool_use` is ignored; native: `tool-use` / `tool-result` lines carrying `data.toolUseId`). */
 function toolIds(runtime: RuntimeKind, o: Parsed): { opens: string[]; answers: string[] } {
   const opens: string[] = []; const answers: string[] = [];
-  if (runtime === 'native') {
+  if (writtenByYouCoded(runtime)) {
     const id = o.data?.toolUseId;
     if (typeof id === 'string') { if (o.type === 'tool-use') opens.push(id); else if (o.type === 'tool-result') answers.push(id); }
   } else if (Array.isArray(o.message?.content)) {
@@ -109,7 +110,7 @@ export async function carriedOn(store: Pick<ChatStore, 'read' | 'head'>, local: 
     for (const line of got) {
       if (isRealUserPrompt(runtime, line)) return true;
       const info = analyseLine(runtime, line);
-      if (runtime === 'claude-code' ? info.kind === 'assistant' && !!info.model : info.kind === 'assistant') return true;
+      if (info.kind === 'assistant' && (writtenByYouCoded(runtime) || !!info.model)) return true;
     }
   }
   return false;

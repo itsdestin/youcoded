@@ -157,7 +157,9 @@ export function BackupStatusAndRestore({ configured }: { configured: Provider[] 
   const healthy = !!state?.backup && state.backup.failures.length === 0;
   useEffect(() => { if (healthy) setOutcome(null); }, [healthy]);
   if (!getCapabilities().ownBackup) return null;
-  const providers = wiredProviders(configured, bridge());
+  // WHY only with the Mesh running: both restore calls answer "off" otherwise, so the button could only fail
+  const meshRunning = !!state?.on && !state.startFailed && !state.switchBlocked;
+  const providers = meshRunning ? wiredProviders(configured, bridge()) : [];
   const backup = state?.on ? state.backup : undefined;
   if (!backup && providers.length === 0) return null;
   const authFailed = !!backup?.failures.some((f) => f.code === 'github-auth');

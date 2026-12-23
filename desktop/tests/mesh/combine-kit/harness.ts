@@ -2,7 +2,8 @@
 // Real signed entries, real roster, real decide, real planRelation, and (for the byte-level repros) the REAL ChatStore + analyseLine.
 import { createHash } from 'node:crypto';
 const M = '../../../src/main/mesh';
-// GUARD: refuse to run unless HOME is a throwaway under the temp dir (the project's vitest HOME redirect; it is not inside the run's temp folder).
+// GUARD: refuse to run unless HOME is the project's throwaway redirect (vitest.config.ts).
+// WHY by name and not "under os.tmpdir()": a test's temp folder is now its own per-run folder BESIDE its HOME, so that check refused every run.
 if (!process.env.HOME || process.env.HOME !== process.env.YOUCODED_TEST_HOME || process.env.HOME === process.env.YOUCODED_REAL_HOME) throw new Error('refusing to run: HOME is not a temp redirect');
 
 export * as idm from '../../../src/main/mesh/crypto/identity';

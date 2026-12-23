@@ -37,7 +37,8 @@ export function meshChatsPast(variant: string): PastSession[] {
   const left = variant === 'chats-flow' ? Math.min(30_100_000, 12_400_000 + asks * 9_000_000) : 12_400_000;
   return [
     row('wb-mc-0', 'fix chat scroll stick', 'youcoded', 20 * 60_000, { isThisDevice: true, deviceName: 'Laptop', device: 'self' }, { tags: ['tag_bug'], lastUsedModel: claude('claude-opus-5') }),
-    row('wb-mc-1', 'theme contrast pass', 'wecoded-themes', 1 * H, {}),
+    // also continued differently on another device (the second-version button)
+    row('wb-mc-1', 'theme contrast pass', 'wecoded-themes', 1 * H, { secondVersion: { version: 'bb', deviceName: 'Desktop', updatedMs: FIXTURE_BASE - 48 * H } }),
     row('wb-mc-2', 'sync health primary system', 'notes', 2 * H, { contents: left >= 30_100_000 ? 'here' : 'arriving', bytesHere: left, bytesTotal: 30_100_000 }, { size: 30_100_000 }),
     row('wb-mc-3', 'ask-about-this reference UX', 'themes', 4 * H, { device: 'phone', deviceName: 'Phone', deviceOnline: false }, { tags: ['tag_idea', 'tag_work'] }),
     row('wb-mc-4', 'weekly budget review', 'finances', 6 * H, { device: 'phone', deviceName: 'Phone', deviceOnline: false, contents: 'away', heldOn: 'Phone', transcriptHere: false }, { size: 9 * MBS }),

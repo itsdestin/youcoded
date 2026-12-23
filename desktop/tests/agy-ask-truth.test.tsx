@@ -324,7 +324,7 @@ describe('an approval for one of YouCoded\'s comment tools', () => {
     const rawInput = { ServerName: 'youcoded-doc-comments-4cd5f4f7', ToolName: 'MoveComment', Arguments: { commentId: 'c-db23937b-1531-4cbe-aa28-4b5e044813b7', path: '/w/flyer.docx', newSelector: {} } };
     const tool = await chat.ask(1, { sessionId: 's', toolCall: call({ name: 'call_mcp_tool', kind: 'execute', rawInput }), options: [] });
     expect(tool.status).toBe('awaiting-approval');
-    expect(tool.requestId).toMatch(/^agy:/);
+    expect(tool.requestId).toMatch(/^agy-/);
     const text = draw(tool);
     expect(text).toContain('Moving a comment');
     expect(text).toContain('flyer.docx');

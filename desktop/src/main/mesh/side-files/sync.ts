@@ -40,7 +40,9 @@ export interface SideFilesOptions {
   /** `<mesh>/side`: this device's copies, notes, downloads and set-aside files. */
   dir: string; roots: ChatRoot[]; self: string; link: FetchLink;
   isMember(deviceHex: string): boolean; online(deviceHex: string): boolean; nameOf(deviceHex: string): string | null;
-  phone: boolean; superHost(): string | null;
+  phone: boolean;
+  /** the person's "Save old chats in full" choice */
+  keepsOld?(): Promise<boolean>; superHost(): string | null;
   /** Is this device's own program for the chat running? Nothing in the runtime's folders is written then. */
   running(chat: string): boolean;
   /** The chats named that are in the Mesh and not deleted (all of them when none is named). */
@@ -94,6 +96,8 @@ export class SideFiles {
   #turn: Promise<unknown> = Promise.resolve();
   #background: AbortController | null = null;
   #waiting = 0;
+  /** counts turns of the old-chats switch, so a pass already running asks again */
+  #keepAsked = 0;
   #sweeping: Promise<void> | null = null;
   #timer: { cancel(): void } | null = null;
   #soon: { cancel(): void } | null = null;
@@ -143,15 +147,12 @@ export class SideFiles {
   }
 
   // ---------------------------------------------------------------- the choice and what a screen asks
-  async keepsOldChats(): Promise<boolean> {
-    if (this.#o.phone) return false;
-    const stored = await fsp.readFile(path.join(this.#o.dir, 'keep.json'), 'utf8').then((s) => (JSON.parse(s) as { keep?: unknown }).keep, () => undefined /* benign: never chosen */);
-    return typeof stored === 'boolean' ? stored : this.#o.superHost() === this.#o.self;
-  }
-  async setKeepOldChats(keep: boolean): Promise<void> {
-    await fsp.mkdir(this.#o.dir, { recursive: true });
-    await writeFileDurable(path.join(this.#o.dir, 'keep.json'), Buffer.from(JSON.stringify({ keep })));
-    if (keep) void this.sweep();
+  /** "Save old chats in full" as this computer has it now (the service owns the choice). Never on a phone. */
+  async keepsOldChats(): Promise<boolean> { return !this.#o.phone && (await this.#o.keepsOld?.()) === true; }
+  /** The switch was turned: on starts fetching at once; off stops what is being fetched. Nothing already saved is deleted. */
+  keepOldChanged(on: boolean): void {
+    this.#keepAsked++;
+    if (on) void this.sweep(); else this.#background?.abort('suspend');
   }
   async status(chat: string): Promise<SideStatus> {
     const note = await this.#note(chat); const [c] = await this.#o.chats([chat]);
@@ -244,11 +245,12 @@ export class SideFiles {
     return next;
   }
   async #sweepNow(only?: string[]): Promise<void> {
-    const keeps = await this.keepsOldChats();
+    let keeps = await this.keepsOldChats(); let asked = this.#keepAsked;
     const chats = (await this.#o.chats(only)).sort((a, b) => b.lastUsedMs - a.lastUsedMs);
     const pause = (): Promise<void> => new Promise((r) => setTimeout(r, this.#o.pauseMs ?? 500));
     for (const c of chats) {
       if (this.#stop.signal.aborted) return;
+      if (asked !== this.#keepAsked) { asked = this.#keepAsked; keeps = await this.keepsOldChats(); }
       const mine = c.host === this.#o.self; const wide = keeps || this.#now() - c.lastUsedMs < RECENT_MS;
       let note = await this.#note(c.chat);
       if (!note && !wide) continue;

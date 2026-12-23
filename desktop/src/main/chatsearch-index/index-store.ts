@@ -9,6 +9,7 @@ import path from 'node:path';
 import { atomicWrite } from '../atomic-write';
 import { transcriptSkipReason } from '../conversations/lane-guards';
 import { extractCcUserTurns, extractNativeUserTurns, type IndexTurn } from './index-core';
+import { AGY_IGNORE, ignoredInText } from '../agy/lane-file';
 import {
   CHATSEARCH_FORMAT_VERSION,
   encodeTurnLine,
@@ -163,12 +164,23 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
       continue;
     }
 
-    const chunk = readChunk(conv.transcriptPath, from, Math.min(MAX_CHUNK_BYTES, Math.max(0, st.size - from)));
+    let chunk = readChunk(conv.transcriptPath, from, Math.min(MAX_CHUNK_BYTES, Math.max(0, st.size - from)));
+    // A newly added "leave that message out" line may name one already indexed: read the file again from the start.
+    let ignored: Set<string> | undefined;
+    if (opts.lane === 'antigravity') {
+      if (from > 0 && chunk.includes(AGY_IGNORE)) {
+        rewrite.add(conv.id);
+        from = 0; startTurn = 1; firstTurnTs = ''; lastTurnTs = '';
+        chunk = readChunk(conv.transcriptPath, 0, Math.min(MAX_CHUNK_BYTES, st.size));
+      }
+      // The whole file: the withdrawing line can be in a later chunk than the message.
+      ignored = ignoredInText(readChunk(conv.transcriptPath, 0, st.size));
+    }
     const isStartOfFile = from === 0;
     const { turns, consumedBytes } =
       // AgyStore writes native-format lines.
       opts.lane === 'native' || opts.lane === 'antigravity'
-        ? extractNativeUserTurns(chunk, conv.id, startTurn, isStartOfFile)
+        ? extractNativeUserTurns(chunk, conv.id, startTurn, isStartOfFile, ignored)
         : extractCcUserTurns(chunk, conv.id, startTurn);
 
     // A line bigger than a chunk has no newline, so the offset would never move and later messages would never be

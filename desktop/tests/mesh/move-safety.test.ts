@@ -107,7 +107,7 @@ describe('a session that will not end after the chat moved', () => {
 });
 
 describe('a chat handed to another device', () => {
-  const deps = (a: MoveHostApp, h: HandOver) => ({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude', model: null, provider: null }), sessionIdOf: () => 'x', stillMine: async () => !h.handedTo(CHAT) });
+  const deps = (a: MoveHostApp, h: HandOver) => ({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code' as const, model: null, provider: null }), sessionIdOf: () => 'x', stillMine: async () => !h.handedTo(CHAT) });
   it('is not started again here while this device\'s own copy of the log still names it, and the memory survives a restart', async () => {
     const { a, st } = app(); const dir = tmp('handover-');
     const h = new HandOver({ dir, app: () => a, initiated: () => true, hold: () => undefined, release: () => undefined, openWatch: async () => true });
@@ -123,7 +123,7 @@ describe('a chat handed to another device', () => {
 });
 
 describe('a start that never finishes', () => {
-  const facts = async () => ({ cwd: '/p', runtime: 'claude', model: null, provider: null });
+  const facts = async () => ({ cwd: '/p', runtime: 'claude-code' as const, model: null, provider: null });
   it('is given up after the limit and reported failed, and a later caller is not stuck behind it either', async () => {
     const { a, st } = app(); st.session = false; const ch = 'claude-code:hung1';
     const hung = ensureRunning({ app: () => a, factsOf: () => new Promise(() => undefined), sessionIdOf: () => 'x', stillMine: async () => true, limitMs: 5000 }, ch);
@@ -157,7 +157,7 @@ describe('a second open while a slow start is still under way', () => {
   it('joins the start that is running (after the first caller gave up waiting) instead of starting the chat again', async () => {
     const { a, st } = app(); st.session = false; let starts = 0;
     a.startSession = async () => { starts++; await new Promise((r) => setTimeout(r, 150)); st.session = true; return true; };
-    const d = { app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude', model: null, provider: null }), sessionIdOf: () => 'x', stillMine: async () => true, limitMs: 30 };
+    const d = { app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code' as const, model: null, provider: null }), sessionIdOf: () => 'x', stillMine: async () => true, limitMs: 30 };
     const first = ensureRunning(d, 'claude-code:h12');
     await vi.advanceTimersByTimeAsync(40);
     expect(await first).toBe(false);                          // the first caller waited its limit

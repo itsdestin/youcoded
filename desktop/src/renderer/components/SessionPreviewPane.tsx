@@ -7,7 +7,7 @@ import { BugReportPopup, type ReportContext } from './development/BugReportPopup
 import { chatReducer } from '../state/chat-reducer';
 import { useEntryFolding } from '../hooks/use-entry-folding';
 import type { ChatAction, ChatState } from '../state/chat-types';
-import { COPY, previewSessionKey, type ChatsearchProvider } from '../../shared/chatsearch-refs';
+import { COPY, copyOfCursor, previewSessionKey, type ChatsearchProvider } from '../../shared/chatsearch-refs';
 import type { TranscriptPageResult } from '../../shared/types';
 
 // `title` comes from the host; '' falls back to COPY.untitled.
@@ -18,7 +18,7 @@ function previewReducer(state: ChatState, action: ChatAction | typeof RESET): Ch
   return action.type === RESET.type ? new Map() : chatReducer(state, action as ChatAction);
 }
 
-export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, backdrop = true, topInset = 0, onTopReserved, active = true }: {
+export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, version, backdrop = true, topInset = 0, onTopReserved, active = true }: {
   provider: ChatsearchProvider;
   id: string;
   title: string;
@@ -26,6 +26,8 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
   onSettled?: (id: string) => void;
   /** With it, main opens the file without an index lookup. */
   projectSlug?: string;
+  /** Which stored copy of a chat that has two (mesh). Omitted = the chat itself. */
+  version?: string;
   /** False when the host paints the preview surface itself over a larger area. */
   backdrop?: boolean;
   /** Height of whatever the host floats over the top of this pane. */
@@ -55,18 +57,19 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
   // Both "Report bug" and "Diagnose" open it.
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
 
-  const read = useCallback(async (before?: number): Promise<TranscriptPageResult> => {
+  const read = useCallback(async (older?: TranscriptPageResult['cursor']): Promise<TranscriptPageResult> => {
     const req = {
       provider, id,
-      ...(before === undefined ? {} : { before }),
+      ...(older ? { before: older.offset, ...copyOfCursor(older) } : {}),
       ...(projectSlug ? { projectSlug } : {}),
+      ...(version ? { copy: version } : {}),
     };
     const res = await window.claude.chatsearch.read(req);
     // Never invent a cause: an empty message gives the general Report-bug card.
     if (!res?.ok) throw new Error(res?.error);
     if (!Array.isArray(res.events)) throw new Error();
     return res as TranscriptPageResult;
-  }, [provider, id, projectSlug]);
+  }, [provider, id, projectSlug, version]);
 
   // A ref, so an inline callback does not rebuild loadNewest and re-read.
   const onSettledRef = useRef(onSettled);
@@ -107,7 +110,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
     dispatch({ type: 'HISTORY_PAGE_REQUESTED', sessionId: key });
     setOlderError(null);
     try {
-      const page = await read(cursor.offset);
+      const page = await read(cursor);
       if (genRef.current !== myGen) return;
       const el = scrollRef.current;
       keepFromBottom.current = el ? el.scrollHeight - el.scrollTop : null;

@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import { analyseLine } from './classify';
 import type { ChatStore } from './store';
+import { type MeshChatKind, writtenByYouCoded } from '../../../shared/mesh-chat-kind';
 
 /**
  * A message the person typed while Claude was still working: Claude Code records it ONLY as an `attachment` line of type `queued_command` (mode prompt), which the store's own
@@ -75,7 +76,7 @@ export async function repeatedPromptsOf(file: string): Promise<number> {
  * The chat summary's `replyEndLines`: "there are lines past this" means a turn was left open.
  * WHY it exists: the number of replies was saved there, so nearly every chat read as cut off mid-reply.
  */
-export async function finishedThroughOf(store: ChatStore, version: Buffer, lines: number, runtime: 'claude-code' | 'native' = 'claude-code'): Promise<number> {
+export async function finishedThroughOf(store: ChatStore, version: Buffer, lines: number, runtime: MeshChatKind = 'claude-code'): Promise<number> {
   const ends = (await store.replyEnds(version)).confirmed;
   let done = ends.length ? Math.min(lines, Math.max(...ends) + 1) : 0;
   let open = false;
@@ -96,8 +97,8 @@ export async function finishedThroughOf(store: ChatStore, version: Buffer, lines
  * last conversation line in the range is that interrupt. The store cannot confirm such a reply end (nothing follows it), yet it is the end of a turn the person has seen and stopped. Returns the 0-based position of the interrupt line.
  * WHY (Destin, Dec 17: a stopped message stays in the chat after a move): a move's point is the last CONFIRMED reply end, which dropped this turn; the point now reaches through it.
  */
-export async function stoppedTurnEnd(store: ChatStore, version: Buffer, from: number, to: number, runtime: 'claude-code' | 'native' = 'claude-code'): Promise<number | null> {
-  if (runtime !== 'claude-code' || to <= from) return null;
+export async function stoppedTurnEnd(store: ChatStore, version: Buffer, from: number, to: number, runtime: MeshChatKind = 'claude-code'): Promise<number | null> {
+  if (writtenByYouCoded(runtime) || to <= from) return null;
   let last: number | null = null; let sawPrompt = false; let lastIsInterrupt = false;
   for (let a = from; a < to; a += 512) {
     const batch = await store.read(version, 0, a, Math.min(to, a + 512));

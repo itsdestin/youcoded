@@ -19,6 +19,8 @@ import { troubleFrom } from '../headless/superhost-health';
 import { trailingThrottle } from './trailing-throttle';
 import { moveHost } from './move-bridge';
 import { setMoveProbe, setSuperHostRole } from './super-host-role';
+import { AgyStore, AGY_LANE_DIR } from '../agy/store';
+import { type MeshChatKind, MESH_CHAT_KINDS } from '../../shared/mesh-chat-kind';
 
 export interface MeshBootInput {
   userData: string;
@@ -52,6 +54,12 @@ async function superHostKeyRule(i: MeshBootInput): Promise<boolean> {
   return process.env[LAUNCHER_ENV] === '1' || (await readSuperHostSetting(i.userData));
 }
 
+/** Where each kind of chat keeps its files under THIS process's home (a dev or rig instance has its own): the folders the app itself reads. */
+const chatRootDirs = (): Array<{ runtime: MeshChatKind; dir: string }> => {
+  const dirs: Record<MeshChatKind, string> = { 'claude-code': path.join(os.homedir(), '.claude', 'projects'), native: path.join(new NativeHome().root, 'sessions'), antigravity: path.join(new NativeHome().root, AGY_LANE_DIR) };
+  return MESH_CHAT_KINDS.map((runtime) => ({ runtime, dir: dirs[runtime] }));
+};
+
 /** The running Mesh of this process (null when off or stopped). WHY here: the desktop's quit sequence has no handle (main.ts keeps none), so it asks this module to stop it. */
 let running: MeshHandle | null = null;
 /** Stop the Mesh at quit, never waiting longer than `ms` (a wedged save must not keep the app from closing). A quit therefore does not land in the middle of a save or a repack by default. */
@@ -62,10 +70,10 @@ export async function stopMeshForQuit(ms: number): Promise<void> {
 
 /** The running service and the folders the one-time import reads (set while the Mesh runs). WHY here: the switch-over (switchover/boot.ts) starts the Mesh through this file and then imports into it. */
 let runningSvc: import('./service').MeshService | null = null;
-export const runningMeshForImport = async (): Promise<{ svc: import('./service').MeshService; chatRoots: Array<{ runtime: 'claude-code' | 'native'; dir: string }>; oldSyncConversationsDir?: string } | null> => {
+export const runningMeshForImport = async (): Promise<{ svc: import('./service').MeshService; chatRoots: Array<{ runtime: MeshChatKind; dir: string }>; oldSyncConversationsDir?: string } | null> => {
   if (!runningSvc) return null;
   const personal = (await import('../sync-spaces/service')).getManagedRoots()?.personalRoot;
-  return { svc: runningSvc, chatRoots: [{ runtime: 'claude-code', dir: path.join(os.homedir(), '.claude', 'projects') }, { runtime: 'native', dir: path.join(new NativeHome().root, 'sessions') }], oldSyncConversationsDir: personal ? path.join(personal, 'Conversations') : undefined };
+  return { svc: runningSvc, chatRoots: chatRootDirs(), oldSyncConversationsDir: personal ? path.join(personal, 'Conversations') : undefined };
 };
 
 /** WHY a wrapper: with the switch on, the SAVED PHASE decides whether and when the Mesh starts (old and new sync never run together); `runSwitchover` starts it through `startMeshNow` at the right step. */
@@ -184,6 +192,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // WHY a late-bound hook: the screen layer (below) is made after the service. A device-list change tells the open windows to ask for notices ONLY when the list of things to show changed (devices-ui.ts noticesChanged).
     // WHY read before the service is made: `keeper` is an option of the service, fixed for the start. A phone never holds the role, so a saved "on" is ignored there.
     const superHostSaved = ((i.platform ?? process.platform) !== 'android') && (await readSuperHostSetting(i.userData));
+    // WHY before the Mesh starts: the chats an older app made here are recorded while no file from another device can be among them (agy/store.ts)
+    await new AgyStore(path.dirname(new NativeHome().root)).recordOlderChats();
     const svc = new MeshService({
       onRosterChange: () => tell?.(),
       onChatsChange: () => tellChats?.(),
@@ -195,9 +205,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       // WHY one gate (owner, 2026-12-11): with the Mesh switch on, the chat replicator (and its store), the chat feed, project files and the set of one are ON with no test mode and no per-feature variable.
       // A rig can still switch one OFF by setting its variable to 0 (test mode only; see `on`).
       replicator: on('YOUCODED_MESH_REPLICATOR'),
-      // The folders are the ones the app itself reads: Claude Code's `projects` (the same place transcript-watcher.ts watches) and YouCoded's own `sessions` (NativeHome), under THIS process's home (a dev or rig instance has its own).
-      chatRoots: on('YOUCODED_MESH_REPLICATOR') && on('YOUCODED_MESH_CHAT_FEED')
-        ? [{ runtime: 'claude-code' as const, dir: path.join(os.homedir(), '.claude', 'projects') }, { runtime: 'native' as const, dir: path.join(new NativeHome().root, 'sessions') }] : undefined,
+      chatRoots: on('YOUCODED_MESH_REPLICATOR') && on('YOUCODED_MESH_CHAT_FEED') ? chatRootDirs() : undefined,
       // The same-wifi direct path: test mode only, and still needs YOUCODED_MESH_DIRECT=1 (direct/index.ts fence).
       // WHY discovery is built here (two-computer run 7): the fence below decides whether the direct path starts at all, but nothing used to hand it a way to FIND the other device
       direct: sw.testMode ? { env: process.env, discovery: (await import('./direct')).defaultDiscovery(process.env, event) } : undefined,

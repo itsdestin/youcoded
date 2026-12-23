@@ -17,7 +17,7 @@ export function bindPermissionHooks(relay: HookRelay | undefined): void { hookRe
 /** Answer one ask on THIS device: the native broker first, then the Claude Code hook relay. The one body of `permission:respond`, also used when a card answered from another device is carried out here (mesh-prompt-answer.ts). */
 export function respondToAsk(requestId: string, decision: object, ctx: { runtime?: { nativeHost: { respondPermission(id: string, d: Record<string, unknown>): boolean }; agy?: { respondPermission(id: string, d: Record<string, unknown>): boolean } } | null }): boolean {
   if (ctx.runtime?.nativeHost.respondPermission(requestId, decision as Record<string, unknown>)) return true;
-  // Antigravity asks ('agy:<chat id>:<ask id>', unique across chats, so routing is exact) answer through their own manager before the hook relay is tried.
+  // Antigravity asks ('agy-<random>', unique across chats, so routing is exact) answer through their own manager before the hook relay is tried.
   if (ctx.runtime?.agy?.respondPermission(requestId, decision as Record<string, unknown>)) return true;
   // An outside-file comment answer may carry "Allow for this chat"; it is recorded and stripped here, since
   // Claude Code's hook answer has no such field.
@@ -29,10 +29,9 @@ export const permissionsChannels: MainChannelDef[] = [
   // first, then the Claude Code hook relay (absent in a native-only run, which answers false).
   defineChannel({
     name: IPC.PERMISSION_RESPOND, kind: 'handle', peerAllowed: true, scope: 'session',
+    // An ask raised in a chat this window only watches goes back to the device running it (allow once / deny only: mesh-remote-chats.ts). Known by the ask, not by a session id.
+    watched: ({ requestId, decision }) => { const w = remoteChats(); return w?.hasAsk(requestId) ? w.respond(requestId, decision).then((r) => r === true) : undefined; },
     handler: ({ requestId, decision }, ctx) => {
-      // An ask raised in a chat this window only watches goes back to the device running it (allow once / deny only: mesh-remote-chats.ts).
-      const watching = remoteChats();
-      if (watching?.hasAsk(requestId)) return watching.respond(requestId, decision).then((r) => r === true);
       // Destin, watching deck W-12: when a paired device answered a request that runs HERE, remember its name so the card can say "Allowed from Phone" when opened.
       // Only a call that came through the Mesh's peer door has `peer`; a phone or this computer's own window never leaves a note.
       if (ctx.peer === true && ctx.deviceId) {

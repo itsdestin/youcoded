@@ -2,12 +2,13 @@
 // WHY asked of the session list and not stored in the shell: the strip only needs it while a copy exists, and the list already carries `resumeSessionId` (the conversation the tab resumed) and `projectNotHere`.
 import { useEffect, useState } from 'react';
 import { boundChat, useCopyVersion } from '../../state/project-copy';
+import { meshKindOf } from '../../../shared/mesh-chat-kind';
 
 export interface SessionChatInfo { id: string; provider?: string; resumeSessionId?: string; projectNotHere?: string; cwd?: string; awaitingStart?: boolean; status?: string }
-/** The Mesh's chat id for a tab (`claude-code:<id>` or `native:<id>`), or null for a tab that is no resumed chat. */
+/** The Mesh's chat id for a tab (mesh-chat-kind.ts), or null for a tab that is no resumed chat. */
 export function chatIdOf(s: Pick<SessionChatInfo, 'provider' | 'resumeSessionId'> | undefined): string | null {
   if (!s?.resumeSessionId) return null;
-  return `${s.provider === 'native' ? 'native' : 'claude-code'}:${s.resumeSessionId}`;
+  return `${meshKindOf(s.provider)}:${s.resumeSessionId}`;
 }
 /** The live tab list, once. */
 export async function listTabs(): Promise<SessionChatInfo[]> {

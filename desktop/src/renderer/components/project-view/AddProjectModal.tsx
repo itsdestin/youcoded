@@ -3,6 +3,7 @@
 //   Use existing → keep        → folders.add(path)
 //   Use existing → move+sync   → ImportProjectModal (consent + move)
 // New or existing is asked first; the sync decision is its own step with its consequence.
+import { useMeshPaired } from '../mesh/use-mesh-paired';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import ImportProjectModal from '../ImportProjectModal';
 // "this computer" reads wrong on a phone, hence deviceNoun.
@@ -92,7 +93,8 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
   }, [step, onAdded]);
 
   // The shared notice box.
-  const syncOffNote = syncEnabled === false && (
+  const paired = useMeshPaired(); // paired devices sync without the GitHub switch: the line would be false
+  const syncOffNote = syncEnabled === false && paired === false && (
     <Callout tone="info">
       Sync is currently turned off. This project will start syncing once you turn on Sync in Settings.
     </Callout>

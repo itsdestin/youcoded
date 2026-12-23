@@ -2,6 +2,7 @@
 // transcript:read-meta), one table entry each, served to the computer's windows and to a phone.
 //
 // Bodies that need registerIpcHandlers' private state stay there and arrive through bindSessionOps.
+import { meshKindOf } from '../../shared/mesh-chat-kind';
 import { noteFolderUsed } from '../folders-service';
 import fs from 'fs';
 import os from 'os';
@@ -32,7 +33,8 @@ import { loadPeerTitles } from '../peer-sessions';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
 import { remoteChats } from '../mesh-remote-chats';
-import { watchedCall, watchFailureText } from './watched';
+import { forwarded, ifWatched, meshMoveHold, movingWords, watchFailureText } from './watched';
+export { meshMoveHold, movingWords };
 import { meshHost, notifyHostMeta } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
 import { reportFailure } from '../report-failure';
@@ -183,7 +185,7 @@ async function meshChatFor(sessionId: string): Promise<string | null> {
   if (!chat) {
     const id = ops().sessionIdMap.get(sessionId) || sessionId;
     // WHY through the alias (2026-12-19): a chat placed beside an older file runs under a fresh id; the chat is the one the placed file names
-    const candidate = ui.chatKeyFor(ops().nativeHost.isNativeSessionId(id) ? 'native' : 'claude-code', id);
+    const candidate = ui.chatKeyFor(meshKindOf(await sessionProviderFor(id)), id);
     // benign: if the Mesh cannot say whether it knows the chat, the change stays on this device exactly as before this check existed
     chat = (await ui.knowsChat(candidate).catch(() => false)) ? candidate : null;
   }
@@ -283,18 +285,19 @@ function nativeLiveFor(host: NativeSessionHost, sessionId: string): NativeLive |
   };
 }
 
+/** A control request this device understands (anything else is refused by the handler). */
+function isControl(payload: unknown): payload is { sessionId: string; request: ClaudeControlRequest } {
+  const { sessionId, request } = (payload ?? {}) as { sessionId?: unknown; request?: unknown };
+  return typeof sessionId === 'string' && !!sessionId && sessionId.length <= 128 && isClaudeControlRequest(request)
+    && (request.kind !== 'send-text' || isSendId(request.sendId));
+}
+
 /** Also used for late mod receipts after an invoke timed out; these updates are idempotent. */
 export function recordClaudeControlResult(records: Pick<SessionRecords, 'noteSend' | 'noteSendRefused'> | undefined, sessionId: string, request: ClaudeControlRequest, result: ClaudeControlResult, mayClearRefusal = true): void {
   if (!records || request.kind !== 'send-text') return;
   // A control send-text bypasses `session:input`, so it counts the milestone here.
   if (result.status === 'accepted') { records.noteSend(sessionId, request.sendId); noteMilestone('first_message'); }
   else if (mayClearRefusal && (result.status === 'rejected' || result.status === 'unavailable')) records.noteSendRefused(sessionId, request.sendId);
-}
-
-/** While a chat of this device is being moved away: the name to say ("Moving this chat to Desktop"), else null. WHY here: every way a message reaches the chat (a window, a phone, a paired device) goes through these handlers. */
-export function meshMoveHold(sessionId: string): string | null {
-  const chat = meshHost()?.chatIdForSession(sessionId);
-  return chat ? (activeMeshUi()?.sendHeld(chat) ?? null) : null;
 }
 
 /**
@@ -305,9 +308,6 @@ export function meshMoveHold(sessionId: string): string | null {
 export function isWatchedOrigin(originSessionId: unknown): boolean {
   return typeof originSessionId === 'string' && originSessionId.length > 0 && !!remoteChats()?.owns(originSessionId);
 }
-
-/** The one sentence every refused entry says while a chat is being moved away (text, where there is some, stays where the person typed it). */
-export const movingWords = (to: string): string => `Moving this chat to ${to}. Try again in a moment.`;
 
 const sessionEntries: MainChannelDef[] = [
   // ── Lifecycle ────────────────────────────────────────────────────────────────
@@ -371,20 +371,15 @@ const sessionEntries: MainChannelDef[] = [
   // WHY a separate channel: terminal keys and plan/menu answers must never be inferred as chat controls.
   defineChannel({
     name: IPC.SESSION_CLAUDE_CONTROL, kind: 'handle', peerAllowed: true, scope: 'session',
+    // typed text and stop go to the device running a watched chat (an unsupported request falls through to the refusal below)
+    watched: (p) => (isControl(p) ? ifWatched(p.sessionId, (w, id) => w.control(id, p.request)) : undefined),
+    // A moving chat takes no NEW message (mesh/move-chat.ts hold): every kind, so /compact, /clear and a model change are held too; Stop is never held.
+    holdWhileMoving: { when: (p) => isControl(p) && p.request.kind !== 'stop', answer: (to) => ({ status: 'rejected' as const, message: movingWords(to) }) },
     handler: async (payload, ctx): Promise<ClaudeControlResult> => {
-      const { sessionId, request } = payload ?? {};
-      if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 128 || !isClaudeControlRequest(request)
-        || (request.kind === 'send-text' && !isSendId(request.sendId))) {
-        return { status: 'rejected', message: 'This Claude control request is not supported.' };
-      }
-      // A chat this window only watches: typed text and stop go to the device running it (never to a local session of the same id: there is none).
-      const watching = remoteChats();
-      if (watching?.owns(sessionId)) return watching.control(sessionId, request);
+      if (!isControl(payload)) return { status: 'rejected', message: 'This Claude control request is not supported.' };
+      const { sessionId, request } = payload;
       // WHY: old remote bundles may still request mods Stop. Prove no dispatch so their existing Escape fallback is safe.
       if (request.kind === 'stop') return { status: 'unavailable' };
-      // A chat that is being moved to another device takes no NEW message from the moment the move asks (mesh/move-chat.ts hold): answered loudly, the text stays in the box.
-      // (M7: every kind, so /compact, /clear and a model change are held too; Stop was answered above and is never held)
-      { const held = meshMoveHold(sessionId); if (held) return { status: 'rejected', message: movingWords(held) }; }
       const o = ops(); const records = ctx.runtime?.records;
       const newSize = request.kind === 'command' && request.command === 'autocompact' ? Number(request.args) : null;
       // WHY refused here and not queued: Claude Code would hold the command until the reply ends, with nothing on screen saying so.
@@ -421,9 +416,9 @@ const sessionEntries: MainChannelDef[] = [
   // Older screens still send `notice`; it is ignored.
   defineChannel({
     name: IPC.SESSION_INPUT, kind: 'on',
+    // M7: typing into the terminal of a chat that is being moved away is held too (it would feed the session that is about to end). A lone Escape or Ctrl-C still goes through; there is nowhere to show a message, so the keys are simply not sent.
+    holdWhileMoving: { when: (p) => typeof p.text === 'string' && /[^\x00-\x1f]|\r|\n/.test(p.text), answer: () => undefined },
     handler: ({ sessionId, text, sendId }, ctx) => {
-      // M7: typing straight into the terminal of a chat that is being moved away is held too (it would feed the session that is about to end). A lone Escape or Ctrl-C (a stop) still goes through; there is nowhere to show a message, so the keys are simply not sent for these few seconds.
-      if (typeof text === 'string' && /[^\x00-\x1f]|\r|\n/.test(text) && meshMoveHold(sessionId)) return;
       const o = ops();
       // Only a write that reached the terminal is a fact worth announcing (a refused one changed nothing).
       if (o.sessionManager.sendInput(sessionId, text)) {
@@ -606,12 +601,11 @@ const sessionEntries: MainChannelDef[] = [
   // "Did the computer get my message?", asked after a lost connection. Read-only.
   defineChannel({
     name: IPC.SESSION_SEND_OUTCOMES, kind: 'handle', peerAllowed: true, scope: 'session',
+    // the device running a watched chat holds the record of what it received
+    watched: (p) => ifWatched(p?.sessionId, (w, id) => w.sendOutcomes(id, (Array.isArray(p.ids) ? p.ids : []).slice(0, SEND_OUTCOMES_MAX_IDS).filter(isSendId), typeof p.epoch === 'string' ? p.epoch : undefined)),
     handler: (req, ctx) => {
       const sessionId = typeof req?.sessionId === 'string' ? req.sessionId : '';
       const ids = (Array.isArray(req?.ids) ? req.ids : []).slice(0, SEND_OUTCOMES_MAX_IDS);
-      // Destin, watching deck W-13, 2026-12-07: full parity. For a chat this window only watches, the device running it holds the record of what it received: ask it (a peer asking is served from the host's own record, below).
-      const watching = remoteChats();
-      if (sessionId && watching?.owns(sessionId)) return watching.sendOutcomes(sessionId, ids.filter(isSendId), typeof req?.epoch === 'string' ? req.epoch : undefined);
       if (!ctx.runtime || !sessionId) return { epoch: null, outcomes: Object.fromEntries(ids.filter(isSendId).map((i) => [i, 'unknown' as const])) };
       return ctx.runtime.records.sendOutcomes(sessionId, ids, req?.epoch);
     },
@@ -621,11 +615,10 @@ const sessionEntries: MainChannelDef[] = [
   // Set a named flag (complete, priority, ...). Open to phones by decision.
   defineChannel({
     name: IPC.SESSION_SET_FLAG, kind: 'handle', peerAllowed: true, scope: 'session',
+    // A watched chat is flagged by the device running it and nothing is written here (a record for another device's id would be a phantom). An unknown flag is refused by the handler.
+    watched: (p, channel) => (SESSION_FLAG_NAMES.includes(p?.flag as SessionFlagName) ? forwarded<typeof p>(({ flag, value }) => ({ flag, value: !!value }), (r) => ({ ok: false as const, error: watchFailureText(r) }))(p, channel) : undefined),
     handler: async ({ sessionId, flag, value }, ctx) => {
       if (!SESSION_FLAG_NAMES.includes(flag as SessionFlagName)) return { ok: false as const, error: `unknown flag: ${flag}` };
-      // Destin, watching deck W-13, 2026-12-07: full parity. A chat this window only WATCHES is flagged by the device running it, and nothing is written here: the phantom-record gate below
-      // is about THIS device's store, and a watched chat's id is another device's (a record written for it would be a phantom, synced everywhere and never pruned).
-      const w = watchedCall(sessionId, 'session:set-flag', { flag, value: !!value }, (r) => ({ ok: false as const, error: watchFailureText(r) })); if (w) return w as any;
       const { sessionIdMap, nativeHost } = ops();
       const resolved = sessionIdMap.get(sessionId) || sessionId;
       try {
@@ -644,9 +637,9 @@ const sessionEntries: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.SESSION_SET_TAG, kind: 'handle', peerAllowed: true, scope: 'session',
+    watched: (p, channel) => (typeof p?.tagId === 'string' && p.tagId.startsWith('tag_') ? forwarded<typeof p>(({ tagId, value }) => ({ tagId, value: !!value }), (r) => ({ ok: false as const, error: watchFailureText(r) }))(p, channel) : undefined),
     handler: async ({ sessionId, tagId, value }, ctx) => {
       if (typeof tagId !== 'string' || !tagId.startsWith('tag_')) return { ok: false as const, error: `invalid tag id: ${tagId}` };
-      const w = watchedCall(sessionId, 'session:set-tag', { tagId, value: !!value }, (r) => ({ ok: false as const, error: watchFailureText(r) })); if (w) return w as any;
       const { sessionIdMap, nativeHost } = ops();
       const resolved = sessionIdMap.get(sessionId) || sessionId;
       const key = tagFlagKey(tagId);
@@ -664,13 +657,13 @@ const sessionEntries: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.SESSION_SET_NOTE, kind: 'handle', peerAllowed: true, scope: 'session',
+    // WHY a note edited while the device running the chat is OFF is written to the Mesh directly (2026-12-18): it used to fail with "not reachable". The running device applies it from the Mesh when it is back. Only when the host is known to be away
+    // (host-offline / connecting): a "no answer" may mean it WAS applied there, so that one still says so and nothing is written twice.
+    watched: forwarded(({ note }: { sessionId: string; note: string }) => ({ note: String(note ?? '') }), async (r, { sessionId, note }) => {
+      if ((r === 'host-offline' || r === 'connecting') && String(note ?? '').length <= 8000 && await meshChatFor(sessionId)) return (await mirrorToControlLog({}, sessionId, { setting: { field: 'note', value: String(note ?? '') } })) ?? { ok: true as const };
+      return { ok: false as const, error: watchFailureText(r) };
+    }),
     handler: async ({ sessionId, note }, ctx) => {
-      // WHY a note edited while the device running the chat is OFF is written to the Mesh directly (2026-12-18): it used to fail with "not reachable". The running device applies it from the Mesh when it is back. Only when the host is known to be away
-      // (host-offline / connecting): a "no answer" may mean it WAS applied there, so that one still says so and nothing is written twice.
-      const w = watchedCall(sessionId, 'session:set-note', { note: String(note ?? '') }, async (r) => {
-        if ((r === 'host-offline' || r === 'connecting') && String(note ?? '').length <= 8000 && await meshChatFor(sessionId)) return (await mirrorToControlLog({}, sessionId, { setting: { field: 'note', value: String(note ?? '') } })) ?? { ok: true as const };
-        return { ok: false as const, error: watchFailureText(r) };
-      }); if (w) return w as any;
       const { sessionIdMap, nativeHost } = ops();
       const resolved = sessionIdMap.get(sessionId) || sessionId;
       const text = String(note ?? '');
@@ -690,10 +683,9 @@ const sessionEntries: MainChannelDef[] = [
   // tag chip reads here).
   defineChannel({
     name: IPC.SESSION_GET_META, kind: 'handle', peerAllowed: true, scope: 'session',
+    // WHY: a watched chat has no record here; reading the local store showed pin / complete / tags as off. A failed ask is the existing "could not be read" answer (the editor greys out with the reason), never a quiet "off".
+    watched: forwarded(() => ({}), (r) => ({ tags: [], note: '', supported: true, unreadable: watchFailureText(r) })),
     handler: async ({ sessionId }) => {
-      // WHY: a chat this window only WATCHES has no record here (its id is the other device's); reading the local store showed pin / complete / tags as off. The device running it answers instead.
-      // A failed ask is the existing "could not be read" answer (the editor greys out with the reason), never a quiet "off".
-      const w = watchedCall(sessionId, 'session:get-meta', {}, (r) => ({ tags: [], note: '', supported: true, unreadable: watchFailureText(r) })); if (w) return w as any;
       const store = getConversationStore();
       const resolved = ops().sessionIdMap.get(sessionId) || sessionId;
       // `unreadable` is not "none": a blank would become the baseline for a note write and lose the
@@ -726,10 +718,13 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({ name: IPC.SESSION_NAMING_GET, kind: 'handle', handler: () => ops().naming.get() as any }),
   defineChannel({ name: IPC.SESSION_NAMING_SET, kind: 'handle', handler: ({ value }) => ops().naming.set(value) as any }),
   defineChannel({ name: IPC.SESSION_NAMING_TITLE, kind: 'handle', handler: ({ sessionId, fallback }) => ops().naming.title(String(sessionId ?? ''), String(fallback ?? '')) as any }),
-  defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', peerAllowed: true, scope: 'session', handler: async ({ sessionId, title }, ctx) => {
-    // Destin, watching deck W-13, 2026-12-07: full parity. Renaming a watched chat renames it on the device running it (which tells every device through the control log); this device keeps no record of its own.
-    const w = watchedCall(sessionId, 'session-naming:rename', { title: String(title ?? '') }, (r) => ({ ok: false as const, error: watchFailureText(r) }));
-    if (w) { const out = await w as { ok?: boolean; name?: string }; if (out?.ok && typeof out.name === 'string') remoteChats()?.noteRenamed(String(sessionId), out.name); return out as any; }
+  defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', peerAllowed: true, scope: 'session',
+    // a watched chat is renamed on the device running it (which tells every device through the control log); this device keeps no record of its own
+    watched: forwarded(({ title }: { sessionId: string; title: string }) => ({ title: String(title ?? '') }), (r) => ({ ok: false as const, error: watchFailureText(r) }), (result, { sessionId }) => {
+      const out = result as { ok?: boolean; name?: string } | undefined;
+      if (out?.ok && typeof out.name === 'string') remoteChats()?.noteRenamed(String(sessionId), out.name);
+    }),
+    handler: async ({ sessionId, title }, ctx) => {
     const out = await ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as { ok?: boolean; name?: string };
     if (out?.ok && typeof out.name === 'string') { const failed = await mirrorToControlLog(ctx, String(sessionId ?? ''), { rename: out.name }); if (failed) return failed as any; }
     return out as any;

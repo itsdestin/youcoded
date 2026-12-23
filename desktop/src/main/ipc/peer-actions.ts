@@ -1,11 +1,14 @@
 // peer-actions.ts — the calls only a PAIRED DEVICE makes of the device that runs a chat (Destin, watching deck W-13: full parity), and the read of what that device offers.
 // Each is a named call with a closed shape (mesh/watch/policy.ts); the running device puts in its own session id and checks every choice against its OWN lists.
 // `remoteAllowed:false`: a phone has never been able to do these, and the phone-open list is Destin's to change (channel-table.ts lets a peer past that line).
+import { isClaudeCode } from '../../shared/session-capabilities';
 import { IPC } from '../../shared/backend-contract';
-import { claudeModels, noModels, nativeModels, type HostModels, type HostModes } from '../host-models';
+import { claudeModels, noModels, nativeModels, type HostModels, type HostModes, antigravityModels } from '../host-models';
 import { defineChannel } from './channel-def';
-import { meshMoveHold, movingWords, sessionOpsWhenReady } from './session';
+import { sessionOpsWhenReady } from './session';
+import { movingWords } from './watched';
 import { findChannel } from './channel-table';
+import { byKind, meshKindOf } from '../../shared/mesh-chat-kind';
 
 export type { HostModels } from '../host-models';
 
@@ -14,12 +17,13 @@ const DRAFT_REFUSED = { status: 'refused' as const, reason: 'draft-in-terminal',
 export const peerActionChannels = [
   // One press of Claude Code's mode cycle (Shift+Tab), made by THIS device the way its own screen makes it. Never raw keys from the other device: it names the step, this device types it.
   defineChannel({
-    name: IPC.MODE_CYCLE, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session',
+    name: IPC.MODE_CYCLE, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session', watched: 'watch-call',
+    holdWhileMoving: { answer: (to) => ({ status: 'refused' as const, reason: 'moving', message: movingWords(to) }) },
     handler: async ({ sessionId }, ctx) => {
-      { const moving = meshMoveHold(sessionId); if (moving) return { status: 'refused' as const, reason: 'moving', message: movingWords(moving) }; }
       const ops = await sessionOpsWhenReady(ctx);
       const info = ops.sessionManager.getSession(sessionId);
-      if (!info || info.provider === 'native' || info.provider === 'shell') return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no mode to step through.' };
+      // WHY a positive test: "not the assistant, not a shell" let an Antigravity chat take Claude Code's keystrokes
+      if (!info || !isClaudeCode(info.provider)) return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no mode to step through.' };
       // the window's own guard (App.cyclePermission): while a Claude Code pop-up or question holds the keyboard, Shift+Tab would go to IT, so nothing is typed
       if (ops.screens && ops.screens.queueInputBlock(sessionId) !== null) return { status: 'refused' as const, reason: 'keyboard-busy', message: 'Claude Code is waiting for an answer on the device running this chat, so the mode was not changed.' };
       // A half-typed draft in this device's terminal would get the command appended and submitted: refuse (the prompt answerer's own "draft-in-terminal" rule).
@@ -37,12 +41,12 @@ export const peerActionChannels = [
   }),
   // /fast and /effort: the running device types the command itself (the same guard as the mode step) and records the setting for THAT CHAT in its own per-chat file (chat-modes.ts), which its own picker reads; the Mesh bridge then carries it to the other devices.
   defineChannel({
-    name: IPC.MODE_SET, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session',
+    name: IPC.MODE_SET, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session', watched: 'watch-call',
+    holdWhileMoving: { answer: (to) => ({ status: 'refused' as const, reason: 'moving', message: movingWords(to) }) },
     handler: async ({ sessionId, setting, value }, ctx) => {
-      { const moving = meshMoveHold(sessionId); if (moving) return { status: 'refused' as const, reason: 'moving', message: movingWords(moving) }; }
       const ops = await sessionOpsWhenReady(ctx);
       const info = ops.sessionManager.getSession(sessionId);
-      if (!info || info.provider === 'native' || info.provider === 'shell') return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no such setting.' };
+      if (!info || !isClaudeCode(info.provider)) return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no such setting.' };
       if (ops.screens && ops.screens.queueInputBlock(sessionId) !== null) return { status: 'refused' as const, reason: 'keyboard-busy', message: 'Claude Code is waiting for an answer on the device running this chat, so the setting was not changed.' };
       // A half-typed draft in this device's terminal would get the command appended and submitted: refuse (the prompt answerer's own "draft-in-terminal" rule).
       if (ops.screens && ops.screens.boxDraft(sessionId) !== '') return DRAFT_REFUSED;
@@ -52,13 +56,15 @@ export const peerActionChannels = [
     },
   }),
   defineChannel({
-    name: IPC.MODELS_AVAILABLE, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session',
+    name: IPC.MODELS_AVAILABLE, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session', watched: 'watch-call',
     handler: async ({ sessionId }, ctx): Promise<HostModels> => {
       const ops = await sessionOpsWhenReady(ctx);
       const info = ops.sessionManager.getSession(sessionId);
       if (!info) return noModels();
+      const kind = meshKindOf(info.provider);
+      if (byKind(kind, { 'claude-code': false, native: false, antigravity: true })) return antigravityModels(ctx.runtime);
       // WHY the lists come from host-models.ts: "Move to <device>" asks the same function, so the picker and a move can never disagree about what this device has.
-      if (info.provider !== 'native') return { ...claudeModels(), modes: (await findChannel(IPC.MODES_GET)?.handler({ sessionId }, ctx)) as HostModes ?? undefined };
+      if (byKind(kind, { 'claude-code': true, native: false, antigravity: false })) return { ...claudeModels(), modes: (await findChannel(IPC.MODES_GET)?.handler({ sessionId }, ctx)) as HostModes ?? undefined };
       const sessions = (await ctx.runtime?.nativeHost.listAsync()) ?? [];
       const row = (sessions as Array<{ sessionId?: string; binding?: { providerId?: string; modelId?: string } }>).find((x) => x?.sessionId === sessionId);
       const b = row?.binding;

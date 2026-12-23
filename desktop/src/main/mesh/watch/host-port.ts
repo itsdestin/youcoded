@@ -25,7 +25,7 @@ export interface HostPortDeps {
 }
 
 /** What this device offers for a chat's model (its own `models:available` answer). */
-interface HostModels { claudeAliases?: string[]; native?: Array<{ providerId: string; modelId: string }> }
+interface HostModels { provider?: string; claudeAliases?: string[]; native?: Array<{ providerId: string; modelId: string }> }
 /** WHY a failed read is its own answer (not "no models"): a device that could not be asked has not said it lacks the model, so the caller refuses `host-error` ("could not be reached"), never `model-not-available`. */
 async function hostModels(app: MeshHostApp, peer: PeerContext, sessionId: string): Promise<HostModels | null> {
   let m: unknown;
@@ -38,6 +38,8 @@ async function hostHasClaudeModel(app: MeshHostApp, peer: PeerContext, sessionId
 }
 async function hostHasNativeModel(app: MeshHostApp, peer: PeerContext, sessionId: string, b: { providerId: string; modelId: string }): Promise<boolean> {
   const m = await hostModels(app, peer, sessionId);
+  // An empty model = an Antigravity level or mode change (policy.ts): only for a chat that really is Antigravity's here.
+  if (b.modelId === '') return m?.provider === 'antigravity';
   return !!m?.native?.some((x) => x.providerId === b.providerId && x.modelId === b.modelId);
 }
 
@@ -155,7 +157,11 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
           return { sessionId: id, binding: b, ...(p.summarize === undefined ? {} : { summarize: p.summarize }) };
         },
         'models:available': () => ({ sessionId: id }),
-        'native:set-permission-mode': () => ({ sessionId: id, mode: p.mode }),
+        // WHY by the chat's kind: these are the assistant's modes; an Antigravity chat's mode is agy's own and changes through switch-model
+        'native:set-permission-mode': async () => {
+          if ((await hostModels(s.app, peer, id))?.provider === 'antigravity') throw Object.assign(new Error('bad-request'), { refusal: 'bad-request' });
+          return { sessionId: id, mode: p.mode };
+        },
         'native:get-permission-mode': () => ({ sessionId: id }),
         'mode:cycle': () => ({ sessionId: id }),
         'mode:set': () => ({ sessionId: id, setting: p.setting, value: p.value }),

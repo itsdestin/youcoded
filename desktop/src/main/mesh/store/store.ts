@@ -49,6 +49,7 @@ import type { VState } from './vstate';
 import { readMeta, readScrubMark, lineVerifies } from './versionfiles';
 import { buildFork, clearForkFiles } from './fork';
 import { BodyTools, Damaged, NeedsRebuild, chunkPathOf, nextNumbered, type BatchState, type RebuildResult, type SumFacts } from './recovery';
+import { isMeshChatKind } from '../../../shared/mesh-chat-kind';
 
 export type { VersionId, StoreOptions, VersionMeta, Head, AppendResult, Summary, VerifyReport, ScrubReport } from './types';
 
@@ -189,7 +190,7 @@ export class ChatStore {
     return this.guard(() => {
       const key = this.keyOf(version);
       if (typeof meta.chatId !== 'string' || meta.chatId.length === 0 || meta.chatId.length > 1024) throw new StoreError('bad-argument', 'chatId');
-      if (meta.runtime !== 'claude-code' && meta.runtime !== 'native') throw new StoreError('bad-argument', 'runtime');
+      if (!isMeshChatKind(meta.runtime)) throw new StoreError('bad-argument', 'runtime');
       return this.exclusive(() => this.mutate(key, async () => {
         const dir = this.vdir(key);
         // WHY (restructure): a retired id is never registered or refilled again; the caller uses a new id

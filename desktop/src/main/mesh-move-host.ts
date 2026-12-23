@@ -6,6 +6,7 @@ import type { MoveHostApp } from './mesh/move-bridge';
 import { meshHost } from './mesh/watch/app-bridge';
 import { resolveChatModel, type HostModels } from './host-models';
 import type { ModelBinding } from '../shared/provider-types';
+import { kindOfChatId, providerOfKind, byKind, type MeshChatKind } from '../shared/mesh-chat-kind';
 
 export interface MoveHostDeps {
   /** Is a live Claude Code session already resuming this conversation (started by this device's own window, perhaps not yet registered as the chat's session)? */
@@ -20,13 +21,13 @@ export interface MoveHostDeps {
   /** The window that owns a session (null: none, a phone's, or unknown). */
   ownerOf(sessionId: string): number | null;
   /** The app's own session start with no window attached (what a phone's session:create runs): the session belongs to the primary window as a background tab, no focus taken. */
-  createSession(opts: { name: string; cwd: string; skipPermissions: boolean; provider: 'claude' | 'native'; resumeSessionId: string; model?: string; binding?: ModelBinding; meshStart: true; talkOnly?: { transcriptCwd: string | null }; contextNote?: string }): Promise<unknown>;
+  createSession(opts: { name: string; cwd: string; skipPermissions: boolean; provider: 'claude' | 'native' | 'antigravity'; resumeSessionId: string; model?: string; binding?: ModelBinding; meshStart: true; talkOnly?: { transcriptCwd: string | null }; contextNote?: string }): Promise<unknown>;
   /** The permission mode a live session is in right now (null: unknown). */
   modeOf?(sessionId: string): string | null;
   /** The provider id a live assistant session runs on (null: none or not an assistant chat). */
   providerOf(sessionId: string): string | null;
   /** THIS device's own list of models for that kind of chat: the same function the watching model picker's `models:available` answers from (host-models.ts). */
-  modelsFor(runtime: string): Promise<HostModels>;
+  modelsFor(runtime: MeshChatKind): Promise<HostModels>;
   /** The scratch folder a talk-only chat runs in (created if needed): ONE shared folder for every talk-only chat, `<userData>/talk-only/shared`, inside the app's own data folder (the chat id is ignored). Never the person's home folder. */
   talkOnlyDir?(chat: string): Promise<string>;
   /** Resolves false when the session just started for this conversation exited before it was up (main/first-start.ts). */
@@ -47,8 +48,9 @@ export function signInForTakeover(s: { state: string; expired?: boolean }): stri
 export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
   const sessionOf = (chat: string): string | null => meshHost()?.sessionIdForChat(chat) ?? null;
   // WHY one function for both the start check and the takeover (two-computer run 3: three different routes took a chat over on a device with no Claude sign-in): the assistant's own providers carry their own sign-in, so only a Claude chat is asked.
-  const signInRefusal = async (runtime: string): Promise<'signed-out' | 'claude-missing' | null> => {
-    if (runtime === 'native') return null;
+  const signInRefusal = async (runtime: MeshChatKind): Promise<'signed-out' | 'claude-missing' | null> => {
+    // (the assistant's providers are checked by the model match; Antigravity's sign-in when agy starts)
+    if (byKind(runtime, { 'claude-code': false, native: true, antigravity: true })) return null;
     const state = await d.claudeSignIn();
     // WHY two answers: "not signed in" with a Sign in button is untrue when Claude Code is not there at all
     if (state === 'not-installed') return 'claude-missing';
@@ -79,6 +81,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       // WHY one model check for every kind of chat: the target's OWN list (host-models.ts) decides, so a move is refused `model-missing` exactly when the model picker of a watching device would not offer the chat's model.
       // An assistant ("native") chat is started on the SAME provider and model it ran on, when this device has that pair: the person asked for this by tapping Move and confirming, and the resume-time picker's rule
       // ("never auto-launch a binding", App.tsx) exists so a chat never starts on a stale or absent model, which this exact-match check against the target's list also prevents.
+      // (an Antigravity chat keeps its model in its own saved file, and agy picks it up)
       if (!resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model, a.provider).ok) return 'model-missing';
       return null;
     },
@@ -87,24 +90,26 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     async startSession(a) {
       if (sessionOf(a.chat)) return true;
       // WHY (live bug: a second process on one conversation was possible): this device's own window may have started the chat a moment ago and not yet been registered as its session. Never start a second one beside it.
-      if (a.runtime !== 'native' && d.startingFor?.(a.sessionId)) return false;
+      if (byKind(a.runtime, { 'claude-code': true, native: false, antigravity: false }) && d.startingFor?.(a.sessionId)) return false;
       // WHY the folder is checked again HERE (talk-only engine): a start with no project folder is either talk-only (asked for by name) or refused. It never falls back to the home folder, and a native chat never
       // starts a fresh empty copy of itself under the same id (session-manager.ts meshStart; ipc-handlers.ts).
       if (!a.talkOnly) {
         if (!a.cwd) return false;
         try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return false; } catch { return false; /* benign: the project folder is gone; the caller leaves the chat this device's and not running */ }
       }
+      if (a.talkOnly && byKind(a.runtime, { 'claude-code': false, native: false, antigravity: true })) return false; // agy cannot run without files
       const picked = resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model, a.provider);
       if (!picked.ok) return false; // the device lost the model between the check and the start: the chat stays this device's and starts when someone opens it
-      const native = a.runtime === 'native';
+      const provider = providerOfKind(kindOfChatId(a.chat));
       try {
         // WHY the scratch folder is made inside the try: a failure to make it is a failed start, like any other, never a start in the wrong folder
         if (a.talkOnly && !d.talkOnlyDir) return false; // no scratch folder to run in: a talk-only start is refused, never run somewhere else
         const cwd = a.talkOnly ? await d.talkOnlyDir!(a.chat) : a.cwd!;
-        await d.createSession({ name: path.basename(a.cwd ?? cwd) /* WHY the project's name even when talk-only: no new words on the tab; a resumed chat takes its stored title anyway */, cwd, skipPermissions: false, provider: native ? 'native' : 'claude', resumeSessionId: a.sessionId, meshStart: true, ...(a.talkOnly ? { talkOnly: { transcriptCwd: a.cwd } } : {}), ...(a.note ? { contextNote: a.note } : {}), ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) });
+        await d.createSession({ name: path.basename(a.cwd ?? cwd) /* WHY the project's name even when talk-only: no new words on the tab; a resumed chat takes its stored title anyway */, cwd, skipPermissions: false, provider, resumeSessionId: a.sessionId, meshStart: true, ...(a.talkOnly ? { talkOnly: { transcriptCwd: a.cwd } } : {}), ...(a.note ? { contextNote: a.note } : {}), ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) });
       } catch { return false; /* benign: the caller logs that the chat did not start and leaves it this device's */ }
       // WHY: see first-start.ts. A program that exits at once is answered "cannot start", so the chat goes back.
-      const up = native ? true : await d.cameUp?.(a.sessionId);
+      // (only Claude Code comes up after its start returns)
+      const up = byKind(a.runtime, { 'claude-code': false, native: true, antigravity: true }) ? true : await d.cameUp?.(a.sessionId);
       if (up === false) return false;
       // WHY true with no session: it was closed on purpose while starting; "false" would reopen it on the device it left
       if (up === 'closed') return true;

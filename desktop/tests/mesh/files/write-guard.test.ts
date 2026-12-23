@@ -17,7 +17,7 @@ describe('writing a file into the project folder', () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-outside-'));
     fs.symlinkSync(outside, path.join(a.root, 'sub'));
     const oid = w.git('A', ['rev-parse', 'refs/heads/main:note.txt']);
-    await expect((a.project as any).writeBlob('sub/x.txt', oid, '100644')).rejects.toThrow(/not a plain folder/);
+    expect(await (a.project as any).put('sub/x.txt', { oid, mode: '100644' }, '', false, [])).toBe('blocked');
     expect(fs.readdirSync(outside)).toEqual([]);
     fs.rmSync(outside, { recursive: true, force: true });
   });

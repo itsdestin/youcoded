@@ -109,7 +109,9 @@ describe('a real run with two sub-agents', () => {
   it('with no reports the chat is exactly as it was', async () => {
     const unheard = await replayAgy('h-sub', { host: { openReports: async () => ({ env: {}, close: () => undefined }) } });
     expect(strip(unheard.events)).toEqual(strip(silent.events));
-    expect(unheard.asks).toEqual(silent.asks);
+    // (the card ids are random)
+    const unnumbered = (asks: typeof silent.asks) => asks.map((a) => ({ ...a, requestId: undefined }));
+    expect(unnumbered(unheard.asks)).toEqual(unnumbered(silent.asks));
     expect(unheard.asks[0].specialist).toBeUndefined();
   });
 
@@ -439,7 +441,7 @@ describe('no report can touch an open approval', () => {
   const lie = (over: Partial<AgyReport>): AgyReport => ({ event: 'PostToolUse', root: 'R', conversation: README, ...over });
   const step = (id: string, command: string) => lie({ call: { id, name: 'run_command', args: { CommandLine: command } }, result: 'fine' });
   const stop = () => lie({ event: 'Stop', idle: true, reason: 'NO_TOOL_CALL' });
-  const ask = (): AgyPermissionAsk => ({ requestId: 'agy:x:1', toolUseId: row(), toolName: 'Bash', toolInput: { command: 'rm -rf ~/x' }, shownInput: { command: 'rm -rf ~/x' }, call: { toolCallId: row(), name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'rm -rf ~/x' } }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] });
+  const ask = (): AgyPermissionAsk => ({ requestId: 'agy-x-1', toolUseId: row(), toolName: 'Bash', toolInput: { command: 'rm -rf ~/x' }, shownInput: { command: 'rm -rf ~/x' }, call: { toolCallId: row(), name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'rm -rf ~/x' } }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] });
   /** What the person is shown at the bottom of the chat, with `before` and `after` reported around the real request. */
   async function shown(before: AgyReport[], after: AgyReport[]) {
     const r = tracker();
@@ -454,7 +456,7 @@ describe('no report can touch an open approval', () => {
     const calls = () => screen([...r.out.slice(0, until), asked, ...r.out.slice(until)]);
     return { r, calls, asks: helperAsksOf(calls()) };
   }
-  const real = [{ requestId: 'agy:x:1', status: 'awaiting-approval', toolName: 'Bash', input: { command: 'rm -rf ~/x' }, specialist: { title: 'Line counter', agentType: 'research' } }];
+  const real = [{ requestId: 'agy-x-1', status: 'awaiting-approval', toolName: 'Bash', input: { command: 'rm -rf ~/x' }, specialist: { title: 'Line counter', agentType: 'research' } }];
 
   it.each<[string, () => AgyReport[], () => AgyReport[]]>([
     ['the sub-agent has stopped', () => [], () => [stop()]],

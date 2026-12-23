@@ -59,9 +59,6 @@ export async function hasOriginRemote(root: string): Promise<boolean> {
   } catch { /* benign: no readable config means no remote to find */ return false; }
 }
 
-/** A hidden history at `root` that the older sync made: it has an `origin` remote. (A history with no marker and no remote is only "not known to be mesh's"; the caller decides.) */
-export async function isOlderSyncHistory(root: string): Promise<boolean> { return hasOriginRemote(root); }
-
 /** The newest older-sync history the Mesh set aside in this folder that still knows its GitHub repository (`sync.old-<time>.git`), or null. */
 export async function newestSetAside(root: string): Promise<string | null> {
   const dir = path.join(root, '.youcoded');
@@ -74,16 +71,17 @@ export async function newestSetAside(root: string): Promise<string | null> {
 }
 
 /**
- * GOING BACK to the older GitHub sync (the switch-over's rollback, or the Mesh switched off): put the Mesh's history aside and the older one back in its place. WHY: what changed since the switch is then
+ * GOING BACK to the older GitHub sync (the Mesh switched off): put the Mesh's history aside and the older one back in its place. WHY: what changed since the switch is then
  * ordinary edits and deletions against what GitHub last saw. Run on the Mesh's history instead, the older sync would combine two unrelated histories and bring deleted files and old text back.
  * Nothing is removed. Safe to run again after a stop half way: the Mesh's marker is moved last, and only its presence starts this. A folder the Mesh never took over from the older sync is left alone.
  */
 export async function takeBackFromMesh(root: string): Promise<boolean> {
   if (!(await hasMeshMarker(root))) return false;
   const dir = path.join(root, '.youcoded');
-  const older = await newestSetAside(root);
-  // (no older history but `sync.git` has an origin: a run that stopped after putting it back)
-  if (!older && !(await hasOriginRemote(root))) return false;
+  // WHY asked first: `sync.git` with an origin is the older history already back (a run that stopped before the marker moved). Only the marker is left to move; an earlier one still set aside is stale.
+  const restored = await hasOriginRemote(root);
+  const older = restored ? null : await newestSetAside(root);
+  if (!older && !restored) return false;
   const aside = path.join(dir, `mesh-aside-${Date.now()}`);
   await fs.promises.mkdir(aside, { recursive: true });
   const move = (from: string, to: string): Promise<void> => fs.promises.rename(from, to).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });

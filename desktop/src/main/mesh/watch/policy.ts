@@ -148,6 +148,19 @@ function promptAnswer(p: unknown): Obj | null {
   }
   return null;
 }
+/** A model pick: a provider and a model. An Antigravity chat's screen also changes its thinking level or its mode through this call, with an
+ *  EMPTY model and exactly one of the two, as one short word (the running device checks it against what agy offers). */
+const AGY_CHOICE = /^[A-Za-z0-9_-]{1,40}$/;
+function bindingOf(b: Obj): Obj | null {
+  if (!shortText(b.providerId, 128)) return null;
+  if (onlyKeys(b, ['providerId', 'modelId'])) return shortText(b.modelId, 256) ? { providerId: b.providerId, modelId: b.modelId } : null;
+  if (b.providerId !== 'antigravity' || b.modelId !== '') return null;
+  for (const key of ['effort', 'mode'] as const) {
+    const v = b[key];
+    if (onlyKeys(b, ['providerId', 'modelId', key]) && typeof v === 'string' && AGY_CHOICE.test(v)) return { providerId: 'antigravity', modelId: '', [key]: v };
+  }
+  return null;
+}
 const verdictOf = (v: unknown): PeerVerdict => (v ? { ok: true, payload: v } : { ok: false, refusal: 'bad-request' });
 const emptyCall = (p: unknown): PeerVerdict => (plain(p) && Object.keys(p).length === 0 ? { ok: true, payload: {} } : { ok: false, refusal: 'bad-request' });
 const idCall = (key: string) => (p: unknown): PeerVerdict => (plain(p) && onlyKeys(p, [key]) && typeof p[key] === 'string' && ITEM_ID.test(p[key] as string) ? { ok: true, payload: { [key]: p[key] } } : { ok: false, refusal: 'bad-request' });
@@ -184,9 +197,10 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
   // read-only: the chat's tags, pin, complete and note as the RUNNING device holds them (a watcher has no record of its own to read)
   'session:get-meta': emptyCall,
   'native:switch-model': (p) => {
-    if (!plain(p) || !onlyKeys(p, ['binding', 'summarize']) || !plain(p.binding) || !onlyKeys(p.binding, ['providerId', 'modelId']) || !shortText(p.binding.providerId, 128) || !shortText(p.binding.modelId, 256)) return { ok: false, refusal: 'bad-request' };
+    if (!plain(p) || !onlyKeys(p, ['binding', 'summarize']) || !plain(p.binding)) return { ok: false, refusal: 'bad-request' };
     if (p.summarize !== undefined && typeof p.summarize !== 'boolean') return { ok: false, refusal: 'bad-request' };
-    return { ok: true, payload: { binding: { providerId: p.binding.providerId, modelId: p.binding.modelId }, ...(p.summarize === undefined ? {} : { summarize: p.summarize }) } };
+    const binding = bindingOf(p.binding);
+    return binding ? { ok: true, payload: { binding, ...(p.summarize === undefined ? {} : { summarize: p.summarize }) } } : { ok: false, refusal: 'bad-request' };
   },
   'native:set-permission-mode': (p) => (plain(p) && onlyKeys(p, ['mode']) && (p.mode === 'ask' || p.mode === 'auto-edit' || p.mode === 'full-auto') ? { ok: true, payload: { mode: p.mode } } : { ok: false, refusal: 'bad-request' }),
   'native:get-permission-mode': emptyCall,

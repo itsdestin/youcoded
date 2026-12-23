@@ -30,6 +30,7 @@ import { flushSessionToSpace, getConversationStore, localJsonlPath, startConvers
 import { IPC } from '../src/shared/types';
 import { NEW_SESSION, RESUMING_NATIVE } from '../src/shared/session-title';
 import { bootPreload } from './helpers/preload-vm';
+import { setActiveMeshUi } from '../src/main/mesh/active';
 
 const CHAT = 'chat-under-test';
 let dir: string;
@@ -154,6 +155,25 @@ describe('Resume on Next Launch', () => {
     expect(failed).toBeTruthy();
     expect(welcomeBack.track).toHaveBeenCalledWith(CHAT, CHAT, 'antigravity', false, expect.any(String));
     expect(welcomeBack.untrack).toHaveBeenCalledWith(CHAT);
+  });
+});
+
+describe('an Antigravity chat with the Mesh on', () => {
+  // A stand-in Mesh that writes down every question it is asked: reopening one asks what an assistant chat's reopening asks.
+  afterEach(() => setActiveMeshUi(null));
+  const standIn = (answers: Record<string, unknown>, asked: unknown[][]) => setActiveMeshUi(new Proxy({}, { get: (_t, name) => (name === 'then' ? undefined : (...args: unknown[]) => { asked.push([String(name), ...args]); return Promise.resolve(answers[String(name)] ?? null); }) }) as never);
+
+  it('is reopened only after asking whether another device has it, under its own kind of id', async () => {
+    const asked: unknown[][] = [];
+    standIn({}, asked);
+    const { failed } = await openChat({ resume: { agySessionId: null, via: 'resume' as const, cwd: '/tmp' } });
+    expect(failed).toBeUndefined();
+    expect(asked[0]).toEqual(['chatElsewhere', 'antigravity', CHAT]);
+  });
+
+  it('is not started here while another device has it', async () => {
+    standIn({ chatElsewhere: `antigravity:${CHAT}` }, []);
+    await expect(openChat({ resume: { agySessionId: null, via: 'resume' as const, cwd: '/tmp' } })).rejects.toThrow(`mesh-chat-elsewhere:antigravity:${CHAT}`);
   });
 });
 

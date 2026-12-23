@@ -46,7 +46,7 @@ describe('when side files are asked for', () => {
     expect(fs.readFileSync(task(w.b), 'utf8')).toContain('pending');
   }, 60_000);
 
-  it('a phone only learns what there is, until the chat is opened; an older chat waits too, unless this computer keeps old chats or is the super-host', async () => {
+  it('a phone only learns what there is, until the chat is opened; an older chat waits too, unless this computer keeps old chats', async () => {
     const w = world();
     const phone = home(); const P = w.device(B_HEX, phone, { phone: true });
     await P.sweep();
@@ -60,17 +60,20 @@ describe('when side files are asked for', () => {
     expect((await P.status(CC_CHAT)).state).toBe('here');
 
     w.chats[0].lastUsedMs = Date.now() - 31 * DAY;
-    const plain = home(); const Q = w.device(B_HEX, plain);
+    const plain = home(); let keep = false; const Q = w.device(B_HEX, plain, { keepsOld: async () => keep });
     await Q.sweep();
     expect(fs.existsSync(side(plain, 'subagents/agent-a1.jsonl'))).toBe(false);
     expect(await Q.keepsOldChats()).toBe(false);
-    await Q.setKeepOldChats(true);
+    keep = true; Q.keepOldChanged(true);                                 // turning it on starts fetching by itself
     await Q.sweep(); await Q.placeHere(CC_CHAT);
     expect(fs.existsSync(side(plain, 'subagents/agent-a1.jsonl'))).toBe(true);
-    const hosty = home(); const S = w.device(B_HEX, hosty, { superHost: () => B_HEX });
-    expect(await S.keepsOldChats()).toBe(true);
-    await S.sweep(); await S.placeHere(CC_CHAT);
-    expect(fs.existsSync(side(hosty, 'subagents/agent-a1.jsonl'))).toBe(true);
+    keep = false; Q.keepOldChanged(false);                               // off: nothing more is fetched, and nothing saved is deleted
+    w.chats[0].stamp = 'later';
+    const added = path.join(w.a.projects, PROJECT, CC_ID, 'tool-results', 'new.txt'); fs.writeFileSync(added, 'new');
+    const sent = w.l.sent.length;
+    await Q.sweep();
+    expect(w.l.sent.length, 'nothing asked for').toBe(sent);
+    expect(fs.existsSync(side(plain, 'subagents/agent-a1.jsonl'))).toBe(true);
   }, 60_000);
 
   it('a move goes on without the files when the old computer is off, and they arrive later without touching newer ones', async () => {
@@ -111,7 +114,7 @@ describe('when side files are asked for', () => {
     const w = world(); const na = home(); nativeChat(na); const kept = home(); const late = home();
     w.chats.splice(0, 1, { chat: NATIVE_CHAT, host: A_HEX, stamp: '1', lastUsedMs: 0 });
     const C_HEX = Buffer.alloc(16, 3).toString('hex');
-    w.device(A_HEX, na); const S = w.device(B_HEX, kept, { superHost: () => B_HEX });
+    w.device(A_HEX, na); const S = w.device(B_HEX, kept, { superHost: () => B_HEX, keepsOld: async () => true });
     await S.sweep();                                   // the helper records come too
     await S.placeHere(NATIVE_CHAT);
     expect(fs.existsSync(path.join(kept.sessions, PROJECT, 'parent-1.delegations.json'))).toBe(true);

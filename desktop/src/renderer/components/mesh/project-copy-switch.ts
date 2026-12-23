@@ -15,6 +15,7 @@ import { chatIdOf, type SessionChatInfo } from './session-chat';
 import { reportFailure } from '../../utils/report-failure';
 import type { SessionChatState } from '../../state/chat-types';
 import { HISTORY_EXPAND_PROMPT_ID } from '../../state/chat-types';
+import { byKind, meshKindOf } from '../../../shared/mesh-chat-kind';
 
 /** Is anything in progress in this tab that closing it would cut? (review S4: the real state fields) */
 // WHY these questions do not count (Z1, live run 18: the switch sat 126 s behind the restricted chat's own "Trust this folder?"): Claude Code asks them only BEFORE a session starts, so while one is unanswered nothing
@@ -143,7 +144,7 @@ export async function runSwitch(chat: string, d: SwitchDeps): Promise<void> {
     const tab = (await d.tabs()).find((s) => chatIdOf(s) === chat);
     // nothing to switch: the chat is not open here, it already runs in the real project, or another window holds it
     if (!tab || !tab.projectNotHere || !d.owns(tab.id)) { setSwitching(chat, undefined); return 'done'; }
-    if (tab.provider === 'native') { setSwitching(chat, 'manual'); return 'done'; }
+    if (byKind(meshKindOf(tab.provider), { 'claude-code': false, native: true, antigravity: true })) { setSwitching(chat, 'manual'); return 'done'; }
     // WHY only when something really is in progress (D4: the live run said "still replying" with no reply running, while the engine was merely being asked): the sentence is true only then
     if (d.busy(tab.id)) setSwitching(chat, 'waiting-reply'); else setSwitching(chat, 'switching');
     if ((await untilIdle(tab.id, d)) === 'gone') { setSwitching(chat, undefined); return 'done'; }

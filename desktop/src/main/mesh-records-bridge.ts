@@ -20,6 +20,7 @@ import { cleanedSetting, projectKey, recordIdOf, scopeOfKey, tagKey, type Settin
 import { PAGES_DIR } from './pages/pages-store';
 import { applyChatModes, chatModesOf, EFFORT_VALUES, type ChatModes } from './chat-modes';
 import type { ConversationStore } from './conversations/conversation-store';
+import { meshKindOf, providerOfKind, isMeshChatKind } from '../shared/mesh-chat-kind';
 
 /** The part of the running Mesh this file uses (MeshDevicesUi satisfies it; a test passes a double). */
 export interface RecordsMesh {
@@ -58,10 +59,11 @@ export interface RecordsBridgeDeps {
   refreshed?: (what: 'tags' | 'projects' | 'notes' | 'flags', detail?: { sessionId: string; note?: string; flag?: string; value?: boolean }) => void;
 }
 
-const chatParts = (chat: string): { provider: 'claude' | 'native'; id: string } | null => {
+const RECORD_PROVIDERS = ['claude', 'native', 'antigravity'] as const;
+const chatParts = (chat: string): { provider: (typeof RECORD_PROVIDERS)[number]; id: string } | null => {
   const i = chat.indexOf(':'); if (i < 1) return null;
   const rt = chat.slice(0, i); const id = chat.slice(i + 1);
-  return id && (rt === 'claude-code' || rt === 'native') ? { provider: rt === 'native' ? 'native' : 'claude', id } : null;
+  return id && isMeshChatKind(rt) ? { provider: providerOfKind(rt), id } : null;
 };
 const asBool = (v: SettingValue | undefined): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
 const asText = (v: SettingValue | undefined): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -197,9 +199,9 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
     }
     // notes: only for a chat the Mesh already knows (a note must never be what makes the Mesh list a chat)
     const store = d.store();
-    if (store) for (const provider of ['claude', 'native'] as const) for (const rec of await store.list(provider)) {
+    if (store) for (const provider of RECORD_PROVIDERS) for (const rec of await store.list(provider)) {
       if (!rec.note) continue;
-      const key = `${provider === 'native' ? 'native' : 'claude-code'}:${rec.id}`;
+      const key = `${meshKindOf(provider)}:${rec.id}`;
       if (!(await mesh.knowsChat(key))) continue;
       const at = Date.parse(rec.noteUpdatedAt);
       await putField(key, await mesh.settingsOf(key), await mesh.settingTimesOf(key), { field: 'note', value: rec.note, at: Number.isNaN(at) ? 0 : at }, false);
@@ -208,8 +210,8 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   // Chats the Mesh knows whose record here carries a flag it has never heard of (set before this device had the Mesh): the same rule, at start.
   async function importChatFlags(): Promise<void> {
     const store = d.store(); if (!store) return;
-    for (const provider of ['claude', 'native'] as const) for (const rec of await store.list(provider)) {
-      if (Object.keys(rec.flags ?? {}).some(ourFlag)) await syncFlags(`${provider === 'native' ? 'native' : 'claude-code'}:${rec.id}`);
+    for (const provider of RECORD_PROVIDERS) for (const rec of await store.list(provider)) {
+      if (Object.keys(rec.flags ?? {}).some(ourFlag)) await syncFlags(`${meshKindOf(provider)}:${rec.id}`);
     }
   }
   async function importChatModes(): Promise<void> {

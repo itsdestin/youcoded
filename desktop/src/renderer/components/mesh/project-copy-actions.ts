@@ -1,6 +1,7 @@
 // project-copy-actions.ts — starting a copy, and starting it again. No screen here: the popup, the strip's Try again and the tests all call these.
 import type { MeshFetchEvent, MeshFetchFactsResult, MeshFetchFailure, MeshFetchStartResult } from '../../../shared/mesh-devices-types';
 import { abandonCopy, beginCopy, getCopy, noteCopyEvent, rememberCopyMeta } from '../../state/project-copy';
+import { byKind, kindOfChatId } from '../../../shared/mesh-chat-kind';
 
 const mesh = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 const failed = (reason: MeshFetchFailure['reason']): { ok: false; failure: MeshFetchFailure } => ({ ok: false, failure: { reason } });
@@ -51,7 +52,7 @@ export async function showChatHere(chat: string, wait: (ms: number) => Promise<v
   for (let i = 0; i < 20; i++) {
     let list: Array<{ id: string; provider?: string; resumeSessionId?: string; status?: string }> = [];
     try { list = ((await window.claude?.session?.list?.()) ?? []) as typeof list; } catch { /* benign: asked again below */ }
-    const t = list.find((x) => x.status !== 'destroyed' && (x.provider === 'native' ? x.id === id : x.resumeSessionId === id));
+    const t = list.find((x) => x.status !== 'destroyed' && byKind(kindOfChatId(chat), { 'claude-code': x.resumeSessionId === id, native: x.id === id, antigravity: x.id === id }));
     if (t) { window.dispatchEvent(new CustomEvent(SHOW_CHAT_EVENT, { detail: { info: t } })); return true; }
     await wait(500);
   }

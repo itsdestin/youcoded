@@ -15,7 +15,7 @@ import { expect } from 'vitest';
 import type { MeshService } from '../../src/main/mesh/service';
 import { serviceWorld } from './service-world';
 import { FileSwitchStorage, SwitchDriver, type Outcome } from '../../src/main/mesh/switchover/driver';
-import { compareInventories, deviceFolders, meshViewFromService, takeInventory, type Comparison, type Inventory, type Lens } from '../../src/main/mesh/switchover/inventory';
+import { compareInventories, deviceFolders, meshViewFromService, takeInventory, type Comparison, type Inventory, type Lens } from './switchover-inventory-tool';
 import { backupBranch, newBackupId } from '../../src/main/mesh/switchover/lane';
 import { ccChat } from './switchover-kit';
 

@@ -1,5 +1,6 @@
 // Consent and name-confirm for both project import flows. The folder itself MOVES, and the
 // copy says so before anything happens.
+import { useMeshPaired } from './mesh/use-mesh-paired';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Button, Callout, Dialog, FieldError, OneJobCard, OneJobLabel, OneJobText, TextInput } from './ui';
 import { plainMessage } from '../utils/ipc-error';
@@ -68,7 +69,9 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
   }, [name, busy, sourcePath, onDone]);
 
   // Shown only before the move.
-  const syncOffNote = syncEnabled === false && (
+  // WHY not for paired devices: their projects travel between them without GitHub sync, so the line would be false
+  const paired = useMeshPaired();
+  const syncOffNote = syncEnabled === false && paired === false && (
     <Callout tone="info">
       Sync is currently turned off. This project will start syncing once you turn on Sync in Settings.
     </Callout>
@@ -79,7 +82,7 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
       open
       onClose={dismiss}
       busy={busy}
-      title={doneWarnings ? 'Folder moved' : 'Move and sync this folder?'}
+      title={doneWarnings ? 'Folder moved' : 'Move files and enable sync?'}
       size="panel"
       screen="projects/turn-on-sync"
     >
@@ -113,8 +116,8 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
           </div>
           <OneJobText under>
             <p>
-              YouCoded will <span className="text-fg">move</span> <span className="break-all">{sourcePath}</span> to{' '}
-              <span className="text-fg break-all">~/YouCoded/Projects/{name.trim() || '…'}/</span> so it can sync across your devices.
+              YouCoded will move <span className="font-bold text-fg break-all">{sourcePath}</span> to{' '}
+              <span className="font-bold text-fg break-all">~/YouCoded/Projects/{name.trim() || '…'}/</span> so it can sync across your devices.
             </p>
             <p>
               The folder itself moves — anything pointing at the old location (shortcuts, open terminals, editors) will need the new path.

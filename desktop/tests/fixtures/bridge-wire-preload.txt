@@ -566,9 +566,15 @@ mesh.restoreFromGithub | invoke mesh:restore-from-github {} | = | = | =
 mesh.setBatteryAskShown#0 | invoke mesh:battery-ask-shown-set {"shown":"<undefined>"} | = | = | =
 mesh.setBatteryAskShown#1 | invoke mesh:battery-ask-shown-set {"shown":"s0"} | = | = | =
 mesh.setBatteryAskShown#2 | invoke mesh:battery-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.setCloudCaching#0 | invoke mesh:set-cloud-caching {"on":"<undefined>"} | = | = | =
+mesh.setCloudCaching#1 | invoke mesh:set-cloud-caching {"on":"s0"} | = | = | =
+mesh.setCloudCaching#2 | invoke mesh:set-cloud-caching {"on":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 mesh.setDirectAskShown#0 | invoke mesh:direct-ask-shown-set {"shown":"<undefined>"} | = | = | =
 mesh.setDirectAskShown#1 | invoke mesh:direct-ask-shown-set {"shown":"s0"} | = | = | =
 mesh.setDirectAskShown#2 | invoke mesh:direct-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.setKeepOldChats#0 | invoke mesh:set-keep-old-chats {"on":"<undefined>"} | = | = | =
+mesh.setKeepOldChats#1 | invoke mesh:set-keep-old-chats {"on":"s0"} | = | = | =
+mesh.setKeepOldChats#2 | invoke mesh:set-keep-old-chats {"on":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 mesh.staleAnswer#0 | invoke mesh:stale-answer {"device":"<undefined>","remove":"<undefined>"} | = | = | =
 mesh.staleAnswer#1 | invoke mesh:stale-answer {"device":"s0","remove":"s1"} | = | = | =
 mesh.staleAnswer#2 | invoke mesh:stale-answer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"remove":{"raw":true}} | = | = | =
