@@ -442,10 +442,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/update#download-failed', 'dialog', 'error-state'), params: { update: 'available', fail: 'update.download' }, open: ['Update now…'] },
   chat('chat/files/open/a-sent-chart', 'pane', 'viewer'),
   chat('chat/files/open/a-sent-diagram', 'pane', 'viewer'),
-  chat('chat/files/open/a-sent-pdf', 'pane', 'viewer'),
-  chat('chat/files/open/a-sent-plan', 'pane', 'viewer', 'office'),
+  { ...chat('chat/files/open/a-sent-pdf', 'pane', 'viewer'), waitMs: 3000 },
+  { ...chat('chat/files/open/a-sent-plan', 'pane', 'viewer', 'office'), waitMs: 3000 },
   chat('chat/files/edit/a-sent-plan', 'pane', 'viewer', 'office'),
-  chat('chat/files/open/a-launch-brief', 'pane', 'viewer'),
+  { ...chat('chat/files/open/a-launch-brief', 'pane', 'viewer'), waitMs: 3000 },
   { ...chat('chat/files/open/a-launch-brief#collapsed-comments', 'pane', 'viewer'),
     open: ['Comments 3', 'Shrink panel',
       { do: 'hover', target: { role: 'clickable', label: 'Beta opens to 500 customers on March 10' } }],
@@ -466,7 +466,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/files/versions#missing', 'dialog', 'viewer'), params: { versions: 'missing' } },
   { ...chat('chat/files/versions#restore-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.restoreVersion' }, open: ['Restore'] },
   { ...chat('chat/files/versions#load-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.versions' } },
-  chat('chat/files/open/a-q3-sales-comments', 'pane', 'viewer'),
+  { ...chat('chat/files/open/a-q3-sales-comments', 'pane', 'viewer'), waitMs: 3000 },
   // Exercises the real Add comment action, not a seeded draft.
   { ...chat('chat/files/open/a-q3-sales-comments#new-comment', 'pane', 'viewer'),
     open: [
