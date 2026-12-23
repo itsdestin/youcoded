@@ -200,12 +200,14 @@ function AssistantForm({ start, askDelete, onClose, onChanged }: { start: Assist
 
         <div className="space-y-2">
           <SectionLabel>Starts in</SectionLabel>
-          <RadioGroup className="space-y-2" aria-label="Starts in" options={['ask', 'auto-edit']} value={draft.permissionMode}
+          <RadioGroup aria-label="Starts in" options={['ask', 'auto-edit']} value={draft.permissionMode}
             onChange={(v) => set({ permissionMode: v === 'auto-edit' ? 'auto-edit' : 'ask' })}>
-            {([['ask', 'Ask first', 'Asks before changing files or running commands'], ['auto-edit', 'Auto edit', 'Edits files without asking, still asks before commands']] as const).map(([id, title, hint]) => (
-              <SettingRow key={id} variant="item" title={title} description={hint} selected={draft.permissionMode === id}
-                radioTabIndex={draft.permissionMode === id ? 0 : -1} onSelect={() => set({ permissionMode: id })} />
-            ))}
+            <div className="space-y-2">
+              {([['ask', 'Ask first', 'Asks before changing files or running commands'], ['auto-edit', 'Auto edit', 'Edits files without asking, still asks before commands']] as const).map(([id, title, hint]) => (
+                <SettingRow key={id} variant="item" title={title} description={hint} selected={draft.permissionMode === id}
+                  radioTabIndex={draft.permissionMode === id ? 0 : -1} onSelect={() => set({ permissionMode: id })} />
+              ))}
+            </div>
           </RadioGroup>
         </div>
 
