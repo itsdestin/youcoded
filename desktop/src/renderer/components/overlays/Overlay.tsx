@@ -83,6 +83,7 @@ type OverlayPanelProps = {
   role?: string;
   /** Tooltip's bubble is the `aria-describedby` target. */
   id?: string;
+  tabIndex?: number;
   'aria-modal'?: boolean;
   'aria-labelledby'?: string;
   'aria-label'?: string;
