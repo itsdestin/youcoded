@@ -433,7 +433,7 @@ function ComponentsList({ components, member, onOpen }: {
   ]).filter((g) => g.items.length > 0);
   const plain: Array<[string, string]> = [];
   if (components.hooks.length) plain.push(["Automatic actions", components.hooks.join(", ")]);
-  else if (components.hasHooksManifest) plain.push(["Hooks", "Listed in its automatic-actions file"]);
+  else if (components.hasHooksManifest) plain.push(["Automatic actions", "Listed in its automatic-actions file"]);
   if (components.mcpServers.length) plain.push(["Connections", components.mcpServers.join(", ")]);
   else if (components.hasMcpConfig) plain.push(["Connections", "Set up by its connections file"]);
 

@@ -23,7 +23,7 @@ export const COMPACT_LIMIT_MS = 10 * 60_000;
 /** After asking agy to cancel, how long before its process is replaced. */
 export const CANCEL_WAIT_MS = 10_000;
 /** No cause given: agy said nothing. */
-const COMPACT_UNFINISHED = 'Compacting did not finish.';
+const COMPACT_UNFINISHED = 'Summarizing did not finish.';
 export type AgyHostState = 'starting' | 'idle' | 'running' | 'dead';
 
 /** `mcpCall` has the server's REAL name (what is judged); `specialist` is set for a sub-agent's ask. */

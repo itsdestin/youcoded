@@ -174,7 +174,7 @@ export class ThemeMarketplaceProvider {
       const index = await this.fetchRegistry();
       const entry = index.themes.find(t => t.slug === slug);
       if (!entry) {
-        return { status: 'failed', error: 'That theme is no longer in the theme store.' };
+        return { status: 'failed', error: 'Couldn't find that theme in the theme list.' };
       }
 
       // Download manifest

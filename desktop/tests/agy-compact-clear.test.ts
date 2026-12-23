@@ -166,7 +166,7 @@ describe('a Compact agy does not finish', () => {
     await vi.waitFor(() => expect(prompts(r)).toHaveLength(2));
     return { done };
   };
-  const DID_NOT_FINISH = { ok: false, reason: 'error', detail: 'Compacting did not finish.' };
+  const DID_NOT_FINISH = { ok: false, reason: 'error', detail: 'Summarizing did not finish.' };
 
   it('is asked to stop after ten minutes; the chat is released and works on', async () => {
     const t = clock();

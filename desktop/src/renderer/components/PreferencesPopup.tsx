@@ -55,7 +55,7 @@ const PERMISSION_LABELS: Record<PermissionDefault, { label: string; desc: string
   default: { label: 'Default', desc: 'Ask before each action' },
   acceptEdits: { label: 'Accept edits', desc: 'Change files without asking' },
   plan: { label: 'Plan', desc: 'Only plans; changes and runs nothing' },
-  bypassPermissions: { label: 'Bypass', desc: 'Never ask before acting (risky)' },
+  bypassPermissions: { label: 'Skip permissions', desc: 'Never ask before acting (risky)' },
 };
 
 function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props) {

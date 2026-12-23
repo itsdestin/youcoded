@@ -101,7 +101,7 @@ export function ccRunFromCard(
   const agentType = asText(tool.input.subagent_type) || tool.agentType || (tool.input.subagent_type === '' ? '' : 'general-purpose'); // '' = said to have no kind (Antigravity)
   const description = asText(tool.input.description);
   // The description is the only per-launch text, so it names the helper.
-  const title = description || agentType || 'Sub-agent';
+  const title = description || agentType || 'Specialist';
 
   // Earliest stamped segment = when it started; a fresh agent has none yet (elapsedUnknown).
   let startedAt = Infinity;

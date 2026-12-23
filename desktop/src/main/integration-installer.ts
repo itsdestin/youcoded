@@ -95,7 +95,7 @@ export class IntegrationInstaller {
     // Refuse to install a planned ("Coming soon") entry even if the UI is
     // out of sync — avoids a corrupted manifest that claims it's installed.
     if (entry.status !== "available") {
-      return this.recordFailure(slug, `This integration is not available yet (${entry.status}).`);
+      return this.recordFailure(slug, `This integration is not available (${entry.status}).`);
     }
 
     // Display names: this message can reach the screen.

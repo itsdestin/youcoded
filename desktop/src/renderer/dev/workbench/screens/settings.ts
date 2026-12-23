@@ -168,8 +168,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/sound#alerts-unsupported', 'dialog', 'error-state'), params: { alerts: 'unsupported' } },
   // `gpus=2`: the row only shows with two graphics chips.
   { ...settings('settings/performance', 'dialog'), params: { gpus: '2' } },
-  { ...settings('settings/performance#fold-open', 'dialog', 'fold'), params: { gpus: '2' }, open: ['Why YouCoded uses the discrete GPU'] },
-  { ...settings('settings/performance#fold-open-hover', 'dialog', 'fold'), params: { gpus: '2' }, open: ['Why YouCoded uses the discrete GPU', { do: 'hover', target: { role: 'button', label: 'Why YouCoded uses the discrete GPU' } }], sameAs: { name: 'settings/performance#fold-open', why: 'only the pointer highlight differs, a faint tint the look-alike check may not count' } },
+  { ...settings('settings/performance#fold-open', 'dialog', 'fold'), params: { gpus: '2' }, open: ['Why YouCoded uses the faster graphics chip'] },
+  { ...settings('settings/performance#fold-open-hover', 'dialog', 'fold'), params: { gpus: '2' }, open: ['Why YouCoded uses the faster graphics chip', { do: 'hover', target: { role: 'button', label: 'Why YouCoded uses the faster graphics chip' } }], sameAs: { name: 'settings/performance#fold-open', why: 'only the pointer highlight differs, a faint tint the look-alike check may not count' } },
   { ...settings('settings/assistant/browser', 'dialog', 'browser'), params: { browser: 'working' } },
   { ...settings('settings/assistant/browser#no-browser', 'dialog', 'browser'), params: { browser: 'no-browser' } },
   { ...settings('settings/assistant/browser#downloading', 'dialog', 'browser'), params: { browser: 'downloading' } },
@@ -204,7 +204,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/sync#add-picker', 'dialog'), escapeStepsBack: WIZARD_ESCAPE, open: [{ do: 'scroll', dir: 'down', times: 8 }, '＋ Add a backup'] },
   settings('settings/sync/remove-backend', 'dialog'),
   settings('settings/remote', 'dialog'),
-  { ...settings('settings/remote#save-failed', 'dialog', 'error-state'), params: { fail: 'remote.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Remote access server enabled' } }], mark: 'settings/remote' },
+  { ...settings('settings/remote#save-failed', 'dialog', 'error-state'), params: { fail: 'remote.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Remote access on' } }], mark: 'settings/remote' },
   { ...settings('settings/remote#devices', 'dialog'), params: { remoteDevices: 'paired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   { ...settings('settings/remote#devices-expired', 'dialog'), params: { remoteDevices: 'expired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   { ...settings('settings/remote#password-mismatch', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remoteDevices: 'paired' }, open: [

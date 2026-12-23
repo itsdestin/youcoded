@@ -122,7 +122,7 @@ export class AcpStdioClient extends EventEmitter {
     this.child.once('error', (error) => { void this.spawnFailed(options.cwd, error); });
     // 'exit' can fire before the last stdout bytes; the wait is capped because a grandchild may hold the pipe open.
     this.child.once('exit', (code, signal) => {
-      const done = () => this.finish(code, signal, this.makeError(`${this.name} closed unexpectedly (exit code ${code ?? signal ?? 'unknown'})`, 'exited', this.stderr, code ?? signal ?? null));
+      const done = () => this.finish(code, signal, this.makeError(`${this.name} closed unexpectedly (${code ?? signal ?? 'unknown'})`, 'exited', this.stderr, code ?? signal ?? null));
       if (this.child.stdout.destroyed || this.child.stdout.readableEnded) { done(); return; }
       const timer = setTimeout(done, EXIT_DRAIN_MS);
       (timer as { unref?: () => void }).unref?.();
@@ -152,7 +152,7 @@ export class AcpStdioClient extends EventEmitter {
         timer = setTimeout(() => {
           if (!this.pending.delete(id)) return;
           // Say only what was observed; the cause is unknown.
-          reject(this.makeError(`${this.name} did not answer within ${Math.round((timeoutMs ?? 0) / 1000)} seconds`, 'timed-out', this.stderr, null));
+          reject(this.makeError(`${this.name} did not answer ${method} within ${Math.round((timeoutMs ?? 0) / 1000)} seconds`, 'timed-out', this.stderr, null));
         }, timeoutMs);
         (timer as { unref?: () => void }).unref?.();
       };
