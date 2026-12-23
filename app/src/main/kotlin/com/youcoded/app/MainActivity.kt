@@ -66,6 +66,7 @@ import com.youcoded.app.bridge.HostJsBridge
 import com.youcoded.app.runtime.BackendLog
 import com.youcoded.app.runtime.BackendService
 import com.youcoded.app.runtime.RuntimeInstaller
+import com.youcoded.app.runtime.openSystemScreen
 import com.youcoded.app.ui.AppWebView
 import com.youcoded.app.ui.BrandLoadingScreen
 import com.youcoded.app.ui.LegacyStorageMigration
@@ -150,10 +151,10 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                     // The page loads UNDER the loading screen, which fades only on pageReady, so no half-drawn frames show.
                     val covered = !pageReady.value && s0 !is BackendService.State.Failed
                     if (!(s0 is BackendService.State.Starting && loadedToken == null)) Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                        // One call for Ready and Starting: a call in each would swap the page's holder on every restart.
                         when (val s = state) {
-                            is BackendService.State.Ready -> key(pageGeneration.intValue) { Page(s) }
-                            is BackendService.State.Starting -> key(pageGeneration.intValue) { Page(null) }
                             is BackendService.State.Failed -> Failed(s.message, s.outOfSpace)
+                            else -> key(pageGeneration.intValue) { Page(s as? BackendService.State.Ready) }
                         }
                         showQr.value?.let { done ->
                             QrScannerOverlay(
@@ -196,11 +197,16 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     @Composable
     private fun Page(ready: BackendService.State.Ready?) {
         AndroidView(modifier = Modifier.fillMaxSize(), factory = {
-            webView ?: AppWebView.create(this, host, RuntimeInstaller(applicationContext).home, { cb ->
-                pendingFiles?.onReceiveValue(null)
-                pendingFiles = cb
-                filePicker.launch("*/*")
-            }, ::withStorageAccess, ::replaceDeadPage).also { webView = it }
+            // After the failure screen the kept page still sits in its old holder, and Android refuses a second parent.
+            webView?.also { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+                ?: AppWebView.create(this, host, RuntimeInstaller(applicationContext).home, { cb ->
+                    pendingFiles?.onReceiveValue(null)
+                    pendingFiles = cb
+                    openSystemScreen({ filePicker.launch("*/*") }) {
+                        pendingFiles?.onReceiveValue(null); pendingFiles = null
+                        sayNoFilePicker()
+                    }
+                }, ::withStorageAccess, ::replaceDeadPage).also { webView = it }
         })
         // No imePadding: resizing the WebView on every keyboard frame is very slow. The page keeps its size
         // and is told the keyboard height (hooks/useVisualViewport.ts), measured above the navigation bar.
@@ -397,7 +403,15 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         if (isFinishing || isDestroyed) { done(emptyList()); return }
         pendingHostPick?.invoke(emptyList())
         pendingHostPick = done
-        hostFilePicker.launch("*/*")
+        openSystemScreen({ hostFilePicker.launch("*/*") }) {
+            pendingHostPick = null
+            sayNoFilePicker()
+            done(emptyList())
+        }
+    }
+
+    private fun sayNoFilePicker() {
+        android.widget.Toast.makeText(this, "This phone has no app for choosing files.", android.widget.Toast.LENGTH_LONG).show()
     }
 
     override fun saveTextFile(name: String, text: String, done: (Boolean, String?) -> Unit) {
