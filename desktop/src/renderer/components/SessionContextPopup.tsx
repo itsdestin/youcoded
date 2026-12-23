@@ -7,7 +7,7 @@ import { featureWorks } from '../feature-gate';
 import { UnifiedDiff } from './diff/UnifiedDiff';
 import MarkdownContent from './MarkdownContent';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
-import { OPEN_ASSISTANTS_EVENT } from './open-assistants';
+import { OPEN_ASSISTANTS_EVENT, requestAssistantEdit } from './open-assistants';
 import type { SessionContext, SessionContextSkill } from '../state/chat-types';
 import type { SessionContextFile } from '../../shared/types';
 import type { ProjectInstructionSummary } from '../../shared/project-instruction-summary';
@@ -82,6 +82,33 @@ const TOOL_BLURBS: Record<string, string> = {
   Skill: 'Loads a set of step-by-step instructions you have installed.',
   AskUserQuestion: 'Stops and asks you a question when it needs a decision.',
   ExitPlanMode: 'Shows you its plan to approve before it changes anything.',
+  BashOutput: 'Checks on a command still running in the background.',
+  KillShell: 'Stops a command running in the background.',
+  SendUserFile: 'Hands you a finished file.',
+  SendUserLink: 'Hands you a finished web link.',
+  ProposeAutomation: 'Suggests a job that runs by itself. Nothing runs until you turn it on.',
+  NotifyUser: 'Sends you a notification.',
+  ReadFileComments: 'Reads the comments on a file.',
+  AddComment: 'Adds a comment to a file.',
+  ReplyToComment: 'Replies to a comment on a file.',
+  ResolveComment: 'Marks a comment as resolved.',
+  ReopenComment: 'Reopens a resolved comment.',
+  MoveComment: 'Moves a comment to another part of a file.',
+  ModelSearch: 'Looks up which models a specialist can run on.',
+  AskAgent: 'Hands a task to another coding agent installed on your computer.',
+  BrowserNavigate: 'Opens a web page in the browser.',
+  BrowserHistory: 'Goes back or forward in the browser.',
+  BrowserZoom: 'Zooms a web page in or out.',
+  BrowserSnapshot: 'Reads what is on the web page.',
+  BrowserAct: 'Clicks and types on a web page.',
+  BrowserScreenshot: 'Takes a picture of the web page.',
+  BrowserTabs: 'Lists, switches and closes its browser tabs.',
+  BrowserWait: 'Waits for a web page to change.',
+  BrowserAskUser: 'Asks you to do a step in the browser, such as signing in.',
+  make_picture: 'Makes a picture. This can cost money.',
+  make_sound: 'Makes spoken audio. This can cost money.',
+  make_video: 'Makes a video. This can cost money.',
+  MakeDocument: 'Makes a spreadsheet, Word document or PDF.',
 };
 
 // Built-in tools only: an add-on's tools are listed by name under the add-on's own row.
@@ -99,7 +126,7 @@ function Md({ text, flush = false }: { text: string; flush?: boolean }) {
     // Fill and border on an outer box: the scroll fade is a mask and would fade them too.
     <div className={`bg-well overflow-hidden ${flush ? '' : 'rounded-lg border border-edge-dim'}`}>
     <div className={`scroll-mask max-h-64 overflow-y-auto p-3 ${MD_SCALE}`}>
-      <MarkdownContent content={text} />
+      <MarkdownContent content={text} literalHtml />
     </div>
     </div>
   );
@@ -654,7 +681,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
 
             {extras('global', 'rest')}
 
-            {/* Both the preset and the general instructions. */}
+            {/* Both the assistant's own instructions and the general ones. */}
             <Group label="System instructions" count={sections.length}>
               {sections.length === 0 ? (
                 otherEngine
@@ -666,7 +693,8 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                     <ExpandRow
                       key={s.id}
                       title={s.label}
-                      description={linesLabel(countLines(s.text))}
+                      // A copy of an assistant changes only its own instructions ('all' is a prompt not split into parts).
+                      description={`${s.id === 'preset' || s.id === 'all' ? '' : 'Built in · '}${linesLabel(countLines(s.text))}`}
                       body={<Md text={s.text} />}
                     />
                   ))}
@@ -679,8 +707,12 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                     variant="item"
                     title="Want different instructions?"
                     accessory={(
-                      <Button variant="secondary" size="sm" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent(OPEN_ASSISTANTS_EVENT)); }}>
-                        Make your own assistant
+                      <Button variant="secondary" size="sm" onClick={() => {
+                        onClose();
+                        if (context.assistantName) requestAssistantEdit(context.assistantName);
+                        window.dispatchEvent(new CustomEvent(OPEN_ASSISTANTS_EVENT));
+                      }}>
+                        {context.assistantName ? `Edit ${context.assistantName}` : 'Make your own assistant'}
                       </Button>
                     )}
                   />

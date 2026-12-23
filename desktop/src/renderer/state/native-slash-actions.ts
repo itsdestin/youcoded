@@ -13,7 +13,8 @@ import { clearChatNotice } from './chat-notice-store';
 import { refusedWhileDisconnected } from './not-connected';
 import { announceFailed } from '../utils/announce';
 import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, raiseCommandNotHere, browseSkillsAction } from './raise-notice';
-import { busyWith, notRunning, CONTINUE_REFUSED, NOTHING_TO_COMPACT, NOTHING_OLDER_TO_SUMMARISE, MESSAGE_UNSURE, MESSAGES_WAITING, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed, commandUnreadable } from '../utils/notice-words';
+import { busyWith, notRunning, CONTINUE_REFUSED, NOTHING_TO_COMPACT, NOTHING_OLDER_TO_SUMMARISE, MESSAGE_UNSURE, MESSAGES_WAITING, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed, commandUnreadable, builtInDownloading } from '../utils/notice-words';
+import { isBundledSkill } from '../../shared/bundled-plugins';
 
 // Only these two failure reasons have their own sentence. Can't-do-now refusals are strip
 // notices; a failed compact or clear is a card in the chat. Never guess a cause
@@ -184,6 +185,10 @@ async function runNativeSkill(
 
   // A command file that needs Claude Code's own shell lines is a command that isn't here, not a missing skill.
   if (result.reason === 'not-a-skill' && result.detail === 'claude-code-only') { raiseCommandNotHere(sessionId, `/${skill}`); return false; }
+  // Clear this failure notice when a retry succeeds; the key spares any newer one.
+  const retryFor = (key: string) => ({ label: 'Try again', primary: true, onClick: () => { void runNativeSkill(skill, args, deps).then((ok) => { if (ok) { clearChatNotice(sessionId, key); onRetried?.(); } }); } });
+  // A built-in can't be browsed for: it is on its way.
+  if (result.reason === 'not-a-skill' && isBundledSkill(skill)) { raiseNotice(sessionId, 'warn', 'skill-downloading', builtInDownloading(skill), { actions: [retryFor('skill-downloading')] }); return false; }
   // 'not-a-skill' covers an uninstalled skill and a Claude Code command with no equivalent here:
   // one sentence, plus a button to go and install one.
   switch (result.reason) {
@@ -192,8 +197,6 @@ async function runNativeSkill(
     case 'messages-waiting': raiseNotice(sessionId, 'warn', 'skill-waiting', MESSAGES_WAITING); return false;
     case 'not-live': raiseNotRunning(sessionId, 'skill-not-live', notRunning('run the skill in'), getSession); return false;
   }
-  // Clear this failure notice when a retry succeeds; the key spares any newer one.
-  const retryFor = (key: string) => ({ label: 'Try again', primary: true, onClick: () => { void runNativeSkill(skill, args, deps).then((ok) => { if (ok) { clearChatNotice(sessionId, key); onRetried?.(); } }); } });
   // The person's own command file: name it and the real error. Reinstalling would not help.
   if (result.reason === 'unreadable' && result.file) { raiseNotice(sessionId, 'error', 'command-unreadable', commandUnreadable(skill, result.file, result.detail), { actions: [retryFor('command-unreadable')] }); return false; }
   if (result.reason === 'unreadable') { raiseNotice(sessionId, 'error', 'skill-unreadable', SKILL_UNREADABLE, { actions: [retryFor('skill-unreadable')] }); return false; }

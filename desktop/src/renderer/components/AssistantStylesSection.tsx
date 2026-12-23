@@ -5,6 +5,7 @@ import {
   ALL_TOOL_GROUPS, ASSISTANT_LIMITS, TOOL_GROUPS,
   type AssistantDraft, type AssistantView, type AssistantsList, type ToolGroupId,
 } from '../../shared/assistant-types';
+import { takeAssistantEditRequest } from './open-assistants';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
 import {
   Button, Callout, Dialog, EmptyState, ErrorState, FieldError, LoadingState, RadioGroup, SectionLabel, SettingRow,
@@ -58,6 +59,12 @@ export default function AssistantStylesSection() {
   }, []);
   useEffect(() => { void load(); }, [load]);
   useOnRemoteReconnect(() => void load());
+  useEffect(() => {
+    if (!list || !canManage) return;
+    const name = takeAssistantEditRequest();
+    const wanted = list.assistants.find((a) => !a.builtin && a.name === name);
+    if (wanted) setEditing({ ...wanted });
+  }, [list, canManage]);
   useScreenOpen('settings/assistant/assistants/edit', () => setEditing({ ...BLANK }));
   const first = list?.assistants.find((a) => !a.builtin);
   useScreenOpen('settings/assistant/assistants/delete', () => { setAskDelete(true); setEditing(first ? { ...first } : null); }, undefined, !!first);
@@ -115,6 +122,14 @@ function AssistantForm({ start, askDelete, onClose, onChanged }: { start: Assist
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<'delete' | 'discard' | null>(askDelete ? 'delete' : null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // The form scrolls, so an error can land out of sight: bring its field to the person.
+  useEffect(() => {
+    if (!fieldError) return;
+    const field = document.getElementById(`assistant-${fieldError.field}`);
+    field?.focus({ preventScroll: true });
+    field?.parentElement?.scrollIntoView?.({ block: 'nearest' });
+  }, [fieldError]);
 
   const set = (patch: Partial<AssistantDraft>) => { setDraft((d) => ({ ...d, ...patch })); setSaveError(null); };
 

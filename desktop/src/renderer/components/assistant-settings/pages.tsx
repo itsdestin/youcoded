@@ -173,7 +173,8 @@ function GeneralPage(ctx: PageContext) {
   const avail = useAvailabilityData();
   // Offer Antigravity models where it is set up, so a saved one can be re-chosen.
   const agySetUp = useAgySetUp();
-  const defaultReason = avail.loaded ? unavailableReason(startChoice(defaults), avail) : null;
+  // Only a default the person picked: the fallback shown before any pick is not "their choice".
+  const defaultReason = avail.loaded && defaults.startModel ? unavailableReason(defaults.startModel, avail) : null;
   // A UI preference, so localStorage, not sessionDefaults.
   const [closePromptDisabled, setClosePromptDisabled] = useState(
     () => localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1',

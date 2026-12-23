@@ -12,6 +12,7 @@ import * as path from 'path';
 import { HarnessSession } from '../src/main/harness/harness-session';
 import { deliverToolImages } from '../src/main/harness/tool-images';
 import { BashTool } from '../src/main/harness/tools/bash';
+import { createTaskTool } from '../src/main/harness/tools/task';
 import { settleAdminCapability, resetAdminCapabilityForTests } from '../src/main/harness/admin-capability';
 import { isContextOverflow } from '../src/main/providers/context-overflow';
 import { MAX_IMAGES_PER_TURN, MAX_IMAGE_BYTES_PER_TURN, MAX_ATTACHMENT_BYTES, imageNote, imageDimensions, readImageFromDisk } from '../src/main/harness/image-support';
@@ -1109,6 +1110,25 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect((grep as any).calls).toEqual([{ pattern: 'x', ignore_case: true }]);   // only the corrected call executed
     expect(askUser.mock.calls.some((c) => c[0].toolName === 'doom_loop')).toBe(false);
     expect(events.some((e) => e.type === 'turn-complete')).toBe(true);           // the turn continued, no crash
+  });
+
+  // WHY: the person was asked to approve a hire that then failed at once.
+  it.each([
+    ['a brief under the minimum', { agent: 'explorer', prompt: 'do it' }, /too short/],
+    ['a placeholder brief', { agent: 'explorer', prompt: `task ${'1'.repeat(40)}` }, /placeholder/],
+    ['an unknown specialist', { agent: 'wizard', prompt: 'a'.repeat(50) }, /Unknown specialist/],
+    ['a missing work folder', { agent: 'explorer', prompt: 'a'.repeat(50), work_dir: undefined }, /needs "agent"/],
+  ])('a hire with %s goes back to the model without an approval card', async (_name, bad, words) => {
+    const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow' }));
+    const model = scriptedModel([
+      stream(toolCallChunk('t', 'Task', { description: 'Look around', work_dir: '.', ...bad }), finishChunk('tool-calls')),
+      stream(...textChunks('z', 'ok'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [createTaskTool()], decide: async () => ({ action: 'ask', denyListed: false }), askUser }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.find((e) => e.type === 'tool-result')!.data.toolResult).toMatch(words);
+    expect(askUser).not.toHaveBeenCalled();
   });
 
   it('doom loop: the 3rd identical call is answered with a steering note and the turn goes on; the question card is only the backstop at twice the threshold', async () => {
