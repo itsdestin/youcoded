@@ -2217,6 +2217,7 @@ export class HarnessSession extends EventEmitter {
       earlier: recentActions(this.history, call.toolCallId),
       action: { tool: call.toolName, input: args },
       cwd: this.opts.cwd, home: os.homedir(),
+      ...(call.toolName === 'Bash' && this.shellCwd ? { shellCwd: this.shellCwd } : {}),
     }, generate, {
       timeoutMs: local ? CHECK_TIMEOUT_LOCAL_MS : CHECK_TIMEOUT_MS, signal: this.abort!.signal,
       onUsage: (u: CheckUsage) => this.meter?.addSideCall(u),

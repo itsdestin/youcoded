@@ -20,8 +20,8 @@ function plain(token: string): string {
   return token.replace(/["'\\]/g, '');
 }
 
-/** Split on whitespace keeping quoted runs together (kept separate so this module reads no other one). */
-/** A command cut at spaces outside quotes; quotes are left on. A rough cut, not shell-words.ts. */
+/** A command cut at spaces outside quotes, quotes left on: a rough cut, not shell-words.ts. Kept here so this
+ *  module reads no other one. */
 export function rawWords(command: string): string[] {
   return command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [];
 }

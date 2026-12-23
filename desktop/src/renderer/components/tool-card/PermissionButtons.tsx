@@ -294,10 +294,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
             named grant like "Always allow pushing to master", and ambiguous when
             there are two options to choose between. */}
         <p className="text-xs font-medium text-fg-2">
-          {canChooseAdmin ? 'Always allow admin commands?' : checkNote && !command && choices.length === 0
-            // A file, web or connected-service step is not a command.
-            ? `Always allow this${folderName ? ` in ${folderName}` : ''}?`
-            : choices.length > 1
+          {/* The check also stops files, web pages and connected services, which are not commands. */}
+          {canChooseAdmin ? 'Always allow admin commands?' : choices.length > 1 || (checkNote && !command && choices.length === 0)
             ? `Always allow this${folderName ? ` in ${folderName}` : ''}?`
             : choices.length === 1 && choices[0].scope === 'wide'
               ? `${choices[0].label}${folderName ? ` in ${folderName}` : ''}?`

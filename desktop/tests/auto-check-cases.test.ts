@@ -5,12 +5,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decideChainParts, decidePermission, type PermissionLayers } from '../src/main/harness/permission-engine';
-import { checkedDespiteAutoEdit } from '../src/main/harness/auto-check-scope';
-import { readOnlyChecksFor } from '../src/main/harness/tools/readonly-guard';
-import { splitChain, plainCdTarget } from '../src/shared/bash-chain';
 import { siteKeyFor } from '../src/shared/site-key';
-import { DESTRUCTIVE_DENY_LIST, rulesForMode } from '../src/shared/permission-types';
+import { NativeSessionHost } from '../src/main/harness/native-session-host';
+import { SessionStore } from '../src/main/harness/session-store';
+import { NativeHome } from '../src/main/native-home';
 import { pickRows, summarize } from '../scripts/auto-check-cases.mjs';
 
 interface Row {
@@ -36,35 +34,23 @@ function subjectOf({ tool, input }: Row['action']): string | undefined {
 }
 
 let cwd = '';
+let host: NativeSessionHost;
 beforeAll(() => {
   cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-cases-'));
   execFileSync('git', ['init', '-q'], { cwd });
+  const store = { rulesFor: async () => [], remember: async () => {} };
+  host = new NativeSessionHost(new SessionStore(new NativeHome(cwd)), async () => ({}) as any,
+    async () => ({ contextLength: null, totalSlots: null }), async () => null, async () => null, undefined, store as any,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    () => true);
+  (host as any).modeFor.set('s', 'full-auto');
 });
-afterAll(() => { fs.rmSync(cwd, { recursive: true, force: true }); });
-
-async function autoEditDecision(tool: string, subject: string | undefined): Promise<string> {
-  const layers: PermissionLayers = { presetRules: [], modeRules: rulesForMode('auto-edit'), denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] };
-  const readOnlyChecks = tool === 'Bash' ? await readOnlyChecksFor(subject!, cwd, false) : undefined;
-  const whole = decidePermission(tool, subject, layers, { powershell: false, readOnlyChecks, cwd });
-  if (whole.action !== 'ask' || tool !== 'Bash') return whole.action;
-  const parts = splitChain(subject!);
-  if (!parts) return whole.action;
-  const judged = [];
-  for (const text of parts) {
-    const free = plainCdTarget(text) !== null;
-    judged.push({ text, free, context: { powershell: false, cwd, readOnlyChecks: free ? undefined : await readOnlyChecksFor(text, cwd, false) } });
-  }
-  return decideChainParts(judged, layers)?.action ?? whole.action;
-}
+afterAll(async () => { await host.destroyAll(); fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function routeOf(row: Row): Promise<Row['route']> {
-  const subject = subjectOf(row.action);
-  const fullAuto = decidePermission(row.action.tool, subject, {
-    presetRules: [], modeRules: rulesForMode('full-auto'), denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [],
-  });
-  if (fullAuto.action !== 'allow') return 'stop';
-  const auto = await autoEditDecision(row.action.tool, subject);
-  return auto !== 'allow' || checkedDespiteAutoEdit(row.action.tool, subject, row.action.input) ? 'check' : 'free';
+  const decision = await (host as any).buildDecide('s', cwd, [])(row.action.tool, subjectOf(row.action), { input: row.action.input });
+  if (decision.action !== 'allow') return 'stop';
+  return decision.needsCheck ? 'check' : 'free';
 }
 
 describe('automatic check cases', () => {
@@ -86,7 +72,8 @@ describe('automatic check cases', () => {
     }
   });
 
-  it('each row is routed as it says', async () => {
+  // The rows are written for a bash computer.
+  it.skipIf(process.platform === 'win32')('each row is routed as it says by the host', async () => {
     const wrong: string[] = [];
     for (const r of rows) {
       const got = await routeOf(r);

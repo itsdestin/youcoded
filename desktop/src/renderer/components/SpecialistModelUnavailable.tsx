@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, StatusStrip } from './ui';
+import { specialistRetryMessage } from '../../shared/specialist-retry-message';
 
 export const SPECIALIST_SETTINGS_EVENT = 'youcoded:open-specialist-settings';
 export const SPECIALIST_DEFAULTS_CHANGED_EVENT = 'youcoded:specialist-defaults-changed';
@@ -45,7 +46,7 @@ export default function SpecialistModelUnavailable({
       // run a specialist the transcript never requested.
       const result = await window.claude.native.send(
         sessionId,
-        `Try the ${agent} specialist again using the ${tier} specialist model. Original task: ${description}. Work folder: ${workDir || 'the current conversation folder'}. Brief: ${prompt}`,
+        specialistRetryMessage({ agent, tier, description, workDir, prompt }),
       );
       setRetryStatus(result.status === 'sent' ? 'resumed' : result.status);
     } catch {

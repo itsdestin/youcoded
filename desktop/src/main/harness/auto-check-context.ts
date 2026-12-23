@@ -5,9 +5,7 @@ import {
   type CheckedAction, type CheckGenerate, type CheckRequest, type CheckUsage,
 } from './auto-check';
 import { isAppGenerated } from './compaction';
-
-const EARLIER_CALLS = 10;
-const EARLIER_INPUT_CHARS = 600;
+import { typedPart } from '../../shared/specialist-retry-message';
 
 /** The words the person typed, oldest first. */
 export function personWords(history: readonly ModelMessage[]): string[] {
@@ -16,12 +14,12 @@ export function personWords(history: readonly ModelMessage[]): string[] {
     if (m.role !== 'user' || isAppGenerated(m)) continue;
     // Later parts are attachments and the app's notes about them.
     const first = typeof m.content === 'string' ? m.content : m.content[0]?.type === 'text' ? m.content[0].text : '';
-    if (first && !first.startsWith('<steer>')) words.push(first);
+    if (first && !first.startsWith('<steer>')) words.push(typedPart(first));
   }
   return words;
 }
 
-/** The last tool calls before `beforeCallId`: names and arguments, never results. */
+/** The tool calls before `beforeCallId`: names and arguments, never results. The prompt builder caps them. */
 export function recentActions(history: readonly ModelMessage[], beforeCallId: string): CheckedAction[] {
   const calls: CheckedAction[] = [];
   // The call being judged is already in the newest assistant message; an id can repeat from an earlier turn.
@@ -32,11 +30,10 @@ export function recentActions(history: readonly ModelMessage[], beforeCallId: st
     for (const part of m.content) {
       if (part.type !== 'tool-call') continue;
       if (i === newest && part.toolCallId === beforeCallId) break collect;
-      const json = JSON.stringify(part.input ?? {});
-      calls.push({ tool: part.toolName, input: json.length > EARLIER_INPUT_CHARS ? json.slice(0, EARLIER_INPUT_CHARS) : part.input });
+      calls.push({ tool: part.toolName, input: part.input ?? {} });
     }
   }
-  return calls.slice(-EARLIER_CALLS);
+  return calls;
 }
 
 export type CheckOutcome =
@@ -62,12 +59,7 @@ export class AutoCheckGate {
     options: { timeoutMs: number; signal: AbortSignal; onUsage: (usage: CheckUsage) => void },
   ): Promise<CheckOutcome> {
     const unavailable: CheckOutcome = { kind: 'ask', note: 'The automatic check could not judge this one.', resets: false };
-    let judged: Awaited<ReturnType<typeof judgeAction>>;
-    try {
-      judged = await judgeAction(request, generate, { timeoutMs: options.timeoutMs, signal: options.signal });
-    } catch {
-      return options.signal.aborted ? { kind: 'stopped' } : unavailable; // benign: an unjudged action is asked about
-    }
+    const judged = await judgeAction(request, generate, { timeoutMs: options.timeoutMs, signal: options.signal });
     if (judged.usage) options.onUsage(judged.usage);
     if (options.signal.aborted) return { kind: 'stopped' };
     const { verdict } = judged;

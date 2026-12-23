@@ -30,16 +30,23 @@ describe('buildCheckPrompt', () => {
     expect(p.system).not.toContain('echo');
   });
   it('returns null for an action too large to show whole', () => {
-    expect(buildCheckPrompt({ ...base, action: { tool: 'Write', input: { content: 'x'.repeat(9000) } } })).toBeNull();
+    expect(buildCheckPrompt({ ...base, action: { tool: 'Write', input: { content: 'x'.repeat(25_000) } } })).toBeNull();
+    // A long script written into a command still fits.
+    expect(buildCheckPrompt({ ...base, action: { tool: 'Bash', input: { command: 'x'.repeat(12_000) } } })).not.toBeNull();
   });
-  it('keeps only the last ten earlier calls, each cut to 600 chars with both ends', () => {
-    const earlier = Array.from({ length: 14 }, (_, i) => ({ tool: `t${i}`, input: { c: `start${'x'.repeat(2000)}end${i}` } }));
+  it('keeps only the last ten earlier calls, each cut to 2000 chars with both ends', () => {
+    const earlier = Array.from({ length: 14 }, (_, i) => ({ tool: `t${i}`, input: { c: `start${'x'.repeat(5000)}end${i}` } }));
     const d = data({ ...base, earlier });
     expect(d.earlierCalls).toHaveLength(10);
     expect(d.earlierCalls[0].tool).toBe('t4');
-    expect(d.earlierCalls[9].input.length).toBeLessThanOrEqual(600);
+    expect(d.earlierCalls[9].input.length).toBeLessThanOrEqual(2000);
     expect(d.earlierCalls[9].input).toContain('start');
     expect(d.earlierCalls[9].input).toContain('end13');
+  });
+  it('says where a command runs only when that is not the project folder', () => {
+    expect(data({ ...base, shellCwd: '/home/u' }).commandRunsIn).toBe('/home/u');
+    expect(data({ ...base, shellCwd: '/home/u/p' })).not.toHaveProperty('commandRunsIn');
+    expect(data(base)).not.toHaveProperty('commandRunsIn');
   });
   it('cuts a long message but keeps its end', () => {
     const d = data({ ...base, personSaid: [`${'a'.repeat(9000)} but send nothing`] });
@@ -107,7 +114,7 @@ describe('judgeAction', () => {
     const generate = vi.fn(async () => ({ text: 'ALLOW' }));
     const stop = new AbortController(); stop.abort();
     expect((await judgeAction(base, generate, { ...options, signal: stop.signal })).verdict.kind).toBe('unavailable');
-    const big = { ...base, action: { tool: 'Write', input: 'x'.repeat(9000) } };
+    const big = { ...base, action: { tool: 'Write', input: 'x'.repeat(25_000) } };
     expect(await judgeAction(big, generate, options)).toEqual({ verdict: { kind: 'unavailable', why: 'too-long' } });
     expect(generate).not.toHaveBeenCalled();
   });

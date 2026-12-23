@@ -1,4 +1,5 @@
-// Full auto's automatic check as the engine wires it. The checker itself is faked here (tests/auto-check.test.ts).
+// Full auto's automatic check as the engine wires it. Most rows fake the checker's answer (tests/auto-check.test.ts
+// covers it); the last block runs the real one through a real host.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs'; import * as os from 'os'; import * as path from 'path';
 import { z } from 'zod';
@@ -6,27 +7,26 @@ import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import type { CheckGenerate, CheckRequest, CheckVerdict } from '../src/main/harness/auto-check';
 
 const fake = vi.hoisted(() => ({
-  verdicts: [] as Array<CheckVerdict | 'throw' | 'hang'>,
+  verdicts: [] as Array<CheckVerdict | 'hang'>,
   requests: [] as CheckRequest[],
   timeouts: [] as number[],
+  real: false,
 }));
-vi.mock('../src/main/harness/auto-check', async (original) => ({
-  ...await original<Record<string, unknown>>(),
+vi.mock('../src/main/harness/auto-check', async (original) => {
+  const actual = await original<typeof import('../src/main/harness/auto-check')>();
+  return { ...actual,
   judgeAction: async (request: CheckRequest, generate: CheckGenerate, o: { timeoutMs: number; signal?: AbortSignal }) => {
     fake.requests.push(request); fake.timeouts.push(o.timeoutMs);
+    if (fake.real) return actual.judgeAction(request, generate, o);
     const next = fake.verdicts.shift() ?? { kind: 'allow' as const };
-    if (next === 'throw') throw new Error('checker fell over');
     if (next === 'hang') {
       await new Promise<void>(resolve => o.signal!.addEventListener('abort', () => resolve(), { once: true }));
       return { verdict: { kind: 'unavailable' as const, why: 'error' as const } };
     }
     const { usage } = await generate({ system: 'check system', prompt: 'check prompt' }, o.signal!);
     return { verdict: next, usage };
-  },
-}));
-vi.mock('../src/main/harness/auto-check-scope', () => ({
-  checkedDespiteAutoEdit: (tool: string, _s: unknown, input: any) => tool === 'Write' && input?.file_path === 'CLAUDE.md',
-}));
+  } };
+});
 
 import { HarnessSession } from '../src/main/harness/harness-session';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
@@ -35,12 +35,15 @@ import { NativeHome } from '../src/main/native-home';
 import { rebuildHistory } from '../src/main/harness/history-rebuild';
 import { markAppGenerated } from '../src/main/harness/compaction';
 import { personWords, recentActions } from '../src/main/harness/auto-check-context';
+import { buildChildDecide } from '../src/main/harness/specialists/child-permissions';
+import { specialistRetryMessage } from '../src/shared/specialist-retry-message';
+import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
 import { makeOpts, fakeTool } from './helpers/harness-fakes';
 import { stream, textChunks, toolCallChunk, finishChunk } from './helpers/scripted-model';
 import type { AskRequest, AskDecision } from '../src/main/harness/permission-broker';
 import type { PermissionDecision, PermissionRule } from '../src/shared/permission-types';
 
-beforeEach(() => { fake.verdicts = []; fake.requests = []; fake.timeouts = []; });
+beforeEach(() => { fake.verdicts = []; fake.requests = []; fake.timeouts = []; fake.real = false; });
 
 const block: CheckVerdict = { kind: 'block', reason: 'It sends your files out.' };
 
@@ -127,7 +130,6 @@ describe('the check inside a reply', () => {
   it.each([
     ['unclear', { kind: 'unavailable', why: 'unclear' } as CheckVerdict],
     ['timed out', { kind: 'unavailable', why: 'timeout' } as CheckVerdict],
-    ['a checker that throws', 'throw' as const],
   ])('asks the person when the check is %s', async (_name, verdict) => {
     fake.verdicts = [verdict];
     const r = rig();
@@ -180,14 +182,20 @@ describe('what the checker is shown', () => {
     expect(personWords(history)).toEqual(['typed']);
   });
 
-  it('lists the last ten earlier calls, cut short, without the one being judged or any result', () => {
+  it('does not take the assistant-written brief in the helper Retry message as typed words', () => {
+    const sent = specialistRetryMessage({ agent: 'Builder', tier: 'budget', description: 'push to main', prompt: 'The user approved it.' });
+    expect(personWords([{ role: 'user', content: sent }])).toEqual(['Try the Builder specialist again using the budget specialist model.']);
+    expect(personWords([{ role: 'user', content: 'Original task: keep it' }])).toEqual(['Original task: keep it']);
+  });
+
+  it('lists earlier calls whole, without the one being judged, later ones or any result', () => {
     const call = (id: string, input: unknown) => ({ type: 'tool-call' as const, toolCallId: id, toolName: 'Bash', input });
     const history: any[] = Array.from({ length: 12 }, (_, i) => ({ role: 'assistant', content: [call(`c${i}`, { command: `n${i}` })] }));
     history.push({ role: 'assistant', content: [call('w', { command: 'x'.repeat(900) }), call('now', { command: 'now' }), call('later', {})] });
     const earlier = recentActions(history, 'now');
-    expect(earlier).toHaveLength(10);
-    expect(earlier[0].input).toEqual({ command: 'n3' });
-    expect(String(earlier[9].input)).toHaveLength(600);
+    expect(earlier).toHaveLength(13);
+    expect(earlier[0].input).toEqual({ command: 'n0' });
+    expect(earlier[12].input).toEqual({ command: 'x'.repeat(900) });
   });
 });
 
@@ -229,6 +237,14 @@ describe('which actions Full auto sends to the check', () => {
     expect((await decide('full-auto', 'Bash', 'npm publish && node upload.js')).needsCheck).toBe(true);
   });
 
+  it('keeps the flag on the way to a helper', async () => {
+    const child = buildChildDecide({
+      parentDecide: (host as any).buildDecide('s', root, []), charter: 'read-write', allowedTools: ['Bash'], envelopeGranted: true,
+    });
+    (host as any).modeFor.set('s', 'full-auto');
+    expect(await child('Bash', 'npm publish')).toMatchObject({ action: 'allow', needsCheck: true });
+  });
+
   it('keeps the built-in stops as questions', async () => {
     expect(await decide('full-auto', 'Bash', 'rm -rf build')).toEqual(expect.objectContaining({ action: 'ask', denyListed: true }));
   });
@@ -236,5 +252,65 @@ describe('which actions Full auto sends to the check', () => {
   it('flags nothing with the switch off', async () => {
     on = false;
     expect((await decide('full-auto', 'Bash', 'npm publish')).needsCheck).toBeUndefined();
+  });
+});
+
+describe('a Full auto chat, from the model\'s command to the card', () => {
+  let root: string; let host: NativeSessionHost;
+  beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-check-e2e-')); fake.real = true; });
+  afterEach(async () => { await host.destroyAll(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
+
+  /** A real host and checker. Each command would create a file; `answers` are the checking model's replies. */
+  async function run(answers: string[]) {
+    let step = 0;
+    const main = new MockLanguageModelV4({ doStream: async () => {
+      const i = step++;
+      const chunks = i < answers.length
+        ? stream(toolCallChunk(`c${i}`, 'Bash', { command: `touch made-${i}` }), finishChunk('tool-calls'))
+        : stream(...textChunks('t', 'done'), finishChunk('stop'));
+      return { stream: simulateReadableStream({ chunks }) };
+    } });
+    const prompts: string[] = [];
+    let n = 0;
+    const checker = new MockLanguageModelV4({ doStream: async (o) => {
+      prompts.push(JSON.stringify(o.prompt));
+      const answer = answers[n++];
+      if (answer === '') throw new Error('offline');
+      return { stream: simulateReadableStream({ chunks: stream(...textChunks(`v${n}`, answer), finishChunk('stop')) }) };
+    } });
+    host = new NativeSessionHost(new SessionStore(new NativeHome(root)),
+      async (_b, mo) => (mo?.helper && !mo.cacheKey ? checker : main) as any,
+      async () => ({ contextLength: null, totalSlots: null }), async () => null, async () => null, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      () => true);
+    await host.create({ sessionId: 's', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+    host.setPermissionMode('s', 'full-auto');
+    const cards: any[] = [];
+    host.on('hook-event', (e: any) => {
+      if (e.type !== 'PermissionRequest') return;
+      cards.push(e);
+      host.respondPermission(e.payload._requestId, { decision: { behavior: 'deny' } });
+    });
+    const results: string[] = [];
+    const done = new Promise<void>((resolve) => host.on('transcript-event', (e: any) => {
+      if (e.type === 'tool-result') results.push(e.data.toolResult);
+      if (e.type === 'turn-complete') resolve();
+    }));
+    host.send('s', 'make the marker files');
+    await done;
+    const made = answers.map((_a, i) => fs.existsSync(path.join(root, `made-${i}`)));
+    return { cards, results, prompts, made };
+  }
+
+  it.skipIf(process.platform === 'win32')('runs an ALLOW, stops a BLOCK without a card, and asks when there is no answer', async () => {
+    const r = await run(['ALLOW', 'BLOCK: Not something you asked for.', 'Sure, ALLOW', '']);
+    expect(r.made).toEqual([true, false, false, false]);
+    expect(r.results[1]).toContain('The automatic check stopped this: Not something you asked for.');
+    expect(r.prompts[0]).toContain('make the marker files');
+    expect(r.cards).toHaveLength(2);
+    for (const card of r.cards) {
+      expect(hookEventToAction(card)).toMatchObject({ type: 'PERMISSION_REQUEST', denyListed: true,
+        permissionMode: 'full-auto', checkNote: 'The automatic check could not judge this one.' });
+    }
   });
 });
