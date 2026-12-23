@@ -170,3 +170,21 @@ describe('a video that did not arrive', () => {
     expect(screen.queryByText(/May have been charged/)).toBeNull();
   });
 });
+
+describe('a finished video in a browser connected to the computer', () => {
+  beforeEach(() => { platform.openInOs = false; });
+  it('can be saved: Save downloads the bytes the page already has', async () => {
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { expect(this.download).toBe('ocean-loop.mp4'); expect(this.href).toBe('blob:video-0'); });
+    draw();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(clicked).toHaveBeenCalledTimes(1));
+    expect(media.saveAs).not.toHaveBeenCalled();
+    clicked.mockRestore();
+  });
+  it('too large to send, it says where it can be watched and offers no Save', async () => {
+    media.read.mockResolvedValue({ ok: false, error: 'This file is too large to send.' });
+    draw();
+    expect(await screen.findByText(/watch it on the computer/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+});
