@@ -69,7 +69,7 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label, page }
         type="button"
         // select-text: <button>s are unselectable, and a copied sentence would
         // lose the file name.
-        className="underline decoration-dotted underline-offset-2 decoration-fg-muted hover:decoration-fg transition-colors select-text"
+        className="text-left underline decoration-dotted underline-offset-2 decoration-fg-muted hover:decoration-fg transition-colors select-text"
         onClick={onClick}
         data-file-path={menuPath || undefined}
         data-prose-file
