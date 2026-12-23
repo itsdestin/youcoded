@@ -4,6 +4,65 @@ All notable changes to YouCoded are documented in this file.
 
 ## [Unreleased]
 
+Your own assistants and tool connections, Plan mode, a spending pause, real Office files from the assistant, a fuller Pages and Marketplace, an iPhone beta, and a long round of speed and reliability work.
+
+### What's new
+
+#### The assistant does more
+- On YouCoded's own assistant it reads Word, Excel and PowerPoint files and makes real .xlsx, .docx and .pdf files.
+- **Plan mode:** it reads and searches only, shows you a plan, and changes nothing until you approve.
+- **Your own assistants** (name, instructions, what it may use, model) and your own helpers (specialists), made in Settings.
+- **Connections:** add outside tools from Settings, with browser sign-in. Saved keys are kept encrypted; Claude Code asks YouCoded for them, so a keyed connection works in your own terminal only while YouCoded is open.
+- **Other agents:** hand a task to OpenCode, Hermes, Gemini CLI, Codex or Pi if you have them. They follow their own safety rules.
+- Your every-project instructions file, your own slash commands and skills made mid-chat now work with it.
+- Ask for a picture, a sound or a short video (the price is shown first), and pick how hard a model thinks.
+- **Antigravity:** chat on your Google AI plan.
+
+#### You stay in charge
+- **Spending pause:** a reply on a pay-as-you-go model can stop at an amount you choose.
+- **Usage:** see what you used by day, provider and model, plus plan limits and OpenRouter credit.
+- **Earlier versions:** put back a file YouCoded's own assistant changed (kept 30 days).
+- **Continue when it resets** for a chat stopped by a plan limit.
+- Skip permissions is now hidden until you unlock it, and starts off in every new chat.
+- Computer alerts when a reply finishes or needs you, on by default.
+
+#### In the chat
+- Type @ to attach a file; very long pastes become a card.
+- Formulas show as real maths.
+- Copy a reply with one button, or save a whole chat as a document.
+- "Ask about this" from the built-in browser.
+- Read any message aloud, and attach voice recordings.
+- Search past chats by what you said in them.
+- Bring your ChatGPT or Claude chats with you.
+- Open a plain terminal, or another command-line agent, from the new-chat form.
+
+#### Pages
+A new library and settings, a chat beside each page, automations that run while YouCoded is open, and sharing with a link or a file. Someone else's page asks before it may do anything.
+
+#### Marketplace and Library
+See what each thing does, sort, and keep your own lists; install one part of a plugin; see when a listing is marked Caution or Not reviewed; report a listing or hide its maker. Updates show a count and ask first when they add an ability or would replace your changes. Pages have their own tab.
+
+#### Phones
+- **iPhone:** open beta on TestFlight.
+- **Android:** share a photo, file or link into a chat from any app.
+- Phones show "Reconnecting…" and recover on their own after sleep or lost signal.
+
+### Bug fixes and improvements
+- **Speed:** faster to start, smoother while long replies, tables and lists stream, and large chats, documents, spreadsheets and picture folders open without freezing. The computer installer is smaller inside.
+- **Setup:** first launch explains what went wrong (no internet, full disk, a mistyped key) and lets you try again or cancel.
+- **Errors:** provider, sign-in, download and file errors now say what happened in plain words, with a button that helps.
+- **Messages:** attachments and half-written messages are no longer lost when you switch chats, pick a command or a send fails.
+- **Voice:** recordings that cannot be saved are kept to try again, and downloads retry on their own.
+- **Files and Office:** open documents refresh when something else changes them; comments and saves no longer disappear silently.
+- **Browser:** downloads go to your Downloads folder, typing in other languages works, and pages that crash recover.
+- **Backup and sync:** Google sign-in, backup warnings and Back up now are more reliable.
+- **Safety:** on Windows and Linux, several cases where the assistant could reach keys or sensitive folders, or an install could run the wrong program, are closed.
+- **Phone and browser access:** clearer messages when your computer is away, and copy buttons work in a phone browser.
+
+### Known issues
+- Sharing a page with everyone in the Marketplace is not open yet.
+- On Android, pages from other people, and pages that need a key or a program, only open on your computer.
+
 ## [1.3.6] — 2026-12-14
 
 A fix for the iPhone app connecting to your computer.
