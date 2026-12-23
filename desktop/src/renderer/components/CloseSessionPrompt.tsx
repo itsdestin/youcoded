@@ -63,6 +63,8 @@ function CloseSessionPrompt({ open, sessionName, sessionId, waitingMessages = 0,
   const [metaSupported, setMetaSupported] = useState(true);
   // Host-supplied wording.
   const [metaReason, setMetaReason] = useState(META_UNSUPPORTED_FALLBACK);
+  // A terminal keeps its rename though nothing else of it is stored.
+  const [renamable, setRenamable] = useState(false);
   // Wait for getMeta: an early NoteEditor would commit typed text on unmount and be refused.
   const [metaLoaded, setMetaLoaded] = useState(false);
 
@@ -75,6 +77,7 @@ function CloseSessionPrompt({ open, sessionName, sessionId, waitingMessages = 0,
     setDontShowAgain(false);
     setReadError(null);
     setMetaSupported(true);
+    setRenamable(false);
     setMetaLoaded(false);
     const blank = { tags: new Set<string>(), note: '', flags: { ...EMPTY_FLAGS } };
     if (!sessionId) { setTagIds(new Set()); setNote(''); setOriginal(blank); setMetaLoaded(true); return; }
@@ -104,6 +107,7 @@ function CloseSessionPrompt({ open, sessionName, sessionId, waitingMessages = 0,
         // Missing = older backend: assume supported.
         setMetaSupported(m?.supported !== false);
         setMetaReason(m?.unsupportedReason || META_UNSUPPORTED_FALLBACK);
+        setRenamable(!!m?.renamable);
         setMetaLoaded(true);
       })
       .catch((err: unknown) => { if (!cancelled) unreadable(plainMessage(err)); });
@@ -184,7 +188,7 @@ function CloseSessionPrompt({ open, sessionName, sessionId, waitingMessages = 0,
                 {/* The notice sits inside the name card. Read failure: what still works, Try again,
                     Details. Unsupported host: information only. No note shown, so nothing suggests it
                     is empty or editable. */}
-                <SessionHeaderCard name={name} note="">
+                <SessionHeaderCard name={name} note="" onRename={renamable ? rename : undefined}>
                   {readError !== null ? (
                     <>
                       {/* Details folds inside the error box. */}

@@ -16,6 +16,14 @@ interface PairedDevice {
   password: string;
 }
 
+/** The computer shows and copies `http://ip:port`, so the host box takes that whole text. A bare IPv6 address (several
+ *  colons, no brackets) is left alone. */
+function splitAddress(text: string): { host: string; port?: string } {
+  const bare = text.trim().replace(/^(https?|wss?):\/\//i, '').replace(/\/.*$/, '');
+  const m = /^(\[[^\]]*\]|[^:]*):(\d+)$/.exec(bare);
+  return m ? { host: m[1], port: m[2] } : { host: bare };
+}
+
 export default function ConnectToDesktopButton() {
   const [open, setOpen] = useState(false);
   const [pairedDevices, setPairedDevices] = useState<PairedDevice[]>([]);
@@ -110,11 +118,12 @@ export default function ConnectToDesktopButton() {
   }, []);
 
   const handleSaveDevice = useCallback(async () => {
-    if (!formHost.trim() || !formPassword) return;
+    const address = splitAddress(formHost);
+    if (!address.host || !formPassword) return;
     const device: PairedDevice = {
       name: formName.trim() || 'Desktop',
-      host: formHost.trim(),
-      port: parseInt(formPort) || 9900,
+      host: address.host,
+      port: parseInt(address.port ?? formPort) || 9900,
       password: formPassword,
     };
     setDeviceError(null);
@@ -319,6 +328,11 @@ export default function ConnectToDesktopButton() {
                           size="sm"
                           value={formHost}
                           onChange={e => setFormHost(e.target.value)}
+                          onBlur={() => {
+                            const address = splitAddress(formHost);
+                            setFormHost(address.host);
+                            if (address.port) setFormPort(address.port);
+                          }}
                           placeholder="100.x.x.x"
                           aria-label="Host / IP"
                           className="w-full"

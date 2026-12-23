@@ -33,6 +33,8 @@ const STOP_AGAIN = 'If Claude is still working, press Stop again.';
 /** Every unconfirmed Stop. */
 export const STOP_UNSURE = cantTell('Stop went through', STOP_AGAIN);
 export const STOP_REFUSED = didntGoThrough('Stop', 'Press it again.');
+/** A press that must not wait for the connection to come back. */
+export const NOT_CONNECTED = 'Not connected — try again when you reconnect.';
 /** Offline changes what you do: reconnect first. */
 export const STOP_OFFLINE = "Stop wasn't sent: you're offline. Press it again once you reconnect.";
 
