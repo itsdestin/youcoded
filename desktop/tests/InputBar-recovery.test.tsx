@@ -115,7 +115,7 @@ describe('InputBar recovery — draft without submission', () => {
     act(() => ref.current!.transferDraft('pending-handoff:one', 'admitted'));
     rerender(wrap('admitted', false));
     expect(input.value).toBe('unfinished thought');
-    expect(ref.current!.readDraft()).toBe('unfinished thought');
+    expect(ref.current!.readDraftPayload().text).toBe('unfinished thought');
     expect((window as any).claude.native.send).not.toHaveBeenCalled();
   });
 
