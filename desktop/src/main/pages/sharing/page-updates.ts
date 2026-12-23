@@ -100,7 +100,8 @@ export class UpdateChecker {
       let e: UpdateEntry;
       if (src.kind === 'catalog') {
         if (!this.deps.catalogContentId) continue;
-        const id = await this.deps.catalogContentId(src.id);
+        let id: string | null;
+        try { id = await this.deps.catalogContentId(src.id); } catch { continue; } // benign: a list that cannot be read is "no news"; the next run asks again
         e = id === null ? { pageId: s.pageId, contentId: null, state: 'gone', changed: false } : this.entry(s, id);
       } else {
         if (gists++ > 0) await this.deps.sleep(this.deps.staggerMs);
@@ -137,6 +138,17 @@ export class UpdateChecker {
     this.emitIfChanged();
     // A run cut short by a rate answer reports everything known, not only the part it finished.
     return this.deps.now() < this.rateUntil ? this.results() : out;
+  }
+
+  /** After the person's own choice: judge one page again from what is already known (no network), so the banner follows the
+   *  press. `applied`: the newer version is now in the page. */
+  async settle(pageId: string, applied: boolean): Promise<void> {
+    const prev = this.cache.get(pageId);
+    if (!prev) return;
+    const s = (await this.deps.subjects()).find((x) => x.pageId === pageId);
+    if (!s) return;
+    this.cache.set(pageId, await this.withChanged(s, this.entry(s, applied ? s.record.contentId : prev.contentId)));
+    this.emitIfChanged();
   }
 
   /** A plugin was updated: look again at the pages that came with it (they are never polled). */
