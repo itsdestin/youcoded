@@ -35,7 +35,7 @@ import { ProjectHero, formatFileCount, formatCount } from './ProjectHero';
 import { ProjectsEmptyCard } from './ProjectsEmptyCard';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { RemoveProjectDialog } from './RemoveProjectDialog';
-import { syncDotFor, findSpaceFor, lastSyncedLabel, type SyncStatusData } from '../sync-dot-state';
+import { syncDotFor, keepsFailing, findSpaceFor, lastSyncedLabel, type SyncStatusData } from '../sync-dot-state';
 import AddProjectModal from './AddProjectModal';
 import ImportProjectModal from '../ImportProjectModal';
 import { FileFilterPopover } from './FileFilterPopover';
@@ -656,9 +656,9 @@ export function ProjectView(props: ProjectViewProps) {
   const heroSync = heroDot
     ? {
         dot: heroDot,
-        spaceId: heroSpace?.id ?? null,
+        spaceId: heroSpace?.id ?? (keepsFailing(activeProject!.path, syncStatus) ? `mesh:${activeProject!.path}` : null),
         lastSynced: heroSpace ? lastSyncedLabel(heroSpace.id, syncStatus) : null,
-        errorMessage: heroDot.color === 'red'
+        errorMessage: heroDot.color === 'red' && !keepsFailing(activeProject!.path, syncStatus)
           ? [...(syncStatus?.recentEvents ?? [])].reverse()
               .find((e) => e.spaceId === heroSpace?.id && e.type === 'error')?.message ?? null
           : null,

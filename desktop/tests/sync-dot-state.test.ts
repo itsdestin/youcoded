@@ -1,6 +1,6 @@
 // desktop/tests/sync-dot-state.test.ts
 import { describe, it, expect } from 'vitest';
-import { syncDotFor, findSpaceFor, lastSyncedLabel, latestUnresolvedError, deriveSyncBoxState, oversizeNotice, type SyncStatusData } from '../src/renderer/components/sync-dot-state';
+import { syncPillFor, syncDotFor, findSpaceFor, lastSyncedLabel, latestUnresolvedError, deriveSyncBoxState, oversizeNotice, type SyncStatusData } from '../src/renderer/components/sync-dot-state';
 
 const status = (over: Partial<SyncStatusData> = {}): SyncStatusData => ({
   enabled: true,
@@ -260,5 +260,13 @@ describe('oversizeNotice', () => {
       header: '2 files too big to sync',
       body: "They are over the sync size limit, so your other devices won't get new changes. They stay safe on this device.",
     });
+  });
+});
+
+describe('a shared project that keeps failing to save here', () => {
+  it('shows the problem mark even when GitHub sync is off or never held the folder', () => {
+    const status = { enabled: false, meshPaired: true, spaces: [], recentEvents: [], failing: ['/home/me/Budget'] };
+    expect(syncPillFor('/home/me/Budget', status)?.short).toBe('Sync problem');
+    expect(syncPillFor('/home/me/Budget', { ...status, failing: [] })?.short).not.toBe('Sync problem');
   });
 });

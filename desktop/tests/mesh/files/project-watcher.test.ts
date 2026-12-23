@@ -60,6 +60,18 @@ describe('a local save starts a round', () => {
     spy.mockRestore();
   }, 90_000);
 
+  it('says it keeps failing only after ten rounds in a row, and takes it back once a round works', async () => {
+    let broken = true; let calls = 0; const root = fs.realpathSync(tmp('pw-')); const said: Array<[boolean, number]> = [];
+    const pump = async (): Promise<void> => { calls++; if (broken) throw new Error('fatal: cannot write'); };
+    w = ProjectWatcher.start({ root, pump, ...T, retryBaseMs: 1, failingChanged: () => { said.push([w!.keepsFailing, calls]); } });
+    await vi.waitFor(() => { expect(w!.keepsFailing).toBe(true); }, { timeout: 60_000 });
+    expect(said).toEqual([[true, 10]]);
+    broken = false;
+    await w.retryNow();
+    await vi.waitFor(() => { expect(w!.keepsFailing).toBe(false); });
+    expect(said.map(([on]) => on)).toEqual([true, false]);
+  });
+
   it('stop ends everything: no round after it', async () => {
     const { root, rounds } = rig(); await ready(rounds); await w!.stop(); const n = rounds.n;
     fs.writeFileSync(path.join(root, 'late.txt'), 'x');

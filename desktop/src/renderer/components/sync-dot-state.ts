@@ -4,6 +4,8 @@ export interface SyncStatusData {
   enabled: boolean;
   /** Added by the screen, not the host: this device is paired with another one (mesh). */
   meshPaired?: boolean | null;
+  /** Folders shared with other devices whose saves keep failing here. Older hosts don't send it. */
+  failing?: string[];
   // `displayName`/`state` come from the cross-device project registry. `remote` null = no repo yet for this device;
   // `lastSyncAt` = last completed real sync (null = never). Optional for payloads from an older host.
   spaces: Array<{
@@ -40,9 +42,13 @@ function latestEventFor(spaceId: string, status: SyncStatusData) {
   return null;
 }
 
+export const keepsFailing = (folderPath: string, status: SyncStatusData | null): boolean => !!status?.failing?.some((f) => norm(f) === norm(folderPath));
+
 export function syncDotFor(folderPath: string, status: SyncStatusData | null): SyncDot | null {
   if (!status) return null; // status() rejected (e.g. Android): no dot
   const space = findSpaceFor(folderPath, status);
+  // first: a shared project need not be in GitHub sync at all, and a failing save outranks what that says
+  if (keepsFailing(folderPath, status)) return { color: 'red', label: "Sync isn't working — open Manage projects" };
   if (!space) return { color: 'gray', label: 'Only on this computer' };
   // A stopped project is detached on every device: never an error.
   if (space.state === 'stopped') return { color: 'gray', label: 'Sync stopped' };

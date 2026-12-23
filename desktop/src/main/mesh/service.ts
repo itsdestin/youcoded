@@ -2525,11 +2525,16 @@ export class MeshService {
     if (!held || this.#projectWatchers.has(key)) return;
     // WHY the app's folders are not watched in the Personal share: chats are written there all the time and none of it travels
     if (held.id === PERSONAL_FILES_ID) for (const d of UNWATCHED_PERSONAL) held.project.unwatched.add(d);
-    const w = ProjectWatcher.start({ ignoredDirs: held.project.unwatched, root: held.folder, pump: () => held.project.pump(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
+    const w = ProjectWatcher.start({ ignoredDirs: held.project.unwatched, root: held.folder, pump: () => held.project.pump(), failingChanged: () => this.onFailingSaves?.(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
     // WHY: files still being written are kept out of the next commit (a half-written file must never be sent as the final one)
     held.project.setUnsettled(() => w.unsettled());
     this.#projectWatchers.set(key, w);
   }
+  /** Set by the app: told when a project starts or stops failing to save. */
+  onFailingSaves: (() => void) | null = null;
+  /** Shared project folders whose saves keep failing here. */
+  failingProjects(): string[] { return [...this.#projectWatchers.values()].filter((w) => w.keepsFailing).map((w) => w.root); }
+  async retryProject(folder: string): Promise<void> { await this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.retryNow(); }
   /** Is a folder watched for local saves right now? */
   isWatching(folder: string): boolean { return this.#projectWatchers.has(this.foldKey(path.resolve(folder))); }
   /** A round soon in every shared project (the relay connected again: a network came back or the computer woke). */
