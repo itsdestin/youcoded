@@ -23,7 +23,7 @@ describe('fetching a large file', () => {
     fs.writeFileSync(file(w, 'A', 'v.mp4'), v);
     await until(w, () => has(w, 'B', 'v.mp4', v));
     await sync(w);
-    expect((w.devs.get('B')!.transport.large.rows('p1')).rows).toEqual([]);
+    expect((w.devs.get('B')!.transport.large.rows('p1'))).toEqual([]);
     const sent = vi.spyOn(w.devs.get('A')!.project, 'largePiece');
     fs.mkdirSync(file(w, 'A', 'folder')); fs.renameSync(file(w, 'A', 'v.mp4'), file(w, 'A', 'folder/v.mp4'));
     await until(w, () => has(w, 'B', 'folder/v.mp4', v) && !fs.existsSync(file(w, 'B', 'v.mp4')));
@@ -38,7 +38,7 @@ describe('fetching a large file', () => {
     (w.devs.get('B')!.transport.large as unknown as { o: { auto: boolean } }).o.auto = false;
     fs.writeFileSync(file(w, 'A', 'v.mp4'), v); await sync(w);
     await w.devs.get('B')!.transport.large.refresh('p1');
-    expect(w.devs.get('B')!.transport.large.rows('p1')).toEqual({ rows: [{ path: 'v.mp4', size: v.length, state: 'not-here', done: 0, hasOld: false }], files: 1, bytes: v.length });
+    expect(w.devs.get('B')!.transport.large.rows('p1')).toEqual([{ path: 'v.mp4', size: v.length, state: 'not-here', done: 0, hasOld: false }]);
     expect(fs.existsSync(file(w, 'B', 'v.mp4'))).toBe(false);
     expect(await w.devs.get('B')!.transport.large.get('p1', 'v.mp4')).toBe(true);
     await until(w, () => has(w, 'B', 'v.mp4', v));
@@ -53,7 +53,7 @@ describe('fetching a large file', () => {
     const had = part(); expect(had).toBeLessThan(v.length);
     await w.device('B'); await w.quiesce();
     await w.devs.get('B')!.transport.large.refresh('p1');
-    expect(w.devs.get('B')!.transport.large.rows('p1').rows).toMatchObject([{ path: 'v.mp4', done: had }]);
+    expect(w.devs.get('B')!.transport.large.rows('p1')).toMatchObject([{ path: 'v.mp4', done: had }]);
     expect(fs.existsSync(file(w, 'B', 'v.mp4'))).toBe(false);
     const asked = vi.spyOn(w.devs.get('A')!.project, 'largePiece');
     w.offline.clear(); w.devs.get('B')!.transport.large.retry();
@@ -86,7 +86,7 @@ describe('fetching a large file', () => {
 
 describe('files that are not here, as the person handles them', () => {
   const phone = (): Promise<FilesWorld> => world(['A', 'B'], false);   // neither fetches by itself; A is where the files are made
-  const rows = async (w: FilesWorld): Promise<string[]> => { const t = w.devs.get('B')!.transport.large; await t.refresh('p1'); return t.rows('p1').rows.map((r) => `${r.path} ${r.state}`); };
+  const rows = async (w: FilesWorld): Promise<string[]> => { const t = w.devs.get('B')!.transport.large; await t.refresh('p1'); return t.rows('p1').map((r) => `${r.path} ${r.state}`); };
 
   it('a folder renamed on the phone takes the files it does not have yet along; nothing is deleted or sent again', async () => {
     const w = await phone(); const v = big();
@@ -146,11 +146,11 @@ describe('files that are not here, as the person handles them', () => {
     const w = await world(); const v = randomBytes(12_000_000);
     const t = w.devs.get('B')!.transport.large;
     fs.writeFileSync(file(w, 'A', 'v.mp4'), v);
-    await until(w, () => (t.rows('p1').rows[0]?.done ?? 0) > 2_000_000);
+    await until(w, () => (t.rows('p1')[0]?.done ?? 0) > 2_000_000);
     expect(await t.stopOne('p1', 'v.mp4')).toBe(true);
     for (let i = 0; i < 40; i++) { await w.step(); await w.deliver(); }
     t.retry(); await t.idle();
-    expect(t.rows('p1').rows[0]).toMatchObject({ state: 'not-here' });
+    expect(t.rows('p1')[0]).toMatchObject({ state: 'not-here' });
     expect(fs.existsSync(file(w, 'B', 'v.mp4'))).toBe(false);
     await t.get('p1', 'v.mp4');
     await until(w, () => has(w, 'B', 'v.mp4', v));
@@ -169,6 +169,51 @@ it('a stop just after the fetched file took its name: it counts as arrived, is n
   await w.device('B'); await sync(w);
   expect(has(w, 'B', 'v.mp4', v)).toBe(true); expect(has(w, 'A', 'v.mp4', v)).toBe(true);
   await w.devs.get('B')!.transport.large.refresh('p1');
-  expect(w.devs.get('B')!.transport.large.rows('p1').rows).toEqual([]);
+  expect(w.devs.get('B')!.transport.large.rows('p1')).toEqual([]);
   expect(w.files('A')).toEqual(w.files('B'));
+}, 900_000);
+
+describe('what the owner decided about the rows', () => {
+  it('a stopped file stays stopped on a computer, through a restart and a new version, until it is asked for', async () => {
+    const w = await world(['A', 'B'], false); fs.writeFileSync(file(w, 'A', 'v.mp4'), big()); await sync(w);
+    expect(await w.devs.get('B')!.transport.large.stopOne('p1', 'v.mp4')).toBe(true);
+    await w.device('B');
+    const t = w.devs.get('B')!.transport.large; (t as unknown as { o: { auto: boolean } }).o.auto = true;
+    const v2 = big(); fs.writeFileSync(file(w, 'A', 'v.mp4'), v2); await sync(w);
+    await t.refresh('p1'); await t.idle();
+    expect(t.rows('p1')).toMatchObject([{ path: 'v.mp4', state: 'not-here' }]);
+    expect(fs.existsSync(file(w, 'B', 'v.mp4'))).toBe(false);
+    await t.get('p1', 'v.mp4');
+    await until(w, () => has(w, 'B', 'v.mp4', v2));
+  }, 900_000);
+
+  it('not enough room says how much, keeps saying it while there is none, and continues by itself once there is', async () => {
+    const w = await world(['A', 'B'], false); const v = big(); fs.writeFileSync(file(w, 'A', 'v.mp4'), v); await sync(w);
+    let free = 1000;
+    const t = w.devs.get('B')!.transport.large;
+    Object.assign((t as unknown as { o: object }).o, { auto: true, freeBytes: async () => free, retryMs: 50 });
+    await t.refresh('p1'); await t.idle();
+    expect(t.rows('p1')).toMatchObject([{ state: 'no-room', need: expect.any(Number) }]);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(t.rows('p1')[0].state).toBe('no-room');
+    free = 1e12;
+    await until(w, () => has(w, 'B', 'v.mp4', v));
+  }, 900_000);
+});
+
+it('nothing is written under a drive that is away, and the note is not taken for a deletion; it arrives when the drive is back', async () => {
+  const w = await world(['A', 'B'], false);
+  const drive = path.join(w.devs.get('B')!.root, 'usb'); let mounted = true;
+  const devOf = async (dir: string): Promise<number> => { const real = (await fs.promises.stat(dir)).dev; return mounted && (dir === drive || dir.startsWith(`${drive}/`)) ? real + 1 : real; };
+  await w.device('B', { devOf });
+  w.write('A', 'usb/a.txt', 'on the drive\n'); await sync(w);
+  const v = big(); fs.writeFileSync(file(w, 'A', 'usb/v.mp4'), v); await sync(w);
+  mounted = false;
+  const t = w.devs.get('B')!.transport.large;
+  await t.get('p1', 'usb/v.mp4'); await t.idle(); await sync(w);
+  expect(fs.existsSync(file(w, 'B', 'usb/v.mp4'))).toBe(false);
+  expect(t.rows('p1')).toMatchObject([{ path: 'usb/v.mp4', state: 'cant-now' }]);
+  expect(has(w, 'A', 'usb/v.mp4', v)).toBe(true);
+  mounted = true; await sync(w); t.retry();
+  await until(w, () => has(w, 'B', 'usb/v.mp4', v));
 }, 900_000);

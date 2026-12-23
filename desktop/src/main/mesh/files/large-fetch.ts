@@ -2,6 +2,7 @@
 // ordinary messages keep their share and on same-wifi they go straight across. A partial file is a plain prefix in `.youcoded/mesh-files/large/`, so it continues after anything that stops it.
 import fs from 'fs';
 import path from 'path';
+import { createHash } from 'crypto';
 import type { CborValue } from '../crypto/cbor';
 import { fingerprint, syncFile } from './large';
 import { GET_FILE } from './missing-words';
@@ -15,7 +16,8 @@ import { reportFailure } from '../../report-failure';
 type LargeState = 'not-here' | 'downloading' | 'cant-now' | 'no-room';
 export interface LargeRow { path: string; size: number; state: LargeState; /** bytes here so far */ done: number; /** an older version of the file is here and still opens */ hasOld: boolean; /** with `no-room`: bytes still needed */ need?: number }
 
-interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number }
+/** `stopped`: a person said stop; it stays so until asked for, on computers too. `again`: a failed one is due another try (what it shows changes only when it gets somewhere). */
+interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number; blocked: boolean; again?: boolean }
 interface Active { item: Item; peer: string; asked: Map<number, number>; got: Map<number, Buffer>; wake: () => void; gone: boolean }
 
 export interface LargeOptions {
@@ -31,6 +33,8 @@ export interface LargeOptions {
 }
 
 const key = (project: string, sha: string): string => `${project}:${sha}`;
+/** Stop is remembered by the file's name as well as its content, so a new version of a stopped file is not fetched by itself either. */
+const stopMark = (rel: string): string => `stop-${createHash('sha256').update(rel).digest('hex')}`;
 /** Room left free on the disk beyond the file itself. */
 const SPARE_BYTES = 200 * 1024 * 1024;
 
@@ -53,20 +57,28 @@ export class LargeTransfers {
   private async refreshNow(projectId: string): Promise<void> {
     const p = this.o.project(projectId); if (!p) return;
     const wanted = await p.largeWanted();
+    const names = await fs.promises.readdir(p.largeDir).catch(() => [] as string[] /* benign: nothing fetched or stopped yet */);
     const seen = new Set<string>();
     for (const w of wanted) {
       const k = key(projectId, w.sha);
       let it = this.items.get(k);
       if (!it) {
         const done = await sizeOf(path.join(p.largeDir, `${w.sha}.part`));
-        const stopped = (await sizeOf(path.join(p.largeDir, `${w.sha}.stop`))) !== null;
-        it = { project: projectId, sha: w.sha, size: w.size, paths: [], hasOld: false, tapped: done !== null && !stopped, stopped, state: 'not-here', done: done ?? 0 };
+        it = { project: projectId, sha: w.sha, size: w.size, paths: [], hasOld: false, tapped: done !== null, stopped: false, state: 'not-here', done: done ?? 0, blocked: false };
         this.items.set(k, it);
       }
-      if (!seen.has(k)) { it.paths = []; it.hasOld = false; seen.add(k); }
-      it.paths.push(w.path); it.hasOld ||= w.hasOld;
+      if (!seen.has(k)) { it.paths = []; it.hasOld = false; it.blocked = true; seen.add(k); }
+      it.paths.push(w.path); it.hasOld ||= w.hasOld; it.blocked &&= w.blocked;
     }
-    for (const [k, it] of this.items) if (it.project === projectId && !seen.has(k)) { this.items.delete(k); await fs.promises.rm(path.join(p.largeDir, `${it.sha}.part`), { force: true }); await fs.promises.rm(path.join(p.largeDir, `${it.sha}.stop`), { force: true }); }
+    for (const [k, it] of this.items) {
+      if (it.project !== projectId) continue;
+      if (!seen.has(k)) { this.items.delete(k); await fs.promises.rm(path.join(p.largeDir, `${it.sha}.part`), { force: true }); continue; }
+      it.stopped = it.paths.every((rel) => names.includes(stopMark(rel)));
+      if (it.stopped) { it.tapped = false; it.state = 'not-here'; }
+    }
+    // a mark for a file that is no longer waiting says nothing about a later one of that name
+    const marks = new Set(wanted.map((w) => stopMark(w.path)));
+    for (const n of names) if (n.startsWith('stop-') && !marks.has(n)) await fs.promises.rm(path.join(p.largeDir, n), { force: true });
     this.watchAsks();
     this.run();
   }
@@ -77,7 +89,7 @@ export class LargeTransfers {
     const p = this.o.project(projectId);
     if (!it || !p) return false;
     await fs.promises.mkdir(p.largeDir, { recursive: true });
-    await fs.promises.writeFile(path.join(p.largeDir, `${it.sha}.stop`), '');
+    for (const at of it.paths) await fs.promises.writeFile(path.join(p.largeDir, stopMark(at)), '');
     it.stopped = true; it.tapped = false; it.state = 'not-here';
     this.active?.wake();
     return true;
@@ -100,15 +112,15 @@ export class LargeTransfers {
   }
   drop(projectId: string): void { for (const [k, it] of this.items) if (it.project === projectId) this.items.delete(k); }
 
-  /** The files of a project that are not (wholly) here, and how much is still to come. */
-  rows(projectId: string): { rows: LargeRow[]; files: number; bytes: number } {
-    const rows: LargeRow[] = []; let bytes = 0;
+  /** The files of a project that are not (wholly) here. One that will be fetched and waits its turn reads as downloading. */
+  rows(projectId: string): LargeRow[] {
+    const rows: LargeRow[] = [];
     for (const it of this.items.values()) {
       if (it.project !== projectId) continue;
-      bytes += it.size - it.done;
-      for (const p of it.paths) rows.push({ path: p, size: it.size, state: it.state, done: it.done, hasOld: it.hasOld, ...(it.need !== undefined ? { need: it.need } : {}) });
+      const state: LargeState = it.state === 'not-here' && !it.stopped && (this.o.auto || it.tapped) ? 'downloading' : it.state;
+      for (const p of it.paths) rows.push({ path: p, size: it.size, state, done: it.done, hasOld: it.hasOld, ...(it.need !== undefined ? { need: it.need } : {}) });
     }
-    return { rows: rows.sort((a, b) => (a.path < b.path ? -1 : 1)), files: rows.length, bytes };
+    return rows.sort((a, b) => (a.path < b.path ? -1 : 1));
   }
 
   /** A person (or an assistant) asked for this file. False: it is not one that is waiting. */
@@ -117,24 +129,27 @@ export class LargeTransfers {
     const it = [...this.items.values()].find((i) => i.project === projectId && i.paths.includes(rel));
     const p = this.o.project(projectId);
     if (!it || !p) return false;
-    it.tapped = true; it.stopped = false;
-    await fs.promises.rm(path.join(p.largeDir, `${it.sha}.stop`), { force: true });
+    it.tapped = true; it.stopped = false; it.again = true;
+    for (const at of it.paths) await fs.promises.rm(path.join(p.largeDir, stopMark(at)), { force: true });
     // WHY an empty partial now: it is what says "this one was asked for" after a restart
     await ensureDirOne(p.largeDir).catch(() => fs.promises.mkdir(p.largeDir, { recursive: true }));
     await (await fs.promises.open(path.join(p.largeDir, `${it.sha}.part`), 'a')).close();
-    if (it.state === 'not-here') it.state = 'downloading';
     this.run();
     return true;
   }
   /** A device came on: try again what could not be had. */
-  retry(): void { for (const it of this.items.values()) if (it.state === 'cant-now' || it.state === 'no-room') it.state = 'not-here'; this.run(); }
+  retry(): void {
+    // WHY looked at first: what stood in the way (a drive away, a read-only folder) may be gone
+    for (const id of new Set([...this.items.values()].map((i) => i.project))) void this.refresh(id);
+    this.refreshing = this.refreshing.then(() => { for (const it of this.items.values()) if (it.state === 'cant-now' || it.state === 'no-room') it.again = true; this.run(); });
+  }
   stop(): void { this.stopped = true; if (this.timer) clearTimeout(this.timer); if (this.asks) clearInterval(this.asks); this.active?.wake(); }
   /** Resolves when nothing is being fetched. */
   async idle(): Promise<void> { await this.refreshing; while (this.busy) { await this.busy; await this.refreshing; } }
 
   private run(): void {
     if (this.busy || this.stopped) return;
-    const next = [...this.items.values()].filter((i) => (this.o.auto || i.tapped) && !i.stopped && (i.state === 'not-here' || i.state === 'downloading')).sort((a, b) => Number(b.tapped) - Number(a.tapped))[0];
+    const next = [...this.items.values()].filter((i) => (this.o.auto || i.tapped) && !i.stopped && (i.state === 'not-here' || i.state === 'downloading' || i.again)).sort((a, b) => Number(b.tapped) - Number(a.tapped))[0];
     if (!next) return;
     this.busy = this.download(next).catch((cause) => { next.state = 'cant-now'; reportFailure({ what: 'fetch a large project file (it is tried again)', cause, where: 'mesh.files' }); })
       .finally(() => {
@@ -149,9 +164,10 @@ export class LargeTransfers {
   // ---- receiving ---------------------------------------------------------------------------------------------------------------------
   private async download(it: Item): Promise<void> {
     const p = this.o.project(it.project); if (!p) { this.items.delete(key(it.project, it.sha)); return; }
+    it.again = false;
+    if (it.blocked) { it.state = 'cant-now'; return; }
     await fs.promises.mkdir(p.largeDir, { recursive: true });
     const part = path.join(p.largeDir, `${it.sha}.part`);
-    it.state = 'downloading'; delete it.need;
     let have = (await sizeOf(part)) ?? 0;
     if (have !== it.size) {
       if (have > it.size) have = 0;
@@ -160,6 +176,9 @@ export class LargeTransfers {
       else {
         const free = await (this.o.freeBytes ?? freeBytesNear)(p.largeDir);
         if (free < it.size - have + SPARE_BYTES) { it.state = 'no-room'; it.need = it.size - have + SPARE_BYTES - free; return; }
+        // room was found: a row that said otherwise is downloading again
+        if (it.state === 'no-room') it.state = 'downloading';
+        delete it.need;
         await (await fs.promises.open(part, 'a')).close();
         await fs.promises.truncate(part, have); it.done = have;
         for (const peer of this.o.peers()) { have = await this.pull(it, peer, part, have); if (have === it.size || this.stopped) break; }
@@ -171,8 +190,9 @@ export class LargeTransfers {
     if (got?.sha !== it.sha) { await fs.promises.rm(part, { force: true }); it.done = 0; it.state = 'cant-now'; this.o.log?.('a fetched large file did not match its fingerprint: thrown away'); return; }
     await syncFile(part);
     await p.placeLarge(it.sha, part);
-    this.items.delete(key(it.project, it.sha));
     await this.refresh(it.project);
+    // still wanted: it could not be put in its place just now, and is tried again later
+    if (this.items.get(key(it.project, it.sha)) === it) it.state = 'cant-now';
   }
 
   /** Pull from one device from `have` on; returns how far the file got. Pieces are written strictly in order. */
@@ -192,7 +212,7 @@ export class LargeTransfers {
         if (piece) {
           await fh.write(piece, 0, piece.length, write * LARGE_PIECE_BYTES);
           a.got.delete(write); a.asked.delete(write); write++; heard = Date.now();
-          it.done = Math.min(it.size, write * LARGE_PIECE_BYTES);
+          it.done = Math.min(it.size, write * LARGE_PIECE_BYTES); it.state = 'downloading';
           continue;
         }
         if (Date.now() - heard > wait * 3 || !this.o.peers().includes(peer)) break;

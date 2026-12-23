@@ -7,7 +7,7 @@ vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefi
 import { jobRig, CHAT } from './fetch-rig';
 
 describe('copying a project with large files', () => {
-  it('the copy succeeds without them, says how much follows, and never writes a note into the folder', async () => {
+  it('the copy succeeds without them and never writes a note into the folder', async () => {
     const r = await jobRig({ extraA: { largeFileBytes: 4000 } });
     const video = randomBytes(50_000);
     fs.writeFileSync(path.join(r.folderA, 'v.mp4'), video);
@@ -19,7 +19,6 @@ describe('copying a project with large files', () => {
     expect(info).toMatchObject({ ok: true });
     const facts = (info as { facts: { bytes: number; destination: string; files: number } }).facts;
     expect(facts.bytes).toBeLessThan(10_000);
-    expect((facts as { later?: number }).later).toBe(video.length);   // and not the build output
     const started = await r.fetcher.start(CHAT);
     expect(started).toMatchObject({ ok: true });
     await r.fetcher.idle();

@@ -1834,7 +1834,7 @@ export class MeshService {
     const at = this.#files?.projectHolding(file);
     if (!at) return null;
     const r = await this.largeFiles(at.o.space.root);
-    return { folder: at.o.space.root, rel: within(at.o.space.root, file), rows: r?.rows ?? [] };
+    return { folder: at.o.space.root, rel: within(at.o.space.root, file), rows: r ?? [] };
   }
   async largeFile(what: 'get' | 'stop' | 'delete', folder: string, rel: string): Promise<boolean> {
     const at = this.#files?.projectAt(folder);
@@ -1851,7 +1851,7 @@ export class MeshService {
   private startFilesNow(link: Link): void {
     const selfHex = toHex(this.id.deviceId);
     this.#files = new MeshFilesTransport({
-      deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(), trash: this.o.trashItem,
+      deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(), trash: this.o.trashItem, counterDir: path.join(this.dir, 'files', 'seen'),
       // phones fetch a large file only when it is asked for (owner decision); so nothing downloads by itself on mobile data
       autoLarge: this.o.platform !== 'android', largeFileBytes: LARGE_FILE_BYTES,
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)

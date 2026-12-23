@@ -41,6 +41,8 @@ export interface FilesTransportOptions {
   autoLarge?: boolean;
   /** Files over this stay out of history and are fetched on their own (files/large.ts). Unset: off. */
   largeFileBytes?: number;
+  /** See ProjectOptions.counterDir. */
+  counterDir?: string;
 }
 
 export class MeshFilesTransport {
@@ -60,7 +62,7 @@ export class MeshFilesTransport {
     const p = new MeshProject({
       space, projectId: r.projectId, deviceName: this.o.deviceName, selfId: this.o.selfId, link: this.o.link,
       group: (this.o.groupFor ?? ((id: string) => `project:${id}`))(r.projectId), peers: this.o.peers, online: this.o.online,
-      onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, onArriving: (id) => void this.large.refresh(id), maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, largeFileBytes: this.o.largeFileBytes, foldsNames: this.o.foldsNames, trash: this.o.trash,
+      onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, onArriving: (id) => void this.large.refresh(id), maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, largeFileBytes: this.o.largeFileBytes, foldsNames: this.o.foldsNames, trash: this.o.trash, counterDir: this.o.counterDir,
       ...r.extra,
     });
     this.projects.set(space.id, p); this.byProjectId.set(r.projectId, p);

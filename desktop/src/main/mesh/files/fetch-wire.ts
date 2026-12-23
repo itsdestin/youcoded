@@ -65,8 +65,6 @@ export interface InfoBody {
   /** the project's stable id, the name of the folder on the sender, where that folder is and the sender's home folder (so the receiver can put it at the same place relative to its own home) */
   project?: string; name?: string; folder?: string; home?: string;
   tip?: string; files?: number; bytes?: number; historyBytes?: number;
-  /** bytes of large files, counted in `files` but not in `bytes`: they follow once the project is here */
-  later?: number;
   stays?: Stay[]; staysTotal?: number;
   /** true when the search for things that stay behind was stopped early (time or size), so the list may be longer than shown */
   staysCut?: boolean;
@@ -78,11 +76,11 @@ export interface InfoBody {
 const MAX_STAYS = 100;
 export const infoBody = (b: InfoBody): CborValue => ({
   id: b.id, ok: b.ok, ...(b.reason ? { reason: b.reason } : {}), ...(b.why ? { why: b.why } : {}),
-  ...(b.ok ? { project: b.project!, name: b.name!, folder: b.folder!, home: b.home!, tip: b.tip!, files: b.files!, bytes: b.bytes!, historyBytes: b.historyBytes!, ...(b.later ? { later: b.later } : {}), stays: (b.stays ?? []).map((s) => ({ p: s.path, w: s.why })), staysTotal: b.staysTotal ?? 0, staysCut: b.staysCut === true, ...(b.approx ? { approx: true } : {}), ...(b.shared ? { shared: true } : {}) } : {}),
+  ...(b.ok ? { project: b.project!, name: b.name!, folder: b.folder!, home: b.home!, tip: b.tip!, files: b.files!, bytes: b.bytes!, historyBytes: b.historyBytes!, stays: (b.stays ?? []).map((s) => ({ p: s.path, w: s.why })), staysTotal: b.staysTotal ?? 0, staysCut: b.staysCut === true, ...(b.approx ? { approx: true } : {}), ...(b.shared ? { shared: true } : {}) } : {}),
 });
 export function parseInfoBody(body: unknown): InfoBody {
   return guard(() => {
-    const m = asMap(body, 'info'); onlyKeys(m, ['id', 'ok', 'reason', 'project', 'name', 'folder', 'home', 'tip', 'files', 'bytes', 'historyBytes', 'later', 'stays', 'staysTotal', 'staysCut', 'approx', 'shared', 'why'], 'info');
+    const m = asMap(body, 'info'); onlyKeys(m, ['id', 'ok', 'reason', 'project', 'name', 'folder', 'home', 'tip', 'files', 'bytes', 'historyBytes', 'stays', 'staysTotal', 'staysCut', 'approx', 'shared', 'why'], 'info');
     if (typeof m.ok !== 'boolean') throw new RangeError('ok');
     const id = text(m.id, 'id', ID, 64);
     if (!m.ok) return { id, ok: false, reason: refusal(m.reason), ...(m.why !== undefined ? { why: whyOf(m.why) } : {}) };
@@ -93,7 +91,7 @@ export function parseInfoBody(body: unknown): InfoBody {
     });
     return {
       id, ok: true, project: text(m.project, 'project', PROJECT, 64), name: asText(m.name, 'name', 255), folder: asText(m.folder, 'folder', 4096), home: asText(m.home, 'home', 4096), tip: text(m.tip, 'tip', SHA1, 40),
-      files: asUint(m.files, 'files', 1 << 30), bytes: asUint(m.bytes, 'bytes'), historyBytes: asUint(m.historyBytes, 'historyBytes'), ...(m.later !== undefined ? { later: asUint(m.later, 'later') } : {}), stays, staysTotal: asUint(m.staysTotal, 'staysTotal', 1 << 30), staysCut: m.staysCut === true, approx: m.approx === true, shared: m.shared === true,
+      files: asUint(m.files, 'files', 1 << 30), bytes: asUint(m.bytes, 'bytes'), historyBytes: asUint(m.historyBytes, 'historyBytes'), stays, staysTotal: asUint(m.staysTotal, 'staysTotal', 1 << 30), staysCut: m.staysCut === true, approx: m.approx === true, shared: m.shared === true,
     };
   }) as InfoBody;
 }

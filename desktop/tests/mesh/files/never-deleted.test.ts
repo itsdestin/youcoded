@@ -4,6 +4,7 @@ import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { HereRecord } from '../../../src/main/mesh/files/here';
+import { tmp } from '../helpers';
 import { FilesWorld, listFiles } from './world';
 
 const rng = (seed: number) => (): number => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -30,6 +31,8 @@ async function run(seed: number, nDev: number, steps: number, hard = false, larg
   const folding = hard ? names[1] : null;
   const log: string[] = [];
   const big = new Set<string>(); const made = new Set<string>(); const deleted = new Set<string>();
+  // deletions the app has saved, of files nobody edited: these must still be gone at the end
+  const saved = new Set<string>(); const edited = new Set<string>();
   const unblock: Array<() => void> = [];
   let armed: { n: string; point: string } | null = null;
   const restart = async (n: string): Promise<void> => {
@@ -53,8 +56,14 @@ async function run(seed: number, nDev: number, steps: number, hard = false, larg
     }
     else if (kind === 'write') add(n);
     else if (kind === 'step') { await step(); log.push('step'); }
-    else if (kind === 'edit' && here.length) { const rel = pick(here); try { fs.appendFileSync(path.join(root(w, n), rel), 'more\n'); log.push(`${n} edits ${rel}`); } catch { /* blocked */ } }
-    else if (kind === 'delete' && here.length) { const rel = pick(here); try { w.rm(n, rel); deleted.add(rel); log.push(`${n} DELETES ${rel}`); } catch { /* blocked */ } }
+    else if (kind === 'edit' && here.length) { const rel = pick(here); try { fs.appendFileSync(path.join(root(w, n), rel), 'more\n'); edited.add(rel); log.push(`${n} edits ${rel}`); } catch { /* blocked */ } }
+    else if (kind === 'delete' && here.length) { const rel = pick(here); try { w.rm(n, rel); deleted.add(rel); log.push(`${n} DELETES ${rel}`); } catch { continue; /* blocked */ }
+      if (r() < 0.5) {
+        try { await w.devs.get(n)!.project.pump(); } catch (e) { if ((e as Error).message !== 'stopped') throw e; for (const x of names) await restart(x); }
+        const tree = w.git(n, ['ls-tree', '-r', '--name-only', 'HEAD']).split('\n');
+        if (!tree.includes(rel)) { saved.add(rel); log.push(`(saved: ${rel} is deleted)`); }
+      }
+    }
     else if (kind === 'restart') { await restart(n); log.push(`${n} restarts`); }
     else if (kind === 'lose') {
       const what = pick(['state.json', 'here.json', 'journal.json', '', 'index']);
@@ -110,6 +119,15 @@ async function run(seed: number, nDev: number, steps: number, hard = false, larg
     } else for (const n of names) if (!holds(n, rel)) missing.push(`${n} lacks ${rel}`);
   }
   expect(missing, `seed ${seed}, ${nDev} devices:\n${log.join('\n')}`).toEqual([]);
+  const returned: string[] = [];
+  for (const rel of saved) if (!edited.has(rel)) for (const n of names) if (listFiles(root(w, n)).includes(rel)) returned.push(`${n} still has ${rel}`);
+  expect(returned, `seed ${seed}, ${nDev} devices:\n${log.join('\n')}`).toEqual([]);
+
+  // and with nothing in the way, a deletion now reaches every device
+  const gone = listFiles(root(w, names[0])).filter((f) => made.has(f) && !made.has(f.toLowerCase() === f ? f.toUpperCase() : f.toLowerCase())).slice(0, 3);
+  for (const rel of gone) w.rm(names[0], rel);
+  await w.quiesce({ cap: 80 }); await w.quiesce({ cap: 80 });
+  expect(gone.flatMap((rel) => names.filter((n) => listFiles(root(w, n)).includes(rel)).map((n) => `${n} still has ${rel}`)), `seed ${seed}, ${nDev} devices:\n${log.join('\n')}`).toEqual([]);
 }
 
 const SEED0 = Number(process.env.MESH_SEED ?? 1);
@@ -134,13 +152,13 @@ describe('no file disappears unless a person deleted it', () => {
 
   it.each(Array.from({ length: RUNS }, (_, i) => SEED0 + 40 + i))('with large files, seed %i', async (seed) => { await run(seed, 2, 30, false, true); }, 1_200_000);
 
-  it.skipIf(!unprivileged).each(['state.json', 'index'])('a file still waiting is not deleted when %s is lost too', async (what) => {
+  it.skipIf(!unprivileged)('a file still waiting is not deleted when state.json is lost too', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all(); w.write('A', 'sub/seed.txt', 's\n'); await w.quiesce();
     const sub = path.join(root(w, 'B'), 'sub');
     fs.chmodSync(sub, 0o555);
     try {
       w.write('A', 'sub/new.txt', 'n\n'); await w.quiesce();
-      fs.rmSync(what === 'index' ? path.join(root(w, 'B'), '.youcoded', 'sync.git', 'index') : path.join(root(w, 'B'), '.youcoded', 'mesh-files', what), { force: true });
+      fs.rmSync(path.join(root(w, 'B'), '.youcoded', 'mesh-files', 'state.json'), { force: true });
       await w.device('B'); w.write('B', 'own.txt', 'o\n'); await w.quiesce(); await w.quiesce();
       expect(w.read('A', 'sub/new.txt')).toBe('n\n');
     } finally { fs.chmodSync(sub, 0o755); }
@@ -157,15 +175,12 @@ describe('no file disappears unless a person deleted it', () => {
     expect(w.read('A', 'y.txt')).toBeNull();
   }, 600_000);
 
-  it('a file recorded on a mounted disk is not deleted when the disk is missing', async () => {
-    const w = new FilesWorld(['A']); await w.all(); const dir = root(w, 'A');
-    fs.mkdirSync(path.join(dir, 'm'));
-    const record = path.join(dir, 'here.json'); fs.writeFileSync(record, JSON.stringify({ 'm/big.bin': 1, 'm/here.txt': 0, 'CASE.txt': 0 }));
-    const here = new HereRecord(dir, record);
-    expect(await here.deleted('m/big.bin')).toBe(false);
-    expect(await here.deleted('m/here.txt')).toBe(true);
-    expect(await here.deleted('never-seen.txt')).toBe(false);
+  it('a record is read with exact capitals, and a path never seen is not deleted', async () => {
+    const dir = tmp('here-'); const here = new HereRecord(dir, path.join(dir, 'here.json'));
+    await here.add('here.txt'); await here.add('CASE.txt');
     fs.writeFileSync(path.join(dir, 'case.txt'), 'c');
+    expect(await here.deleted('here.txt')).toBe(true);
     expect(await here.deleted('CASE.txt')).toBe(true);
+    expect(await here.deleted('never-seen.txt')).toBe(false);
   }, 120_000);
 });

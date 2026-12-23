@@ -59,7 +59,7 @@ export class FilesWorld {
       peers: () => this.names.filter((n) => n !== name && (this.links.get(name)?.has(n) ?? true)).map((n) => this.hexOf(n)),
       online: (h) => !this.offline.has(this.nameOf(h)),
       onEvent: (e) => events.push(e), log: (m) => log.push(m), pumpOnFrame: false,
-      foldsNames: this.opts.foldsNames ?? false, maxFileBytes: this.opts.maxFileBytes, autoLarge: this.opts.autoLarge,
+      foldsNames: this.opts.foldsNames ?? false, maxFileBytes: this.opts.maxFileBytes, autoLarge: this.opts.autoLarge, counterDir: path.join(this.base, name, 'app'),
     });
     const project = transport.register(space, { projectId: this.opts.projectId ?? 'p1', extra: { now: () => this.tick * 2000, ackMinMs: 0, ...this.opts.extra, ...extra } });
     await project.init();

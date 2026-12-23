@@ -17,8 +17,6 @@ import type { Stay } from './fetch-wire';
 export interface Survey {
   /** Files that would travel, and their bytes. */
   files: number; bytes: number;
-  /** Bytes of large files (counted in `files`, not in `bytes`). */
-  later?: number;
   /** Secrets and over-size files (a short list) and how many in all; generated folders are added by the caller's walk. */
   stays: Stay[]; staysTotal: number;
   /** The look was stopped early (too many entries or too long): the project is too large to copy. */
@@ -44,7 +42,7 @@ export async function surveyFolder(root: string, o: { workDir: string; signal?: 
     const names = listed.out.toString('utf8').split('\0').filter(Boolean);
     const generated = await generatedAmong(root, names, async () => false);
     if (names.length > maxVisited) return { files: 0, bytes: 0, stays: [], staysTotal: 0, cut: true, issues: [] };
-    const entries: TreeEntry[] = []; const stays: Stay[] = []; let staysTotal = 0; let files = 0; let bytes = 0; let later = 0;
+    const entries: TreeEntry[] = []; const stays: Stay[] = []; let staysTotal = 0; let files = 0; let bytes = 0; 
     for (const rel of names) {
       if (o.signal?.aborted) throw new Error('stopped');
       if (now() - start > budget) return { files, bytes, stays, staysTotal, cut: true, issues: [] };
@@ -57,8 +55,8 @@ export async function surveyFolder(root: string, o: { workDir: string; signal?: 
       const large = o.largeBytes !== undefined && st.size > o.largeBytes;
       if (!large && st.size > MAX_SYNC_FILE_BYTES) { staysTotal++; if (stays.length < keep) stays.push({ path: rel, why: 'over-cap' }); continue; }
       entries.push({ mode: (st.mode & 0o111) !== 0 ? '100755' : '100644', type: 'blob', oid: '', size: large ? 100 : st.size, path: rel });
-      files++; if (large) later += st.size; else bytes += st.size;
+      files++; if (!large) bytes += st.size;
     }
-    return { files, bytes, later, stays, staysTotal, cut: false, issues: scanTree(entries).issues };
+    return { files, bytes, stays, staysTotal, cut: false, issues: scanTree(entries).issues };
   } finally { await fs.promises.rm(gd, { recursive: true, force: true }); }
 }

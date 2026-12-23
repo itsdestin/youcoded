@@ -54,8 +54,6 @@ export interface FetchFacts {
   holder: string; holderName: string | null; project: string; name: string; destination: string; /** the folder as the other device has it (what the chat records) */ sourceFolder: string; tip: string;
   files: number; bytes: number; historyBytes: number; stays: Stay[]; staysTotal: number; staysCut: boolean;
   needBytes: number; freeBytes: number; enough: boolean;
-  /** bytes of large files that follow once the project is here (counted in `files`, not in `bytes`) */
-  later?: number;
   /** The sizes are an estimate (the project is not shared on the other device yet): `enough` false then only means "may not fit", and the copy is not refused on it (the real size decides when it is known). */
   approx: boolean;
 }
@@ -154,7 +152,7 @@ export class ProjectFetcher {
     const needBytes = bytesNeeded({ bytes: info.bytes!, historyBytes: info.historyBytes! });
     return { ok: true, facts: {
       ...(existing ? { existing } : {}), holder, holderName: this.#o.port.nameOf(holder), project: info.project!, name: info.name!, destination, sourceFolder: info.folder!, tip: info.tip!, files: info.files!, bytes: info.bytes!, historyBytes: info.historyBytes!,
-      ...(info.later ? { later: info.later } : {}), stays: info.stays ?? [], staysTotal: info.staysTotal ?? 0, staysCut: info.staysCut === true, needBytes, freeBytes, enough: freeBytes >= needBytes, approx: info.approx === true,
+      stays: info.stays ?? [], staysTotal: info.staysTotal ?? 0, staysCut: info.staysCut === true, needBytes, freeBytes, enough: freeBytes >= needBytes, approx: info.approx === true,
     } };
   }
 

@@ -570,7 +570,7 @@ export class MeshDevicesUi {
   async projectFiles(folder: string): Promise<MeshProjectFilesResult> {
     try {
       const r = await this.#svc.largeFiles(folder);
-      return r ? { ok: true, files: r.rows, bytes: r.bytes } : { ok: false, failure: { reason: 'not-synced' } };
+      return r ? { ok: true, files: r } : { ok: false, failure: { reason: 'not-synced' } };
     } catch (cause) { reportFailure({ what: 'list the files of a project that are not on this device', cause, where: 'mesh.projectFiles' }); return { ok: false, failure: { reason: 'error' } }; }
   }
   async projectFile(what: 'get' | 'stop' | 'delete', folder: string, file: string): Promise<{ ok: boolean }> {
