@@ -1386,6 +1386,9 @@ theme.writeFile#2 | invoke theme:write-file {"slug":{"sessionId":"s","id":"i","t
 tts.ack#0 | send tts:ack {"readId":"<undefined>","seq":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
 tts.ack#1 | send tts:ack {"readId":"s0","seq":"s1"} | "<undefined>" | "<undefined>" | "<undefined>"
 tts.ack#2 | send tts:ack {"readId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"seq":{"raw":true}} | "<undefined>" | "<undefined>" | "<undefined>"
+tts.cancelDownload#0 | invoke tts:download {"lang":"<undefined>","cancel":true} | = | = | =
+tts.cancelDownload#1 | invoke tts:download {"lang":"s0","cancel":true} | = | = | =
+tts.cancelDownload#2 | invoke tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cancel":true} | = | = | =
 tts.download#0 | invoke tts:download {"lang":"<undefined>"} | = | = | =
 tts.download#1 | invoke tts:download {"lang":"s0"} | = | = | =
 tts.download#2 | invoke tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
@@ -1424,6 +1427,7 @@ update.setBetaChannel#2 | invoke update:set-beta-channel {"enabled":{"sessionId"
 usage.accounts | invoke usage:accounts  | = | = | =
 usage.history | invoke usage:history  | = | = | =
 voice.cancel | invoke voice:cancel  | = | = | =
+voice.cancelDownload | invoke voice:download {"cancel":true} | = | = | =
 voice.download | invoke voice:download  | = | = | =
 voice.micAccess | invoke voice:mic-access  | = | = | =
 voice.onEvent |  | fn | fn | fn

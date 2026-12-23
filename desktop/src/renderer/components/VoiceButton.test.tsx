@@ -27,6 +27,7 @@ function renderCard(opts: {
     onStart: vi.fn(),
     onStop: vi.fn(),
     onDownload: vi.fn(),
+    onCancelDownload: vi.fn(),
     onRecheck: vi.fn(),
     onClearError: vi.fn(),
   };
@@ -95,6 +96,15 @@ describe('VoiceButton card — first run (R8, R22)', () => {
     tapMic();
     // The card hangs leftward from `left`, so its left edge is left - 288.
     expect(screen.getByRole('dialog', { name: 'Voice' }).style.left).toBe('300px');
+  });
+});
+
+describe('VoiceButton card — downloading', () => {
+  it('can be cancelled', () => {
+    const h = renderCard({ readiness: { state: 'downloading', engine: 'Parakeet', sizeMb: 639, percent: 3 } });
+    tapMic();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(h.onCancelDownload).toHaveBeenCalledTimes(1);
   });
 });
 

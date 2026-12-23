@@ -1628,7 +1628,7 @@ export async function disconnectFromHost(): Promise<void> {
 }
 
 /** Browser file picker; uploads each file to the desktop and returns the desktop paths. */
-async function pickAndUploadFiles(): Promise<string[]> {
+async function pickAndUploadFiles(onUploading?: () => void): Promise<string[]> {
   const paths: string[] = [];
   const files = await new Promise<FileList | null>((resolve) => {
     const input = document.createElement('input');
@@ -1652,6 +1652,7 @@ async function pickAndUploadFiles(): Promise<string[]> {
   });
 
   if (!files || files.length === 0) return [];
+  onUploading?.();
 
   for (const file of Array.from(files)) {
     const uploaded = await uploadFileToDesktop(file);
@@ -1705,7 +1706,7 @@ async function uploadFileToDesktop(file: File): Promise<string | null> {
 
 /** A picture pasted on a phone (the desktop clipboard is unreachable): from the paste event or the browser
  * clipboard. Undefined = nothing to attach. */
-async function uploadPastedImage(pasted?: File): Promise<string | undefined> {
+async function uploadPastedImage(pasted?: File, onUploading?: () => void): Promise<string | undefined> {
   let file: File | undefined = pasted;
   if (!file) {
     try {
@@ -1722,6 +1723,7 @@ async function uploadPastedImage(pasted?: File): Promise<string | undefined> {
   if (!file) return undefined;
   // Some browsers give a pasted File a generic name.
   const named = file.name && /\.[a-z0-9]+$/i.test(file.name) ? file : new File([file], `pasted-image.${(file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '')}`, { type: file.type });
+  onUploading?.();
   return (await uploadFileToDesktop(named)) ?? undefined;
 }
 
@@ -1933,8 +1935,8 @@ export function installShim(): void {
     dialog: {
       // WHY `|| !isAndroidAppPage()` (2026-12-22): a browser opened straight on the computer's address never has a targetUrl,
       // so Attach asked the COMPUTER to open its own picker, was refused, and the button did nothing.
-      openFile: () => (targetUrl || !isAndroidAppPage())
-        ? pickAndUploadFiles()                   // Remote — pick on device, upload to desktop
+      openFile: (onUploading?: () => void) => (targetUrl || !isAndroidAppPage())
+        ? pickAndUploadFiles(onUploading)                   // Remote — pick on device, upload to desktop
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
         // A failure rejects, so the caller says Attach did not work; cancelling answers with nothing.
         : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? [])
@@ -1948,7 +1950,7 @@ export function installShim(): void {
       // 
       //  !isAndroidAppPage()`: a phone browser with no saved target is
       // remote too. Local Android has no upload route.
-      saveClipboardImage: async (file?: File): Promise<string | null | undefined> => (targetUrl || !isAndroidAppPage()) ? uploadPastedImage(file) : undefined,
+      saveClipboardImage: async (file?: File, onUploading?: () => void): Promise<string | null | undefined> => (targetUrl || !isAndroidAppPage()) ? uploadPastedImage(file, onUploading) : undefined,
     },
     shell: {
       // Same URL as desktop's OPEN_CHANGELOG. Through the bridge: the iPhone shell drops window.open.
@@ -2128,6 +2130,8 @@ export function installShim(): void {
           : invokeAndroidHost('voice:status'),
       download: (): Promise<void> =>
         targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:download'),
+      cancelDownload: (): Promise<void> =>
+        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:download', { cancel: true }),
       start: (): Promise<void> =>
         targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:start'),
       stop: (): Promise<void> =>

@@ -44,7 +44,7 @@ export interface InstalledVoiceAssets {
 /** `net.fetch` isn't assignable to `typeof fetch`. */
 export type VoiceFetch = (
   url: string,
-  init?: { headers?: Record<string, string> },
+  init?: { headers?: Record<string, string>; signal?: AbortSignal },
 ) => Promise<Response>;
 
 // Lazy namespace access: the electron test stub has no `net`.
@@ -74,6 +74,17 @@ interface CompleteMarker {
   requiredRelPaths: string[];
   /** Records WHICH model this is, so a re-pin under the same name re-downloads. */
   archiveDigest?: string;
+  /** Each required file's size when installed; absent on older installs. */
+  sizes?: Record<string, number>;
+}
+
+/** `p`, or a rejection the moment `signal` aborts (the work behind `p` is left to end by itself). */
+function untilAborted<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  return Promise.race([p, new Promise<never>((_r, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  })]);
 }
 
 const shared = new Map<string, VoiceAssets>();
@@ -128,10 +139,11 @@ export class VoiceAssets {
   private fileSetInFlight = new Map<string, Promise<void>>();
   /** Every install takes its turn here, voice typing's too: they share the runtime folder, its archive and scratch. */
   private turn: Promise<unknown> = Promise.resolve();
-  private inTurn<T>(run: () => Promise<T>): Promise<T> {
-    const p = this.turn.then(run);
+  private inTurn<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const p = this.turn.then(() => { signal?.throwIfAborted(); return run(); });
     this.turn = p.catch(() => {}); // benign: the next install only waits for this one to end; its own caller got the error
-    return p;
+    // A cancelled install answers at once, even while still waiting behind another; `turn` still waits for it to end.
+    return untilAborted(p, signal);
   }
 
   /** Overridable to test a full disk. */
@@ -149,15 +161,22 @@ export class VoiceAssets {
   }
 
   /** Downloads what is missing, verifies, installs. Same-set calls join. */
-  async installFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void): Promise<void> {
+  async installFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<void> {
     const running = this.fileSetInFlight.get(set.id);
-    if (running) return running;
-    const p = this.inTurn(() => this.runInstallFileSet(set, onProgress)).finally(() => this.fileSetInFlight.delete(set.id));
+    // Joining another caller's download (two voices share the pronunciation data): our Cancel answers at once, and
+    // theirs must not fail us, so we start it again ourselves.
+    if (running) {
+      return untilAborted(running, signal).catch((e) => {
+        if (signal?.aborted || (e as Error)?.name !== 'AbortError') throw e;
+        return this.installFileSet(set, onProgress, signal);
+      });
+    }
+    const p = this.inTurn(() => this.runInstallFileSet(set, onProgress, signal), signal).finally(() => this.fileSetInFlight.delete(set.id));
     this.fileSetInFlight.set(set.id, p);
     return p;
   }
 
-  private async runInstallFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void): Promise<void> {
+  private async runInstallFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<void> {
     if (this.fileSetInstalled(set)) { onProgress({ phase: 'ready' }); return; }
     const runtime = pickRuntime(process.platform, process.arch);
     if (!runtime) {
@@ -190,19 +209,19 @@ export class VoiceAssets {
     const wrapperArchive = path.join(root, `${VOICE_WRAPPERS.npmPackage}-${SHERPA_VERSION}.tgz.download`);
     try {
       if (needRuntime) {
-        await this.getVerified(runtime, runtimeArchive, report); carried += runtime.bytes;
-        await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report); carried += VOICE_WRAPPERS.bytes;
+        await this.getVerified(runtime, runtimeArchive, report, signal); carried += runtime.bytes;
+        await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report, signal); carried += VOICE_WRAPPERS.bytes;
       }
       for (const f of set.files) {
         const dest = path.join(partDir, ...f.rel.split('/'));
         await fsp.mkdir(path.dirname(dest), { recursive: true });
-        await this.getVerified({ label: `${set.label}'s ${f.rel}`, url: f.url, digest: f.digest, bytes: f.bytes, requiredRelPaths: [] }, dest, report);
+        await this.getVerified({ label: `${set.label}'s ${f.rel}`, url: f.url, digest: f.digest, bytes: f.bytes, requiredRelPaths: [] }, dest, report, signal);
         carried += f.bytes;
       }
       const archiveFile = path.join(partDir, 'voice.tar.bz2');
       if (set.archive) {
         await fsp.mkdir(partDir, { recursive: true });
-        await this.getVerified({ label: `${set.label}`, url: set.archive.url, digest: set.archive.digest, bytes: set.archive.bytes, requiredRelPaths: [] }, archiveFile, report);
+        await this.getVerified({ label: `${set.label}`, url: set.archive.url, digest: set.archive.digest, bytes: set.archive.bytes, requiredRelPaths: [] }, archiveFile, report, signal);
         carried += set.archive.bytes;
       }
       report(0);
@@ -215,7 +234,7 @@ export class VoiceAssets {
         await unpackTarGz(wrapperArchive, runtimePartial);
         requireLayout(runtimePartial, runtime.requiredRelPaths, 'speech runtime');
         requireLayout(runtimePartial, VOICE_WRAPPERS.requiredRelPaths, 'speech runtime');
-        writeMarkerAndRename(runtimePartial, runtimeFinal, [...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths]);
+        await writeMarkerAndRename(runtimePartial, runtimeFinal, [...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths]);
         await fsp.rm(runtimeArchive, { force: true });
         await fsp.rm(wrapperArchive, { force: true });
       }
@@ -237,7 +256,7 @@ export class VoiceAssets {
       }
       const required = [...left.map((f) => `${set.innerDir}/${f.rel}`), ...[...(set.archive?.requiredRelPaths ?? []), ...(set.finish?.makes ?? [])].map((r) => `${set.innerDir}/${r}`)];
       requireLayout(partial, required, set.label);
-      writeMarkerAndRename(partial, set.rootDir, required, set.id);
+      await writeMarkerAndRename(partial, set.rootDir, required, set.id);
       await fsp.rm(partDir, { recursive: true, force: true });
       onProgress({ phase: 'ready' });
     } catch (e: unknown) {
@@ -268,18 +287,39 @@ export class VoiceAssets {
     }
   }
 
+  /** After the engine failed to load: a required file that is empty, or not the size it was installed at (a power
+   *  cut can leave one short), unmarks its folder so the download is offered again. A scan of names alone misses it. */
+  async removeIfDamaged(): Promise<boolean> {
+    let removed = false;
+    for (const dir of [runtimeDir(this.userDataPath), this.modelRoot()]) {
+      const markerFile = path.join(dir, '.complete');
+      // benign: no readable marker means this folder already counts as not installed
+      const marker = await fsp.readFile(markerFile, 'utf8').then((t) => JSON.parse(t) as CompleteMarker).catch(() => null);
+      for (const rel of marker?.requiredRelPaths ?? []) {
+        const st = await fsp.stat(path.join(dir, rel)).catch(() => null); // benign: a missing file already counts as not installed
+        const size = marker!.sizes?.[rel];
+        if (st?.isFile() && (st.size === 0 || (size !== undefined && st.size !== size))) {
+          await fsp.rm(markerFile, { force: true });
+          removed = true;
+          break;
+        }
+      }
+    }
+    return removed;
+  }
+
   /** In-flight install. Each unpack deletes its scratch dir, so two concurrent
    *  installs destroy each other: a second caller joins the first. */
   private inFlight: Promise<InstalledVoiceAssets> | null = null;
 
   /** Idempotent; a concurrent call joins. */
-  async install(onProgress: (p: VoiceAssetProgress) => void): Promise<InstalledVoiceAssets> {
+  async install(onProgress: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<InstalledVoiceAssets> {
     if (this.inFlight) return this.inFlight;
-    this.inFlight = this.inTurn(() => this.runInstall(onProgress)).finally(() => { this.inFlight = null; });
+    this.inFlight = this.inTurn(() => this.runInstall(onProgress, signal), signal).finally(() => { this.inFlight = null; });
     return this.inFlight;
   }
 
-  private async runInstall(onProgress: (p: VoiceAssetProgress) => void): Promise<InstalledVoiceAssets> {
+  private async runInstall(onProgress: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<InstalledVoiceAssets> {
     const already = this.installed();
     if (already) {
       onProgress({ phase: 'ready' });
@@ -334,15 +374,15 @@ export class VoiceAssets {
 
     try {
       if (needRuntime) {
-        await this.getVerified(runtime, runtimeArchive, report);
+        await this.getVerified(runtime, runtimeArchive, report, signal);
         carried += runtime.bytes;
-        await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report);
+        await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report, signal);
         carried += VOICE_WRAPPERS.bytes;
       }
       for (const { file, dest } of modelDownloads) {
         await this.getVerified(
           { label: `the speech model's ${file.name}`, url: file.url, digest: file.digest, bytes: file.bytes, requiredRelPaths: [] },
-          dest, report,
+          dest, report, signal,
         );
         carried += file.bytes;
       }
@@ -360,7 +400,7 @@ export class VoiceAssets {
         await unpackTarGz(wrapperArchive, runtimePartial);
         requireLayout(runtimePartial, runtime.requiredRelPaths, 'speech runtime');
         requireLayout(runtimePartial, VOICE_WRAPPERS.requiredRelPaths, 'speech runtime');
-        writeMarkerAndRename(runtimePartial, runtimeFinal, [
+        await writeMarkerAndRename(runtimePartial, runtimeFinal, [
           ...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths,
         ]);
       }
@@ -373,7 +413,7 @@ export class VoiceAssets {
         fs.renameSync(dest, path.join(modelPartial, MODEL_DIR_NAME, file.name));
       }
       requireLayout(modelPartial, MODEL_REQUIRED_REL_PATHS, 'speech model');
-      writeMarkerAndRename(modelPartial, modelFinal, MODEL_REQUIRED_REL_PATHS, VOICE_MODEL_ID);
+      await writeMarkerAndRename(modelPartial, modelFinal, MODEL_REQUIRED_REL_PATHS, VOICE_MODEL_ID);
 
       fs.rmSync(runtimeArchive, { force: true });
       fs.rmSync(wrapperArchive, { force: true });
@@ -395,21 +435,22 @@ export class VoiceAssets {
   /** Download (resumable) and check the pin before unpacking. A dropped connection, a stall or a busy server is
    *  tried again from where it stopped; a wrong fingerprint is fetched once more from the start. */
   private async getVerified(
-    archive: VoiceArchive, dest: string, report: (received: number) => void,
+    archive: VoiceArchive, dest: string, report: (received: number) => void, signal?: AbortSignal,
   ): Promise<void> {
     let hiccups = 0;
     let refetched = false;
     for (;;) {
       let status = 0;
       let actual: string;
+      signal?.throwIfAborted();
       try {
-        const short = await this.download(archive, dest, report, (s) => { status = s; });
+        const short = await this.download(archive, dest, report, (s) => { status = s; }, signal);
         actual = await fileDigest(dest, archive.digest);
         if (actual === archive.digest.digest) return;
         // Ended before the length the server gave: the part-file is good so far, so the next request resumes it.
         if (short) throw new Error(`Could not download ${archive.label}: the connection ended before the whole file arrived.`);
       } catch (e) {
-        if (hiccups >= this.retryDelaysMs.length || !worthRetrying(e, status)) throw e;
+        if (signal?.aborted || hiccups >= this.retryDelaysMs.length || !worthRetrying(e, status)) throw e;
         await new Promise((r) => setTimeout(r, this.retryDelaysMs[hiccups++]));
         continue;
       }
@@ -426,7 +467,7 @@ export class VoiceAssets {
 
   /** Range resume; npm and GitHub both support it. */
   private async download(
-    archive: VoiceArchive, dest: string, report: (received: number) => void, onHttpError: (status: number) => void,
+    archive: VoiceArchive, dest: string, report: (received: number) => void, onHttpError: (status: number) => void, signal?: AbortSignal,
   ): Promise<boolean> {
     let start = 0;
     try { start = fs.statSync(dest).size; } catch { /* no partial file yet */ }
@@ -443,7 +484,7 @@ export class VoiceAssets {
     // only to the fetch call; the pre-check above re-fetches corrupt files silently.
     let expected: number | null = null;
     const { bytes } = await fetchToFile({
-      fetchImpl: this.fetchImpl, url: archive.url, dest, openWrite: this.openWrite,
+      fetchImpl: this.fetchImpl, url: archive.url, dest, openWrite: this.openWrite, signal,
       // Downloads take turns, so a silent stall would block all later ones.
       stall: { ms: this.stallMs, message: `Could not download ${archive.label}: nothing arrived for a minute. Try again; it carries on from where it stopped.` },
       errors: {
@@ -588,10 +629,12 @@ function requireLayout(dir: string, requiredRelPaths: string[], what: string): v
 }
 
 /** Marker LAST, then atomic rename. */
-function writeMarkerAndRename(
+async function writeMarkerAndRename(
   partialDir: string, finalDir: string, requiredRelPaths: string[], archiveDigest?: string,
-): void {
-  const marker: CompleteMarker = { sherpaVersion: SHERPA_VERSION, requiredRelPaths, archiveDigest };
+): Promise<void> {
+  const sizes: Record<string, number> = {};
+  for (const rel of requiredRelPaths) sizes[rel] = (await fsp.stat(path.join(partialDir, rel))).size;
+  const marker: CompleteMarker = { sherpaVersion: SHERPA_VERSION, requiredRelPaths, archiveDigest, sizes };
   fs.writeFileSync(path.join(partialDir, '.complete'), JSON.stringify(marker));
   fs.rmSync(finalDir, { recursive: true, force: true });
   fs.renameSync(partialDir, finalDir);
