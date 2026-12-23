@@ -7,6 +7,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.setConfig({ testTimeout: 240_000 });
 import { destinationFor } from '../../src/main/mesh/files/fetch-place';
+import { failureFromJoin } from '../../src/main/mesh/devices-ui';
+import { WHY_NOT_PAIRED } from '../../src/main/headless/superhost-pair';
+import { failureWords } from '../../src/renderer/components/mesh/mesh-words';
 import { serviceWorld } from './service-world';
 import { tmp } from './helpers';
 
@@ -54,5 +57,11 @@ describe('a super-host copies every shared project by itself', () => {
     await W.until(() => false, 'three minutes pass', 180_000).catch(() => undefined /* expected */);
     expect(fs.existsSync(dest())).toBe(false);
     expect(B.svc.superHostWaitingProjects()).toEqual([]);
+  });
+});
+
+describe('the terminal says a failed pairing in the Devices screen\'s words', () => {
+  it('each engine word prints the sentence the screen shows for it', () => {
+    for (const [word, sentence] of Object.entries(WHY_NOT_PAIRED)) expect(failureWords(failureFromJoin(word))).toEqual({ message: sentence });
   });
 });

@@ -631,7 +631,7 @@ describe('pairing a box with no screen', () => {
       const b = await elsewhere(); const out: string[] = [];
       expect(await runCli(['setup'], b.cli, io([...lines], out))).toBe(1);
       expect(out).toContain(ASK);
-      expect(out).toContain('Nothing was changed. The super-host stays off.');
+      expect(out).toContain('Nothing was changed. Laptop is still your super-host.');
       expect(b.took()).toBe(0); expect(b.sw.enabled).toBe(false); expect(b.f.seen.kills).toBe(1);
     });
     it('asked and answered y: the role moves and it is turned on', async () => {
@@ -698,7 +698,7 @@ describe('pairing a box with no screen', () => {
       expect(await runCli(['setup'], { ...b.cli, run, target }, io(['n'], out))).toBe(1);
       expect(unitOn).toBe(true);
       expect(out.join('\n')).not.toMatch(/stays off|is off/);
-      expect(out).toContain(why === 'no' ? 'Nothing was changed. The super-host is still on.' : 'It could not be set to start at login. The super-host is still on.');
+      expect(out).toContain(why === 'no' ? 'Nothing was changed. Laptop is still your super-host.' : 'It could not be set to start at login. It is still running now, but will not come back after a restart.');
     });
 
     it('status during a restart says it is starting, not stopped', async () => {

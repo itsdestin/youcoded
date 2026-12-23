@@ -374,7 +374,7 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
   else if (!holds) {
     if (wasSetUp && st.holder && !(await askToMove(io, st.holder))) {
       await tx.undo();
-      await sayHowItEnded(c, io, 'no-move');
+      await sayHowItEnded(c, io, { keeps: st.holder });
       return 1;
     }
     const r = await t.makeSuperHost();
@@ -404,11 +404,12 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
 
 /** What to say when setup gives up, after everything has been put back. WHY one place that looks (review): a running service that setup had stopped is started
  *  again, so what setup itself started says nothing about whether it is on now. */
-async function sayHowItEnded(c: CliEnv, io: PairIo, why: 'no-move' | 'not-at-login'): Promise<void> {
+async function sayHowItEnded(c: CliEnv, io: PairIo, why: { keeps: string } | 'not-at-login'): Promise<void> {
+  // WHY no look at the service: the move is only asked when another device holds the role, so this one does not, whether or not anything runs here
+  if (why !== 'not-at-login') { io.print(`Nothing was changed. ${why.keeps} is still your super-host.`); return; }
   const state = await unitState(c);
   const on = state === 'active' || state === 'activating' || (await isUp(c, superHostPaths(c).socket)) !== null;
-  if (why === 'no-move') { io.print(`Nothing was changed. The super-host ${on ? 'is still on' : 'stays off'}.`); return; }
-  if (on) { io.print('It could not be set to start at login. The super-host is still on.'); io.print(`To do it yourself, run: systemctl --user enable --now ${UNIT_NAME}`); return; }
+  if (on) { io.print('It could not be set to start at login. It is still running now, but will not come back after a restart.'); io.print(`To do it yourself, run: systemctl --user enable --now ${UNIT_NAME}`); return; }
   io.print('It could not be set to start at login, so the super-host is off.'); io.print(`To try again, run: ${await commandName(c)} setup`);
 }
 
