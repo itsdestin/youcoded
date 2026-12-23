@@ -86,6 +86,16 @@ describe('createTerminalKeyHandler', () => {
     await vi.waitFor(() => expect(term.paste).toHaveBeenCalledWith('clip-text'));
   });
 
+  it('Ctrl+Shift+C copies the highlight, and without one is left alone', () => {
+    const term = fakeTerminal('selected text');
+    const handler = createTerminalKeyHandler(term);
+    const e = keyEvent('C', { shiftKey: true });
+    expect(handler(e)).toBe(false);
+    expect(e.preventDefault).toHaveBeenCalled();
+    expect(clipboard.writeText).toHaveBeenCalledWith('selected text');
+    expect(createTerminalKeyHandler(fakeTerminal())(keyEvent('C', { shiftKey: true }))).toBe(true);
+  });
+
   it('Ctrl+C with a selection copies and blocks xterm handling', () => {
     const term = fakeTerminal('selected text');
     const handler = createTerminalKeyHandler(term);

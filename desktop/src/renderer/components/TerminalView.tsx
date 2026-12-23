@@ -17,6 +17,7 @@ import { createTerminalFeeder, type TerminalFeeder } from '../hooks/terminal-fee
 import { noteTerminalShown } from '../state/switch-marks';
 import { registerTerminal, unregisterTerminal, notifyBufferReady, noteAtlasClear } from '../hooks/terminal-registry';
 import { createTerminalKeyHandler } from './terminal-key-handler';
+import { useTerminalMenu } from './use-terminal-menu';
 import { attachTerminalLinks } from './terminal-links';
 import { attachRenderPause, type RenderPause } from './xterm-render-pause';
 import { useTheme } from '../state/theme-context';
@@ -655,9 +656,12 @@ function TerminalView({ sessionId, visible }: Props) {
     visible ? undefined : 'terminal-hidden',
   ].filter(Boolean).join(' ');
 
+  const menu = useTerminalMenu(terminalRef);
+
   return (
     <div
       className={wrapperClass}
+      onContextMenu={menu.onContextMenu}
       style={{
         position: 'absolute',
         // Wrapper stays full-bleed so the background runs behind the header; only the xterm content is inset.
@@ -675,6 +679,7 @@ function TerminalView({ sessionId, visible }: Props) {
       }}
     >
       {visible && <ScreenMark name="chat/terminal" />}
+      {menu.element}
       {terminalBg && (
         // terminal-wallpaper: hook for float-chrome.css.
         <div
