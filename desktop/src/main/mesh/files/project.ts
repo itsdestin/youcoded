@@ -249,7 +249,7 @@ export class MeshProject {
     this.histDir = path.join(this.root, '.youcoded', 'sync.git');
     this.mrDir = path.join(this.root, '.youcoded', 'mesh-remote.git');
     this.meshDir = path.join(this.root, '.youcoded', 'mesh-files');
-    this.sgit = new CarrierGit({ gitDir: this.histDir, cwd: this.root });
+    this.sgit = new CarrierGit({ gitDir: this.histDir, cwd: this.root, workTree: this.root });
     this.mgit = new CarrierGit({ gitDir: this.mrDir, cwd: this.root });
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
