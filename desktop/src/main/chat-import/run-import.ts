@@ -161,8 +161,9 @@ export async function runImport(opts: RunOptions): Promise<ChatImportResult> {
   } catch (e: any) {
     // Keep what was written, so trying again does not start over.
     if (unsaved) await writeListings(folder, record).catch(() => { /* benign: the markers in the files still stop copies */ });
-    if (e instanceof ImportError) return { ok: false, error: e.code, detail: e.message === e.code ? undefined : e.message };
+    const wrote = imported ? { imported } : {};
+    if (e instanceof ImportError) return { ok: false, error: e.code, detail: e.message === e.code ? undefined : e.message, ...wrote };
     const disk = ['ENOSPC', 'EACCES', 'EPERM', 'EROFS'].includes(e?.code);
-    return { ok: false, error: disk ? 'disk' : 'failed', detail: String(e?.message ?? e) };
+    return { ok: false, error: disk ? 'disk' : 'failed', detail: String(e?.message ?? e), ...wrote };
   }
 }
