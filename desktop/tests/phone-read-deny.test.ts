@@ -295,6 +295,14 @@ describe('fs:list, fs:search and fs:places (the picker)', () => {
   });
 });
 
+describe('a copy started with a stand-in home', () => {
+  it("still keeps the account's real home private", async () => {
+    const real = os.userInfo().homedir;
+    expect(await isPhoneDeniedFile(path.join(real, '.config', 'youcoded', 'Cookies'))).toBe(true);
+    expect(await isPhoneDeniedFile(path.join(real, 'Pictures', 'cat.png'))).toBe(false);
+  });
+});
+
 describe('artifacts:import-file from a phone', () => {
   const add = (sourcePath: string, projectRoot = project) => phone('artifacts:import-file', { projectRoot, sourcePath, destDir: projectRoot, opts: { mode: 'copy', onCollision: 'keep-both' } });
 
