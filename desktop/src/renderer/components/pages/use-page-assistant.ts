@@ -33,6 +33,8 @@ export function usePageAssistant(page: PageSummary | null) {
   const [chats, setChats] = useState<PageAssistantChat[]>([]);
   // A slow start for page A must not land on page B: every async step checks it is still the same request.
   const epoch = useRef(0);
+  /** The request now starting a chat, so a second open() does not start another. */
+  const starting = useRef<{ page: string; epoch: number } | null>(null);
 
   useEffect(() => {
     epoch.current += 1;
@@ -62,6 +64,7 @@ export function usePageAssistant(page: PageSummary | null) {
   const startNew = useCallback(async () => {
     if (!pageId) return;
     const mine = ++epoch.current;
+    starting.current = { page: pageId, epoch: mine };
     setStatus('starting');
     setError(null);
     try {
@@ -93,6 +96,7 @@ export function usePageAssistant(page: PageSummary | null) {
   const resume = useCallback(async (chat: PageAssistantChat) => {
     if (!pageId || !chat.conversationId) return;
     const mine = ++epoch.current;
+    starting.current = { page: pageId, epoch: mine };
     setStatus('starting');
     setError(null);
     let held = false;
@@ -137,8 +141,9 @@ export function usePageAssistant(page: PageSummary | null) {
 
   /** Open the page's chat: the one still running, else its last saved Claude Code or Antigravity one, else a new one. */
   const open = useCallback(async () => {
-    if (!pageId || status === 'starting') return;
-    if (sessionId && status === 'ready') return;
+    // Read from the page's own record, not this render's state: just after a page switch that is still the last page's.
+    if (!pageId || shownChat.has(pageId)) return;
+    if (status === 'starting' && starting.current?.page === pageId && starting.current.epoch === epoch.current) return;
     const list = await refreshChats();
     const live = list.find((c) => c.live && c.sessionId);
     if (live?.sessionId) { show(live.sessionId); return; }
@@ -146,7 +151,7 @@ export function usePageAssistant(page: PageSummary | null) {
     // AGY-SILENT-DEFAULT: as above.
     if (last?.conversationId && last.provider !== 'native') { await resume(last); return; }
     await startNew();
-  }, [pageId, status, sessionId, refreshChats, show, resume, startNew]);
+  }, [pageId, status, refreshChats, show, resume, startNew]);
 
   /** The chat shown was closed (its tab, or it ended): the next open finds the page's chats again. */
   const forget = useCallback((id: string) => {

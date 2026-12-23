@@ -287,7 +287,15 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [railCollapsed, setRailCollapsed] = useState(false);
   // The page's assistant (pages-finish step 3 design): closed until its round button opens it; the
   // workbench can open it on load for a picture (workbenchPageChat).
-  const [chatOpen, setChatOpen] = useState(() => workbenchPageChat().openOnLoad);
+  // WHY per page: a chat opened on one page must not open, and start a conversation, on the next one gone to.
+  const [chatOpenBy, setChatOpenBy] = useState<Record<string, boolean>>({});
+  const chatOpen = chatOpenBy[pageId ?? ''] ?? workbenchPageChat().openOnLoad;
+  const chatPageRef = useRef(pageId);
+  chatPageRef.current = pageId;
+  const setChatOpen = useCallback((next: boolean) => {
+    const page = chatPageRef.current ?? '';
+    setChatOpenBy((by) => ({ ...by, [page]: next }));
+  }, []);
   // Only a confirmed first run (not loading or error) replaces the list. Office does not count.
   const emptyPages = pageId === null && load.state === 'idle' && loaded && !failed && ownPages.length === 0;
   const asideShown = open && !pageFocus && (!emptyPages || pages.some((p) => p.home.kind === 'builtin'));
@@ -610,7 +618,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const chatSessionName = sessions?.find((s) => s.id === chatSessionId)?.name ?? 'New chat';
   // Edit in chat (Page settings, the library): the page opens with its assistant open.
   const pageChatAsk = useArtifactSelector((s) => s.pageChatAsk);
-  useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk]);
+  useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk, setChatOpen]);
   const { forget: forgetAssistant } = assistant;
   // Keep my changes (pages sharing slice 5): "Update and keep my changes" opens this page's chat with the assistant's opening message
   // WAITING in the message box (never sent for the person), and Keep this version / Put back wait above the box.
@@ -646,7 +654,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     if (!id || !sessions) return;
     if (sessions.some((s) => s.id === id)) { seenChat.current = id; return; }
     if (seenChat.current === id) { seenChat.current = null; forgetAssistant(id); setChatOpen(false); }
-  }, [sessions, assistant.sessionId, forgetAssistant]);
+  }, [sessions, assistant.sessionId, forgetAssistant, setChatOpen]);
   // Closing a page stops its approved program.
   const runsPrograms = open && load.state === 'ready' && !awaitingApproval && !!loadedPage?.connections?.some((c) => c.kind === 'program' && c.approved);
   const programFrame = load.state === 'ready' ? load.doc : null;
