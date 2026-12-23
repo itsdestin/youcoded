@@ -261,3 +261,15 @@ describe('settings.json has one reader and one writer', () => {
     expect(offenders, 'route settings.json access through claude-settings.ts').toEqual([]);
   });
 });
+
+// A file that is there but cannot be opened must not reach the Preferences screen as "not set".
+describe('settings:get on a file that cannot be opened', () => {
+  it('fails instead of answering "not set", and other readers still get {}', async () => {
+    write(JSON.stringify({ editorMode: 'vim' }));
+    vi.spyOn(fs.promises, 'readFile').mockRejectedValue(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
+    const { settingsChannels } = await import('../src/main/ipc/settings');
+    const get = settingsChannels[0];
+    await expect((get.handler as any)({ field: 'editorMode' }, {})).rejects.toThrow(/EACCES/);
+    expect(await readSettings()).toEqual({});
+  });
+});

@@ -49,7 +49,7 @@ function makeRunner(over: Partial<MediaRunnerDeps> = {}): MediaRunner {
     orModels: { get: async () => null },
     session: { fullAutoInput: () => auto, humanUserUuid: () => human },
     providers, writeLabel: async (f, k, info) => { labels.push({ f, k, info }); return { labelled: true }; },
-    homeDir: home, now: () => new Date('2026-12-13T10:00:00Z'), ...over,
+    homeDir: home, now: () => new Date('2026-12-13T10:00:00'), ...over,
   });
 }
 const call = (args: Record<string, unknown> = { prompt: 'a red cat' }, over: Record<string, unknown> = {}) =>
@@ -76,7 +76,7 @@ describe('the paid call, approved', () => {
     expect(r.text).toMatch(/^Saved 2026-12-13 a red cat sitting\.png; cost \$0\.04; media id m_[0-9a-f]{16}\./);
     const file = path.join(cwd, 'Generated Media', '2026-12-13 a red cat sitting.png');
     expect((await fs.stat(file)).size).toBeGreaterThan(0);
-    expect(labels[0]).toMatchObject({ f: file, k: 'png', info: { maker: 'Google Nano Banana 2.1', madeAt: '2026-12-13T10:00:00.000Z' } });
+    expect(labels[0]).toMatchObject({ f: file, k: 'png', info: { maker: 'Google Nano Banana 2.1', madeAt: new Date('2026-12-13T10:00:00').toISOString() } });
     expect(spent().spentUsd).toBeCloseTo(0.04);
     expect(spent().charges.map((c) => c.state)).toEqual(['settled']);
     const rec = ledger.fileInfo(r.mediaId!)!;

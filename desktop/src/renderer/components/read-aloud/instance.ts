@@ -26,6 +26,8 @@ export function quietForMic(): void {
   soundPlaying.current?.stop();
   const s = store?.get();
   if (s?.phase === 'reading' && s.playing) store!.toggle();
+  // Still fetching the voice: it must not start talking into the open mic when it arrives.
+  else if (s?.phase === 'downloading') store!.dismissOffer();
 }
 export function readAloud(): ReadAloudStore {
   return (store ??= createReadAloudStore({ bridge, player: createWebPlayer(), device: deviceVoiceEngine(), prefs: readAloudPrefs }));

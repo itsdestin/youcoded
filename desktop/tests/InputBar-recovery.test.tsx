@@ -183,3 +183,18 @@ describe('InputBar recovery — draft without submission', () => {
     expect((window as any).claude.native.send).toHaveBeenCalledOnce();
   });
 });
+
+// A recording that ended in a page's chat box is put in that chat's draft while the main box holds its own copy.
+describe('words added to a chat while the message box holds an older draft of it', () => {
+  it('survive coming back to that chat', () => {
+    const wrap = (id: string) => <ChatProvider><SkillProvider><InputBar sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+    const { rerender } = render(wrap('held'));
+    const input = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(input(), { target: { value: 'older words' } });
+    rerender(wrap('other'));
+    act(() => addToStoredDraft('held', { text: '', attachments: ['/p/recording.wav'] }));
+    rerender(wrap('held'));
+    expect(input().value).toBe('older words');
+    expect(screen.getByText('recording.wav')).toBeTruthy();
+  });
+});

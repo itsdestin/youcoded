@@ -285,6 +285,7 @@ export async function authGithub(): Promise<{
   success: boolean;
   username: string | null;
   error?: string;
+  details?: string;
 }> {
   // --web opens the browser for device auth
   const result = await safeExec('gh', [
@@ -295,7 +296,7 @@ export async function authGithub(): Promise<{
   ], { timeout: AUTH_TIMEOUT });
 
   if (result.code !== 0) {
-    return { success: false, username: null, error: result.stderr || 'GitHub sign-in failed or timed out' };
+    return { success: false, username: null, error: "GitHub sign-in wasn't finished.", details: result.stderr };
   }
 
   // Get the username
