@@ -4,6 +4,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { scanProjectSkills, scanSkills } from '../../skill-scanner';
+import { hostOs } from '../../headless/host-bridge';
+import { PAGES_PLUGIN_ID } from '../../../shared/bundled-plugins';
 import type { SkillEntry } from '../../../shared/types';
 
 export interface LoadedSkill {
@@ -74,14 +76,16 @@ export function createSkillCatalog(
     ...(projectCwd ? scanProjectSkills(projectCwd) : []),
     ...scanSkills(),
   ].filter((entry, index, all) => all.findIndex((other) => other.id === entry.id) === index);
-  let discovered = entries ?? scan();
+  // A page builder installed by an earlier iPhone build is not offered either (bundled-plugins.ts).
+  const offered = (list: SkillEntry[]) => list.filter((entry) => !(hostOs() === 'ios' && entry.pluginName === PAGES_PLUGIN_ID));
+  let discovered = offered(entries ?? scan());
   let byId = new Map(discovered.map((e) => [e.id, e]));
   // A fixed list handed in with no way to look again stays fixed.
   const again = rescan ?? (entries ? undefined : async () => scan());
   return {
     ...(again ? {
       async refresh() {
-        discovered = await again();
+        discovered = offered(await again());
         byId = new Map(discovered.map((e) => [e.id, e]));
       },
     } : {}),

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -17,6 +18,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
 import com.youcoded.app.BuildConfig
 import com.youcoded.app.bridge.HostJsBridge
+import com.youcoded.app.bridge.ShareInbox
 import com.youcoded.app.runtime.PairedDeviceStore
 import java.io.File
 
@@ -32,6 +34,7 @@ object AppWebView {
         host: HostJsBridge,
         homeDir: File,
         pickFiles: (ValueCallback<Array<Uri>>) -> Unit,
+        onRendererGone: (WebView) -> Boolean,
     ): WebView {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         return WebView(context).apply {
@@ -85,9 +88,16 @@ object AppWebView {
             val assetLoader = WebViewAssetLoader.Builder()
                 .setDomain(PAGE_HOST)
                 .addPathHandler("/assets/", PageAssetsHandler(WebViewAssetLoader.AssetsPathHandler(context)))
+                .addPathHandler("/shared/") { id -> sharedFile(id) }
                 .build()
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) { LegacyStorageMigration.onPageLoaded(context) }
+
+                // Android kills the whole app, the running assistant with it, unless this says it was handled.
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    android.util.Log.w("AppWebView", "the page's process is gone (crashed=${detail.didCrash()}); building a new page")
+                    return onRendererGone(view)
+                }
 
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     return urlRouter.onNavigation(request.url.toString(), request.isForMainFrame, request.hasGesture())
@@ -148,6 +158,15 @@ object AppWebView {
             if (type != null) response.mimeType = type
             return response
         }
+    }
+
+    /** A file another app shared, for a page connected to a computer to upload. Only ids the app just handed out. */
+    private fun sharedFile(id: String): WebResourceResponse {
+        val file = ShareInbox.fileFor(id)
+        val stream = file?.let { runCatching { it.inputStream() }.getOrNull() }
+            ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, "Not Found".byteInputStream())
+        val type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+        return WebResourceResponse(type ?: "application/octet-stream", null, stream)
     }
 
     private fun themeAsset(themesDir: File, uri: Uri): WebResourceResponse {

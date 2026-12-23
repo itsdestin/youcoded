@@ -253,9 +253,12 @@ export async function drainSerialized(): Promise<void> {
   if (running) { rerun = true; return; }
   running = true;
   try {
-    do { rerun = false; const o = liveOpts(); if (o) await drainOutboxOnce(o); } while (rerun);
-  } catch (e: any) {
-    log('WARN', 'chatsearch-outbox', 'drain failed', { error: e?.message ?? String(e) });
+    do {
+      rerun = false;
+      // Caught per pass: a failed one must not drop a request that arrived while it ran.
+      try { const o = liveOpts(); if (o) await drainOutboxOnce(o); }
+      catch (e: any) { log('WARN', 'chatsearch-outbox', 'drain failed', { error: e?.message ?? String(e) }); }
+    } while (rerun);
   } finally { running = false; }
 }
 

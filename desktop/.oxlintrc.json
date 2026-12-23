@@ -96,6 +96,23 @@
       }
     },
     {
+      // WHY: the remote page is plain http, where the browser gives a page neither of these: Copy did nothing and a
+      // comment or a take-over never started on a phone. Use copyText (components/context-menu/clipboard.ts) and
+      // newId (utils/new-id.ts).
+      "files": ["src/renderer/**/*.ts", "src/renderer/**/*.tsx"],
+      "rules": {
+        "no-restricted-properties": ["error",
+          { "property": "writeText", "message": "Use copyText (components/context-menu/clipboard.ts): a plain-http page has no navigator.clipboard." },
+          { "property": "randomUUID", "message": "Use newId (utils/new-id.ts): a plain-http page has no crypto.randomUUID." }
+        ]
+      }
+    },
+    {
+      // The two helpers themselves.
+      "files": ["src/renderer/components/context-menu/clipboard.ts", "src/renderer/utils/new-id.ts"],
+      "rules": { "no-restricted-properties": "off" }
+    },
+    {
       // WHY: the ChatGPT limit sentence must never call a locale formatter — a
       // UK/EU/JP machine turned "6:43pm" into "18:43" via toLocaleTimeString while
       // the chip beside it said 6:43pm. It formats through shared/time-format.ts

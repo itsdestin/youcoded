@@ -970,6 +970,36 @@ describe('remote-shim — overlapping connections', () => {
     for (const k of ['WebSocket', 'document', 'addEventListener', 'removeEventListener', 'dispatchEvent']) delete g[k];
   });
 
+  describe('what a request that fails is called', () => {
+    it('says it in words, never the internal request name', async () => {
+      await setup();
+      await signedIn();
+      const created = claude().session.create({ cwd: '/tmp' }).then(() => 'ok', (e: Error) => e);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const err = await created;
+      expect(err.message).toBe("Your computer didn't answer in time, so this may or may not have happened.");
+      expect(err.outcomeUnknown).toBe(true);
+    });
+  });
+
+  describe('a sign-in reply that never arrives', () => {
+    it('gives up after a minute and tries again with the saved key', async () => {
+      await setup();
+      store['youcoded-remote-token'] = 'dev-1:secret';
+      const events: any[] = [];
+      shim.startSavedKeySignIn((e) => events.push(e));
+      latest().open();                                  // opened, then silence
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(events).toEqual([{ type: 'failed', kind: 'no-answer' }]);
+      expect(FakeWebSocket.instances.length).toBeGreaterThan(1);
+      // The words on screen must not claim the computer hung up: it was the phone that gave up.
+      const { signInFailureText } = await import('../src/renderer/saved-computer-notices');
+      expect(signInFailureText(events[0])).toBe("Your computer didn't answer the sign-in.");
+    });
+  });
+
   describe('an Android app paired to a computer that refuses it', () => {
     async function pairThenReconnectRefused(reason: string) {
       await setup({ protocol: 'file:', search: '?bridgeToken=bt&bridgePort=9901' });
@@ -1007,6 +1037,52 @@ describe('remote-shim — overlapping connections', () => {
       await settle();
       expect(isRemoteMode()).toBe(false);
       expect(claude().capabilities).toMatchObject({ });
+    });
+
+    const noticesSeen = () => {
+      const seen: any[] = [];
+      g.addEventListener('youcoded:notice', (e: any) => seen.push(e.detail));
+      return seen;
+    };
+
+    it('says why the phone is back on its own chats when a reconnect is refused', async () => {
+      const seen: any[] = [];
+      const off = (e: any) => seen.push(e.detail);
+      await setup({ protocol: 'file:', search: '?bridgeToken=bt&bridgePort=9901' });
+      g.addEventListener('youcoded:notice', off);
+      const pairing = shim.connectToHost('desk.tail1234.ts.net', 9900, 'pw');
+      for (let i = 0; i < 200 && FakeWebSocket.instances.length === 0; i++) await new Promise((r) => setImmediate(r));
+      latest().open();
+      latest().receive({ type: 'auth:ok', deviceId: 'dev-1', secret: 's', platform: 'desktop' });
+      await pairing;
+      latest().fireClose(1006);
+      await vi.advanceTimersByTimeAsync(1000);
+      latest().open();
+      latest().receive({ type: 'auth:failed', reason: 'revoked' });
+      await settle();
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject({ untilClosed: true });
+      expect(seen[0].message).toContain('removed or signed out this phone');
+    });
+
+    // Removed on the computer WHILE connected: the socket is closed, no sign-in is refused.
+    it.each([
+      [4003, 'removed or signed out this phone'],
+      [4006, 'without use'],
+      [4005, 'Update YouCoded on this phone'],
+    ])('a close with %i while connected returns the phone to its own runtime and says why', async (code, words) => {
+      await setup({ protocol: 'file:', search: '?bridgeToken=bt&bridgePort=9901' });
+      const seen = noticesSeen();
+      const pairing = shim.connectToHost('desk.tail1234.ts.net', 9900, 'pw');
+      for (let i = 0; i < 200 && FakeWebSocket.instances.length === 0; i++) await new Promise((r) => setImmediate(r));
+      latest().open();
+      latest().receive({ type: 'auth:ok', deviceId: 'dev-1', secret: 's', platform: 'desktop' });
+      await pairing;
+      latest().fireClose(code as number);
+      await settle();
+      expect(latest().url).toMatch(/^ws:\/\/localhost:/);
+      expect(store['youcoded-last-computer']).toBeUndefined();
+      expect(seen.map((n) => n.message).join()).toContain(words);
     });
 
     it('keeps its computer through a long outage instead of falling back to its own runtime', async () => {

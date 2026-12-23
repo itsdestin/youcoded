@@ -161,7 +161,7 @@ function nativeChipStyle(modelId: string, providerType?: string | null): {
 // between 'auto-accept' (theme accent, mostly safe) and 'bypass' (salmon, no
 // safety checks) — increasing autonomy = warmer color.
 // Keyed by both CC's PermissionMode and the native runtime's NativePermissionMode.
-// The two unions share no string values, so one map serves both; App decides
+// The one value both have, 'plan', reads the same for either, so one map serves both; App decides
 // which value (and which cycle handler) to pass based on the session's provider.
 // Native labels are plain words (no glyphs — standing user preference) and reuse
 // the same "increasing autonomy = warmer color" convention: ask ≈ normal (muted),
@@ -1352,7 +1352,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           }>
         <button
           onClick={() => setUpdatePanelOpen(true)}
-          className={`px-1.5 py-0.5 rounded-sm border cursor-pointer transition-colors hidden sm:inline-flex ${
+          // A narrow screen has no room for a version number, but a waiting update is the notice (card #314).
+          className={`px-1.5 py-0.5 rounded-sm border cursor-pointer transition-colors ${updateStatus.update_available ? 'inline-flex' : 'hidden sm:inline-flex'} ${
             updateStatus.update_available
               // The pulse runs for days until the user updates, so it must cost next to nothing: it lives in
               // `.update-chip-glow` (globals.css). Reduced effects stops it and keeps the amber tint (motion.css).

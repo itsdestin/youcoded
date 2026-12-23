@@ -6,6 +6,8 @@ import React, { useState } from "react";
 import { useMarketplace } from "../../state/marketplace-context";
 import { Button, FieldError } from "../ui";
 import { Tooltip } from '../ui';
+import type { ItemUpdate } from '../../../shared/update-available';
+import UpdateAskDialog, { announceKept } from './UpdateAskDialog';
 
 // No guessed cause (docs/error-message-standards.md).
 const NO_REASON = "Update failed. No reason was reported.";
@@ -23,14 +25,25 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The computer answers with a question when an update adds an ability or would replace the
+  // person's own changes.
+  const [asking, setAsking] = useState<ItemUpdate | null>(null);
+
   const run = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (updating) return;
+    await apply();
+  };
+
+  const apply = async (confirmed?: boolean) => {
+    setAsking(null);
     setUpdating(true);
     setError(null);
     try {
-      const result: any = await mp.update(id, kind);
-      if (result && result.ok === false) setError(result.error || NO_REASON);
+      const result: any = await (confirmed ? mp.update(id, kind, true) : mp.update(id, kind));
+      if (result?.needsOk) setAsking(result.needsOk);
+      else if (result && result.ok === false) setError(result.error || NO_REASON);
+      else if (result?.keptCopy) announceKept(asking?.name ?? id);
     } catch (err: any) {
       // Repeat it beside the pressed button.
       setError(err?.message || NO_REASON);
@@ -46,6 +59,8 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
     <span
       className={block ? "flex flex-col gap-1 min-w-0" : "inline-flex flex-col items-end gap-0.5 min-w-0"}
       onClick={(e) => e.stopPropagation()}
+      // Enter or Space here (or in the dialog) must not also open the card underneath.
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}
     >
       {variant === "button" ? (
         <Button
@@ -69,6 +84,7 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
           </button>
         </Tooltip>
       )}
+      {asking && <UpdateAskDialog update={asking} onUpdate={() => { void apply(true); }} onClose={() => setAsking(null)} />}
       {error && (
         <FieldError as="span" size="2xs" className={block ? "break-words" : "text-right max-w-[16rem] break-words"}>
           {error}
