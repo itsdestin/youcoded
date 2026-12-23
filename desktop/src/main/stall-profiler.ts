@@ -2,7 +2,7 @@
 //
 // node:inspector profiles in rolling windows (readable only once stopped); when hitch-recorder reports a
 // stall of 2 s+, the covering window is written as a .cpuprofile named to match its hitches.jsonl line.
-// Sampling every 20 ms, capped disk use, async writes; YOUCODED_STALL_PROFILER=0 turns it off.
+// Sampling every 50 ms, capped disk use, async writes; YOUCODED_STALL_PROFILER=0 turns it off.
 import inspector from 'node:inspector';
 import { promises as fsp } from 'node:fs';
 import { join } from 'node:path';
@@ -21,7 +21,9 @@ const SHORT_PREFIX = 'short-stall-';
 const WINDOW_MS = 10 * 60_000;
 /** How much profile before the first stall a saved file keeps. */
 const SAVE_SPAN_MS = 30_000;
-const SAMPLE_INTERVAL_US = 20_000;
+// The sampler wakes the process on every tick, all day, idle or hidden: 20 ms was about half of an idle app's
+// wake-ups. 50 ms still puts a few samples in a short stall; do not go lower.
+const SAMPLE_INTERVAL_US = 50_000;
 const MAX_FILES = 10;
 const MAX_BYTES = 50 * 1024 * 1024;
 /** Stalls closer together than this share one saved profile instead of one file each. */
