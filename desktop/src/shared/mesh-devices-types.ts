@@ -62,7 +62,7 @@ export interface MeshFailure {
     | 'meeting-ended'     // the other device ended the pairing before it finished
     | 'cannot-reach'      // the relay could not be reached to start
     | 'too-many-devices'  // the sets together would exceed the most one set can hold
-    | 'device-known' | 'same-set' | 'set-receiving' | 'set-leaving' | 'refused-other'
+    | 'same-set' | 'refused-other'
     | 'question-changed'  // the yes was for a question that is no longer the current one (another device came, or the number differs)
     | 'not-an-active-device'
     | 'not-in-preview'    // the devices to remove are not the ones the preview listed for that device
@@ -123,8 +123,8 @@ export interface MeshHosting {
 
 /** This device while it joins another set (it typed or scanned a code). */
 export interface MeshJoining {
-  /** `connecting` = reaching the other device; `number` = the matching number is up, waiting for the other device's person; `combine` = both sides hold chats and this person is asked; `adding` = finishing; `done`; `failed`. */
-  stage: 'connecting' | 'number' | 'combine' | 'adding' | 'done' | 'failed';
+  /** `connecting` = reaching the other device; `number` = the matching number is up, waiting for the other device's person; `confirm` = this person compares the number and says it matches; `combine` = the same, with both device lists shown; `adding` = finishing; `done`; `failed`. */
+  stage: 'connecting' | 'number' | 'confirm' | 'combine' | 'adding' | 'done' | 'failed';
   number?: string;
   combine?: { together: Array<{ name: string }>; theirs: MeshHoldings | null; mine: MeshHoldings | null };
   failure?: MeshFailure;

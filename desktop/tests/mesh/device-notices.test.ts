@@ -38,6 +38,11 @@ const first = async (name = 'Alpha'): Promise<D> => {
   await until(() => A.svc.status().relay === 'ready', 'relay');
   return A;
 };
+/** The person at the new device: compares the number and says it matches. */
+async function confirmOnNew(joiner: { ui: MeshDevicesUi }): Promise<void> {
+  await until(async () => ['confirm', 'combine'].includes((await joiner.ui.state()).joining?.stage ?? ''), 'the new device is asked');
+  expect(joiner.ui.joinDecide(true, (await joiner.ui.state()).joining!.number)).toEqual({ ok: true });
+}
 /** `host` adds `joiner` through the screens' own calls. */
 async function pair(host: D, joiner: D): Promise<void> {
   expect((await host.ui.addOpen()).ok).toBe(true);
@@ -45,6 +50,7 @@ async function pair(host: D, joiner: D): Promise<void> {
   await until(async () => (await host.ui.state()).hosting?.stage === 'asking', 'the question');
   const h = (await host.ui.state()).hosting!;
   expect((await host.ui.addDecide(true, { id: h.id!, number: h.number! })).ok).toBe(true);
+  await confirmOnNew(joiner);
   await until(async () => (await joiner.ui.state()).joining?.stage === 'done', 'joined');
   joiner.ui.joinCancel(); host.ui.addClose();
   await until(() => joiner.svc.status().relay === 'ready', 'joiner on the relay');

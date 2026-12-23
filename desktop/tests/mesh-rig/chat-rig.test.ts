@@ -52,6 +52,8 @@ describe.skipIf(!enabled || !avail.ok)('chat rig: a chat written on A is readabl
     await until(async () => !!(await devs.A.control!.post<any>('/pair/prompt')).prompt, 'the host prompt');
     const p = (await devs.A.control!.post<any>('/pair/prompt')).prompt;
     await devs.A.control!.post('/pair/decide', { conn: p.conn, approve: true });
+    await until(async () => (await devs.B.control!.post<any>('/pair/join-status')).stage === 'await-agree', 'the new device is asked');
+    await devs.B.control!.post('/pair/join-decide', { approve: true }); // its person confirms the number
     await until(async () => (await devs.B.control!.post<any>('/pair/join-status')).done === true, 'B joined');
     await until(async () => (await status(devs.B)).relay === 'ready', 'B on the relay');
     // let both finish the roster exchange before the measured part, so the measurement is the chat's path and not the pairing's tail

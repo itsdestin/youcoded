@@ -32,11 +32,8 @@ const fail = (reason: MeshFailure['reason'], detail?: string | number): { ok: fa
 function refusalReason(why: string): MeshFailure['reason'] {
   switch (why) {
     case 'too-many-devices': case 'too-many-keys': case 'too-big': return 'too-many-devices';
-    case 'device-known': return 'device-known';
     case 'same-set': return 'same-set';
     case 'removed-device': return 'removed-device';
-    case 'set-receiving': return 'set-receiving';
-    case 'set-leaving': return 'set-leaving';
     case 'joining-another': return 'joining-another';
     case 'hosting-invite': return 'hosting-invite';
     default: return 'refused-other';
@@ -200,9 +197,14 @@ export class MeshDevicesUi {
     const j = this.#svc.joinStatus();
     if (j.failed) return { stage: 'failed', failure: failureFromJoin(j.failed, j.refusal) };
     if (j.done) return { stage: 'done' };
-    if (j.stage === 'merging') return { stage: 'adding', ...(j.sas ? { number: j.sas } : {}) };
+    if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...(j.sas ? { number: j.sas } : {}) };
     const p = this.#svc.joinPrompt();
-    if (p) return { stage: 'combine', ...(p.sas ? { number: p.sas } : {}), combine: this.combineView(p.host, p.mine.counts) };
+    if (p) {
+      // `confirm`: only the number is compared (this device has no others, or neither side holds anything to talk about). `combine`: the lists are shown too.
+      const none = (c: MeshHoldings | null): boolean => !!c && !c.chats && !c.projects;
+      const stage = p.mine.devices.length <= 1 || (none(p.mine.counts) && none(p.host.counts)) ? 'confirm' : 'combine';
+      return { stage, ...(p.sas ? { number: p.sas } : {}), combine: this.combineView(p.host, p.mine.counts) };
+    }
     if (j.sas) return { stage: 'number', number: j.sas };
     return { stage: 'connecting' };
   }
@@ -595,9 +597,8 @@ export class MeshDevicesUi {
     }
   }
   /**
-   * The joining device's answer to "Combine your devices?". WHY bound to `number`: a yes answers the question the person saw; with none pending (nothing to
-   * answer) or a different number it is refused and the engine is never told (review F1, F14). A No is always allowed. A lone device is never asked: it
-   * enters when the other side agrees, exactly as before.
+   * The joining device's answer: the number matches (and, joining two sets, yes to combining). WHY bound to `number`: a yes answers the question the person saw; with
+   * none pending or a different number it is refused and the engine is never told (review F1, F14). A No is always allowed.
    */
   joinDecide(approve: boolean, number?: string): MeshAck {
     const q = this.#svc.joinPrompt();

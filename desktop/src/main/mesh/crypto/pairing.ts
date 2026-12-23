@@ -45,7 +45,6 @@ import { fingerprintFor, deviceIdFor, INSPECT_CUSTOM, requireAgreeKey, signWith,
 import { openSecret, sealSecretTo } from './keygen';
 import { SET_SECRET_LENGTH, MAX_KEPT_SECRETS } from './keys';
 import { MAX_ROSTER_ENTRIES, entryToValue, makeAddEntry, parseEntryValue, sanitizeDeviceName, sanitizePlatform, seenForNextEntry, verifyRosterLog, type RosterDevice, type RosterVerifier, type SignedEntry } from './roster';
-import { signApproval, verifyApproval } from './join-approval';
 import { MAX_KNOWN_KEYS, MAX_SET_DEVICES } from './limits';
 
 // ---- product-format constants. The final code format is a PENDING product choice: change here only. ----
@@ -213,6 +212,8 @@ export interface JoiningInfo {
   /** Every device of that set that will end up together with the host's, the joining device first. Read from the signed roster, never from a claim. */
   devices: DeviceSummary[];
   counts: HoldingCounts | null;
+  /** Devices of the HOST's set that the joining set has removed: joining removes them here too. */
+  willRemove: DeviceSummary[];
 }
 /** What the host sends the joiner once its person said yes. */
 export interface MergeOffer {
@@ -221,8 +222,6 @@ export interface MergeOffer {
   counts: HoldingCounts | null;
   /** How many devices the merged set will have. */
   total: number;
-  /** The host's signed approval of exactly this join (crypto/join-approval.ts); checked against the welcome and carried by the `moved` entry. */
-  approval: Buffer;
 }
 export interface MergeDeclaration {
   /** The joining device's own roster log (its set), so the host can read who comes along. */
@@ -230,7 +229,7 @@ export interface MergeDeclaration {
   counts: HoldingCounts | null;
 }
 /** Why a merge is refused before anything changes (named, never silent). */
-export type MergeRefusal = 'bad-roster' | 'not-in-own-set' | 'removed-device' | 'device-known' | 'same-set' | 'too-many-devices' | 'too-many-keys';
+export type MergeRefusal = 'bad-roster' | 'not-in-own-set' | 'removed-device' | 'same-set' | 'too-many-devices' | 'too-many-keys';
 
 /** The devices of a roster that are members now (not removed), in a form a screen can show. */
 export const summarize = (v: RosterVerifier, only?: (d: RosterDevice) => boolean): DeviceSummary[] =>
@@ -503,7 +502,10 @@ export class Existing {
           this.events.push('refused:' + why.code);
           return [msg('refused', { why: why.code, have: why.have, joining: why.joining, max: MAX_SET_DEVICES })];
         }
-        joining = { setId: toHex(n.merge.v.setId), joiner: toHex(deviceIdFor(n.signKey)), devices: summarize(n.merge.v), counts: n.merge.counts };
+        const theirs = n.merge.v;
+        // WHY said to the host's person: a device of THIS set that the joining set has removed will be removed here too by this join
+        const willRemove = summarize(verifyRosterLog(this.#state.roster), (d) => theirs.removed.has(toHex(d.deviceId)));
+        joining = { setId: toHex(theirs.setId), joiner: toHex(deviceIdFor(n.signKey)), devices: summarize(theirs), counts: n.merge.counts, willRemove };
       }
       this.events.push('prompt'); // the only place "Add this device?" can be raised
       const answer = this.#o.onAddPrompt({ name: n.name, platform: n.platform, fingerprint: toBuf(fingerprintFor(n.signKey, n.agreeKey)).toString('hex').slice(0, 8), sas: c.sas, ...(joining ? { joining } : {}) }, conn);
@@ -517,7 +519,7 @@ export class Existing {
       if (a.yes !== true) throw new MeshCryptoError('malformed', 'agree');
       this.#conns.delete(conn);
       if (this.#now() > c.pending.deadline) return [msg('closed')];
-      return this.welcomeFor(c, c.pending, 2);
+      return this.welcomeFor(c, c.pending);
     }
     if (t === 'declined' && c.stage === 'await-agree') {
       // the joining person said no: nothing was added, nothing was sent
@@ -541,13 +543,17 @@ export class Existing {
     const companions = j.v.active().filter((d) => !d.deviceId.equals(me));
     const info = { have, joining: companions.length + 1 };
     if (ctEqual(j.v.setId, x.setId)) return { code: 'same-set', ...info };
-    // a device this set has removed is never let back in through someone else's set, and a key is never added twice
-    if (x.removed.has(toHex(me))) return { code: 'removed-device', ...info };
-    const known = new Set(x.knownDeviceIds());
-    if (companions.some((d) => known.has(toHex(d.deviceId)))) return { code: 'device-known', ...info };
-    const meActive = x.active().some((d) => d.deviceId.equals(me));
-    if (have + companions.length + (meActive ? 0 : 1) > MAX_SET_DEVICES) return { code: 'too-many-devices', ...info };
-    if (x.knownDeviceIds().length + companions.length + (meActive || known.has(toHex(me)) ? 0 : 1) > MAX_KNOWN_KEYS) return { code: 'too-many-keys', ...info };
+    // a device either set has removed is never let back in through the other: the joining one here, and this one by the joining set
+    if (x.removed.has(toHex(me)) || j.v.removed.has(toHex(deviceIdFor(this.#id.signKey)))) return { code: 'removed-device', ...info };
+    // Every device of both sets ends up listed once; one that either set removed stays removed (join-sets.ts carryOver).
+    const keys = new Set([...x.knownDeviceIds(), ...j.v.knownDeviceIds(), toHex(me)]);
+    const gone = new Set([...x.removed, ...j.v.removed]);
+    const active = new Set([...x.active(), ...companions].map((d) => toHex(d.deviceId)).concat(toHex(me)));
+    for (const g of gone) active.delete(g);
+    // WHY one more place: a device only the joining set has ever removed is added and removed again on the way, which needs a free place for a moment
+    const passing = [...j.v.removed].some((d) => !x.devices.has(d)) ? 1 : 0;
+    if (active.size > MAX_SET_DEVICES || (passing && have + (x.devices.has(toHex(me)) ? 0 : 1) >= MAX_SET_DEVICES)) return { code: 'too-many-devices', ...info };
+    if (keys.size > MAX_KNOWN_KEYS) return { code: 'too-many-keys', ...info };
     return null;
   }
 
@@ -557,32 +563,28 @@ export class Existing {
     if (!c || c.stage !== 'await-decision' || !c.pending) return [];
     const p = c.pending;
     if (!approved || this.#now() > p.deadline) { this.#conns.delete(conn); return [msg(approved ? 'closed' : 'declined')]; }
-    if (p.merge) {
-      // JOINING TWO SETS: this person said yes, now the OTHER person must see what is being joined and say yes too. Nothing is added or sent yet.
-      // The offer carries no secret (it is sealed only because everything after the code is).
+    // WHY for EVERY join (owner's decision 2026-12-22): this person said yes, now the person at the NEW device must compare the number and say yes too (and, joining two sets,
+    // see what is being joined). Without it a live code plus a hostile relay could capture a new device that never asked anyone. Nothing is added or sent yet.
+    // The offer carries no secret (it is sealed only because everything after the code is).
       try {
         const x = verifyRosterLog(this.#state.roster);
-        const companions = p.merge.v.active().filter((d) => !d.deviceId.equals(deviceIdFor(p.signKey)));
-        const meActive = x.active().some((d) => d.deviceId.equals(deviceIdFor(p.signKey)));
-        // WHY signed HERE (the host's person just said yes): the approval names the joining device's declared companions and this set's devices, so every later step can check it was this list
-        const approval = signApproval(this.#id, { hostSet: Buffer.from(this.#state.setId), joinerSet: p.merge.v.setId, joiner: deviceIdFor(p.signKey), companions: companions.map((d) => d.deviceId), hostDevices: x.active().map((d) => d.deviceId), at: this.#now() });
-        const offer: MergeOffer = { setId: toHex(this.#state.setId), devices: this.#o.testHooks?.lieInOffer ?? summarize(x), counts: this.#o.hostCounts?.() ?? null, total: x.active().length + companions.length + (meActive ? 0 : 1), approval };
+        const me = deviceIdFor(p.signKey);
+        const all = new Set([...x.active(), ...(p.merge ? p.merge.v.active() : [])].map((d) => toHex(d.deviceId)).concat(toHex(me)));
+        for (const g of [...x.removed, ...(p.merge ? p.merge.v.removed : [])]) all.delete(g);
+        const offer: MergeOffer = { setId: toHex(this.#state.setId), devices: this.#o.testHooks?.lieInOffer ?? summarize(x), counts: this.#o.hostCounts?.() ?? null, total: all.size };
         c.stage = 'await-agree';
         p.deadline = this.#now() + PROMPT_LIFETIME_MS; // a fresh window: the second person needs time to read both lists
         this.events.push('offer-sent');
-        return [msg('offer', { ct: seal(c.k.kEN, c.sid, 'E2N', 1, { setId: Buffer.from(this.#state.setId), devices: summariesValue(offer.devices), counts: countsValue(offer.counts), total: offer.total, approval: offer.approval }) })];
+        return [msg('offer', { ct: seal(c.k.kEN, c.sid, 'E2N', 1, { setId: Buffer.from(this.#state.setId), devices: summariesValue(offer.devices), counts: countsValue(offer.counts), total: offer.total }) })];
       } catch (e) {
         this.#conns.delete(conn);
         if (e instanceof MeshCryptoError) return [msg('closed')];
         throw e;
       }
-    }
-    this.#conns.delete(conn);
-    return this.welcomeFor(c, p, 1);
   }
 
-  /** Build the welcome (the only message that carries secrets). `n` is its index under the host-to-joiner key: 1 normally, 2 when an offer used index 1. */
-  private welcomeFor(c: Conn, p: NonNullable<Conn['pending']>, n: number): Buffer[] {
+  /** Build the welcome (the only message that carries secrets): index 2 under the host-to-joiner key, after the offer. */
+  private welcomeFor(c: Conn, p: NonNullable<Conn['pending']>): Buffer[] {
     try {
       // Only now does anything sealed under the set secret leave this device (threat model P-8).
       const devId = deviceIdFor(p.signKey);
@@ -614,7 +616,7 @@ export class Existing {
         agreeKey: this.#id.agreeKey,
         pop: signWith(this.#id, popE(c.isk, p, this.#id)),
       };
-      const sealed = seal(c.k.kEN, c.sid, 'E2N', n, welcome as CborValue);
+      const sealed = seal(c.k.kEN, c.sid, 'E2N', 2, welcome as CborValue);
       this.events.push('welcome-sent');
       if (add) this.#o.onAdded?.(add);
       return [msg('welcome', { ct: sealed })];
@@ -637,8 +639,7 @@ export class PairingSuccess {
   /** Matching number to show; compare with the existing device's screen. */
   readonly sas: string;
   readonly #secrets: Map<number, Buffer>;
-  constructor(o: { setId: Buffer; secrets: Map<number, Buffer>; stmts?: Map<number, Buffer>; roster: SignedEntry[]; devices: Map<string, RosterDevice>; existing: { signKey: Buffer; agreeKey: Buffer; deviceId: Buffer }; sas: string; approval?: Buffer }) {
-    this.approval = o.approval;
+  constructor(o: { setId: Buffer; secrets: Map<number, Buffer>; stmts?: Map<number, Buffer>; roster: SignedEntry[]; devices: Map<string, RosterDevice>; existing: { signKey: Buffer; agreeKey: Buffer; deviceId: Buffer }; sas: string }) {
     this.setId = o.setId;
     this.roster = o.roster;
     this.devices = o.devices;
@@ -647,8 +648,6 @@ export class PairingSuccess {
     this.#secrets = o.secrets;
     this.stmts = o.stmts ?? new Map();
   }
-  /** Joining two sets: the host's signed approval of this join (checked against the welcome and the declared roster). */
-  readonly approval?: Buffer;
   /** generation -> signed statement, as the host held it (public data; checked by the device layer). */
   readonly stmts: Map<number, Buffer>;
   /** generation -> set secret. SECRET. */
@@ -778,20 +777,20 @@ export class NewDevice {
       // WHY: E's nonce must hash to the commitment E sent BEFORE it saw ours; otherwise the number is not trustworthy.
       if (!ctEqual(sasCommit('E', nonceE), this.#commitE)) return this.failWith('matching number commitment broken');
       this.#sas = shortAuthString({ transcript: this.#tr.digest(), nonceN: this.#nonceN, nonceE });
-      this.stage = this.#merge ? 'await-offer' : 'await-welcome';
+      this.stage = 'await-offer';
       return [msg('reveal', { ct: seal(this.#k.kNE, this.#sid, 'N2E', 1, { n: this.#hooks?.revealNonce ?? this.#nonceN }) })];
     }
-    if (t === 'offer' && this.stage === 'await-offer' && this.#k && this.#merge) {
+    if (t === 'offer' && this.stage === 'await-offer' && this.#k) {
       onlyKeys(m, ['t', 'ct'], 'offer');
       const o = asMap(open(this.#k.kEN, this.#sid, 'E2N', 1, asBytes(m.ct, 'ct')), 'offer body');
-      onlyKeys(o, ['setId', 'devices', 'counts', 'total', 'approval'], 'offer body');
-      this.#offer = { setId: toHex(asBytes(o.setId, 'setId', 32)), devices: readSummaries(o.devices), counts: readCounts(o.counts), total: asUint(o.total, 'total', 1e6), approval: asBytes(o.approval, 'approval') };
+      onlyKeys(o, ['setId', 'devices', 'counts', 'total'], 'offer body');
+      this.#offer = { setId: toHex(asBytes(o.setId, 'setId', 32)), devices: readSummaries(o.devices), counts: readCounts(o.counts), total: asUint(o.total, 'total', 1e6) };
       this.stage = 'await-agree'; // waits for THIS device's person: agree(true | false)
       return [];
     }
     if (t === 'declined' && (this.stage === 'await-welcome' || this.stage === 'await-offer' || this.stage === 'await-agree')) return this.failWith('declined');
     if (t === 'welcome' && this.stage === 'await-welcome' && this.#k && this.#isk) {
-      const w = asMap(open(this.#k.kEN, this.#sid, 'E2N', this.#merge ? 2 : 1, asBytes(m.ct, 'ct')), 'welcome');
+      const w = asMap(open(this.#k.kEN, this.#sid, 'E2N', 2, asBytes(m.ct, 'ct')), 'welcome');
       onlyKeys(w, ['setId', 'roster', 'secrets', 'stmts', 'signKey', 'agreeKey', 'pop'], 'welcome');
       return this.finishWelcome(w);
     }
@@ -814,28 +813,18 @@ export class NewDevice {
     const eId = deviceIdFor(e.signKey);
     const eDev = verified.devices.get(toHex(eId));
     if (!eDev || !ctEqual(eDev.agreeKey, e.agreeKey)) return this.failWith('existing device not in roster');
-    let approval: Buffer | undefined;
     const me = verified.devices.get(toHex(this.#id.deviceId));
     if (!me || !ctEqual(me.signKey, this.#id.signKey) || !ctEqual(me.agreeKey, this.#id.agreeKey)) return this.failWith('roster does not contain me');
     // WHY: `devices` lists removed devices too. A welcome from one, or one that would leave this device removed, is not a set to join.
     if (verified.removed.has(toHex(eId)) || verified.removed.has(toHex(this.#id.deviceId))) return this.failWith('welcome shows a removed device');
-    if (this.#merge) {
-      // WHY (a third set cannot be spliced in): what this person agreed to is the OFFER. The welcome's roster must hold exactly the offered devices (plus this one), or the
-      // pairing is refused and nothing is stored.
-      // (this device itself may already be on the host's list: a join that was begun before and not finished is simply done again)
-      const offered = new Set((this.#offer?.devices ?? []).map((d) => d.id));
-      offered.delete(toHex(this.#id.deviceId));
-      const got = new Set(summarize(verified).map((d) => d.id));
-      got.delete(toHex(this.#id.deviceId));
-      if (!this.#offer || toHex(setId) !== this.#offer.setId || got.size !== offered.size || [...got].some((g) => !offered.has(g))) return this.failWith('welcome does not match offer');
-      // WHY (late companion): the approval must be signed by the device that welcomed us and name EXACTLY the companions this device declared and its own set; whatever else is
-      // in the old set by now is not brought (join-sets.ts planJoin).
-      const ap = verifyApproval(this.#offer.approval, e.signKey);
-      const old = verifyRosterLog(this.#merge.roster);
-      const declared = old.active().filter((d) => !d.deviceId.equals(this.#id.deviceId)).map((d) => d.deviceId).sort((a, b) => Buffer.compare(a, b));
-      if (!ap || !ctEqual(ap.hostSet, setId) || !ctEqual(ap.joinerSet, old.setId) || !ctEqual(ap.joiner, this.#id.deviceId) || ap.companions.length !== declared.length || ap.companions.some((c, i) => !ctEqual(c, declared[i]))) return this.failWith('approval does not match what this device declared');
-      approval = this.#offer.approval;
-    }
+    // WHY (a third set cannot be spliced in): what this person agreed to is the OFFER. The welcome's roster must hold exactly the offered devices (plus this one), or the
+    // pairing is refused and nothing is stored.
+    // (this device itself may already be on the host's list: a join that was begun before and not finished is simply done again)
+    const offered = new Set((this.#offer?.devices ?? []).map((d) => d.id));
+    offered.delete(toHex(this.#id.deviceId));
+    const got = new Set(summarize(verified).map((d) => d.id));
+    got.delete(toHex(this.#id.deviceId));
+    if (!this.#offer || toHex(setId) !== this.#offer.setId || got.size !== offered.size || [...got].some((g) => !offered.has(g))) return this.failWith('welcome does not match offer');
     const sealed = asMap(w.secrets, 'secrets');
     const gens = Object.keys(sealed);
     if (gens.length === 0 || gens.length > MAX_KEPT_SECRETS) return this.failWith('secrets');
@@ -850,7 +839,7 @@ export class NewDevice {
     const stmts = new Map<number, Buffer>();
     if (w.stmts !== undefined) for (const [g, m] of Object.entries(asMap(w.stmts, 'stmts'))) stmts.set(asUint(Number(g), 'gen', 0xffffffff), asBytes(m, 'stmt'));
     this.stage = 'done';
-    this.result = new PairingSuccess({ setId, secrets, stmts, roster: entries, devices: verified.devices, existing: { ...e, deviceId: eId }, sas: this.#sas as string, approval });
+    this.result = new PairingSuccess({ setId, secrets, stmts, roster: entries, devices: verified.devices, existing: { ...e, deviceId: eId }, sas: this.#sas as string });
     return [];
   }
   /** The matching number, available once E's nonce has been revealed and checked against its commitment. */

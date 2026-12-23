@@ -415,10 +415,7 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'meeting-ended': return { message: 'The other device ended the pairing before it finished.' };
     case 'cannot-reach': return { message: 'This device could not connect to start pairing.' };
     case 'too-many-devices': return { message: 'Together these would be more devices than one set can hold. Remove some first.' };
-    case 'device-known': return { message: 'One of those devices is already in your set.' };
     case 'same-set': return { message: 'These devices are already together.' };
-    case 'set-receiving': return { message: 'This set is busy adding a device. Try again in a moment.' };
-    case 'set-leaving': return { message: 'Those devices are moving to another set. Try again later.' };
     case 'refused-other': return { message: 'The other device could not combine these two sets.' };
     case 'question-changed': return { message: 'The question changed while you were looking. Check the new one.' };
     // Super-host refusals (phase 2). DRAFT wording for the wording pass: each says only what was checked.

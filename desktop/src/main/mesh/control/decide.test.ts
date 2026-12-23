@@ -243,7 +243,7 @@ describe('order, duplication, the roster', () => {
     const merged = decide(CHAT, l.all, gone);
     expect(Object.values(merged.versions).filter((v) => !v.tail).map((v) => v.hostEntry)).toEqual([t2.idHex]);
   });
-  it('mutual removal is the roster\'s answer (first-admitted stays); decide just follows it', () => {
+  it('a removal written after seeing your own removal changes nothing, and decide follows the roster', () => {
     const l = new Log(); l.mk(A, claim(A));
     const r = roster([A, B, C], [{ by: A, target: B }, { by: B, target: A }]);
     const d = decide(CHAT, l.all, r.view);
@@ -361,5 +361,42 @@ describe('independent-test defects: a finished reply is never lost to a disagree
     l.mk(A, released(A, t, 'parent', A, 2, 2)); l.mk(A, released(A, t, 'parent', A, 3, null));
     const d = decide(CHAT, l.all, roster([A, B, C]).view);
     expect(d.tails.find((x) => x.owner === id(A))).toMatchObject({ fate: 'version' });
+  });
+});
+
+describe('the order rule: a person\'s "Continue here" wins over a line that has none since the split (move rebuild step 5)', () => {
+  // the split: A moved to B, B wrote a lot and the chat went on by moves; C, which knew only A's claim, pressed Continue here at 4 lines
+  const split = (mine: 'host-offline' | 'chip' = 'host-offline'): { l: Log; theirs: ParsedEntry; here: ParsedEntry; c: ParsedEntry } => {
+    const l = new Log(); const c = l.mk(A, claim(A));
+    const h1 = l.mk(B, takeover(B, [c], 4, 'chip'), [c]); const theirs = l.mk(A, takeover(A, [h1], 200, 'chip'), [h1]);
+    const here = l.mk(C, takeover(C, [c], 4, mine), [c]);
+    return { l, theirs, here, c };
+  };
+  const live = (d: Decision) => Object.values(d.versions).filter((v) => !v.tail);
+  it('it is the chat at once, without any comparison, and the longer line stays a second version', () => {
+    const { l, theirs, here } = split(); const d = run(l);
+    expect(mainOf(d)).toMatchObject({ host: id(C), hostEntry: here.idHex, pending: false, compare: [theirs.idHex, here.idHex].sort() });
+    expect(live(d)).toHaveLength(2);
+    expect(live(d).find((v) => v.id !== d.main)).toMatchObject({ host: id(A), hostEntry: theirs.idHex, passedOver: true });
+  });
+  it('and it stays so when the comparison says it is only the beginning of the longer line: the longer line does not swallow it', () => {
+    const { l, theirs, here } = split(); l.mk(A, relation(here, theirs, true), [theirs, here]);
+    const d = run(l); expect(mainOf(d).host).toBe(id(C)); expect(live(d)).toHaveLength(2);
+  });
+  it('a move is not a Continue here: with none on either side today\'s rule holds', () => {
+    const { l, theirs, here } = split('chip');
+    expect(run(l).takeover).toBe('pending');
+    l.mk(A, relation(here, theirs, true), [theirs, here]);
+    const d = run(l); expect(mainOf(d).host).toBe(id(A)); expect(live(d)).toHaveLength(1);
+  });
+  it('one on each side: neither wins by it', () => {
+    const l = new Log(); const c = l.mk(A, claim(A));
+    l.mk(B, takeover(B, [c], 4), [c]); l.mk(C, takeover(C, [c], 4), [c]);
+    expect(run(l).takeover).toBe('pending');
+  });
+  it('the winner keeps winning after it moves on, and the answer does not depend on the order entries arrive in', () => {
+    const { l, here } = split(); l.mk(B, takeover(B, [here], 6, 'chip'), [here]);
+    const d = run(l); expect(mainOf(d).host).toBe(id(B));
+    for (let seed = 1; seed < 20; seed++) expect(decide(CHAT, shuffled(l.all, seed), roster([A, B, C]).view)).toEqual(d);
   });
 });

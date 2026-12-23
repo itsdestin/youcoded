@@ -462,21 +462,20 @@ describe('Join your devices', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(calls).toContainEqual(['joinDecide', false]));
   });
-  // WHY (two-computer test: the question said both sides hold chats and projects while both held none)
-  it('two sets joining with nothing on either side: the question is never shown, the joiner answers yes for the person', async () => {
-    const combine = { together: [{ name: 'Desktop' }], theirs: { chats: 0, projects: 0 }, mine: { chats: 0, projects: 0 } };
-    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine } });
+  // WHY (owner's decision 2026-12-22): the new device confirms the number itself, so no screen ever answers for the person.
+  it('the new device shows the number and waits for this person: yes answers for that number, nothing is answered by itself', async () => {
+    current = state([DESKTOP], { joining: { stage: 'confirm', number: '47 29' } });
     await openDevices();
+    expect(await screen.findByLabelText('Matching number 47 29')).toBeTruthy();
+    expect(calls.filter((c) => c[0] === 'joinDecide')).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
     await waitFor(() => expect(calls).toContainEqual(['joinDecide', true, '47 29']));
-    expect(screen.queryByText('Combine your devices?')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Combine everything' })).toBeNull();
   });
-  it('the real engine counts chats only (projects: null): two empty sides still skip the question', async () => {
-    const combine = { together: [{ name: 'Desktop' }], theirs: { chats: 0, projects: null }, mine: { chats: 0, projects: null } };
-    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine } });
+  it('the adding device keeps the number up while the new device is asked', async () => {
+    current = state([DESKTOP], { hosting: { stage: 'waiting-agree', code: '', expiresAtMs: Date.now() + 60_000, who: { name: 'Phone', platform: 'android' }, number: '47 29' } });
     await openDevices();
-    await waitFor(() => expect(calls).toContainEqual(['joinDecide', true, '47 29']));
-    expect(screen.queryByText('Combine your devices?')).toBeNull();
+    expect(await screen.findByLabelText('Matching number 47 29')).toBeTruthy();
+    expect(screen.getByText('Waiting for Phone to agree.')).toBeTruthy();
   });
   it('the wording follows the real counts: "Both sides" only when both hold something, and an uncounted side is never called empty', async () => {
     const one = { together: [{ name: 'Desktop' }], theirs: { chats: 5, projects: 0 }, mine: { chats: 0, projects: 0 } };
@@ -778,7 +777,7 @@ describe('words', () => {
     expect(kindLabel('freebsd')).toBe('freebsd');
   });
   it('every named failure has words that name a cause only the engine reported; only "error" is general', () => {
-    const reasons: MeshFailure['reason'][] = ['off', 'not-in-set', 'relay-not-ready', 'joining-another', 'hosting-invite', 'removed-device', 'bad-code', 'wrong-code', 'code-closed', 'busy', 'declined', 'declined-here', 'meeting-ended', 'cannot-reach', 'too-many-devices', 'device-known', 'same-set', 'set-receiving', 'set-leaving', 'refused-other', 'question-changed', 'not-an-active-device', 'removal-pending'];
+    const reasons: MeshFailure['reason'][] = ['off', 'not-in-set', 'relay-not-ready', 'joining-another', 'hosting-invite', 'removed-device', 'bad-code', 'wrong-code', 'code-closed', 'busy', 'declined', 'declined-here', 'meeting-ended', 'cannot-reach', 'too-many-devices', 'same-set', 'refused-other', 'question-changed', 'not-an-active-device', 'removal-pending'];
     for (const reason of reasons) { const w = failureWords({ reason }); expect('message' in w && w.message.length > 5, reason).toBe(true); }
     expect(failureWords({ reason: 'error' })).toEqual({ general: true });
   });

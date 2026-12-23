@@ -42,7 +42,8 @@ async function pair(host: MeshService, joiner: MeshService): Promise<void> {
   let toHost: Buffer[] = [joiner.joinStart({ room: Buffer.from(room, 'hex'), code })];
   let decided = false;
   for (let i = 0; i < 20 && toHost.length; i++) {
-    const toJoiner = toHost.flatMap((m) => host.hostPairingMessage('c', m));
+    const toJoiner: Buffer[] = [];
+    for (const m of toHost) toJoiner.push(...await host.hostPairingMessage('c', m));
     toHost = [];
     for (const m of toJoiner) { const r = await joiner.joinMessage(m); toHost.push(...r.out); }
     const p = host.pairingPrompt();
@@ -50,6 +51,7 @@ async function pair(host: MeshService, joiner: MeshService): Promise<void> {
       decided = true;
       for (const m of await host.hostPairingDecide(p.conn, true)) { const r = await joiner.joinMessage(m); toHost.push(...r.out); }
     }
+    toHost.push(...joiner.joinDecide(true)); // the new device's person confirms the number (nothing until asked)
   }
 }
 async function group(n: number, extra: Partial<MeshServiceOptions> = {}): Promise<MeshService[]> {
