@@ -12,6 +12,7 @@ import { detectShell, getShell } from './harness/tools/bash';
 import { detectGit, installGit, nodeRefusal } from './prerequisite-installer';
 import { hostOs } from './headless/host-bridge';
 import { redactSecretShapes } from './secret-shapes';
+import { log } from './logger';
 import { buildIssueBody, buildPrefillUrl } from '../shared/issue-link';
 
 export { buildIssueBody, buildPrefillUrl };
@@ -239,10 +240,10 @@ export interface SummaryResult {
 
 /**
  * Ask `claude -p` to summarise a report. The prompt goes via stdin (Windows escaping and the
- * ~32KB arg cap). Any failure returns the user's own text with `assisted: false`; no Claude Code
- * CLI is a normal state.
+ * ~32KB arg cap). No Claude Code CLI is a normal state: `ownModel` (the person's own model, null when
+ * they have none) is asked instead. Any failure returns their text with `assisted: false`.
  */
-export async function summarizeIssue(args: SummarizeArgs): Promise<SummaryResult> {
+export async function summarizeIssue(args: SummarizeArgs, ownModel?: (prompt: string) => Promise<string | null>): Promise<SummaryResult> {
   const prompt = buildSummarizerPrompt(args);
   try {
     const { command, shell } = resolveCmd('claude');
@@ -265,13 +266,20 @@ export async function summarizeIssue(args: SummarizeArgs): Promise<SummaryResult
     // parseSummary sets `assisted` itself: an unparseable reply must stay false.
     return parseSummary(stdout, args.description);
   } catch (e: any) {
+    const missing = String(e?.message || e).includes('ENOENT');
+    // The command and its error output go to the log, never onto the screen.
+    if (!missing) log('WARN', 'dev', 'Claude Code could not rewrite a ticket', { error: String(e?.message || e) });
+    const failed = 'The assistant couldn’t rewrite it just now, so your wording is unchanged.';
+    try {
+      const text = await ownModel?.(prompt);
+      if (text != null) return parseSummary(text, args.description);
+    } catch (err) {
+      log('WARN', 'dev', 'the chosen model could not rewrite a ticket', { error: String(err) });
+      return { ...fallbackSummary(args.description), unavailable: failed };
+    }
     return {
       ...fallbackSummary(args.description),
-      assisted: false,
-      // Say which thing was not there. Never a guessed cause.
-      unavailable: String(e?.message || e).includes('ENOENT')
-        ? `No assistant is set up on this ${backendDeviceNoun()} to rewrite it.`
-        : `The assistant could not be reached: ${String(e?.message || e).slice(0, 200)}`,
+      unavailable: missing ? `No assistant is set up on this ${backendDeviceNoun()} to rewrite it.` : failed,
     };
   }
 }
