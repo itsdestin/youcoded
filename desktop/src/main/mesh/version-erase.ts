@@ -25,7 +25,7 @@ import { doomed, dropHelpers, groupsOf, noteKey, sideHash, type Sides } from './
 
 const ERASE = 'erase:'; const KEPT = 'kept:'; const SIDE = 'side:';
 export const eraseFlag = (version: string, line: number): string => `${ERASE}${version}:${line}`;
-export const keptFlag = (version: string, line: number): string => `${KEPT}${version}:${line}`;
+const keptFlag = (version: string, line: number): string => `${KEPT}${version}:${line}`;
 const furthest = (flags: Record<string, boolean>, prefix: string): number | null => {
   let top: number | null = null;
   for (const [name, on] of Object.entries(flags ?? {})) {
@@ -39,7 +39,7 @@ const furthest = (flags: Record<string, boolean>, prefix: string): number | null
 export const erasedUpTo = (flags: Record<string, boolean>, version: string): number | null => furthest(flags, `${ERASE}${version}:`);
 
 /** Words a person or the assistant wrote. WHY so narrow: a program's own closing lines must not bring a deleted version back. */
-export function hasWords(runtime: RuntimeKind, line: Uint8Array): boolean {
+function hasWords(runtime: RuntimeKind, line: Uint8Array): boolean {
   const i = analyseLine(runtime, line);
   if (!i.conversation || i.nativeEnd || i.interrupt || i.apiError || i.type === 'context-clear') return false;
   try {
@@ -51,7 +51,7 @@ export function hasWords(runtime: RuntimeKind, line: Uint8Array): boolean {
 
 interface Note { v: 1; chat: string; lines: string[]; /** fingerprints of the ids the deleted lines refer to; every removal is judged again against what stays */ refs: string[]; versions: string[]; /** files that could not be removed safely: `size:mtime` while unchanged they are not read back */ left: Record<string, string>; /** fingerprints of the helpers removed */ helpers?: string[]; /** which lines were whose: a file left on disk and written on brings that version back */ by?: Record<string, string[]> }
 
-export interface MainCopy {
+interface MainCopy {
   /** The control log has nothing waiting or undecided about who has the chat. */
   settled: boolean;
   /** The chat's copy, when it is all here. */
@@ -61,7 +61,7 @@ export interface MainCopy {
   /** Is this version the one the log names as the chat (whatever has arrived of it)? */
   names(version: string): boolean;
 }
-export interface OpenSession {
+interface OpenSession {
   /** It writes a copy the chat has moved on from: it takes no messages any more. */
   losing: boolean;
   file: string | null;

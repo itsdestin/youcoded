@@ -29,12 +29,11 @@ import { FrameReject, failureCode } from '../link';
 import { ControlRefused, makeEntry, openEntry, readStored, toStoreEntry, type NewEntry } from './entries';
 import { digestOf, fold, headsOf, type ChatControl, type ParsedEntry } from './fold';
 import { decide, type DecideRoster, type Decision, type DecisionTools } from './decide';
-import { currentSeal, type SealInfo } from './seal';
 
 const KIND_CTL_ENTRIES = 'ctl.entries';
 const KIND_CTL_SUM = 'ctl.sum';
 const KIND_CTL_HAVE = 'ctl.have';
-const URGENT_ENTRIES: ReadonlySet<string> = new Set(['takeover', 'released', 'seal', 'relation', 'talk-only', 'deleted', 'restored']);
+const URGENT_ENTRIES: ReadonlySet<string> = new Set(['takeover', 'relation', 'talk-only', 'deleted', 'restored']);
 export const CONTROL_KINDS: ReadonlySet<string> = new Set([KIND_CTL_ENTRIES, KIND_CTL_SUM, KIND_CTL_HAVE]);
 /** The group every control frame travels in. Hashed so the relay, which sees group names, learns nothing about the set. */
 const controlGroup = (setId: Buffer, scope?: string): string => 'ctl.' + createHash('sha256').update('youcoded-mesh/v1/control-group\0').update(setId).update(scope ? `\0${scope}` : '').digest('hex').slice(0, 32);
@@ -132,12 +131,6 @@ export class ControlLog {
   talkOnly(chat: string, on: boolean, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'talk-only', on, version }); }
   deleted(chat: string, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'deleted', version }); }
   restored(chat: string, deleted: string): Promise<SignedEntry> { return this.make(chat, { kind: 'restored', deleted }); }
-  /** One writer per chat (control/seal.ts): "my complete head of this chat is `lines` lines; I append nothing more to the main lineage." Written by the holder of `lease` only. */
-  seal(chat: string, a: { lease: string; lines: number; hash: string; replyEndLines: number }): Promise<SignedEntry> { return this.make(chat, { kind: 'seal', ...a }); }
-  /** The seal of the lease that is host now, or null (control/seal.ts `currentSeal`). */
-  currentSeal(chat: string, roster: DecideRoster): Promise<SealInfo | null> {
-    return this.serial(async () => { const parsed = (await this.load(chat)).parsed; const d = decide(chat, parsed, roster); return currentSeal(parsed, d); });
-  }
   format(chat: string, minAppVersion: number): Promise<SignedEntry> { return this.make(chat, { kind: 'format', minAppVersion }); }
 
   /** The full host-change answer for one chat (decide.ts) against the roster as it is NOW. The service builds `roster` with `rosterView(verifier, rosterEntries)`. */

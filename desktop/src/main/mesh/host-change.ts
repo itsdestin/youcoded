@@ -148,7 +148,7 @@ export class HostChange {
     let atLines = 0; let atHash = ZERO;
     {
       // How much is kept: real-prompt.ts pointToKeep.
-      atLines = await pointToKeep(this.#d.store, copy.local, kindOfChatId(chat), { sealed: null, handed });
+      atLines = await pointToKeep(this.#d.store, copy.local, kindOfChatId(chat), { handed });
       // WHY refused (live run 12): a point of 0 gives the new host nothing and the chat could be opened nowhere
       if (atLines === 0) throw new Error('nothing-to-continue');
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;
