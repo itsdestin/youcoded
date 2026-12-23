@@ -68,7 +68,7 @@ describe.skipIf(platform.value !== 'linux' || !fs.existsSync('/usr/bin/git'))('g
   });
 
   it('runs a git of the person’s own (Homebrew) without asking about Apple’s', async () => {
-    const dir = fs.mkdtempSync('/tmp/yc-brew-');
+    const dir = fs.mkdtempSync(`${process.env.TMPDIR || '/tmp'}/yc-brew-`);
     fs.writeFileSync(`${dir}/git`, '#!/bin/sh\n', { mode: 0o755 });
     vi.stubEnv('PATH', `${dir}:/usr/bin`);
     const { execGit } = await import('../src/main/git/git-exec');
