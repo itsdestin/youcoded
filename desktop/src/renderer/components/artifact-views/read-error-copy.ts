@@ -2,7 +2,7 @@
 // they cannot disagree. Unknown codes are shown as sent, never guessed at.
 function describeFsCode(code: unknown): string {
   if (code === 'EACCES' || code === 'EPERM') return 'permission denied';
-  if (code === 'ELOOP') return 'too many symbolic links in its path';
+  if (code === 'ELOOP') return 'its folder shortcuts loop back on each other';
   // Anything else is shown as the platform reported it — never re-worded into a guess.
   return typeof code === 'string' && code ? code : 'no detail was given';
 }
@@ -36,7 +36,7 @@ export function describeReadError(error: unknown, code?: unknown): string {
     return 'This computer didn’t allow YouCoded to read this file.';
   }
   if (error === 'artifact-not-found') {
-    return 'This file could not be resolved inside the project.';
+    return 'YouCoded couldn’t find this file in the project.';
   }
   return `Couldn’t read this file: ${String(error ?? 'unknown error')}`;
 }

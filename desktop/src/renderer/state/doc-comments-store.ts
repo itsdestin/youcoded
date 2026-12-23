@@ -184,9 +184,9 @@ async function callMutation(fn: () => Promise<unknown>): Promise<MutationResult>
 }
 
 /** Specific where the code names a known cause, general otherwise; never a guessed one. */
-function describeError(res: Exclude<MutationResult, { ok: true }>, fallback = "Error: this comment couldn't be saved."): string {
+function describeError(res: Exclude<MutationResult, { ok: true }>, fallback = "This comment couldn't be saved."): string {
   switch (res.error) {
-    case 'missing-field': return `Something needed to save this comment (${res.field ?? 'a field'}) was missing.`;
+    case 'missing-field': return `Something needed to save this comment was missing (${res.field ?? 'unnamed detail'}).`;
     case 'unknown-project-root': return "This folder isn't one YouCoded recognizes yet.";
     case 'path-outside-project': return 'That file is outside this project.';
     case 'path-not-absolute': return "Couldn't place this comment — the file's location wasn't clear.";

@@ -180,7 +180,7 @@ export class ThemeMarketplaceProvider {
       const index = await this.fetchRegistry();
       const entry = index.themes.find(t => t.slug === slug);
       if (!entry) {
-        return { status: 'failed', error: 'Theme not found in registry' };
+        return { status: 'failed', error: 'Couldn’t find that theme in the theme list.' };
       }
 
       // Download manifest
@@ -210,7 +210,7 @@ export class ThemeMarketplaceProvider {
           // Validate relative path (no path traversal)
           const resolved = path.resolve(themeDir, relativePath);
           if (!resolved.startsWith(themeDir + path.sep)) {
-            return { status: 'failed', error: `Invalid asset path: ${relativePath}` };
+            return { status: 'failed', error: `This theme names a file that isn’t allowed: ${relativePath}` };
           }
 
           const assetRes = await fetchWithIdleLimit(url);
@@ -340,7 +340,7 @@ export class ThemeMarketplaceProvider {
       // Read manifest and verify it's a community theme
       const raw = JSON.parse(await fs.promises.readFile(manifestPath, 'utf-8'));
       if (raw.source !== 'community') {
-        return { status: 'failed', error: 'Cannot uninstall non-community themes via marketplace' };
+        return { status: 'failed', error: 'Only themes from the community can be uninstalled here.' };
       }
 
       // Edited here: set aside rather than deleted, as an edited plugin is.

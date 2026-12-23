@@ -238,7 +238,7 @@ describe('a sub-agent', () => {
   it('is named as the one asking (recorded: h-sub)', async () => {
     const [ask] = (await played('h-sub')).asks;
     expect(ask.toolUseId).toMatch(/^[0-9a-f-]{36}:/);
-    expect(draw(ask)).toContain('A helper wants to: Running a command');
+    expect(draw(ask)).toContain('A specialist wants to: Running a command');
     cleanup();
     expect(draw((await played('code')).asks[0])).not.toContain('A helper');
   });

@@ -127,7 +127,7 @@ class PhoneVoice(context: Context, private val push: (JSONObject) -> Unit) {
     /** Whether the phone has a speaking voice it can use for the page's language, as {available, reason?, voices}. */
     fun status(done: (JSONObject) -> Unit) = engine.whenReady { e ->
         if (e == null) {
-            done(JSONObject().put("available", false).put("reason", "This phone has no text-to-speech engine installed.").put("voices", JSONArray()))
+            done(JSONObject().put("available", false).put("reason", "This phone has no app for reading aloud installed.").put("voices", JSONArray()))
         } else {
             val ok = e.isLanguageAvailable(Locale.getDefault()) >= TextToSpeech.LANG_AVAILABLE
             // WHY the list: the person may pick among the voices the phone has (Settings -> Read-aloud voice -> This device). An engine may refuse to list them (null).
@@ -140,7 +140,7 @@ class PhoneVoice(context: Context, private val push: (JSONObject) -> Unit) {
     private var generation = 0
 
     fun speak(readId: String, sentences: List<String>, from: Int, voiceName: String?, rate: Float, done: (String?) -> Unit) = engine.whenReady { e ->
-        if (e == null) { done("This phone has no text-to-speech engine installed."); return@whenReady }
+        if (e == null) { done("This phone has no app for reading aloud installed."); return@whenReady }
         reading?.stop()
         e.stop()
         // WHY: the chosen voice if the phone still has it, else the engine's own default (a voice that was uninstalled must not stop a reading,

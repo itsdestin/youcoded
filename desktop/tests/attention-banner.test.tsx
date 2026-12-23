@@ -153,7 +153,7 @@ describe('AttentionBanner — the stalled card', () => {
 
   it('says the provider MAY have stalled and never names a cause', () => {
     const { container } = render(<AttentionBanner state="stalled" stalledSince={Date.now() - 134_000} />);
-    expect(container.textContent).toMatch(/may have stalled/i);
+    expect(container.textContent).toMatch(/may have stopped responding/i);
     expect(container.textContent).not.toMatch(/openrouter/i);
     expect(container.textContent).not.toMatch(/network|internet|connection/i);
   });

@@ -1105,7 +1105,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
         retireSocket(socket);
         ws = null;
         setConnectionState('disconnected');
-        reject(signInError('Connection timed out', { kind: 'unreachable' }));
+        reject(signInError('Your computer took too long to answer.', { kind: 'unreachable' }));
       }
     }, 15_000);
     // An opened connection with no answer to the sign-in would otherwise say "Connecting" for good: nothing
@@ -1226,7 +1226,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           // Forget the saved key only if it was the one tried and can never work.
           if (isToken && KEY_IS_DEAD.has(reason)) localStorage.removeItem('youcoded-remote-token');
           setConnectionState('disconnected');
-          reject(signInError(msg.reason || 'Authentication failed', { kind: 'refused', reason, ...(msg.busy === true ? { busy: true } : {}) }));
+          reject(signInError(msg.reason || 'Sign-in failed', { kind: 'refused', reason, ...(msg.busy === true ? { busy: true } : {}) }));
           socket.close();
         }
         return;
@@ -1254,13 +1254,13 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           void computerAnswers(url).then((a) => reject(signInError(a ? PHONE_COMPUTER_TOO_OLD : PHONE_COMPUTER_UNREACHABLE, { kind: 'unreachable' }))); return;
         }
         if (!didOpen) {
-          message = `Cannot reach host at ${url}. Check the host, port, and network (VPN/firewall).`;
+          message = `Can’t reach your computer at ${url}. Check the address, the port number, and your network (VPN or firewall).`;
         } else if (code === 4029) {
           message = 'Too many failed attempts. Wait a minute and try again.';
         } else if (code === 4000) {
-          message = reason || 'Server closed the connection during auth.';
+          message = reason || 'Your computer closed the connection during sign-in.';
         } else {
-          message = `Connection closed before auth (code ${code}${reason ? `: ${reason}` : ''}).`;
+          message = `The connection closed before sign-in finished (code ${code}${reason ? `: ${reason}` : ''}).`;
         }
         reject(signInError(message, { kind: didOpen ? 'closed' : 'unreachable' }));
         return;

@@ -40,10 +40,10 @@ const SYNC_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
       ],
     },
     {
-      heading: 'Spaces',
+      heading: 'What is copied',
       bullets: [
         { term: 'Personal', text: 'Your conversations with their names and tags, your list of devices, your Pages, and any file you put in your Personal folder — carried to every device.' },
-        { term: 'Projects', text: "Each project in YouCoded's Projects folder is its own space, kept in step across your devices. A project folder somewhere else on your computer is not copied." },
+        { term: 'Projects', text: "Each project in YouCoded's Projects folder is kept in step across your devices on its own. A project folder somewhere else on your computer is not copied." },
         { term: 'Never copied', text: 'Secret files (such as .env files and keys) and the folders programs rebuild themselves (such as node_modules).' },
         { term: 'Instant sync', text: '"Connected" means changes cross devices almost immediately. If it\'s reconnecting, changes still sync every couple of minutes.' },
       ],
@@ -51,7 +51,7 @@ const SYNC_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
     {
       heading: 'Additional backups (optional)',
       paragraphs: [
-        "You can add Google Drive or iCloud as a second, independent copy on top of GitHub — belt and suspenders. These don't replace GitHub; cross-device sync still needs it as the primary.",
+        "You can add Google Drive or iCloud as a second, independent copy on top of GitHub, to be extra safe. These don't replace GitHub; cross-device sync still needs it as the primary.",
         "Once a day each one copies the same YouCoded folders, plus your assistant's memory, instructions, your own skills and its settings, into a dated folder. They are copies to keep: nothing is brought back from them automatically.",
       ],
       bullets: [
@@ -63,9 +63,9 @@ const SYNC_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
     {
       heading: 'What the buttons do',
       bullets: [
-        { term: 'Sync now', text: 'Pushes and pulls your synced spaces right away instead of waiting for the next automatic cycle.' },
+        { term: 'Sync now', text: 'Sends and fetches changes right away instead of waiting for the next automatic round.' },
         { term: 'Back up now', text: 'Forces an immediate copy to your additional backups (Drive/iCloud).' },
-        { term: 'Upload now', text: 'Per-backup: push your local data up to that backup right now.' },
+        { term: 'Upload now', text: 'On one backup: copy this computer’s files to it right now.' },
         { term: '+ Add a backup', text: 'Connect an extra Drive or iCloud copy.' },
       ],
     },
@@ -107,7 +107,7 @@ function dotColorForState(state: SyncDisplayState): string {
 function primaryLabelForState(state: SyncDisplayState, loading: boolean): string {
   if (loading) return 'Loading...';
   switch (state.kind) {
-    case 'unconfigured': return 'Not configured';
+    case 'unconfigured': return 'Not set up';
     case 'syncing':      return 'Syncing...';
     case 'failing':      return 'Sync failing';
     case 'attention':    return state.lastSyncEpoch ? `Last synced ${timeAgo(state.lastSyncEpoch)}` : 'Never synced';
