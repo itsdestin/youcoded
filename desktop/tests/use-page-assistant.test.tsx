@@ -42,3 +42,30 @@ describe('a page’s assistant for someone who uses Antigravity', () => {
     expect(result.current.sessionId).toBe('started');
   });
 });
+
+describe('a page left before its chats were listed', () => {
+  it('starts no chat for it and shows none on the next page', async () => {
+    const create = bridge([]);
+    let listed!: (v: PageAssistantChat[]) => void;
+    (window as unknown as { claude: { pages: unknown } }).claude.pages = { assistantChats: () => new Promise<PageAssistantChat[]>((r) => { listed = r; }) };
+    const { result, rerender } = renderHook(({ id }) => usePageAssistant(page(id)), { initialProps: { id: 'p-first' } });
+    let opening!: Promise<void>;
+    act(() => { opening = result.current.open(); });
+    rerender({ id: 'p-second' });
+    await act(async () => { listed([]); await opening; });
+    expect(create).not.toHaveBeenCalled();
+    expect(result.current.sessionId).toBeNull();
+  });
+
+  it('asked twice while the list is on its way starts one chat', async () => {
+    const create = bridge([]);
+    const waiting: Array<(v: PageAssistantChat[]) => void> = [];
+    (window as unknown as { claude: { pages: unknown } }).claude.pages = { assistantChats: () => new Promise<PageAssistantChat[]>((r) => { waiting.push(r); }) };
+    const { result } = renderHook(() => usePageAssistant(page('p-twice')));
+    let first!: Promise<void>; let second!: Promise<void>;
+    act(() => { first = result.current.open(); });
+    act(() => { second = result.current.open(); });
+    await act(async () => { waiting.forEach((r) => r([])); await first; await second; });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+});

@@ -72,6 +72,33 @@ describe('saving a connection', () => {
     expect(h.stored.size).toBe(1);
   });
 
+  it('gives each hidden argument its own secret back when two look the same', async () => {
+    const h = connectionsHarness();
+    const args = ['serve', '--token', 'first-111', '--api-key', 'second-222'];
+    const { id } = await h.connections.save({ ...program, args });
+    const shown = h.connections.list(true).connections[0].args!;
+    const saved = async () => ((await h.registry.resolve(id))!.transport as { args: string[] }).args;
+    await h.connections.save({ ...program, id, args: shown, env: [] });
+    expect(await saved()).toEqual(args);
+    // One pair deleted in the form: the other keeps its own.
+    await h.connections.save({ ...program, id, args: ['serve', '--api-key', MASK], env: [] });
+    expect(await saved()).toEqual(['serve', '--api-key', 'second-222']);
+  });
+
+  it('refuses to guess when a hidden argument could be either of two', async () => {
+    const h = connectionsHarness();
+    const args = ['--token', 'first-111', '--token', 'second-222'];
+    const { id } = await h.connections.save({ ...program, args });
+    await expect(h.connections.save({ ...program, id, args: ['--token', MASK], env: [] })).rejects.toThrow('again in full');
+  });
+
+  it('lets a hand-written address that is not a web address be corrected', async () => {
+    const h = connectionsHarness();
+    await h.registry.upsert({ id: 'mine', label: 'Mine', enabled: true, origin: { kind: 'user' }, transport: { type: 'http', url: 'weather.example/mcp' } });
+    await h.connections.save({ ...web, id: 'mine' });
+    expect((await h.registry.resolve('mine'))!.transport).toEqual({ type: 'http', url: web.address });
+  });
+
   it('gives a second connection with the same name its own id, and removes its secrets with it', async () => {
     const h = connectionsHarness();
     await h.connections.save(web);

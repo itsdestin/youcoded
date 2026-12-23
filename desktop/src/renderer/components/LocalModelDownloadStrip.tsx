@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSecondsTick } from '../hooks/useSecondsTick';
 import { useOnScreen } from '../state/on-screen-context';
 import { plainMessage } from '../utils/ipc-error';
+import { announceFailed } from '../utils/announce';
 import { Button } from './ui';
 import { ProgressBar } from './ui/ProgressBar';
 import { StatusStrip } from './ui/StatusStrip';
@@ -111,7 +112,7 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
       <StatusStrip
         tone="busy"
         detail={left}
-        action={status.downloadId && <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(status.downloadId!)}>Pause</Button>}
+        action={status.downloadId && <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(status.downloadId!).catch((e) => announceFailed('pause the download', e))}>Pause</Button>}
       >
         <span className="flex items-center gap-3">
           <span className="shrink-0">Downloading {status.modelLabel}</span>
