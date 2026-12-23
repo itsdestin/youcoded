@@ -13,7 +13,7 @@ export function PdfPageNumber({ page, count, onJump }: { page: number; count: nu
         size="sm"
         inputMode="numeric"
         aria-label="Page number"
-        className="w-12 px-1 py-0.5 text-center tabular-nums"
+        className="w-14 text-center"
         value={draft ?? String(page)}
         onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setDraft(e.target.value.replace(/\D/g, ''))}
