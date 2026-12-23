@@ -32,6 +32,9 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
   // `layer: 3`: Pages shows this inside a layer-3 popup.
   const form = useNewSessionForm({ active: true, warning: { layer: 3 } });
   const { cwd, runtime, nb, willSkip, load } = form;
+  // What the folder box holds when the defaults arrive: it picks one itself, and may get there first.
+  const cwdRef = useRef(cwd);
+  cwdRef.current = cwd;
 
   // Read defaults once, when the form opens.
   useEffect(() => {
@@ -40,7 +43,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
       try {
         const defaults = await window.claude.defaults?.get?.();
         if (cancelled) return;
-        load({ cwd: initialCwd || (defaults?.projectFolder ?? ''), skipPermissions: defaults?.skipPermissions, model: defaults?.model, startModel: defaults?.startModel as ModelChoice | undefined });
+        load({ cwd: initialCwd || defaults?.projectFolder || cwdRef.current, skipPermissions: defaults?.skipPermissions, model: defaults?.model, startModel: defaults?.startModel as ModelChoice | undefined });
       } catch {
       }
     })();

@@ -64,5 +64,6 @@ function structuredContextOverflow(e: any, providerId: string, providerType?: st
  *  identical refusal ("too long" + Summarise). */
 export class ContextCannotFitError extends Error {
   readonly failureKind = 'too-long' as const;
-  constructor() { super('The conversation cannot fit this model’s context window.'); this.name = 'ContextCannotFitError'; }
+  /** `failureCode` when there is nothing older to summarise, so the card must not offer it. */
+  constructor(readonly failureCode?: 'model-too-small' | 'message-too-long') { super('The conversation cannot fit this model’s context window.'); this.name = 'ContextCannotFitError'; }
 }
