@@ -566,6 +566,9 @@ describe('the live picture\'s pace', () => {
     const frame = async (deviceWidth: number, deviceHeight: number) => { onFrame({ data: 'x', sessionId: 1, metadata: { deviceWidth, deviceHeight } }); await new Promise((r) => setImmediate(r)); };
     await new Promise((r) => setImmediate(r));
     await frame(600, 500);
+    // Larger than the page (another chat's size, or the window's minimum width): left alone, or two would fight.
+    await frame(1800, 900);
+    await frame(606, 500);
     expect(sized()).toEqual([]);
     await frame(600, 413);
     await frame(600, 413); // the same short picture again is not asked for twice

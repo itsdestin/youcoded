@@ -1539,15 +1539,16 @@ class LiveView {
   }
 
   /** A hidden Chrome's picture is its window's content area, not the page: on macOS 87 px of the window go
-   *  to a toolbar (the page's bottom is missing), and every tab shares one window's size. */
+   *  to a toolbar, so the page's bottom is missing. Only ever grows: every tab shares one window, and two
+   *  watched chats sizing it to themselves would resize each other forever. A larger picture has a blank edge. */
   private fitWindow(cdp: CDPSession, page: Page, width: number, height: number): void {
     const want = page.viewportSize?.(); // null for a shown window or My Chrome, which keep their own size
-    if (!want || (want.width === width && want.height === height)) { this.askedSize = ''; return; }
+    if (!want || (width >= want.width && height >= want.height)) { this.askedSize = ''; return; }
     const key = `${want.width}x${want.height} ${width}x${height}`;
-    if (key === this.askedSize) return; // a window can't go below a minimum width: ask once
+    if (key === this.askedSize) return;
     this.askedSize = key;
     void cdp.send('Browser.getWindowForTarget')
-      .then(({ windowId }) => cdp.send('Browser.setContentsSize', { windowId, width: want.width, height: want.height }))
+      .then(({ windowId }) => cdp.send('Browser.setContentsSize', { windowId, width: Math.max(width, want.width), height: Math.max(height, want.height) }))
       .catch((err) => this.warn('Browser: the window could not be sized to the page', err));
   }
 
