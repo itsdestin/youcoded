@@ -5,7 +5,7 @@ import { useMarketplace } from '../../state/marketplace-context';
 import { announce } from '../../utils/announce';
 import { plainMessage } from '../../utils/ipc-error';
 
-export default function CreateOwnButton({ id, name }: { id: string; name: string }) {
+export default function CreateOwnButton({ id, name, disabled }: { id: string; name: string; disabled?: boolean }) {
   const mp = useMarketplace();
   const [open, setOpen] = useState(false);
   const [own, setOwn] = useState('');
@@ -31,7 +31,7 @@ export default function CreateOwnButton({ id, name }: { id: string; name: string
 
   return (
     <>
-      <Button variant="secondary" size="lg" onClick={() => { setOwn(`My ${name}`.slice(0, 60)); setError(null); setOpen(true); }}>Create your own</Button>
+      <Button variant="secondary" size="lg" disabled={disabled} onClick={() => { setOwn(`My ${name}`.slice(0, 60)); setError(null); setOpen(true); }}>Create your own</Button>
       <Dialog open={open} onClose={() => setOpen(false)} title="Create your own" size="prompt"
         noScreen="A one-field prompt over the detail page; marketplace-create-own.test.tsx covers it">
         <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void create(); }}>

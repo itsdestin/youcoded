@@ -202,11 +202,13 @@ function QuickActions({ listKey, installed, favorited, onToggleFavorite, onShare
   );
 }
 
-function InstallingButton({ op }: { op: 'install' | 'uninstall' }) {
+const BUSY_LABEL: Record<InstallOp, string> = { install: 'Installing…', uninstall: 'Uninstalling…', update: 'Updating…' };
+
+function InstallingButton({ op }: { op: InstallOp }) {
   return (
     <Button size="lg" disabled className="cursor-wait">
       <span className="inline-block w-3 h-3 border-2 border-on-accent border-t-transparent rounded-full animate-spin" aria-hidden />
-      {op === 'uninstall' ? 'Uninstalling…' : 'Installing…'}
+      {BUSY_LABEL[op]}
     </Button>
   );
 }
@@ -256,9 +258,10 @@ function SkillDetail({
         YouCoded turned this plugin off because it was found to be unsafe. Your settings for it are kept.
       </Callout>
     );
-  } else if (busy && busy !== 'update') {
-    // WHY not on update: the Update button shows its own progress and holds the question it may ask
-    // and its error; swapping the buttons out for "Installing…" threw both away.
+  } else if (busy && (busy !== 'update' || !installed)) {
+    // WHY an installed item keeps its buttons on update: the Update button shows its own progress and
+    // holds the question it may ask and its error; swapping the buttons out threw both away.
+    // A part not installed yet has none, so it waits for its bundle's update like anything else.
     actions = <DetailActions><InstallingButton op={busy} /></DetailActions>;
   } else if (installed) {
     actions = (
@@ -267,8 +270,8 @@ function SkillDetail({
         <Button variant="secondary" size="lg" onClick={onUninstall} disabled={bundled || busy === 'update'} title={bundled ? BUNDLED_REASON : undefined}>
           {catalog?.partOf ? `Uninstall ${catalog.partOf.displayName}` : 'Uninstall'}
         </Button>
-        {!partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} />}
-        {partial && onInstallRest && <Button size="lg" variant={updateAvailable ? 'secondary' : 'primary'} onClick={onInstallRest}>Install the rest</Button>}
+        {!partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} disabled={busy === 'update'} />}
+        {partial && onInstallRest && <Button size="lg" variant={updateAvailable ? 'secondary' : 'primary'} onClick={onInstallRest} disabled={busy === 'update'}>Install the rest</Button>}
         {updateAvailable && <UpdateButton id={entry.id} kind="skill" variant="button" primary block />}
       </DetailActions>
     );
