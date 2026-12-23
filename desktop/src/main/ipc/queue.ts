@@ -20,7 +20,9 @@ export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, ki
  // A watched chat: the whole action goes to the device running it. This device has no session of that id, so the local queue would answer "unavailable" and the screen would type into a terminal that does not exist.
  watched: (value) => { const p = request.safeParse(value); return p.success ? ifWatched(p.data.sessionId, (w, id) => w.queueAction(id, p.data.action as ConversationQueueAction)) : undefined; },
  // retryable: the text stays in the box
- holdWhileMoving: { when: (value) => { const p = request.safeParse(value); return p.success && HELD_WHILE_MOVING.has(p.data.action.kind); }, answer: (to) => ({ status: 'rejected' as const, message: movingWords(to), retryable: true, ...(to ? { heldFor: to } : {}) }) },
+ holdWhileMoving: { when: (value) => { const p = request.safeParse(value); return p.success && HELD_WHILE_MOVING.has(p.data.action.kind); },
+ // WHY removing is allowed in a chat that waits for "Continue here": words taken back into the box must not also stay in the list
+ alsoWhenClosed: (value) => { const p = request.safeParse(value); return p.success && p.data.action.kind === 'remove'; }, answer: (to) => ({ status: 'rejected' as const, message: movingWords(to), retryable: true, ...(to ? { heldFor: to } : {}) }) },
  handler: async (value,ctx): Promise<ConversationQueueReply> => {
  const parsed = request.safeParse(value); if (!parsed.success) return { status: 'rejected', message: 'Invalid queue action.' };
  const { sessionId, action } = parsed.data;

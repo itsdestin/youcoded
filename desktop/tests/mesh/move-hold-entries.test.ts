@@ -78,6 +78,18 @@ describe('every entry that feeds the session of a chat being moved away refuses 
     setActiveMeshUi({ sendHeld: () => null } as never);
     expect(await def.handler({ sessionId: 's1', action: enqueue } as never, ctx)).toMatchObject({ status: 'unavailable' });
   });
+  it('a waiting message can be removed from a chat that waits for "Continue here" (its words go back to the box), not from one being moved', async () => {
+    const queueAction = vi.fn(async () => ({ status: 'done' }));
+    bindSessionOps({ sessionManager: { sendInput, isControlReady: () => false, getSession: () => ({ provider: 'claude' }) }, liveFacts: undefined, queueAction } as never);
+    bindMeshHost({ chatIdForSession: () => 'claude-code:abc', sessionIdForChat: () => 's1' } as never);
+    const def = findChannel('session:queue-action')!; const ctx = { runtime: {}, door: 'desktop' } as never;
+    const remove = { sessionId: 's1', action: { kind: 'remove', itemId: '11111111-1111-4111-8111-111111111111' } };
+    setActiveMeshUi({ sendHeld: () => 'Desktop' } as never);
+    expect(await def.handler(remove as never, ctx)).toMatchObject({ status: 'rejected', retryable: true });
+    expect(queueAction).not.toHaveBeenCalled();
+    setActiveMeshUi({ sendHeld: () => '' } as never);
+    expect(await def.handler(remove as never, ctx)).toMatchObject({ status: 'done' });
+  });
   it('Stop is never held, and with no hold everything is as it was', async () => {
     hold(true); const h = nativeHost();
     await call('native:interrupt', { sessionId: 's1' }, h);
