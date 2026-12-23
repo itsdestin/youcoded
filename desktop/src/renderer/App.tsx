@@ -209,6 +209,8 @@ import { triggerTip } from './components/guide/tips';
 // --- First-time warnings: Skip permissions, Full auto, a small model ---
 import { useFocusComposerAfterSwitch } from './hooks/use-focus-composer-after-switch';
 import { NewSessionFields, useNewSessionForm } from './components/NewSessionForm';
+import { handToBuilder } from './components/automations/use-automations';
+import { AUTOMATIONS_PAGE_ID, type AutomationSummary } from '../shared/automation-types';
 
 // For call sites that need a REAL model to send to CC (new/resumed session
 // creation) rather than something to display — 'unknown' is only ever a
@@ -547,6 +549,12 @@ function AppInner() {
   const [artifactStore] = useState(() => createArtifactStore());
   const artifactState = useSyncExternalStore(artifactStore.subscribe, artifactStore.getState);
   const dispatchArtifact = artifactStore.dispatch;
+  // "Edit all settings" on a proposed automation: the Automations page with the draft open, on by default as
+  // anything created there is. Without this the button threw the proposal away.
+  const editProposedAutomation = useCallback((job: AutomationSummary) => {
+    handToBuilder({ ...job, enabled: true });
+    dispatchArtifact({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID });
+  }, [dispatchArtifact]);
   // Marketplace and Library leave when Projects or Pages opens: both are drawn at the same layer and earlier in the page, so the
   // new screen would open underneath.
   useEffect(() => {
@@ -2580,7 +2588,7 @@ function AppInner() {
       />
       {/* Pages: the library and, above it, an open page. Both draw nothing while closed. */}
       {/* Automations (pages-finish step 4, design stage): the check a chat-made automation shows before it turns on. */}
-      <AutomationCheckDialog crashName="Automations" load={screensReady} />
+      <AutomationCheckDialog crashName="Automations" load={screensReady} onOpenBuilder={editProposedAutomation} />
       <PagesView
         crashName="Pages" wanted={artifactState.pagesViewOpen} crashClose={() => dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' })}
         load={screensReady || artifactState.pagesViewOpen}
@@ -2595,6 +2603,7 @@ function AppInner() {
         onToggleSettings={() => setSettingsOpen(prev => !prev)}
         settingsBadge={settingsBadge}
         settingsDangerBadge={settingsDangerBadge} projectRoot={currentSession?.cwd ?? null}
+        canAskAboutFiles={!!currentSession && !isShellSession}
         onCreatePage={() => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' })}
         // A page's button opens the same dialog with its message waiting; nothing is sent until Start. Refused while it is open.
         onStartSession={offerPageSession}

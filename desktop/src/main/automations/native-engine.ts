@@ -18,6 +18,7 @@ import { hasUnpairedToolCalls, rebuildHistory } from '../harness/history-rebuild
 import type { AskDecision, AskRequest } from '../harness/permission-broker';
 import { confirmStartOver, resumeMessage, type EngineHandle, type EngineRun, type RunEngine } from './automation-runner';
 import { buildJobDecide } from './job-decide';
+import { READ_ONLY_TOOLS } from './automation-sessions';
 import { firstMessage, readEnding, runBrief } from './run-brief';
 import { wordAsk } from './ask-words';
 import { PAGE_CHANGE_TOOL, PAGE_READ_TOOL, PAGE_REFUSED, describePages, pageArgAllowed, runPagesFor } from './run-pages';
@@ -41,6 +42,8 @@ export interface NativeEngineDeps {
     askUser: (req: AskRequest) => Promise<AskDecision>;
     /** What each step used, the moment it finishes. */
     onStepUsage: (u: { tokens: number; costUsd: number | null }) => Promise<void>;
+    /** A step is cleared and about to run. */
+    onToolRuns: (toolCallId: string) => Promise<void>;
     /** The page tools, already limited to this run's pages (run-pages.ts). Absent = no page tools. */
     mcpServers?: ReadyServer[];
   }) => Promise<{ session: RunSession; dispose: () => Promise<void> }>;
@@ -70,9 +73,10 @@ export function toolNamesFor(job: EngineRun['job']): string[] {
   return names;
 }
 
-/** A run's saved conversation, split into what finished and the step that was cut off mid-way.
+/** A run's saved conversation, split into what finished and the steps cut off mid-way that need asking about.
+ *  `ranFile` lists the steps that were cleared to run (one tool-call id per line).
  *  null = nothing usable was saved, so the run starts over. */
-async function savedRun(file: string): Promise<{ messages: ModelMessage[]; cutOff: { action: string; detail?: string }[] } | null> {
+async function savedRun(file: string, ranFile: string): Promise<{ messages: ModelMessage[]; cutOff: { action: string; detail?: string }[] } | null> {
   let text: string;
   try { text = await fs.readFile(file, 'utf8'); } catch { return null; }
   const events: TranscriptEvent[] = [];
@@ -89,9 +93,17 @@ async function savedRun(file: string): Promise<{ messages: ModelMessage[]; cutOf
   try {
     const messages = rebuildHistory(kept);
     if (messages.length === 0 || hasUnpairedToolCalls(messages)) return null;
+    // WHY not every cut step (same rule as Claude Code's, claude-engine.ts): one that only reads just runs
+    // again, and one that was still waiting for an OK never ran. No record = ask about every changing step.
+    const ran = await fs.readFile(ranFile, 'utf8').then((t) => new Set(t.split('\n'))).catch(() => null); // benign: no record = unknown
+    const changing = cut.filter((e) => {
+      const d = e.data as { toolUseId?: string; toolName?: string };
+      return !READ_ONLY_TOOLS.has(d.toolName ?? '') && d.toolName !== `mcp__${PAGES_MCP_SERVER_ID}__${PAGE_READ_TOOL}`
+        && (ran === null || ran.has(d.toolUseId ?? ''));
+    });
     return {
       messages,
-      cutOff: cut.map((e) => {
+      cutOff: changing.map((e) => {
         const d = e.data as { toolName?: string; toolInput?: Record<string, unknown> };
         return wordAsk(d.toolName ?? 'a tool', (d.toolInput ?? {}) as Record<string, unknown>);
       }),
@@ -113,8 +125,12 @@ export function nativeEngine(deps: NativeEngineDeps): RunEngine {
       await fs.mkdir(workDir, { recursive: true });
       const transcript = deps.transcriptFor(run.job.id, run.runId);
       await fs.mkdir(path.dirname(transcript), { recursive: true });
+      const ranFile = `${transcript}.ran`;
       // A picked-up run: its saved conversation, or null when there is nothing to continue from.
-      const saved = run.resume ? await savedRun(transcript) : null;
+      const saved = run.resume ? await savedRun(transcript, ranFile) : null;
+      let unrecorded = false;
+      // An empty record means "nothing has run", which is different from no record at all.
+      if (!saved) await fs.writeFile(ranFile, '');
       // Nothing to continue from: starting over could repeat steps, so the person is asked first.
       if (run.resume && !saved) { await confirmStartOver(run); await fs.rm(transcript, { force: true }); }
 
@@ -157,6 +173,15 @@ export function nativeEngine(deps: NativeEngineDeps): RunEngine {
         },
         // The runner adds it up and, at the monthly limit, stops the run (which interrupts the session).
         onStepUsage: async (u) => { await run.spent(u.costUsd ?? 0, u.tokens); },
+        // WHY a failed write drops the whole record: with one step missing from it, a restart would treat that
+        // step as never begun; with no record it asks about every changing step. The step itself still runs.
+        onToolRuns: async (id) => {
+          if (unrecorded) return;
+          await fs.appendFile(ranFile, `${id}\n`).catch(async () => {
+            unrecorded = true;
+            await fs.rm(ranFile, { force: true }).catch(() => {}); // benign: the same disk fault; nothing more to do
+          });
+        },
       });
       session = built.session; dispose = built.dispose;
       if (stopped) throw new Error('stopped');
@@ -180,7 +205,9 @@ export function nativeEngine(deps: NativeEngineDeps): RunEngine {
 
       if (saved) {
         session.seedHistory(saved.messages);
-        await session.send(await resumeMessage(run, saved.cutOff));
+        const message = await resumeMessage(run, saved.cutOff);
+        await fs.writeFile(ranFile, ''); // those questions are answered: a second restart does not ask them again
+        await session.send(message);
       } else {
         await session.send(firstMessage(run.instruction, run.eventData));
       }

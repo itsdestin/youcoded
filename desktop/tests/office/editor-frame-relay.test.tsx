@@ -5,7 +5,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { EditorFrame, SAVE_RETRY_DELAYS_MS, autosaveDelay, savedGiveUpMessage } from '../../src/renderer/components/office/EditorFrame';
-import { closeDoc, officeDocFor, officeTabsNow, openDoc, resetOfficeStoreForTests, saveStateFor, useOfficeAlerts, useSaveState } from '../../src/renderer/components/office/office-store';
+import { closeDoc, officeDocFor, officeTabsNow, openDoc, resetOfficeStoreForTests, saveStateFor, useOfficeAlerts, useRecoverOffer, useSaveState } from '../../src/renderer/components/office/office-store';
 import type { OfficeBridge, OfficeFile } from '../../src/shared/office-types';
 
 const FILE: OfficeFile = { path: '/home/you/plan.docx', name: 'plan.docx', kind: 'document', folder: 'you', at: '2026-09-28T00:00:00Z' };
@@ -1108,5 +1108,75 @@ describe('a failed Save As or print', () => {
     act(() => markNote(FILE.path, 'All changes saved.'));
     expect(queryByRole('alert')).toBeNull();
     expect(getByRole('status').textContent).toBe('All changes saved.');
+  });
+});
+
+describe('Recover unsaved changes over an editor that was typed in', () => {
+  async function typedThenRecover(invoke: (t: string, cmd: string) => Promise<unknown>) {
+    const bridge = fakeBridge({ invoke: vi.fn(invoke) });
+    const r = await mountWithHandle();
+    const offer = renderHook(() => useRecoverOffer(FILE.path));
+    r.fromEditor({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } });
+    act(() => { void r.handle.current!.answerRecoverOffer(true); });
+    await settle();
+    const asked = () => (vi.mocked(bridge.invoke).mock.calls as unknown[][]).map((c) => c[1]).filter((c) => c === 'save_file' || c === 'recovery_accept_held');
+    // The typing is saved before the kept changes replace it: nothing is recovered yet.
+    expect(r.saves()).toBe(1);
+    expect(asked()).toEqual([]);
+    r.fromEditor({ yc: 'rpc', id: 2, cmd: 'save_file', args: {} });
+    await settle();
+    await settle();
+    return { ...r, offer, asked };
+  }
+
+  it('saves the typing first, then recovers', async () => {
+    const { asked } = await typedThenRecover(async (_t, cmd) => (cmd === 'recovery_accept_held' ? true : 'ok'));
+    expect(asked()).toEqual(['save_file', 'recovery_accept_held']);
+  });
+
+  it('recovers nothing when the typing cannot be saved, and keeps the offer', async () => {
+    const { asked, offer } = await typedThenRecover(async (_t, cmd) => { if (cmd === 'save_file') throw new Error('The disk is full.'); return 'ok'; });
+    expect(asked()).toEqual(['save_file']);
+    expect(offer.result.current).toBe(true);
+    expect(saveStateFor(FILE.path).phase).toBe('failed');
+  });
+
+  it('keeps the offer when recovering fails, so it can be tried again', async () => {
+    const { offer } = await typedThenRecover(async (_t, cmd) => (cmd === 'recovery_accept_held' ? false : 'ok'));
+    expect(offer.result.current).toBe(true);
+    expect(saveStateFor(FILE.path).note).toBe("Office couldn't recover the unsaved changes.");
+  });
+});
+
+describe('a read-only document', () => {
+  it('says so before anything is typed, and the note stays', async () => {
+    fakeBridge({ open: vi.fn(async () => ({ ok: true as const, token: 't1', origin: ORIGIN, readOnly: true as const })) });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await mountFrame();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(saveStateFor(FILE.path).note).toBe('This file is read-only. Changes can be saved as a copy.');
+    expect(saveStateFor(FILE.path).noteFailed).toBeFalsy();
+  });
+});
+
+describe('a document that was read-only and no longer is', () => {
+  it('drops the note on the next open', async () => {
+    fakeBridge({ open: vi.fn(async () => ({ ok: true as const, token: 't1', origin: ORIGIN, readOnly: true as const })) });
+    await mountFrame();
+    await waitFor(() => expect(saveStateFor(FILE.path).note).toBe('This file is read-only. Changes can be saved as a copy.'));
+    cleanup();
+    fakeBridge();
+    await mountFrame();
+    await waitFor(() => expect(saveStateFor(FILE.path).note).toBeFalsy());
+  });
+});
+
+describe('recovered changes over a file that changed, in a file panel', () => {
+  it('points to Office for Versions, which the panel does not have', async () => {
+    fakeBridge({ invoke: vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_load' ? { outsideChange: true } : 'ok')) });
+    const { fromEditor } = await mountFrame({ slim: true });
+    fromEditor({ yc: 'rpc', id: 1, cmd: 'recovery_load', args: {} });
+    await settle();
+    expect(saveStateFor(FILE.path).note).toBe("Recovered changes that hadn't been saved. The file had changed since; open it in Office to see Versions.");
   });
 });

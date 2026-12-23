@@ -59,7 +59,7 @@ export const gitChannels: MainChannelDef[] = [
     name: IPC.GIT_FILE_REVIEW, kind: 'handle', remoteAllowed: false,
     // The wire is one object; everything after the two named fields is the options bag (logSkip).
     handler: ({ projectRoot, relPath, ...opts }) =>
-      gitGate(projectRoot, { ok: false, error: 'unknown-project-root', isRepo: false, branch: null, uncommitted: null, log: [], hasMore: false, stagedCount: 0 } as Awaited<ReturnType<typeof gitFileReview>>,
+      gitGate(projectRoot, { ok: false, error: 'unknown-project-root', isRepo: false, branch: null, uncommitted: null, log: [], hasMore: false, stagedCount: 0, unmerged: [], mergeReady: false } as Awaited<ReturnType<typeof gitFileReview>>,
         () => gitFileReview(projectRoot, relPath, opts)),
   }),
   defineChannel({

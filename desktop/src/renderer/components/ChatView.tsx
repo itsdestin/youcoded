@@ -25,7 +25,7 @@ import BrowserAskCard, { PhoneBrowserAskCard } from './browser/BrowserAskCard';
 import { MediaAskCard } from './media/MediaAskCard';
 import { PendingAskBubble } from './PendingAskBubble';
 import { browserSupported } from '../state/browser-store';
-import AttentionBanner from './AttentionBanner';
+import AttentionBanner, { isPlanLimitMessage } from './AttentionBanner';
 import ModelLoadingBar from './ModelLoadingBar';
 import { useObservedRef } from '../hooks/use-observed-ref';
 import { useReturnWarm } from '../hooks/use-return-warm';
@@ -1057,7 +1057,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
             })()}
             {/* A plan limit stopped this chat: offer to continue at the reset (outside the block above, so it
                 sits under the limit's own error card too). */}
-            <LimitResumeRow sessionId={sessionId} visible={visible} />
+            <LimitResumeRow sessionId={sessionId} visible={visible}
+              underLimitCard={state.attentionState === 'error' && isPlanLimitMessage(state.errorMessage)} />
             {/* The Browser's ask card: the assistant is waiting on the person (site permission, final step,
                 "needs you", download). Reads only this conversation's slice. */}
             {browserSupported() ? <BrowserAskCard sessionId={sessionId} />

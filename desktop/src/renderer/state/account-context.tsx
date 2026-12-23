@@ -14,7 +14,8 @@ import type { MarketplaceUser } from "../../main/marketplace-auth-store";
 import { useOnRemoteReconnect } from "../hooks/useOnRemoteReconnect";
 import { getCapabilities, deviceNoun } from "../platform";
 import { announceSessionLost } from "../utils/session-lost-notice";
-import { stripInvokeWrapper } from "../utils/ipc-error";
+import { plainMessage } from "../utils/ipc-error";
+import { featureWorks } from "../feature-gate";
 
 interface AccountCtx {
   signedIn: boolean;
@@ -38,7 +39,7 @@ interface AccountCtx {
 
 /** "Sign-in failed: <what the server said>." with no doubled full stop. */
 function failedSentence(said?: string): string {
-  const detail = stripInvokeWrapper(said ?? "").replace(/[\s.]+$/, "");
+  const detail = plainMessage(said, "").replace(/[\s.]+$/, "");
   return detail ? `Sign-in failed: ${detail}.` : "Sign-in failed.";
 }
 
@@ -90,13 +91,15 @@ export function AccountProvider({
   // A transient offline failure returns the cached profile (main swallows non-401
   // errors), so a network blip can't blank a signed-in UI.
   const refresh = useCallback(async () => {
+    // A browser or paired phone may only read what the computer has stored; asking it to check again is refused.
+    if (!featureWorks("account")) return reloadFromStore();
     // A signOut can land while /auth/me is in flight.
     const epoch = signInEpoch.current;
     const profile = await window.claude.account.refresh();
     if (cancelledRef.current || signInEpoch.current !== epoch) return;
     setSignedIn(!!profile);
     setUser(profile);
-  }, []);
+  }, [reloadFromStore]);
 
   useEffect(() => {
     void reloadFromStore();

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PagesStore, isUnderPagesDir, slugFromId } from '../src/main/pages/pages-store';
 import { MAX_PAGE_DATA_BYTES, MAX_PINNED_PAGES, OFFICE_PAGE_ID } from '../src/shared/pages-types';
+import { AUTOMATIONS_PAGE_ID } from '../src/shared/automation-types';
 
 let root: string;
 let personal: string;
@@ -342,5 +343,23 @@ describe('the built-in Office page', () => {
   it('cannot be pinned where the add-on is missing', async () => {
     await withOffice(false).setPinned(OFFICE_PAGE_ID, true);
     expect((await withOffice(true).list()).find((p) => p.id === OFFICE_PAGE_ID)!.pinned).toBe(false);
+  });
+});
+
+// The Automations screen is only reachable through this list: the app's own page, on every computer, with no folder.
+describe('the built-in Automations page', () => {
+  it('is listed and pins like any page', async () => {
+    // As the app wires it (ipc-handlers.ts): the store is given the automations to tell about a deleted page.
+    const store = new PagesStore({
+      personalRoot: () => personal,
+      listProjects: async () => [],
+      deviceId: () => 'dev-1',
+      localFallbackDir: () => path.join(root, 'local'),
+      automationsListed: true,
+    });
+    expect((await store.list()).find((p) => p.id === AUTOMATIONS_PAGE_ID)).toMatchObject({ name: 'Automations', home: { kind: 'builtin' }, pinned: false });
+    expect((await store.setPinned(AUTOMATIONS_PAGE_ID, true)).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(true);
+    expect((await store.list()).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(true);
+    expect((await store.setPinned(AUTOMATIONS_PAGE_ID, false)).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(false);
   });
 });

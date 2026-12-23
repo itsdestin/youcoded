@@ -52,6 +52,18 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
   });
 
+  it('a model app on this computer with no models is not told to come back online', async () => {
+    bridge(
+      vi.fn().mockResolvedValue([{ id: 'p1', type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', ready: true }]),
+      vi.fn().mockResolvedValue([]),
+    );
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+
+    expect(await screen.findByText('No models from Ollama. Check that it is running and has a model downloaded.')).toBeInTheDocument();
+    expect(screen.queryByText(/back online/i)).toBeNull();
+  });
+
   // iPhone sweep F-5: setup finished offline saved the key but the catalogue could not load.
   it('a saved provider whose models are not loaded yet says so, never "none set up"', async () => {
     bridge(

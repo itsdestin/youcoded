@@ -5,6 +5,7 @@
 // same list; one fetch per mount would make the dots pop in at different times.
 import { useSyncExternalStore } from 'react';
 import type { AutomationSummary, AutomationsBridge } from '../../../shared/automation-types';
+import { REMOTE_RECONNECTED_EVENT } from '../../remote-events';
 
 type Snap = { jobs: AutomationSummary[]; loaded: boolean; failed: boolean };
 
@@ -37,12 +38,25 @@ function subscribe(cb: () => void): () => void {
     // The backend sends the fresh list whenever a run starts, waits for an answer or ends, so the dots and
     // the list change by themselves. One listener for the life of the app (the store is app-wide).
     automationsBridge()?.onChanged?.((jobs) => publishAutomations(jobs));
+    // A phone that slept missed those pushes (a new "waiting for you" among them), so it asks again on return.
+    window.addEventListener(REMOTE_RECONNECTED_EVENT, () => { void refreshAutomations(); });
   }
   return () => { subs.delete(cb); };
 }
 
 export function useAutomations(): Snap {
   return useSyncExternalStore(subscribe, () => snap, () => snap);
+}
+
+// A draft handed from the chat's check popup to the full builder ("Edit all settings"). The builder may not be
+// mounted yet, so it waits here until the Automations page takes it.
+let builderDraft: AutomationSummary | null = null;
+export function handToBuilder(job: AutomationSummary | null): void {
+  builderDraft = job;
+  for (const s of [...subs]) s();
+}
+export function useBuilderDraft(): AutomationSummary | null {
+  return useSyncExternalStore(subscribe, () => builderDraft, () => builderDraft);
 }
 
 /** Page ids with a job waiting for the person, and how many jobs wait in all — for the dots. */
