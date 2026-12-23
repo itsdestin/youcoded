@@ -187,7 +187,6 @@ export const watchWords = {
   notConfirmed: (name: string) => `${name} did not confirm it got your message.`,
   stillConnecting: (name: string) => `Not sent. Still connecting to ${name}.`,
   updateNeeded: 'Update YouCoded to keep using this chat.',
-  closed: (name: string) => `${name} no longer has this chat open.`,
   connecting: (name: string) => `Connecting to ${name}…`,
   continueHere: 'Continue here',
   // WHY a loading sentence (Destin, chats#mesh-watch-busy: "'continuing' doesn't sound like a process that requires loading"): the wait is the chat being opened on this device, so it says that. NEW WORDING, needs approval.

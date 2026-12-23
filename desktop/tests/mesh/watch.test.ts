@@ -197,6 +197,17 @@ describe('typing and permission answers from a watcher', () => {
     expect(w.devs.host.chat.calls.map((c) => [c.channel, c.payload])).toEqual([['session:claude-control', { kind: 'send-text', text: 'hi', sendId: 's1' }], ['session:claude-control', { kind: 'stop' }]]);
   });
 
+  it('a chat that could not be served at first is asked for again by typing, and the message goes', async () => {
+    const w = await setup();
+    const chat = w.devs.host.chat; const open = chat.open.bind(chat);
+    chat.open = (async () => ({ ok: false as const, gone: true })) as never;
+    const p = await watch(w);
+    expect(p.state).toBe('gone');
+    chat.open = open;
+    expect((await p.sendText('hi', 's1')).state).toBe('sent');
+    expect(p.state).toBe('live');
+  });
+
   it('"Always allow" from a watching device reaches the host exactly as the app\'s own always-allow answer, and the second answer is settled', async () => {
     const w = await setup();
     const a = await watch(w, 'watcher'); const b = await watch(w, 'other');

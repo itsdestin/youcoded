@@ -174,11 +174,12 @@ describe('the strip above the message box', () => {
     expect(await screen.findByText('Update YouCoded to keep using this chat.')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
     a.unmount();
-    watch('not-hosted');
-    strip();
-    expect(await screen.findByText('Phone no longer has this chat open.')).toBeInTheDocument();
-    // a chat that was not marked complete stays, with the offer to run it on this device (main closes the tab of one that was: mesh/move-integration.test.ts)
-    expect(screen.getByRole('button', { name: 'Continue here' })).toBeInTheDocument();
+  });
+  it('a chat its device stopped serving shows no bar: opening it or typing starts it again', async () => {
+    watch('gone');
+    const { container } = strip();
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(container.querySelector('[data-watch-strip]')).toBeNull();
   });
   it('a chat this device cannot run (Antigravity on a phone) offers no Continue here', async () => {
     act(() => { applyWatchState({ sessionId: SID, hostDevice: 'phone', version: 'ab12', state: 'host-offline', stays: true }); });

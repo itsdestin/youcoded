@@ -191,10 +191,8 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   }
   if (s === 'host-offline') return wrap(<StatusStrip tone="warn" action={button}>{T.offline(host)}</StatusStrip>);
   if (s === 'update-needed') return wrap(<StatusStrip tone="warn">{T.updateNeeded}</StatusStrip>);
-  // WHY the button (Destin: a chat that was NOT marked complete stays, with an offer to run it here): a chat whose device stopped serving it, but was not ended, can be carried on from this device's copy.
-  // A chat that WAS marked complete or deleted never reaches this line: main closes the tab (mesh-remote-chats.ts afterState).
-  if (s === 'not-hosted' || s === 'gone') return wrap(<StatusStrip tone="idle" action={button}>{T.closed(host)}</StatusStrip>);
-  if (s === 'connecting' && connectingShown) return wrap(<StatusStrip tone="busy">{T.connecting(host)}</StatusStrip>);
+  // WHY no bar for 'gone': closing a chat closes it on every device, and one whose program merely stopped starts again when opened or typed into. 'not-hosted' = main is still looking for where it runs.
+  if (s === 'not-hosted' || (s === 'connecting' && connectingShown)) return wrap(<StatusStrip tone="busy">{T.connecting(host)}</StatusStrip>);
   // WHY the offer is kept even when the strip itself draws nothing: it is open only because the person asked, and it must not vanish with the strip (the state can settle to 'live' while it is up)
   return <>{signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}{offer ? <TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} sessionId={sessionId} /> : null}</>;
 }
