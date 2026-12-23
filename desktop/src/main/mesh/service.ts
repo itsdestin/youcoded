@@ -1397,13 +1397,13 @@ export class MeshService {
       if (!key) { this.#hostWaiting.delete(chat); return; }
       if (this.#hostSettled.get(chat) === key) return;
       let r: BecomeHostResult;
-      try { r = await becomeHost({ localFolder: (c) => this.localProjectFolder(c), fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { this.#aliasOf.set(`claude-code:${path.basename(j.dest, '.jsonl')}`, j.chat); this.#aliasFile.set(path.basename(j.dest, '.jsonl'), j.dest); this.#placedAt.set(path.basename(j.dest, '.jsonl'), this.now()); this.#chatFile.follow(j.chat, j.dest); }, inUse: (c) => this.chatInUse(c), pressed: this.#pressed.has(chat), working: (c) => this.#chatFile.fileFor(c) }, chat); }
+      try { r = await becomeHost({ localFolder: (c) => this.localProjectFolder(c), replyRunning: (c) => moveHost()?.replyRunning(c) ?? false, fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { this.#aliasOf.set(`claude-code:${path.basename(j.dest, '.jsonl')}`, j.chat); this.#aliasFile.set(path.basename(j.dest, '.jsonl'), j.dest); this.#placedAt.set(path.basename(j.dest, '.jsonl'), this.now()); this.#chatFile.follow(j.chat, j.dest); }, inUse: (c) => this.chatInUse(c), pressed: this.#pressed.has(chat), working: (c) => this.#chatFile.fileFor(c) }, chat); }
       catch (cause) { this.#hostWaiting.add(chat); this.#hostResult.set(chat, { outcome: 'waiting', why: `placing the chat failed (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})` }); reportFailure({ what: 'put a chat taken over here where the app can resume it (tried again shortly)', cause, where: 'mesh.service' }); return; }
       this.#hostResult.set(chat, r);
       // (a session left open on a file the chat has moved past takes nothing until the chat is placed for it)
       if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); if (this.openHere(chat)) this.#oldSession.add(chat); this.o.log('host-place-waiting', {}); return; }
       this.#hostWaiting.delete(chat); this.#hostSettled.set(chat, key);
-      if (r.outcome === 'placed' && r.beside && this.openHere(chat)) this.#oldSession.add(chat);
+      if (r.outcome === 'placed' && (r.beside || r.staleSession) && this.openHere(chat)) this.#oldSession.add(chat);
       if ((r.outcome === 'placed' || r.outcome === 'already-placed') && r.beside) {
         await this.#chatFile.record(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'), chat, r.file, this.now());
       }
@@ -1449,7 +1449,10 @@ export class MeshService {
     return typeof h === 'string' && h !== 'pending' && h !== toHex(this.id.deviceId) ? h : null;
   }
   /** A session came up by a window's or a phone's start. Moved while it was starting: ended like any other. Otherwise it is remembered, so that a device named LATER (the chat was nobody's) still ends it. */
-  async sessionAppeared(chat: string): Promise<void> { const to = await this.runsElsewhere(chat); if (to) await this.#handOver?.learned(chat, to); else this.#endOwed.add(chat); }
+  async sessionAppeared(chat: string): Promise<void> {
+    // WHY not Claude Code: its restart is seen when the new file it writes is adopted; a built-in chat writes on in its own record, so a session that starts now has read it
+    if (byKind(kindOfChatId(chat), { 'claude-code': false, native: true, antigravity: true })) this.#oldSession.delete(chat);
+    const to = await this.runsElsewhere(chat); if (to) await this.#handOver?.learned(chat, to); else this.#endOwed.add(chat); }
   /** A tab of `chat` came up by another route: a pending open of it stops, and the ended tab it left gives way (open-watch.ts). */
   shownHere(chat: string, sessionId: string): void { this.#watchOpens?.shownHere(chat, sessionId); }
   /** The person closed a tab (open-watch.ts). */

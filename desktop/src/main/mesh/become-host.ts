@@ -53,6 +53,7 @@ export interface BecomeHostDeps {
   now?: () => number;
   /** True while the app has this chat open on this device (a file must not be replaced under a running session). */
   inUse?: (chat: string) => boolean;
+  replyRunning?: (chat: string) => boolean;
   /** A person pressed "Continue here" for this chat. */
   pressed?: boolean;
   /** The file the app writes this chat into now, when it follows one (a restarted session writes a fresh file). */
@@ -100,7 +101,7 @@ export async function loadAdoptions(fs: Fs, dir: string): Promise<AdoptedFile[]>
 }
 
 export type BecomeHostResult =
-  | { outcome: 'placed'; file: string; lines: number; version: string; child: boolean; beside?: BesideInfo }
+  | { outcome: 'placed'; file: string; lines: number; version: string; child: boolean; beside?: BesideInfo; /** the record was replaced under a session still open on the older one */ staleSession?: true }
   | { outcome: 'already-placed'; file: string; version: string | null; beside?: BesideInfo }
   /** This device already has the chat's file (it continued the chat itself, or holds work that is not a copy of the chat): nothing is touched, the chat feed hosts that file as it always did. */
   | { outcome: 'kept-own-file'; file: string; why: 'reaches-takeover-point' | 'differs' }
@@ -134,6 +135,10 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   const working = d.working?.(chat);
   const existing = prior ? prior.keptFile : working && await access(working).then(() => true, () => false /* benign: gone: the chat's own file is looked for */) ? working : await findChatFile(d.fs, d.roots, chat);
   let mode: 'none' | 'replace' | 'beside' = 'none';
+  const inUse = !!d.inUse?.(chat);
+  // WHY a built-in chat's record is replaced UNDER its open session on a press: it cannot be placed under another name, and waiting for the session to close left the chat running nowhere. The window
+  // restarts the chat straight after, which ends that session first; until then it takes no message (`staleSession`).
+  const swapOpen = inUse && !!d.pressed && parts.runtime !== 'claude-code' && !d.replyRunning?.(chat);
   if (prior) mode = 'beside';
   else if (existing) {
     const probe = await scanChain(existing, chat, { stopAtLine: atLines });
@@ -150,13 +155,13 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     if (prefixOfChat && probe.torn === 0 && (await isWritable(existing))) {
       // WHY beside on a "Continue here" (the window then restarts the chat in the new file): waiting for an open session to close would
       // answer every press with "still arriving"
-      if (!d.inUse?.(chat)) mode = 'replace';
+      if (!inUse || swapOpen) mode = 'replace';
       else if (d.aliasDir && d.pressed && parts.runtime === 'claude-code') mode = 'beside';
       else return { outcome: 'waiting', why: 'the chat is open on this device; its older file is not replaced under it' };
     } else if (d.aliasDir && parts.runtime === 'claude-code') mode = 'beside';
     else if (d.aliasDir) {
       // WHY replaced, not placed beside: these records name their chat in the first line, so under any other file name they cannot be read at all. The older file is kept aside first.
-      if (d.inUse?.(chat)) return { outcome: 'waiting', why: 'the chat is open on this device; its older file is not replaced under it' };
+      if (inUse && !swapOpen) return { outcome: 'waiting', why: 'the chat is open on this device; its older file is not replaced under it' };
       if (!(await isWritable(existing))) return { outcome: 'waiting', why: 'this device may not write to its older file of this chat' };
       const keep = nodePath.join(nodePath.dirname(d.aliasDir), 'replaced');
       await mkdirDurable(d.fs, keep);
@@ -227,10 +232,10 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   // when an older file is being REPLACED, the proof is taken again right before the swap: unchanged (same lines, same chain value) and not open in a session
   const proved = existing ? await scanChain(existing, chat) : null;
   const guard = proved ? async (): Promise<string | null> => {
-    if (d.inUse?.(chat)) return 'the chat was opened on this device while its older file was being replaced';
+    if (!swapOpen && d.inUse?.(chat)) return 'the chat was opened on this device while its older file was being replaced';
     const now = await scanChain(existing as string, chat);
     return now.lines === proved.lines && now.hash === proved.hash && now.torn === proved.torn ? null : 'the older file changed while it was being replaced';
   } : undefined;
   try { await placeTranscript(d.fs, dest, feed, guard); } catch (e) { if (e instanceof PlacementRefused) return { outcome: 'waiting', why: e.why }; throw e; }
-  return { outcome: 'placed', file: dest, lines: total, version: toHex(src.wire), child: createdChild || !!d.rep.describe(src.wire)?.parent };
+  return { outcome: 'placed', file: dest, lines: total, version: toHex(src.wire), child: createdChild || !!d.rep.describe(src.wire)?.parent, ...(swapOpen && existing ? { staleSession: true as const } : {}) };
 }
