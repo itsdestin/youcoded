@@ -1,0 +1,30 @@
+// An update bigger than one transfer goes in several steps (plan 2026-12-22-mesh-nothing-stuck). Real git, real carrier, in-process devices.
+import { randomBytes } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
+import { FilesWorld } from './world';
+
+const MB = 1024 * 1024;
+
+describe('more new files than one transfer can carry', () => {
+  it('all arrive, in several steps, when added to a project that already syncs', async () => {
+    const w = new FilesWorld(['A', 'B'], { extra: { maxBundleBytes: MB } }); await w.all();
+    w.write('A', 'seed.txt', 's\n'); await w.quiesce();
+    const names = Array.from({ length: 12 }, (_, i) => `photos/p${String(i).padStart(2, '0')}.jpg`);
+    for (const n of names) w.write('A', n, randomBytes(200 * 1024).toString('base64').slice(0, 250 * 1024));
+    await w.quiesce();
+    expect(w.files('B')).toEqual([...names, 'seed.txt'].sort());
+    for (const n of names) expect(w.read('B', n)).toBe(w.read('A', n));
+    expect(w.devs.get('A')!.project.stats.bundlesSent).toBeGreaterThan(2);
+  }, 600_000);
+
+  it('arrive even when the other device has changed things of its own meanwhile', async () => {
+    const w = new FilesWorld(['A', 'B'], { extra: { maxBundleBytes: MB } }); await w.all();
+    w.write('A', 'seed.txt', 's\n'); await w.quiesce();
+    for (let i = 0; i < 8; i++) w.write('A', `a${i}.bin`, randomBytes(200 * 1024).toString('base64'));
+    w.write('B', 'mine.txt', 'kept\n');
+    await w.quiesce();
+    for (let i = 0; i < 8; i++) expect(w.read('B', `a${i}.bin`)).toBe(w.read('A', `a${i}.bin`));
+    expect(w.read('A', 'mine.txt')).toBe('kept\n');
+  }, 600_000);
+});

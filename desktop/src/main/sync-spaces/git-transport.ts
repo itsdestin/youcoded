@@ -181,6 +181,8 @@ export class GitTransport implements SyncTransport {
   private readonly holdBack?: () => string[] | Promise<string[]>;
   /** Mesh project files only: a TRACKED file that grows past the size limit is recorded as leaving sync (a deletion in the history, the file stays on this device) instead of silently keeping its last smaller version in the history, which the other devices would present as current for ever. The GitHub path leaves this off. */
   private readonly oversizeLeavesSync: boolean;
+  /** Mesh project files only: about the most new file bytes one commit holds (see commitInSteps). Unset on the GitHub path: one commit, as before. */
+  private readonly commitBytes?: number;
   /** More lines for the private ignore list, beside DEFAULT_IGNORES (the Mesh leaves the app's own folders out of the Personal share). */
   private readonly extraIgnores: string[];
   /** Mesh project files only: links and nested repositories are kept out of the history, so they never stop everything else (the other devices refuse an update that holds one). `repositories`: the folders already
@@ -194,7 +196,7 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[] }; takeBackFromMesh?: boolean }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[] }; takeBackFromMesh?: boolean; commitBytes?: number }) {
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
@@ -203,6 +205,7 @@ export class GitTransport implements SyncTransport {
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
     this.holdBack = opts.holdBack;
     this.oversizeLeavesSync = opts.oversizeLeavesSync === true;
+    this.commitBytes = opts.commitBytes;
     this.extraIgnores = opts.extraIgnores ?? [];
     this.gitDirName = opts.gitDirName ?? 'sync.git';
     this.neverPush = opts.neverPush === true;
@@ -435,6 +438,7 @@ export class GitTransport implements SyncTransport {
     this.assertLocalOk(space, 'diff', staged);
     let commit: string | undefined;
     if (staged.stdout.trim().length > 0) {
+      if (this.commitBytes) await this.commitInSteps(space, message, this.commitBytes);
       const c = await this.git(space, ['commit', '-m', message]);
       // A benign failure here must be on the allowlist: a corrupt repo must not read as
       // "nothing to push".
@@ -496,6 +500,30 @@ export class GitTransport implements SyncTransport {
       return { pushed: retry.code === 0, contacted: retry.code === 0 || recovery.contacted === true, commit, oversize, updated: recovery.updated, conflictCopies: recovery.conflictCopies };
     }
     return { pushed: true, contacted: true, commit, oversize };
+  }
+
+  /**
+   * Commit all but the last part of what is staged, in commits of about `limit` bytes each; the caller's commit takes the rest. WHY: the
+   * Mesh sends history between devices a transfer at a time and can only stop between commits, so one commit holding a whole folder of
+   * photos would be an update too big to ever send (mesh/files/project.ts stepToward).
+   */
+  private async commitInSteps(space: SyncSpace, message: string, limit: number): Promise<void> {
+    const staged = (await this.git(space, ['diff', '--cached', '--no-renames', '--name-only', '-z'])).stdout.split('\0').filter(Boolean);
+    const sizes = await mapLimit(staged, 16, async (rel) => {
+      try { return (await fs.promises.lstat(path.join(space.root, rel))).size; } catch { return 0; /* a removal */ }
+    });
+    const steps: string[][] = [[]];
+    let bytes = 0; let chars = 0;
+    for (let i = 0; i < staged.length; i++) {
+      // (names are passed on the command line, which Windows limits to about 32,000 characters)
+      if (steps[steps.length - 1].length && (bytes + sizes[i] > limit || chars + staged[i].length > 20_000)) { steps.push([]); bytes = 0; chars = 0; }
+      steps[steps.length - 1].push(staged[i]); bytes += sizes[i]; chars += staged[i].length + 3;
+    }
+    for (const step of steps.slice(0, -1)) {
+      const c = await this.git(space, ['commit', '-q', '-m', message, '--', ...step]);
+      this.assertLocalOk(space, 'commit', c, isCommitBenign);
+      if (c.code !== 0 && isLockContended(c)) return;
+    }
   }
 
   /** Machine-readable lines for the commit message: the other devices read them to say which file stopped syncing and why ("file-over-limit: {path,size}"). */
