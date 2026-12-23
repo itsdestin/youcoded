@@ -142,9 +142,8 @@ const AutomationCard = React.memo(function AutomationCard({ job, onOpen }: { job
       <div className="flex items-start gap-3">
         <JobGlyph job={job} />
         <div className="min-w-0 flex-1 flex flex-col gap-1">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className={`text-sm font-medium truncate ${job.enabled ? 'text-fg' : 'text-fg-muted'}`}>{job.name}</span>
-          </div>
+          {/* The person's own name, so it wraps rather than being cut off. */}
+          <span className={`text-sm font-medium break-words ${job.enabled ? 'text-fg' : 'text-fg-muted'}`}>{job.name}</span>
           <div className="flex min-w-0"><ChipRow>
             {job.links.map((l) => <Chip key={l.id}>{l.name}</Chip>)}
             <Chip>{scheduleWords(job.start)}</Chip>

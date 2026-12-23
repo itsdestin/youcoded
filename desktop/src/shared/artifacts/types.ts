@@ -77,6 +77,10 @@ export interface CentralIndexProject {
   // Discovery hit a cap: show "N+". Home and drive roots are not scanned and get no fileCount.
   fileCountTruncated?: boolean;
   conversationCount?: number;
+  /** Home or a drive root: its files are never counted, so no file number is shown. */
+  filesUncounted?: boolean;
+  /** Chats brought in from another app, which are files here rather than conversations. */
+  importedChatCount?: number;
   // A local folder's description, overlaid at list time from saved folders. A synced project's arrives on the syncSpaces
   // status instead, and the hero prefers that one.
   description?: string | null;

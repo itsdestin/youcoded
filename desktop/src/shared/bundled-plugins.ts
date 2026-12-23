@@ -24,3 +24,19 @@ export const BUNDLED_REASON =
 export function isBundledPlugin(id: string): boolean {
   return (BUNDLED_PLUGIN_IDS as readonly string[]).includes(id);
 }
+
+/** The skills and commands the built-ins bring, by the name typed after "/". */
+const BUNDLED_SKILLS: Record<string, string> = {
+  'theme-builder': 'wecoded-themes-plugin',
+  'marketplace-publisher': 'wecoded-marketplace-publisher',
+  'publish-to-marketplace': 'wecoded-marketplace-publisher',
+  chatsearch: 'youcoded-chatsearch',
+  'page-builder': PAGES_PLUGIN_ID,
+};
+
+/** `name` or `plugin:name` of a built-in's skill: one that is missing has not been downloaded yet. */
+export function isBundledSkill(typed: string): boolean {
+  const [first, second] = typed.split(':');
+  const name = second ?? first;
+  return Object.hasOwn(BUNDLED_SKILLS, name) && (second === undefined || BUNDLED_SKILLS[name] === first);
+}

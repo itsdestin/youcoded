@@ -282,6 +282,18 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
   }
  },
  {
+  "id": "skill-downloading",
+  "text": "/page-builder comes with YouCoded but hasn’t downloaded yet. Try again in a moment.",
+  "button": null,
+  "strip": {
+   "tone": "warn",
+   "leave": "next-action",
+   "buttons": [
+    "Try again"
+   ]
+  }
+ },
+ {
   "id": "skill-unreadable",
   "text": "That skill is installed, but its instructions couldn't be read. Reinstalling it from the marketplace usually fixes this.",
   "button": null,

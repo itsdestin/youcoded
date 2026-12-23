@@ -27,6 +27,7 @@ import { HelpPopup } from './HelpPopup';
 import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import { ContributePopup } from './development/ContributePopup';
 import { SettingRow } from './ui';
+import ImportChatsButton from './ImportChatsButton';
 
 // The typeof guard covers unit tests, where the define isn't applied.
 const desktopVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
@@ -41,6 +42,8 @@ export interface SettingsBodyProps {
   onPublishTheme?: (slug: string) => void;
   onOpenClaudePreferences?: () => void;
   syncAutoOpen?: boolean;
+  remoteAutoOpen?: boolean;
+  onRemoteAutoOpenHandled?: () => void;
   onSyncAutoOpenHandled?: () => void;
   providersAutoOpen?: boolean;
   onProvidersAutoOpenHandled?: () => void;
@@ -49,7 +52,7 @@ export interface SettingsBodyProps {
   onShowMeAround?: () => void;
 }
 
-export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround }: SettingsBodyProps) {
+export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, remoteAutoOpen, onRemoteAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround }: SettingsBodyProps) {
   // Phone apps have no sound, remote access or shortcuts of their own.
   const phoneApp = isAndroid();
   const { defaults, setDefaults, loaded } = useEditableSessionDefaults(open);
@@ -115,7 +118,23 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
 
         {phoneApp
           ? <ConnectToDesktopButton />
-          : <RemoteAccessSettings open={open} onReportIssue={(c) => setReportContext(c ?? {})} />}
+          : <RemoteAccessSettings open={open} autoOpen={remoteAutoOpen} onAutoOpenHandled={onRemoteAutoOpenHandled} onReportIssue={(c) => setReportContext(c ?? {})} />}
+
+        {/* Computer only: the export is read and saved here. */}
+        {getCapabilities().openInOs && (
+          <ImportChatsButton>{(openImport) => (
+            <SettingRow
+              icon={
+                <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 3v12M7 10l5 5 5-5M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+                </svg>
+              }
+              title="Import chats"
+              description="From ChatGPT or Claude"
+              onClick={openImport}
+            />
+          )}</ImportChatsButton>
+        )}
 
         <div data-guide-anchor="help">
         <SettingRow

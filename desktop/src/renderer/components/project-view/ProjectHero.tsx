@@ -13,6 +13,7 @@ import { type SyncDot } from '../sync-dot-state';
 interface HeroStats {
   // null = gated root (home/drive root: no scan).
   files: number | null;
+  importedChats?: number;
   // Discovery hit a cap — render "N+".
   filesTruncated?: boolean;
   // null = the read failed: show "—", never "0".
@@ -417,7 +418,12 @@ export function ProjectHero({
         {/* Counts. */}
         <div className="flex flex-wrap gap-4 mt-3 text-xs text-fg-muted">
           <span><b className="text-fg-2 font-semibold">{formatFileCount(stats.files, stats.filesTruncated)}</b> files</span>
-          <span><b className="text-fg-2 font-semibold">{formatCount(stats.conversations)}</b> conversations</span>
+          {!(stats.importedChats && !stats.conversations) && (
+            <span><b className="text-fg-2 font-semibold">{formatCount(stats.conversations)}</b> conversations</span>
+          )}
+          {!!stats.importedChats && (
+            <span><b className="text-fg-2 font-semibold">{stats.importedChats.toLocaleString()}</b> imported chat{stats.importedChats === 1 ? '' : 's'}</span>
+          )}
           <span><b className="text-fg-2 font-semibold">{formatCount(stats.contextFiles)}</b> instructions &amp; memories</span>
           <span>active <b className="text-fg-2 font-semibold">{stats.activeLabel}</b></span>
         </div>

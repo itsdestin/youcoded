@@ -37,7 +37,7 @@ describe('reopening a page chat without naming the page', () => {
     const { opts, page } = await preparePageChat({ name: 'Resuming', cwd: '/p', resumeSessionId: 'c1' } as any);
     expect(opts.appendSystemPrompt).toBe('ABOUT THIS PAGE');
     const info = { id: 's9', provider: 'claude', cwd: '/p' } as unknown as SessionInfo;
-    pageChatStarted(info, page!, 'c1', () => {});
+    pageChatStarted(info, page!, 'c1', () => {}, () => {});
     await vi.waitFor(async () => expect(await svc.current.assistantChats.list('personal:chores'))
       .toMatchObject([{ conversationId: 'c1', sessionId: 's9', live: true }]));
     // WHY unset: a window that sees pageId does not switch to the chat, and the person asked for this one.
@@ -50,5 +50,22 @@ describe('reopening a page chat without naming the page', () => {
     expect((await preparePageChat({ cwd: '/p', resumeSessionId: 'other' } as any)).page).toBeNull();
     svc.current.store.pageDir = async () => null;
     expect((await preparePageChat({ cwd: '/p', resumeSessionId: 'c1' } as any)).page).toBeNull();
+  });
+});
+
+// Page chats opened and left unused filled the switcher with identical "New Session" rows.
+describe('a new page chat’s name', () => {
+  it('is its page’s name, marked as a stand-in so the chat can still be titled', async () => {
+    const { opts, page } = await preparePageChat({ name: 'New Session', cwd: '', pageId: 'personal:chores' } as any);
+    expect(opts.name).toBe('Chores');
+    const mark = vi.fn();
+    pageChatStarted({ id: 's2', provider: 'claude', cwd: '/p' } as unknown as SessionInfo, page!, undefined, () => {}, mark);
+    expect(mark).toHaveBeenCalledWith('s2', 'Chores');
+  });
+
+  it('leaves a resumed chat’s name alone', async () => {
+    const { opts, page } = await preparePageChat({ name: 'Resuming...', cwd: '/p', resumeSessionId: 'c1', pageId: 'personal:chores' } as any);
+    expect(opts.name).toBe('Resuming...');
+    expect(page!.standInName).toBeUndefined();
   });
 });

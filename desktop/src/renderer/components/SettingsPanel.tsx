@@ -25,6 +25,8 @@ interface Props {
   // Opens Claude Code's /config popup. Computer only.
   onOpenClaudePreferences?: () => void;
   syncAutoOpen?: boolean;
+  remoteAutoOpen?: boolean;
+  onRemoteAutoOpenHandled?: () => void;
   onSyncAutoOpenHandled?: () => void;
   providersAutoOpen?: boolean;
   onProvidersAutoOpenHandled?: () => void;
@@ -34,7 +36,7 @@ interface Props {
   onShowMeAround?: () => void;
 }
 
-function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround }: Props) {
+function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, remoteAutoOpen, onRemoteAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround }: Props) {
   useEscClose(open, onClose);
   const phone = usePhoneLayout();
   const noChatYet = usePhoneNoChatYet();
@@ -122,6 +124,8 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
               onPublishTheme={onPublishTheme}
               onOpenClaudePreferences={onOpenClaudePreferences}
               syncAutoOpen={syncAutoOpen}
+              remoteAutoOpen={remoteAutoOpen}
+              onRemoteAutoOpenHandled={onRemoteAutoOpenHandled}
               onSyncAutoOpenHandled={onSyncAutoOpenHandled}
               providersAutoOpen={providersAutoOpen}
               onProvidersAutoOpenHandled={onProvidersAutoOpenHandled}

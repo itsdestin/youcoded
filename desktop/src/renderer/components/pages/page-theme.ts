@@ -40,6 +40,7 @@ export const MAX_PAGE_COPY = 1_000_000;
 export const PAGE_COPY_KEY = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('');
 /** Host → page: the refresh button. */
 export const PAGE_REFRESH_MESSAGE = 'youcoded:refresh';
+export const PAGE_LISTENS_REFRESH_MESSAGE = 'youcoded:listens-refresh';
 /** Page → host: `youcoded.fetch`, with its own request id. */
 export const PAGE_FETCH_MESSAGE = 'youcoded:fetch';
 export const PAGE_FETCH_RESULT_MESSAGE = 'youcoded:fetch:result';
@@ -127,6 +128,7 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
   var ESC = ${JSON.stringify(PAGE_ESC_MESSAGE)};
   var DATA = ${JSON.stringify(PAGE_DATA_MESSAGE)};
   var REFRESH = ${JSON.stringify(PAGE_REFRESH_MESSAGE)};
+  var LISTENS = ${JSON.stringify(PAGE_LISTENS_REFRESH_MESSAGE)};
   var FETCH = ${JSON.stringify(PAGE_FETCH_MESSAGE)};
   var RESULT = ${JSON.stringify(PAGE_FETCH_RESULT_MESSAGE)};
   var FILES = ${JSON.stringify(PAGE_FILES_MESSAGE)};
@@ -270,7 +272,7 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
     devices: ${devicesJson},
     save: function (data) { window.youcoded.data = data; try { parent.postMessage({ type: SET, data: data }, '*'); } catch (e) {} },
     onData: function (cb) { if (typeof cb === 'function') subs.push(cb); },
-    onRefresh: function (cb) { if (typeof cb === 'function') refreshSubs.push(cb); },
+    onRefresh: function (cb) { if (typeof cb !== 'function') return; refreshSubs.push(cb); try { parent.postMessage({ type: LISTENS }, '*'); } catch (e) {} },
     // A live connection to the page's approved home device. The host owns the
     // real one; this is a handle. Every 'open' is a fresh connection: wait for
     // the device's own "logged in" reply in onMessages before subscribing, and

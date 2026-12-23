@@ -46,7 +46,7 @@ const rehypeMarkBlockCode: Plugin<[], Root> = () => (tree: Root) => {
  * Only a strict details/summary pair becomes real elements. Every other raw HTML node becomes plain text,
  * because model-written HTML stays inert (hence no rehype-raw).
  */
-const rehypeSafeDisclosures: Plugin<[{ disclosures?: boolean }?], Root> =
+const rehypeSafeDisclosures: Plugin<[{ disclosures?: boolean; literal?: boolean }?], Root> =
   (options) => (tree: Root) => {
   const renderDisclosures = options?.disclosures ?? true;
   const processChildren = (parent: Root | Element) => {
@@ -55,6 +55,16 @@ const rehypeSafeDisclosures: Plugin<[{ disclosures?: boolean }?], Root> =
       const child = children[index] as RootContent & { value?: string };
       if (child.type === 'element') processChildren(child as Element);
       if (child.type !== 'raw' || typeof child.value !== 'string') continue;
+      if (options?.literal) {
+        // Flow-level parents get a paragraph of their own; anywhere else the text stays in the line.
+        const block = parent.type === 'root' || (parent as Element).tagName === 'blockquote';
+        children[index] = {
+          type: 'element', tagName: block ? 'p' : 'span',
+          properties: { className: block ? ['mb-3', 'last:mb-0', 'leading-relaxed', 'whitespace-pre-wrap'] : ['whitespace-pre-wrap'] },
+          children: [{ type: 'text', value: child.value.replace(/\n$/, '') }],
+        };
+        continue;
+      }
 
       // The patterns are shared with markdown-blocks.ts, whose streaming planner must predict what this pairs.
       const combinedOpening = child.value.match(DETAILS_OPEN_WITH_SUMMARY);
@@ -204,6 +214,12 @@ function rehypePluginsWithFilepaths(root = ''): PluggableList {
   if (!plugins) filepathPluginsByRoot.set(root, plugins = filepathPlugins(root));
   return plugins;
 }
+const rehypePluginsLiteral: PluggableList = [
+  [rehypeSafeDisclosures, { literal: true }],
+  rehypeHighlightShared,
+  rehypeMarkBlockCode,
+  [rehypeLinkTokens, { filepaths: false }],
+];
 const rehypePluginsPreview: PluggableList = [
   [rehypeSafeDisclosures, { disclosures: false }],
   rehypeHighlightShared,
@@ -635,6 +651,8 @@ interface Props {
   sessionId?: string;
   /** Decorative rendering for tiles: no Copy buttons, no links — nothing focusable or clickable. */
   preview?: boolean;
+  /** Show anything in angle brackets as text: for reading exactly what a file or prompt says. */
+  literalHtml?: boolean;
   /** The content may grow while mounted: finished blocks are drawn once (markdown-blocks.ts). */
   incremental?: boolean;
   /** The model is still writing (only with `incremental`): a long open fence may be drawn in chunks. */
@@ -838,15 +856,17 @@ const GroupPage = React.memo(function GroupPage({ groups, startsPainted, rehypeP
 }, (a, b) => a.startsPainted === b.startsPainted && a.rehypePlugins === b.rehypePlugins && a.components === b.components
   && a.groups.length === b.groups.length && a.groups.every((g, i) => g === b.groups[i]));
 
-export default React.memo(function MarkdownContent({ content, sessionId, preview, incremental, live = false, progressive = false, onProgressive }: Props) {
+export default React.memo(function MarkdownContent({ content, sessionId, preview, literalHtml, incremental, live = false, progressive = false, onProgressive }: Props) {
   // The chat's folder: a path under it may carry spaces.
   const sessionCwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   // Stable plugin arrays. The filepath half needs a session to resolve a click.
   const rehypePlugins = preview
     ? rehypePluginsPreview
-    : sessionId
-      ? rehypePluginsWithFilepaths(sessionCwd)
-      : rehypePluginsStable;
+    : literalHtml
+      ? rehypePluginsLiteral
+      : sessionId
+        ? rehypePluginsWithFilepaths(sessionCwd)
+        : rehypePluginsStable;
 
   const components = useMemo(() => {
     if (preview) return mdPreviewComponents;

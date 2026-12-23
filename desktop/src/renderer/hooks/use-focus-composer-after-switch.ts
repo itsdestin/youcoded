@@ -32,3 +32,11 @@ export function useFocusComposerAfterSwitch(
   }, [sessionId, viewMode]);
   return noteUserSwitch;
 }
+
+/** May the message box take focus from what has it now? Nothing, or the chat pill just clicked: yes. `asked`
+ *  (a button opened this chat) also takes it from a button, never from a field or a page: a chat can take
+ *  seconds to start, and by then the person may be typing elsewhere. */
+export function mayTakeFocus(active: Element | null, asked = false): boolean {
+  if (!active || active === document.body || active.closest('[data-session-strip]')) return true;
+  return asked && !active.matches('input, textarea, select, iframe, [contenteditable]:not([contenteditable="false"])');
+}

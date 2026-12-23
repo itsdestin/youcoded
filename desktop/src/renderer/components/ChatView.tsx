@@ -197,7 +197,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // `visible`, which also depends on the chat/terminal toggle).
   useSessionPreviewListener(sessionId, sessionActive && !compact, artifactDispatch);
   // WHY drawerOpen &&: expand is app-wide, so ungated it hid every OTHER session's chat.
-  const drawerExpanded = drawerOpen && drawerExpandedFlag;
+  const drawerExpanded = !compact && drawerOpen && drawerExpandedFlag;
   // The game pane and artifact drawer share the framed-shell's right slot.
   // The game pane wins when both are somehow open (App also enforces mutual
   // exclusivity, so this is just a render-time safety net).
@@ -206,7 +206,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // or opening Games over it, ends the expansion — browser-store).
   const sidePaneExpanded = useBrowserExpanded(sessionId);
   // Either occupant means the right slot is in use → frame the chat accordingly.
-  const rightPaneOpen = gameOpen || drawerOpen;
+  // A compact chat draws no drawer, so it must not make room for one: at phone width that left it blank.
+  const rightPaneOpen = !compact && (gameOpen || drawerOpen);
 
   // Resolve the active project when the artifact drawer opens — SessionDrawer's
   // in-place `save` IPC needs projectRoot/id/name. Lazy + non-blocking (renders
