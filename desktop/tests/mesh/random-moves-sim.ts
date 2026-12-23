@@ -383,7 +383,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       // (a holder that is switched off cannot be asked: its chat may be moved, and its waiting message is kept there as "not sent": move-follow.test.ts)
       if (ok && holder && holder !== to && online(holder) && waited && app[holder].waiting) breaksNow('moved-with-a-message-waiting', `${to} took the chat while a message was still waiting on ${holder}`);
       // a hand-over made by a device that knew of the last "Continue here" replaces it
-      if (ok && claim && (!holder || claim.aware.has(holder))) claim = null;
+      // (a move that could not start there has still handed the chat over: the new device keeps it)
+      if ((ok || (r as { reason?: string }).reason === 'cannot-start') && claim && (!holder || claim.aware.has(holder))) claim = null;
       if (!(r instanceof Error) && !ok) unnamed(`the move to ${to} asked on ${by}`, (r as { reason?: string }).reason, s.fault);
       const unanswered = !!muted && !(r instanceof Error) && (r as { reason?: string }).reason === 'no-answer';
       told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to), went: (r as { reason?: string }).reason === 'cannot-start' };
@@ -414,6 +415,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const tail = fs.readFileSync(app[x].file!, 'utf8');
         const open = tail.includes(`"tool${num}"`) ? [nl({ type: 'user', uuid: randomUUID(), sessionId: sidOf(x), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `tool${num}`, content: 'ok' }] } })] : [];
         const r = note(x, 'r', num);
+        // (a program the chat was taken from while it was cut off finishes its reply on a line that is no longer the chat: kept and shown, not the main one)
+        if ((await hostOf(x)) !== x) afterExit.add(r);
         return append(x, [...open, answer(x, r, 'end_turn'), cc.turnDuration()]);
       }
       case 'close': if (app[d].open) { shut(d); await as(d, () => dev[d].svc.chatFeedPoke()); } return;
@@ -441,7 +444,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r).slice(0, 120)}`);
         const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
         lastPress = r as typeof lastPress;
-        if (!(r instanceof Error) && !ok) unnamed(`"Continue here" on ${d}`, (r as { failure?: { reason: string } }).failure?.reason);
+        if (!(r instanceof Error) && !ok) unnamed(`"Continue here" on ${d}`, (r as { failure?: { reason: string } }).failure?.reason, live().find((x) => app[x].fault === 'old-stuck'));
         // two "Continue here"s by devices that did not know of each other: either may win
         if (ok) claim = !claim || claim.aware.has(d) ? { on: d, aware: new Set([d]) } : null;
         // a press may change the main chat only to what its person was looking at: anything it did not show may go to a second version, the rest must stay
@@ -465,7 +468,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
           await step({ k: 'continue', d: s.d, settle: s.settle }, true);
           const r = lastPress as { ok?: boolean; failure?: { reason: string } } | Error | null;
           if (!r || r instanceof Error || dead.size) return;
-          if (!r.ok) { if (!WAITS.includes(r.failure?.reason ?? '')) breaksNow('way-fails', `"Continue here" on ${d}: ${JSON.stringify(r)}`); if (was) app[d].open = true; return; }
+          // (a device whose program will not end gives nothing away: "Continue here" elsewhere is refused until it does)
+          const stuck = r.failure?.reason === 'error' && live().some((x) => app[x].fault === 'old-stuck');
+          if (!r.ok) { if (!stuck && !WAITS.includes(r.failure?.reason ?? '')) breaksNow('way-fails', `"Continue here" on ${d}: ${JSON.stringify(r)}`); if (was) app[d].open = true; return; }
           await W.elapse(3_000, 1_000);
           if (online(d) && (!app[d].open || held(d))) breaksNow('way-fails', `"Continue here" on ${d} said it worked, but it takes no message`);
         }
