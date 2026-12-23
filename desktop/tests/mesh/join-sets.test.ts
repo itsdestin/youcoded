@@ -377,7 +377,7 @@ describe('every device of both sets ends up in one, asking nothing', () => {
     W.get('C').setOffline(false);
     await W.boot('D');
     await until(() => W.get('D').status().removedDevices.includes(W.deviceId('B')), 'D hears of the removal', 40_000);
-    await sleep(1500); // nothing may move after that
+    await sleep(1500); // settle: nothing may move after that
     expect(await inSet('C')).toBe(bSet);
     expect(await inSet('D')).toBe(bSet);
     expect(W.get('C').status().removedInviters).toEqual([{ by: W.deviceId('B'), listed: expect.arrayContaining([W.deviceId('D')]) }]);
