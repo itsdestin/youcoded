@@ -133,7 +133,7 @@ describe('SkillConfigStore load failures', () => {
     }) as any);
     const { SkillConfigStore } = await import('../src/main/skill-config-store');
     const store = new SkillConfigStore();
-    store.setFavorite('x', true);
+    expect(() => store.setFavorite('x', true)).toThrow(/was not saved/);
     spy.mockRestore();
     expect(JSON.parse(fs.readFileSync(configPath(), 'utf8'))).toEqual(mine);
     expect(store.getFavorites()).toEqual(['mine']); // retried and recovered
@@ -172,5 +172,23 @@ describe('saving quick chips over a settings file that cannot be read', () => {
     fs.rmdirSync(p);
     store.setChips([{ label: 'Mine', prompt: 'do it' }]);
     expect(JSON.parse(fs.readFileSync(p, 'utf8')).chips).toEqual([{ label: 'Mine', prompt: 'do it' }]);
+  });
+});
+
+describe('SkillConfigStore stars while the settings file cannot be read', () => {
+  it.each(['setFavorite', 'setThemeFavorite'] as const)('%s refuses instead of looking saved', async (method) => {
+    const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify({ version: 2, favorites: ['a'] }));
+    const realRead = fs.readFileSync;
+    const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((f: any, ...a: any[]) => {
+      if (String(f) === p) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return (realRead as any)(f, ...a);
+    }) as any);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { SkillConfigStore } = await import('../src/main/skill-config-store');
+    expect(() => new SkillConfigStore()[method]('b', true)).toThrow(/was not saved/);
+    spy.mockRestore(); quiet.mockRestore();
+    expect(JSON.parse(fs.readFileSync(p, 'utf8')).favorites).toEqual(['a']);
   });
 });

@@ -24,6 +24,7 @@ if (typeof (globalThis as any).IntersectionObserver === 'undefined') {
 }
 
 import ChatView from '../src/renderer/components/ChatView';
+import { setGlobalShortcutsBlocked } from '../src/renderer/utils/shortcut-gate';
 import { EscCloseProvider, useEscClose } from '../src/renderer/hooks/use-esc-close';
 
 const quiet = () => ({
@@ -125,6 +126,31 @@ describe('arrow keys on the chat screen', () => {
     view.rerender(pane(true));
     await down();
     expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  // Ctrl+F follows the same cover rule as the arrows.
+  const ctrlF = () => fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+
+  it('Ctrl+F opens find in the chat pane beside an open page', () => {
+    const view = render(pane());
+    act(() => { ctrlF(); });
+    expect(view.container.querySelector('.find-row')).not.toBeNull();
+  });
+
+  it('Ctrl+F stays out of that pane while a popup is open over the page', () => {
+    const view = render(pane());
+    view.rerender(pane(true));
+    act(() => { ctrlF(); });
+    expect(view.container.querySelector('.find-row')).toBeNull();
+  });
+
+  // A phone-width window draws the covered chat with no data-screen-open mark.
+  it('Ctrl+F leaves the chat under an open page alone at phone width', () => {
+    setGlobalShortcutsBlocked(true);
+    const view = render(chat());
+    act(() => { ctrlF(); });
+    setGlobalShortcutsBlocked(false);
+    expect(view.container.querySelector('.find-row')).toBeNull();
   });
 
   it('belong to the list or menu they were aimed at', async () => {

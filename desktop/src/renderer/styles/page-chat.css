@@ -86,3 +86,14 @@
 .page-chat-header h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Earlier chats and Earlier versions drop under the header and scroll inside the chat past 70% of its height. */
 [data-page-popover] { max-height: 70%; }
+
+/* Find row (Ctrl+F): it sits under this pane's own header, not the window's, and the scroller below it then
+   needs neither the header padding nor the top fade. */
+.page-chat-pane .chat-pane > .find-row.find-row {
+  margin-top: var(--top-chrome-height, 44px);
+}
+.page-chat-pane .chat-scroll.chat-scroll--below-find-row {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 18px), transparent);
+  padding-top: 0.5rem !important;
+}

@@ -2399,7 +2399,11 @@ export function installShim(): void {
       interrupt: (sessionId: string) => fireOrSay('native:interrupt', { sessionId }),
       // Fire-and-forget.
       retry: (sessionId: string) => fireOrSay('native:retry', { sessionId }),
-      continueTurn: (sessionId: string) => fireOrSay('native:continue-turn', { sessionId }),
+      continueTurn: (sessionId: string) => {
+        // Said here and never sent: an ordinary request would sit until it timed out.
+        if (ws?.readyState !== WebSocket.OPEN || connectionState !== 'connected') { announce(NOT_CONNECTED); return Promise.resolve(undefined); }
+        return invoke('native:continue-turn', { sessionId });
+      },
       onSessionContext: subscribe('native:session-context'),
       onModelState: subscribe('native:model-state'),
       onPermissionMode: subscribe('native:permission-mode'),

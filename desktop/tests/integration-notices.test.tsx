@@ -133,4 +133,11 @@ describe('finishing an integration\'s setup', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
     await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(setup));
   });
+  // The new-chat box can be closed without using it.
+  it('Connect leaves the command on the page as well as in the new chat', async () => {
+    claude({ connect: vi.fn().mockResolvedValue({ postInstallCommand: '/setup-gmail' }) });
+    await openGmail();
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    expect(await screen.findByRole('button', { name: 'Open new setup session' })).toBeInTheDocument();
+  });
 });

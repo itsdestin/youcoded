@@ -38,6 +38,14 @@ describe('shortcut gate', () => {
     input.remove();
   });
 
+  // The page's own chat pane has a find bar, reachable with focus on any of its buttons.
+  it('lets find through', () => {
+    setGlobalShortcutsBlocked(true);
+    expect(fire({ key: 'f', ctrlKey: true })).toBe(true);
+    expect(fire({ key: 'f', metaKey: true })).toBe(true);
+    expect(fire({ key: 'f' })).toBe(false);
+  });
+
   it('never cancels the browser default', () => {
     setGlobalShortcutsBlocked(true);
     const e = new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, cancelable: true });
