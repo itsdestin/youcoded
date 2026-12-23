@@ -44,6 +44,8 @@ interface FeedReplicator {
   createVersion(d: { version: Buffer; chatId: string; runtime: RuntimeKind; parent: null; forkLine: null; forkHash: null; token: null; nonce: Buffer }): Promise<void>;
   appendLocal(wire: Buffer, lines: Buffer[], expected: { lines: number; hash: string }): Promise<{ lines: number; hash: string; result: 'saved' | 'already-saved' | 'durable-not-recorded' }>;
   localId(wire: Buffer): Promise<Buffer>;
+  /** Non-null: the person deleted this version; nothing is written into it again. */
+  erased?(wire: Buffer): number | null;
 }
 interface FeedStore {
   head(v: Buffer): Promise<{ lines: number; hash: string }>;
@@ -67,6 +69,8 @@ export interface ChatFeedOptions {
   watch?: boolean;
   /** Called once per chat per run, after the chat's first lines are in the store on THIS device (the writing device): the service writes the chat's claim and summary here. A throw is reported and the call is made again at the next look. Never given chat lines. */
   onChatIngested?: (c: { chatId: string; runtime: RuntimeKind; path: string; head: { lines: number; hash: string } }) => Promise<void>;
+  /** A file left on disk that still holds deleted lines: not read while it is unchanged. */
+  ignore?: (file: string, size: number, mtimeMs: number) => boolean;
   /** Test seam: the size and line count above which two files of one chat are not compared line by line (they are then both kept). Defaults: 256 MiB, 2,000,000 lines. */
   compareMaxBytes?: number; compareMaxLines?: number;
   /** Rewrites of one chat a device will follow with new versions before it stops and says so (default 16). */
@@ -229,6 +233,10 @@ export class ChatFeed {
     });
   }
   /** The chat's file on this device (where the feed reads it), or null. */
+  /** A version was deleted: look up again which copy each file of the chat is written into. */
+  refollow(chatId: string): void {
+    for (const c of this.#chats.values()) if (c.chatId === chatId) { c.attached = false; c.version = null; c.seen = null; c.fault = null; }
+  }
   pathOf(chatId: string): string | null { return this.#chats.get(chatId)?.path ?? null; }
   /** The feed has seen a file for this chat and it is still there (memory only). */
   hasFile(chatId: string): boolean { const c = this.#chats.get(chatId); return !!c && !c.missing; }
@@ -299,6 +307,7 @@ export class ChatFeed {
       reportFailure({ what: 'look at a chat file', cause: e, where: 'mesh.chat-feed' }); return;
     }
     if (!st.isFile()) return;                            // a link or anything else is never followed
+    if (this.#o.ignore?.(file, st.size, st.mtimeMs)) return;
     const chatId = this.#o.binding?.chatOf(file) ?? `${root.runtime}:${path.basename(file, '.jsonl')}`;
     // WHY the older file of a bound chat is skipped: this device resumes the chat from the file it was bound to; the older one differs from the chat and must stay untouched and unread
     const boundTo = this.#o.binding?.fileFor(chatId) ?? null;
@@ -526,10 +535,11 @@ export class ChatFeed {
     const max = this.#o.maxGenerations ?? 16;
     let gen = 0;
     const key = keyOf(c);
-    while (gen + 1 < max && this.#o.rep.describe(this.versionFor(key, gen + 1))) gen++;
+    const deleted = (v: Buffer): boolean => this.#o.rep.erased?.(v) != null;
+    while (gen + 1 < max && (this.#o.rep.describe(this.versionFor(key, gen + 1)) || deleted(this.versionFor(key, gen)))) gen++;
     // WHY the takeover child replaces generation 0 only: a chat this device took over writes into the child of that takeover; a later rewrite of the file (generation 1 and up) is a new root version as ever
     const hosted = gen === 0 && !c.lane ? (await this.#o.hostedVersion?.(c.chatId)) ?? null : null;
-    const version = hosted ?? this.versionFor(key, gen);
+    const version = hosted && !deleted(hosted) ? hosted : this.versionFor(key, gen);
     let state = initAdapterState(this.seedsFor(c.chatId));
     const raw = await readFileIfExists(this.notePath(key));
     if (raw) {

@@ -479,6 +479,9 @@ mesh.chats | mesh:chats "<undefined>" wait 30000 | [] | [] | []
 mesh.continueHere#0 | mesh:continue-here "<undefined>" wait 120000 | = | = | reject unsupported
 mesh.continueHere#1 | mesh:continue-here "s0" wait 120000 | = | = | reject unsupported
 mesh.continueHere#2 | mesh:continue-here {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 120000 | = | = | reject unsupported
+mesh.deleteSecondVersion#0 | mesh:delete-second-version {} wait 120000 | = | = | reject unsupported
+mesh.deleteSecondVersion#1 | mesh:delete-second-version {"chatId":"s0","version":"s1"} wait 120000 | = | = | reject unsupported
+mesh.deleteSecondVersion#2 | mesh:delete-second-version {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"version":{"raw":true}} wait 120000 | = | = | reject unsupported
 mesh.directAskShown | mesh:direct-ask-shown "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.directGet | mesh:direct-get "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.directSet#0 | mesh:direct-set {} wait 30000 | = | = | reject unsupported

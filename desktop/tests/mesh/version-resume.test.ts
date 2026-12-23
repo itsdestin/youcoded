@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { AgyStore } from '../../src/main/agy/store';
+import { nativeStoreSlug } from '../../src/main/slug-encoding';
 import { sideChatDir } from '../../src/main/mesh/old-chats-size';
 import { derivedId, versionName, writeResumedChat } from '../../src/main/mesh/version-resume';
 import { tmp } from './helpers';
@@ -35,6 +37,18 @@ describe('resuming another version of a built-in chat', () => {
     expect(fs.readFileSync(path.join(sideDir, 'files', sideChatDir(`native:${newId}`), ...att), 'utf8')).toBe('PICTURE');
     // the old chat's files are untouched
     expect(fs.readFileSync(path.join(dir, `${HELPER}.jsonl`), 'utf8')).toContain(OLD);
+  });
+  it('an Antigravity one keeps the new name over its old change lines, and starts a fresh agy conversation', async () => {
+    const home = tmp('resume-agy-'); const root = path.join(home, '.youcoded', 'antigravity-sessions');
+    const newId = derivedId('v', '0');
+    await writeResumedChat({
+      runtime: 'antigravity', oldChat: `antigravity:${OLD}`, oldIds: [OLD], oldFile: null, newId, title: 'T (version 2)',
+      lines: [line({ v: 1, provider: 'antigravity', sessionId: OLD, cwd: '/theirs', createdAt: 1 }), line({ type: 'agy-set', set: { title: 'T' } }), line({ type: 'user-message', sessionId: OLD, uuid: 'u', data: { text: 'hi' } })],
+      root: { runtime: 'antigravity', dir: root }, folder: nativeStoreSlug('/mine'), cwd: { from: '/theirs', to: '/mine' }, sideDir: path.join(home, 'side'),
+    });
+    const store = new AgyStore(home);
+    expect(await store.readHeader('/mine', newId)).toMatchObject({ sessionId: newId, cwd: '/mine', title: 'T (version 2)', acpSessionId: null });
+    expect((await store.readEvents('/mine', newId)).map((e) => e.sessionId)).toEqual([newId]);
   });
   it('numbers the name after the highest there is', () => {
     expect(versionName('T', ['T', 'Other (version 9)'])).toBe('T (version 2)');

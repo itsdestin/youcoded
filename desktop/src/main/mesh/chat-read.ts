@@ -94,6 +94,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
   for (const wire of d.rep.versions()) {
     const desc = d.rep.describe(wire);
     if (!desc || (only !== undefined && desc.chatId !== only)) continue;   // (`only`: one chat's row, without reading every chat's summary)
+    if (d.rep.erased?.(wire) != null) continue;   // deleted by the person (version-erase.ts): not a copy of the chat any more
     const writer = toHex(desc.writer);
     const base = { version: toHex(wire), writer, writerName: names.get(writer) ?? null, mine: desc.writer.equals(d.self) };
     let row: ChatVersionRow; let meta = { title: null as string | null, cwd: null as string | null, model: null as string | null, lastMs: null as number | null, lineMs: null as number | null };

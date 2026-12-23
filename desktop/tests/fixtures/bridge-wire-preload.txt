@@ -521,6 +521,9 @@ mesh.chats | invoke mesh:chats  | = | = | =
 mesh.continueHere#0 | invoke mesh:continue-here  | = | = | =
 mesh.continueHere#1 | invoke mesh:continue-here "s0" | = | = | =
 mesh.continueHere#2 | invoke mesh:continue-here {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.deleteSecondVersion#0 | invoke mesh:delete-second-version {"chatId":"<undefined>","version":"<undefined>"} | = | = | =
+mesh.deleteSecondVersion#1 | invoke mesh:delete-second-version {"chatId":"s0","version":"s1"} | = | = | =
+mesh.deleteSecondVersion#2 | invoke mesh:delete-second-version {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"version":{"raw":true}} | = | = | =
 mesh.directAskShown | invoke mesh:direct-ask-shown {} | = | = | =
 mesh.directGet | invoke mesh:direct-get {} | = | = | =
 mesh.directSet#0 | invoke mesh:direct-set {"enabled":"<undefined>"} | = | = | =

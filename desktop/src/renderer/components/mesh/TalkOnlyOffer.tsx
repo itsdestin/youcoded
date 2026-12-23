@@ -29,13 +29,14 @@ export const SIGN_IN_STOP_EVENT = 'youcoded:mesh-sign-in-stop';
 /** The two reasons that stop and ask (sign in, or install Claude Code) instead of being told as a failure. */
 const needsClaude = (r: MeshFailure['reason']): r is 'signed-out' | 'claude-missing' => r === 'signed-out' || r === 'claude-missing';
 
-export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, waiting = false, onContinue, onCancel, secondary }: {
-  open: boolean; busy: boolean; /** the chat's messages are still arriving: the person may still leave */ waiting?: boolean; onContinue: () => void; onCancel: () => void; secondary?: ReactNode;
+export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, waiting = false, onContinue, onCancel, secondary, noTalk = false }: {
+  /** an Antigravity chat cannot run without the files, so only the copy is offered */
+  noTalk?: boolean; open: boolean; busy: boolean; /** the chat's messages are still arriving: the person may still leave */ waiting?: boolean; onContinue: () => void; onCancel: () => void; secondary?: ReactNode;
 }) {
   return (
     <Dialog open={open} onClose={onCancel} busy={busy && !waiting} size="panel" title={W.title} screen="chat/talk-offer">
       <OneJobCard actions={(<>
-        <Button variant="primary" onClick={onContinue} disabled={busy}>{W.main}</Button>
+        {!noTalk && <Button variant="primary" onClick={onContinue} disabled={busy}>{W.main}</Button>}
         {secondary}
         <Button variant="secondary" onClick={onCancel} disabled={busy && !waiting}>{W.cancel}</Button>
       </>)}>
@@ -236,5 +237,5 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     <CopyOfferButton onPress={() => setStep('confirm')} disabled={facts.kind !== 'ok'}
       hint={unavailable ? hintFor(facts.failure, hostName) : undefined} />
   );
-  return <TalkOnlyOffer waiting={waiting} open={open} busy={busy} onContinue={() => void go()} onCancel={leave} secondary={second} />;
+  return <TalkOnlyOffer noTalk={!!(target?.chatId ?? (facts.kind === 'ok' ? facts.facts.chat : undefined))?.startsWith('antigravity:')} waiting={waiting} open={open} busy={busy} onContinue={() => void go()} onCancel={leave} secondary={second} />;
 }

@@ -110,6 +110,8 @@ export class Replicator {
   readonly #queues = new Map<string, Promise<unknown>>();
   readonly #introAsked = new Set<string>();
   readonly #savedFaults = new Map<string, string>();
+  /** Versions a person deleted: wire id (hex) -> how many first lines are still kept (for a fork built from them). Saved first, so a restart cannot fetch them again. */
+  readonly #erased = new Map<string, number>();
   readonly #adopting = new Set<string>();
   #scrub: { cancel(): void } | null = null;
   #scrubIdx = 0;
@@ -155,6 +157,8 @@ export class Replicator {
       clearFault: (wire) => self.clearFault(wire),
       ownRefilled: (wire, lines, hash) => self.ownRefilled(wire, lines, hash),
       localOf: (wire) => self.localOf(wire),
+      erasedKeep: (wire) => self.erased(wire),
+      needPrefix: (wire, lines) => { void self.erase(wire, lines).catch((e: unknown) => self.#fail({ what: 'keep the shared first lines of a deleted version', cause: e, where: 'mesh.replicator' })); },
       bump: (c) => { self.#ctx.counters.set(c, (self.#ctx.counters.get(c) ?? 0) + 1); },
       sendLive: (kind, body, to, keep) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}), ...(keep ? { yields: true, keep } : {}) }),
       want: (wire, peer, opts) => self.want(wire, peer, opts),
@@ -176,7 +180,38 @@ export class Replicator {
       if (!/^[0-9a-f]{2,128}$/.test(name)) continue;
       try { const raw = await fs.readFile(nodePath.join(o.dir, 'faults', name)); if (raw) faults.set(name, raw.toString('utf8').slice(0, 200)); } catch (cause) { reportFailure({ what: 'read a saved version fault (the version is treated as faulted)', cause, where: 'mesh.replicator' }); faults.set(name, 'fault-file-unreadable'); }
     }
-    return new Replicator(o, directory, faults);
+    const rep = new Replicator(o, directory, faults);
+    for (const name of await fs.readdir(nodePath.join(o.dir, 'erased'))) {
+      if (!/^[0-9a-f]{2,128}$/.test(name)) continue;
+      const keep = Number((await fs.readFile(nodePath.join(o.dir, 'erased', name)))?.toString('utf8'));
+      rep.#erased.set(name, Number.isSafeInteger(keep) && keep > 0 ? keep : 0);
+    }
+    return rep;
+  }
+  /** How many lines of a deleted version may still be held; null = not deleted. */
+  erased(wire: Buffer): number | null { return this.#erased.get(wire.toString('hex')) ?? null; }
+  /** Destroy a version's lines past `keep` on this device, in every incarnation, and never take more in. Repeatable. */
+  async erase(wire: Buffer, keep: number): Promise<void> {
+    const k = wire.toString('hex'); const fs = this.#o.fs ?? realFs; const dir = nodePath.join(this.#o.dir, 'erased');
+    await mkdirDurable(fs, dir); await writeFileAtomic(fs, nodePath.join(dir, k), Buffer.from(String(keep)));
+    this.#erased.set(k, keep);
+    await this.queue(wire, async () => {
+      for (let n = 0; n <= MAX_INCARNATIONS; n++) await this.#o.store.eraseVersion(incarnationId(wire, n), keep);
+      await this.#own.clear(wire);
+      this.#ctx.heads.forget(wire);
+      const run = this.#ctx.runOf(wire); run.pull = null; run.diverged = null; run.stuck = null; run.refill = null; run.stall?.cancel(); run.stall = null;
+    }, { hold: true });
+    this.#backlog.delete(k); this.#asking.delete(k);
+    this.#ctx.advertise();
+  }
+  /** The version was written on by a device that had not heard of the delete: it comes back whole, fetched again from whoever has it. */
+  async unerase(wire: Buffer): Promise<void> {
+    const k = wire.toString('hex'); if (!this.#erased.has(k)) return;
+    await (this.#o.fs ?? realFs).unlink(nodePath.join(this.#o.dir, 'erased', k));
+    this.#erased.delete(k);
+    this.#ctx.runOf(wire).wantAt.clear();
+    await this.adopt(wire);
+    this.askHeads();
   }
   /** A sticky fault: in memory and on disk. Nothing in this folder ever clears it (F1/F4); only a person-level decision (a later piece) can. */
   private async recordFault(wire: Buffer, reason: string): Promise<void> {
@@ -1023,7 +1058,7 @@ export class Replicator {
         if ((verdict.do === 'pull' || verdict.do === 'diverged') && ph.state === 'ok') { if (!p.claimSince.has(wk)) p.claimSince.set(wk, now); if (!p.claimFirst.has(wk)) p.claimFirst.set(wk, now); } // the unbacked-claim clock starts when the claim is HEARD
         if (verdict.do === 'in-sync' && ph.state === 'ok' && !ph.echo) inSyncPeers++; // an echoed digest is not evidence (review 2, finding 1)
         if (verdict.do === 'ignore-theirs') unsureHolders++; // a peer that is repairing may hold more than it can vouch for: it proves nothing either way
-        if (verdict.do === 'pull') pulls.push(p);
+        if (verdict.do === 'pull' && head.lines < (this.erased(wire) ?? Infinity)) pulls.push(p);
         if (verdict.do === 'diverged' && !diverged) diverged = p;
       }
       // a copy that holds lines no saved writer signature covers (its signed-points file is older than its store) asks a device that holds at least as much for a covering signed point now, instead of waiting
@@ -1269,6 +1304,7 @@ export class Replicator {
     const out = await this.queue(wire, async () => {
       const desc = this.#directory.describe(wire);
       if (!desc) throw new Error('unknown version');
+      if (this.#erased.has(wire.toString('hex'))) throw new Error('version-deleted');
       if (!desc.writer.equals(this.#ctx.crypto.self)) throw new Error('not-the-writer');
       const run = this.#ctx.runOf(wire);
       // (a conflicting announcement does not stop the version's own writer: first-wins kept ITS announcement, and a paired device must not be able to freeze the writer by contradicting it)
@@ -1324,6 +1360,7 @@ export class Replicator {
     const ctx = this.#ctx;
     if (!this.#directory.describe(wire)) return { state: 'unknown', reason: null, lines: 0, incarnation: 0 };
     const run = ctx.runOf(wire);
+    if (this.#erased.has(wire.toString('hex'))) return { state: 'in-sync', reason: 'deleted', lines: run.lastHead.lines, incarnation: run.lastHead.incarnation };
     const early = (state: VersionStatus['state'], reason: string): VersionStatus => ({ state, reason, lines: run.lastHead.lines, incarnation: run.lastHead.incarnation });
     const conflict = this.#directory.conflict?.(wire);
     if (conflict) return early('faulted', 'directory-conflict');

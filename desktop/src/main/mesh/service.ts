@@ -69,7 +69,7 @@ import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal, 
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
-import { moveHost } from './move-bridge';
+import { moveHost, type StartRefusal } from './move-bridge';
 import { activeMeshUi } from './active';
 import { stillPaired, WatchOpens } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
@@ -103,10 +103,15 @@ import { DeviceSeen } from './device-seen';
 import fs, { existsSync, renameSync } from 'fs';
 import { analyseLine, replyEndStep, type ReplyState } from './store/classify';
 import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
+import { Eraser, eraseFlag } from './version-erase';
+import type { MoveHostApp } from './move-bridge';
+import type { ChatStore } from './store';
+import { listSide } from './side-files/list';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { KIND_WHERE, parseWhere, whereBody } from './direct/where';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
+import { dropTurns } from '../chatsearch-index/index-store';
 import { LARGE_FILE_BYTES } from './files/large';
 import type { LargeRow } from './files/large-fetch';
 import { within } from './files/missing-words';
@@ -137,6 +142,8 @@ type MeshLog = (event: string, fields?: Record<string, string | number | boolean
 type ResetupResult = { ok: true } | { ok: false; reason: 'unknown-project' | 'not-needed' | 'folder-not-here' | 'folder-is-another-project' | 'not-running' | 'failed' };
 /** The longest device name a person may type (characters, before cleaning). */
 export const MAX_RENAME_CHARS = 120;
+/** A chat file written this recently may belong to a program the app did not start. WHY measured on the machine's clock: it is compared with a file's own time. */
+const FILE_QUIET_MS = 5 * 60_000;
 export interface MeshServiceOptions {
   /** This device's home folder (boot-hook.ts passes it: the mesh code itself never asks the system for it, tests/mesh/home-guard.test.ts). Needed by "copy this chat's project" to place a copy; without it that is off. */
   homeFolder?: string;
@@ -152,6 +159,15 @@ export interface MeshServiceOptions {
   projectWatch?: { debounceMs?: number; maxWaitMs?: number; budget?: number; pollMs?: number };
   userData: string;
   sealer: SecretSealer;
+  /** test seam: a kill at a named step of deleting a version */
+  eraseStep?: (name: string) => void;
+  /** test seam: the app's sessions, as deleting a version sees them */
+  sessions?: Pick<MoveHostApp, 'hasSession' | 'replyRunning' | 'messageWaiting' | 'endSession'>;
+  /** How long a chat file the app has no session for must have been left alone before a deletion may remove it (tests: 0). */
+  fileQuietMs?: number;
+  /** Where the older sync keeps its copies of chats, and the chat search index. Absent: there are none (tests). */
+  transcriptCopies?: () => Promise<string | null>;
+  searchDir?: string;
   testMode: boolean;
   /** `ws://host:port` of the relay, or undefined: no relay, no network. */
   relayUrl?: string;
@@ -709,7 +725,7 @@ export class MeshService {
     // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
     if (this.#halted) return;
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#registering.clear(); this.#mover?.stop(); this.#mover = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear(); this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#registering.clear(); this.#mover?.stop(); this.#mover = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear();
@@ -1107,6 +1123,7 @@ export class MeshService {
       // a removal can change a chat's host or what a device owes (a release on behalf of a removed owner): look at every chat again when the removed set changed
       if (this.#ctl && this.roster.removedIds().size !== this.#removedSeen) { this.#removedSeen = this.roster.removedIds().size; for (const c of await this.#ctl.chats()) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c)); }
       // a claim that waits for the host's copy to arrive here (it needs the lines, not just the host's word) is looked at again at every tick
+      for (const c of this.#erasing) this.eraseSoon(c);   // (copies and files that arrived since, and ones left in use)
       if (this.#hostChange) for (const c of [...this.#hostChange.waitingChats(), ...this.#hostWaiting]) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c));
       if (this.#removed) return;
       const r = await core.tick(this.now(), announce);
@@ -1219,7 +1236,8 @@ export class MeshService {
       // WHY the feed keeps the set id its versions were first derived from (join-sets.ts feedBase): after a join the set id changes, and a derived id that changed with it would give every chat a second version
       const feedBase = (await readFeedBase(this.dir)) ?? setId;
       await writeFeedBase(this.dir, feedBase);
-      const feed = new ChatFeed({ placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChatAndTell(c), onAppended: async (chat) => {
+      const eraser = this.makeEraser(store); await eraser.load(); this.#eraser = eraser;
+      const feed = new ChatFeed({ ignore: (f) => eraser.ignores(f), placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChatAndTell(c), onAppended: async (chat) => {
           // WHY a chat this device does NOT host speaks for its late lines (one writer per chat): its file may still grow after the seal (a stray write, a slow exit); the duty pass writes the release that keeps a real late message as a labelled side version. (A device that learned of the move from the log has no memory of handing the chat away, so the host entries decide.)
           // WHY the baseline is taken before the host check (2026-12-17): the first look at a chat can come before this device knows it runs it; a /rename written after that first look must still count as new.
           await this.customTitleBaseline(chat);
@@ -1229,7 +1247,7 @@ export class MeshService {
         }, binding: { chatOf: (f) => this.#chatFile.chatOf(f), fileFor: (c) => this.#chatFile.fileFor(c) }, hostedVersion: (chat) => this.hostedChild(chat) });
       this.#feed = feed; this.#feedAt = this.now();
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
-      this.bg('start copying chat files into the mesh store (the next scan tries again)', this.#recovery.then(() => feed.start()));
+      this.bg('start copying chat files into the mesh store (the next scan tries again)', this.#recovery.then(() => feed.start()).then(() => { this.#feedStarted = true; for (const c of this.#erasing) this.eraseSoon(c); }));
       // a "Continue in a new chat" that a kill interrupted is finished now (its journal says where it stopped)
     }
   }
@@ -1241,6 +1259,7 @@ export class MeshService {
     this.o.onChatsChange?.();
     const dec = await hc.decision(chat);
     this.#side?.changed(chat);
+    if (Object.keys(dec.control.flags).some((n) => n.startsWith('erase:'))) { this.#erasing.add(chat); this.eraseSoon(chat); }
     const mv = dec.versions[dec.main];
     // WHY a removed device stops here: it is in no Mesh any more, so nothing a paired device wrote may gate, end or place anything of its own.
     if (this.removedHere()) return;
@@ -1510,7 +1529,7 @@ export class MeshService {
     // WHY here, the one door every takeover passes (the strip, the Resume popup, the chip menu, "Continue without project files", a move asked for by another device): a device with no working Claude sign-in took the chat over and left it stalled at Claude's theme chooser. Refused before anything is written, so the chat stays where it was.
     const row = (await this.chats()).find((r) => r.chatId === chat);
     const signIn = row ? await moveHost()?.signInRefusal?.(row.runtime) : null;
-    if (signIn) throw new Error(`${signIn}: this device cannot run a Claude chat`);
+    if (signIn) throw new Error(`${signIn}: this device cannot run this chat`);
     const entry = await this.hostChange.takeOver(chat, o);
     this.#carry.set(chat, null);
     this.o.log('takeover-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9) });   // (INFO, ids cut short, no chat words)
@@ -1669,7 +1688,7 @@ export class MeshService {
       await this.noteStartFailed(chat, detail, from);
       return { ok: false, reason: 'cannot-start', detail };
     };
-    const refusalOf = (e: unknown): MoveRefusal => { const m = e instanceof Error ? e.message : ''; return m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : 'error'; };
+    const refusalOf = (e: unknown): MoveRefusal => { const m = e instanceof Error ? e.message : ''; return m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : m.startsWith('agy-') ? m.slice(0, m.indexOf(':')) as MoveRefusal : 'error'; };
     return {
       hostNow,
       runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
@@ -1785,7 +1804,7 @@ export class MeshService {
    * Everything that could refuse a talk-only start, asked BEFORE the chat is taken over (model here, signed in, scratch folder creatable): null = this device can start it; else the app's own named reason.
    * WHY before: after the takeover the chat is this device's; a refusal then would leave it running nowhere.
    */
-  async talkOnlyPreflight(chat: string): Promise<'chat-not-found' | 'model-missing' | 'signed-out' | 'claude-missing' | 'cannot-start' | 'project-missing' | null> {
+  async talkOnlyPreflight(chat: string): Promise<'chat-not-found' | StartRefusal | null> {
     const row = (await this.chats()).find((r) => r.chatId === chat);
     if (!row || row.deleted) return 'chat-not-found';
     const app = moveHost(); if (!app) return 'cannot-start';
@@ -1893,7 +1912,7 @@ export class MeshService {
     const rep = this.#rep; const store = this.#repStore; if (!rep || !store) return null;
     const child = await this.hostedChild(chat); let best: { local: Buffer; lines: number; mine: boolean } | null = null;
     for (const w of child ? [child] : rep.versions()) {
-      const d = rep.describe(w); if (!d || d.chatId !== chat) continue;
+      const d = rep.describe(w); if (!d || d.chatId !== chat || rep.erased(w) !== null) continue;
       let local: Buffer; try { local = await rep.localId(w); } catch { continue; /* benign: not set up here yet: it holds nothing to read */ }
       const lines = (await store.head(local)).lines; const mine = d.writer.equals(this.id.deviceId);
       if (lines && (!best || (mine && !best.mine) || (mine === best.mine && lines > best.lines))) best = { local, lines, mine };
@@ -2946,11 +2965,11 @@ export class MeshService {
   onLogStart(cb: () => void): () => void { this.#logStartListeners.add(cb); return () => { this.#logStartListeners.delete(cb); }; }
   onRecordChange(cb: (key: string) => void): () => void { this.#recordListeners.add(cb); return () => { this.#recordListeners.delete(cb); }; }
   /** "Resume conversation" on another version of a chat: it becomes a chat of its own on this device (version-resume.ts), and leaves the original's list. */
-  async resumeVersion(chat: string, version: string): Promise<{ ok: true; chat: string; cwd: string; runtime: 'claude-code' | 'native'; model: string | null } | { ok: false; why: 'chat-not-found' | 'project-missing' | 'not-here' }> {
+  async resumeVersion(chat: string, version: string): Promise<{ ok: true; chat: string; cwd: string; runtime: MeshChatKind; model: string | null } | { ok: false; why: 'chat-not-found' | 'project-missing' | 'not-here' }> {
     const row = (await this.chats(chat)).find((r) => r.chatId === chat);
     const v = row?.versions.find((x) => x.version === version);
     const root = this.o.chatRoots?.find((r) => r.runtime === row?.runtime);
-    if (!row || row.deleted || !v || version === row.mainVersion || !root || (row.runtime !== 'claude-code' && row.runtime !== 'native')) return { ok: false, why: 'chat-not-found' };
+    if (!row || row.deleted || !v || version === row.mainVersion || !root) return { ok: false, why: 'chat-not-found' };
     // never a half-arrived copy as if it were the whole
     if (v.lines === 0 || (v.behindBy > 0 && (v.state === 'pulling' || v.state === 'refilling'))) return { ok: false, why: 'not-here' };
     const cwd = (row.project ? await this.localProjectFolder(row.project) : null) ?? null;
@@ -2978,6 +2997,106 @@ export class MeshService {
     await this.flagChat(chat, doneFlag(version, v.lines), true);
     return { ok: true, chat: newChat, cwd, runtime: row.runtime, model };
   }
+  /** "Delete this version": marked for every device, then removed here (version-erase.ts). Never the chat's own copy. */
+  async deleteVersion(chat: string, version: string): Promise<{ ok: true } | { ok: false; why: 'chat-not-found' }> {
+    const row = (await this.chats(chat)).find((r) => r.chatId === chat);
+    const v = row?.versions.find((x) => x.version === version);
+    if (!row || !v || !row.mainVersion || version === row.mainVersion) return { ok: false, why: 'chat-not-found' };
+    // as long as any device says it is: what the card showed is the whole version, not only what has arrived here
+    const lines = this.rep.peerView(Buffer.from(version, 'hex')).reduce((m, p) => Math.max(m, p.lines), v.lines);
+    await this.flagChat(chat, eraseFlag(version, lines), true);
+    this.#erasing.add(chat);
+    await this.#eraser?.run(chat);
+    this.o.onChatsChange?.();
+    return { ok: true };
+  }
+  #eraser: Eraser | null = null;
+  readonly #erasing = new Set<string>();
+  private makeEraser(store: ChatStore): Eraser {
+    const roots = this.o.chatRoots ?? [];
+    const own = async (chat: string): Promise<string[]> => {
+      const p = splitChatId(chat); if (!p) return [];
+      const ids = new Set([p.id, ...this.localIdsOf(chat)]); const out = new Set<string>();
+      const root = roots.find((r) => r.runtime === p.runtime);
+      for (const dir of root ? await fs.promises.readdir(root.dir).catch(() => [] as string[] /* benign: no chats yet */) : []) for (const id of ids) {
+        const f = path.join(root!.dir, dir, `${id}.jsonl`);
+        if (await fs.promises.stat(f).then((st) => st.isFile(), () => false /* benign: not in this folder */)) out.add(f);
+      }
+      const bound = this.#chatFile.fileFor(chat); if (bound && fs.existsSync(bound)) out.add(bound);
+      return [...out];
+    };
+    return new Eraser({
+      dir: path.join(this.dir, 'erased'), seal: this.o.sealer, store, rep: this.#rep!, sideDir: path.join(this.dir, 'side'), log: this.o.log,
+      flags: async (chat) => Object.fromEntries(Object.entries((await this.hostChange.decision(chat)).control.flags).map(([k, v]) => [k, !!v])),
+      setFlag: (chat, name, on) => this.flagChat(chat, name, on),
+      main: async (chat) => {
+        const row = (await this.chats(chat)).find((r) => r.chatId === chat); const dec = await this.hostChange.decision(chat);
+        const mv = dec.versions[dec.main];
+        const here = (v: ChatRow['versions'][number]): boolean => v.state !== 'not-copied-yet' && v.behindBy === 0;
+        const main = row?.versions.find((x) => x.version === row.mainVersion);
+        return {
+          settled: !!row && row.state !== 'checking' && !mv?.pending,
+          version: main && here(main) ? main.version : null,
+          complete: !!row && row.versions.every(here),
+          names: (v) => {
+            const desc = this.#rep?.describe(Buffer.from(v, 'hex')); if (!desc) return false;
+            // only the copy the takeover itself made: "anything its device wrote" would include a version being deleted
+            return !!mv?.hostEntry && !!desc.token?.endsWith(`:${mv.hostEntry}`);
+          },
+        };
+      },
+      chatFiles: own,
+      backupFiles: async (chat) => {
+        const p = splitChatId(chat); const base = await this.o.transcriptCopies?.(); const lane = p?.runtime === 'claude-code' ? 'claude' : p?.runtime === 'native' ? 'native' : null;
+        if (!p) return [];
+        const ids = [p.id, ...this.localIdsOf(chat)]; const out: string[] = [];
+        const list = (dir: string): Promise<string[]> => fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no copies */);
+        // older files set aside when a chat moved here (become-host.ts)
+        for (const f of await list(path.join(this.dir, 'replaced'))) if (ids.some((id) => f.startsWith(`${id}.`))) out.push(path.join(this.dir, 'replaced', f));
+        if (!base || !lane) return out;
+        const root = path.join(base, lane, 'transcripts');
+        for (const key of await list(root)) for (const f of await list(path.join(root, key))) if (ids.some((id) => f === `${id}.jsonl` || f.startsWith(`${id}.jsonl.diverged-`))) out.push(path.join(root, key, f));
+        return out;
+      },
+      forgetSearch: async (chat, texts, reread) => {
+        const p = splitChatId(chat);
+        return !p || !this.o.searchDir || dropTurns(this.o.searchDir, new Set([p.id, ...this.localIdsOf(chat)]), texts, reread);
+      },
+      sideFiles: async (chat, file) => new Map([...(await listSide({ chat, roots, file })).list].map(([k, f]) => [k, f.file])),
+      helperFiles: async (chat, ids) => {
+        const out = new Map<string, string>(); const p = splitChatId(chat); const root = p?.runtime === 'native' ? roots.find((r) => r.runtime === 'native') : undefined;
+        if (!root) return out;
+        const list = (dir: string): Promise<string[]> => fs.promises.readdir(dir).catch(() => [] as string[] /* benign: not a folder */);
+        for (const slug of await list(root.dir)) for (const sub of ['', 'specialist-reports']) for (const f of await list(path.join(root.dir, slug, sub))) {
+          if (ids.has(f.split('.')[0])) out.set(`${sub ? 'report' : 'helper'}/${f}`, path.join(root.dir, slug, sub, f));
+        }
+        return out;
+      },
+      forgetSide: async (chat, keys) => { if (!this.#side) return false; await this.#side.forget(chat, keys); return true; },
+      session: async (chat) => {
+        const app = this.o.sessions ?? moveHost(); if (!app?.hasSession(chat)) return null;
+        const dec = await this.hostChange.decision(chat); const host = dec.versions[dec.main]?.host; const self = toHex(this.id.deviceId);
+        const elsewhere = typeof host === 'string' && host !== 'pending' && host !== self;
+        return {
+          losing: elsewhere || this.#oldSession.has(chat), file: this.#chatFile.fileFor(chat), working: app.replyRunning(chat) || app.messageWaiting(chat),
+          // the same end and watch tab as a chat that moved away (move-follow.ts)
+          end: async () => {
+            const ended = await app.endSession(chat); this.#oldSession.delete(chat);
+            if (elsewhere && ended.sessionId !== undefined) await this.#watchOpens?.open(chat, ended.windowId, ended.sessionId);
+          },
+        };
+      },
+      quietMs: this.o.fileQuietMs ?? FILE_QUIET_MS,
+      catchUp: async () => { await this.#feed?.poke(); },
+      refollow: (chat) => this.#feed?.refollow(chat), step: this.o.eraseStep,
+    });
+  }
+  /** Apply a chat's deletions, once the feed has started (a file must be read before anything is judged unwanted). */
+  private eraseSoon(chat: string): void {
+    if (!this.#eraser || (this.o.chatRoots?.length && !this.#feedStarted)) return;
+    this.bg('delete another version of a chat (tried again shortly)', this.#eraser.run(chat));
+  }
+  #feedStarted = false;
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
   /** The one name the chat has on every device, or null when it has none. */
   async nameOfChat(chatId: string): Promise<{ title: string; renamed: boolean; at: number } | null> {

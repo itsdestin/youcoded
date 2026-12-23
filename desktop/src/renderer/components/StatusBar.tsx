@@ -771,8 +771,7 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
       ))}
 
       {/* Mesh device chip: DIRECTLY right of the model chip (Destin, watching deck W-1/W-2), phone and computer. Draws nothing unless the Mesh is on and this device is paired. */}
-      {/* Not for Antigravity: the chip moves chats, and these cannot move between devices yet. */}
-      {runtime !== 'antigravity' && <MeshDeviceChipGate sessionId={sessionId ?? null} />}
+      <MeshDeviceChipGate sessionId={sessionId ?? null} runtime={runtime} />
 
       {/* Fast mode is a Claude Code toggle read from the app-wide model-modes
           file — nothing in a native session honours it, so rendering it there

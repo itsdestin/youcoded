@@ -2,6 +2,8 @@
 // One button however many versions there are, so the card's row of buttons does not grow.
 // WHY nothing here without `fact.secondVersions`: the engine must not send it before the reader can open "which copy", or the reader would
 // show the main copy under the words "outdated copy". Resume and delete each appear only when the host has that method.
+import { kindOfChatId, phoneCannotRun } from '../../../shared/mesh-chat-kind';
+import { deviceNoun } from '../../platform';
 import { useState } from 'react';
 import { Button, Dialog, OneJobCard, OneJobText, Tooltip } from '../ui';
 import SessionPreviewPane from '../SessionPreviewPane';
@@ -52,8 +54,7 @@ export function SecondVersion({ versions, chatId, provider, id, title, name }: P
     if (r.resume) window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: { claudeSessionId: r.sessionId, projectSlug: r.resume.projectSlug, projectPath: r.resume.projectPath, provider: r.resume.provider, binding: r.resume.binding } }));
     return { ok: true };
   };
-  // Antigravity keeps its chats in its own form, which cannot yet be written from a copy
-  const resume = bridge?.resumeSecondVersion && !chatId.startsWith('antigravity:') ? (v: MeshSecondVersion) => void act(v, resumeAndOpen) : null;
+  const resume = bridge?.resumeSecondVersion && !phoneCannotRun(deviceNoun(), kindOfChatId(chatId)) ? (v: MeshSecondVersion) => void act(v, resumeAndOpen) : null;
   const ask = bridge?.deleteSecondVersion ? (v: MeshSecondVersion) => { setFailure(null); setDeleting(v); } : null;
   const failed = failure && <FailureNotice failure={failure} onReport={() => setReport(true)} />;
 

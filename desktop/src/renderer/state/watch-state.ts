@@ -28,7 +28,7 @@ export interface WatchState {
   refused?: { what: string; reason: string };
   /** Destin, watching deck W-13: full parity. The chat's own numbers as the device RUNNING it reads them; absent until the first set arrives and while that device is unreachable. */
   status?: WatchStatus;
-  /** True for a chat that cannot move to another device yet: no "Continue here". */
+  /** True for a chat this device cannot run (an Antigravity chat on a phone): no "Continue here". */
   stays?: true;
 }
 /** What the status bar draws for a chat, from the device running it (same fields the bar reads for a local chat). */

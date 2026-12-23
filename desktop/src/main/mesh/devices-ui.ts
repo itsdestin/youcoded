@@ -6,6 +6,7 @@
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
 // the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
+import { erasedUpTo } from './version-erase';
 import { stillListed } from './version-done';
 import { toHex } from './crypto/bytes';
 import { deviceIdFor } from './crypto/identity';
@@ -22,7 +23,7 @@ import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
 import { moveHost } from './move-bridge';
 import { log } from '../logger';
-import { kindOfChatId, providerOfKind, type MeshChatKind, canMove, byKind } from '../../shared/mesh-chat-kind';
+import { kindOfChatId, providerOfKind, type MeshChatKind, byKind } from '../../shared/mesh-chat-kind';
 import { defaultProjectFolder } from './transcript-place';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -357,7 +358,7 @@ export class MeshDevicesUi {
       const row = rows.find((r) => r.chatId === f.chatId);
       const others: NonNullable<typeof row>['versions'] = [];
       for (const v of row?.mainVersion ? row.versions : []) {
-        if (v.version !== row!.mainVersion && v.lines > 0 && (await stillListed(row!.flags, row!.runtime, v, (from, to) => svc.chatLines(v.version, from, to)))) others.push(v);
+        if (v.version !== row!.mainVersion && v.lines > 0 && erasedUpTo(row!.flags, v.version) === null && (await stillListed(row!.flags, row!.runtime, v, (from, to) => svc.chatLines(v.version, from, to)))) others.push(v);
       }
       if (others.length) f.secondVersions = others.map((v) => ({ version: v.version, ...(v.writerName ? { deviceName: v.writerName } : {}) }));
     }
@@ -496,8 +497,6 @@ export class MeshDevicesUi {
       chatId = svc.chatOfVersion(version) ?? undefined;
     }
     if (!chatId) return fail('chat-not-found');
-    // WHY refused: an Antigravity chat does not move between devices yet, and no screen offers it. This is the lock behind that.
-    if (!canMove(kindOfChatId(chatId))) return fail('error');
     if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
@@ -543,7 +542,8 @@ export class MeshDevicesUi {
         if (m.startsWith('chat-too-big')) return fail('chat-too-big');
         if (m.startsWith('signed-out')) return fail('signed-out');
         if (m.startsWith('claude-missing')) return fail('claude-missing');
-        return fail('error');
+        const agy = /^agy-(?:missing|signed-out|notice)(?=:)/.exec(m)?.[0] as MeshFailure['reason'] | undefined;
+        return fail(agy ?? 'error');
       }
     }
     if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);
@@ -567,6 +567,12 @@ export class MeshDevicesUi {
     const own = builtIn ? await svc.bindingHere(chatId, pick) : null;
     const resume = f && cwd ? { projectSlug: defaultProjectFolder(f.runtime, cwd)!, projectPath: cwd, provider: providerOfKind(f.runtime), model: f.model, ...(own?.state === 'ok' ? { binding: own.binding } : {}) } : undefined;
     return { ok: true, sessionId, ...(resume ? { resume } : {}) };
+  }
+
+  /** "Delete this version". */
+  async deleteSecondVersion(chatId: string, version: string): Promise<MeshAck> {
+    const r = await this.#svc.deleteVersion(chatId, version);
+    return r.ok ? { ok: true } : { ok: false, failure: { reason: r.why } };
   }
 
   /** "Resume conversation" on another version: the new chat, and what the window needs to open it. */
@@ -663,7 +669,6 @@ export class MeshDevicesUi {
     if (!chat && req.version && /^[0-9a-f]{2,128}$/.test(req.version)) chat = svc.chatOfVersion(req.version);
     if (!chat && req.sessionId) chat = meshHost()?.chatIdForSession(req.sessionId);
     if (!chat) return { failure: { reason: 'chat-not-found' } };
-    if (!canMove(kindOfChatId(chat))) return { failure: { reason: 'error' } };   // (no screen offers it: see continueHereNow)
     const online = await svc.devicesOnline();
     const target = this.rows(new Set(online)).rows.find((r) => r.id === req.to);
     if (!target || (target.isThis && !allowSelf) || target.pending) return { failure: { reason: 'not-an-active-device' } };
@@ -691,7 +696,7 @@ export class MeshDevicesUi {
     // WHY a sign-in check when the chat would come HERE (DECISIONS §4: missing sign-in is one of the two stop-and-ask cases): taking the chat over without a working sign-in left it stuck at Claude's theme chooser (two-computer test, step 7). The engine's own start check already knows; only its "signed-out" answer is used here (the project and model cases have their own screens).
     if (!refuses && !replyRunning && t.target.isThis && row?.hostDevice !== this.#svc.status().deviceId && !projectMissingHere) {
       const why = await this.#svc.talkOnlyPreflight(t.chat).catch(() => null /* benign: a failed check claims nothing; the takeover's own checks still run */);
-      if (why === 'signed-out' || why === 'claude-missing') refuses = why;
+      if (why === 'signed-out' || why === 'claude-missing' || why?.startsWith('agy-')) refuses = why;
       else if (row?.runtime === 'native' && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
     }
     return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
@@ -876,7 +881,7 @@ function moveFailure(reason: string, detail?: string): MeshFailure {
     case 'offline': return { reason: 'device-offline' };
     case 'no-answer': return { reason: 'no-answer' };
     case 'busy': return { reason: 'target-busy' };
-    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': return { reason };
+    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': case 'agy-missing': case 'agy-signed-out': case 'agy-notice': return { reason };
     case 'cannot-start': return { reason, ...(detail ? { detail } : {}) };
     case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': case 'chat-arriving': return { reason };
     default: return { reason: 'error' };

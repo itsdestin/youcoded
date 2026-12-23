@@ -39,7 +39,7 @@ export class Virtual implements Clock {
   }
 }
 
-export interface SDev { name: string; dir: string; home: string; claudeDir: string; nativeDir: string; carrier: MemoryCarrier; svc: MeshService }
+export interface SDev { name: string; dir: string; home: string; claudeDir: string; nativeDir: string; agyDir: string; carrier: MemoryCarrier; svc: MeshService }
 
 const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
 
@@ -70,12 +70,13 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
     const dir = dirs[n];
     const claudeDir = path.join(dir, 'home', '.claude', 'projects');
     const nativeDir = path.join(dir, 'home', '.youcoded', 'sessions');
-    fs.mkdirSync(claudeDir, { recursive: true }); fs.mkdirSync(nativeDir, { recursive: true });
+    const agyDir = path.join(dir, 'home', '.youcoded', 'antigravity-sessions');
+    fs.mkdirSync(claudeDir, { recursive: true }); fs.mkdirSync(nativeDir, { recursive: true }); fs.mkdirSync(agyDir, { recursive: true });
     const carrier = hub.carrier(n);                       // a restart is a NEW connection: its limit counters start again
     if (o.relay !== false && !o.real) carrier.rules = { now: () => clock.now(), timer: (fn, ms) => { clock.setTimeout(fn, ms); } };
     const svc = new MeshService({
       userData: dir, sealer: insecureTestSealer({ testMode: true }), testMode: true, deviceName: n, platform: 'linux', log: (e, f) => logs.push(`${n} ${e} ${JSON.stringify(f ?? {})}`),
-      carrier, ...(o.real ? {} : { clock }), replicator: true, chatRoots: [{ runtime: 'claude-code', dir: claudeDir }, { runtime: 'native', dir: nativeDir }], feedWatch: o.feedWatch ?? false,
+      carrier, ...(o.real ? {} : { clock }), replicator: true, chatRoots: [{ runtime: 'claude-code', dir: claudeDir }, { runtime: 'native', dir: nativeDir }, { runtime: 'antigravity', dir: agyDir }], feedWatch: o.feedWatch ?? false,
       ...(o.files ? { files: { env: { YOUCODED_MESH_FILES: '1' } } } : {}),
       ...(o.direct ? { direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'], tell: o.direct === 'told' } } : {}),
       ...(o.keepers?.includes(n) ? { keeper: true } : {}),
@@ -86,7 +87,7 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
     await svc.start();
     carrier.deviceHex = svc.status().deviceId;           // the relay stamps the sender's id on live frames; the world does it from the identity the service just made
     carrier.announcePresence();                          // the relay tells the others a device came on
-    const d = { name: n, dir, home: path.join(dir, 'home'), claudeDir, nativeDir, carrier, svc };
+    const d = { name: n, dir, home: path.join(dir, 'home'), claudeDir, nativeDir, agyDir, carrier, svc };
     devs[n] = d;
     return d;
   }

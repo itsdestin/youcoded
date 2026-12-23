@@ -25,14 +25,15 @@ export async function clearForkFiles(fs: Fs, work: string): Promise<void> {
 }
 
 /** Steps 1 to 3 of the crash table: work folder, meta, the verified prefix (index records, bodies), checkpoint, then the one atomic rename into versions/. The parent `st` is only read. */
-export async function buildFork(e: ForkEnv, st: VState, ck: string, fromLine: number): Promise<void> {
+/** `as`: build the same id again, shorter, under `dest` and with its own parent (erase.ts). */
+export async function buildFork(e: ForkEnv, st: VState, ck: string, fromLine: number, as?: { dest: string; parent: string | null }): Promise<void> {
   const { fs } = e;
   // step 1: a fresh work folder. WHY under forks/<childhex> (basename = the final key): every envelope and tag of the child is sealed with the folder name, so the work folder must carry the final name.
   const forks = nodePath.join(e.root, 'forks'); const work = nodePath.join(forks, ck);
   await mkdirDurable(fs, work);
   await clearForkFiles(fs, work);
   // step 2: meta (two copies), then the verified prefix. Each line is read WITH its chain check, so a rotted line stops the fork instead of being copied.
-  const meta = { format: 1, chatId: st.meta.chatId, runtime: st.meta.runtime, parent: st.key, createdMs: e.now };
+  const meta = { format: 1, chatId: st.meta.chatId, runtime: st.meta.runtime, parent: as ? as.parent : st.key, createdMs: e.now };
   await writeSideFor(fs, nodePath.join(work, 'meta.json'), { role: 'meta', key: ck }, meta); // DESTRUCTIVE-OK(verified-record): a NEW file in a work folder that was just emptied
   await writeSideFor(fs, nodePath.join(work, 'meta.copy'), { role: 'meta', key: ck }, meta); // DESTRUCTIVE-OK(verified-record): a NEW file in a work folder that was just emptied
   const xf = await fs.open(e.ixPath(work), { create: true });
@@ -63,10 +64,11 @@ export async function buildFork(e: ForkEnv, st: VState, ck: string, fromLine: nu
   await writeCheckpoint(fs, work, { count: fromLine, stamp: e.stamp, staleBad: null, h: lastRec ? lastRec.h : Buffer.from(st.seeds.raw), c: lastRec ? lastRec.c : Buffer.from(st.seeds.conversation) });
   await fs.fsyncDir(work); await fs.fsyncDir(forks);
   // step 3: the one atomic step that makes the child exist
-  await mkdirDurable(fs, nodePath.join(e.root, 'versions'));
+  const dest = as?.dest ?? nodePath.join(e.root, 'versions', ck);
+  await mkdirDurable(fs, nodePath.dirname(dest));
   // DESTRUCTIVE-OK(kept-copy-first): the target does not exist (checked by the caller, and nothing else writes under the store lock)
-  await fs.rename(work, nodePath.join(e.root, 'versions', ck));
-  await fs.fsyncDir(nodePath.join(e.root, 'versions')); await fs.fsyncDir(forks);
+  await fs.rename(work, dest);
+  await fs.fsyncDir(nodePath.dirname(dest)); await fs.fsyncDir(forks);
 }
 
 /**

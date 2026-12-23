@@ -84,6 +84,7 @@ export interface MeshFailure {
     | 'model-missing'     // the other device does not have the chat's model
     | 'signed-out'        // the other device is not signed in for this chat
     | 'claude-missing'    // Claude Code is not installed on the device that would run it
+    | 'agy-missing' | 'agy-signed-out' | 'agy-notice' // Antigravity is not installed, not signed in, or its notice is not accepted on the device that would run it
     | 'cannot-start'      // the other device cannot start this kind of chat by itself
     | 'already-here'      // this device already runs the chat
     | 'chat-arriving'     // the chat's lines are still arriving on this device, so it cannot be taken over yet
@@ -221,7 +222,7 @@ export interface MeshSecondVersion { version: string; deviceName?: string; updat
  */
 /** A message typed on this device for a chat that left it before the message went. */
 export interface MeshUnsentRow { id: string; /** what the row shows */ content: string; /** what would be sent */ text: string; attachments: string[]; timestamp: number; uncertain?: true }
-export interface MeshResumeVersionRequest { chatId: string; version: string }
+interface MeshResumeVersionRequest { chatId: string; version: string }
 export interface MeshUnsentRequest { version: string; /** forget this one */ drop?: string }
 
 export interface MeshChatFact {
@@ -398,6 +399,7 @@ export interface MeshChannelTypes {
   'mesh:continue-here': { request: MeshContinueRequest; response: MeshContinueResult };
   'mesh:unsent': { request: MeshUnsentRequest; response: MeshUnsentRow[] };
   'mesh:resume-second-version': { request: MeshResumeVersionRequest; response: MeshContinueResult };
+  'mesh:delete-second-version': { request: MeshResumeVersionRequest; response: MeshAck };
   'mesh:move-facts': { request: MeshMoveRequest; response: MeshMoveFactsResult };
   'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };

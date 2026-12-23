@@ -2,7 +2,7 @@
 // Kept outside mesh/ for the same reason mesh-host-app.ts is: the Mesh must not import the session manager. Everything here is a thin translation to code the app already has.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { MoveHostApp } from './mesh/move-bridge';
+import type { MoveHostApp, SignInRefusal } from './mesh/move-bridge';
 import { meshHost } from './mesh/watch/app-bridge';
 import { resolveChatModel, type HostModels } from './host-models';
 import type { ModelBinding } from '../shared/provider-types';
@@ -40,6 +40,8 @@ export interface MoveHostDeps {
   startWhy?(conversationId: string): string | undefined;
   /** The account's sign-in state ('signed-in' | 'signed-out' | 'not-installed' | 'unknown'). */
   claudeSignIn(): Promise<string>;
+  /** Can Antigravity run here right now? Null = yes, or nothing says it cannot. */
+  antigravityRefusal?(): Promise<Extract<SignInRefusal, `agy-${string}`> | null>;
 }
 
 /**
@@ -55,9 +57,10 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
   const sessionOf = (chat: string): string | null => meshHost()?.sessionIdForChat(chat) ?? null;
   const failures = new Map<string, string>();
   // WHY one function for both the start check and the takeover (two-computer run 3: three different routes took a chat over on a device with no Claude sign-in): the assistant's own providers carry their own sign-in, so only a Claude chat is asked.
-  const signInRefusal = async (runtime: MeshChatKind): Promise<'signed-out' | 'claude-missing' | null> => {
-    // (the assistant's providers are checked by the model match; Antigravity's sign-in when agy starts)
-    if (byKind(runtime, { 'claude-code': false, native: true, antigravity: true })) return null;
+  const signInRefusal = async (runtime: MeshChatKind): Promise<SignInRefusal | null> => {
+    // (the assistant's providers are checked by the model match)
+    if (byKind(runtime, { 'claude-code': false, native: true, antigravity: false })) return null;
+    if (byKind(runtime, { 'claude-code': false, native: false, antigravity: true })) return (await d.antigravityRefusal?.()) ?? null;
     const state = await d.claudeSignIn();
     // WHY two answers: "not signed in" with a Sign in button is untrue when Claude Code is not there at all
     if (state === 'not-installed') return 'claude-missing';
@@ -84,6 +87,8 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     async canStart(a) {
       // WHY the sign-in question comes FIRST (two-computer run 4: with the app's hook relay missing, a device with no sign-in was told "cannot start this kind of chat" and never the real reason): an unsigned device always gets the sign-in answer.
       { const signed = await signInRefusal(a.runtime); if (signed) return signed; }
+      // (agy's tools cannot be switched off, so it has no way to talk without the files)
+      if (a.talkOnly && byKind(a.runtime, { 'claude-code': false, native: false, antigravity: true })) return 'cannot-start';
       // WHY a talk-only start skips this: it is the one start that is MEANT to run without the project folder (in a scratch folder, no tools).
       // WHY a talk-only check includes the scratch folder: it must be creatable BEFORE the chat is taken over, or the start would fail afterwards.
       if (a.talkOnly) { try { if (!d.talkOnlyDir) return 'cannot-start'; await d.talkOnlyDir(a.chat); } catch { return 'cannot-start'; /* benign: no scratch folder = this device cannot start it; named, nothing changed */ } }
@@ -117,7 +122,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
         if (!a.cwd) return failed('This chat has no project folder on this device.');
         try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return failed(`Not a folder: ${a.cwd}`); } catch (e) { return failed(e instanceof Error ? e.message : String(e)); /* benign: the folder is gone; the cause goes to the caller */ }
       }
-      if (a.talkOnly && byKind(a.runtime, { 'claude-code': false, native: false, antigravity: true })) return failed('Antigravity cannot run without files.'); // agy cannot run without files
+      if (a.talkOnly && byKind(a.runtime, { 'claude-code': false, native: false, antigravity: true })) return failed('Antigravity cannot run without files.');
       const picked = resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model, a.provider);
       if (!picked.ok) return failed(`This device no longer has the chat's model (${a.model ?? 'unknown'}).`); // the device lost the model between the check and the start: the chat stays this device's and starts when someone opens it
       const provider = providerOfKind(kindOfChatId(a.chat));

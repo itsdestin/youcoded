@@ -4,6 +4,8 @@ import type { MeshFailure } from '../../../shared/mesh-devices-types';
 import { announce } from '../../utils/announce';
 import { reportFailure } from '../../utils/report-failure';
 import { startSignIn } from '../../state/provider-sign-in-store';
+import { installWithAgyNotice } from '../../state/agy-notice';
+import { AGY_INSTALL_FAILED, AGY_INSTALL_PAGE } from '../../hooks/useAgyInstall';
 import { failureWords } from './mesh-words';
 import { showChatHere } from './project-copy-actions';
 import { showWhereItRuns, type Words } from './start-failed';
@@ -15,6 +17,16 @@ async function startAgain(chat: string, where: string): Promise<void> {
     if (!r) return;
     if (r.ok) void showChatHere(chat); else reportContinueFailure(r.failure, where);
   } catch (cause) { reportFailure({ what: 'start this chat on this device', cause, where, show: 'toast' }); }
+}
+
+/** The Antigravity card's own button: Install where YouCoded can install it here, else Google's page. */
+async function offerAgyInstall(): Promise<void> {
+  const here = await window.claude.antigravity?.status().then((s) => s.installHere === true, () => false /* benign: Google's page is offered */);
+  const install = async (): Promise<void> => {
+    const r = await installWithAgyNotice(() => {}).catch((cause: unknown) => ({ success: false as const, error: cause instanceof Error ? cause.message : '' }));
+    if (r !== 'declined' && !r.success) announce(`${AGY_INSTALL_FAILED} ${r.error ?? ''}`.trim(), { tone: 'error', untilClosed: true, action: { label: 'Try again', onClick: () => { void install(); } } });
+  };
+  announce('Antigravity is not installed', { tone: 'error', untilClosed: true, action: here ? { label: 'Install Antigravity', onClick: () => { void install(); } } : { label: 'Open install page', onClick: () => { void window.claude.shell.openExternal(AGY_INSTALL_PAGE); } } });
 }
 
 export function reportContinueFailure(failure: MeshFailure, where: string, o: { retry?: () => void; words?: Words } = {}): void {
@@ -30,6 +42,12 @@ export function reportContinueFailure(failure: MeshFailure, where: string, o: { 
     announce('Claude Code is not installed', { tone: 'error', untilClosed: true, action: { label: 'Install Claude Code', onClick: () => { void (window as any).claude?.claudeCode?.install?.(); } } });
     return;
   }
+  // Antigravity's own buttons, where this device is the one that lacks something (its notice has only the sentence)
+  if (failure.reason === 'agy-signed-out') {
+    announce('Antigravity is not signed in', { tone: 'error', untilClosed: true, action: { label: 'Sign in with Google', onClick: () => { void startSignIn('antigravity'); } } });
+    return;
+  }
+  if (failure.reason === 'agy-missing') { void offerAgyInstall(); return; }
   const w = failureWords(failure);
   const stayed = failure.stayed;
   // WHY a button that stays: the chat is on this device with nothing running, so the person needs a way to try again that they can see
