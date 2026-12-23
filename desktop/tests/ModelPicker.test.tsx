@@ -7,8 +7,8 @@ import { installFiringIntersectionObserver } from './helpers/firing-intersection
 import { REVEAL_CHUNK } from '../src/renderer/hooks/use-chunked-reveal';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
-// A failed provider load must not say "You have not set up any model providers": a swallowed error
-// leaves no rows, and a native-only picker would offer "Add provider" to someone who has them.
+// A failed provider load must not say "Choose how answers are powered": a swallowed error
+// leaves no rows, and a native-only picker would offer a first-time choice to someone who has them.
 describe('ModelPicker — a failed provider load is not "no providers set up"', () => {
   function bridge(list: ReturnType<typeof vi.fn>, catalog: ReturnType<typeof vi.fn>) {
     (globalThis as any).window.claude = {
@@ -34,7 +34,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await openPanel();
 
     expect(await screen.findByText(/couldn.t load your models/i)).toBeInTheDocument();
-    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    expect(screen.queryByText('Choose how answers are powered')).toBeNull();
     expect(screen.queryByText(/Error invoking remote method/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
@@ -48,7 +48,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await openPanel();
 
     expect(await screen.findByText(/couldn.t load your models/i)).toBeInTheDocument();
-    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    expect(screen.queryByText('Choose how answers are powered')).toBeNull();
   });
 
   it('a model app on this computer with no models is not told to come back online', async () => {
@@ -73,7 +73,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await openPanel();
 
     expect(await screen.findByText(/provider is saved, but its list of models could not be loaded/i)).toBeInTheDocument();
-    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    expect(screen.queryByText('Choose how answers are powered')).toBeNull();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
@@ -128,7 +128,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await openPanel();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('You have not set up any model providers.')).toBeInTheDocument();
+    expect(await screen.findByText('Choose how answers are powered')).toBeInTheDocument();
   });
 
   // The first load runs with the panel closed, and only an open re-asked — so a read lost
@@ -142,7 +142,7 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     await act(async () => { window.dispatchEvent(new Event(REMOTE_RECONNECTED_EVENT)); });
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     await openPanel();
-    expect(await screen.findByText('You have not set up any model providers.')).toBeInTheDocument();
+    expect(await screen.findByText('Choose how answers are powered')).toBeInTheDocument();
   });
 });
 
@@ -989,7 +989,7 @@ describe('ModelPicker — pickers that choose for the computer keep native model
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
     await waitFor(() => expect((window.claude.providers.catalog as any).mock.calls.length).toBeGreaterThan(0));
     expect(await screen.findByText('These models can only be chosen on your computer.')).toBeInTheDocument();
-    expect(screen.queryByText(/not set up any model providers/)).toBeNull();
+    expect(screen.queryByText(/Choose how answers are powered/)).toBeNull();
   });
 
   it('a saved native model this screen does not list shows its friendly name, not the bare id', async () => {

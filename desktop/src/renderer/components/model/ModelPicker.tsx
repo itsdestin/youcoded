@@ -570,7 +570,7 @@ export default function ModelPicker({
     return out;
   }, [providers, catalog, includeClaude, includeNative, includeAntigravity, includeTerminal, claudeStatus]);
 
-  // Not the terminal: it must not hide "You have not set up any model providers".
+  // Not the terminal: it must not hide "Choose how answers are powered".
   const anyPickable = useMemo(() => entries.some((e) => !e.unavailable && e.choice.runtime !== 'shell'), [entries]);
   /** A provider is ready but returned no models (offline setup). */
   const emptyProviders = useMemo(
@@ -905,7 +905,8 @@ export default function ModelPicker({
                   )}
                   {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && !keySavedNoModels && (
                     <div className="px-4 py-4 text-center space-y-2.5">
-                      <p className="text-xs text-fg-muted leading-relaxed">You have not set up any model providers.</p>
+                      <p className="text-xs text-fg leading-relaxed">Choose how answers are powered</p>
+                      <p className="text-2xs text-fg-muted leading-relaxed">A plan you already pay for, pay as you go, or free on your computer.</p>
                       <Button
                         variant="primary"
                         size="sm"
@@ -915,7 +916,7 @@ export default function ModelPicker({
                           else window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
                         }}
                       >
-                        Add provider
+                        Choose
                       </Button>
                     </div>
                   )}
