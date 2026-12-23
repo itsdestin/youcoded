@@ -946,6 +946,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useRemeasureOnFontOrWidth(inputRef, autoResize);   // a box measured in a stand-in font kept the wrong height
 
   const send = useCallback((force = false) => {
+    // The recording attaches only once it is saved and written out; sending now would leave it behind.
+    if (recordingRef.current) return;
     // Read directly from the DOM element to avoid stale-closure races
     // where paste + immediate Enter outrun React's render cycle
     const currentText = inputRef.current?.value ?? text;
@@ -984,6 +986,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   // The phone's terminal view: the line goes straight into the terminal, with no bubble.
   const sendFromTerminalView = () => {
+    if (recordingRef.current) return; // as send()
     // Ask canSend first: over remote access session:input is refused while the connection is down, and clearing the box
     // then loses the words (R2).
     if (window.claude.session.canSend?.() === false) {
@@ -1409,7 +1412,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             type="submit"
             size="icon"
             aria-label="Send message"
-            disabled={disabled || sendBlocked || (!minimal && !text.trim() && attachments.length === 0)}
+            disabled={disabled || sendBlocked || recording || (!minimal && !text.trim() && attachments.length === 0)}
             className="shrink-0 disabled:opacity-30"
           >
             <svg className="w-4 h-4 text-on-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

@@ -8,6 +8,9 @@ import { SkillProvider } from '../src/renderer/state/skill-context';
 import InputBar from '../src/renderer/components/InputBar';
 import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
+import * as recorder from '../src/renderer/recording/useRecorder';
+
+let recordingPhase: 'idle' | 'recording' | 'saving' = 'idle';
 
 let send: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -80,5 +83,34 @@ describe('editing keys after the box lost focus', () => {
     fireEvent.pointerDown(box(), { pointerType: 'mouse' });
     act(() => { vi.advanceTimersByTime(2000); });
     expect(document.activeElement).toBe(box());
+  });
+});
+
+describe('sending while a recording is being made', () => {
+  beforeEach(() => {
+    vi.spyOn(recorder, 'useRecorder').mockImplementation(() => ({ available: true, phase: recordingPhase, level: 0, seconds: 1, micSilent: false, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }));
+  });
+
+  for (const phase of ['recording', 'saving'] as const) {
+    it(`holds Enter and the Send button while ${phase}, keeping the words`, () => {
+      recordingPhase = phase;
+      render(bar());
+      type('about the meeting');
+      fireEvent.keyDown(box(), { key: 'Enter' });
+      unfocus(); press({ key: 'Enter' });
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+      expect(send).not.toHaveBeenCalled();
+      expect(box().value).toBe('about the meeting');
+    });
+  }
+
+  it('holds the phone terminal send too', () => {
+    recordingPhase = 'saving';
+    render(bar({ minimal: true, provider: 'claude' }));
+    type('ls');
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    fireEvent.submit(box().closest('form')!);
+    expect((window as any).claude.session.sendInput).not.toHaveBeenCalled();
+    expect(box().value).toBe('ls');
   });
 });
