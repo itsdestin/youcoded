@@ -51,11 +51,35 @@ export function recoveryDraftIds(prefix: string): string[] {
   return [...keys].filter((k) => k.startsWith(full)).map((k) => k.slice(full.length));
 }
 
+// Which composer drafts were emptied on purpose (sent, erased, moved), so a box still holding a copy can tell that
+// from a copy storage lost. Holds no words, and sits outside PREFIX so it is never evicted along with the drafts.
+const clearedAt = new Map<string, number>();
+const clearedKey = () => `youcoded-draft-cleared-v1:${encodeURIComponent(remotePlaceHost())}`;
+function readCleared(store: Storage): Record<string, number> {
+  try { return JSON.parse(store.getItem(clearedKey()) ?? '{}') ?? {}; } catch { /* benign: without the list, only this window's clears count */ return {}; }
+}
+export function draftClearedSince(key: string, since: number): boolean {
+  const full = keyFor(key);
+  let at = clearedAt.get(full) ?? 0;
+  try { at = Math.max(at, readCleared(storeFor(full))[full] ?? 0); } catch { /* benign: denied storage, memory only */ }
+  return at >= since;
+}
+
 export function clearRecoveryDraft(key: string): void {
   try {
     const full = keyFor(key);
-    pending.delete(full); // a delayed write must not resurrect a cleared draft
-    storeFor(full).removeItem(full);
+    const queued = pending.delete(full); // a delayed write must not resurrect a cleared draft
+    const store = storeFor(full);
+    // Only a draft that existed: an empty box opening must not count as someone emptying it.
+    if (key.startsWith('composer:') && (queued || store.getItem(full) !== null)) {
+      const now = Date.now();
+      clearedAt.set(full, now);
+      const recent = Object.entries({ ...readCleared(store), [full]: now }).filter(([, at]) => now - at <= MAX_AGE);
+      store.removeItem(full); // first, so a full store has room for the note
+      store.setItem(clearedKey(), JSON.stringify(Object.fromEntries(recent.sort((a, b) => b[1] - a[1]).slice(0, 100))));
+      return;
+    }
+    store.removeItem(full);
   } catch { /* editing still works without browser storage */ }
 }
 
