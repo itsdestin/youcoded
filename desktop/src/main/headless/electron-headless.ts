@@ -30,7 +30,7 @@ class HeadlessApp extends EventEmitter {
   // Not "packaged" in Electron's sense: there is no app.asar, so every packaged-only branch
   // (asar.unpacked paths, resourcesPath) would point at nothing. Files sit beside dist/.
   isPackaged = false;
-  commandLine = { appendSwitch: () => {}, hasSwitch: () => false, getSwitchValue: () => '' };
+  commandLine = { appendSwitch: () => {}, removeSwitch: () => {}, hasSwitch: () => false, getSwitchValue: () => '' };
   runningUnderARM = false;
   dock = undefined;
   private name = 'YouCoded';
