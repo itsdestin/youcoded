@@ -302,6 +302,6 @@ describe('the project card while it is still counting', () => {
     const hero = view.container.querySelector('[data-guide-anchor="project-hero"]')!;
     expect(hero.textContent).toContain('— files');
     expect(hero.textContent).toContain('— conversations');
-    expect(hero.textContent).toContain('— context files');
+    expect(hero.textContent).toContain('— instructions & memories');
   });
 });
