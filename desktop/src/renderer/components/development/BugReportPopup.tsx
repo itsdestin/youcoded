@@ -188,7 +188,18 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
 
 
   const missing = !title.trim() || !description.trim();
-  const sendLabel = attachments || !here ? 'Continue in GitHub' : 'Submit public ticket';
+  // Signed out, the computer cannot file it: the send finishes on GitHub's own page, so the button says so.
+  const [signedOut, setSignedOut] = useState(false);
+  useEffect(() => {
+    if (!open || !here) return;
+    let live = true;
+    void Promise.resolve(window.claude.github?.status?.())
+      .then((s) => { if (live && s) setSignedOut(!s.authed); })
+      .catch((e: unknown) => console.warn('[BugReportPopup] GitHub status read failed:', e));
+    return () => { live = false; };
+  }, [open, here]);
+  const inBrowser = attachments || !here || signedOut;
+  const sendLabel = inBrowser ? 'Continue in GitHub' : 'Submit public ticket';
   const backToDraft = () => { setError(''); setPhase('draft'); };
   const toggle = (id: string) => (on: boolean) => setOpenPiece(on ? id : null);
 
@@ -259,6 +270,7 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
       <div className="text-2xs text-fg-muted pt-1 space-y-1">{foot ?? <>
         {/* The one fact the cards around cannot carry: it is public. Target: main/dev-tools.ts. */}
         <p>Posted publicly on GitHub in itsdestin/youcoded — anyone can read it.</p>
+        {inBrowser && <p>You’ll finish it on GitHub’s website, which needs a free GitHub account.</p>}
       </>}</div>
     </div>
   </section>;
@@ -364,7 +376,7 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
       {phase === 'opened' && <>
         {summaryCard({ tone: 'info', text: 'Finish in GitHub' }, <>
           {/* The attachment route: nothing is submitted here. */}
-          <p>It’s open in your browser with everything you wrote. {here ? 'Attach your screenshots or files there, then submit it.' : 'Submit it there.'}</p>
+          <p>It’s open in your browser with everything you wrote. {attachments ? 'Attach your screenshots or files there, then submit it.' : 'Submit it there.'}</p>
           {/* The prefilled link has a length limit; say when it cut. */}
           {truncated && <p>It was too long for a browser link, so part of the details was left out. Paste anything missing before you submit.</p>}
         </>)}

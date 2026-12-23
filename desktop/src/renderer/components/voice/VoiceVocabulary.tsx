@@ -96,7 +96,7 @@ export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVoca
           <p id="voice-vocabulary-hint" className="text-xs text-fg-muted leading-relaxed">
             {unusable ? 'A word can’t contain / or : and can be up to 256 characters.'
               : duplicate ? 'Already in your vocabulary.'
-              : 'Names, unusual words or phrases you say often: hints for Parakeet, not text replacements. They stay on this computer and apply to your next recording.'}
+              : 'Names, unusual words or phrases you say often. They are hints for voice typing, not text replacements. They stay on this computer and apply to your next recording.'}
           </p>
         </div>
         </div>
