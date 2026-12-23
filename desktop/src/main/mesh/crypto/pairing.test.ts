@@ -94,6 +94,10 @@ describe('typed code, honest devices, a recording pipe', () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0].name).toBe('Phone');
   });
+  it('the new device learns the host\'s name with the number, and it never crosses the pipe readably', () => {
+    expect(N.peerName).toBe('Desktop');
+    expect(log.some((i) => Buffer.from(i.bytes).includes('Desktop'))).toBe(false);
+  });
   it('the set secret, signed roster and a first real frame arrive', () => {
     if (!N.result?.ok) throw new Error('not paired');
     const paired: PairingSuccess = N.result;
@@ -259,6 +263,7 @@ describe('online guessing: the code burns after 3 failures counted on E', () => 
     expect(prompts).toHaveLength(0);
     expect(N.stageName).toBe('await-cE');
     expect(N.sas).toBeUndefined(); // no matching number until the other side proved the code
+    expect(N.peerName).toBeUndefined();
   });
   it('a low-order point in pake1 is rejected and counted', () => {
     const { E } = makeSet();

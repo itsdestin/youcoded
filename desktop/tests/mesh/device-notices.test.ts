@@ -50,6 +50,8 @@ async function pair(host: D, joiner: D): Promise<void> {
   await until(async () => (await host.ui.state()).hosting?.stage === 'asking', 'the question');
   const h = (await host.ui.state()).hosting!;
   expect((await host.ui.addDecide(true, { id: h.id!, number: h.number! })).ok).toBe(true);
+  await until(async () => !!(await joiner.ui.state()).joining?.number, 'the number is shown on the new device');
+  expect((await joiner.ui.state()).joining!.hostName, 'the new device is told who it pairs with').toBe(host.svc.selfName());
   await confirmOnNew(joiner);
   await until(async () => (await joiner.ui.state()).joining?.stage === 'done', 'joined');
   joiner.ui.joinCancel(); host.ui.addClose();
