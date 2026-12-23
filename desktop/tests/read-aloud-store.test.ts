@@ -249,6 +249,29 @@ describe('the read-aloud store', () => {
     expect(t.store.get().error).toBe('Google is busy.');
   });
 
+  it('Try again after a failed cloud part asks only for what was not heard', async () => {
+    const part = (n: number): TtsSpeakResult => ({ ok: true, via: 'cloud', audio: { mime: 'audio/wav', base64: 'AAAA' }, from: n, to: n, done: false, voiceLabel: 'Kore' });
+    const failure: TtsSpeakResult = { ok: false, error: 'Google is busy.', kind: 'failed' };
+    const answers = [part(0), failure, part(0), failure, part(0), part(0)];
+    const t = setup(status({ cloud: { ready: true, makerLabel: 'x', service: 'Google', voice: 'Kore' } }), async () => answers.shift()!, { prefs: { mode: 'cloud' } });
+    const sent = () => (t.bridge.speak as any).mock.calls.map((c: any) => c[0].sentences);
+    const hearOneThenFail = async (n: number) => {
+      await vi.waitFor(() => expect(t.played).toHaveLength(n));
+      t.played[n - 1].onNearEnd!(); t.played[n - 1].onEnd();
+      await vi.waitFor(() => expect(t.store.get().phase).toBe('failed'));
+    };
+    await t.store.start('m1', 'One. Two. Three.', 's1');
+    await hearOneThenFail(1);
+    await t.store.retry();
+    await hearOneThenFail(2);
+    expect(sent().at(-1)).toEqual(['Two.', 'Three.']);
+    await t.store.retry();
+    await vi.waitFor(() => expect(t.played).toHaveLength(3));
+    expect(sent().at(-1)).toEqual(['Three.']);
+    await t.store.start('m1', 'One. Two. Three.', 's1'); // asked for afresh from the menu: the whole message
+    expect(sent().at(-1)).toEqual(['One.', 'Two.', 'Three.']);
+  });
+
   it('a cloud voice that is not connected says so instead of reading', async () => {
     const t = setup(status(), undefined, { prefs: { mode: 'cloud' } });
     await t.store.start('m1', 'One.');
