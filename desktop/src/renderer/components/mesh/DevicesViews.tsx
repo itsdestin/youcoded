@@ -57,6 +57,8 @@ function rowStatus(d: MeshDeviceRow, now: number): string {
 
 export function FailureNotice({ failure, onRetry, onReport, deviceName }: { failure: MeshFailure; onRetry?: () => void; onReport: () => void; deviceName?: string }) {
   const w = failureWords(failure, deviceName);
+  // WHY its own shape: a failed start is this app's error, so the program's words and a bug report come with it
+  if (failure.reason === 'cannot-start' && 'message' in w) return <ErrorState message={w.message} details={typeof failure.detail === 'string' ? failure.detail : undefined} onReportBug={onReport} {...(onRetry ? { onRetry } : {})} />;
   if ('message' in w) return onRetry ? <ErrorState message={w.message} onRetry={onRetry} /> : <ErrorState message={w.message} onReportBug={onReport} />;
   // WHY general: the engine reported no cause we can name, so none is claimed.
   return <ErrorState title="Something went wrong" explainer="This step did not finish and no reason came back. Reporting it sends the app's logs along." onReportBug={onReport} onDiagnose={onReport} {...(onRetry ? { onRetry } : {})} />;

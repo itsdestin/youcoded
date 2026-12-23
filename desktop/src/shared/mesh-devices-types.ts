@@ -222,6 +222,8 @@ export interface MeshSecondVersion { version: string; deviceName?: string; updat
 export interface MeshChatFact {
   /** The chat also has a second, outdated copy (continued differently on another device). `version` says which copy to read. NOT SENT by the engine yet. */
   secondVersions?: MeshSecondVersion[];
+  /** This device was to run the chat and its program did not start. `version` names the copy a watch tab of it shows; `from` can take it back. */
+  startFailed?: { version: string; detail: string; signedOut?: true; from?: { id: string; name: string } };
   /** `claude-code:<id>`, `native:<id>` or `antigravity:<id>`. */
   chatId: string;
   /** The id the app lists the chat under (the part after the colon). */

@@ -25,6 +25,8 @@ export class FirstStarts {
     this.bySession.set(sessionId, { conversationId, done, result, said: '' });
     this.byConversation.set(conversationId, result);
   }
+  /** The outcome this session is still being judged for; null once judged, or if it never was. */
+  pending(sessionId: string): Promise<StartOutcome> | null { return this.bySession.get(sessionId)?.result ?? null; }
   up(sessionId: string): void { this.bySession.get(sessionId)?.done(true); }
   /** A close was asked for. WHY told apart from exit code 0: a program that quits by itself with 0 ran nothing either, but a close on purpose must never send the chat back to another device (review). */
   closing(sessionId: string): void { this.bySession.get(sessionId)?.done('closed'); }

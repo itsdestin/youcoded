@@ -1563,7 +1563,7 @@ export class MeshService {
       if (seq === null) return;
       const chat = meshHost()?.chatIdForSession(sessionId); if (!chat) return;
       // WHY (live bug: the chat showed twice after it came back here): a session of this chat now runs HERE, so a watch tab this device still has of it (from when the chat ran elsewhere) is closed, once per session
-      if (!this.#adopted.has(`${sessionId}|${chat}`)) { this.#adopted.add(`${sessionId}|${chat}`); meshWatcher()?.closeWatchesOf?.(chat, sessionId); this.shownHere(chat, sessionId); }
+      if (!this.#adopted.has(`${sessionId}|${chat}`)) { this.#adopted.add(`${sessionId}|${chat}`); this.bg('close the watch tab of a chat that now runs here', this.adoptWatches(chat, sessionId)); }
       this.noteProvider(chat);
       for (const v of this.watchVersionsOf(chat)) this.#watching?.router.publish(v, seq, push);
     });
@@ -1651,7 +1651,10 @@ export class MeshService {
       const go = (): Promise<boolean> => this.startChatHere(chat, wish.talk ? { talkOnly: true, filesOn: this.deviceName(from) } : undefined).catch((e: unknown) => { thrown = e instanceof Error ? e.message : String(e); return false; });
       // WHY one second try and no more: what may pass by itself does; `ensureRunning` runs one start per chat at a time
       const ok = await go() || await go();
-      return ok ? { ok: true } : { ok: false, reason: 'cannot-start', detail: moveHost()?.startFailure?.(chat) ?? thrown ?? 'No session appeared on this device in time.' };
+      if (ok) { this.clearStartFailed(chat); return { ok: true }; }
+      const detail = moveHost()?.startFailure?.(chat) ?? thrown ?? 'No session appeared on this device in time.';
+      await this.noteStartFailed(chat, detail, from);
+      return { ok: false, reason: 'cannot-start', detail };
     };
     const refusalOf = (e: unknown): MoveRefusal => { const m = e instanceof Error ? e.message : ''; return m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : 'error'; };
     return {
@@ -1733,6 +1736,25 @@ export class MeshService {
         return wish.start ? start(chat, selfHex, wish) : { ok: true };
       },
     };
+  }
+  /** WHY not before the program is up: one that exits at once leaves no tab of its own, and the watch tab is where the failure is shown. */
+  private async adoptWatches(chat: string, sessionId: string): Promise<void> {
+    const settling = moveHost()?.settling?.(sessionId);
+    if (settling && (await settling) === false) { this.#adopted.delete(`${sessionId}|${chat}`); return; }
+    meshWatcher()?.closeWatchesOf?.(chat, sessionId); this.shownHere(chat, sessionId);
+  }
+  /** Chats this device was to start and could not, until a start works. WHY memory only: after a restart the chat simply starts when opened. */
+  readonly #startFailed = new Map<string, { detail: string; signedOut: boolean; from: string | null }>();
+  async noteStartFailed(chat: string, detail: string, from: string | null): Promise<void> {
+    const signedOut = (await moveHost()?.signInRefusal?.(kindOfChatId(chat))) === 'signed-out';
+    this.#startFailed.set(chat, { detail, signedOut, from: from === toHex(this.id.deviceId) ? null : from ?? this.#startFailed.get(chat)?.from ?? null });
+    this.o.onChatsChange?.();
+  }
+  clearStartFailed(chat: string): void { if (this.#startFailed.delete(chat)) this.o.onChatsChange?.(); }
+  async startFailedOf(chat: string): Promise<{ version: string; detail: string; signedOut: boolean; from: string | null } | null> {
+    if (moveHost()?.hasSession(chat)) { this.#startFailed.delete(chat); return null; }
+    const f = this.#startFailed.get(chat);
+    return f ? { ...f, version: (await this.hostChange.decision(chat)).main ?? '' } : null;
   }
   /** Helpers' work and attachments, fetched before the program starts. It goes on without them after a while: the start must answer within the time the other device listens. */
   private async sideFilesBeforeStart(chat: string, from: string): Promise<void> {

@@ -62,7 +62,7 @@ describe('Continue here, once the window has started the chat', () => {
   const rig = (up: boolean) => {
     const moveChatTo = vi.fn(async () => ({ ok: true as const }));
     bindMoveHost({ cameUp: async () => up, startFailure: () => 'The program exited with code 1.' } as never);
-    const ui = new MeshDevicesUi({ takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'placed' }), removedHere: () => false, roster: { activeDevices: () => [] }, moveChatTo } as never);
+    const ui = new MeshDevicesUi({ noteStartFailed: async () => {}, clearStartFailed: () => {}, takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'placed' }), removedHere: () => false, roster: { activeDevices: () => [] }, moveChatTo } as never);
     // the other device is off, so this one takes the chat over itself
     (ui as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => [{ chatId: 'claude-code:abc', device: 'aa', deviceName: 'Desktop', isThisDevice: false, deviceOnline: false, cwd: null }];
     return { ui, moveChatTo };

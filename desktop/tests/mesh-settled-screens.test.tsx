@@ -107,18 +107,18 @@ describe('pair again', () => {
 describe('the strip for a chat that moved here and cannot run', () => {
   const from = { id: 'lap', name: 'Laptop' };
   it('signed out: Send back moves it to where it came from; Sign in starts the sign-in', async () => {
-    render(<StuckStrip sessionId="s1" stuck={{ kind: 'signed-out', from }} />);
+    render(<StuckStrip sessionId="s1" stuck={{ kind: 'signed-out', chatId: 'claude-code:x', from }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(signIn).toHaveBeenCalledWith('claude');
     fireEvent.click(screen.getByRole('button', { name: 'Send back to Laptop' }));
-    await waitFor(() => expect(calls).toContainEqual(['move', { sessionId: 's1', to: 'lap' }]));
+    await waitFor(() => expect(calls).toContainEqual(['move', { chatId: 'claude-code:x', to: 'lap' }]));
   });
   it('with nowhere to send it back, offers no Send back', () => {
-    render(<StuckStrip sessionId="s1" stuck={{ kind: 'signed-out' }} />);
+    render(<StuckStrip sessionId="s1" stuck={{ kind: 'signed-out', chatId: 'claude-code:x' }} />);
     expect(screen.queryByRole('button', { name: /Send back/ })).toBeNull();
   });
   it('an unexplained failure is an alert with the real detail and Report bug', () => {
-    render(<StuckStrip sessionId="s1" stuck={{ kind: 'failed', from, detail: 'exit code 7' }} />);
+    render(<StuckStrip sessionId="s1" stuck={{ kind: 'failed', chatId: 'claude-code:x', from, detail: 'exit code 7' }} />);
     fireEvent.click(screen.getByText('Details'));
     expect(screen.getByRole('alert')).toHaveTextContent('exit code 7');
     expect(screen.getByRole('button', { name: 'Report bug' })).toBeInTheDocument();

@@ -346,6 +346,10 @@ export class MeshDevicesUi {
     // WHY placedAs: a chat taken over onto this device lives in a file with a fresh name; the list must put the chat on that file, not show the older file too (browse-rows.ts).
     const facts = chatFacts(await svc.chatList(), { self: svc.status().deviceId, online, names });
     const hide = new Map<string, string[]>(); for (const f of facts) hide.set(f.chatId, await svc.hideableLeftoversOf(f.chatId));   // (only the leftovers that hold nothing the chat lacks)
+    for (const f of facts) {
+      const failed = f.isThisDevice ? await svc.startFailedOf(f.chatId) : null;
+      if (failed) f.startFailed = { version: failed.version, detail: failed.detail, ...(failed.signedOut ? { signedOut: true as const } : {}), ...(failed.from && names.has(failed.from) ? { from: { id: failed.from, name: names.get(failed.from)! } } : {}) };
+    }
     return facts.map((f) => { const placed = svc.placedSessionOf(f.chatId); const withPlaced = placed && placed !== f.sessionId ? { ...f, placedAs: placed } : f; const left = hide.get(f.chatId) ?? []; const withLeft = left.length > 0 ? { ...withPlaced, leftovers: left } : withPlaced; return f.isThisDevice && !svc.hasChatFile(f.chatId) ? { ...withLeft, noFileHere: true as const } : withLeft; });
   }
   /**
@@ -439,11 +443,15 @@ export class MeshDevicesUi {
   /** The window started the chat it brought here: did it come up? */
   private async confirmStart(chatId: string, sessionId: string): Promise<MeshContinueResult> {
     const up = (await moveHost()?.cameUp?.(sessionId)) ?? true;
-    return up !== false ? { ok: true, sessionId } : this.startFailedHere(chatId, 'cannot-start');
+    if (up !== false) { this.#svc.clearStartFailed(chatId); return { ok: true, sessionId }; }
+    return this.startFailedHere(chatId, 'cannot-start');
   }
+  /** The device each chat was on before this one took it, for "Send back". */
+  readonly #cameFrom = new Map<string, string>();
   /** This device could not start a chat that is now its own. It stays: the person tries again or sends it back, nothing moves by itself. */
   private startFailedHere(chatId: string, reason: MeshFailure['reason']): MeshContinueResult {
     const detail = moveHost()?.startFailure?.(chatId);
+    void this.#svc.noteStartFailed(chatId, detail ?? 'No session appeared on this device in time.', this.#cameFrom.get(chatId) ?? null).catch((cause) => reportFailure({ what: 'keep why a chat did not start', cause, where: 'mesh.devices-ui' }));
     return { ok: false, failure: { reason, here: true, stayed: chatId, ...(detail ? { detail } : {}) } };
   }
 
@@ -481,6 +489,7 @@ export class MeshDevicesUi {
     // WHY the device is named now: after the takeover the chat's device is this one, and the assistant's note says where the files are
     // (a repeat press, or the screen asking again while the chat arrives, finds it already here and keeps what the first one saw)
     if (before && !before.isThisDevice && before.deviceName) this.#filesOn.set(chatId, before.deviceName);
+    if (before && !before.isThisDevice) this.#cameFrom.set(chatId, before.device);
     const filesOn = this.#filesOn.get(chatId) ?? null;
     // WHY the device the chat runs on gives it away when it is on (only it knows the last line, and whether a reply is being written there). "Continue here" alone takes a chat: the device is off, or nobody runs it.
     const asked = before && !before.isThisDevice && before.deviceName && before.deviceOnline ? await svc.moveChatTo(svc.status().deviceId, chatId, false, undefined, { start: false, talk: projectMissing }) : null;

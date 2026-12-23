@@ -7,6 +7,9 @@ import { startSignIn } from '../../state/provider-sign-in-store';
 import { setChatStuck, type ChatStuck } from '../../state/chat-stuck';
 import { deviceNoun } from '../../platform';
 import { reportContinueFailure } from './continue-failure';
+import { confirmStarted } from './confirm-started';
+import { resumeHere } from './MoveChat';
+import { showWhereItRuns } from './start-failed';
 import { stuckWords as S } from './mesh-words';
 
 export function StuckStrip({ sessionId, stuck }: { sessionId: string; stuck: ChatStuck }) {
@@ -14,13 +17,26 @@ export function StuckStrip({ sessionId, stuck }: { sessionId: string; stuck: Cha
   const [report, setReport] = useState(false);
   const [busy, setBusy] = useState(false);
   const from = stuck.kind === 'downloading' ? undefined : stuck.from;
+  const chatId = stuck.kind === 'downloading' ? undefined : stuck.chatId;
   const sendBack = async () => {
-    if (!from) return;
+    if (!from || !chatId) return;
     setBusy(true);
     try {
-      const r = await window.claude.mesh?.moveChat?.({ sessionId, to: from.id });
-      if (r?.ok) setChatStuck(sessionId, null); else if (r) reportContinueFailure(r.failure, 'StuckStrip.sendBack');
+      const r = await window.claude.mesh?.moveChat?.({ chatId, to: from.id });
+      if (r?.ok) { setChatStuck(sessionId, null); await showWhereItRuns(chatId); void window.claude.session.destroy(sessionId); }
+      else if (r) reportContinueFailure(r.failure, 'StuckStrip.sendBack');
     } catch (cause) { console.warn("[mesh] couldn't send the chat back:", cause instanceof Error ? cause.message : cause); reportContinueFailure({ reason: 'error' }, 'StuckStrip.sendBack'); }
+    finally { setBusy(false); }
+  };
+  // the same start again; the watched copy stays until the program is up (App.tsx youcoded:resume-here)
+  const tryAgain = async () => {
+    if (!chatId) return;
+    setBusy(true);
+    try {
+      const r = await window.claude.mesh?.continueHere({ chatId });
+      if (r && !r.ok) reportContinueFailure(r.failure, 'StuckStrip.tryAgain');
+      else if (r?.resume) { const { sessionId: chat, resume } = r; if (await resumeHere(chat, resume, sessionId)) { setChatStuck(sessionId, null); confirmStarted({ chatId }, chat); } }
+    } catch (cause) { console.warn("[mesh] couldn't start the chat:", cause instanceof Error ? cause.message : cause); reportContinueFailure({ reason: 'error' }, 'StuckStrip.tryAgain'); }
     finally { setBusy(false); }
   };
   const wrap = (node: React.ReactNode) => <div className="px-2 sm:px-3 pb-1.5" data-stuck-strip="">{node}</div>;
@@ -37,7 +53,7 @@ export function StuckStrip({ sessionId, stuck }: { sessionId: string; stuck: Cha
   return wrap(
     <>
       <ErrorState variant="inline" detailsUnderRow message={narrow ? S.failedShort : S.failed} details={stuck.detail} busy={busy}
-        onReportBug={() => setReport(true)} moreActions={from ? [{ label: S.sendBack(from.name), onClick: () => void sendBack() }] : []} />
+        onRetry={() => void tryAgain()} onReportBug={() => setReport(true)} moreActions={from ? [{ label: S.sendBack(from.name), onClick: () => void sendBack() }] : []} />
       <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Chat', ...(stuck.detail ? { error: stuck.detail } : {}) }} />
     </>,
   );

@@ -124,14 +124,17 @@ describe('a device that has not heard the chat left the one it knows', () => {
 
 describe('the chat does not start on the device it moved to', () => {
   it.each(['false', 'throw'] as const)('the program %s: the move says it could not start with the cause, the chat stays there, nothing runs twice, and the same move works on a later try', async (how) => {
-    const { move, broken, running, hostsOn } = await world();
+    const { all, move, broken, running, hostsOn } = await world();
     broken.set('B', how);
     expect(await move('A', 'B')).toMatchObject({ ok: false, reason: 'cannot-start' });
     expect(await hostsOn('B')).toBe('B');
     expect([...running], 'nothing moves back by itself').toEqual([]);
+    const facts = async () => who.run('B', () => new MeshDevicesUi(all.B.svc).chatFacts());
+    expect((await facts())?.[0].startFailed, 'the screen on B can say why and where to send it back').toMatchObject({ detail: how === 'throw' ? 'the program did not start' : expect.any(String), from: { id: all.A.svc.status().deviceId } });
     broken.clear();
     expect(await move('B', 'B')).toMatchObject({ ok: true });
     expect([...running]).toEqual(['B']);
+    expect((await facts())?.[0].startFailed).toBeUndefined();
   }, 300_000);
 });
 

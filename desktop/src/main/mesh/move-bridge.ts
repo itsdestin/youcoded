@@ -26,6 +26,8 @@ export interface MoveHostApp {
   startSession(a: MoveStart & { sessionId: string }): Promise<boolean>;
   /** Did the session last started for this conversation come up (false: it exited at once)? Asked after a window's own "Continue here" start. */
   cameUp?(conversationId: string): Promise<boolean | 'closed'>;
+  /** A session that has just started and may still exit at once: whether it came up. Null when nothing is being judged. */
+  settling?(sessionId: string): Promise<boolean | 'closed'> | null;
   /** Is a reply being written in ANY live session on this device? WHY (mesh/awake.ts): the device is kept awake per reply. Optional so a fake without it simply never holds the device awake. */
   anyReplyRunning?(): boolean;
   /** Why the last start of this chat failed, in the program's or the system's own words. */

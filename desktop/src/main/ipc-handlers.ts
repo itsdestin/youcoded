@@ -1649,6 +1649,7 @@ export function registerIpcHandlers(
     createSession: (opts) => createSession(null, opts),
     cameUp: (conversationId) => firstStarts.outcome(conversationId),
     startWhy: (conversationId) => firstStarts.why(conversationId),
+    settling: (sessionId) => firstStarts.pending(sessionId),
     // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
     talkOnlyDir: talkOnlyScratchDir,
     // WHY a fresh read, never the 60 s memory (see signInForTakeover): the answer decides whether a chat may be taken over
