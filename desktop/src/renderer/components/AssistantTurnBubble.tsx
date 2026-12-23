@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { ReadAloudChip, useIsReading } from './read-aloud/ReadAloudChip';
 import { ReplyCopyButton, replyText } from './ReplyCopyButton';
 import { AssistantTurn, abnormalStopReason } from '../state/chat-types';
+import { stopReasonCopy } from './stop-reason-copy';
 import { ToolCallState, ToolGroupState, SessionProvider } from '../../shared/types';
-import { assistantName } from '../utils/assistant-name';
 import { hasNestedAsk } from '../utils/specialist-cards';
 import { buildToolGroupHeadline } from '../utils/tool-group-summary';
 import MarkdownContent from './MarkdownContent';
@@ -27,7 +27,6 @@ import { Tooltip } from './ui';
 import { ClaudeSignInNotice, ClaudeConnectionNotice } from './SignInNotices';
 import { ClaudeErrorNotice } from './ClaudeErrorNotice';
 import { NOTICE_RING } from './ChatNoticeBubble';
-import { formatUsd } from './media/media-copy';
 
 interface Props {
   turn: AssistantTurn;
@@ -41,33 +40,9 @@ interface Props {
   streaming?: boolean;
   /** Only the most recent reply's sign-in card offers buttons. */
   latest?: boolean;
+  /** The Keep going line below already says why this turn stopped (ChatView), so no note here. */
+  noteOnRow?: boolean;
 }
-
-// Non-end_turn stop reasons shown under the turn. `tool_use` is filtered upstream (transcript-watcher.ts);
-// `end_turn` is filtered at the render gate.
-function stopReasonCopy(reason: string, provider: SessionProvider | undefined, spentUsd?: number): string {
-  const name = assistantName(provider, { capitalized: true });
-  const map: Record<string, string> = {
-    max_tokens: `Response truncated — ${name} hit the output token limit.`,
-    stop_sequence: 'Response stopped at a configured stop sequence.',
-    refusal: `${name} declined to respond.`,
-    // The provider flagged its own reply as failed, with no reason given.
-    error: 'The answer stopped partway.',
-    pause_turn: 'Extended thinking paused mid-turn.',
-    interrupted: 'Interrupted.',
-    // A dismissed question otherwise looks the same as a session that silently died.
-    question_dismissed: 'Question closed — waiting for you.',
-    // The harness already retried once, so "twice" is fact. "Trying again may help" means a later manual nudge.
-    empty_response: 'The model returned an empty response twice. Trying again may help.',
-    // Plain words, never the raw code. The Keep going button is under the newest turn (ChatView KeepGoingRow).
-    thinking_exhausted: 'The model used up its whole reply allowance thinking, before it wrote an answer. A lower thinking level may help.',
-    max_steps: 'Stopped after reaching the step limit for one reply.',
-    // "about": the figure is worked out from published prices and token counts, so it is an estimate.
-    spend_limit: spentUsd === undefined ? 'Paused at your spending pause.' : `Paused after spending about ${formatUsd(spentUsd)} on this reply.`,
-  };
-  return map[reason] ?? `Response ended: ${reason}.`;
-}
-
 
 // The model's reasoning, collapsed by default so it does not dominate the chat.
 function ReasoningSection({ content }: { content: string }) {
@@ -359,6 +334,7 @@ function assistantTurnPropsAreEqual(prev: Props, next: Props): boolean {
   if (prev.streaming !== next.streaming) return false;
   // `latest` also flips without a turn change; without this the sign-in card would stay.
   if (prev.latest !== next.latest) return false;
+  if (prev.noteOnRow !== next.noteOnRow) return false;
 
   const groupIds = turnGroupIds(next.turn);
   for (const gid of groupIds) {
@@ -373,7 +349,7 @@ function assistantTurnPropsAreEqual(prev: Props, next: Props): boolean {
   return true;
 }
 
-export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolCalls, sessionId, provider, showTimestamps, streaming, latest }: Props) {
+export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolCalls, sessionId, provider, showTimestamps, streaming, latest, noteOnRow }: Props) {
   const { showTurnMetadata } = useTheme();
   // The buddy's small window draws steps, files and skills smaller or not at all. null = full cards.
   const toolMode = useCompactSurface()?.tools ?? null;
@@ -404,12 +380,12 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
 
   // A turn with zero bubbles but an abnormal stopReason still gets a footer row, without a bubble shell.
   if (shown.length === 0) {
-    if (!abnormalStopReason(turn.stopReason)) return null;
+    if (!abnormalStopReason(turn.stopReason) || (noteOnRow && !showTurnMetadata)) return null;
     return (
       <div className="flex justify-start px-4 py-0.5">
         <div className="max-w-[85%]">
           {showTurnMetadata && <TurnMetadataStrip turn={turn} />}
-          <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />
+          {!noteOnRow && <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />}
           {showTimestamps && turn.timestamp && (
             <div data-no-read /* Read aloud skips the time. */ className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
               {formatBubbleTime(turn.timestamp)}
@@ -494,7 +470,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
                 ? <ReplySteps steps={bubbleSteps(bubble.toolGroupIds, toolGroups, toolCalls)} fileCount={sentFiles.length} skillCount={isLastBubble ? turnSkills.length : 0}>{extras}</ReplySteps>
                 : toolMode !== 'hidden' && extras}
               {isLastBubble && showTurnMetadata && <TurnMetadataStrip turn={turn} />}
-              {isLastBubble && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />}
+              {isLastBubble && !noteOnRow && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />}
               {showTimestamps && isLastBubble && turn.timestamp && (
                 // The time steps left of the copy button, which sits in the corner.
                 <div data-no-read /* Read aloud skips the time. */ className={`bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none${showCopy ? ' pr-4' : ''}`}>
