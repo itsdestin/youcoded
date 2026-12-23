@@ -19,7 +19,6 @@ export function useNoticeHeight(onHeight: (px: number) => void) {
   return boxRef;
 }
 
-
 /** The page wrote it: one line, no hidden characters, cut short. */
 function saidByPage(text: string): string {
   const flat = text.replace(new RegExp(PAGE_SESSION_HIDDEN_CHARS.source, 'gu'), ' ').replace(/\s+/g, ' ').trim();

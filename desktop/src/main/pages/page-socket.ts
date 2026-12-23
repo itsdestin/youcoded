@@ -80,18 +80,25 @@ export function checkOutgoingSocketMessage(text: string, extraDeny: readonly str
   const denied = (t: string) => [...SOCKET_DENY_FLOOR, ...extraDeny].some((p) => t.startsWith(p.toLowerCase()));
   // pages-finish step 1b: a device that speaks plain text is checked by the start of
   // the text itself, the same deny list; the page's exact text is what is sent.
-  if (shape.format === 'text') {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { parsed = undefined; }
+  // WHY a JSON object is judged as one even on a "plain-text" line: the manifest is the page's own claim, and a
+  // device that reads JSON would act on it all the same.
+  if (shape.format === 'text' && (parsed === null || typeof parsed !== 'object')) {
     const t = text.trim().toLowerCase();
     return denied(t) ? refuse(t.slice(0, 40)) : { ok: true, text };
   }
-  let parsed: unknown;
-  try { parsed = JSON.parse(text); } catch { return unreadable; }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return unreadable;
+  const fields = parsed as Record<string, unknown>;
   // The field that names a message: Home Assistant's `type` unless the manifest says.
-  const type = (parsed as Record<string, unknown>)[shape.typeField ?? 'type'];
-  if (typeof type !== 'string') return unreadable;
-  const t = type.trim().toLowerCase();
-  return denied(t) ? refuse(t) : { ok: true, text: JSON.stringify(parsed) };
+  const type = fields[shape.typeField ?? 'type'];
+  if (shape.format !== 'text' && typeof type !== 'string') return unreadable;
+  // `type` is always checked too: naming another field must not hide what a Home Assistant reads.
+  for (const value of [type, fields.type]) {
+    const t = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (t && denied(t)) return refuse(t);
+  }
+  return { ok: true, text: JSON.stringify(parsed) };
 }
 
 /** Everything a device socket must pass, shared by the one-shot, live socket and video so they cannot

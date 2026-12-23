@@ -208,3 +208,17 @@ describe('a device that does not speak Home Assistant', () => {
   });
 });
 
+
+describe('the shape a page declares does not lift the floor', () => {
+  it('still checks `type` when the page names another field', () => {
+    expect(checkOutgoingSocketMessage('{"x":"ping","type":"auth/long_lived_access_token"}', [], { typeField: 'x' }).ok).toBe(false);
+  });
+
+  it('still reads JSON sent to a device declared plain-text', () => {
+    expect(checkOutgoingSocketMessage('{"type":"config/auth/create"}', [], { format: 'text' }).ok).toBe(false);
+    expect(checkOutgoingSocketMessage('[{"type":"auth/sign_path"}]', [], { format: 'text' }).ok).toBe(false);
+    // Re-serialised, so a repeated key cannot show the check one value and the device another.
+    expect(checkOutgoingSocketMessage('{"type":"auth/x","type":"ping"}', [], { format: 'text' })).toEqual({ ok: true, text: '{"type":"ping"}' });
+    expect(checkOutgoingSocketMessage('20', [], { format: 'text' })).toEqual({ ok: true, text: '20' });
+  });
+});

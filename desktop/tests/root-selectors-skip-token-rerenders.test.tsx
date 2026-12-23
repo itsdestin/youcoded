@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The app root must not redraw on every streamed word: the three hooks it uses on the streaming
-// session return values whose identity survives text deltas. 40 deltas → 0 renders, while a tool
-// event and a turn ending still re-render (so the selectors cannot go dead).
+// session return values whose identity survives text deltas. 40 deltas → 0 renders, and tool steps that
+// are not tasks → 0, while a task call and a turn ending still re-render (so the selectors cannot go dead).
 import React from 'react';
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';
@@ -49,18 +49,25 @@ describe('the app root and a streaming reply', () => {
     expect(renders - before).toBe(0);
   });
 
-  it('a tool event still re-renders (the tasks map changed)', () => {
+  it('a task call re-renders (the tasks changed) and another tool call does not', () => {
     const store = mount();
     act(() => { store.dispatch(text(0)); });
-    const before = renders;
-    act(() => {
-      store.dispatch({ type: 'TRANSCRIPT_TOOL_USE', sessionId: SID, uuid: 'uuid-call-1', toolUseId: 'call-1', toolName: 'Bash', toolInput: { command: 'ls' }, timestamp: 5 } as ChatAction);
+    const call = (id: string, toolName: string) => act(() => {
+      store.dispatch({ type: 'TRANSCRIPT_TOOL_USE', sessionId: SID, uuid: `uuid-${id}`, toolUseId: id, toolName, toolInput: { command: 'ls', subject: 'One' }, timestamp: 5 } as ChatAction);
     });
+    // The first tool call of a turn also flips what the other two hooks read, so measure from the second.
+    call('call-0', 'Bash');
+    const before = renders;
+    call('call-1', 'Bash');
+    expect(renders - before).toBe(0);
+    call('call-2', 'TaskCreate');
     expect(renders - before).toBe(1);
   });
 
   it('the turn ending still re-renders (isThinking flipped)', () => {
     const store = mount();
+    // A sent message, so the chat really is thinking when the turn ends.
+    act(() => { store.dispatch({ type: 'USER_PROMPT', sessionId: SID, content: 'hi', timestamp: 0 } as ChatAction); });
     act(() => { store.dispatch(text(0)); });
     const before = renders;
     act(() => { store.dispatch({ type: 'TRANSCRIPT_TURN_COMPLETE', sessionId: SID } as ChatAction); });
