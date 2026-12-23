@@ -101,8 +101,8 @@ describe('host changes, through real services', () => {
     expect((await C.svc.chats()).find((x) => x.chatId === chat)?.flags.priority).toBe(true);
     expect((await C.svc.settingsOf(chat)).permissionMode).toBe('plan');
     for (const d of [A, B, C]) await W.until(async () => !(await other(d)), 'no longer listed', 60_000, 250);
-    // the same press on another device finds the same chat and writes no second one
-    expect(await B.svc.resumeVersion(CHAT, version)).toMatchObject({ ok: true });
+    // the same press from a card on another device that is a moment behind opens the same chat, not a second one
+    expect(await B.svc.resumeVersion(CHAT, version)).toMatchObject({ ok: true, chat });
   }, 300_000);
   it('two devices take over at once: pending, then one host plus a second version, identical on every device', async () => {
     const hist = [...done(1), ...done(2)];

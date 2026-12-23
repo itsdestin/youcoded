@@ -6,16 +6,19 @@ import { analyseLine } from './store/classify';
 const PREFIX = 'done:';
 export const doneFlag = (version: string, line: number): string => `${PREFIX}${version}:${line}`;
 
-/** The furthest line any device dealt with, or null when none did. */
-export function doneUpTo(flags: Record<string, boolean>, version: string): number | null {
-  let top: number | null = null;
+/** Every line a press dealt with, furthest last. */
+export function doneLines(flags: Record<string, boolean>, version: string): number[] {
+  const all: number[] = [];
   for (const [name, on] of Object.entries(flags ?? {})) {
     if (!on || !name.startsWith(`${PREFIX}${version}:`)) continue;
     const n = Number(name.slice(PREFIX.length + version.length + 1));
-    if (Number.isSafeInteger(n) && n >= 0 && (top === null || n > top)) top = n;
+    if (Number.isSafeInteger(n) && n >= 0) all.push(n);
   }
-  return top;
+  return all.sort((a, b) => a - b);
 }
+
+/** The furthest line any device dealt with, or null when none did. */
+export const doneUpTo = (flags: Record<string, boolean>, version: string): number | null => doneLines(flags, version).at(-1) ?? null;
 
 export async function stillListed(flags: Record<string, boolean>, runtime: RuntimeKind, v: { version: string; lines: number }, read: (from: number, to: number) => Promise<Uint8Array[]>): Promise<boolean> {
   const done = doneUpTo(flags, v.version);

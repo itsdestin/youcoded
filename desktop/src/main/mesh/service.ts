@@ -31,7 +31,7 @@
 // test carrier (unit tests and the rig's hostile-pipe case move the bytes themselves).
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
 import { derivedId, versionName, writeResumedChat } from './version-resume';
-import { doneFlag, doneUpTo } from './version-done';
+import { doneFlag, doneLines, stillListed } from './version-done';
 import { StoreError } from './store/errors';
 import { holdsSame } from './side-files/place';
 import path from 'path';
@@ -2910,7 +2910,9 @@ export class MeshService {
     const cwd = (row.project ? await this.localProjectFolder(row.project) : null) ?? null;
     const folder = cwd ? defaultProjectFolder(row.runtime, cwd) : null;
     if (!cwd || !folder || !(await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project!))) return { ok: false, why: 'project-missing' };
-    const newId = derivedId(version, String(doneUpTo(row.flags, version) ?? 0));
+    // a press on a version already dealt with (a card a moment behind) must find the chat that press made: it was named from the line dealt with before it
+    const listed = await stillListed(row.flags, row.runtime, v, (from, to) => this.chatLines(version, from, to));
+    const newId = derivedId(version, String(doneLines(row.flags, version).at(listed ? -1 : -2) ?? 0));
     const newChat = `${row.runtime}:${newId}`;
     const title = row.title === null ? null : versionName(row.title, (await this.chats()).filter((c) => c.chatId !== newChat && !c.deleted).map((c) => c.title));
     await writeResumedChat({
