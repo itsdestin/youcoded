@@ -64,6 +64,7 @@ import { syncJournals } from './office/office-journal-sync';
 import { createCloseGate } from './window-close-gate';
 import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown, reopenAfterExit, requestRestart } from './app-restart';
 import { liftGpuCrashLimit, gateKeepingGpuLimit } from './quit-gpu-limit';
+import { installSignalQuit } from './signal-quit';
 import { builtAppUserData, handleSecondLaunch } from './single-instance';
 import { relaunchApp } from './linux-relaunch';
 import { createRestartNow, createRestartToUpdate } from './update-restart';
@@ -887,10 +888,4 @@ app.on('before-quit', (e) => {
 registerInstallExit((relaunch, appRelaunch) => peekUpdateService()?.runExitInstall(relaunch, appRelaunch, systemShutdown));
 app.on('will-quit', () => onWillQuit(() => relaunchApp())); // a restart relaunches only now (app-restart.ts)
 
-// A fallback: once the app is up, Chromium takes these signals on Linux and they arrive as before-quit instead.
-// app.exit(): teardown already ran.
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.on(signal, () => {
-    void shutdownApp().finally(() => app.exit(0));
-  });
-}
+installSignalQuit({ app, shutdown: shutdownApp }); // a stop signal saves and exits (signal-quit.ts)

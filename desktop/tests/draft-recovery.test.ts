@@ -41,15 +41,37 @@ describe('draft recovery', () => {
     expect(move.mock.calls).toEqual([['early', 'next']]);
   });
 
-  it('keeps an unsent message on disk, so closing the app does not lose it; file edits stay with the window', () => {
+  it('keeps unsent words and unsaved file edits on disk, so closing the app loses neither', () => {
     writeRecoveryDraft('composer:s9', { text: 'half a letter' });
     writeRecoveryDraft('file:notes', { text: 'edit', mtimeMs: 1 });
     flushRecoveryDrafts();
     sessionStorage.clear(); // what closing the app does
     expect(readRecoveryDraft('composer:s9')).toEqual({ text: 'half a letter' });
-    expect(readRecoveryDraft('file:notes')).toBeNull();
+    expect(readRecoveryDraft('file:notes')).toEqual({ text: 'edit', mtimeMs: 1 });
     clearRecoveryDraft('composer:s9');
+    clearRecoveryDraft('file:notes');
     expect(readRecoveryDraft('composer:s9')).toBeNull();
+    expect(readRecoveryDraft('file:notes')).toBeNull();
+  });
+
+  it('never lets a big file edit push an unsent message off the disk', () => {
+    writeRecoveryDraft('composer:s1', { text: 'm'.repeat(900_000) });
+    flushRecoveryDrafts();
+    vi.advanceTimersByTime(1000);
+    writeRecoveryDraft('file:big', { text: 'f'.repeat(1_400_000), mtimeMs: 1 });
+    flushRecoveryDrafts();
+    expect(readRecoveryDraft('composer:s1')?.text.length).toBe(900_000);
+    expect(readRecoveryDraft('file:big')?.text.length).toBe(1_400_000);
+  });
+
+  it('keeps a file too large for the disk with the window, and drops the older disk copy', () => {
+    writeRecoveryDraft('file:huge', { text: 'small', mtimeMs: 1 });
+    flushRecoveryDrafts();
+    writeRecoveryDraft('file:huge', { text: 'h'.repeat(1_800_000), mtimeMs: 1 });
+    flushRecoveryDrafts();
+    expect(readRecoveryDraft('file:huge')?.text.length).toBe(1_800_000);
+    sessionStorage.clear();
+    expect(readRecoveryDraft('file:huge')).toBeNull(); // not the stale 'small'
   });
 
   it('keeps text, attachment paths and original file token through a page reload', () => {

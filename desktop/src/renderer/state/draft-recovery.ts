@@ -12,11 +12,18 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
 const keyFor = (key: string) => `${PREFIX}${encodeURIComponent(remotePlaceHost())}:${key}`;
 
-// An unsent message survives the app being closed or killed, so on the app's own screen it is kept on disk
-// (this computer only, cleared on send, gone after 7 days). Everything else, and a browser reaching the app
-// from somewhere else, only has to outlive the window reloading.
-const storeFor = (full: string): Storage =>
-  (full.slice(PREFIX.length).split(':')[1] === 'composer' && !isRemoteMode() ? window.localStorage : window.sessionStorage);
+// Unsent messages and unsaved file edits survive the app being closed, killed or logged out of, so on the app's own
+// screen they are kept on disk (this computer only, cleared on send/save/discard, gone after 7 days). Everything
+// else, and a browser reaching the app from somewhere else, only has to outlive the window reloading.
+const kindOf = (full: string): string => full.slice(PREFIX.length).split(':')[1];
+// File edits get their own room on disk, so a large file can never push an unsent message out.
+const FILE_DISK_CHARS = 1_500_000;
+/** Where a record of this key may be, the disk first. */
+const storesFor = (full: string): Storage[] => {
+  const kind = kindOf(full);
+  if (isRemoteMode() || (kind !== 'composer' && kind !== 'file')) return [window.sessionStorage];
+  return kind === 'file' ? [window.localStorage, window.sessionStorage] : [window.localStorage];
+};
 
 function valid(value: unknown): value is RecoveryDraft {
   if (!value || typeof value !== 'object') return false;
@@ -34,11 +41,13 @@ export function readRecoveryDraft(key: string): RecoveryDraft | null {
     const full = keyFor(key);
     const queued = pending.get(full);
     if (queued) return queued;
-    const raw = storeFor(full).getItem(full);
-    if (!raw || raw.length > MAX_CHARS) return null;
-    const record = JSON.parse(raw);
-    if (record.v === 1 && typeof record.at === 'number' && Date.now() - record.at <= MAX_AGE && valid(record.draft)) return record.draft;
-    storeFor(full).removeItem(full);
+    for (const store of storesFor(full)) {
+      const raw = store.getItem(full);
+      if (!raw || raw.length > MAX_CHARS) continue;
+      const record = JSON.parse(raw);
+      if (record.v === 1 && typeof record.at === 'number' && Date.now() - record.at <= MAX_AGE && valid(record.draft)) return record.draft;
+      store.removeItem(full);
+    }
   } catch { /* denied or damaged storage must not stop editing */ }
   return null;
 }
@@ -47,7 +56,7 @@ export function readRecoveryDraft(key: string): RecoveryDraft | null {
 export function recoveryDraftIds(prefix: string): string[] {
   const full = keyFor(prefix);
   const keys = new Set(pending.keys());
-  try { const store = storeFor(full); for (let i = 0; i < store.length; i++) keys.add(store.key(i) ?? ''); } catch { /* benign: denied storage holds no drafts, so only what is still in memory counts */ }
+  try { for (const store of storesFor(full)) for (let i = 0; i < store.length; i++) keys.add(store.key(i) ?? ''); } catch { /* benign: denied storage holds no drafts, so only what is still in memory counts */ }
   return [...keys].filter((k) => k.startsWith(full)).map((k) => k.slice(full.length));
 }
 
@@ -61,7 +70,7 @@ function readCleared(store: Storage): Record<string, number> {
 export function draftClearedSince(key: string, since: number): boolean {
   const full = keyFor(key);
   let at = clearedAt.get(full) ?? 0;
-  try { at = Math.max(at, readCleared(storeFor(full))[full] ?? 0); } catch { /* benign: denied storage, memory only */ }
+  try { at = Math.max(at, readCleared(storesFor(full)[0])[full] ?? 0); } catch { /* benign: denied storage, memory only */ }
   return at >= since;
 }
 
@@ -69,7 +78,8 @@ export function clearRecoveryDraft(key: string): void {
   try {
     const full = keyFor(key);
     const queued = pending.delete(full); // a delayed write must not resurrect a cleared draft
-    const store = storeFor(full);
+    const [store, ...alsoIn] = storesFor(full);
+    for (const other of alsoIn) other.removeItem(full);
     // Only a draft that existed: an empty box opening must not count as someone emptying it.
     if (key.startsWith('composer:') && (queued || store.getItem(full) !== null)) {
       const now = Date.now();
@@ -109,25 +119,31 @@ export function flushRecoveryDrafts(): void {
   timer = undefined;
   for (const [key, draft] of pending) {
     try {
-      const store = storeFor(key);
       const record = JSON.stringify({ v: 1, at: Date.now(), draft });
       if (record.length > MAX_CHARS) continue; // stays pending, as does a refused write: readers must not get an older copy
+      const stores = storesFor(key);
+      // A file too big for the disk's share stays with the window.
+      const toWindow = stores.length > 1 && record.length + key.length > FILE_DISK_CHARS;
+      const store = toWindow ? stores[1] : stores[0];
+      const room = store === window.localStorage && kindOf(key) === 'file' ? FILE_DISK_CHARS : MAX_CHARS;
       const older: Array<{ key: string; at: number; size: number }> = [];
       for (let i = 0; i < store.length; i++) {
         const k = store.key(i);
         if (!k?.startsWith(PREFIX) || k === key) continue;
+        if (store === window.localStorage && kindOf(k) !== kindOf(key)) continue; // each kind has its own room on disk
         const raw = store.getItem(k) ?? '';
         const at = storedAt(raw);
         older.push({ key: k, at, size: raw.length + k.length });
       }
       older.sort((a, b) => a.at - b.at);
       let size = record.length + key.length + older.reduce((n, r) => n + r.size, 0);
-      while (older.length && (size > MAX_CHARS || older.length >= MAX_ENTRIES || Date.now() - older[0].at > MAX_AGE)) {
+      while (older.length && (size > room || older.length >= MAX_ENTRIES || Date.now() - older[0].at > MAX_AGE)) {
         const removed = older.shift()!;
         store.removeItem(removed.key);
         size -= removed.size;
       }
       store.setItem(key, record);
+      for (const other of stores) if (other !== store) other.removeItem(key); // never offer an older copy
       pending.delete(key);
     } catch { /* quota/private mode: keep the existing in-memory editor behavior */ }
   }
