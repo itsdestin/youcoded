@@ -252,6 +252,13 @@ export const CHAT: readonly ScreenEntry[] = [
       ...(phase === 'ready' ? {} : { mark: `chat/native-startup-${phase}` }) },
   ]),
   { ...chat('chat#questions-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-questions-native' } },
+  // Proposed chat cards (mockups/CardLooks.tsx), removed once the design is built.
+  ...[['ask-foot', 'ask'], ['ask-rows', 'ask'], ['ask-dock', 'ask'], ['steps-line', 'steps'], ['steps-rail', 'steps'], ['steps-results', 'steps'], ['question-rows', 'question'], ['question-sheet', 'question'], ['question-dock', 'question'], ['startup', 'startup']].map(([cards, seed]) => ({
+    ...chat(`chat#look-${cards}`, 'view'), session: 'wb-2', viewport: { width: 860, height: 860 }, params: { seed: `bubbles-look-${seed}`, cards },
+  })),
+  ...[['ask-foot', 'ask'], ['ask-rows', 'ask'], ['ask-dock', 'ask'], ['question-dock', 'question']].map(([cards, seed]) => ({
+    ...chat(`chat#look-${cards}-phone`, 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: `bubbles-look-${seed}`, cards, platform: 'android' },
+  })),
   { ...chat('chat#trust-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-trust-cc' } },
   { ...chat('chat#theme-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-theme-cc' } },
   { ...chat('chat#questions-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' } },
