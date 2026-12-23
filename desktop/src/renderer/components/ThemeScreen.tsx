@@ -7,6 +7,7 @@ import type { LoadedTheme } from '../themes/theme-types';
 import { ThemeCard } from './appearance/ThemeCard';
 import { LayoutSettings, LookSettings } from './appearance/LookSettings';
 import { ReduceEffectsRow } from './appearance/ReduceEffectsRow';
+import { TextSizeRow } from './appearance/TextSizeRow';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
 import { Button, SectionLabel, Toggle, SettingRow } from './ui';
@@ -14,7 +15,7 @@ import { Button, SectionLabel, Toggle, SettingRow } from './ui';
 // Explainer behind the popup header's (i).
 const APPEARANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
   intro:
-    "Appearance lets you customize how YouCoded looks — colors, fonts, animations, and visual effects. You can use a built-in theme, download one from the marketplace, or build your own just by describing it to Claude.",
+    "Appearance lets you customize how YouCoded looks — colors, fonts, animations, and visual effects. You can use a built-in theme, download one from the marketplace, or build your own just by describing it to your assistant.",
   sections: [
     {
       heading: "What's a theme?",
@@ -25,7 +26,8 @@ const APPEARANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
     {
       heading: 'What the settings do',
       bullets: [
-        { term: 'Your themes', text: 'Every theme installed on your device. Tap one to use it right away.' },
+        { term: 'Your themes', text: 'Your favorite themes, plus the one in use. Tap one to use it right away; the rest are in your library.' },
+        { term: 'Text size', text: 'On a computer: makes everything in the app bigger or smaller. Ctrl (⌘ on a Mac) with plus, minus or 0 does the same.' },
         { term: 'Layout and additional customizations', text: "Your own layout (which brings its matching message box), message bubbles, roundness, glass and particles, applied to every theme. Each one starts on \"Theme\", which keeps the theme exactly as its author made it. Change one and it applies to every theme until you set it back to Auto." },
         { term: 'Glass', text: 'How see-through the panels and bubbles are over a wallpaper. Clear, Frosted and Solid are one-tap choices; Fine-tune sets each blur and see-through level yourself. Themes without a wallpaper are not affected.' },
         { term: 'The share icon', text: 'Appears on themes you built yourself. It publishes that theme to the marketplace so others can install it.' },
@@ -34,7 +36,7 @@ const APPEARANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
         { term: 'Reduce visual effects', text: 'Turns off particles, glass blur, and animations. Use this if the app feels slow or if movement bothers you. Glass blur sliders are automatically disabled while this is on.' },
         { term: 'Message timestamps', text: 'Shows the time each chat message was sent inside the bubble.' },
         { term: 'Browse marketplace', text: 'Open the gallery of themes other people have made and shared. Free to install.' },
-        { term: 'Build new theme', text: "Asks Claude to create a brand-new theme just by describing what you want in plain English (e.g. 'a soft sage green theme with rounded corners')." },
+        { term: 'Build new theme', text: "Asks your assistant to create a brand-new theme just by describing what you want in plain English (e.g. 'a soft sage green theme with rounded corners')." },
       ],
     },
     {
@@ -42,7 +44,7 @@ const APPEARANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
       bullets: [
         { term: 'Theme looks broken or colors are missing', text: "The theme file may be corrupted. Switch back to a built-in theme (Light/Dark/Midnight/Crème) first, then try the broken one again." },
         { term: 'App feels slow or laggy', text: 'Turn on "Reduce visual effects". Particles and glass blur use the most power — disabling them usually fixes it instantly.' },
-        { term: 'Changing a theme itself', text: "The settings here apply to every theme. To change a theme's own colours or picture, tap 'Build new theme' and describe what you want, or ask Claude to edit one you built." },
+        { term: 'Changing a theme itself', text: "The settings here apply to every theme. To change a theme's own colours or picture, tap 'Build new theme' and describe what you want, or ask your assistant to edit one you built." },
         { term: "Theme cycle isn't switching", text: 'Open the status bar widget editor and use the pencil next to "Theme" to pick at least 2 themes for the cycle.' },
         { term: 'Custom font not showing', text: "YouCoded reads fonts installed on your device. If the font you want isn't installed system-wide, it can't be selected here. Install it through your operating system first." },
         { term: 'Published theme not appearing in marketplace', text: 'Theme submissions are reviewed before they go live. Yours should appear within a day or two if it passes the safety checks.' },
@@ -196,6 +198,7 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
       <section className="space-y-1.5">
         {/* Outside the fold: these are looked for in a hurry. */}
         <SectionLabel>Effects &amp; chat</SectionLabel>
+        <TextSizeRow />
         <ReduceEffectsRow checked={reducedEffects} onChange={setReducedEffects} />
         <SettingRow
           variant="item"
