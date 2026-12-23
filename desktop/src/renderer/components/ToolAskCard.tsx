@@ -80,7 +80,7 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
   const base: AskWords = isTask
     ? hireWords({ input, definition, targetTitle: target?.title, targetRunning: target ? target.status === 'running' : undefined, cwd, automaticModels: tool.automaticModels, blockedTools: tool.blockedTools })
     : tool.toolName === 'Workflow' ? { icon: 'list', title: 'Run this workflow?', thing: <div className="ask-panel ask-body"><ToolBody tool={tool} sessionId={sessionId} /></div> }
-    : toolWords(tool, cwd ? basename(cwd) : undefined);
+    : toolWords(tool, cwd);
   const why = [who ? `${who} is asking.` : '', base.why, isConnectionsFileWrite(tool) ? connections : '', tool.external && who ? 'This is outside the project folder, so it asks every time.' : '']
     .filter(Boolean).map((w, i) => <span key={i}>{w} </span>);
   const words: AskWords = { ...base, why: why.length ? why : undefined };
@@ -140,6 +140,7 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
         specialistName={tool.specialist?.title}
         permissionMode={tool.permissionMode}
         command={command}
+        agentCommand={tool.toolName === 'AgentStep' ? asString(input.command) || undefined : undefined}
         filePath={asString(input.file_path) || undefined}
         chainsHonoured={tool.chainsHonoured}
         folderName={cwd ? basename(cwd) : undefined}

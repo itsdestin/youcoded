@@ -84,6 +84,8 @@ export function AskCommand({ command }: { command: string }) {
 /** Named rows with fading lines between them. */
 export function AskFacts({ rows }: { rows: Array<{ name: string; value: ReactNode } | null | false | undefined> }) {
   const shown = rows.filter((r): r is { name: string; value: ReactNode } => !!r);
+  // A long name gets a wider column in every row, so the values still line up.
+  const nameWidth = shown.some((r) => r.name.split(' ').some((w) => w.length > 8)) ? 'w-24' : 'w-16';
   return (
     <div className="ask-panel py-1">
       <div className="scroll-mask-y max-h-80 overflow-y-auto">
@@ -91,7 +93,7 @@ export function AskFacts({ rows }: { rows: Array<{ name: string; value: ReactNod
           <Fragment key={r.name}>
             {i > 0 && <div className="tapered-rule" />}
             <div className="flex gap-3 px-3 py-1.5">
-              <span className="w-16 shrink-0 text-fg-dim">{r.name}</span>
+              <span className={`${nameWidth} shrink-0 text-fg-dim break-words`}>{r.name}</span>
               <div className="min-w-0 flex-1 text-fg whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{r.value}</div>
             </div>
           </Fragment>

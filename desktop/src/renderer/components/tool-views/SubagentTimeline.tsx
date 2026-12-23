@@ -205,6 +205,10 @@ const SubagentToolRow = memo(function SubagentToolRow({
   // needsUserAnswer, not a bare requestId check: a nested password ask is 'awaiting-approval' too, with no
   // requestId of its own on this row.
   const awaiting = needsUserAnswer(segment);
+  const isStep = segment.toolName === 'AgentStep';
+  // Buttons never stand beside a shortened line: the whole request is open above them.
+  const asksHere = awaiting && !suppressAsk && !isStep;
+  const open = expanded || asksHere;
 
   return (
     <div
@@ -214,7 +218,7 @@ const SubagentToolRow = memo(function SubagentToolRow({
       <button
         type="button"
         onClick={() => toggle(id)}
-        aria-expanded={expanded}
+        aria-expanded={open}
         className="step-head hover:bg-inset/50 transition-colors"
       >
         <StatusIcon status={segment.status} error={segment.error} />
@@ -224,14 +228,15 @@ const SubagentToolRow = memo(function SubagentToolRow({
         {detail && (
           <span className="text-xs text-fg-muted truncate flex-1 min-w-0">{detail}</span>
         )}
-        <ChevronIcon className="w-3 h-3 shrink-0 text-fg-muted ml-auto" expanded={expanded} />
+        <ChevronIcon className="w-3 h-3 shrink-0 text-fg-muted ml-auto" expanded={open} />
       </button>
       {/* An outside agent's ask: the whole command or change sits above its buttons. */}
-      {awaiting && segment.toolName === 'AgentStep' && <AgentStepDetails tool={tool} />}
+      {asksHere && <ToolBody tool={tool} sessionId={sessionId} />}
+      {awaiting && isStep && <AgentStepDetails tool={tool} />}
       {awaiting && !suppressAsk && (
         <SpecialistAskBlock segment={segment} sessionId={sessionId} specialistName={specialistName} />
       )}
-      {expanded && !(awaiting && segment.toolName === 'AgentStep') && <ToolBody tool={tool} sessionId={sessionId} />}
+      {expanded && !asksHere && !(awaiting && isStep) && <ToolBody tool={tool} sessionId={sessionId} />}
     </div>
   );
 });

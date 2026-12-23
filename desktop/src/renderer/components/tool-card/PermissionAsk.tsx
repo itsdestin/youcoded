@@ -1,5 +1,5 @@
 // Every request for a Yes: the card, its answers, what "Always allow" offers, and the box a No opens.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { FloorStop } from '../../../shared/types';
 import { alwaysChoices, type AlwaysChoice } from './always-choices';
 import { runsWhatComesIn } from '../../../shared/shell-words';
@@ -41,6 +41,8 @@ export interface PermissionAskProps {
   custom?: { yes?: string; no?: string; yesDisabled?: boolean; chat?: string; answer: (decision: object) => Promise<unknown> };
   toolName?: string;
   command?: string;
+  /** An outside agent's command: it colours the card, and no rule is ever offered for it. */
+  agentCommand?: string;
   filePath?: string;
   site?: string;
   suggestions?: string[];
@@ -71,11 +73,14 @@ export interface PermissionAskProps {
   answerUnconfirmed?: boolean;
 }
 
+/** A confirm opens under the button that asked for it: the second click of a double-click must not agree to it. */
+const secondOfDouble = (e: MouseEvent) => e.detail > 1;
+
 type Step = 'ask' | 'note' | 'always' | 'outside';
 
 export function PermissionAsk(props: PermissionAskProps) {
   const {
-    requestId, card, custom, toolName, command, filePath, site, suggestions, denyListed, floorStop, risk, external, permissionMode,
+    requestId, card, custom, toolName, command, agentCommand, filePath, site, suggestions, denyListed, floorStop, risk, external, permissionMode,
     chainsHonoured, folderName, specialistName, suppressAlwaysAllow, alwaysAllowNote, blocked = false, noKeyboard = false, noNote = false,
     onResponded, onFailed, onAnswerNow, answerUnconfirmed = false,
   } = props;
@@ -88,8 +93,8 @@ export function PermissionAsk(props: PermissionAskProps) {
   const isNative = requestId.startsWith('native-');
   const fullAuto = permissionMode === 'full-auto';
   const danger = useMemo(
-    () => (custom ? null : dangerOf({ toolName, command, denyListed, floorStop, risk, external, permissionMode })),
-    [custom, toolName, command, denyListed, floorStop, risk, external, permissionMode],
+    () => (custom ? null : dangerOf({ toolName, command: command ?? agentCommand, denyListed, floorStop, risk, external, permissionMode })),
+    [custom, toolName, command, agentCommand, denyListed, floorStop, risk, external, permissionMode],
   );
   // `sudo bash`: no answer about it can be kept.
   const canChooseAdmin = !custom && isNative && (floorStop === 'admin' || (!floorStop && /^\s*sudo\s/.test(command ?? '')))
@@ -197,7 +202,7 @@ export function PermissionAsk(props: PermissionAskProps) {
       <>
         {canChooseAdmin ? <div className="px-1.5 pt-2.5"><AdminApprovalChoices scope={adminScope} onChange={setAdminScope} responding={responding} /></div>
           : choices.length > 1 && <div className="px-1.5 pt-2.5"><ScopeChoices options={choices.map((c) => ({ id: c.id, label: c.label, limits: c.limits, parts: c.parts }))} value={chosen.id} onChange={setScope} disabled={responding} /></div>}
-        <AskFoot lead={<AskButton tone="always" disabled={responding} onClick={() => void send(canChooseAdmin ? { ...ALLOW, adminApprovalScope: adminScope } : chosen.decision)}>Always allow</AskButton>}>
+        <AskFoot lead={<AskButton tone="always" disabled={responding} onClick={(e) => void (secondOfDouble(e) || send(canChooseAdmin ? { ...ALLOW, adminApprovalScope: adminScope } : chosen.decision))}>Always allow</AskButton>}>
           <AskButton tone="yes" disabled={responding} onClick={yes}>Just this once</AskButton>
         </AskFoot>
       </>
@@ -211,7 +216,7 @@ export function PermissionAsk(props: PermissionAskProps) {
       why: `The main assistant could then edit files in all outside folders, not just this one.${folderName ? ` The project folder is ${folderName}.` : ''} Specialists stay within their assigned work directories. This ends when the session closes and resets if you resume it. Credential and secret files stay blocked.`,
       thing: filePath ? <AskBox mono>{filePath}</AskBox> : undefined,
     }, true, (
-      <AskFoot lead={<AskButton tone="always" disabled={responding} onClick={() => void send({ ...ALLOW, allowExternalEditsForSession: true })}>Allow for this session</AskButton>}>
+      <AskFoot lead={<AskButton tone="always" disabled={responding} onClick={(e) => void (secondOfDouble(e) || send({ ...ALLOW, allowExternalEditsForSession: true }))}>Allow for this session</AskButton>}>
         <AskButton tone="yes" disabled={responding} onClick={yes}>Just this once</AskButton>
       </AskFoot>
     ));

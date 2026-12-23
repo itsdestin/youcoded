@@ -4,8 +4,14 @@
 // variable or extra command this file does not know gives null, and the caller falls back to other words.
 import { splitChain } from './bash-chain';
 
-/** Programs that only cut or reorder what the command before them printed. */
-const FILTERS = new Set(['head', 'tail', 'wc', 'sort', 'uniq', 'cut', 'tr', 'grep', 'rg', 'jq', 'cat', 'column']);
+/** Programs that only cut or reorder what the command before them printed, and how many words each takes before one
+ *  would name a file. */
+const FILTERS: Record<string, number> = { head: 0, tail: 0, wc: 0, sort: 0, uniq: 0, cut: 0, tr: 2, grep: 1, rg: 1, jq: 1, cat: 0, column: 0 };
+/** Short options only: `sort -o` writes a file, and long ones can run a program (`rg --pre`). */
+function onlyFilters([program, ...args]: string[]): boolean {
+  if (!Object.hasOwn(FILTERS, program) || args.some((a) => a.startsWith('--') || (program === 'sort' && /^-\w*[oT]/.test(a)))) return false;
+  return plain(args).filter((a) => !/^\+?\d+$/.test(a)).length <= FILTERS[program];
+}
 const SCRIPT_NAMES: Record<string, string> = {
   build: 'Build the project', test: 'Run the tests', lint: 'Check the code style', typecheck: 'Check the types',
   dev: 'Start the project', start: 'Start the project', format: 'Tidy the code style',
@@ -13,21 +19,26 @@ const SCRIPT_NAMES: Record<string, string> = {
 const MAX_NAME = 40;
 
 const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
+/** `.` and `..` name a folder only by where they stand. */
+const place = (p: string) => ({ '.': 'this folder', '..': 'the folder above this one' })[p.replace(/\/+$/, '')] ?? short(base(p));
+const vague = (p: string) => /\/\.{1,2}\/*$/.test(p);
 const short = (s: string) => (s.length > MAX_NAME ? `${s.slice(0, MAX_NAME - 1)}…` : s);
 const flagsIn = (args: string[], allowed: RegExp) => args.filter((a) => a.startsWith('-')).every((a) => allowed.test(a));
 const plain = (args: string[]) => args.filter((a) => !a.startsWith('-'));
 
 /** Words of one plain command, quotes removed; null when the shell would do something to them first. */
 function words(part: string): string[] | null {
-  // A leading `~/` is only the home folder.
-  if (/[\\$`<>&(){}*?~[\]]/.test(part.replace(/'[^']*'/g, '').replace(/(^|\s)~\/(?=\w)/g, '$1'))) return null;
+  // Both kinds of quotes are read together: an apostrophe inside "…" opens nothing, and "…" still expands `$`.
+  const bare = part.replace(/"[^"]*"|'[^']*'/g, (q) => (q[0] === "'" ? '' : q.replace(/[;|#']/g, '')));
+  // A leading `~/` is only the home folder. `;` and `|` here mean a line that could not be split.
+  if (/[\\$`<>&(){}*?~[\];|#']/.test(bare.replace(/(^|\s)~\/(?=\w)/g, '$1')) || (bare.match(/"/g)?.length ?? 0) % 2) return null;
   const out = part.match(/(?:[^\s'"]|'[^']*'|"[^"]*")+/g);
   return out?.map((w) => w.replace(/'([^']*)'|"([^"]*)"/g, (_m, a, b) => a ?? b)) ?? null;
 }
 
 function things(verb: string, targets: string[], many: string): string | null {
-  if (targets.length === 0) return null;
-  return targets.length === 1 ? `${verb} ${short(base(targets[0]))}` : `${verb} ${targets.length} ${many}`;
+  if (targets.length === 0 || targets.some(vague)) return null;
+  return targets.length === 1 ? `${verb} ${place(targets[0])}` : `${verb} ${targets.length} ${many}`;
 }
 
 function gitTitle(args: string[]): string | null {
@@ -68,7 +79,7 @@ function oneTitle(part: string): string | null {
       return SCRIPT_NAMES[script] ?? `Run the project’s ${short(script)} script`;
     }
     case 'git': return gitTitle(args);
-    case 'ls': return names.length === 1 ? `List the files in ${short(base(names[0]))}` : names.length ? null : 'List the files here';
+    case 'ls': return names.length === 1 ? (vague(names[0]) ? null : `List the files in ${place(names[0])}`) : names.length ? null : 'List the files here';
     case 'pwd': return 'Check which folder this is';
     case 'mkdir': return flagsIn(args, /^-p$/) ? things('Create the folder', names, 'folders') : null;
     case 'rm': case 'rmdir': return flagsIn(args, /^-[rRfv]+$/) ? things('Delete', names, 'things') : null;
@@ -93,9 +104,7 @@ export function commandTitle(command: string): string | null {
     const w = words(piped[i]);
     if (!w?.length) return null;
     if (w[0] === 'cd' && w.length === 2) continue;
-    // `sort -o file` and `uniq - file` write: a filter may only print.
-    const writes = (w[0] === 'sort' && w.some((a) => /^(-\w*o|--output)/.test(a))) || (w[0] === 'uniq' && plain(w).length > 1);
-    if (piped[i - 1] === '|' && FILTERS.has(w[0]) && !writes) continue;
+    if (piped[i - 1] === '|' && onlyFilters(w)) continue;
     real.push(piped[i]);
   }
   return real.length === 1 ? oneTitle(real[0]) : null;

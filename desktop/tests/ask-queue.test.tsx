@@ -35,6 +35,20 @@ describe('which request is on show', () => {
   });
 });
 
+describe('a request whose step is renamed (the transcript line lands after the request)', () => {
+  it('stays the same request: still on show, and not counted twice', () => {
+    const early = [ask('stand-in', { request: 'r1' })];
+    const after = run(early, [ask('toolu_1', { request: 'r1' })]);
+    expect(after).toMatchObject({ order: ['toolu_1'], shown: 'toolu_1', answered: 0 });
+    expect(run(early, [ask('toolu_1', { request: 'r1' })], [ask('toolu_2', { request: 'r2' })])).toMatchObject({ shown: 'toolu_2', answered: 1 });
+  });
+  it('shows no count and holds no press back', () => {
+    const { result, rerender } = renderHook(({ asks }) => useAskQueue(asks), { initialProps: { asks: [ask('stand-in', { request: 'r1' })] } });
+    rerender({ asks: [ask('toolu_1', { request: 'r1' })] });
+    expect(result.current).toEqual({ shown: 'toolu_1', place: { count: undefined, readyAt: 0 } });
+  });
+});
+
 describe('the count and the guard', () => {
   let now = 1000;
   beforeEach(() => { now = 1000; vi.spyOn(performance, 'now').mockImplementation(() => now); });

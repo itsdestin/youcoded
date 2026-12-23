@@ -4,17 +4,33 @@ import type { AskQueuePlace } from '../components/ask-card/queue-context';
 
 export interface QueuedAsk {
   key: string;
+  /** The request itself. A step's key changes when its transcript line replaces the stand-in made from the request. */
+  request?: string;
   /** A computer password holds up a command that is already running, so it goes before requests still waiting. */
   urgent?: boolean;
   /** Its buttons stopped working: last, so it never holds up one that can be answered. */
   lost?: boolean;
 }
 
-export interface QueueState { order: string[]; shown: string | null; answered: number }
-export const EMPTY_QUEUE: QueueState = { order: [], shown: null, answered: 0 };
+export interface QueueState { order: string[]; shown: string | null; answered: number; requests: Record<string, string> }
+export const EMPTY_QUEUE: QueueState = { order: [], shown: null, answered: 0, requests: {} };
+
+/** The same queue under the keys its requests have now. */
+function renamed(prev: QueueState, asks: readonly QueuedAsk[]): QueueState {
+  const to = new Map<string, string>();
+  for (const a of asks) {
+    if (!a.request || prev.order.includes(a.key)) continue;
+    const old = prev.order.find((k) => prev.requests[k] === a.request && !asks.some((x) => x.key === k));
+    if (old) to.set(old, a.key);
+  }
+  if (to.size === 0) return prev;
+  const now = (k: string) => to.get(k) ?? k;
+  return { ...prev, order: prev.order.map(now), shown: prev.shown && now(prev.shown), requests: {} };
+}
 
 /** The next state, or the same object when nothing changed. A card on show stays while it can still be answered. */
-export function advance(prev: QueueState, asks: readonly QueuedAsk[]): QueueState {
+export function advance(before: QueueState, asks: readonly QueuedAsk[]): QueueState {
+  const prev = renamed(before, asks);
   const now = new Map(asks.map((a) => [a.key, a]));
   const order = prev.order.filter((k) => now.has(k));
   for (const a of asks) if (!order.includes(a.key)) order.push(a.key);
@@ -25,7 +41,10 @@ export function advance(prev: QueueState, asks: readonly QueuedAsk[]): QueueStat
   const shown = kept ? prev.shown : [...order].sort((a, b) => rank(a) - rank(b))[0];
   const answered = prev.answered + prev.order.filter((k) => !now.has(k)).length;
   const same = shown === prev.shown && answered === prev.answered && order.length === prev.order.length && order.every((k, i) => k === prev.order[i]);
-  return same ? prev : { order, shown, answered };
+  if (same && prev === before && asks.every((a) => (a.request ?? prev.requests[a.key]) === prev.requests[a.key])) return prev;
+  const requests: Record<string, string> = {};
+  for (const a of asks) { const id = a.request ?? prev.requests[a.key]; if (id) requests[a.key] = id; }
+  return { order, shown, answered, requests };
 }
 
 /** A press meant for the card before must not answer the one that takes its place. */
@@ -39,7 +58,8 @@ export function useAskQueue(asks: readonly QueuedAsk[]): { shown: string | null;
     setQueue(next);
     const total = next.answered + next.order.length;
     const count = next.order.length > 0 && total > 1 ? `${next.answered + 1} of ${total}` : undefined;
-    const swapped = queue.shown !== null && next.shown !== null && next.shown !== queue.shown;
+    // Also when nothing waits yet: the next request can arrive a moment after the last was answered.
+    const swapped = queue.shown !== null && next.shown !== renamed(queue, asks).shown;
     if (swapped || count !== place.count) setPlace({ count, readyAt: swapped ? performance.now() + SWAP_GUARD_MS : place.readyAt });
   }
   return { shown: next.shown, place };

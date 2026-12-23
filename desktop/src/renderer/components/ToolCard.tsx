@@ -75,7 +75,8 @@ function StepEnd({ tool, working }: { tool: ToolCallState; working: boolean }) {
   const ended = tool.shellRun ? tool.shellRun.endedAt : tool.endedAt;
   const elapsed = useElapsed(working || ended != null ? started : undefined, working ? undefined : ended);
   const text = (!working && stepCount(tool)) || (elapsed === '0s' ? '' : elapsed);
-  return text ? <Pill className="tabular-nums">{text}</Pill> : null;
+  // A ticking time would rename the row's button every second for a screen reader.
+  return text ? <span aria-hidden={working || undefined} className="inline-flex"><Pill className="tabular-nums">{text}</Pill></span> : null;
 }
 
 const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }: Props) {

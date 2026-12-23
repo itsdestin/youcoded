@@ -289,7 +289,6 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#web-visit', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-web-visit-approval', latency: '150' } },
   ...['curl-download', 'curl-upload', 'npm-install'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow'] })),
   { ...chat('chat#grant-curl-redirect', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow'] },
-  { ...chat('chat#grant-curl-redirect-site', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow', 'Always allow downloads from example.com only'] },
   ...['chain', 'chain-risky'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow'] })),
   // A delete waiting for a Yes: the command and the warning are on the closed card.
   { ...chat('chat#delete-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-delete-ask', latency: '150' } },
@@ -319,7 +318,7 @@ export const CHAT: readonly ScreenEntry[] = [
   }))),
   { ...chat('chat#ask-no', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-ask-count', latency: '150' }, open: ['No'] },
   // A reply's steps: the closed row, the opened list, one opened step, and a list still being added to.
-  ...([['', []], ['-open', [STEPS_ROW, 'Build the site and check its size Failed']], ['-command', [STEPS_ROW, 'Build the site and check its size Failed', '# 48 lines of output']], ['-service', [STEPS_ROW, 'Calendar: Create Event · Recipe site review 1s', 'Details']]] as Array<[string, string[]]>).flatMap(([k, open]) => [false, true].map((phone) => ({
+  ...([['', []], ['-open', [STEPS_ROW, 'Build the site and check its size Failed']], ['-command', [STEPS_ROW, 'Build the site and check its size Failed', '# 48 lines of output']], ['-service', [STEPS_ROW, 'Calendar: Create Event · Recipe site review 1s']]] as Array<[string, string[]]>).flatMap(([k, open]) => [false, true].map((phone) => ({
     ...chat(`chat#steps${k}${phone ? '-phone' : ''}`, 'view', ...(phone ? ['narrow'] : [])), session: 'wb-2', open,
     ...(phone ? { viewport: { width: 390, height: 844 } } : {}), params: { seed: 'bubbles-steps', ...(phone ? { platform: 'android' } : {}) } as Record<string, string>,
   }))),

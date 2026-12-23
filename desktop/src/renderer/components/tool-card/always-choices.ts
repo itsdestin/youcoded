@@ -35,7 +35,7 @@ export function alwaysChoices({ isNative, suggestions, command, filePath, toolNa
     const updates = rememberableUpdates(suggestions);
     if (updates.length === 0) return [];
     const covers = claudeRules(updates);
-    return [{ id: 'cc', label: 'Always allow', limits: covers, covers: `Always allow covers ${covers}.`, decision: { ...allow, updatedPermissions: updates } }];
+    return [{ id: 'cc', label: 'Always allow', limits: covers, question: 'Always allow this?', covers: `Always allow covers ${covers}.`, decision: { ...allow, updatedPermissions: updates } }];
   }
 
   const marker = agy ? [suggestions![0]] : [NATIVE_ALWAYS_ALLOW];
@@ -65,22 +65,31 @@ export function alwaysChoices({ isNative, suggestions, command, filePath, toolNa
   return [{ id: 'exact', label: 'Always allow', limits: '', covers: toolName === 'WebFetch' ? `Always allow covers it${where}.` : '', decision: pick('exact') }];
 }
 
+/** What one of Claude Code's rules lets through. */
+function claudeRule(toolName: unknown, content: unknown): string {
+  const rule = typeof content === 'string' ? content : '';
+  const tool = typeof toolName === 'string' ? toolName.replace(/^mcp__(.+?)__/, '$1: ') : 'this';
+  if (!rule) return `every use of ${tool}`;
+  if (tool === 'Bash' || tool === 'PowerShell') {
+    const start = /^(.*?)(?::\*| \*)$/.exec(rule)?.[1];
+    return start ? `commands starting with “${start}”` : `“${rule}”`;
+  }
+  if (tool === 'Read') return `reading “${rule}”`;
+  if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool)) return `changing “${rule}”`;
+  if (tool === 'WebFetch') return `visiting “${rule.replace(/^domain:/, '')}”`;
+  return `${tool} for “${rule}”`;
+}
+
 /** Claude Code's own offer in words, so a Yes to it is never wider than it reads. */
 function claudeRules(updates: object[]): string {
-  const said: string[] = [];
-  let place = 'in this project';
-  for (const u of updates as Array<{ type?: unknown; rules?: unknown; directories?: unknown; destination?: unknown }>) {
-    if (u.destination === 'session') place = 'until this chat ends';
-    else if (u.destination === 'userSettings') place = 'in every project';
-    if (Array.isArray(u.rules)) {
-      for (const r of u.rules as Array<{ toolName?: unknown; ruleContent?: unknown }>) {
-        const rule = typeof r?.ruleContent === 'string' ? r.ruleContent : '';
-        const tool = typeof r?.toolName === 'string' ? r.toolName.replace(/^mcp__(.+?)__/, '$1: ') : 'this';
-        const start = /^(.*?)(?::\*| \*)$/.exec(rule)?.[1];
-        said.push(start ? `commands starting with “${start}”` : rule ? `“${rule}”` : `every use of ${tool}`);
-      }
-    }
-    if (Array.isArray(u.directories)) for (const d of u.directories) if (typeof d === 'string') said.push(`files in ${d}`);
+  // Each part says how far it reaches: one offer can mix a chat-only folder with an every-project rule.
+  const byPlace = new Map<string, Set<string>>();
+  for (const u of updates as Array<{ rules?: unknown; directories?: unknown; destination?: unknown }>) {
+    const place = u.destination === 'session' ? 'until this chat ends' : u.destination === 'userSettings' ? 'in every project' : 'in this project';
+    const said = byPlace.get(place) ?? new Set<string>();
+    byPlace.set(place, said);
+    if (Array.isArray(u.rules)) for (const r of u.rules as Array<{ toolName?: unknown; ruleContent?: unknown }>) said.add(claudeRule(r?.toolName, r?.ruleContent));
+    if (Array.isArray(u.directories)) for (const d of u.directories) if (typeof d === 'string') said.add(`files in ${d}`);
   }
-  return `${said.length ? [...new Set(said)].join(', ') : 'this'} ${place}`;
+  return [...byPlace].map(([place, said]) => `${said.size ? [...said].join(', ') : 'this'} ${place}`).join(', and ');
 }

@@ -316,7 +316,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const browserPrompt = ownBrowser ? ownBrowserPrompt : state.browserAsk?.id ?? null;
   const waitingAsks = useMemo(() => [
     ...toolAsks.map((t) => ({
-      key: t.toolUseId, urgent: !!t.passwordAsk,
+      key: t.toolUseId, request: t.requestId, urgent: !!t.passwordAsk,
       // A plan is answered through Claude Code's own menu, so it still works without its request.
       lost: !t.requestId && !t.passwordAsk && !(t.toolName === 'ExitPlanMode' && t.expired),
     })),
@@ -1013,7 +1013,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
             })()}
             {/* The request on show, at the bottom of the chat. The others wait behind it (state/ask-queue.ts). */}
             {shownTool && (
-              <AskSlot key={shownTool.toolUseId} place={askPlace}>
+              <AskSlot key={shownTool.requestId ?? shownTool.toolUseId} place={askPlace}>
                 <AskBubble size={shownTool.toolName === 'ExitPlanMode' ? 'wide' : undefined}>
                   <ToolCard tool={shownTool} sessionId={sessionId} />
                 </AskBubble>

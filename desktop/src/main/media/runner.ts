@@ -232,7 +232,7 @@ export class MediaRunner {
     if (forceCard || (!skipCard && !allowed())) {
       const outcome = await this.d.asks.ask(sessionId, {
         fact: {
-          kind: 'approve', media, prompt: prompt.slice(0, 300), makerId: offer.maker.id, shape,
+          kind: 'approve', media, prompt, makerId: offer.maker.id, shape,
           makers: offers.map(toAskMaker), // WHY outside + folder only on a forced card: the person is being asked to send a file from beyond this chat's project, so the card says where it is
           // (a folder to read, never the file path or a way to open it) and the card hides "Allow for this chat", which cannot apply.
           ...(edit ? { edit: { name: path.basename(edit.path), ...(edit.mediaId ? { mediaId: edit.mediaId } : {}), ...(forceCard ? { outside: true, folder: path.dirname(edit.path) } : {}) } } : {}),

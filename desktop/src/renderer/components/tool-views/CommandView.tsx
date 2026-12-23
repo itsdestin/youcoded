@@ -68,7 +68,10 @@ function Output({ id, text, live, failed }: { id: string; text: string; live: bo
     const box = boxRef.current;
     const line = box?.querySelector<HTMLElement>('[data-error]');
     if (box && line && firstError > 5) box.scrollTop = line.offsetTop - 40;
-  }, [firstError]);
+    // Inside the opened list, the output is brought into the part of the list that shows.
+    const list = open && !live ? box?.closest<HTMLElement>('.step-list') : null;
+    if (box && list) list.scrollTop += Math.max(0, box.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom + 24);
+  }, [firstError, open, live]);
   const count = `${lines.length.toLocaleString()} ${lines.length === 1 ? 'line' : 'lines'} of output`;
   return (
     <>

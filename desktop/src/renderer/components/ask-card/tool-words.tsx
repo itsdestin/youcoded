@@ -15,7 +15,7 @@ const basename = (p: string) => p.replace(/\\/g, '/').split('/').filter(Boolean)
 
 const FIELD_NAMES: Record<string, string> = {
   file_path: 'File', path: 'File', notebook_path: 'File', url: 'Address', query: 'Search', pattern: 'Look for', prompt: 'Asking', content: 'Text',
-  description: 'About', text: 'Comment', offset: 'From line', limit: 'Lines', glob: 'In files', subject: 'Title',
+  description: 'About', text: 'Comment', offset: 'From line', limit: 'Lines', glob: 'In files', subject: 'Title', '-A': 'Lines after', '-B': 'Lines before', '-C': 'Lines around', '-i': 'Ignore case', '-n': 'Line numbers',
 };
 const fieldName = (key: string) => FIELD_NAMES[key] ?? key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase());
 const isPlain = (v: unknown) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
@@ -65,14 +65,14 @@ export function agyExtras(tool: ToolCallState): { why: string; rest?: ReactNode 
   return { why: why.join(' '), rest: Object.keys(left).length ? <div className="pt-2" data-testid="also-sent">{facts(left)}</div> : undefined };
 }
 
-export function toolWords(tool: ToolCallState, folder?: string): AskWords {
-  const words = coreWords(tool, folder);
+export function toolWords(tool: ToolCallState, cwd?: string): AskWords {
+  const words = coreWords(tool, cwd);
   const extra = agyExtras(tool);
   if (!extra.why && !extra.rest) return words;
   return { ...words, why: [words.why, extra.why].filter(Boolean).join(' ') || undefined, thing: <>{words.thing}{extra.rest}</> };
 }
 
-function coreWords(tool: ToolCallState, folder?: string): AskWords {
+function coreWords(tool: ToolCallState, cwd?: string): AskWords {
   const { toolName } = tool;
   // Shown by name below, so they are not said twice.
   const { otherArguments: _apart, ...named } = tool.input;
@@ -83,10 +83,12 @@ function coreWords(tool: ToolCallState, folder?: string): AskWords {
   if ((toolName === 'Bash' || toolName.endsWith('PowerShell')) && command) {
     const description = asString(input.description);
     const known = toolName === 'Bash' ? commandTitle(command) : null;
-    const { command: _c, description: _d, run_in_background: background, timeout: _t, ...more } = input;
+    const { command: _c, description: _d, run_in_background: background, persistent_env: keepsEnv, dangerouslyDisableSandbox: unboxed, timeout: _t, ...more } = input;
+    // Said only when on: off is how every command runs.
+    const why = [background === true && 'It keeps running in the background.', keepsEnv === true && 'Settings it makes stay for later commands.', unboxed === true && 'It runs outside the sandbox.'].filter(Boolean).join(' ');
     return {
       icon: 'terminal', title: question(known ?? (description || 'Run this command')),
-      why: background === true ? 'It keeps running in the background.' : undefined,
+      why: why || undefined,
       thing: <><AskCommand command={command} />{Object.keys(more).length > 0 && <div className="pt-2">{facts(more)}</div>}</>,
     };
   }
@@ -110,9 +112,9 @@ function coreWords(tool: ToolCallState, folder?: string): AskWords {
 
   switch (toolName) {
     case 'Edit':
-      return { icon: 'pencil', title: question(`Change ${basename(file) || 'this file'}`), why: input.replace_all === true ? 'Changes every place this text appears in the file.' : undefined, thing: <AskChange tool={tool} /> };
+      return { icon: 'pencil', title: question(`Change ${basename(file) || 'this file'}`), why: input.replace_all === true ? 'Changes every place this text appears in the file.' : undefined, thing: <AskChange tool={tool} cwd={cwd} /> };
     case 'Write': case 'MakeDocument':
-      return { icon: 'pencil', title: question(`Write ${basename(file) || 'this file'}`), thing: <AskChange tool={tool} /> };
+      return { icon: 'pencil', title: question(`Write ${basename(file) || 'this file'}`), thing: <AskChange tool={tool} cwd={cwd} /> };
     case 'Read':
       return { icon: 'file', title: question(`Read ${basename(file) || 'this file'}`), thing: Object.keys(input).length === 1 ? <AskBox mono>{file}</AskBox> : facts(input) };
     case 'Grep': case 'Glob': return { icon: 'search', title: 'Search these files?', thing: facts(input) };
@@ -126,6 +128,7 @@ function coreWords(tool: ToolCallState, folder?: string): AskWords {
     }
     case 'AskAgent': {
       const name = linkedAgentName(asString(input.agent));
+      const folder = cwd ? basename(cwd) : '';
       return {
         icon: 'person', title: `Ask ${name}?`,
         thing: <AskFacts rows={[
@@ -135,11 +138,14 @@ function coreWords(tool: ToolCallState, folder?: string): AskWords {
       };
     }
     case 'AgentStep': {
-      const { title: said, ...rest } = input;
+      // `step` is the agent's own id for it, and a command says what kind of step it is.
+      const { title: said, step: _step, command: _command, ...rest } = input;
       const title = asString(said);
+      if (command) delete rest.kind;
+      const rows = [...(title.length > 80 ? [{ name: 'Step', value: title }] : []), ...fieldsOf(rest)];
       return {
-        icon: rest.command ? 'terminal' : 'person', title: title && title.length <= 80 ? question(title) : 'Allow this step?',
-        thing: <AskFacts rows={[...(title.length > 80 ? [{ name: 'Step', value: title }] : []), ...fieldsOf(rest)]} />,
+        icon: command ? 'terminal' : 'person', title: title && title.length <= 80 ? question(title) : 'Allow this step?',
+        thing: <>{command && <AskCommand command={command} />}{rows.length > 0 && <div className={command ? 'pt-2' : undefined}><AskFacts rows={rows} /></div>}</>,
       };
     }
     case 'max_steps': return { icon: 'question', title: 'Keep going?', why: `The assistant has taken ${Number(input.steps) || 0} steps on this task without stopping.` };

@@ -9,6 +9,10 @@ import { checkPathGuard } from './harness/tools/guards';
 /** Left out: the floors that only mean "this could not be checked", which would turn ordinary Claude Code requests red. */
 const SHOWN: readonly FloorStop[] = ['removal', 'removal-if-empty', 'removal-unknown', 'secret-path', 'admin', 'protected-config'];
 
+// The command judge reads bash. These are PowerShell's own words, at the start of a command only.
+const POWERSHELL_DELETE = /(?:^|[;|&({\n])\s*(?:remove-item|ri|rm|rmdir|rd|del|erase|clear-content|clear-recyclebin)(?=\s|$)/i;
+const POWERSHELL_ADMIN = /\bstart-process\b[^;\n]*-verb\s+['"]?runas\b/i;
+
 export function askRisk(toolName: string, input: Record<string, unknown> | undefined, cwd: string | undefined): FloorStop | undefined {
   if (!input || !cwd) return undefined;
   try {
@@ -16,6 +20,8 @@ export function askRisk(toolName: string, input: Record<string, unknown> | undef
     if (toolName === 'Bash' && typeof input.command === 'string') {
       const judged = judgeCommand(input.command, { cwd, home: os.homedir() });
       floor = judged.admin ? 'admin' : judged.floor;
+    } else if (toolName === 'PowerShell' && typeof input.command === 'string') {
+      floor = POWERSHELL_ADMIN.test(input.command) ? 'admin' : POWERSHELL_DELETE.test(input.command) ? 'removal' : undefined;
     } else if ((toolName === 'Edit' || toolName === 'Write' || toolName === 'Read') && typeof input.file_path === 'string' && input.file_path) {
       floor = checkPathGuard(input.file_path, cwd).kind === 'deny' ? 'secret-path' : protectedConfigStop(toolName, input.file_path, cwd, false) ?? undefined;
     }
