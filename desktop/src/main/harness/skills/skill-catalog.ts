@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { scanProjectSkills, scanSkills } from '../../skill-scanner';
 import { hostOs } from '../../headless/host-bridge';
+import { toPosix } from '../tools/guards';
 import { PAGES_PLUGIN_ID } from '../../../shared/bundled-plugins';
 import type { SkillEntry } from '../../../shared/types';
 
@@ -43,9 +44,8 @@ export class SkillAmbiguous extends Error {
 }
 
 
-// The literal placeholder a plugin skill writes; data, not a template.
-// eslint-disable-next-line no-template-curly-in-string
-const PLUGIN_ROOT_TOKEN = '${CLAUDE_PLUGIN_ROOT}';
+// Both ways a plugin writes it; never the start of a longer variable name.
+const PLUGIN_ROOT_TOKEN = /\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_])/g;
 export class SkillUnreadable extends Error {
   constructor(public readonly id: string, public readonly cause: string) {
     // Surface the real reason, never a guess.
@@ -56,7 +56,9 @@ export class SkillUnreadable extends Error {
 
 /** Claude Code fills ${CLAUDE_PLUGIN_ROOT} in a plugin's skills and commands, so we must too. */
 export function fillPluginRoot(body: string, pluginRoot: string): string {
-  return body.split(PLUGIN_ROOT_TOKEN).join(pluginRoot);
+  // Forward slashes: bash eats the backslashes of an unquoted Windows path.
+  const root = toPosix(pluginRoot);
+  return body.replace(PLUGIN_ROOT_TOKEN, () => root);
 }
 
 /** Drop YAML frontmatter. The model needs the instructions; the metadata is ours. */

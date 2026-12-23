@@ -11,8 +11,9 @@ import { isAndroid } from '../../../platform';
 import type { ListingView, PageShareBridge } from '../../../../shared/page-share-types';
 import type { PageSummary } from '../../../../shared/pages-types';
 import { signInName } from './SharePieces';
-import { SettingsSharingR2, SharingPageR2, PublishPopupR2, ListingDetails, type ShareDone, type ShareStep, type Who } from './ShareDesignsR2';
+import { SettingsSharingR2, SharingPageR2, PublishPopupR2, ListingDetails, hasSummary, type ShareDone, type ShareStep, type Who } from './ShareDesignsR2';
 import { AddFlow } from './PageAdd';
+import ConnectGithubModal from '../../ConnectGithubModal';
 import { openAddress, pageShareBridge, pageShareChanged, saveAsFile, usePageShare, type ShareView } from './use-page-share';
 import { copyText } from '../../context-menu/clipboard';
 import { announceFailed } from '../../../utils/announce';
@@ -113,9 +114,10 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
   const [prepError, setPrepError] = useState<string | null>(null);
   const [include, setInclude] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ message: string; again: () => void; offerFile?: boolean } | null>(null);
+  const [error, setError] = useState<{ message: string; again: () => void; noGithub?: boolean } | null>(null);
   const [result, setResult] = useState<{ who: Who; r: Published } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [connecting, setConnecting] = useState(false);
   const prepId = React.useRef<string | null>(null);
 
   // WHY prepare when the popup opens: step 1 shows what the assistant did, which is only known after the copy is made.
@@ -129,6 +131,7 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
       if (!live) { if (a.ok) void b.discard(a.prepId); return; }
       if (!a.ok) { setPrepError(a.message); return; }
       prepId.current = a.prepId; setPrep(a);
+      if (!a.tooBig && !hasSummary({ changes: a.changes, entriesLine: entriesWords(a.entries) })) setStep('who');
     }).catch(() => { if (live) setPrepError('Could not get this page ready to share.'); });
     return () => { live = false; };
   }, [pageId, attempt]); // eslint-disable-line react-hooks/exhaustive-deps -- b is the window's bridge, stable for the page's life
@@ -142,7 +145,7 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
     try {
       const r = await b.publish(prepId.current, who === 'public' ? 'everyone' : 'private', include);
       // WHY the file offer: a link and the marketplace need GitHub, a file does not, so "Try again" alone was a dead end.
-      if (!r.ok) { setError({ message: r.message, again: () => { void publish(who); }, offerFile: r.code === 'NO_GITHUB' && !isAndroid() }); return; }
+      if (!r.ok) { setError({ message: r.message, again: () => { void publish(who); }, noGithub: r.code === 'NO_GITHUB' }); return; }
       setResult({ who, r }); setStep('done');
       // WHY: the Sharing row behind this popup must now say "Shared with a link" / "Public in the marketplace".
       pageShareChanged(pageId);
@@ -166,7 +169,10 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
   else if (busy) status = <LoadingState what={name} verb="Sharing" variant="inline" />;
   else if (prep?.tooBig && step === 'summary') status = <ErrorState variant="inline" message="This page is larger than 20 MB, so it cannot be shared." onRetry={() => setAttempt((n) => n + 1)} />;
   else if (error) status = <ErrorState variant="inline" message={error.message} onRetry={error.again}
-    moreActions={error.offerFile ? [{ label: 'Save as a file', onClick: () => { void saveFile(); } }] : undefined} />;
+    moreActions={error.noGithub ? [
+      { label: 'Connect GitHub\u2026', onClick: () => setConnecting(true) },
+      ...(isAndroid() ? [] : [{ label: 'Save as a file', onClick: () => { void saveFile(); } }]),
+    ] : undefined} />;
 
   const r = result?.r;
   const done: ShareDone | undefined = result && r ? {
@@ -180,6 +186,7 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
   } : undefined;
 
   return (
+    <>
     <PublishPopupR2 name={name} step={step} layer={layer} screen={screen} onClose={close}
       onBack={() => { setError(null); setStep('summary'); }}
       statusOnly={loading || !!prepError || busy || (!!prep?.tooBig && step === 'summary')}
@@ -191,6 +198,9 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
       } : undefined}
       onPick={(who) => { void publish(who); }}
       done={done} />
+    {/* Connecting only clears the notice: nothing is published until the person picks a row again. */}
+    {connecting && <ConnectGithubModal signInAgain layer={layer} onClose={() => setConnecting(false)} onConnected={() => setError(null)} />}
+    </>
   );
 }
 

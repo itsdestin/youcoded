@@ -1,6 +1,7 @@
 // What the page's assistant is told before the person says anything (pages-finish step 3).
 import { describe, it, expect } from 'vitest';
 import { pageAssistantNote, PAGE_MD_MAX } from '../src/main/pages/page-assistant-note';
+import { parseConnections } from '../src/main/pages/page-connections';
 
 describe('the page assistant note', () => {
   it('names the page and its folder, and frames page.md as the page\'s notes, not the person\'s requests', () => {
@@ -39,5 +40,16 @@ describe('the page assistant note', () => {
 
   it('says when a line in page.json was not understood', () => {
     expect(pageAssistantNote({ name: 'X', description: '', unreadLines: 1 }, 'Pages/x', null)).toContain('One connection line in page.json was not understood');
+  });
+
+  it('says what a page and its assistant cannot do, and how to show pictures and a chosen folder', () => {
+    const note = pageAssistantNote({ name: 'Home', description: '' }, 'Pages/home', null);
+    expect(note).toMatch(/cannot notify or remind/);
+    expect(note).toContain('ProposeAutomation');
+    expect(note).toMatch(/cannot press the page's buttons or use its connections/);
+    expect(note).toContain("{as:'picture'}");
+    // The example line must be one the app's own parser accepts, or the assistant writes a page that gets nothing.
+    const line = JSON.parse(note.match(/\{"id": "folder"[^}]*\}/)![0]);
+    expect(parseConnections([line])).toEqual([line]);
   });
 });

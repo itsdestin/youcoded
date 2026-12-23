@@ -8,6 +8,8 @@ import { afterEach } from 'vitest';
 import { AutomationCheckDialog } from '../src/renderer/components/automations/AutomationCheckDialog';
 import { AutomationDetails } from '../src/renderer/components/automations/AutomationDetails';
 import type { AutomationRun, AutomationSummary } from '../src/shared/automation-types';
+import { AutomationsView } from '../src/renderer/components/automations/AutomationsView';
+import { refreshAutomations } from '../src/renderer/components/automations/use-automations';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 
 const job = (over: Partial<AutomationSummary> = {}): AutomationSummary => ({
@@ -271,5 +273,15 @@ describe('Automation details, when things go wrong', () => {
     render(details(job()));
     fireEvent.click(screen.getByRole('button', { name: /Needs your OK/ }));
     expect(document.querySelector('button button')).toBeNull();
+  });
+});
+
+describe('an automation card', () => {
+  it('wraps a long name instead of cutting it off', async () => {
+    (window as any).claude.automations.list = async () => [job({ name: 'A very long automation name that needs two lines' })];
+    await refreshAutomations();
+    render(<AutomationsView visible />);
+    const name = await screen.findByText('A very long automation name that needs two lines');
+    expect(name.className).not.toContain('truncate');
   });
 });

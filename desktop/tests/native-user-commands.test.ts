@@ -83,7 +83,8 @@ describe('which file a command name means', () => {
   it('runs a plugin command by its full name or its bare one, filling in the plugin folder', async () => {
     // eslint-disable-next-line no-template-curly-in-string
     pluginCommand('tools', 'lint', 'Run ${CLAUDE_PLUGIN_ROOT}/lint.sh');
-    const dir = path.join(claudeDir, 'plugins', 'marketplaces', 'm', 'plugins', 'tools');
+    // The folder is filled in with forward slashes on every computer.
+    const dir = path.join(claudeDir, 'plugins', 'marketplaces', 'm', 'plugins', 'tools').replace(/\\/g, '/');
     expect(await load('tools:lint')).toMatchObject({ id: 'tools:lint', body: `Run ${dir}/lint.sh` });
     expect((await load('lint')).id).toBe('tools:lint');
   });

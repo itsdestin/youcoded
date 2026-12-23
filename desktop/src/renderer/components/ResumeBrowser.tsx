@@ -13,7 +13,8 @@ import { useEscClose } from '../hooks/use-esc-close';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useChunkedReveal } from '../hooks/use-chunked-reveal';
 import { onePaneLayout } from '../device';
-import { onConnectionModeChange } from '../platform';
+import { getCapabilities, onConnectionModeChange } from '../platform';
+import ImportChatsButton from './ImportChatsButton';
 import SessionPreviewPane from './SessionPreviewPane';
 import { previewLaneFor, type ChatsearchProvider } from '../../shared/chatsearch-refs';
 import { IMPORTED_CHATS_FOLDER } from '../../shared/chat-import-types';
@@ -207,17 +208,28 @@ interface PastSession {
   lastUsedModel?: import('../../shared/types').PortableModelRef;
 }
 
-/** Says where imported chats are, only if there are some. */
-function ImportedChatsHint() {
-  const [has, setHas] = useState(false);
+/** Under an empty list: where imported chats are if there are some, else the way to import them. */
+function ImportedChatsHint({ searching, offerImport }: { searching: boolean; offerImport: boolean }) {
+  const [has, setHas] = useState<boolean | null>(null);
   useEffect(() => {
     let alive = true;
     Promise.resolve(window.claude?.folders?.list?.())
-      .then((rows) => { if (alive && Array.isArray(rows)) setHas(rows.some((r) => r?.nickname === IMPORTED_CHATS_FOLDER && r.exists !== false)); })
-      .catch(() => { /* benign: not known, so nothing is claimed */ });
+      .then((rows) => { if (alive) setHas(Array.isArray(rows) && rows.some((r) => r?.nickname === IMPORTED_CHATS_FOLDER && r.exists !== false)); })
+      .catch(() => { if (alive) setHas(false); }); // benign: not known, so nothing is claimed
     return () => { alive = false; };
   }, []);
-  if (!has) return null;
+  if (has === null) return null;
+  if (!has) {
+    if (!offerImport || !getCapabilities().openInOs) return null;
+    return (
+      <ImportChatsButton>{(openImport) => (
+        <div className="-mt-4 pb-6 flex justify-center">
+          <Button variant="secondary" size="sm" onClick={openImport}>Import chats from ChatGPT or Claude</Button>
+        </div>
+      )}</ImportChatsButton>
+    );
+  }
+  if (!searching) return null;
   return <p className="px-4 -mt-4 pb-6 text-center text-xs text-fg-muted">Chats you imported are in Projects, under Imported chats.</p>;
 }
 
@@ -1710,7 +1722,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                     action={emptyAction}
                   />
                   {/* Chats brought in from another app are files, not sessions, so this search never finds them. */}
-                  {search.trim() && <ImportedChatsHint />}
+                  <ImportedChatsHint searching={!!search.trim()} offerImport={!welcomeBack && !hiddenComplete && !filtersActive} />
                 </>
               ) : (
                 // ONE list for both modes — grouped (project header + its rows,

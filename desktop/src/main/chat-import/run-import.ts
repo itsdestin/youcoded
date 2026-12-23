@@ -47,6 +47,11 @@ async function readRecord(folder: string): Promise<Record<string, IndexRow>> {
   }
 }
 
+/** How many chats were imported into this folder; undefined when it is not an import folder. */
+export async function importedChatCount(folder: string): Promise<number | undefined> {
+  return Object.keys(await readRecord(folder)).length || undefined;
+}
+
 /** Writes the chat under a name nobody else holds. Returns its path inside the folder, and whether it was already there. */
 async function writeChat(folder: string, chat: Chat): Promise<{ file: string; existed: boolean }> {
   const sub = SOURCE_NAME[chat.source];

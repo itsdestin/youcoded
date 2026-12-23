@@ -67,6 +67,9 @@ export const NOTHING_OLDER_TO_SUMMARISE = 'There’s nothing older left to summa
 export const MESSAGES_WAITING = 'Your earlier messages are still waiting to be sent. Send or remove them, then start the skill again.';
 export const NOT_AN_INSTALLED_SKILL = "That isn't an installed skill, or it only works in Claude Code chats. Browse the marketplace to install skills.";
 
+/** A built-in that the download has not brought yet. */
+export const builtInDownloading = (skill: string): string => `/${skill} comes with YouCoded but hasn’t downloaded yet. Try again in a moment.`;
+
 // ---- /compact or /clear failed after it ran (the in-chat card) ----
 /** A recognised reason gets its own sentence; else the plain line with the reason under Details. */
 const COMPACT_SUMMARY_FAILED = 'The model couldn’t write a usable summary, so the conversation was left intact. Try again later.';

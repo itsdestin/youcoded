@@ -15,6 +15,7 @@ import { mapLimit } from '../map-limit';
 import { discoveredFileRecord } from './project-file-discovery';
 import { listProjects } from './central-index';
 import { countArtifacts, projectAllFiles, isGatedRoot } from './projects-index';
+import { importedChatCount } from '../chat-import/run-import';
 import { evaluateBinaryRead, isSensitivePath } from './read-binary-access';
 import { authorizeAttachmentRead } from './attachment-read';
 import { isOwnRecordingFile, recordingsRootReal } from '../media/recording-store';
@@ -123,12 +124,12 @@ export async function listAllFiles(projectId: string, opts?: { force?: boolean }
   const p = projects.find((x) => x.id === projectId);
   const projectRoot = p ? p.path : projectId;
   if (isGatedRoot(projectRoot) && !opts?.force) {
-    return { ok: true, files: [], truncated: false, gated: true };
+    return { ok: true, files: [], truncated: false, gated: true, importedChats: undefined };
   }
   // After the gate, so an unforced call never reads or rewrites a home folder's sidecar.
   await repairSidecar(projectRoot);
-  const r = await projectAllFiles(projectRoot);
-  return { ok: true, files: r.files, truncated: r.truncated };
+  const [r, importedChats] = await Promise.all([projectAllFiles(projectRoot), importedChatCount(projectRoot)]);
+  return { ok: true, files: r.files, truncated: r.truncated, ...(importedChats ? { importedChats } : {}) };
 }
 
 /** One page of one folder; no gated-root check, since one readdir is cheap. */

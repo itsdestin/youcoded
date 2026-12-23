@@ -1,5 +1,6 @@
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { nativeModelChangedHandler } from './state/session-model-update';
+import { SHOW_PROJECT_EVENT } from './state/show-project';
 import { useSessionRegistry } from './hooks/useSessionRegistry';
 import { useWindowOwnershipFeed } from './hooks/useWindowOwnershipFeed';
 import { TakeoverDialog } from './components/TakeoverDialog';
@@ -565,6 +566,16 @@ function AppInner() {
     if (!artifactState.projectViewOpen && !artifactState.pageViewOpen) return;
     setActiveView((v) => (v === 'marketplace' || v === 'library' ? 'chat' : v));
   }, [artifactState.projectViewOpen, artifactState.pageViewOpen]);
+  // Another screen asked for one project (an import's "View chats"): leave that screen and open Projects.
+  useEffect(() => {
+    const show = () => {
+      setSettingsOpen(false);
+      setResumeRequested(false);
+      dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' });
+    };
+    window.addEventListener(SHOW_PROJECT_EVENT, show);
+    return () => window.removeEventListener(SHOW_PROJECT_EVENT, show);
+  }, [dispatchArtifact]);
   // Pages' Create / Edit: the new-chat dialog waiting for a folder and model. Null while closed.
   const [pageCreate, setPageCreate, offerPageSession] = usePageCreate();
   // Edit in chat for a page, from Page settings in the library or on an open page: the page opens with its own
@@ -2738,6 +2749,7 @@ function AppInner() {
         <QuitSessionsPrompt
           count={quitPrompt.sessions}
           reason={quitPrompt.reason}
+          lastWindow={(windowDirectory?.windows.length ?? 1) <= 1}
           onCancel={() => answerClose({ close: false })}
           onConfirm={(reopen) => answerClose({ close: true, reopen })}
         />

@@ -3,14 +3,9 @@
 import type { CatalogModel, ModelBinding } from '../../../shared/provider-types';
 import type { NativeHome } from '../../native-home';
 import type { DelegatedModelsView } from '../../../shared/types';
+import { AUTOMATIC_DELEGATED_MODELS, type DelegatedTier } from '../../../shared/delegated-model-defaults';
 
-export type DelegatedTier = 'budget' | 'frontier';
-
-// Explicit ids: a heuristic could drift to a new premium model unreviewed.
-const AUTOMATIC_DELEGATED_MODELS: Record<string, Record<DelegatedTier, string>> = {
-  chatgpt: { budget: 'gpt-5.6-terra', frontier: 'gpt-5.6-sol' },
-  openrouter: { budget: 'deepseek/deepseek-v4-flash-0731', frontier: 'moonshotai/kimi-k3' },
-};
+export type { DelegatedTier };
 
 /** What an unset tier resolves to for a chat on this provider, for the hire card: {} means neither tier has one,
 *  so an unset tier will not start. */
