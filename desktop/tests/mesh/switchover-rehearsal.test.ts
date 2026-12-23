@@ -95,6 +95,9 @@ describe('a device that had GitHub sync on', () => {
     expect(R.gh.backups.size).toBe(1);
     // the Laptop updates later: its own import brings every chat it holds, the one from GitHub and its own
     await R.switchDevice('Laptop');
+    // WHY wait: the imported copy and the Desktop's identical one are combined a moment after both are held
+    const held = async (id: string) => (await R.inventories(['Laptop']))[0].chats.find((x) => x.chatId === id)?.mesh?.versions;
+    await R.W.until(async () => (await held('claude-code:github-only'))?.length === 1, 'the identical copies combined', 600_000, 1_000);
     const inv2 = (await R.inventories(['Laptop']))[0];
     for (const id of ['claude-code:github-only', 'claude-code:laptop-new']) expect(inv2.chats.find((x) => x.chatId === id)?.mesh?.versions, id).toHaveLength(1);
   }, 120_000);
