@@ -177,6 +177,8 @@ describe('a command', () => {
     expect(text).toContain('Cwd/other');
     cleanup();
     await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `echo ${'x'.repeat(5000)}; rm a` } });
+    expect(screen.getByTestId('ask-steps').textContent).toContain('Delete a');
+    fireEvent.click(screen.getByRole('button', { name: /Show the command/ }));
     expect(written()).toMatch(/x; rm a$/);
   });
 

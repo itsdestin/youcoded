@@ -7,7 +7,28 @@ const BLOCK = /(?:^|[\s;&|(])(?:for|while|until|if|case|select|function)\s|\{\s|
  *  line. One entry when there is nothing to cut, or when a cut could mislead: the whole command, never less. */
 export function commandLines(command: string): string[] {
   const whole = [command.trim()];
-  if (BLOCK.test(command)) return whole;
+  return (BLOCK.test(command) ? null : cutLines(command)) ?? whole;
+}
+
+/** What `commandUnits` cannot follow: a cut inside one of these would read as a command of its own. */
+const UNREADABLE = /(?:^|[\s;&|(])(?:case|select|function)\s|\{\s|\[\[|<</;
+
+/** The same cuts, with each loop or `if` kept in one piece; `null` when that cannot be told apart. */
+export function commandUnits(command: string): string[][] | null {
+  const lines = UNREADABLE.test(command) ? null : cutLines(command);
+  if (!lines) return null;
+  const units: string[][] = [];
+  let depth = 0;
+  for (const line of lines) {
+    if (depth > 0) units[units.length - 1].push(line);
+    else units.push([line]);
+    if (/^(?:(?:do|then|else)\s+)*(?:for|while|until|if)\s/.test(line)) depth++;
+    else if (/^(?:done|fi)\b/.test(line) && --depth < 0) return null;
+  }
+  return depth === 0 ? units : null;
+}
+
+function cutLines(command: string): string[] | null {
   const lines: string[] = [];
   let line = '';
   let quote = '';
@@ -29,12 +50,12 @@ export function commandLines(command: string): string[] {
     }
     if (c === '(') depth++;
     else if (c === ')') depth--;
-    if (depth < 0) return whole;
+    if (depth < 0) return null;
     if (depth === 0 && c === '&' && command[i + 1] === '&') { cut(); i++; continue; }
     if (depth === 0 && (c === ';' || c === '\n')) { cut(); continue; }
     line += c;
   }
-  if (quote || depth !== 0) return whole;
+  if (quote || depth !== 0) return null;
   cut();
-  return lines.length ? lines : whole;
+  return lines.length ? lines : null;
 }

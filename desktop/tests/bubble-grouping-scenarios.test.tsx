@@ -159,8 +159,8 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
       ['interrupt'],
     ]);
     expect(sig).toEqual([
-      'T {R Glob Read Read}',
-      'T {R Write Grep} F:Interrupted.',
+      'T {R Glob Read Read R}',
+      'T {Write Grep} F:Interrupted.',
     ]);
   });
 
@@ -173,7 +173,7 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
       ['text', 'Second file next.', 'txt-0'], ['prep', 'b', 'Read'], ['tool', 'b', 'Read'], ['result', 'b'],
       ['done'],
     ]);
-    expect(sig).toEqual(['T {Read}', 'T {R Read}']);
+    expect(sig).toEqual(['T {Read R}', 'T {Read}']);
   });
 
   it('a turn that ends on a newline chunk does not leave an empty bubble', () => {
@@ -222,7 +222,7 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
     expect(turns).toHaveLength(0);
   });
 
-  it('reasoning between tool steps starts a new bubble (each step is one bubble)', () => {
+  it('every step goes under the last message, reasoning included', () => {
     const sig = signature([
       ['user', 'go'],
       ['reason', 'step one', 'reasoning-0'], ['text', 'First.', 'txt-0'], ['prep', 'a', 'Bash'], ['tool', 'a', 'Bash'], ['result', 'a'],
@@ -230,9 +230,7 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
       ['reason', 'step three', 'reasoning-0'], ['text', 'All done.', 'txt-0'],
       ['done'],
     ]);
-    // Step two spoke nothing, so it stays with step three (its thought and its tool
-    // are steps of the same group); the split comes only after "First." was said.
-    expect(sig).toEqual(['T {R Bash}', 'T {R Read R}']);
+    expect(sig).toEqual(['T {R Bash R Read R}', 'T']);
   });
 
   it('silent steps (reasoning + tool, no text) share one bubble until the assistant speaks', () => {
@@ -248,9 +246,9 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
     // Then it speaks: the text joins that same bubble …
     const spoke: Ev[] = [...silent, ['text', 'All synced.', 'txt-0']];
     expect(signature(spoke)).toEqual(['T {R Bash R Bash R}']);
-    // … and only the NEXT reasoning opens a new one.
+    // … and so does everything until it speaks again.
     expect(signature([...spoke, ['reason', 'One more check.', 'reasoning-0'], ['prep', 'c', 'Read'], ['tool', 'c', 'Read'], ['result', 'c'], ['done']]))
-      .toEqual(['T {R Bash R Bash R}', '{R Read}']);
+      .toEqual(['T {R Bash R Bash R Read}']);
     // The merged reasoning section carries every thought, in order.
     const { turns } = replay(silent);
     const merged = splitIntoBubbles(turns[0])[0].reasoning.map((r) => r.content).join('\n');

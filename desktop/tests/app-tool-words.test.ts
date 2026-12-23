@@ -56,7 +56,7 @@ describe('cards of YouCoded\'s own tools, in every chat type', () => {
       ...['ReadFileComments', 'MoveComment', 'ReplyToComment', 'ResolveComment'].map((b) => tool(names(b)[0], { commentId: id, path: file })),
       tool('mcp__youcoded-pages__ListPages', {}),
     ]);
-    expect(headline).toBe('Read a file and worked on comments 4 times (+1 more)');
+    expect(headline).toBe('Worked on comments 4 times and looked at your pages');
     expect(buildToolGroupHeadline([tool('mcp__youcoded-pages__ListPages', {}), tool('mcp__youcoded-pages__ReadPageData', { page: 'personal:x' })])).toBe("Looked at your pages and read the page's information"); // page steps say what they did (pages step 3)
   });
 

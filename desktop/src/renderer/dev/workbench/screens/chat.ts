@@ -3,7 +3,7 @@ import type { ScreenEntry } from './types';
 
 const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['chat', ...tags] });
 
-const STEPS_ROW = 'Reasoned, edited 2 files and ran 5 commands (+1 more)';
+const STEPS_ROW = 'Edited 2 files, tested twice and pushed to master';
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
@@ -54,7 +54,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#remote-reconnecting-wide', 'view'), session: 'wb-1', params: { connection: 'remote', conversation: 'reconnecting' } },
   { ...chat('chat#held-message-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-cc' } },
   { ...chat('chat#messages-workflow-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' } },
-  { ...chat('chat#messages-workflow-cc-open', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' }, open: ['Looked up your other sessions and messaged another session (+1 more)', 'Ran a workflow · release-checks'] },
+  { ...chat('chat#messages-workflow-cc-open', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' }, open: ['Looked up your other sessions, messaged another session and ran a work', 'Ran a workflow · release-checks'] },
   { ...chat('chat#wf-run', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' }, open: ['Running a specialist and running a workflow', 'Running a workflow · release-checks'] },
   { ...chat('chat/workflow', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' } },
   // Typeset formulas (fixtures/bubbles/maths.jsonl): inline, display, in a table, a wide one and a broken one.
@@ -326,15 +326,21 @@ export const CHAT: readonly ScreenEntry[] = [
   }))),
   // A long command nobody described, and Claude Code's own offer on a file change.
   ...['undescribed', 'edit-cc'].map((k) => ({ ...chat(`chat#ask-${k}`, 'view', 'approval'), session: k === 'edit-cc' ? 'wb-1' : 'wb-2', params: { seed: `bubbles-ask-${k}`, latency: '150' } })),
+  { ...chat('chat#ask-undescribed-command', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-ask-undescribed', latency: '150' }, open: ['Show the command'] },
+  { ...chat('chat#ask-undescribed-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-ask-undescribed', latency: '150' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat#ask-no', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-ask-count', latency: '150' }, open: ['No'] },
   // A reply's steps: the closed row, the opened list, one opened step, and a list still being added to.
-  ...([['', []], ['-open', [STEPS_ROW, 'Build the site and check its size Failed']], ['-command', [STEPS_ROW, 'Build the site and check its size Failed', '# 48 lines of output']], ['-service', [STEPS_ROW, 'Calendar: Create Event · Recipe site review 1s']]] as Array<[string, string[]]>).flatMap(([k, open]) => [false, true].map((phone) => ({
+  ...([['', []], ['-open', [STEPS_ROW, 'Build the site and check its size Failed']], ['-command', [STEPS_ROW, 'Build the site and check its size Failed', '# 48 lines of output']]] as Array<[string, string[]]>).flatMap(([k, open]) => [false, true].map((phone) => ({
     ...chat(`chat#steps${k}${phone ? '-phone' : ''}`, 'view', ...(phone ? ['narrow'] : [])), session: 'wb-2', open,
     ...(phone ? { viewport: { width: 390, height: 844 } } : {}), params: { seed: 'bubbles-steps', ...(phone ? { platform: 'android' } : {}) } as Record<string, string>,
   }))),
+  ...[false, true].map((phone) => ({
+    ...chat(`chat#steps-service${phone ? '-phone' : ''}`, 'view', ...(phone ? ['narrow'] : [])), session: 'wb-2', open: ['Read a file and used Calendar', 'Calendar: Create Event · Recipe site review 1s'],
+    ...(phone ? { viewport: { width: 390, height: 844 } } : {}), params: { seed: 'bubbles-steps-service', ...(phone ? { platform: 'android' } : {}) } as Record<string, string>,
+  })),
   { ...chat('chat#steps-reasoned', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-reasoned' }, open: ['Reasoned'] },
   { ...chat('chat#steps-running', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-running' } },
-  { ...chat('chat#steps-working', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-working' }, open: ['Running a command (+60 completed)'] },
+  { ...chat('chat#steps-working', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-working' }, open: ['Running the tests (+60 completed)'] },
   { ...chat('chat#steps-check-stopped', 'view'), session: 'wb-2', params: { seed: 'bubbles-check-stopped-step' }, open: ['Upload the budget spreadsheet Blocked'] },
   { ...chat('chat#steps-single', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-single' }, open: ['Failed Ran a command · "Build the site and check its size"', '# 48 lines of output'] },
   { ...chat('chat#steps-denied', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-denied' }, open: ['Delete dist Permission denied'] },

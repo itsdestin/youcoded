@@ -24,6 +24,13 @@
 .ask-panel { border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); font-size: 13px; line-height: 1.45; }
 .ask-panel .tapered-rule, .step-box .tapered-rule, .step-held .tapered-rule { margin: 0 10px; flex-shrink: 0; }
 
+/* A long command in plain words. */
+.ask-steps { font-size: 12px; }
+.ask-step { display: flex; gap: 10px; padding: 3px 12px; }
+.ask-step[data-risky] { background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent); }
+.ask-steps-command { padding: 3px 40px 3px calc(1.25rem + 22px); font-size: 11.5px; line-height: 1.7; }
+@media (pointer: coarse) { button.ask-step { min-height: 40px; align-items: center; } }
+
 /* A changed line in a request: the tint alone, edge to edge. */
 .ask-diff-del { background: color-mix(in srgb, #d04455 18%, transparent); }
 .ask-diff-add { background: color-mix(in srgb, #2aa561 18%, transparent); }

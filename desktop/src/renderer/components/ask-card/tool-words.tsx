@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import type { ToolCallState } from '../../../shared/types';
 import { commandGist } from '../../../shared/command-gist';
+import { commandSteps, stepsTitle } from '../../../shared/command-steps';
 import { commandTitle } from '../../../shared/command-title';
 import { linkedAgentName } from '../../../shared/linked-agents';
 import { asString } from '../../utils/tool-input';
@@ -10,6 +11,8 @@ import { mcpToolDisplay } from '../tool-card/tool-display';
 import type { AskWords } from '../tool-card/PermissionAsk';
 import { AskBox, AskCommand, AskFacts } from './AskCard';
 import { AskChange } from './AskChange';
+import { AskSteps } from './AskSteps';
+import { dangerClause } from '../permissions/deny-list-copy';
 
 const question = (s: string) => `${s.trim().replace(/[.?!…\s]+$/, '').replace(/^./, (c) => c.toUpperCase())}?`;
 const basename = (p: string) => p.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? p;
@@ -66,6 +69,16 @@ export function agyExtras(tool: ToolCallState): { why: string; rest?: ReactNode 
   return { why: why.join(' '), rest: Object.keys(left).length ? <div className="pt-2" data-testid="also-sent">{facts(left)}</div> : undefined };
 }
 
+/** A command nobody described, as a list of what it does. Null when the list would hide which part is risky. */
+function explained(command: string): { title: string; folder?: string; thing: ReactNode } | null {
+  const read = commandSteps(command);
+  if (!read) return null;
+  const steps = read.steps.map((s) => ({ ...s, risky: dangerClause(s.command) !== null }));
+  const lead = steps.find((s) => s.risky);
+  if (!lead && dangerClause(command) !== null) return null;
+  return { title: lead ? stepsTitle(lead, steps) : commandGist(command), folder: read.folder, thing: <AskSteps steps={steps} command={command} /> };
+}
+
 export function toolWords(tool: ToolCallState, cwd?: string): AskWords {
   const words = coreWords(tool, cwd);
   const extra = agyExtras(tool);
@@ -85,12 +98,13 @@ function coreWords(tool: ToolCallState, cwd?: string): AskWords {
     const description = asString(input.description);
     const known = toolName === 'Bash' ? commandTitle(command) : null;
     const { command: _c, description: _d, run_in_background: background, persistent_env: keepsEnv, dangerouslyDisableSandbox: unboxed, timeout: _t, ...more } = input;
+    const list = toolName === 'Bash' && !known && !description.trim() ? explained(command) : null;
     // Said only when on: off is how every command runs.
-    const why = [background === true && 'It keeps running in the background.', keepsEnv === true && 'Settings it makes stay for later commands.', unboxed === true && 'It runs outside the sandbox.'].filter(Boolean).join(' ');
+    const why = [list?.folder && `It all happens in the ${list.folder} folder.`, background === true && 'It keeps running in the background.', keepsEnv === true && 'Settings it makes stay for later commands.', unboxed === true && 'It runs outside the sandbox.'].filter(Boolean).join(' ');
     return {
-      icon: 'terminal', title: question(known ?? (description.trim() || (toolName === 'Bash' ? commandGist(command) : 'Run this command'))),
+      icon: 'terminal', title: question(known ?? (description.trim() || list?.title || (toolName === 'Bash' ? commandGist(command) : 'Run this command'))),
       why: why || undefined,
-      thing: <><AskCommand command={command} />{Object.keys(more).length > 0 && <div className="pt-2">{facts(more)}</div>}</>,
+      thing: <>{list?.thing ?? <AskCommand command={command} />}{Object.keys(more).length > 0 && <div className="pt-2">{facts(more)}</div>}</>,
     };
   }
   const own = appToolOf(toolName);

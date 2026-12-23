@@ -187,7 +187,7 @@ function collectBubbleMedia(
 
 /**
  * Splits a turn's segments into visual bubbles: everything up to and including the moment the assistant SPOKE is one
- * bubble (one reasoning section, one message, one tool group). The next reasoning or text opens a new one.
+ * bubble, and so is every step after it (one message, one card of steps). The next message opens a new one.
  */
 // Exported for test.
 export interface VisualBubble {
@@ -213,7 +213,7 @@ export function splitIntoBubbles(turn: Pick<AssistantTurn, 'segments'>): VisualB
 
   for (const seg of turn.segments) {
     if (seg.type === 'reasoning') {
-      if (spoken()) { bubbles.push(current!); current = null; }
+      // Reasoning is a step like any other: it joins the message above it.
       const bubble = current ?? open(`reasoning-${seg.messageId}`);
       const at = bubble.toolGroupIds.length;
       const last = bubble.reasoning.at(-1);

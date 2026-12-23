@@ -8,7 +8,7 @@ import { splitChain } from './bash-chain';
  *  would name a file. */
 const FILTERS: Record<string, number> = { head: 0, tail: 0, wc: 0, sort: 0, uniq: 0, cut: 0, tr: 2, grep: 1, rg: 1, jq: 1, cat: 0, column: 0 };
 /** Short options only: `sort -o` writes a file, and long ones can run a program (`rg --pre`). */
-function onlyFilters([program, ...args]: string[]): boolean {
+export function onlyFilters([program, ...args]: string[]): boolean {
   if (!Object.hasOwn(FILTERS, program) || args.some((a) => a.startsWith('--') || (program === 'sort' && /^-\w*[oT]/.test(a)))) return false;
   return plain(args).filter((a) => !/^\+?\d+$/.test(a)).length <= FILTERS[program];
 }
@@ -18,16 +18,16 @@ const SCRIPT_NAMES: Record<string, string> = {
 };
 const MAX_NAME = 40;
 
-const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
+export const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 /** `.` and `..` name a folder only by where they stand. */
-const place = (p: string) => ({ '.': 'this folder', '..': 'the folder above this one' })[p.replace(/\/+$/, '')] ?? short(base(p));
-const vague = (p: string) => /\/\.{1,2}\/*$/.test(p);
-const short = (s: string) => (s.length > MAX_NAME ? `${s.slice(0, MAX_NAME - 1)}…` : s);
+export const place = (p: string) => ({ '.': 'this folder', '..': 'the folder above this one' })[p.replace(/\/+$/, '')] ?? short(base(p));
+export const vague = (p: string) => /\/\.{1,2}\/*$/.test(p);
+export const short = (s: string) => (s.length > MAX_NAME ? `${s.slice(0, MAX_NAME - 1)}…` : s);
 const flagsIn = (args: string[], allowed: RegExp) => args.filter((a) => a.startsWith('-')).every((a) => allowed.test(a));
 const plain = (args: string[]) => args.filter((a) => !a.startsWith('-'));
 
 /** Words of one plain command, quotes removed; null when the shell would do something to them first. */
-function words(part: string): string[] | null {
+export function words(part: string): string[] | null {
   // Both kinds of quotes are read together: an apostrophe inside "…" opens nothing, and "…" still expands `$`.
   const bare = part.replace(/"[^"]*"|'[^']*'/g, (q) => (q[0] === "'" ? '' : q.replace(/[;|#']/g, '')));
   // A leading `~/` is only the home folder. `;` and `|` here mean a line that could not be split.
@@ -36,9 +36,12 @@ function words(part: string): string[] | null {
   return out?.map((w) => w.replace(/'([^']*)'|"([^"]*)"/g, (_m, a, b) => a ?? b)) ?? null;
 }
 
-function things(verb: string, targets: string[], many: string): string | null {
+/** A delete names the folder too: "photos/tmp", not "tmp". */
+const lastTwo = (p: string) => (/^[.~/]*$|^\.{1,2}\/*$/.test(p) ? place(p) : short(p.split('/').filter((s) => s && !/^(\.{1,2}|~)$/.test(s)).slice(-2).join('/')));
+
+function things(verb: string, targets: string[], many: string, name = place): string | null {
   if (targets.length === 0 || targets.some(vague)) return null;
-  return targets.length === 1 ? `${verb} ${place(targets[0])}` : `${verb} ${targets.length} ${many}`;
+  return targets.length === 1 ? `${verb} ${name(targets[0])}` : `${verb} ${targets.length} ${many}`;
 }
 
 function gitTitle(args: string[]): string | null {
@@ -82,7 +85,7 @@ function oneTitle(part: string): string | null {
     case 'ls': return names.length === 1 ? (vague(names[0]) ? null : `List the files in ${place(names[0])}`) : names.length ? null : 'List the files here';
     case 'pwd': return 'Check which folder this is';
     case 'mkdir': return flagsIn(args, /^-p$/) ? things('Create the folder', names, 'folders') : null;
-    case 'rm': case 'rmdir': return flagsIn(args, /^-[rRfv]+$/) ? things('Delete', names, 'things') : null;
+    case 'rm': case 'rmdir': return flagsIn(args, /^-[rRfv]+$/) ? things('Delete', names, 'things', lastTwo) : null;
     case 'cat': return args.length === names.length ? things('Read', names, 'files') : null;
     case 'pytest': case 'vitest': case 'jest': return args.length ? null : 'Run the tests';
     default: return null;
