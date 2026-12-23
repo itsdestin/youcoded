@@ -7,7 +7,7 @@ import type { ListedProject } from './files/fetch-wire';
 
 /** The name a project goes by where the copy job expects a chat: the holder reads it as "this project, not a chat's". */
 export const PROJECT_REF = 'project:';
-export const projectRef = (id: string): string => `${PROJECT_REF}${id}`;
+const projectRef = (id: string): string => `${PROJECT_REF}${id}`;
 const LOOK_MS = 60_000;
 
 /** `from`: the device that has the project (the "Is this the same project?" question names it). */

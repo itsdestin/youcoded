@@ -1,8 +1,7 @@
 // The one place that may START the same-wifi direct path, and the fence that keeps it off.
 //
-// OFF BY DEFAULT, TWICE OVER: a listener starts only when the mesh is on AND in TEST MODE (config.ts: never in an official build) AND the
-// explicit environment variable YOUCODED_MESH_DIRECT=1 is set. Until the owner decides the user-visible parts (firewall prompts, Android local
-// network permission, a settings switch, the "listening" indicator; see the report), there is no way to turn it on in a shipped app.
+// WHEN IT RUNS: with the mesh on, and the person's same-wifi setting on (on Windows and macOS, after its window about the system's network question). In TEST MODE it stays closed unless
+// YOUCODED_MESH_DIRECT=1 is set, so that rigs open no listener by accident.
 //
 // HOW mesh/service.ts SHOULD START IT (not done here; service.ts is not touched by this piece):
 //   const direct = await startDirect({ switch: sw, env: process.env, carrier: { identity, secrets, signKeyFor, bindHosts: privateInterfaceAddresses, discovery } });
@@ -18,7 +17,7 @@ const DIRECT_ENV = 'YOUCODED_MESH_DIRECT';
 
 /** Is the direct path allowed to start in this process? */
 export function directAllowed(sw: MeshSwitch, env: NodeJS.ProcessEnv): boolean {
-  return sw.on && sw.testMode && env[DIRECT_ENV] === '1';
+  return sw.on && (!sw.testMode || env[DIRECT_ENV] === '1');
 }
 
 /** Start the direct path, or return null (and open nothing) when the fence says no. */

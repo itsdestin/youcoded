@@ -101,6 +101,7 @@ import fs, { existsSync, renameSync } from 'fs';
 import { analyseLine, replyEndStep, type ReplyState } from './store/classify';
 import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
+import { KIND_WHERE, parseWhere, whereBody } from './direct/where';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
 import { LARGE_FILE_BYTES } from './files/large';
@@ -231,7 +232,7 @@ export interface MeshServiceOptions {
   /** How long a set of one that asked for the relay waits, with no pairing under way, before it closes the connection again (default 30 s; a rig shrinks it). */
   relayIdleMs?: number;
   /** The same-wifi direct path (mesh/direct). Passed ONLY by boot-hook.ts in test mode; the fence inside startDirect() still needs `env.YOUCODED_MESH_DIRECT === '1'`, so nothing opens a socket otherwise. */
-  direct?: { env: NodeJS.ProcessEnv; /** TESTS ONLY: allow 127.x */ allowLoopback?: boolean; port?: number; discovery?: Discovery | null; bindHosts?: string[] };
+  direct?: { env: NodeJS.ProcessEnv; /** TESTS ONLY: allow 127.x */ allowLoopback?: boolean; port?: number; discovery?: Discovery | null; bindHosts?: string[]; /** TESTS ONLY: false = never tell the others where this one listens */ tell?: boolean };
 }
 export type RemovalOutcome = 'done' | 'pending';
 
@@ -369,6 +370,8 @@ async function lastCustomTitle(file: string): Promise<string | null> {
 
 export class NoRelayConfiguredError extends Error { constructor() { super('no relay configured'); this.name = 'NoRelayConfiguredError'; } }
 
+/** A lost same-wifi connection is offered this device's address again no sooner than this. */
+const TELL_AGAIN_MS = 60_000;
 export class MeshService {
   readonly dir: string;
   readonly keys: MeshKeyStore;
@@ -862,11 +865,11 @@ export class MeshService {
       identity: this.id, secrets: () => this.#book.secrets(), currentLabel: () => this.#core?.currentLabel() ?? null, signKeyFor: (d) => this.roster.signKeyFor(d),
       greet: (peer) => (this.#core?.news(peer) ?? []).flatMap((o) => { const frame = this.#link?.sealFor({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to as Buffer, wide: o.wide }); return frame ? [{ group: GROUP_ROSTER, frame }] : []; }),
       bindHosts: dopt.bindHosts ?? (() => privateInterfaceAddresses()), allowLoopback: dopt.allowLoopback, port: dopt.port, discovery: dopt.discovery,
-      log: (e, f) => this.o.log(`direct-${e}`, f), startPaused: this.#directChosen === false || this.directNeedsAsk(),
+      log: (e, f) => this.o.log(`direct-${e}`, f), startPaused: !this.directWanted(),
     } }) : null;
     this.#base = baseCarrier;
     // WHY (engine state `path`): a same-wifi link forming or dropping changes a device's row from relay to direct and back, so open screens are poked at once, the same way a relay presence change does (they ask for the state again)
-    this.#direct?.onPeerChange(() => { this.#watchOpens?.wake(); this.o.onPresenceChange?.(); });
+    this.#direct?.onPeerChange((what) => { if (what === 'addresses') this.#toldWhere.clear(); this.tellWhere(); this.#watchOpens?.wake(); this.o.onPresenceChange?.(); });
     // WHY (review N1): refreshNetwork() existed but nothing called it; after a wake the listener must move to the addresses that exist now
     this.#unNet = this.#direct && this.o.networkEvents ? this.o.networkEvents(() => { void this.refreshNetwork(); }) : null;
     // The super-host path (keeper-path.ts) is wrapped in only when asked for (a keeper always asks); everything else is exactly as before.
@@ -884,6 +887,7 @@ export class MeshService {
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
     // WHY a project round when anyone comes on or goes off: a device that returned is sent what it missed (project content waits for a connected device, nothing is stored for it)
     carrier.onPresence?.(() => this.nudgeProjectWatchers());
+    carrier.onPresence?.(() => this.tellWhere());
     // WHY always (phase 2): the role can be switched on later; reviewHolding() itself does nothing while this device is the super-host
     if (kpOn) carrier.onPresence?.(() => this.reviewHolding());
     // a device or keeper coming on is a reason to try every frame the relay refused (the link keeps them, one pause per destination)
@@ -1093,6 +1097,8 @@ export class MeshService {
       // no notes) and still reads and answers roster traffic; it resumes by itself if the removal is voided. A removal by the RELAY is final.
       // a device the roster no longer lists loses its direct socket at once (the carrier's own 5 s re-check is only the backstop)
       this.#direct?.revalidate();
+      await this.#direct?.setActive(this.directWanted());   // (the first other device opens the listener; the last one leaving closes it)
+      this.tellWhere();   // (a device that has only just joined may be on already)
       // a removed device stops being a watcher at once (its frames are refused too: isMember)
       if (this.#watching) for (const id of this.roster.removedIds()) this.#watching.router.dropDevice(id);
       // a removal can change a chat's host or what a device owes (a release on behalf of a removed owner): look at every chat again when the removed set changed
@@ -1460,21 +1466,25 @@ export class MeshService {
   /** Has the person answered the network-access window once? Only asked of on Windows and macOS (the system asks about network access the first time a program listens; the app shows its own explanation first). */
   #directAsk = false;
   private directNeedsAsk(): boolean { return (this.o.platform === 'win32' || this.o.platform === 'darwin') && !this.#directAsk; }
-  /** Same-wifi setting: `enabled` is the saved choice, `available` is whether this build may run the path at all (the test-mode fence of direct/index.ts: a shipped build has none yet), `needsAsk` is true while Windows or macOS still waits for the person to answer the network-access window (nothing listens until then). */
+  /** Listen and announce? WHY not with only one device in the set: there is nobody to connect to, and someone who never pairs gets no open port and no firewall question. */
+  private directWanted(): boolean { return this.#directChosen !== false && !this.directNeedsAsk() && this.roster.activeDevices().length > 1; }
+  /** Same-wifi setting: `enabled` is the saved choice, `available` is whether this build runs the path at all (direct/index.ts), `needsAsk` is true while Windows or macOS still waits for the person to answer the network-access window (nothing listens until then). */
   directSetting(): { enabled: boolean; available: boolean; needsAsk?: true } { return { enabled: this.#directChosen !== false, available: this.#direct !== null, ...(this.directNeedsAsk() ? { needsAsk: true as const } : {}) }; }
   directAskShown(): boolean { return this.#directAsk; }
   /** The window was answered (or not): remembered. Answered starts listening and discovery now when the setting is on; no restart. */
   async setDirectAskShown(shown: boolean): Promise<boolean> {
     this.#directAsk = shown;
     await this.saveSettings();
-    await this.#direct?.setActive(this.#directChosen !== false && !this.directNeedsAsk());
+    this.#toldWhere.clear();
+    await this.#direct?.setActive(this.directWanted());
     return this.#directAsk;
   }
   /** Turn the same-wifi path on or off now, and remember the choice across restarts. Off leaves no listener, no discovery and no socket; on starts them again. With no direct path in this build only the choice is saved. */
   async setDirectEnabled(on: boolean): Promise<{ enabled: boolean; available: boolean; needsAsk?: true }> {
     this.#directChosen = on;
     await this.saveSettings();
-    await this.#direct?.setActive(on && !this.directNeedsAsk());   // WHY: on Windows and macOS nothing listens before the person has answered the network-access window
+    this.#toldWhere.clear();
+    await this.#direct?.setActive(this.directWanted());   // WHY: on Windows and macOS nothing listens before the person has answered the network-access window
     return this.directSetting();
   }
   // ---------------------------------------------------------------- how much this device holds (design 2.2, 5.8): engine only, no screen yet
@@ -3009,7 +3019,33 @@ export class MeshService {
   async sideSweep(): Promise<void> { await this.#side?.sweep(); }
 
   // ---------------------------------------------------------------- incoming frames
+  /** Devices told where this one listens, and when. */
+  readonly #toldWhere = new Map<string, number>();
+  /** Tell each device that is on the relay and not connected over the same wifi where to reach this one (direct/where.ts): once when it comes on, again if the connection is lost or this device's addresses change. */
+  private tellWhere(): void {
+    const direct = this.#direct; const base = this.#base;
+    if (!direct || this.o.direct?.tell === false || !base?.connected) { this.#toldWhere.clear(); return; }
+    const on = new Set(base.peersOn?.() ?? []);
+    for (const peer of this.#toldWhere.keys()) if (!on.has(peer)) this.#toldWhere.delete(peer);
+    for (const peer of on) {
+      const last = this.#toldWhere.get(peer);
+      if (direct.hasPeer(peer) || (last !== undefined && this.now() - last < TELL_AGAIN_MS) || !this.isMember(peer)) continue;
+      this.sendWhere(peer, true);
+    }
+  }
+  private sendWhere(peer: string, ask: boolean): void {
+    const w = this.#direct?.whereFor(peer, ask);
+    if (w && this.#link?.sendLive({ group: GROUP_ROSTER, kind: KIND_WHERE, body: whereBody(w), to: Buffer.from(peer, 'hex') })) this.#toldWhere.set(peer, this.now());
+  }
+  private onWhere(from: Buffer, body: unknown): void {
+    const w = parseWhere(body); const direct = this.#direct;
+    if (!w || !direct) return;
+    const peer = toHex(from);
+    if (w.ask) this.sendWhere(peer, false);   // (answered BEFORE calling: the other side must be told before it can call at the same moment)
+    direct.reach(peer, w);
+  }
   private async onFrame(f: LinkFrame): Promise<void> {
+    if (f.header.kind === KIND_WHERE) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); this.onWhere(f.header.from, f.body); return; }
     // the replicator's own kinds (all start with `rep.`) belong to it; with no replicator running they are ignored like any unknown kind
     if (f.header.kind.startsWith('rep.')) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#rep?.onFrame(f); }
     // watching frames (live lane, group `live`): the host router and the watcher's proxies; with watching not running they are ignored like any unknown kind

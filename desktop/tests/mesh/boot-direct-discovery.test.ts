@@ -49,10 +49,11 @@ describe('boot-hook hands the direct path a way to find the other device', () =>
     const h = await startMeshIfEnabled({ userData: tmp('profile-'), safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     try { expect(seen[seen.length - 1]?.discovery).toBeInstanceOf(UdpDiscovery); } finally { await h?.stop(); }
   });
-  it('a shipped build gets no direct option at all (the fence is unchanged)', async () => {
+  it('a shipped build gets the direct path too, with nothing read from the environment', async () => {
+    process.env.YOUCODED_MESH_DIRECT_PEERS = '192.168.1.9:4000';
     const d = tmp('profile-'); const fs = await import('fs'); fs.writeFileSync(`${d}/mesh-switch.json`, '{"enabled":true}');
     const seen = watchDirectOption();
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
-    try { expect(seen.every((x) => x === undefined)).toBe(true); } finally { await h?.stop(); }
+    try { const last = seen[seen.length - 1] as { env?: unknown; discovery?: unknown } | undefined; expect(last?.env).toEqual({}); expect(last?.discovery).toBeInstanceOf(UdpDiscovery); } finally { await h?.stop(); delete process.env.YOUCODED_MESH_DIRECT_PEERS; }
   });
 });

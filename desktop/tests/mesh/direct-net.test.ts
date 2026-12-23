@@ -167,15 +167,18 @@ describe('direct path: only private addresses, only when switched on (threat mod
     expect(logs.filter((l) => l === 'direct-bind-refused').length).toBe(3);
     await c.stop(); await c2.stop();
   });
-  it('nothing starts unless the mesh is on, in test mode, AND YOUCODED_MESH_DIRECT=1', async () => {
+  it('nothing starts with the mesh off, nor in test mode without YOUCODED_MESH_DIRECT=1; a shipped build with the mesh on starts it', async () => {
     const opts = { identity: generateIdentity(), secrets: () => new Map([[1, secret]]), currentLabel: () => 1, signKeyFor: () => undefined, bindHosts: ['127.0.0.1'], allowLoopback: true };
-    for (const [sw, env] of [[{ on: false, testMode: false }, {}], [{ on: true, testMode: false }, { YOUCODED_MESH_DIRECT: '1' }], [{ on: true, testMode: true }, {}], [{ on: true, testMode: true }, { YOUCODED_MESH_DIRECT: '0' }], [{ on: false, testMode: true }, { YOUCODED_MESH_DIRECT: '1' }]] as const) {
+    for (const [sw, env] of [[{ on: false, testMode: false }, {}], [{ on: true, testMode: true }, {}], [{ on: true, testMode: true }, { YOUCODED_MESH_DIRECT: '0' }], [{ on: false, testMode: true }, { YOUCODED_MESH_DIRECT: '1' }]] as const) {
       expect(directAllowed(sw, env)).toBe(false);
       expect(await startDirect({ switch: sw, env, carrier: opts })).toBeNull();
     }
     const on = await startDirect({ switch: { on: true, testMode: true }, env: { YOUCODED_MESH_DIRECT: '1' }, carrier: opts });
     expect(on?.port).toBeGreaterThan(0);
     await on?.stop();
+    const shipped = await startDirect({ switch: { on: true, testMode: false }, env: {}, carrier: opts });
+    expect(shipped?.port).toBeGreaterThan(0);
+    await shipped?.stop();
   });
 });
 
