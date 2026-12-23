@@ -1001,9 +1001,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         void (async () => {
           // send() never rejects, but the invoke() hop can (version skew, or a remote WebSocket dropping, when
           // the host MAY have the message), so an unanswered send is never worded "didn't go anywhere"
-          // (submit-outgoing.ts). On a phone with nothing running the bubble goes up before the answer.
+          // (submit-outgoing.ts). With nothing running, a phone (or any
+          // screen sending a picture) draws the bubble before the answer.
           const instant = optimisticScreen() && connected() && canDrawSendNow(getSessionState?.(sessionId));
-          const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId, midTurn: provider === 'antigravity' && !canDrawSendNow(getSessionState?.(sessionId)) });
+          const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, drawNow: connected() && canDrawSendNow(getSessionState?.(sessionId)), sendId: heldSendId, midTurn: provider === 'antigravity' && !canDrawSendNow(getSessionState?.(sessionId)) });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
           reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
           const newer = activeSessionRef.current === sessionId ? saved.sync() : null; // typed beside a page since

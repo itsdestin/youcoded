@@ -104,6 +104,7 @@ export const SEND_HELD_BACK = {
   compacting: 'The conversation is being summarized. Wait for it to finish, then send your message.',
   'queue-full': 'Send queue is full (10 messages waiting). Wait for the current turn to finish.',
   changed: 'This conversation changed while your message was being prepared. Your message is still here.',
+  stopped: 'Stopped before your message was sent. Your message is still here.',
   initializing: 'This conversation is not ready to send yet. Your message is still here.',
   starting: 'Starting up — the model is still loading, and ten messages are already waiting.',
   'not-live': 'This session is no longer running. Start or resume it to send messages.',

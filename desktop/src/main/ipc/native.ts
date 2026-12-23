@@ -25,12 +25,14 @@ const NOT_LIVE_SEND = { status: 'failed', reason: 'not-live' } as const;
 // Per-session chain: send() is synchronous, so pictures are shrunk here first, and a later message must not
 // overtake one still being prepared.
 const sendChains = new Map<string, Promise<unknown>>();
+// Stops pressed while a send is still being prepared: no turn is running yet, so the send itself is called off.
+const stopCounts = new Map<string, number>();
 /** Make `turn` the thing the chat's next send waits for. */
 function chainSend<T>(sessionId: string, turn: Promise<T>): Promise<T> {
   const tail = turn.catch(() => undefined); // benign: only the queue's own copy; the sender gets the failure from `turn`
   sendChains.set(sessionId, tail);
   // Forget a settled chain that nothing newer replaced, so idle sessions hold no entry.
-  void tail.then(() => { if (sendChains.get(sessionId) === tail) sendChains.delete(sessionId); });
+  void tail.then(() => { if (sendChains.get(sessionId) === tail) { sendChains.delete(sessionId); stopCounts.delete(sessionId); } });
   return turn;
 }
 
@@ -150,9 +152,11 @@ export const nativeChannels: MainChannelDef[] = [
       const admission = runtime.nativeHost.inputAdmission(sessionId);
       if (!admission) return { status: 'failed' as const, reason: runtime.nativeHost.startupStateFor(sessionId) ? 'initializing' as const : 'not-live' as const };
       const previous = sendChains.get(sessionId) ?? Promise.resolve();
+      const stops = stopCounts.get(sessionId) ?? 0;
       const turn = previous.then(async () => {
         const modelFiles = await modelPathsFor(runtime, sessionId, files);
         if (!runtime.nativeHost.inputAdmissionCurrent(sessionId, admission)) return { status: 'failed' as const, reason: 'changed' as const };
+        if ((stopCounts.get(sessionId) ?? 0) !== stops) return { status: 'failed' as const, reason: 'stopped' as const };
         const result = runtime.nativeHost.send(sessionId, text, files, modelFiles);
         // Note accepted sends so a phone that lost the answer can learn so; a 'failed' one was not received.
         if (sendId !== undefined && result && result.status !== 'failed') runtime.records.noteSend(sessionId, sendId);
@@ -167,6 +171,7 @@ export const nativeChannels: MainChannelDef[] = [
   // Fire-and-forget: the host never throws for an unknown id.
   defineChannel({ name: IPC.NATIVE_INTERRUPT, kind: 'on', handler: ({ sessionId }, ctx) => {
     if (ctx.runtime?.agy.has(sessionId)) { ctx.runtime.agy.stop(sessionId); return; }
+    if (sendChains.has(sessionId)) stopCounts.set(sessionId, (stopCounts.get(sessionId) ?? 0) + 1);
     ctx.runtime?.nativeHost.interrupt(sessionId);
   } }),
   defineChannel({ name: IPC.NATIVE_RETRY, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.retryStalledStep(sessionId); } }),
