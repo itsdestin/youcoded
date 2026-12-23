@@ -171,9 +171,10 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
           </div>
         )}
       >
-        <span className="flex items-center gap-3">
+        {/* Wraps: beside two buttons on a narrow window the bar would otherwise shrink to nothing. */}
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="shrink-0">Downloading {status.modelLabel}</span>
-          <ProgressBar percent={status.percent} showLabel className="flex-1 min-w-0" aria-label={`Downloading ${status.modelLabel}`} />
+          <ProgressBar percent={status.percent} showLabel className="flex-1 min-w-32" aria-label={`Downloading ${status.modelLabel}`} />
         </span>
       </StatusStrip>
     </div>

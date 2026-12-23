@@ -25,6 +25,8 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
   const [searchFailed, setSearchFailed] = useState(false);
   const detect = async (atLeastMs = 0) => {
     setLooking(true);
+    // Retrying a failed search: "none found" would be a claim nothing has checked.
+    if (searchFailed) setHits(null);
     setSearchFailed(false);
     const shown = atLeastMs ? new Promise((r) => setTimeout(r, atLeastMs)) : null;
     try {
@@ -126,7 +128,7 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
         <Button variant="secondary" className={PILL} onClick={connectAddress} disabled={!address.trim()}>
           Connect to this address
         </Button>
-        {hits !== null && hits.length === 0 && (
+        {hits !== null && hits.length === 0 && !searchFailed && (
           <Button variant="secondary" className={PILL} onClick={() => void detect(LOOK_MS)} disabled={looking}>
             {looking ? 'Looking…' : 'Check again'}
           </Button>

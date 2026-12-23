@@ -10,7 +10,7 @@ import { BugReportPopup, type ReportContext } from './development/BugReportPopup
 import { Tooltip } from './ui';
 
 import { gb, LocalBrandMark, cancelAndWait } from './local-model-fit';
-import { formatGbNumber } from '../../shared/format-bytes';
+import { formatGbNumber, formatMbWhole } from '../../shared/format-bytes';
 import { ModelSettingsDialog } from './LocalModelSettingsDialog';
 
 // ── Local model rows ─────────────────────────────────────────────────────────
@@ -138,7 +138,7 @@ export function LocalModelRow({
   const liveWord = live ? (live.state === 'verifying' ? 'Verifying' : 'Downloading') : null;
   const progressText = showBar
     ? (liveWord ? `${liveWord} · ` : '')
-      + `${pct ?? 0}% — ${(total ?? 0) < 1_000_000_000 ? gb(onDisk) : formatGbNumber(onDisk)} of ${gb(total ?? 0)}`
+      + `${pct ?? 0}% — ${(total ?? 0) < 1_000_000_000 ? formatMbWhole(onDisk) : formatGbNumber(onDisk)} of ${gb(total ?? 0)}`
       + (live && live.parts > 1 ? ` · part ${live.currentPart} of ${live.parts}` : '')
     : null;
 

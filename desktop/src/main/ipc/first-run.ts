@@ -38,8 +38,8 @@ let native: NativeBinding | null = null;
 let wizard: ManagerBinding | null = null;
 /** Progress of the setup download, per model file, for the band's rate and minutes-left. */
 const setupLive = new Map<string, { latest: DownloadProgress; first: { at: number; bytes: number } }>();
-/** When this launch bound setup: a download recorded before it is not one still starting. */
 const readyNotice = createReadyNotice();
+/** When this launch bound setup: a download recorded before it is not one still starting. */
 let launchedAt = Date.now();
 
 /** Called once by registerIpcHandlers with what it builds (providers, engine, models, deps). */

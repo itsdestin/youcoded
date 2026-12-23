@@ -53,6 +53,9 @@ describe('a model card', () => {
     (window as any).claude = { models: { onDownloadProgress: () => () => {} } };
     render(<LocalModelRow onRefresh={async () => {}} model={{ id: 'tiny', sizeBytes: 1_000_000, totalSizeBytes: 135_000_000, status: 'unfinished', parts: 1, partsPresent: 0, quant: 'Q4_K_M', repo: 'a/b' } as any} />);
     expect(screen.getByText('1% — 1 MB of 135 MB')).toBeTruthy();
+    cleanup();
+    render(<LocalModelRow onRefresh={async () => {}} model={{ id: 'tiny', sizeBytes: 0, totalSizeBytes: 135_000_000, status: 'unfinished', parts: 1, partsPresent: 0, quant: 'Q4_K_M', repo: 'a/b' } as any} />);
+    expect(screen.getByText('0% — 0 MB of 135 MB')).toBeTruthy();
   });
 });
 
@@ -127,10 +130,14 @@ describe('a model app on this computer', () => {
     expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy();
   });
 
-  it('a search that failed is not "none found"', async () => {
-    (window as any).claude = { models: { detectEndpoints: async () => { throw new Error('x'); } } };
+  it('a search that failed is not "none found", and offers one way to retry', async () => {
+    const detectEndpoints = vi.fn().mockRejectedValueOnce(new Error('x')).mockReturnValue(new Promise(() => {}));
+    (window as any).claude = { models: { detectEndpoints } };
     render(<LocalAppConnect onBack={() => {}} />); await settle();
     expect(screen.getByText('Couldn’t look for model apps.')).toBeTruthy();
+    expect(screen.queryByText('No Ollama or LM Studio found running.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' })); await settle();
     expect(screen.queryByText('No Ollama or LM Studio found running.')).toBeNull();
   });
 

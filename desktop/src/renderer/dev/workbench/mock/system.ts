@@ -180,7 +180,7 @@ export function createSystemMocks(ctx: MockContext) {
     }),
     connectLocalApp: async () => ({ ok: true }),
     localDownload: async () => (localDownloadPin === 'downloading'
-      ? { state: 'downloading', modelLabel: 'Qwen3.5 9B', percent: 42, minutesLeft: 6 }
+      ? { state: 'downloading', modelLabel: 'Qwen3.5 9B', percent: 42, minutesLeft: 6, downloadId: 'wb-dl', modelId: 'wb-setup' }
       : localDownloadPin === 'stopped'
         ? { state: 'stopped', modelLabel: 'Qwen3.5 9B', percent: 42, minutesLeft: null }
         : null),
