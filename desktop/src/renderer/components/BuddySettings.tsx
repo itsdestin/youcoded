@@ -63,7 +63,16 @@ export default function BuddyButton() {
     if (!isDesktopShell() || platform !== 'linux' || !open) return;
     let alive = true;
     window.claude.buddy?.helperStatus?.()
-      .then((h: BuddyHelperStatus) => { if (alive) setHelper(h); })
+      .then((h: BuddyHelperStatus) => {
+        if (!alive) return;
+        setHelper(h);
+        // The helper was switched off under a buddy that was on: show off now, as the next launch would.
+        // Switching on again asks to add it.
+        if (h.needed && h.supported && !h.installed && !h.unanswered) {
+          setEnabled(false);
+          localStorage.setItem('youcoded-buddy-enabled', '0');
+        }
+      })
       .catch(() => {});
     return () => { alive = false; };
   }, [platform, open]);
