@@ -6,6 +6,7 @@ import * as nodePath from 'node:path';
 import * as fsp from 'node:fs/promises';
 import { buildFork, type ForkEnv } from './fork';
 import { StoreError } from './errors';
+import { fileLines, slicer } from '../version-erase-text';
 import type { VState } from './vstate';
 
 export interface EraseEnv extends ForkEnv { load: () => Promise<VState>; forget: () => void }
@@ -36,12 +37,11 @@ export async function eraseVersionFiles(e: EraseEnv, key: string, keep: number):
 
 /** Set-aside folders of OTHER versions (a self-fork leaves the moved lines in its parent's) that hold one of the deleted lines. */
 export async function eraseAsidesHolding(root: string, holds: (line: Buffer) => boolean): Promise<void> {
-  const aside = nodePath.join(root, 'aside');
+  const aside = nodePath.join(root, 'aside'); const turn = slicer();
   for (const n of await fsp.readdir(aside).catch(() => [] as string[] /* benign: none */)) {
     for (const f of await fsp.readdir(nodePath.join(aside, n), { recursive: true }).catch(() => [] as string[] /* benign: gone */)) {
-      const raw = await fsp.readFile(nodePath.join(aside, n, f)).catch(() => null /* benign: a folder */);
-      let at = 0; let hit = false;
-      while (raw && !hit && at < raw.length) { const nl = raw.indexOf(10, at); const end = nl < 0 ? raw.length : nl + 1; hit = holds(raw.subarray(at, end)); at = end; }
+      let hit = false;
+      try { for await (const l of fileLines(nodePath.join(aside, n, f))) { if ((hit = holds(l))) break; await turn(); } } catch { /* benign: a folder */ }
       if (hit) { await gone(nodePath.join(aside, n)); break; } // DESTRUCTIVE-OK(erase): a set-aside copy holding deleted lines
     }
   }

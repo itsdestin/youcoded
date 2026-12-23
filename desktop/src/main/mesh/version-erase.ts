@@ -1,7 +1,8 @@
 // "Delete this version", everywhere. One synced flag per press says which version and how long it was then; every device applies it on its own, repeatably.
 //
 //   erase:<version>:<line>  delete that version (and what only it holds) up to here
-//   kept:<version>:<line>   a device that had not heard of the delete holds newer words by a person or assistant: the version is kept, whole, everywhere
+//   side:<version>:<hash>   a side file that went with it, for a device that never had the lines
+//   kept:<version>:<line>   the version stays after all (newer words, a reply running on it, or it turned out to be the chat): its `erase:` flags are switched off
 //
 // A whole-chat delete can reuse this: the same pass with every version a target and nothing surviving.
 //
@@ -9,7 +10,7 @@
 // since it is where the fingerprints come from. Nothing is ever removed that a surviving version of this chat also holds.
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { analyseLine } from './store/classify';
 import type { RuntimeKind } from './store/chain';
 import { countsForCombine } from './control/combine-chain';
@@ -18,8 +19,10 @@ import { incarnationId, MAX_INCARNATIONS } from './replicator/idmap';
 import { sideChatDir } from './old-chats-size';
 import type { ChatStore } from './store';
 import type { Replicator } from './replicator';
+import { Refs, copyLines, fileLines, slicer } from './version-erase-text';
+import { doomed, groupsOf, sideHash, type Sides } from './version-erase-sides';
 
-const ERASE = 'erase:'; const KEPT = 'kept:';
+const ERASE = 'erase:'; const KEPT = 'kept:'; const SIDE = 'side:';
 export const eraseFlag = (version: string, line: number): string => `${ERASE}${version}:${line}`;
 export const keptFlag = (version: string, line: number): string => `${KEPT}${version}:${line}`;
 const furthest = (flags: Record<string, boolean>, prefix: string): number | null => {
@@ -31,11 +34,8 @@ const furthest = (flags: Record<string, boolean>, prefix: string): number | null
   }
   return top;
 };
-/** The line a version is deleted up to; null when it is not deleted (never was, or was written on since). */
-export function erasedUpTo(flags: Record<string, boolean>, version: string): number | null {
-  const e = furthest(flags, `${ERASE}${version}:`); const k = furthest(flags, `${KEPT}${version}:`);
-  return e !== null && (k === null || e >= k) ? e : null;
-}
+/** The line a version is deleted up to; null when it is not (never was, or it was kept after all and not deleted again). */
+export const erasedUpTo = (flags: Record<string, boolean>, version: string): number | null => furthest(flags, `${ERASE}${version}:`);
 
 /** Words a person or the assistant wrote. WHY so narrow: a program's own closing lines must not bring a deleted version back. */
 export function hasWords(runtime: RuntimeKind, line: Uint8Array): boolean {
@@ -48,8 +48,26 @@ export function hasWords(runtime: RuntimeKind, line: Uint8Array): boolean {
   } catch { return true; /* benign: a line that cannot be read counts, so it is kept */ }
 }
 
-interface Note { v: 1; chat: string; lines: string[]; keys: string[]; versions: string[]; /** files that could not be removed safely: `size:mtime` while unchanged they are not read back */ left: Record<string, string> }
+interface Note { v: 1; chat: string; lines: string[]; /** fingerprints of the ids the deleted lines refer to; every removal is judged again against what stays */ refs: string[]; versions: string[]; /** files that could not be removed safely: `size:mtime` while unchanged they are not read back */ left: Record<string, string> }
 
+export interface MainCopy {
+  /** The control log has nothing waiting or undecided about who has the chat. */
+  settled: boolean;
+  /** The chat's copy, when it is all here. */
+  version: string | null;
+  /** Every listed copy is all here, so "which one is the chat" is not a guess. */
+  complete: boolean;
+  /** Is this version the one the log names as the chat (whatever has arrived of it)? */
+  names(version: string): boolean;
+}
+export interface OpenSession {
+  /** It writes a copy the chat has moved on from: it takes no messages any more. */
+  losing: boolean;
+  file: string | null;
+  /** A reply is running or a message is waiting. */
+  working: boolean;
+  end(): Promise<void>;
+}
 export interface EraseDeps {
   /** `<mesh>/erased` */
   dir: string;
@@ -58,14 +76,17 @@ export interface EraseDeps {
   rep: Replicator;
   sideDir: string;
   flags(chat: string): Promise<Record<string, boolean>>;
-  setFlag(chat: string, name: string): Promise<void>;
-  /** The chat's own copy, when it is all here; null: wait (nothing is removed on a guess about which lines are shared). */
-  mainVersion(chat: string): Promise<string | null>;
+  setFlag(chat: string, name: string, on: boolean): Promise<void>;
+  /** Which copy the chat is, as far as this device can be sure. */
+  main(chat: string): Promise<MainCopy>;
   /** This device's chat files of the chat, under any of its names. */
   chatFiles(chat: string): Promise<string[]>;
   /** Helper and result files in the runtime's folders: key -> file. */
   sideFiles(chat: string, file: string | null): Promise<Map<string, string>>;
-  inUse(chat: string): boolean;
+  /** The app's open session of the chat on this device, or null. */
+  session(chat: string): Promise<OpenSession | null>;
+  /** A file written this short a while ago may belong to a program the app did not start. */
+  quietMs: number;
   /** Read what the chat files hold into the store first. */
   catchUp(): Promise<void>;
   /** The feed must look up which copy it writes again. */
@@ -75,13 +96,16 @@ export interface EraseDeps {
   step?: (name: string) => void;
 }
 
-interface Copy { wire: string; lines: Buffer[] }
+/** A stored copy as compared: per line its fingerprint, or null for a program's own bookkeeping. */
+interface Copy { wire: string; marks: Array<string | null>; words: boolean }
 
 export class Eraser {
   readonly #d: EraseDeps;
   #secret: Buffer | null = null;
   readonly #left = new Map<string, string>();
   readonly #seen = new Map<string, string>();
+  /** When this device itself closed a chat's session: what it wrote until then is not an outside program's. */
+  readonly #closed = new Map<string, number>();
   readonly #queue = new Map<string, Promise<void>>();
   constructor(d: EraseDeps) { this.#d = d; }
 
@@ -119,27 +143,22 @@ export class Eraser {
     return (this.#secret = made);
   }
 
-  async #read(local: Buffer): Promise<Buffer[]> {
-    const { lines } = await this.#d.store.head(local); const out: Buffer[] = [];
-    for (let from = 0; from < lines; from += 500) {
-      const got = await this.#d.store.read(local, 0, from, Math.min(lines, from + 500));
-      if (got === 'evicted') break;
-      out.push(...got);
-    }
-    return out;
-  }
-
   async #apply(chat: string): Promise<void> {
-    const d = this.#d; const step = d.step ?? (() => undefined);
+    const d = this.#d; const step = d.step ?? (() => undefined); const turn = slicer();
     let flags = await d.flags(chat);
     const named = new Set(Object.keys(flags).filter((n) => n.startsWith(ERASE)).map((n) => n.split(':')[1]));
     const had = await this.#note(chat);
     if (!named.size && !had) return;
     const chatWires = (): Buffer[] => d.rep.versions().filter((w) => d.rep.describe(w)?.chatId === chat);
-    // WHY a signature: this runs on every tick; reading the chat files again is only worth it when a flag, a copy, a file or "is it open" changed
-    const signature = async (): Promise<string> => JSON.stringify([Object.keys(flags).filter((n) => n.startsWith(ERASE) || n.startsWith(KEPT)).sort(), d.inUse(chat),
+    const mirror = path.join(d.sideDir, 'files', sideChatDir(chat));
+    const session = await d.session(chat);
+    const recent = (mtimeMs: number): boolean => mtimeMs > (this.#closed.get(chat) ?? 0) && Date.now() - mtimeMs < d.quietMs;
+    const main = await d.main(chat);
+    // WHY a signature: this runs on every tick; reading the chat again is only worth it when a flag, a copy, a file or the open session changed
+    const signature = async (): Promise<string> => JSON.stringify([Object.keys(flags).filter((n) => [ERASE, KEPT, SIDE].some((p) => n.startsWith(p)) && flags[n]).sort(),
+      [!!session, session?.losing, session?.working], [main.settled, main.version, main.complete],
       await Promise.all(chatWires().map((w) => d.rep.localId(w).then((l) => d.store.head(l)).then((h) => h.hash, () => '-'))),
-      await Promise.all([...await d.chatFiles(chat), ...await walk(path.join(d.sideDir, 'files', sideChatDir(chat)))].map((f) => fsp.stat(f).then((s) => `${f}:${s.size}:${s.mtimeMs}`, () => f)))]);
+      await Promise.all([...await d.chatFiles(chat), ...await walk(mirror)].map((f) => fsp.stat(f).then((s) => `${f}:${s.size}:${s.mtimeMs}:${recent(s.mtimeMs)}`, () => f)))]);
     const seen = await signature();
     if (this.#seen.get(chat) === seen) return;
     await d.catchUp();
@@ -148,97 +167,133 @@ export class Eraser {
     const runtime = d.rep.describe(wires[0] ?? Buffer.alloc(0))?.runtime ?? 'claude-code';
 
     // a version written on since it was deleted comes back
-    const note: Note = had ?? { v: 1, chat, lines: [], keys: [], versions: [], left: {} };
+    const note: Note = had ?? { v: 1, chat, lines: [], refs: [], versions: [], left: {} };
     const revived = note.versions.filter((v) => erasedUpTo(flags, v) === null);
     if (revived.length) {
       for (const v of revived) await d.rep.unerase(Buffer.from(v, 'hex'));
       // (the fingerprints are dropped whole: the pass below rebuilds them from whatever is still deleted)
-      note.versions = note.versions.filter((v) => !revived.includes(v)); note.lines = []; note.keys = []; note.left = {};
+      note.versions = note.versions.filter((v) => !revived.includes(v)); note.lines = []; note.refs = []; note.left = {};
       await this.#save(note);
     }
 
-    const copies = new Map<string, Copy>();
-    for (const w of wires) {
-      const local = await d.rep.localId(w).catch(() => null /* benign: announced but not here, or deleted */);
-      if (local) copies.set(w.toString('hex'), { wire: w.toString('hex'), lines: await this.#read(local) });
-    }
     const targets = new Set([...named].filter((v) => erasedUpTo(flags, v) !== null));
     if (!targets.size) return;
-    // newer words than the delete had seen: keep the version (another device may not know yet)
-    for (const v of targets) {
-      const c = copies.get(v); const upTo = erasedUpTo(flags, v)!;
-      if (c && c.lines.slice(upTo).some((l) => hasWords(runtime, l))) { await d.setFlag(chat, keptFlag(v, c.lines.length)); return this.#apply(chat); }
+    const key = await this.#key();
+    const mark = (l: Uint8Array | string): string => createHmac('sha256', key).update(l).digest('hex').slice(0, 32);
+    const locals = new Map<string, Buffer>();
+    for (const w of wires) {
+      const local = await d.rep.localId(w).catch(() => null /* benign: announced but not here, or deleted */);
+      if (local) locals.set(w.toString('hex'), local);
     }
-        // a copy this device never had is marked at once, so it is never fetched
+    const copies = new Map<string, Copy>();
+    for (const [wire, local] of locals) {
+      const c: Copy = { wire, marks: [], words: false };
+      const upTo = targets.has(wire) ? erasedUpTo(flags, wire)! : Infinity;
+      for await (const l of copyLines(d.store, local)) {
+        if (c.marks.length >= upTo && !c.words && hasWords(runtime, l)) c.words = true;
+        c.marks.push(countsForCombine(l) ? mark(l) : null);
+        await turn();
+      }
+      copies.set(wire, c);
+    }
+    // The version stays after all: its delete is switched off (not outranked), so deleting it again later is an ordinary delete.
+    const keep = async (versions: Iterable<string>): Promise<void> => {
+      for (const v of versions) {
+        const local = locals.get(v);
+        await d.setFlag(chat, keptFlag(v, local ? (await d.store.head(local)).lines : 0), true);
+        for (const [n, on] of Object.entries(flags)) if (on && n.startsWith(`${ERASE}${v}:`)) await d.setFlag(chat, n, false);
+      }
+    };
+    // newer words than the delete had seen (another device may not know yet)
+    const written = [...targets].filter((v) => copies.get(v)?.words);
+    if (written.length) { await keep(written); return this.#apply(chat); }
+    // WHY nothing happens before the log is settled and the chat's own copy is here: a delete that names the chat itself must lose, never remove it
+    if (!main.settled) return;
+    const isChat = [...targets].filter((v) => main.names(v) || (main.complete && v === main.version));
+    if (isChat.length) { await keep(isChat); return this.#apply(chat); }
+    if (!main.version || !copies.has(main.version)) return;
+    // a copy this device never had is marked at once, so it is never fetched
     const absent = [...targets].filter((v) => !copies.has(v) && d.rep.erased(Buffer.from(v, 'hex')) === null);
     if (absent.length) {
       note.versions = [...new Set([...note.versions, ...absent])]; await this.#save(note);
       for (const v of absent) await d.rep.erase(Buffer.from(v, 'hex'), this.#keep(v, targets, wires));
     }
-    const main = await d.mainVersion(chat);
-    if (!main || !copies.has(main)) return;
-    targets.delete(main);   // a version that became the chat again is never removed
-    if (!targets.size) return;
 
-    const key = await this.#key();
-    const mark = (l: Uint8Array | string): string => createHmac('sha256', key).update(l).digest('hex').slice(0, 32);
-    const counting = (lines: Buffer[]): Buffer[] => lines.filter((l) => countsForCombine(l));
-    const mainMarks = new Set(counting(copies.get(main)!.lines).map(mark));
+    const counting = (c: Copy | undefined): string[] => (c?.marks ?? []).filter((m): m is string => m !== null);
+    const mainMarks = new Set(counting(copies.get(main.version)));
     const gone = new Set(note.lines);
-    for (const v of targets) for (const l of counting(copies.get(v)?.lines ?? [])) if (!mainMarks.has(mark(l))) gone.add(mark(l));
+    for (const v of targets) for (const m of counting(copies.get(v))) if (!mainMarks.has(m)) gone.add(m);
     // other copies that hold deleted lines and nothing of their own are pieces of the deleted version (an older copy, a device's file read again)
     for (const c of copies.values()) {
-      if (c.wire === main || targets.has(c.wire)) continue;
-      const own = counting(c.lines).map(mark).filter((m) => !mainMarks.has(m));
-      if (own.length && own.every((m) => gone.has(m))) { targets.add(c.wire); await d.setFlag(chat, eraseFlag(c.wire, c.lines.length)); }
+      if (c.wire === main.version || targets.has(c.wire)) continue;
+      const own = counting(c).filter((m) => !mainMarks.has(m));
+      if (own.length && own.every((m) => gone.has(m))) { targets.add(c.wire); await d.setFlag(chat, eraseFlag(c.wire, c.marks.length), true); }
     }
     const survivors = [...copies.values()].filter((c) => !targets.has(c.wire));
-    const kept = new Set(survivors.flatMap((c) => counting(c.lines).map(mark)));
+    const kept = new Set(survivors.flatMap(counting));
     for (const m of kept) gone.delete(m);
 
-    // text of what goes and of what stays, to tell which helper files and attachments belong only to what goes
-    const goneText: string[] = []; const keptText: string[] = [];
-    for (const c of copies.values()) for (const l of c.lines) (gone.has(mark(l)) ? goneText : keptText).push(l.toString('utf8'));
-
-    const files: Array<{ file: string; sig: string; remove: boolean }> = [];
+    // the side files there are, and what the lines that go and that stay refer to
     const chatFiles = await d.chatFiles(chat);
+    const sides: Sides = new Map();
+    const add = (k: string, f: string): void => { if (!sides.get(k)?.includes(f)) sides.set(k, [...(sides.get(k) ?? []), f]); };
+    for (const f of await walk(mirror)) add(path.relative(mirror, f).split(path.sep).join('/'), f);
+    for (const file of [null, ...chatFiles]) for (const [k, f] of await d.sideFiles(chat, file)) add(k, f);
+    const groups = await groupsOf(sides);
+    const idsAt = (att: boolean): Set<string> => new Set([...groups].filter(([n]) => n.startsWith('att:') === att).flatMap(([, g]) => g.ids));
+    const refs = new Refs(idsAt(false), idsAt(true));
+    for (const [wire, local] of locals) {
+      const marks = copies.get(wire)!.marks; let i = 0;
+      for await (const l of copyLines(d.store, local)) { const m = marks[i++]; refs.feed(l, m !== null && m !== undefined && gone.has(m)); await turn(); }
+    }
+
+    const files: Array<{ file: string; sig: string; mtimeMs: number; deleted: boolean; remove: boolean }> = [];
     for (const file of chatFiles) {
       const before = await fsp.stat(file).catch(() => null /* benign: already gone */); if (!before) continue;
-      const raw = await fsp.readFile(file).catch(() => null /* benign: unreadable: left, below */);
-      const lines: Buffer[] = [];
-      for (let at = 0; raw && at < raw.length;) { const nl = raw.indexOf(10, at); const end = nl < 0 ? raw.length : nl + 1; lines.push(raw.subarray(at, end)); at = end; }
-      if (!raw) { files.push({ file, sig: `${before.size}:${before.mtimeMs}`, remove: false }); continue; }
-      if (!lines.some((l) => gone.has(mark(l)))) { keptText.push(raw.toString('utf8')); continue; }
+      const entry = { file, sig: `${before.size}:${before.mtimeMs}`, mtimeMs: before.mtimeMs };
+      let deleted = false; let sure = true; let stray = false; const seenMarks = new Set<string>();
+      try {
+        for await (const l of fileLines(file)) {
+          const counts = countsForCombine(l); const m = mark(l);
+          if (gone.has(m)) deleted = true;
+          // one file of the person's runtime this removes: only when every line in it is known, whole and readable (a line only some OTHER copy holds also leaves it: it may be newer words)
+          if (l[l.length - 1] !== 10 || !isObject(l) || (counts && !gone.has(m) && !mainMarks.has(m))) sure = false;
+          if (!stray && !gone.has(m) && !kept.has(m) && hasWords(runtime, l)) stray = true;
+          if (counts) seenMarks.add(m);
+          refs.feed(l, gone.has(m));
+          await turn();
+        }
+      } catch { files.push({ ...entry, deleted: false, remove: false }); continue; /* benign: unreadable: left */ }
+      if (!deleted) continue;
       // words nobody has seen, after deleted ones: someone carried on in this file without knowing, so what it came from is kept
-      if (lines.some((l) => !gone.has(mark(l)) && !kept.has(mark(l)) && hasWords(runtime, l))) {
-        const from = [...targets].filter((v) => counting(copies.get(v)?.lines ?? []).some((l) => lines.some((x) => x.equals(l))));
-        if (from.length) { for (const v of from) await d.setFlag(chat, keptFlag(v, Math.max(lines.length, erasedUpTo(flags, v)! + 1))); return this.#apply(chat); }
+      if (stray) {
+        const from = [...targets].filter((v) => counting(copies.get(v)).some((m) => seenMarks.has(m) && gone.has(m)));
+        if (from.length) { await keep(from); return this.#apply(chat); }
       }
-      // the one file of the person's runtime this removes: only when every line in it is known, whole and readable, and nothing has it open
-      const sure = lines.every((l) => l[l.length - 1] === 10 && isObject(l) && (!countsForCombine(l) || gone.has(mark(l)) || mainMarks.has(mark(l)))) && !d.inUse(chat);
-      // (a line only some OTHER copy holds also leaves the file: it may be newer words than were compared)
-      if (!sure) keptText.push(...lines.filter((l) => !gone.has(mark(l))).map((l) => l.toString('utf8')));
-      files.push({ file, sig: `${before.size}:${before.mtimeMs}`, remove: sure });
+      files.push({ ...entry, deleted, remove: sure });
     }
 
-    const mirror = path.join(d.sideDir, 'files', sideChatDir(chat));
-    const sides = new Map<string, string[]>();
-    const add = (k: string, f: string): void => { sides.set(k, [...(sides.get(k) ?? []), f]); };
-    for (const f of await walk(mirror)) add(path.relative(mirror, f).split(path.sep).join('/'), f);
-    for (const file of [null, ...chatFiles]) for (const [k, f] of await d.sideFiles(chat, file)) if (!sides.get(k)?.includes(f)) add(k, f);
-    const theirs = goneText.join('\n'); const ours = keptText.join('\n');
-    const noteKeys = new Set(note.keys);
-    const onlyGone = (token: string): boolean => token.length >= 6 && theirs.includes(token) && !ours.includes(token);
-    const attached = attachmentsNamed(sides, goneText, keptText);
-    for (const k of sides.keys()) {
-      const base = k.split('/').pop()!;
-      if (k.startsWith('att/') ? attached.has(k.split('/')[1]) : onlyGone(base.replace(/^agent-/, '').split('.')[0])) noteKeys.add(mark(k));
+    // a session still open on this version: it takes no messages any more, so it is closed; if it is busy, nothing is deleted here and the version stays
+    const holds = files.some((f) => f.deleted);
+    if (holds && session?.losing) {
+      if (session.working) { await keep(targets); return this.#apply(chat); }
+      await session.end();
+      this.#closed.set(chat, Date.now());
+      return this.#apply(chat);
     }
+    // open some other way (in use, or an outside program just wrote it): wait, erasing nothing here, so that words added now land in the same version
+    if (files.some((f) => f.deleted && (recent(f.mtimeMs) || session?.file === f.file))) return;
+
+    const flagged = new Set(Object.keys(flags).filter((n) => n.startsWith(SIDE) && flags[n] && targets.has(n.split(':')[1])).map((n) => n.split(':')[2]));
+    const before = new Set(note.refs);
+    const sideGone = doomed(groups, refs, (id) => before.has(mark(id)), flagged);
 
     // ---- remember first, then remove ----
-    note.lines = [...gone]; note.keys = [...noteKeys]; note.versions = [...new Set([...note.versions, ...targets])];
+    note.lines = [...gone]; note.refs = [...new Set([...note.refs, ...[...refs.gone].map((id) => mark(id))])]; note.versions = [...new Set([...note.versions, ...targets])];
     for (const f of files) if (!f.remove) { note.left[f.file] = f.sig; this.#left.set(f.file, f.sig); }
     step('before-note'); await this.#save(note); step('noted');
+    // tell a device that has these files but never had the lines
+    for (const k of sideGone) for (const v of targets) if (!flags[`${SIDE}${v}:${sideHash(k)}`] && !flagged.has(sideHash(k))) await d.setFlag(chat, `${SIDE}${v}:${sideHash(k)}`, true);
     for (const f of files) {
       if (!f.remove) { d.log?.('erase-file-left'); continue; }
       const now = await fsp.stat(f.file).catch(() => null /* benign: gone */);
@@ -247,12 +302,17 @@ export class Eraser {
       await fsp.rm(f.file, { force: true }); // DESTRUCTIVE-OK(erase): a chat file holding deleted lines and nothing that stays
       delete note.left[f.file]; this.#left.delete(f.file); step('file-removed');
     }
-    for (const [k, at] of sides) {
-      if (noteKeys.has(mark(k))) {
-        for (const f of at) await fsp.rm(f, { force: true }); // DESTRUCTIVE-OK(erase): a helper's, result or attachment copy only deleted lines refer to
-        await removeAsideCopies(path.join(d.sideDir, 'aside', sideChatDir(chat)), k);
-        step('side-removed');
-      } else if (k.endsWith('delegations.json')) for (const f of at) await dropHelpers(f, onlyGone);
+    // a file outside the Mesh's own folder waits, like the chat file, while it may be in use
+    let waiting = false;
+    const busy = async (f: string): Promise<boolean> => {
+      if (f.startsWith(d.sideDir + path.sep)) return false;
+      const at = await fsp.stat(f).catch(() => null /* benign: gone */);
+      const is = !!at && recent(at.mtimeMs); waiting ||= is; return is;
+    };
+    for (const k of sideGone) {
+      for (const f of sides.get(k) ?? []) if (!(await busy(f))) await fsp.rm(f, { force: true }); // DESTRUCTIVE-OK(erase): a helper's, result or attachment copy only deleted lines refer to
+      await removeAsideCopies(path.join(d.sideDir, 'aside', sideChatDir(chat)), k);
+      step('side-removed');
     }
     // prepared transfers are made again when asked for
     await fsp.rm(path.join(d.sideDir, 'out'), { recursive: true, force: true }); // DESTRUCTIVE-OK(erase): temporary bundles
@@ -262,7 +322,7 @@ export class Eraser {
     await this.#eraseCopies(chat, targets, wires, gone, mark, step);
     d.refollow(chat);
     step('done');
-    this.#seen.set(chat, seen);   // (what this pass changed makes the next one look once more)
+    if (!waiting) this.#seen.set(chat, seen);   // (what this pass changed makes the next one look once more)
   }
 
   async #eraseCopies(chat: string, targets: Set<string>, wires: Buffer[], gone: Set<string>, mark: (l: Uint8Array) => string, step: (n: string) => void): Promise<void> {
@@ -272,7 +332,7 @@ export class Eraser {
     const listed = new Set(wires.flatMap((w) => Array.from({ length: MAX_INCARNATIONS + 1 }, (_, n) => incarnationId(w, n).toString('hex'))));
     for (const x of await d.store.listVersions()) {
       if (x.chatId !== chat || listed.has(x.version.toString('hex')) || x.damaged) continue;
-      if ((await this.#read(x.version)).some((l) => gone.has(mark(l)))) await d.store.eraseVersion(x.version, 0);
+      for await (const l of copyLines(d.store, x.version)) if (gone.has(mark(l))) { await d.store.eraseVersion(x.version, 0); break; }
     }
   }
 
@@ -303,38 +363,7 @@ async function walk(dir: string): Promise<string[]> {
   }
   return out;
 }
-/** The attachment folders (hash of the path a message named) that only deleted lines name. A path may hold spaces, so every start and end is tried. */
-function attachmentsNamed(sides: Map<string, string[]>, gone: string[], kept: string[]): Set<string> {
-  const want = new Set([...sides.keys()].filter((k) => k.startsWith('att/')).map((k) => k.split('/')[1]));
-  if (!want.size) return want;
-  const named = (lines: string[]): Set<string> => {
-    const found = new Set<string>();
-    const look = (s: string): void => {
-      for (const piece of s.split(/[\n\r"'<>|]/)) {
-        const starts = [...piece.matchAll(/(?:^|[\s=(\[:])((?:[A-Za-z]:)?[\\/])/g)].map((m) => m.index + m[0].length - m[1].length).slice(0, 16);
-        for (const from of starts) {
-          const rest = piece.slice(from, from + 1024);
-          const ends = [...rest.matchAll(/[\s)\]},;]|\.(?=\s|$)/g)].map((m) => m.index).slice(0, 32);
-          for (const to of [...ends, rest.length]) { const h = createHash('sha256').update(rest.slice(0, to)).digest('hex').slice(0, 16); if (want.has(h)) found.add(h); }
-        }
-      }
-    };
-    const strings = (v: unknown): void => { if (typeof v === 'string') look(v); else if (v && typeof v === 'object') Object.values(v).forEach(strings); };
-    for (const l of lines) for (const part of l.split('\n')) { try { strings(JSON.parse(part)); } catch { look(part); /* benign: not a whole line: read as text */ } }
-    return found;
-  };
-  const stay = named(kept);
-  return new Set([...named(gone)].filter((h) => !stay.has(h)));
-}
 async function removeAsideCopies(dir: string, key: string): Promise<void> {
-  const of = createHash('sha256').update(key).digest('hex').slice(0, 12);
+  const of = sideHash(key).slice(0, 12);
   for (const n of await fsp.readdir(dir).catch(() => [] as string[] /* benign: none */)) if (n.startsWith(`${of}.`)) await fsp.rm(path.join(dir, n), { force: true }); // DESTRUCTIVE-OK(erase): set-aside copies of a removed file
-}
-/** A helper notes file names each helper and what it was asked: drop the ones only deleted lines refer to. */
-async function dropHelpers(file: string, onlyGone: (token: string) => boolean): Promise<void> {
-  try {
-    const j = JSON.parse(await fsp.readFile(file, 'utf8')) as { delegations?: Array<{ childId?: string }> };
-    const stay = j.delegations?.filter((x) => !(typeof x.childId === 'string' && onlyGone(x.childId)));
-    if (stay && stay.length !== j.delegations!.length) await writeFileDurable(file, Buffer.from(JSON.stringify({ ...j, delegations: stay })));
-  } catch { /* benign: not the shape we know, or gone: left as it is */ }
 }

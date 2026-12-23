@@ -103,6 +103,7 @@ import fs, { existsSync, renameSync } from 'fs';
 import { analyseLine, replyEndStep, type ReplyState } from './store/classify';
 import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { Eraser, eraseFlag } from './version-erase';
+import type { MoveHostApp } from './move-bridge';
 import type { ChatStore } from './store';
 import { listSide } from './side-files/list';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
@@ -139,6 +140,8 @@ type MeshLog = (event: string, fields?: Record<string, string | number | boolean
 type ResetupResult = { ok: true } | { ok: false; reason: 'unknown-project' | 'not-needed' | 'folder-not-here' | 'folder-is-another-project' | 'not-running' | 'failed' };
 /** The longest device name a person may type (characters, before cleaning). */
 export const MAX_RENAME_CHARS = 120;
+/** A chat file written this recently may belong to a program the app did not start. WHY measured on the machine's clock: it is compared with a file's own time. */
+const FILE_QUIET_MS = 5 * 60_000;
 export interface MeshServiceOptions {
   /** This device's home folder (boot-hook.ts passes it: the mesh code itself never asks the system for it, tests/mesh/home-guard.test.ts). Needed by "copy this chat's project" to place a copy; without it that is off. */
   homeFolder?: string;
@@ -156,6 +159,10 @@ export interface MeshServiceOptions {
   sealer: SecretSealer;
   /** test seam: a kill at a named step of deleting a version */
   eraseStep?: (name: string) => void;
+  /** test seam: the app's sessions, as deleting a version sees them */
+  sessions?: Pick<MoveHostApp, 'hasSession' | 'replyRunning' | 'messageWaiting' | 'endSession'>;
+  /** How long a chat file the app has no session for must have been left alone before a deletion may remove it (tests: 0). */
+  fileQuietMs?: number;
   testMode: boolean;
   /** `ws://host:port` of the relay, or undefined: no relay, no network. */
   relayUrl?: string;
@@ -1865,7 +1872,7 @@ export class MeshService {
     const rep = this.#rep; const store = this.#repStore; if (!rep || !store) return null;
     const child = await this.hostedChild(chat); let best: { local: Buffer; lines: number; mine: boolean } | null = null;
     for (const w of child ? [child] : rep.versions()) {
-      const d = rep.describe(w); if (!d || d.chatId !== chat) continue;
+      const d = rep.describe(w); if (!d || d.chatId !== chat || rep.erased(w) !== null) continue;
       let local: Buffer; try { local = await rep.localId(w); } catch { continue; /* benign: not set up here yet: it holds nothing to read */ }
       const lines = (await store.head(local)).lines; const mine = d.writer.equals(this.id.deviceId);
       if (lines && (!best || (mine && !best.mine) || (mine === best.mine && lines > best.lines))) best = { local, lines, mine };
@@ -2981,14 +2988,40 @@ export class MeshService {
     return new Eraser({
       dir: path.join(this.dir, 'erased'), seal: this.o.sealer, store, rep: this.#rep!, sideDir: path.join(this.dir, 'side'), log: this.o.log,
       flags: async (chat) => Object.fromEntries(Object.entries((await this.hostChange.decision(chat)).control.flags).map(([k, v]) => [k, !!v])),
-      setFlag: (chat, name) => this.flagChat(chat, name, true),
-      mainVersion: async (chat) => {
-        const row = (await this.chats(chat)).find((r) => r.chatId === chat); const v = row?.versions.find((x) => x.version === row.mainVersion);
-        return v && v.state !== 'not-copied-yet' && v.behindBy === 0 ? v.version : null;
+      setFlag: (chat, name, on) => this.flagChat(chat, name, on),
+      main: async (chat) => {
+        const row = (await this.chats(chat)).find((r) => r.chatId === chat); const dec = await this.hostChange.decision(chat);
+        const mv = dec.versions[dec.main];
+        const here = (v: ChatRow['versions'][number]): boolean => v.state !== 'not-copied-yet' && v.behindBy === 0;
+        const main = row?.versions.find((x) => x.version === row.mainVersion);
+        const host = typeof mv?.host === 'string' && mv.host !== 'pending' ? mv.host : null;
+        return {
+          settled: !!row && row.state !== 'checking' && !mv?.pending,
+          version: main && here(main) ? main.version : null,
+          complete: !!row && row.versions.every(here),
+          names: (v) => {
+            const desc = this.#rep?.describe(Buffer.from(v, 'hex')); if (!desc) return false;
+            // the copy the takeover made, or (no copy chosen at all) anything by the device that has the chat
+            return (!!mv?.hostEntry && !!desc.token?.endsWith(`:${mv.hostEntry}`)) || (!row?.mainVersion && !!host && desc.writer.toString('hex') === host);
+          },
+        };
       },
       chatFiles: own,
       sideFiles: async (chat, file) => new Map([...(await listSide({ chat, roots, file })).list].map(([k, f]) => [k, f.file])),
-      inUse: (chat) => this.chatInUse(chat),   // cannot tell counts as open: the file is left, and looked at again
+      session: async (chat) => {
+        const app = this.o.sessions ?? moveHost(); if (!app?.hasSession(chat)) return null;
+        const dec = await this.hostChange.decision(chat); const host = dec.versions[dec.main]?.host; const self = toHex(this.id.deviceId);
+        const elsewhere = typeof host === 'string' && host !== 'pending' && host !== self;
+        return {
+          losing: elsewhere || this.#oldSession.has(chat), file: this.#chatFile.fileFor(chat), working: app.replyRunning(chat) || app.messageWaiting(chat),
+          // the same end and watch tab as a chat that moved away (move-follow.ts)
+          end: async () => {
+            const ended = await app.endSession(chat); this.#oldSession.delete(chat);
+            if (elsewhere && ended.sessionId !== undefined) await this.#watchOpens?.open(chat, ended.windowId, ended.sessionId);
+          },
+        };
+      },
+      quietMs: this.o.fileQuietMs ?? FILE_QUIET_MS,
       catchUp: async () => { await this.#feed?.poke(); },
       refollow: (chat) => this.#feed?.refollow(chat), step: this.o.eraseStep,
     });

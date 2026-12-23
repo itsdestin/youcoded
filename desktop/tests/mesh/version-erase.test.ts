@@ -37,7 +37,7 @@ function marked(dir: string): string[] {
 
 async function world(names: string[], extra: Record<string, object> = {}) {
   W = serviceWorld(names);
-  const roots = (n: string) => ({ chatRoots: [{ runtime: 'claude-code' as const, dir: path.join(W.dirs[n], 'home', '.claude', 'projects') }], chatInUse: () => false, ...extra[n] });
+  const roots = (n: string) => ({ chatRoots: [{ runtime: 'claude-code' as const, dir: path.join(W.dirs[n], 'home', '.claude', 'projects') }], chatInUse: () => false, fileQuietMs: 0, ...extra[n] });
   for (const n of names) await W.boot(n, roots(n));
   await W.devs[names[0]].svc.createSet();
   for (const n of names.slice(1)) await W.pair(names[0], n);
@@ -74,6 +74,14 @@ function keptAttachment(n: string, chat: string, recorded: string, name: string)
 }
 const versionText = async (n: string, version: string): Promise<string> => Buffer.concat(await W.devs[n].svc.chatLines(version, 0, await lineCount(n, version))).toString('utf8');
 const lineCount = async (n: string, version: string): Promise<number> => (await row(n))?.versions.find((v) => v.version === version)?.lines ?? 0;
+
+/** The app's sessions on one device, as the delete sees them: one open session of the chat. */
+function session() {
+  const app = { open: true, reply: false, waiting: false, ended: [] as string[],
+    hasSession: () => app.open, replyRunning: () => app.reply, messageWaiting: () => app.waiting,
+    endSession: async (chat: string) => { app.open = false; app.ended.push(chat); return { windowId: null }; } };
+  return app;
+}
 
 describe('delete this version', () => {
   it('removes its words from every device, one of them away at the time, and leaves the chat as it was', async () => {
@@ -158,18 +166,129 @@ describe('delete this version', () => {
     }, 600_000);
   }
 
-  it('leaves a chat file it is not sure of, never reads it back, and removes it once it is closed', async () => {
-    let open = true;
-    await world(['A', 'B'], { B: { chatInUse: () => open } });
+  it('closes an idle session on the deleted version first, then removes it', async () => {
+    const app = session();
+    await world(['A', 'B'], { B: { sessions: app } });
+    const version = await twoVersions(['A', 'B']);
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await settled(['A', 'B']);
+    expect(app.ended).toEqual([CHAT]);
+    for (const n of ['A', 'B']) expect((await row(n))!.versions.map((v) => v.lines), n).toEqual([8]);
+  }, 600_000);
+
+  for (const busy of ['replyRunning', 'messageWaiting'] as const) {
+    it(`keeps the version, under the same id, when its open session is busy (${busy})`, async () => {
+      const app = session(); app[busy === 'replyRunning' ? 'reply' : 'waiting'] = true;
+      await world(['A', 'B'], { B: { sessions: app } });
+      const version = await twoVersions(['A', 'B']);
+      expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+      await W.elapse(120_000);
+      // the reply lands afterwards: it goes into the version it was written for
+      fs.appendFileSync(fileIn(W.devs.B.home), Buffer.concat(turn('y', 'carried on anyway')));
+      await W.devs.B.svc.chatFeedPoke();
+      await W.until(async () => (await Promise.all(['A', 'B'].map((n) => lineCount(n, version)))).every((l) => l === 6), 'all six lines under the same id', 180_000, 500);
+      for (const n of ['A', 'B']) { expect(await versionText(n, version), n).toContain('carried on anyway'); expect((await row(n))!.versions.length, n).toBe(2); }
+      expect(app.ended).toEqual([]);
+      expect(fs.existsSync(fileIn(W.devs.B.home))).toBe(true);
+      // idle again: an ordinary delete works (the earlier "kept" does not outlast it)
+      app.reply = app.waiting = false;
+      expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+      await settled(['A', 'B'], 'deleted again');
+    }, 600_000);
+  }
+
+  it('waits while the file was just written by something outside the app, erasing nothing there', async () => {
+    await world(['A', 'B'], { B: { fileQuietMs: 5 * 60_000 } });
     const version = await twoVersions(['A', 'B']);
     expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
     await W.elapse(120_000);
-    expect(fs.existsSync(fileIn(W.devs.B.home)), 'open: left').toBe(true);
-    for (const n of ['A', 'B']) expect((await row(n))!.versions.map((v) => v.lines), n).toEqual([8]);
-    expect(marked(W.dirs.A), 'the device that pressed has nothing').toEqual([]);
-    expect(marked(W.dirs.B), 'only the open file').toEqual([path.relative(W.dirs.B, fileIn(W.devs.B.home))]);
-    open = false;
-    await settled(['A', 'B'], 'closed: removed');
+    expect(marked(W.dirs.A)).toEqual([]);
+    expect(fs.existsSync(fileIn(W.devs.B.home))).toBe(true);
+    const old = new Date(Date.now() - 3_600_000);
+    for (const f of [fileIn(W.devs.B.home), helperIn(W.devs.B.home)]) fs.utimesSync(f, old, old);
+    await settled(['A', 'B'], 'quiet: removed');
+  }, 600_000);
+
+  it('never removes the main chat’s own files, whatever words the deleted version used', async () => {
+    await world(['A', 'B']);
+    const A = W.devs.A; const B = W.devs.B;
+    const side = path.join(path.dirname(fileIn(A.home)), ID);
+    const files = ['session-memory/summary.md', 'subagents/workflows/wf_1/journal.jsonl', 'tool-results/output.txt'].map((r) => path.join(side, r));
+    for (const f of files) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'belongs to the main chat\n'); }
+    fs.writeFileSync(fileIn(A.home), Buffer.concat(MAIN)); await A.svc.chatFeedPoke();
+    await W.until(async () => !!(await row('B')), 'B knows', 60_000);
+    fs.writeFileSync(fileIn(B.home), Buffer.concat([...SHARED, ...turn('x', `${MARK} give me a summary of the journal and its output`)]));
+    await B.svc.chatFeedPoke();
+    await W.until(async () => (await row('A'))?.versions.length === 2, 'two', 90_000);
+    await W.elapse(60_000);
+    const r = (await row('A'))!; const version = r.versions.find((v) => v.version !== r.mainVersion)!.version;
+    expect(await A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await settled(['A', 'B']);
+    fs.writeFileSync(files[0], 'the main chat writes its memory again\n');
+    fs.appendFileSync(fileIn(A.home), Buffer.concat(turn('9', 'main goes on'))); await A.svc.chatFeedPoke(); await W.elapse(120_000);
+    for (const f of files) expect(fs.existsSync(f), f).toBe(true);
+  }, 600_000);
+
+  it('a delete that names the chat itself loses, also on a device that does not have it yet', async () => {
+    const roots = await world(['A', 'B', 'C']);
+    await W.stop('C');
+    fs.writeFileSync(fileIn(W.devs.A.home), Buffer.concat(MAIN)); await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => !!(await row('B')), 'B knows', 60_000);
+    const main = (await row('A'))!.mainVersion!;
+    await W.devs.B.svc.flagChat(CHAT, `erase:${main}:999`, true);
+    await W.stop('A'); await W.stop('B');
+    for (const n of ['A', 'B', 'C']) await W.boot(n, roots(n));
+    await W.until(async () => (await Promise.all(['A', 'B', 'C'].map((n) => lineCount(n, main)))).every((l) => l === 8), 'everyone has the chat', 240_000, 500);
+    await W.elapse(120_000);
+    for (const n of ['A', 'B', 'C']) { expect((await row(n))!.mainVersion, n).toBe(main); expect(await versionText(n, main), n).toContain('main four'); }
+  }, 600_000);
+
+  it('a device paired after the delete never gets the words', async () => {
+    W = serviceWorld(['A', 'B', 'D']);
+    const roots = (n: string) => ({ chatRoots: [{ runtime: 'claude-code' as const, dir: path.join(W.dirs[n], 'home', '.claude', 'projects') }], chatInUse: () => false, fileQuietMs: 0 });
+    for (const n of ['A', 'B']) await W.boot(n, roots(n));
+    await W.devs.A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => ['A', 'B'].every((n) => W.devs[n].svc.status().rosterCount >= 3), 'both', 60_000);
+    const version = await twoVersions(['A', 'B']);
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await settled(['A', 'B']);
+    await W.boot('D', roots('D')); await W.pair('A', 'D');
+    await W.until(async () => { const r = await row('D'); return !!r?.mainVersion && r.lines === 8; }, 'D has the chat', 240_000, 500);
+    await W.elapse(120_000);
+    await settled(['A', 'B', 'D']);
+    expect((await row('D'))!.versions.length).toBe(1);
+  }, 600_000);
+
+  it('"Continue here" after it, on the device that wrote the deleted version, continues the chat and never the deleted line', async () => {
+    const roots = await world(['A', 'B'], { B: { projectIsHere: async () => true } });
+    const version = await twoVersions(['A', 'B']);
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await settled(['A', 'B']);
+    await W.stop('A');
+    await W.devs.B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    await W.until(async () => fs.readdirSync(W.devs.B.claudeDir, { recursive: true }).map(String).some((f) => f.endsWith('.jsonl') && fs.readFileSync(path.join(W.devs.B.claudeDir, f), 'utf8').includes('main four')), 'B has a file to continue', 120_000, 500);
+    await W.elapse(60_000);
+    expect(marked(W.dirs.B)).toEqual([]);
+    await W.boot('A', roots('A'));
+    await W.elapse(120_000);
+    await settled(['A', 'B']);
+  }, 600_000);
+
+  it('removes helper files from a device that had them but never the version’s lines', async () => {
+    const roots = await world(['A', 'B', 'C']);
+    fs.writeFileSync(fileIn(W.devs.A.home), Buffer.concat(MAIN)); await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => (await lineCount('C', (await row('C'))?.mainVersion ?? '')) === 8, 'C has the chat', 90_000);
+    await W.stop('C');
+    fs.writeFileSync(fileIn(W.devs.B.home), Buffer.concat(OTHER));
+    fs.writeFileSync(helperIn(W.devs.B.home), nl({ type: 'user', uuid: 'h1', message: { role: 'user', content: `${MARK} helper work` } }));
+    await W.devs.B.svc.chatFeedPoke();
+    await W.until(async () => (await row('A'))?.versions.length === 2 && marked(W.dirs.A).some((f) => f.includes(AGENT)), 'A has the version and its helper', 120_000, 500);
+    fs.writeFileSync(helperIn(W.devs.C.home), fs.readFileSync(helperIn(W.devs.B.home)));
+    const r = (await row('A'))!;
+    expect(await W.devs.A.svc.deleteVersion(CHAT, r.versions.find((v) => v.version !== r.mainVersion)!.version)).toEqual({ ok: true });
+    await settled(['A', 'B']);
+    await W.boot('C', roots('C'));
+    await settled(['A', 'B', 'C']);
   }, 600_000);
 
   it('never removes a file holding a line it cannot read', async () => {
@@ -197,7 +316,7 @@ describe('delete this version', () => {
   for (const lateC of [false, true]) {
     it(`deletes what "Continue here" left behind, keeping the lines the chat was forked from${lateC ? ', also for a device that never had them' : ''}`, async () => {
       W = serviceWorld(['A', 'B', 'C']);
-      const off = { chatInUse: () => false };
+      const off = { chatInUse: () => false, fileQuietMs: 0 };
       const A = await W.boot('A', off); const B = await W.boot('B', off); await W.boot('C', off);
       await A.svc.createSet(); await W.pair('A', 'B'); await W.pair('A', 'C');
       await W.until(() => ['A', 'B', 'C'].every((n) => W.devs[n].svc.status().rosterCount >= 4), 'all know all', 90_000);
