@@ -6,6 +6,7 @@
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
 // the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
+import { stillListed } from './version-done';
 import { toHex } from './crypto/bytes';
 import { deviceIdFor } from './crypto/identity';
 import { INVITE_LIFETIME_MS, nameBesideNumber, type DeviceSummary } from './crypto/pairing';
@@ -354,7 +355,10 @@ export class MeshDevicesUi {
     // the list's own versions are already only copies with something no other listed copy has (chat-read.ts)
     for (const f of facts) {
       const row = rows.find((r) => r.chatId === f.chatId);
-      const others = row?.mainVersion ? row.versions.filter((v) => v.version !== row.mainVersion && v.lines > 0) : [];
+      const others: NonNullable<typeof row>['versions'] = [];
+      for (const v of row?.mainVersion ? row.versions : []) {
+        if (v.version !== row!.mainVersion && v.lines > 0 && (await stillListed(row!.flags, row!.runtime, v, (from, to) => svc.chatLines(v.version, from, to)))) others.push(v);
+      }
       if (others.length) f.secondVersions = others.map((v) => ({ version: v.version, ...(v.writerName ? { deviceName: v.writerName } : {}) }));
     }
     return facts.map((f) => { const placed = svc.placedSessionOf(f.chatId); const withPlaced = placed && placed !== f.sessionId ? { ...f, placedAs: placed } : f; const left = hide.get(f.chatId) ?? []; const withLeft = left.length > 0 ? { ...withPlaced, leftovers: left } : withPlaced; return f.isThisDevice && !svc.hasChatFile(f.chatId) ? { ...withLeft, noFileHere: true as const } : withLeft; });
