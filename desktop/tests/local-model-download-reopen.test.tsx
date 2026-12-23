@@ -59,7 +59,7 @@ describe('a download the server refuses before any data', () => {
     rows = [row];
     await act(async () => { c.push({ ...progress, receivedBytes: 0, state: 'error', message: 'Hugging Face responded with HTTP 403.' }); });
     expect(screen.getAllByText('Hugging Face responded with HTTP 403.')).toHaveLength(1);
-    expect(screen.getByText('Resume')).toBeTruthy();
+    expect(screen.getAllByText('Resume')).toHaveLength(2); // the row and its card
     fireEvent.click(screen.getByText('Delete'));
     await act(async () => { fireEvent.click(screen.getByText('Delete download')); });
     expect(screen.queryByText('Resume')).toBeNull();
@@ -202,5 +202,43 @@ describe('typed settings are not lost', () => {
     fireEvent.change(box, { target: { value: 'http://localhost:8080/v1' } });
     await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
     expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:8080/v1', 'http://localhost:8080/v1');
+  });
+});
+
+describe('a paused download', () => {
+  const row = { id: 'M-Q4_K_M', sizeBytes: 2e9, quant: 'Q4_K_M', quantDescription: 'Recommended balance of quality and size', parts: 1, status: 'unfinished', paused: true, partsPresent: 0, totalSizeBytes: 5e9, repo: 'o/M-GGUF' };
+  const option = { quant: 'Q4_K_M', description: '', files: ['M-Q4_K_M.gguf'], totalSizeBytes: 5e9, sha256ByFile: {}, fit: { fit: 'fits', label: 'ok' } };
+
+  it.each([false, true])('is not headed Installed, and its card resumes instead of offering Download (setup %s)', async (setup) => {
+    const resume = vi.fn().mockResolvedValue({ downloadId: '01B' });
+    claude([row], {
+      resume,
+      curated: vi.fn().mockResolvedValue([{ id: 'm', label: 'Model M', hfRepo: 'o/M-GGUF', quantDefault: 'Q4_K_M', notes: '' }]),
+      quants: vi.fn().mockResolvedValue([option]),
+    });
+    render(<LocalModelBrowser setup={setup} />);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Resume' })).toHaveLength(2)); // the row and the card
+    expect(screen.getByText('Your models')).toBeTruthy();
+    expect(screen.queryByText('Installed')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Download/ })).toBeNull();
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Resume' })[1]); });
+    expect(resume).toHaveBeenCalledWith('M-Q4_K_M');
+  });
+
+  it('shows the plain description without the quality code', async () => {
+    claude([row]);
+    render(<LocalModelBrowser />);
+    expect(await screen.findByText('Recommended balance of quality and size')).toBeTruthy();
+    expect(screen.queryByText(/Q4_K_M ·/)).toBeNull();
+  });
+
+  it('brings the delete confirm into view when it opens', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    claude([row]);
+    render(<LocalModelBrowser />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+    delete (Element.prototype as any).scrollIntoView;
   });
 });
