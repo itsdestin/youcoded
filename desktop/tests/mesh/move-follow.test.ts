@@ -6,6 +6,8 @@ import type { MoveHostApp } from '../../src/main/mesh/move-bridge';
 import { startWatching, K, type HostSessionPort } from '../../src/main/mesh/watch';
 import { settle, watchWorld } from './watch-world';
 import { tmp } from './helpers';
+import { makeMoveHost } from '../../src/main/mesh-move-host';
+import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 
 const CHAT = 'claude-code:abc';
 function app(o: { session?: boolean; endFails?: boolean } = {}) {
@@ -167,5 +169,22 @@ describe('H2: a start that is under way when the move is learned never leaves a 
       expect(await ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code' as const, model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => true }, CHAT)).toBe(false);
       expect(start).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('a session that is ended for a move', () => {
+  const end = async (holdWaiting: (id: string) => Promise<void>) => {
+    const did: string[] = [];
+    bindMeshHost({ sessionIdForChat: () => 's', chatIdForSession: () => null } as never);
+    const app = makeMoveHost({ busy: () => ({ reply: false, waiting: false }), providerOf: () => null, ownerOf: () => 7,
+      holdWaiting: async (id: string) => { await holdWaiting(id); did.push(`kept ${id}`); }, destroySession: async (id: string) => { did.push(`ended ${id}`); return true; } } as never);
+    const r = await app.endSession('claude-code:c').then(() => 'ok', () => 'failed');
+    return { r, did };
+  };
+  it('has its waiting messages kept before the session they live in goes', async () => {
+    expect(await end(async () => undefined)).toEqual({ r: 'ok', did: ['kept s', 'ended s'] });
+  });
+  it('is not ended when they cannot be kept', async () => {
+    expect(await end(async () => { throw new Error('disk'); })).toEqual({ r: 'failed', did: [] });
   });
 });
