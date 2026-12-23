@@ -91,7 +91,7 @@ describe('a device whose chat moved to another device stops running it', () => {
 });
 
 describe('starting a chat that is this device\'s', () => {
-  const deps = (a: MoveHostApp) => ({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => true });
+  const deps = (a: MoveHostApp) => ({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code' as const, model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => true });
   it('starts it once even when asked twice at the same time, and does nothing when it already runs', async () => {
     const start = vi.fn(async () => true); const { a, st } = app({ session: false });
     a.startSession = async () => { st.session = true; return start(); };
@@ -142,7 +142,7 @@ describe('H2: a start that is under way when the move is learned never leaves a 
   it('the hand-over waits for the start, then ends what it brought up', async () => {
     const { a, st } = app({ session: false }); const g = gate(); let mine = true;
     a.startSession = async () => { await g.p; st.session = true; return true; };
-    const run = ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => mine }, CHAT);
+    const run = ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code' as const, model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => mine }, CHAT);
     await new Promise((r) => setTimeout(r, 5));
     mine = false;                                                      // the log now names another device
     const done = handOver(tmp('handover-'), a).h.learned(CHAT, 'bb'.repeat(16));
@@ -153,18 +153,18 @@ describe('H2: a start that is under way when the move is learned never leaves a 
   it('a start that finds the log no longer names this device after the session came up ends it at once', async () => {
     const { a, st } = app({ session: false }); let calls = 0;
     a.startSession = async () => { st.session = true; return true; };
-    const ok = await ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => (++calls < 2) }, CHAT);
+    const ok = await ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code' as const, model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => (++calls < 2) }, CHAT);
     expect(ok).toBe(false); expect(st.session).toBe(false);
   });
   it('the loser of two moves (the log names the other device before the start) never starts', async () => {
     const { a } = app({ session: false }); const start = vi.fn(async () => true); a.startSession = start;
-    expect(await ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => false }, CHAT)).toBe(false);
+    expect(await ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code' as const, model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => false }, CHAT)).toBe(false);
     expect(start).not.toHaveBeenCalled();
   });
   it('an on-demand start runs the same checks as a move and refuses by name (project, sign-in, model)', async () => {
     for (const why of ['project-missing', 'signed-out', 'model-missing'] as const) {
       const { a } = app({ session: false }); const start = vi.fn(async () => true); a.startSession = start; a.canStart = async () => why;
-      expect(await ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => true }, CHAT)).toBe(false);
+      expect(await ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code' as const, model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => true }, CHAT)).toBe(false);
       expect(start).not.toHaveBeenCalled();
     }
   });

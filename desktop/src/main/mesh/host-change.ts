@@ -20,6 +20,7 @@ import type { DecideRoster } from './control/decide';
 import { planRelation } from './control/combine';
 import { carriedOn, pointToKeep } from './real-prompt';
 import { combineHeadFor, scanCombine, type LineSource } from './control/combine-chain';
+import { kindOfChatId } from '../../shared/mesh-chat-kind';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const ZERO = '00'.repeat(32);
@@ -132,7 +133,7 @@ export class HostChange {
           copy = c;
           // WHY a seal is dropped once the holder's copy has gone past it (a move that failed after sealing, then more turns): the newer turns come too, by the ordinary rule. Only for a seal found in the log: a head the
           // holder names in this move is current by definition. If the newer lines never reached this device, nothing here can know of them: the copy it holds is all any rule could take, and the rest stays with the holder.
-          if (!o.final && sealed && await carriedOn(this.#d.store, c.local, sealed.lines, chat.startsWith('native:') ? 'native' : 'claude-code')) { atLeast = sealed.lines; sealed = null; }
+          if (!o.final && sealed && await carriedOn(this.#d.store, c.local, sealed.lines, kindOfChatId(chat))) { atLeast = sealed.lines; sealed = null; }
           break;
         }
         if (now() >= until) { this.#d.log?.('takeover-final-missing', { lines: f.lines, sealed: !o.final }); throw new Error('checking: the old host\'s final copy of the chat has not arrived yet'); }
@@ -175,7 +176,7 @@ export class HostChange {
     let atLines = 0; let atHash = ZERO;
     {
       // How much is kept: real-prompt.ts pointToKeep. WHY only the sealed head counts when the old host named one (one writer per chat): lines the old holder wrote after its seal are ITS tail, a labelled side version.
-      atLines = await pointToKeep(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code', { sealed: o.final?.lines ?? sealed, handed });
+      atLines = await pointToKeep(this.#d.store, copy.local, kindOfChatId(chat), { sealed: o.final?.lines ?? sealed, handed });
       // WHY refused (live run 12): a point of 0 gives the new host nothing and the chat could be opened nowhere
       if (atLines === 0) throw new Error('nothing-to-continue');
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;
@@ -269,7 +270,7 @@ export class HostChange {
           const ends = (await this.#d.store.replyEnds(copy.local)).confirmed.filter((n) => n >= point); // WHY >=: a reply end is a 0-based position, so one AT `point` is the first line of the tail, not part of what was kept
           lastReplyEnd = ends.length ? Math.max(...ends) : null;
           // WHY a late STOPPED turn counts as a finished reply (Destin, Dec 17): the old holder's person sent a prompt and stopped it; like a late finished reply it is kept, as the labelled side version, instead of shown nowhere
-          if (lastReplyEnd === null) { const st = await stoppedTurnEnd(this.#d.store, copy.local, point, h.lines, chat.startsWith('native:') ? 'native' : 'claude-code'); if (st !== null) lastReplyEnd = st; }
+          if (lastReplyEnd === null) { const st = await stoppedTurnEnd(this.#d.store, copy.local, point, h.lines, kindOfChatId(chat)); if (st !== null) lastReplyEnd = st; }
         }
       }
       // WHY nothing is written for a late tail with no real message in it (the exit bookkeeping Claude Code writes when its session ends): that would make a second version, or a "discarded" notice, out of nothing

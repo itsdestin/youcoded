@@ -9,6 +9,7 @@ import { type Fs } from './fsio';
 import { readSideFor, writeSideFor, keepBadSideFile, type SideRead } from './sidefile';
 import { REC, decodeRecord, recPos } from './records';
 import { chunkPathOf } from './recovery';
+import { isMeshChatKind } from '../../../shared/mesh-chat-kind';
 
 /** The version key a version folder belongs to (the folder name). */
 const keyOfDir = (dir: string): string => nodePath.basename(dir);
@@ -26,7 +27,7 @@ export async function readMeta(fs: Fs, dir: string): Promise<{ chatId: string; r
     if (reads.every((r) => r.kind === 'absent')) return null;
     // WHY the envelope does the identity check (review 5): a meta file copied in from ANOTHER version has a good checksum, but its sealed version key says it is foreign, so it counts as a
     // bad copy and the other one is used (instead of the two "disagreeing" and the version becoming unreadable)
-    const norm = (r: SideRead) => (r.kind === 'ok' && r.value && typeof r.value.chatId === 'string' && (r.value.runtime === 'claude-code' || r.value.runtime === 'native')
+    const norm = (r: SideRead) => (r.kind === 'ok' && r.value && typeof r.value.chatId === 'string' && isMeshChatKind(r.value.runtime)
       ? { chatId: r.value.chatId as string, runtime: r.value.runtime as RuntimeKind, parent: (r.value.parent ?? null) as string | null, createdMs: Number(r.value.createdMs) || 0 } : null);
     const ms = reads.map(norm);
     if (ms[0] && ms[1]) {

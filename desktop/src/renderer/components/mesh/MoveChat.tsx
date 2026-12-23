@@ -30,6 +30,7 @@ import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
 import { openAfterMove } from './open-after-move';
 import { confirmStarted } from './confirm-started';
+import { byKind } from '../../../shared/mesh-chat-kind';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
@@ -236,7 +237,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   // WHY the sign-in case is taken out of `refuses`: it has its own words and its own buttons below, so the plain refusal branches never see it
   const refuses = signInHere ? null : asked;
   // WHY only a Claude Code chat: its models are the same four names on every device, so a pick made here means the same there. An assistant chat's models belong to providers set up on one device (their ids differ per device), so a pick made here could not be honoured there.
-  const pickModel = refuses === 'model-missing' && step.kind === 'ask' && step.facts?.runtime !== 'native';
+  const pickModel = refuses === 'model-missing' && step.kind === 'ask' && !!step.facts && byKind(step.facts.runtime, { 'claude-code': true, native: false, antigravity: false });
   const lines = step.kind === 'ask' ? moveLines(situation) : [];
   const main = toHere ? M.here : M.to(target.name);
   // The offer replaces this popup while it is up; every way out of it (Cancel, done, a refusal) also closes this popup.

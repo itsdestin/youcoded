@@ -6,10 +6,14 @@
 import { CLAUDE_MODEL_ALIASES } from '../shared/claude-models';
 import { claudeAliasForModelId } from '../shared/model-ids';
 import type { ModelBinding } from '../shared/provider-types';
+import { agyCatalogRows } from './agy/catalog-rows';
+import type { AgyModelCacheData } from './agy/model-cache';
+import type { AgyStatus } from './agy/manager';
+import { byKind, type MeshChatKind } from '../shared/mesh-chat-kind';
 
 /** What this device can switch a chat to: the models of its own build (Claude Code chats) or its own providers (assistant chats), and the one the chat is on. */
 export interface HostModels {
-  provider: 'claude' | 'native';
+  provider: 'claude' | 'native' | 'antigravity';
   claudeAliases: string[];
   native: Array<{ providerId: string; modelId: string; label: string }>;
   providerLabels: Record<string, string>;
@@ -27,6 +31,13 @@ export interface ModelSources {
 
 export const claudeModels = (): HostModels => ({ provider: 'claude', claudeAliases: [...CLAUDE_MODEL_ALIASES], native: [], providerLabels: {}, binding: null });
 export const noModels = (): HostModels => ({ provider: 'claude', claudeAliases: [], native: [], providerLabels: {}, binding: null });
+
+/** Antigravity's model families on this device, from the list it last reported (this never starts agy). */
+export async function antigravityModels(rt: { agy: { savedModels(): Promise<{ data: AgyModelCacheData | null; probing: boolean }>; status(): AgyStatus } } | null | undefined): Promise<HostModels> {
+  if (!rt) return { ...noModels(), provider: 'antigravity' };
+  const { data, probing } = await rt.agy.savedModels().catch(() => ({ data: null, probing: false }));
+  return { ...noModels(), provider: 'antigravity', native: agyCatalogRows(data, rt.agy.status(), probing).map((r) => ({ providerId: r.providerId, modelId: r.id, label: r.label ?? r.id })) };
+}
 
 /** The assistant's own list on this device: every model of every provider that is set up here. `binding` is filled by the caller (it is a fact of one live session). */
 export async function nativeModels(rt: ModelSources | null | undefined, binding: ModelBinding | null = null): Promise<HostModels> {
@@ -47,13 +58,18 @@ export async function nativeModels(rt: ModelSources | null | undefined, binding:
  * A Claude chat names a Claude model that this device offers as an alias. An assistant chat is started only on the SAME provider AND model it ran on (`provider`, sent by the device it ran on): the
  * same model id can be served by two providers that bill differently, so a chat is never moved onto a provider the person did not use. No provider known (nothing was running): refused, never guessed.
  */
-export function resolveChatModel(models: HostModels, runtime: string, model: string | null, provider: string | null = null): { ok: true; alias?: string; binding?: ModelBinding } | { ok: false } {
-  if (runtime === 'native') {
-    if (!model || !provider) return { ok: false };
-    const hits = models.native.filter((m) => m.modelId === model && m.providerId === provider);
-    return hits.length === 1 ? { ok: true, binding: { providerId: hits[0].providerId, modelId: hits[0].modelId } } : { ok: false };
-  }
-  if (!model) return { ok: true };
-  const alias = claudeAliasForModelId(model);
-  return alias && models.claudeAliases.includes(alias) ? { ok: true, alias } : { ok: false };
+export function resolveChatModel(models: HostModels, runtime: MeshChatKind, model: string | null, provider: string | null = null): { ok: true; alias?: string; binding?: ModelBinding } | { ok: false } {
+  return byKind<() => { ok: true; alias?: string; binding?: ModelBinding } | { ok: false }>(runtime, {
+    native: () => {
+      if (!model || !provider) return { ok: false };
+      const hits = models.native.filter((m) => m.modelId === model && m.providerId === provider);
+      return hits.length === 1 ? { ok: true, binding: { providerId: hits[0].providerId, modelId: hits[0].modelId } } : { ok: false };
+    },
+    'claude-code': () => {
+      if (!model) return { ok: true };
+      const alias = claudeAliasForModelId(model);
+      return alias && models.claudeAliases.includes(alias) ? { ok: true, alias } : { ok: false };
+    },
+    antigravity: () => ({ ok: true }),   // agy starts on its own saved model
+  })();
 }

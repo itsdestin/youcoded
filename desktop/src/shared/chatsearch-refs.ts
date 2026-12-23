@@ -68,6 +68,9 @@ export const COPY = {
   errNotIndexed: 'This conversation is not in the index on this device',
   errNotAConversation: 'This file is a helper transcript, not a conversation',
   errOutsideRoots: 'Transcript is stored outside the folders YouCoded may read',
+  // A chat the Mesh does not hold all of yet (the Resume preview's own two sentences).
+  meshArriving: 'You can read this chat once it arrives.',
+  meshAway: "This chat isn't on this device yet.",
   errReadPrefix: "Couldn't read this transcript: ",
   // The general error when chatsearch:read fails without a reason; never guess one. Used by first load and "Load older".
   errReadUnknownTitle: 'Unable to read this transcript.',
@@ -139,7 +142,14 @@ export interface ChatsearchReadRequest {
   before?: number;
   /** The project slug when the caller knows it, to skip the index lookup; a wrong hint only falls back to that lookup. */
   projectSlug?: string;
+  /** The Mesh only: read this stored copy of the chat (version id, hex) instead of the one the app would pick. A page says which copy it read (its cursor), and the older pages ask for the same. */
+  copy?: string;
 }
+
+/** A cursor into the Mesh's stored copy of a chat carries this and the copy's id as its path. */
+export const MESH_CURSOR = 'mesh:';
+export const copyOfCursor = (cursor: { path: string } | null | undefined): { copy?: string } =>
+  (cursor?.path.startsWith(MESH_CURSOR) ? { copy: cursor.path.slice(MESH_CURSOR.length) } : {});
 
 /** One page of a past conversation as real transcript events, replayed through the chat reducer, so a preview looks as the
  *  conversation will after resume. */

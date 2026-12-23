@@ -74,7 +74,7 @@ import { ChatFiles } from './chat-files';
 import { finishedThroughOf, messageLinesOf, queuedPromptsInStore } from './store/file-messages';
 import { foldedChats } from './chat-fold';
 import { realFs, type Fs } from './store/fsio';
-import { descendsFrom } from './transcript-place';
+import { descendsFrom, defaultProjectFolder } from './transcript-place';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
 import type { ImportSink, ImportOptions } from './switchover/import';
 import { readSessionTranscriptMeta } from '../session-browser';
@@ -110,12 +110,12 @@ import { UNWATCHED_PERSONAL } from '../sync-spaces/personal-folders';
 import { setMeshRoot, hasMeshMarker, hasOriginRemote, meshFolderIdentity, readMeshMarkerId } from './files/mesh-roots';
 import { ensureYoucodedExcluded } from './files/git-exclude';
 import { ProjectWatcher } from './files/watcher';
-import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import type { SyncSpace } from '../sync-spaces/types';
 import { startWatching, GROUP_WATCH } from './watch';
 import type { SessionProxy } from './watch/proxy';
 import { makeHostPort } from './watch/host-port';
 import { meshHost, meshWatcher, onHostMeta, registerChatAliases, onHostStatus, onSessionPublish, onTranscriptStart } from './watch/app-bridge';
+import { kindOfChatId, type MeshChatKind, byKind, writtenByYouCoded } from '../../shared/mesh-chat-kind';
 
 type MeshLog = (event: string, fields?: Record<string, string | number | boolean>) => void;
 type ResetupResult = { ok: true } | { ok: false; reason: 'unknown-project' | 'not-needed' | 'folder-not-here' | 'folder-is-another-project' | 'not-running' | 'failed' };
@@ -1184,7 +1184,7 @@ export class MeshService {
   /** The summary's `replyEndLines` for the copy `ver` (store/file-messages.ts finishedThroughOf). */
   private async finishedThrough(chat: string, ver: string, lines: number): Promise<number> {
     const local = await this.rep.localId(Buffer.from(ver, 'hex'));
-    return finishedThroughOf(this.#repStore as import('./store').ChatStore, local, lines, chat.startsWith('native:') ? 'native' : 'claude-code');
+    return finishedThroughOf(this.#repStore as import('./store').ChatStore, local, lines, kindOfChatId(chat));
   }
   /** The host says where its chat stands (design 5.4 "Summary"): once per FINISHED reply, only the host, only when the count of finished replies went up since its last summary. Called after lines were saved. */
   private async summaryIfHost(chat: string): Promise<void> {
@@ -1614,7 +1614,8 @@ export class MeshService {
   }
   /** A chat that starts on this device records its provider (once per run), so an on-demand start after a restart finds it even if the chat never moved. Assistant chats only: other kinds have no provider. */
   private noteProvider(chat: string): void {
-    if (!chat.startsWith('native:') || this.#providerNoted.has(chat)) return;
+    // (an assistant chat alone: Claude Code has one provider, and Antigravity starts with none)
+    if (!byKind(kindOfChatId(chat), { 'claude-code': false, native: true, antigravity: false }) || this.#providerNoted.has(chat)) return;
     const prov = moveHost()?.providerOf(chat); if (!prov) return;
     this.#providerNoted.add(chat);
     this.bg('record the provider an assistant chat runs on', this.#providers.set(chat, prov).catch((e) => { this.#providerNoted.delete(chat); throw e; }));
@@ -2254,13 +2255,12 @@ export class MeshService {
     if (!row.versions.some((v) => v.mine)) return false;
     const root = (this.o.chatRoots ?? []).find((r) => r.runtime === row.runtime);
     if (!root) return false;
-    const slug = row.runtime === 'native' ? nativeStoreSlug : ccProjectSlug;
     for (const f of new Set([recorded, real, row.project ?? recorded])) {
-      const dir = path.join(root.dir, slug(f));
+      const dir = path.join(root.dir, defaultProjectFolder(row.runtime, f)!);
       if (!(await fs.promises.stat(dir).then((s) => s.isDirectory(), () => false /* benign: no transcript folder for it */))) continue;
       // WHY the folder the transcripts themselves name: two folders can share one transcript-folder name (`/a/b-c` and `/a/b/c`), and a name that came from another device's path must not vouch for a different real folder here
       const cwds = await transcriptCwds(dir);
-      if (cwds.length === 0) { if (row.runtime === 'native') return true; continue; }
+      if (cwds.length === 0) { if (writtenByYouCoded(row.runtime)) return true; continue; }
       for (const c of cwds) if (path.resolve(c) === real || (await realOrResolved(c).catch(() => null /* benign: an unresolvable folder is not the folder */)) === real) return true;
     }
     return false;
@@ -2364,7 +2364,7 @@ export class MeshService {
    * The Mesh's id for the chat a conversation id belongs to on THIS device (2026-12-19, review): a chat placed beside an older file runs under a FRESH id (become-host.ts newId), which is not the chat's own id; the placed file's alias
    * names the chat. An id with no alias is the chat's own.
    */
-  chatKeyFor(kind: 'claude-code' | 'native', conversationId: string): string { const k = `${kind}:${conversationId}`; return this.#aliasOf.get(k) ?? k; }
+  chatKeyFor(kind: MeshChatKind, conversationId: string): string { const k = `${kind}:${conversationId}`; return this.#aliasOf.get(k) ?? k; }
   /** The ids of the older files this device placed for `chat` (the journals), not counting the one it is bound to now. */
   leftoverSessionsOf(chat: string): string[] { const now = this.placedSessionOf(chat); const out: string[] = []; for (const [alias, c] of this.#aliasOf) { const id = alias.slice(alias.indexOf(':') + 1); if (c === chat && id !== now) out.push(id); } return out; }
   /**
@@ -2558,7 +2558,7 @@ export class MeshService {
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
   /** True while the chat store and replicator run (a device that just left its set, or has none, has no store running: its chat list is empty here, never an error). */
   chatsReady(): boolean { return !!this.#rep && !!this.#repStore; }
-  async chats(): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return (await listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId })).filter((r) => !this.#foldedStrays.has(r.chatId) || this.#chatFile.has(r.chatId)); }
+  async chats(only?: string): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return (await listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }, only)).filter((r) => !this.#foldedStrays.has(r.chatId) || this.#chatFile.has(r.chatId)); }
   /** The chat list as a person sees it: `chats()` without the leftover copies of a moved chat (chat-fold.ts). Callers that decide things (moves, hosts) use `chats()`. */
   async chatList(): Promise<ChatRow[]> {
     const rows = await this.chats(); const rep = this.#rep; const hc = this.#hostChange; if (!rep) return rows;

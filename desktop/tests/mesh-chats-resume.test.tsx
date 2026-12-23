@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } 
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import ResumeBrowser from '../src/renderer/components/ResumeBrowser';
+import { meshPreviewWords } from '../src/renderer/components/MeshChatBits';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { MeshChatFact } from '../src/shared/mesh-devices-types';
 
@@ -43,6 +44,13 @@ function mount(rows: any[], mesh: Record<string, any> = {}) {
 }
 const open = async (name: string) => fireEvent.click((await screen.findAllByText(name))[0]);
 const resumeButton = () => screen.findByRole('button', { name: 'Resume session' });
+
+describe('what the preview says for a chat with nothing here to read', () => {
+  it('speaks only for a chat that is not all here yet; every other chat is read in the preview', () => {
+    expect(meshPreviewWords(fact('a', { contents: 'arriving' }))).toBe('You can read this chat once it arrives.');
+    expect(meshPreviewWords(fact('a', { contents: 'away' }))).toBe("This chat isn't on this device yet.");
+  });
+});
 
 describe('the list', () => {
   it('a chat that arrives while the list is open appears without closing and reopening, and the rows already shown stay', async () => {

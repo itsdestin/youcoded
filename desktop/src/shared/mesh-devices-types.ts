@@ -11,6 +11,7 @@
 // devices that moves on its own (a number appears, a question arrives); polling one snapshot keeps every screen honest about
 // what the engine says NOW, with no second copy of the pairing stages in the screens.
 
+import type { MeshChatKind } from './mesh-chat-kind';
 import type { MeshUploadRequest, MeshUploadResult, MeshWatchCallResult } from './mesh-watch-types';
 /** One device of this person's set, as a row shows it. */
 export interface MeshDeviceRow {
@@ -181,7 +182,7 @@ export type MeshAck = { ok: true } | { ok: false; failure: MeshFailure };
  * reports lines, never bytes, so this one number is an estimate: the bar itself is exact by lines).
  */
 export interface MeshChatFact {
-  /** `claude-code:<id>` or `native:<id>`. */
+  /** `claude-code:<id>`, `native:<id>` or `antigravity:<id>`. */
   chatId: string;
   /** The id the app lists the chat under (the part after the colon). */
   sessionId: string;
@@ -193,7 +194,7 @@ export interface MeshChatFact {
   /** When the newest message was written (its own recorded time), not when it reached this device. Absent until a copy of the chat has one. */
   lastMessageMs?: number | null;
   model: string | null;
-  runtime: 'claude-code' | 'native';
+  runtime: MeshChatKind;
   /** The device the chat runs on (hex id) and its name. */
   device: string;
   deviceName: string;
@@ -233,7 +234,7 @@ export type MeshContinueRequest = { chatId?: string; version?: string;
   /** Asked AFTER the window resumed the chat, with the session id the answer named: did it come up? If it exited at once the chat is given back and the answer is `cannot-start`. Nothing else happens. */
   startedSession?: string };
 /** Where and how the app resumes a chat that is this device's now: the same four things the Resume list's own rows carry. Absent when the chat names no project folder. */
-export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native'; model: string | null }
+export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native' | 'antigravity'; model: string | null }
 export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshResumeTarget; /** The engine already started the chat here (talk-only): the window must NOT resume it again. */ started?: true } | { ok: false; failure: MeshFailure };
 
 /**
@@ -255,7 +256,7 @@ export interface MeshMoveFacts {
   /** A reply is being written for the chat on the device that runs it (that device said so: it is the authority). */
   replyRunning: boolean;
   /** Which kind of chat this is: 'native' (the assistant's own providers) or 'claude-code'. The model picker offered when the other device lacks the chat's model works for Claude Code chats only (see MoveChat.tsx). */
-  runtime: string;
+  runtime: MeshChatKind;
 }
 export type MeshMoveFactsResult = { ok: true; facts: MeshMoveFacts } | { ok: false; failure: MeshFailure };
 export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure: MeshFailure };

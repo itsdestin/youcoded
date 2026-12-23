@@ -156,9 +156,9 @@ describe('on the device running the chat, for a change another device made', () 
       setSetting: async (c: string, f: string, v: unknown) => { log.push(['setting', c, f, v]); return true; },
       // WHY chatKeyFor: the saved-chat lookup now maps an id through the Mesh's alias first (session.ts meshChatFor); no alias here, so the id maps to itself
       chatKeyFor: (k: string, id: string) => `${k}:${id}`,
-      knowsChat: async (c: string) => c === 'claude-code:old-claude-id' } as never);   // the Mesh knows one saved chat (not live here)
+      knowsChat: async (c: string) => c === 'claude-code:old-claude-id' || c === 'antigravity:agy-saved' } as never);   // the Mesh knows one saved chat (not live here)
     bindMeshHost({ chatIdForSession: (id: string) => (id === 'desk-1' ? 'claude-code:claude-1' : null) } as never);
-    bindSessionOps({ sessionIdMap: new Map([['desk-1', 'claude-1']]), nativeHost: { isNativeSessionId: () => false }, canWriteStoreRecord: () => true, publish: () => undefined,
+    bindSessionOps({ sessionIdMap: new Map([['desk-1', 'claude-1']]), sessionManager: { getSession: (id: string) => (id === 'agy-saved' ? { provider: 'antigravity' } : undefined) }, nativeHost: { isNativeSessionId: () => false }, canWriteStoreRecord: () => true, publish: () => undefined,
       naming: { rename: async (_id: string, title: string) => ({ ok: true, name: title }) } } as never);
     const h = (name: string) => sessionChannels.find((d) => d.name === name)!.handler as (p: unknown, c: unknown) => Promise<any>;
     return { h, log, done: () => bindSessionOps(null) };
@@ -195,6 +195,14 @@ describe('on the device running the chat, for a change another device made', () 
     expect(await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'old-claude-id', flag: 'priority', value: true }, own)).toEqual({ ok: true });
     expect(await x.h(IPC.SESSION_NAMING_RENAME)({ sessionId: 'old-claude-id', title: 'Renamed from the list' }, own)).toEqual({ ok: true, name: 'Renamed from the list' });
     expect(x.log).toEqual([['flag', 'claude-code:old-claude-id', 'complete', true], ['flag', 'claude-code:old-claude-id', 'priority', true], ['rename', 'claude-code:old-claude-id', 'Renamed from the list']]);
+    x.done();
+  });
+  it('a saved Antigravity chat\'s pin, rename and note reach the other devices under ITS kind', async () => {
+    const x = await host(); const own = { door: 'desktop', windowId: 1 };
+    await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'agy-saved', flag: 'priority', value: true }, own);
+    await x.h(IPC.SESSION_NAMING_RENAME)({ sessionId: 'agy-saved', title: 'N' }, own);
+    await x.h(IPC.SESSION_SET_NOTE)({ sessionId: 'agy-saved', note: 'hi' }, own);
+    expect(x.log).toEqual([['flag', 'antigravity:agy-saved', 'priority', true], ['rename', 'antigravity:agy-saved', 'N'], ['setting', 'antigravity:agy-saved', 'note', 'hi']]);
     x.done();
   });
   it('a saved chat the Mesh does NOT know writes nothing to the control log (a rename must never invent a chat)', async () => {

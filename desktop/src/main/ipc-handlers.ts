@@ -52,10 +52,10 @@ import { FirstStarts } from './first-start';
 import { adoptChatModes, launchModesOf, rememberChatMode } from './chat-modes';
 import { SessionModeTrust } from './persisted-mode';
 import { prepareFastSettings } from './launch-fast-settings';
-import { lastChatMode, resolveResumeMode, sharesWithDevices } from './carried-start';
+import { lastChatMode, resolveResumeMode, sharesWithDevices, carriesMode } from './carried-start';
 import { previewResumeSkip, resumeModeSources } from './resume-mode-sources';
 import { isClaudeMode, isNativeMode } from './mesh/carried-mode';
-import { claudeModels, nativeModels } from './host-models';
+import { claudeModels, nativeModels, antigravityModels } from './host-models';
 import { bindMoveHost } from './mesh/move-bridge';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
@@ -151,6 +151,7 @@ import { hubLeaseRequest, syncSpacesSyncNowAwaited } from './sync-spaces/service
 import type { RequesterTakeoverType } from './conversations/takeover';
 import { createTerminalOutputRouter } from './terminal-output-router';
 import { failureKind } from './agy/helpers';
+import { meshKindOf, byKind } from '../shared/mesh-chat-kind';
 
 // Max age for clipboard paste images (1 hour)
 
@@ -397,7 +398,7 @@ export function registerIpcHandlers(
     let afterStart: (() => Promise<void>) | undefined;
     // WHY (mesh move rebuild, step 2): THE one gate. Every resume a window or phone asks for comes through here (Resume list, Try again, Welcome back, search, model picker); a chat another device has is never started a second time.
     // The window answers this refusal by opening the chat where it runs (components/mesh/resume-elsewhere.ts). The Mesh's own starts are gated in move-follow.ts.
-    const resumed = opts.resumeSessionId && !opts.meshStart && !opts.talkOnly && sharesWithDevices(opts.provider) ? { kind: opts.provider === 'native' ? 'native' as const : 'claude-code' as const, id: opts.resumeSessionId } : null;
+    const resumed = opts.resumeSessionId && !opts.meshStart && !opts.talkOnly && sharesWithDevices(opts.provider) ? { kind: meshKindOf(opts.provider), id: opts.resumeSessionId } : null;
     if (resumed) {
       await meshSettled(10_000);   // WHY: just after launch the log is not loaded yet (the window shows its ordinary "Resuming" meanwhile)
       const elsewhere = await activeMeshUi()?.chatElsewhere(resumed.kind, resumed.id);
@@ -410,12 +411,13 @@ export function registerIpcHandlers(
       const here = await fs.promises.stat(local).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */);
       // WHY a throw fails THIS start only, loudly and logged (reviewer round 5): the question is asked on every resume of a chat the Mesh knows; a broken answer must never take every resume down, and never quietly start the chat in the home folder.
       let t: Awaited<ReturnType<NonNullable<ReturnType<typeof activeMeshUi>>['startPlanFor']>> | undefined;
-      try { t = await activeMeshUi()?.startPlanFor(opts.provider === 'native' ? 'native' : 'claude-code', opts.resumeSessionId, here); }
+      try { t = await activeMeshUi()?.startPlanFor(meshKindOf(opts.provider), opts.resumeSessionId, here); }
       catch (cause) { log('ERROR', 'IPC', 'could not check how this chat should start on this device; this start was refused', { error: String(cause) }); throw new Error('mesh-start-check-failed'); }
       checkWindow();
       if (here && local !== opts.cwd) opts = { ...opts, cwd: local };
       // WHY a Mesh chat whose project is missing but is not talk-only is REFUSED here (never the home folder with every tool): the person's screens answer the same `project-missing` with the "Continue on this device" offer
-      if (t && 'refuse' in t) throw new Error('project-missing');
+      // (nor talk-only for Antigravity: agy has no way to run without files, so it never starts in a stand-in folder)
+      if (t && ('refuse' in t || (t.talkOnly && opts.provider === 'antigravity'))) throw new Error('project-missing');
       if (t && t.talkOnly) opts = { ...opts, cwd: await talkOnlyScratchDir(t.chatId), meshStart: true, talkOnly: { transcriptCwd: opts.cwd }, contextNote: t.note };
       else if (t) { opts = { ...opts, contextNote: t.note }; afterStart = t.after; }
     }
@@ -460,9 +462,9 @@ export function registerIpcHandlers(
     // WHY (re-review N2): when the chat's mode could not be read, what this start uses is only the device's default and is never saved as the chat's
     let modeUnread = false;
     // WHY here (Destin, 2026-12-21, "always reopen with same permissions settings"): every resume door comes through this function, so the chat's own permission mode is decided once, before anything is launched (carried-start.ts).
-    if (opts.resumeSessionId && sharesWithDevices(opts.provider)) {
+    if (opts.resumeSessionId && carriesMode(opts.provider)) {
       try {
-        const native = opts.provider === 'native'; const ui = activeMeshUi();
+        const native = byKind(meshKindOf(opts.provider), { 'claude-code': false, native: true, antigravity: false }); const ui = activeMeshUi();
         const from = resumeModeSources({
           ui, native, id: opts.resumeSessionId, folder: opts.talkOnly ? opts.talkOnly.transcriptCwd ?? undefined : opts.cwd,
           transcriptPath: resumeBoundary?.jsonlPath, logOnly: !!(opts.talkOnly || opts.contextNote),
@@ -476,7 +478,7 @@ export function registerIpcHandlers(
           // WHY kept and not launched: a chat-only start has no tools and never skips (session-manager.ts). The chat's mode is noted so it comes back once the project is here.
           const own = await lastChatMode(native, from);
           keptMode = own && (native ? isNativeMode(own.mode) : isClaudeMode(own.mode)) ? own.mode : null;
-          const chat = ui?.chatKeyFor(native ? 'native' : 'claude-code', opts.resumeSessionId);
+          const chat = ui?.chatKeyFor(meshKindOf(opts.provider), opts.resumeSessionId);
           if (ui && chat && keptMode && !modeUnread) await ui.setSetting(chat, 'permissionMode', keptMode);
         } else opts = await resolveResumeMode(opts, from, deps);
       } catch (cause) { modeUnread = true; log('ERROR', 'IPC', 'could not apply the permission mode the chat had; it starts the way this device starts any chat', { error: String(cause) }); /* benign: the safe direction */ }
@@ -494,7 +496,8 @@ export function registerIpcHandlers(
     }
     // WHY after the session exists: the control log must never say "files are back" for a chat that did not start. A failed write is loud (the note would be sent again at the next start, which is the safe direction).
     // WHY the entry waits for the session to have really started (reviewer round 5): a Claude Code chat's first SessionStart report (a native chat: its resume succeeding) is the proof; a start that dies first leaves the log unchanged, so the next start sends the note again.
-    if (afterStart && info.provider !== 'native') startAfter.set(info.id, afterStart);
+    // (the assistant records it when its resume succeeds, below; Antigravity never starts chat-only, so it has no note to record)
+    if (afterStart && byKind(meshKindOf(info.provider), { 'claude-code': true, native: false, antigravity: false })) startAfter.set(info.id, afterStart);
     // WHY (Destin, 2026-12-18, effort and Fast mode are per chat): a chat that starts again gets its own back once Claude Code has started (see the SessionStart handler below)
     if (info.provider === 'claude' && opts.resumeSessionId) resumedWithOwnModes.add(info.id);   // WHY: its effort and Fast mode went in at launch (above); a NEW chat's are moved to its own id at its first SessionStart instead
     if (resumeBoundary) { pager.noteResumeBoundary(info.id, resumeBoundary); pager.rememberResumed(info.id, resumeBoundary.jsonlPath); } // WHY rememberResumed: a chat started by a move has no screen to say where its history is (TranscriptPageSources.rememberResumed)
@@ -542,8 +545,8 @@ export function registerIpcHandlers(
         // WHY announced before the first event: noteTranscriptEvent needs the cwd to build the record's project and transcript path.
         if (opts.resumeSessionId) {
           // An effort level picked on an unopened chat applies as it reopens.
-          const resumed = await runtime.agy.resume(info.id, { ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
-          info.cwd = resumed.cwd; // the saved chat's own folder wins over whatever the Resume row passed
+          const resumed = await runtime.agy.resume(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
+          info.cwd = resumed.cwd; // the folder holding the saved chat (manager.ts), which may not be the one the Resume row passed
         } else await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         noteSessionStarted(info.id, info.cwd, 'antigravity');
         sessionIdMap.set(info.id, info.id);
@@ -1612,8 +1615,8 @@ export function registerIpcHandlers(
     providerOf: (id) => runtime?.nativeHost.providerForSession(id) ?? null,
     // WHY the kept value for Claude Code (review F3): this one is sealed into a take-over and launched on the other device
     modeOf: (id) => (chatOnlyModes.has(id) ? chatOnlyModes.get(id)! : modeTrust.moveMode(id, runtime?.records.facts(id)?.permissionMode ?? null)),
-    modelsFor: (rt) => rt === 'native' ? nativeModels(runtime) : Promise.resolve(claudeModels()),
-    startingFor: (conversationId) => startingConversations.has(conversationId) || sessionManager.listSessions().some((i) => i.status !== 'destroyed' && i.provider !== 'native' && i.resumeSessionId === conversationId),
+    modelsFor: (rt) => byKind(rt, { 'claude-code': async () => claudeModels(), native: () => nativeModels(runtime), antigravity: () => antigravityModels(runtime) })(),
+    startingFor: (conversationId) => startingConversations.has(conversationId) || sessionManager.listSessions().some((i) => i.status !== 'destroyed' && isClaudeCode(i.provider) && i.resumeSessionId === conversationId),
   }));
   // A window can show a chat another device runs (mesh-remote-chats.ts). Only functions: nothing happens until the mesh test-control route (or a later screen) opens one.
   if (runtime) {

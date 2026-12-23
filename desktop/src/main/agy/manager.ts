@@ -214,7 +214,7 @@ export class AgyManager {
     const saved = store ? await store.locate(sessionId) : null;
     if (!store || !saved) return {};
     if (saved.title) return { title: saved.title };
-    const first = (await store.readEvents(saved.cwd, sessionId)).find((e) => e.type === 'user-message');
+    const first = (await store.eventsIn(saved.path)).find((e) => e.type === 'user-message');
     const opening = shortenPathTokens(stripLeadingAttachmentPaths(String((first?.data as { text?: unknown } | undefined)?.text ?? ''))).trim().slice(0, AUTO_NAME_MAX);
     return opening ? { opening } : {};
   }
@@ -362,37 +362,41 @@ export class AgyManager {
 
   /** Re-open a saved chat: resume, else load, else a new conversation seeded from our copy. Signed out is `auth-required`, never
    *  taken as "gone". */
-  async resume(sessionId: string, opts: { modelId?: string; effort?: string } = {}): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
+  async resume(sessionId: string, opts: { modelId?: string; effort?: string; cwd?: string } = {}): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
     return this.whileOpening(sessionId, (tools) => this.resumeChat(sessionId, opts, tools));
   }
 
-  private async resumeChat(sessionId: string, opts: { modelId?: string; effort?: string }, tools: (cwd: string) => Promise<AgyChatTools>): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
+  private async resumeChat(sessionId: string, opts: { modelId?: string; effort?: string; cwd?: string }, tools: (cwd: string) => Promise<AgyChatTools>): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
     const store = this.deps.store;
-    const saved = store ? await store.locate(sessionId) : null;
+    // WHY the caller's folder first: a chat synced from another device sits in THIS device's folder for the project, while its
+    // line 1 still names the other device's. Only a folder that really holds the chat's file is believed.
+    const here = store && opts.cwd ? await store.readHeader(opts.cwd, sessionId) : null;
+    const saved = here ?? (store ? await store.locate(sessionId) : null);
+    const cwd = here ? opts.cwd! : saved?.cwd ?? '';
     if (!store || !saved) throw new AgyCreateError('no-saved-chat', 'YouCoded has no saved copy of this Antigravity chat.');
     await this.resolveAgy();
     await this.syncSkills();
     const modelId = opts.modelId ?? saved.model;
     // The level may be chosen without a family.
     const effort = opts.effort ?? saved.effort;
-    const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}), ...(saved.mode ? { mode: saved.mode } : {}) };
-    const said = buildReseed(await store.readEvents(saved.cwd, sessionId));
-    // The saved folder: comment tools are confined to where the chat really runs.
-    const host = this.makeHost(sessionId, create, await tools(saved.cwd), said !== null);
+    const create: AgyCreateOptions = { cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}), ...(saved.mode ? { mode: saved.mode } : {}) };
+    const said = buildReseed(await store.readEvents(cwd, sessionId));
+    // Comment tools are confined to the folder the chat really runs in.
+    const host = this.makeHost(sessionId, create, await tools(cwd), said !== null);
     this.hosts.set(sessionId, host);
-    this.cwds.set(sessionId, saved.cwd);
+    this.cwds.set(sessionId, cwd);
     if (saved.title) this.namedBy.set(sessionId, '');
     try {
       const via = await host.reopen(saved.acpSessionId ?? null);
       if (this.hosts.get(sessionId) !== host) throw new AgyCreateError('start-failed', 'This Antigravity chat was closed while it was opening.');
       this.lastAcpId.set(sessionId, host.agySessionId);
-      if (via === 'reseed' && host.agySessionId) await store.updateHeader(saved.cwd, sessionId, { acpSessionId: host.agySessionId });
+      if (via === 'reseed' && host.agySessionId) await store.updateHeader(cwd, sessionId, { acpSessionId: host.agySessionId });
       // A family/level chosen on the unopened chat is saved only if agy took it, or a refused one is retried on every reopen.
       const tookModel = !!opts.modelId && host.familyId === opts.modelId;
       const tookEffort = !!opts.effort && host.levelId === opts.effort;
       if (tookModel || tookEffort) await this.saveChoice(sessionId, host, { ...(tookModel ? { model: opts.modelId } : {}), ...(tookEffort ? { effort: opts.effort } : {}) });
-      this.describeContext(sessionId, saved.cwd, host);
-      return { agySessionId: host.agySessionId, via, cwd: saved.cwd };
+      this.describeContext(sessionId, cwd, host);
+      return { agySessionId: host.agySessionId, via, cwd };
     } catch (error) {
       // namedBy was set before the attempt, so drop it. The context record stays: the chat is still on screen and its rows must
       // resolve through Antigravity's files; destroy() forgets it.
@@ -523,7 +527,8 @@ export class AgyManager {
   private persistEvent(sessionId: string, cwd: string, event: TranscriptEvent, host: AgyHost): void {
     const store = this.deps.store;
     if (!store) return;
-    // One write for new id + line: a crash between two would reopen old messages over an agy that forgot them.
+    // Through the header change, not append: the store records the new id before the line, so a crash between the two forgets
+    // rather than reopening cleared messages.
     if (event.type === 'context-clear') {
       const id = host.agySessionId;
       this.lastAcpId.set(sessionId, id);

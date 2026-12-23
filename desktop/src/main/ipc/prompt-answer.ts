@@ -5,9 +5,9 @@
 import { IPC } from '../../shared/backend-contract';
 import type { PromptAnswerRequest, PromptAnswerResult } from '../../shared/prompt-answer-types';
 import { defineChannel } from './channel-def';
-import { meshMoveHold, movingWords, sessionOpsWhenReady } from './session';
+import { sessionOpsWhenReady } from './session';
+import { ifWatched, movingWords } from './watched';
 import { respondToAsk } from './permissions';
-import { remoteChats } from '../mesh-remote-chats';
 import { menuAnswerLock } from '../menu-answer-lock';
 import { PromptAnswerer } from '../mesh-prompt-answer';
 import { parsePlanMenu, type PlanMenuRead } from '../../renderer/parser/plan-menu-parser';
@@ -18,7 +18,7 @@ let answerer: PromptAnswerer | null = null;
 export const promptAnswerChannels = [
   // The plan menu as THIS device's screen shows it, for a watching device that has no terminal of its own. Read-only; only for an ask that is still open here.
   defineChannel({
-    name: IPC.PROMPT_MENU, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session',
+    name: IPC.PROMPT_MENU, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session', watched: 'watch-call',
     handler: async ({ sessionId, requestId }, ctx): Promise<PlanMenuRead> => {
       const ops = await sessionOpsWhenReady(ctx);
       if (!ctx.runtime?.records.askEventOf(sessionId, requestId)) return { status: 'absent' };
@@ -27,11 +27,10 @@ export const promptAnswerChannels = [
   }),
   defineChannel({
     name: IPC.PROMPT_ANSWER, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session',
+    // the pick goes to the device running a watched chat (never typed into a terminal that does not exist here)
+    watched: ({ sessionId, request }) => ifWatched(sessionId, (w, id) => w.promptAnswer(id, request as PromptAnswerRequest)),
+    holdWhileMoving: { answer: (to) => ({ status: 'refused' as const, reason: 'unreachable' as const, message: movingWords(to) }) },
     handler: async ({ sessionId, request }, ctx): Promise<PromptAnswerResult> => {
-      // A chat this window only WATCHES: the pick goes to the device running it (never typed into a terminal that does not exist here).
-      const watching = remoteChats();
-      if (watching?.owns(sessionId)) return watching.promptAnswer(sessionId, request as PromptAnswerRequest);
-      { const moving = meshMoveHold(sessionId); if (moving) return { status: 'refused', reason: 'unreachable', message: movingWords(moving) }; }
       const ops = await sessionOpsWhenReady(ctx);
       const records = ctx.runtime?.records; const screens = ops.screens;
       if (!records || !screens) return { status: 'refused', reason: 'unreachable', message: 'This device cannot answer that right now.' };

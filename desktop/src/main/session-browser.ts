@@ -568,7 +568,7 @@ export async function listPastSessions(
             legacy.projectSlug = ccProjectSlug(storeLocal);
           }
         } else if (isAgy && !await laneExists(rec.originalPath)) {
-          // Antigravity chats are never copied, so without the file it can never open. Ask the file:
+          // Neither the old sync nor a backup copies Antigravity chats, so without the file it can never open. Ask the file:
           // Project View calls this without the local list.
           continue;
         } else {

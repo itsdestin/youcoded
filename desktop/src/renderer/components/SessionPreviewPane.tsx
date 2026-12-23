@@ -7,7 +7,7 @@ import { BugReportPopup, type ReportContext } from './development/BugReportPopup
 import { chatReducer } from '../state/chat-reducer';
 import { useEntryFolding } from '../hooks/use-entry-folding';
 import type { ChatAction, ChatState } from '../state/chat-types';
-import { COPY, previewSessionKey, type ChatsearchProvider } from '../../shared/chatsearch-refs';
+import { COPY, copyOfCursor, previewSessionKey, type ChatsearchProvider } from '../../shared/chatsearch-refs';
 import type { TranscriptPageResult } from '../../shared/types';
 
 // `title` comes from the host; '' falls back to COPY.untitled.
@@ -55,10 +55,10 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
   // Both "Report bug" and "Diagnose" open it.
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
 
-  const read = useCallback(async (before?: number): Promise<TranscriptPageResult> => {
+  const read = useCallback(async (older?: TranscriptPageResult['cursor']): Promise<TranscriptPageResult> => {
     const req = {
       provider, id,
-      ...(before === undefined ? {} : { before }),
+      ...(older ? { before: older.offset, ...copyOfCursor(older) } : {}),
       ...(projectSlug ? { projectSlug } : {}),
     };
     const res = await window.claude.chatsearch.read(req);
@@ -107,7 +107,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
     dispatch({ type: 'HISTORY_PAGE_REQUESTED', sessionId: key });
     setOlderError(null);
     try {
-      const page = await read(cursor.offset);
+      const page = await read(cursor);
       if (genRef.current !== myGen) return;
       const el = scrollRef.current;
       keepFromBottom.current = el ? el.scrollHeight - el.scrollTop : null;
