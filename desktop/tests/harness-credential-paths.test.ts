@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as os from 'os';
 import * as path from 'path';
-import { isCredentialPath, CREDENTIAL_EXCLUDE_GLOBS } from '../src/main/harness/tools/credential-paths';
+import { isPhoneDeniedPath, isCredentialPath, CREDENTIAL_EXCLUDE_GLOBS } from '../src/main/harness/tools/credential-paths';
 import * as fs from 'fs';
 import { checkPathGuard, canonicalize } from '../src/main/harness/tools/guards';
 import { GrepTool } from '../src/main/harness/tools/grep';
@@ -113,5 +113,30 @@ describe('Grep does not descend into credential directories (--hidden gap)', () 
     } finally {
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
     }
+  });
+});
+
+describe('what a paired phone is refused beyond the assistant\'s list', () => {
+  const home = '/home/u';
+  const denied = (p: string) => isPhoneDeniedPath(p, home);
+  it('the app\'s own data folder on every system and profile, but not what a chat shows from it', () => {
+    for (const root of ['.config', 'Library/Application Support', 'AppData/Roaming']) {
+      expect(denied(`${home}/${root}/youcoded/Cookies`), root).toBe(true);
+      expect(denied(`${home}/${root}/youcoded-dev/assistant-browser/profile/Default/Cookies`), root).toBe(true);
+      expect(denied(`${home}/${root}/youcoded/anything-new.json`), root).toBe(true);
+      expect(denied(`${home}/${root}/youcoded/No folder/notes.md`), root).toBe(false);
+      expect(denied(`${home}/${root}/youcoded/image-cache/a.png`), root).toBe(false);
+      expect(denied(`${home}/${root}/youcoded/queue-files/1/a/photo.png`), root).toBe(false);
+      expect(denied(`${home}/${root}/youcoded/No folder/id_rsa`), root).toBe(true);
+    }
+    expect(denied(`${home}/youcoded-dev/README.md`)).toBe(false);
+  });
+  it('leftover copies of sign-in files, other programs\' cookies, and a running program\'s environment', () => {
+    expect(denied(`${home}/x/marketplace-auth.json.2403.tmp`)).toBe(true);
+    expect(denied(`${home}/.claude/backups/.claude.json.backup.17`)).toBe(true);
+    expect(denied(`${home}/.config/discord/Cookies`)).toBe(true);
+    expect(denied(`${home}/.config/discord/Local Storage/leveldb/1.log`)).toBe(true);
+    expect(denied('/proc/self/environ')).toBe(true);
+    expect(denied(`${home}/recipes/cookies`)).toBe(false);
   });
 });

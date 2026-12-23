@@ -218,6 +218,19 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(d.hunks[0].lines).toContain('+three');
   });
 
+  it('commitFileDiff asked for one file refuses a folder, whose diff would show every file in it', async () => {
+    await fs.promises.mkdir(path.join(root, 'd', '.ssh'), { recursive: true });
+    await fs.promises.writeFile(path.join(root, 'd', '.ssh', 'id_rsa'), 'SECRET\n');
+    await fs.promises.writeFile(path.join(root, 'd', 'ok.txt'), 'fine\n');
+    sh(root, ['add', '.']); sh(root, ['commit', '-m', 'folder']);
+    const sha = sh(root, ['rev-parse', 'HEAD']).trim();
+    for (const dir of ['d', 'd/', '.']) {
+      const refused = await gitCommitFileDiff(root, sha, dir, undefined, { exactFile: true });
+      expect(refused, dir).toMatchObject({ ok: false, hunks: [] });
+    }
+    expect((await gitCommitFileDiff(root, sha, 'd/ok.txt', undefined, { exactFile: true })).hunks[0].lines).toContain('+fine');
+  });
+
   it('commitFileDiff rejects a malformed sha before touching git', async () => {
     const d = await gitCommitFileDiff(root, 'not-a-sha!', 'a.txt');
     expect(d).toMatchObject({ ok: false, error: 'invalid-sha' });

@@ -13,7 +13,7 @@ import {
 import { plainMessage } from '../utils/ipc-error';
 import { ASSISTANTS_CHANGED_EVENT } from '../../shared/assistant-types';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
-import { getCapabilities } from '../platform';
+import { featureWorks } from '../feature-gate';
 import { useScreenOpen } from '../shoot-mode';
 import { useUnsavedText } from './assistant-settings/unsaved-text';
 
@@ -39,8 +39,8 @@ export function switchGroup(on: readonly ToolGroupId[], id: ToolGroupId, value: 
 
 export default function AssistantStylesSection() {
   // Whether this screen belongs to the device the files are on (a paired phone or browser does not). Not
-  // mediaOwner: that is also false on an iPhone running its own app.
-  const canManage = getCapabilities().projectWrites;
+  // projectWrites: a paired screen has that too, and these two writes stay refused to it.
+  const canManage = featureWorks('own-assistants');
   const [list, setList] = useState<AssistantsList | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState<AssistantDraft | null>(null);

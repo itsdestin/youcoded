@@ -12,6 +12,7 @@ vi.mock('../src/renderer/platform', async (original) => ({
 }));
 
 import SessionContextPopup from '../src/renderer/components/SessionContextPopup';
+import { setConnectionMode } from '../src/renderer/platform';
 import type { SessionContext } from '../src/shared/types';
 
 const FILE = '/home/me/.claude/CLAUDE.md';
@@ -47,6 +48,16 @@ describe('no every-project file yet', () => {
     show({});
     expect(screen.getByText('No every-project rules')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add your instructions' })).toBeNull();
+  });
+
+  // The computer saves files for a paired screen only inside a project, and this one is in no project.
+  it('offers nothing on a paired screen, which may otherwise save files', () => {
+    setConnectionMode('remote');
+    try {
+      show({});
+      expect(screen.queryByRole('button', { name: 'Add your instructions' })).toBeNull();
+      expect((window as any).claude.project.readContextFile).not.toHaveBeenCalled();
+    } finally { setConnectionMode('local'); }
   });
 
   it('a chat whose engine does not read it offers nothing', () => {

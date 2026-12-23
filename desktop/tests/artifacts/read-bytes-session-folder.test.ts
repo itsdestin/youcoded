@@ -1,5 +1,6 @@
 // A picture, PDF or Office file in a chat's own folder opens on the computer even when that folder is in no saved
-// project, as its text files already do. A phone, and Download, are not widened.
+// project, as its text files already do. A paired screen may see any file but the private ones (card #112); with no
+// chat folder and no paired screen, the read is still refused.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,14 +25,15 @@ describe('bytes of a file in the chat\'s own folder', () => {
     expect((await read(write('chart.png'), computer())).ok).toBe(true);
   });
 
-  it('stay refused to a phone and to Download', async () => {
+  it('open on a paired screen, and are still refused where no chat folder is passed', async () => {
     const p = write('chart.png');
-    expect(await read(p, phone())).toEqual({ ok: false, error: 'not-allowed' });
+    expect((await read(p, phone())).ok).toBe(true);
     expect(await authorizeBytesRead(p)).toEqual({ ok: false, error: 'not-allowed' });
   });
 
   it('never include a private file', async () => {
     expect(await read(write('.env'), computer())).toEqual({ ok: false, error: 'not-allowed' });
+    expect((await read(write('.env'), phone())).ok).toBe(false);
   });
 
   it('can have a Word file\'s comments listed on the computer only', async () => {

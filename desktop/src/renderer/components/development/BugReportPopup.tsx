@@ -9,7 +9,7 @@ import type { PillTone } from '../ui/Pill';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { networkOnlineNow } from '../../hooks/useNetworkOnline';
-import { deviceNoun, getCapabilities } from '../../platform';
+import { deviceNoun, getCapabilities, isRemoteMode } from '../../platform';
 import { ContributePopup } from './ContributePopup';
 
 // A failure is not a phase: it renders on the review step with the draft intact, so retrying costs nothing.
@@ -45,8 +45,9 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
   useEscClose(open && !contributing, onClose);
   // Closing or going back must not discard the draft.
   const [kind, setKind] = useState<'bug' | 'feature'>('bug');
-  // A browser or paired phone is refused sending, logs and rewording: there the ticket is finished in GitHub.
-  const here = featureWorks('report-a-bug');
+  // A paired screen of an older computer is refused sending, logs and rewording: there the ticket is finished in GitHub.
+  // A current computer says it accepts changes from a paired screen, and then sends the ticket itself.
+  const here = featureWorks('report-a-bug') && (!isRemoteMode() || getCapabilities().projectWrites);
   // "Diagnose" opens on review for its AI help; where that is refused, review would be empty, so: the draft.
   const toReview = !!context?.diagnose && here;
   const [phase, setPhase] = useState<Phase>(toReview ? 'review' : 'draft');
@@ -76,7 +77,7 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
   // An effect, not only useState's first value: callers keep this popup mounted and open it by handing
   // it a context, after the initial values have run.
   useEffect(() => {
-    if (context?.diagnose && featureWorks('report-a-bug')) { setPhase('review'); setAiInfo(true); }
+    if (context?.diagnose && here) { setPhase('review'); setAiInfo(true); }
   }, [context]);
 
   // Callers keep this mounted, so closing has to put it back itself: a finished ticket starts over, an unsent
@@ -170,9 +171,9 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
         // Not a failure: nobody is signed in, or this is the attachment route.
         setTruncated(r.truncated);
         setUrl(r.fallbackUrl);
-        // openExternal, not window.open: that silently does nothing on Android and remote. Awaited, so
-        // "open in your browser" is only said when a browser really opened.
-        await window.claude.shell.openExternal(r.fallbackUrl);
+        // Awaited, so "open in your browser" is only said when a browser really opened. A phone's browser
+        // blocks a tab that no press opened, so there the button opens it.
+        if (!isRemoteMode()) await window.claude.shell.openExternal(r.fallbackUrl);
         setPhase('opened');
         return;
       }
@@ -302,8 +303,8 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
       {aiNote && <p className="text-xs text-fg-2">{aiNote}</p>}
       <SettingRow variant="item" title="Improve the wording" description="Rewrites your title and description. You read it before sending."
         control={<Button size="sm" variant="secondary" aria-label="Improve wording with the assistant" disabled={aiBusy} onClick={improve}>{aiBusy ? 'Rewriting…' : 'Rewrite'}</Button>} />
-      {/* WHY gated: the hand-over downloads the code with git, impossible where programs cannot run (iPhone). */}
-      {getCapabilities().programs && <SettingRow variant="item" title={isBug ? 'Let your assistant try to fix it' : 'Let your assistant try to build it'}
+      {/* WHY gated: the hand-over downloads the code with git, impossible where programs cannot run (iPhone); a paired screen may not start it. */}
+      {getCapabilities().programs && featureWorks('dev-workspace') && <SettingRow variant="item" title={isBug ? 'Let your assistant try to fix it' : 'Let your assistant try to build it'}
         description="Opens a new conversation that works on it, in your assistant’s own copy of YouCoded’s code. Uses a lot of your plan."
         control={<Button size="sm" variant="secondary" aria-label={isBug ? 'Let your assistant try to fix it' : 'Let your assistant try to build it'} disabled={!description.trim()} onClick={handOver}>Start</Button>} />}
     </div>
@@ -377,7 +378,9 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
       {phase === 'opened' && <>
         {summaryCard({ tone: 'info', text: 'Finish in GitHub' }, <>
           {/* The attachment route: nothing is submitted here. */}
-          <p>It’s open in your browser with everything you wrote. {attachments ? 'Attach your screenshots or files there, then submit it.' : 'Submit it there.'}</p>
+          <p>{here && isRemoteMode()
+            ? `It’s ready in GitHub with everything you wrote. ${attachments ? 'Open it, attach your screenshots or files there, then submit it.' : 'Open it and submit it there.'}`
+            : `It’s open in your browser with everything you wrote. ${attachments ? 'Attach your screenshots or files there, then submit it.' : 'Submit it there.'}`}</p>
           {/* The prefilled link has a length limit; say when it cut. */}
           {truncated && <p>It was too long for a browser link, so part of the details was left out. Paste anything missing before you submit.</p>}
         </>)}

@@ -39,7 +39,7 @@ const type = (words: string) => fireEvent.change(box(), { target: { value: words
 describe('sending a file up from a phone or browser', () => {
   it('Attach holds Send and shows a card until the file is there, in the chat it was picked in', async () => {
     let done!: (p: string[]) => void;
-    dialog.openFile = vi.fn((onUploading?: () => void) => { onUploading?.(); return new Promise<string[]>((r) => { done = r; }); });
+    dialog.openFile = vi.fn((_anchor?: unknown, onUploading?: () => void) => { onUploading?.(); return new Promise<string[]>((r) => { done = r; }); });
     const view = render(composer('up-a'));
     type('look at this');
     await pressAttach();

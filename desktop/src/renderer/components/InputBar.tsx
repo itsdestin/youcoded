@@ -18,6 +18,7 @@ import { PastedTextDialog } from './composer/PastedTextDialog';
 import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
 import { rememberPastedText, inlinePastedText } from '../state/pasted-text-store';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
+import { originalFileName } from '../../shared/upload-name';
 // Reference tokens ride INSIDE the draft as invisible markers, with a pill drawn over each by the mirror layer
 // below (why: compose-ref.ts header).
 import { makeDraftToken, splitDraftTokens, draftTokenRanges, expandDraftTokens, draftRef, dispatchRefHover, jumpToRef, type ComposeRef } from './context-menu/compose-ref';
@@ -176,11 +177,7 @@ function isImagePath(p: string): boolean {
   return IMAGE_EXTS.some((ext) => lower.endsWith(ext));
 }
 
-function fileNameFromPath(p: string): string {
-  return p.replace(/\\/g, '/').split('/').pop() || p;
-}
-
-const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
+const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: originalFileName(path), isImage: isImagePath(path) }));
 
 const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, disabledReason = 'Waiting for approval...', sendBlocked: externalSendBlocked, minimal, compact, toastClearance, view, covered, onOpenDrawer, onCloseDrawer, onDrawerSearch, onDrawerKey, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, folder, provider, connection }, ref) {
   const startup = useNativeStartup(provider === 'native' ? sessionId : null);
@@ -1148,8 +1145,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const handleAttachClick = useCallback(async () => {
     let uploaded: (() => void) | undefined;
     try {
-      // Called by a phone or browser once files are picked; a computer's own picker has nothing to upload.
-      const paths = await window.claude.dialog.openFile(() => { uploaded = uploads.start(sessionId); });
+      // `onUploading` is called by a phone or browser once files are picked there; the computer's own have nothing to upload.
+      const paths = await window.claude.dialog.openFile(formRef.current, () => { uploaded = uploads.start(sessionId); });
       if (paths.length > 0) {
         addFilesTo(sessionId, paths);
       }

@@ -27,7 +27,7 @@ export interface DeviceRow {
   apis: string[];
   /** The matching yes/no in shared/capabilities.ts, when there is one; the test keeps the two from contradicting. */
   capability?: 'nativeWindows' | 'openInOs' | 'openExternal' | 'git' | 'themePictures' | 'themeRigs'
-    | 'nativeSessions' | 'chatgptAccount' | 'buddy' | 'projectWrites' | 'contentSearch' | 'liveHandoff' | 'assistantBrowser' | 'systemAlerts';
+    | 'nativeSessions' | 'chatgptAccount' | 'buddy' | 'projectWrites' | 'pickHostFiles' | 'contentSearch' | 'liveHandoff' | 'assistantBrowser' | 'systemAlerts';
   doors: Record<Door, DoorState>;
   /** What a device that cannot do it shows: 'gone' = nothing; 'greyed' = a setup item with "Set this up on your computer".
    *  Read only where a door is not 'works'. */
@@ -42,6 +42,8 @@ export interface DeviceRow {
 /** Channels the table does not list as a feature, with the reason. They are plumbing between a window and the computer
  *  that no person ever sees as a feature, so there is nothing to show or hide. */
 export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
+  { channel: 'artifacts:include-external', why: 'No screen calls it: old records still carry pins.' },
+  { channel: 'artifacts:exclude', why: 'No screen calls it: old records still carry exclusions.' },
   { channel: 'session:selected', why: 'A window tells the computer which chat it is showing.' },
   { channel: 'session:terminal-ready', why: 'A window tells the computer its terminal has drawn.' },
   { channel: 'session:terminal-ack', why: 'A window confirms it received terminal output.' },
@@ -86,8 +88,8 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['first-run:'], apis: ['firstRun'], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: 'Sets up the device it runs on, so a browser looking at a computer never shows it.' },
   { id: 'social', name: 'Friends, requests and presence', group: 'Accounts and sign-in',
-    channels: ['social:'], apis: ['social'], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
-    note: 'A browser is refused all of it. The phone-app cell has not been tried on a phone.' },
+    channels: ['social:'], apis: ['social'], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
+    note: 'The phone-app cell has not been tried on a phone.' },
   { id: 'model-folders', name: 'Add, remove or choose the folders local models are kept in', group: 'Setup and settings',
     channels: ['models:add-folder', 'models:remove-folder', 'models:set-download-folder'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'Card 333: the folder chooser and any drive belong to the computer. A phone or browser still SEES the folder list (models:folders), without Add, Remove or the drop-down. The phone-app cell has not been tried on a phone.' },
@@ -109,14 +111,27 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['artifacts:list', 'artifacts:get', 'artifacts:read-binary', 'artifacts:download', 'artifacts:check-existence', 'artifacts:resolve-path', 'artifacts:watch-project', 'artifacts:unwatch-project'],
     apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: true, note: '' },
   { id: 'search-file-contents', name: 'Search inside the words of a project\'s files', group: 'Chat, files and projects',
-    channels: ['artifacts:search-content'], apis: [], capability: 'contentSearch', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
-    note: 'A browser has no search of its own and the computer does not offer it one yet.' },
-  { id: 'change-files', name: 'Add, rename, save or remove a project\'s files and records', group: 'Chat, files and projects',
-    channels: ['artifacts:append-version', 'artifacts:rename', 'artifacts:remove-record', 'artifacts:save', 'artifacts:import-file', 'artifacts:include-external', 'artifacts:exclude', 'artifacts:delete-project', 'artifacts:versions', 'artifacts:restore-version', 'project:write-context-file'],
-    apis: [], capability: 'projectWrites', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: true,
-    note: 'A browser can read a project but not change it.' },
+    channels: ['artifacts:search-content'], apis: [], capability: 'contentSearch', doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: true,
+    note: '' },
+  { id: 'change-files', name: 'Open any file from a chat, and edit, save or rename files', group: 'Chat, files and projects',
+    channels: ['artifacts:append-version', 'artifacts:rename', 'artifacts:remove-record', 'artifacts:save', 'project:write-context-file'],
+    apis: [], capability: 'projectWrites', doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: true,
+    note: 'Over remote access, passwords, key files and .git stay on the computer (Destin, 2026-12-22).' },
+  // Its own row: Save and rename reach a paired screen, the earlier-versions list and Restore do not.
+  { id: 'file-versions', name: 'See and put back earlier versions of a file', group: 'Chat, files and projects',
+    channels: ['artifacts:versions', 'artifacts:restore-version'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    note: 'Not opened to a paired screen: the list of what it may call is Destin\'s to widen.' },
+  { id: 'add-project-files', name: 'Add files to a project', group: 'Chat, files and projects',
+    channels: ['artifacts:import-file'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: true,
+    note: 'Over remote access the file comes from this device or the computer (HostFilePicker).' },
+  { id: 'forget-project-files', name: 'Also delete the app\'s own record of a removed project\'s files', group: 'Chat, files and projects',
+    channels: ['artifacts:delete-project'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'not-yet' }, whenNotWorking: 'gone', verified: false,
+    note: 'Over remote access the project is removed but its record stays on the computer.' },
+  { id: 'browse-computer', name: 'Choose the computer\'s files and folders', group: 'Chat, files and projects',
+    channels: ['fs:places', 'fs:list', 'fs:search'], apis: [], capability: 'pickHostFiles', doors: { computer: 'works', phoneApp: 'hidden', remote: 'works' }, whenNotWorking: 'gone', verified: true,
+    note: 'The phone app on its own backend uses the phone\'s picker.' },
   { id: 'git-review', name: 'See and commit a file\'s Git changes', group: 'Chat, files and projects',
-    channels: ['git:'], apis: ['git'], capability: 'git', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    channels: ['git:'], apis: ['git'], capability: 'git', doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: true,
     note: '' },
   { id: 'chat-import', name: 'Bring your ChatGPT or Claude chats in', group: 'Chat, files and projects',
     channels: ['chat-import:'], apis: ['chatImport'], capability: 'openInOs', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: true,
@@ -125,7 +140,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['session:terminal-programs'], apis: [], capability: 'nativeWindows', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },
   { id: 'reopen-closed-chats', name: 'Reopen a chat you closed', group: 'Chat, files and projects',
-    channels: ['session:reopen-list', 'session:forget-reopen'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    channels: ['session:reopen-list', 'session:forget-reopen'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'works' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell is a guess; the phone may be able to do this and nobody has tried.' },
   { id: 'office', name: 'Open and edit Word, Excel and PowerPoint files', group: 'Chat, files and projects',
     channels: ['office:'], apis: ['office'], doors: { computer: 'works', phoneApp: 'not-yet', remote: 'not-yet' }, whenNotWorking: 'gone', verified: false,
@@ -145,7 +160,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
 
   // ── Your own assistants ────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'own-assistants', name: 'Make, change and delete your own assistants', group: 'Setup and settings',
-    channels: ['assistants:save', 'assistants:remove'], apis: [], capability: 'projectWrites',
+    channels: ['assistants:save', 'assistants:remove'], apis: [],
     doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The files live on the computer or phone that made them; a paired phone or browser lists and picks them only. Not tried on a phone.' },
 
@@ -204,11 +219,11 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['dialog:', 'clipboard:save-image'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone app picks files its own way (file:upload). The phone-app cell is a guess.' },
   { id: 'theme-pictures', name: 'Wallpapers and pictures that belong to a theme', group: 'Windows and desktop extras',
-    channels: [], apis: [], capability: 'themePictures', doors: { computer: 'works', phoneApp: 'works', remote: 'not-yet' }, whenNotWorking: 'gone', verified: true,
-    note: 'A browser cannot load a theme\'s picture files from the computer yet.' },
+    channels: [], apis: [], capability: 'themePictures', doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: true,
+    note: 'A paired screen loads them from the computer over its own link (remote-theme-files.ts).' },
   { id: 'animated-mascots', name: 'Animated theme mascots', group: 'Windows and desktop extras',
-    channels: [], apis: [], capability: 'themeRigs', doors: { computer: 'works', phoneApp: 'not-yet', remote: 'not-yet' }, whenNotWorking: 'gone', verified: true,
-    note: 'They load their pieces while drawing, which neither a browser nor the phone app can do yet.' },
+    channels: [], apis: [], capability: 'themeRigs', doors: { computer: 'works', phoneApp: 'not-yet', remote: 'works' }, whenNotWorking: 'gone', verified: true,
+    note: 'A browser draws them; the phone app, on its own or paired, shows the flat picture.' },
 
   // ── Setup and settings ────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'remote-access-setup', name: 'Set up remote access (password, devices, Tailscale)', group: 'Setup and settings',
@@ -216,13 +231,13 @@ export const DEVICE_TABLE: DeviceRow[] = [
     doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'A paired browser can look but not change. The phone-app cell is a guess: remote access serves OTHER devices from a computer.' },
   { id: 'integrations', name: 'Connect outside services (integrations)', group: 'Setup and settings',
-    channels: ['integrations:'], apis: ['integrations'], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
-    note: 'A browser is refused all of it. The phone-app cell has not been tried on a phone.' },
+    channels: ['integrations:'], apis: ['integrations'], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
+    note: 'The phone-app cell has not been tried on a phone.' },
   { id: 'outside-agents', name: 'Let the assistant hand work to outside agents (switch them on)', group: 'Setup and settings',
     channels: ['linked-agents:'], apis: ['linkedAgents'], capability: 'openInOs', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: 'Adding one runs a program on the computer. A phone still sees the hand-off cards and can answer them.' },
   { id: 'report-a-bug', name: 'Look at the log and report a bug', group: 'Setup and settings',
-    channels: ['dev:log-tail', 'dev:diagnostics', 'dev:summarize-issue', 'dev:submit-issue'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
+    channels: ['dev:log-tail', 'dev:diagnostics', 'dev:summarize-issue', 'dev:submit-issue'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
     note: 'The phone-app cell has not been tried on a phone.' },
   { id: 'dev-workspace', name: 'Developer workspace setup', group: 'Setup and settings',
     channels: ['dev:setup-', 'dev:open-session-in'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,

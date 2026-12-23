@@ -69,7 +69,7 @@ export function parseRgJsonLine(line: string): ContentHit | null {
   };
 }
 
-export function searchProjectContent(projectRoot: string, query: string, opts?: { refusePrivate?: boolean }): Promise<ContentSearchResult> {
+export function searchProjectContent(projectRoot: string, query: string, opts?: { refusePrivate?: boolean; skip?: (rel: string) => boolean }): Promise<ContentSearchResult> {
   const q = query.trim();
   if (!q) return Promise.resolve({ ok: true, hits: [], truncated: false });
 
@@ -140,7 +140,8 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
         if (line.length > MAX_LINE_CHARS) { skippedLong = true; continue; }
         kept += line.length;
         const hit = parseRgJsonLine(line);
-        if (hit) {
+        // A skipped (refused) file does not count toward the hit limit.
+        if (hit && !opts?.skip?.(hit.path)) {
           if (hits.length >= MAX_HITS) {
             truncated = true;
             child.kill('SIGKILL');
@@ -185,7 +186,7 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
     });
     child.on('close', (code) => {
       const tail = parseRgJsonLine(buffer);
-      if (tail && hits.length < MAX_HITS) hits.push(tail);
+      if (tail && hits.length < MAX_HITS && !opts?.skip?.(tail.path)) hits.push(tail);
       judgeErrorLine(errText);
       // 0 and 1 are "matched" and "no match"; with hits, or only unreadable paths, the search did its job.
       const searched = code === null || code === 0 || code === 1 || hits.length > 0

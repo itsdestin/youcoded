@@ -1,5 +1,6 @@
 // Views and edits one artifact; shared by SessionDrawer and ProjectView so the edit and
 // conflict-detection logic exists once.
+import { featureWorks } from '../../feature-gate';
 import { announceFailed } from '../../utils/announce';
 import { openFile } from '../../utils/open-file';
 import { plainMessage } from '../../utils/ipc-error';
@@ -71,6 +72,9 @@ function saveErrorMessage(res: any): string {
  * the draft's base token. With no token it reports a conflict rather than saving blind;
  * `force` (Save anyway, confirmed) overwrites. Success clears the draft.
  */
+/** A paired screen may change files, but the earlier-versions list and Restore are not opened to it. */
+const canSeeVersions = (): boolean => getCapabilities().projectWrites && featureWorks('file-versions');
+
 export async function saveParkedDraft(p: {
   projectRoot: string; projectId: string; projectName: string; artifact: ArtifactRecord; sessionId: string;
   draft: string; baseMtimeMs: number | null; resolvedPath?: string | null; force?: boolean; confirmed?: boolean;
@@ -658,7 +662,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // an edit a restore would fight the draft.
   const textFile = !office && !rendersFromBytesOnly(artifact.path) && !contentInfo?.binary;
   useEffect(() => {
-    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && getCapabilities().projectWrites });
+    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && canSeeVersions() });
   }, [isEditable, editing, office, textFile, onEditStateChange]);
 
   // Read mode routes by file type (heavy viewers are lazy). Edit mode always routes to an
@@ -798,7 +802,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const missing = !editing && readState.phase === 'missing';
   useEffect(() => {
     setCanRecreate(false);
-    if (!missing || office || !getCapabilities().projectWrites) return;
+    if (!missing || office || !canSeeVersions()) return;
     let current = true;
     Promise.resolve(window.claude.artifacts?.versions?.(projectRoot, artifact.id))
       .then((r) => { if (current && r?.ok) setCanRecreate(r.versions.some((v) => !v.tooLarge)); })

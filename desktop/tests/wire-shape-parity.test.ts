@@ -113,7 +113,6 @@ describe('preload and remote-shim send the same object keys for a channel', () =
 // DOOR_SET_KEYS: keys the phone door sets itself (`remotePayload`), exempt only for the
 // named channel.
 const DOOR_SET_KEYS = new Map<string, Set<string>>([
-  ['artifacts:resolve-path', new Set(['trackedOnly'])],
   ['artifacts:get', new Set(['maxBytes'])],
   ['artifacts:read-binary', new Set(['maxBytes'])],
 ]);

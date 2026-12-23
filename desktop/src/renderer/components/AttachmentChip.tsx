@@ -11,8 +11,10 @@ import { MarkdownHeadPreview, MonoHeadPreview } from './HeadPreview';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { Tooltip } from './ui';
 import { attachmentPreviewFor } from '../utils/remote-attachment-previews';
+import { isRemoteMode } from '../platform';
 import { fileUrlFromPath } from '../utils/sounds';
 import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
+import { originalFileName } from '../../shared/upload-name';
 
 // ── Head cache ───────────────────────────────────────────────────────────────
 // Keyed by path, holding the promise so chips share one read.
@@ -66,15 +68,17 @@ function useFileHead(path: string, enabled: boolean): HeadState {
 
 export function fileNameOf(path: string): string {
   if (isPastedTextPath(path)) return PASTED_TEXT_LABEL;
-  return path.replace(/\\/g, '/').split('/').pop() || path;
+  return originalFileName(path);
 }
 
 /** The bytes of an attached picture as an address an <img> can show; null when the computer will not give them. */
 async function readAttachedPicture(path: string): Promise<string | null> {
   const ext = fileExtension(path);
-  const type = `image/${ext === 'jpg' ? 'jpeg' : ext}`;
+  const type = `image/${ext === 'jpg' ? 'jpeg' : ext === 'svg' ? 'svg+xml' : ext}`;
   try {
-    const res = await window.claude?.artifacts?.readBinary?.(path, { raw: true, attachment: true });
+    // A paired screen may attach any file on the computer, so its card asks as for any file (private ones stay refused);
+    // the app's own pages ask through the narrow attached-pictures door.
+    const res = await window.claude?.artifacts?.readBinary?.(path, isRemoteMode() ? { raw: true } : { raw: true, attachment: true });
     if (!res?.ok) return null;
     if (res.bytes instanceof Uint8Array) return URL.createObjectURL(new Blob([res.bytes as Uint8Array<ArrayBuffer>], { type }));
     return typeof res.base64 === 'string' ? `data:${type};base64,${res.base64}` : null;
@@ -101,7 +105,7 @@ function Preview({ path, imageSrc }: { path: string; imageSrc?: string }) {
   const [fetched, setFetched] = useState<string | null>(null);
   const asked = useRef(false);
   useEffect(() => () => { if (fetched?.startsWith('blob:')) URL.revokeObjectURL(fetched); }, [fetched]);
-  // The page could not open the picture (the Android app and dev copies cannot open file://): ask for it, once.
+  // The page could not open the picture (a paired screen, the Android app, a dev copy): ask for it, once.
   const onPictureError = () => {
     if (asked.current) { setImgFailed(true); return; }
     asked.current = true;

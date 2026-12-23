@@ -49,6 +49,13 @@ const DEFAULT_POLL_INTERVAL_MS = 2000;
 // Matches the typical GitHub device-code expiry
 const POLL_TIMEOUT_MS = 15 * 60 * 1000;
 
+const SIGN_IN_ON_COMPUTER = "To sign in, open YouCoded on your computer.";
+
+/** The line under a Sign in button. A paired screen cannot try again, so that message stands alone. */
+export function signInFailureText(error: string, again = "Try again."): string {
+  return error === SIGN_IN_ON_COMPUTER ? error : `${error} ${again}`;
+}
+
 export function AccountProvider({
   children,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
@@ -162,8 +169,10 @@ export function AccountProvider({
     } catch (err) {
       // Callers `void startSignIn()`, so surface the failure through context.
       if (!cancelledRef.current && signInEpoch.current === epoch) {
-        const text = err instanceof Error ? err.message : "";
-        setSignInError(text.startsWith("Sign-in ") ? text : failedSentence(text));
+        const message = err instanceof Error ? err.message : "";
+        // A paired screen is refused: signing in belongs to the computer that holds the account.
+        setSignInError(message.startsWith("remote-unsupported") ? SIGN_IN_ON_COMPUTER
+          : message.startsWith("Sign-in ") ? message : failedSentence(message));
       }
     } finally {
       if (signInAttempt.current === attempt) setSignInPending(false);

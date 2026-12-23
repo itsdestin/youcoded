@@ -169,6 +169,17 @@ describe('fitting a small model', () => {
     expect(sent(files).length).toBeLessThanOrEqual(400 * 4);
   });
 
+  // Every budget, not one: what was left over for the importing file depended on how long the folder's path was.
+  it('keeps the importing file whole however the imports’ room divides', async () => {
+    const names = Array.from({ length: 30 }, (_, i) => `part${i}.md`);
+    write(work, 'CLAUDE.md', `KEEP ME ${names.map((n) => `@${n}`).join(' ')}`);
+    for (const n of names) write(work, n, 'part');
+    for (let tokens = 300; tokens <= 600; tokens += 4) {
+      const files = await prepareProjectInstructions(work, tokens);
+      expect(sent(files), `${tokens} tokens`).toContain('KEEP ME');
+    }
+  });
+
   it('many imports never push the importing file out', async () => {
     const names = Array.from({ length: 30 }, (_, i) => `part${i}.md`);
     write(work, 'CLAUDE.md', `KEEP ME ${names.map((n) => `@${n}`).join(' ')}`);

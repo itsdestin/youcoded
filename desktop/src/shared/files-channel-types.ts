@@ -15,6 +15,7 @@ import type { getPagesService } from '../main/pages/pages-service';
 import type { ensureProjectCoalesced } from '../main/artifacts/project-manager';
 import type { readFileHead } from '../main/fs-read-head';
 import type { findFiles } from '../main/artifacts/find-files';
+import type { ComputerFilesAnswer, ComputerPlaces } from './computer-files';
 import type { ChatsearchReadRequest } from './chatsearch-refs';
 import type { ContentSearchResponse } from './content-search-types';
 import type { AutomationRun, AutomationSummary, AutomationTranscript } from './automation-types';
@@ -41,8 +42,7 @@ export interface FilesChannelTypes {
   'artifacts:list-project': { request: { projectId: string; opts?: { withCount?: boolean } }; response: Answer<typeof ReadService.listProjectFiles> };
   'artifacts:list-all-files': { request: { projectId: string; opts?: { force?: boolean } }; response: Answer<typeof ReadService.listAllFiles> };
   'artifacts:list-folder': { request: { projectId: string; relDir: string; opts?: { sort?: 'name' | 'recent'; offset?: number; limit?: number; snapshot?: string; namesOnly?: boolean } }; response: Answer<typeof ReadService.listFolder> };
-  /** `trackedOnly` is set by the phone door's policy, never by a caller. */
-  'artifacts:resolve-path': { request: { projectRoot: string; path: string; trackedOnly?: boolean; sessionId?: string }; response: Answer<typeof ReadService.resolveArtifactPath> };
+  'artifacts:resolve-path': { request: { projectRoot: string; path: string; sessionId?: string }; response: Answer<typeof ReadService.resolveArtifactPath> };
   'artifacts:list-projects-index': { request: { withCounts?: boolean } | undefined; response: Answer<typeof listProjectsIndex> };
   /** `maxBytes` is set by the phone door's policy, never by a caller. */
   'artifacts:get': { request: { projectRoot: string; artifactId: string; full?: boolean; maxBytes?: number }; response: Answer<typeof ReadService.readArtifactText> };
@@ -137,6 +137,9 @@ export interface FilesChannelTypes {
   'pages:video-ping': { request: PageVideoCall; response: PageSocketCallResult };
   // ── Singles ──
   'fs:read-head': { request: { filePath: string; maxBytes?: number }; response: Answer<typeof readFileHead> };
+  'fs:places': { request: { foldersOnly?: boolean }; response: ComputerPlaces };
+  'fs:list': { request: { dir: string; foldersOnly?: boolean }; response: ComputerFilesAnswer };
+  'fs:search': { request: { query: string; dir?: string; foldersOnly?: boolean }; response: ComputerFilesAnswer };
   /** Phone only: the attach button hands a file to the computer, which answers where it landed. */
   'file:upload': { request: { name?: string; data: string }; response: { path: string } | { error: string } };
   'fs:find-files': { request: { folder: string; query: string }; response: Answer<typeof findFiles> };

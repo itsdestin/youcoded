@@ -127,6 +127,17 @@ describe('edit and save guards', () => {
       expect(offered({ artifact: { id: 'a4', kind: 'internal', path: 'blob.dat' } as any, content: null, contentInfo: { binary: true } })).toBe(false);
     });
 
+    // A paired screen may save and rename, but the list of earlier versions is still refused to it.
+    it('offers no Earlier versions on a paired screen, which may otherwise change files', () => {
+      (window as any).claude.capabilities = { projectWrites: true };
+      setConnectionMode('remote');
+      try {
+        const onEditStateChange = vi.fn();
+        mountView({ onEditStateChange }).utils.unmount();
+        expect(onEditStateChange.mock.calls.at(-1)![0].versions).toBe(false);
+      } finally { setConnectionMode('local'); }
+    });
+
     // A file served as a PREFIX offers no Edit: saving would write the prefix over the whole file.
     it('a file served as a prefix offers no Edit and refuses to save', async () => {
       const { ref } = mountView({

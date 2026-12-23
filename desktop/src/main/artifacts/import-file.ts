@@ -4,6 +4,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { authorizeArtifactWrite } from './write-authorization';
+import { originalFileName } from '../../shared/upload-name';
 import { invalidateDiscoveryCache } from './project-file-discovery';
 import { renameReplacing } from './cas-write';
 
@@ -68,7 +69,7 @@ export async function importFile(args: {
   });
   if (!dirAuth.ok) return { ok: false, error: dirAuth.error, detail: (dirAuth as any).path };
 
-  let name = path.basename(sourcePath);
+  let name = originalFileName(sourcePath);
   const naturalDest = path.join(destDir, name);
   const collided = await exists(naturalDest);
   if (collided) {

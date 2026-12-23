@@ -8,9 +8,12 @@ import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
 import ImportProjectModal from '../ImportProjectModal';
 import ImportChatsModal from '../ImportChatsModal';
 // "this computer" reads wrong on a phone, hence deviceNoun.
-import { deviceNoun, getCapabilities } from '../../platform';
+import { deviceNoun, getCapabilities, isRemoteMode } from '../../platform';
 import { plainMessage } from '../../utils/ipc-error';
 import { Button, Callout, CARD_LEVEL_1, Dialog, FieldError, InputGroup } from '../ui';
+
+/** Over remote access the folder is on the computer being watched, not the device in hand. */
+const thisDevice = () => (isRemoteMode() ? 'your computer' : `this ${deviceNoun()}`);
 
 interface Props {
   onClose: () => void;
@@ -174,11 +177,10 @@ export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
               </InputGroup>
             </div>
 
-            {/* Only the computer's own window has a folder picker (a phone's silently gives nothing),
-                so hide the choice elsewhere. */}
-            {getCapabilities().openInOs && (
+            {/* A phone's own backend has no folder picker, so the choice is hidden there. */}
+            {getCapabilities().pickHostFiles && (
               <button onClick={() => void pickExisting()} disabled={busy} className={CHOICE}>
-                <ChoiceText title={`Use a folder already on this ${deviceNoun()}`}>Pick any folder — you'll choose whether it syncs next.</ChoiceText>
+                <ChoiceText title={`Use a folder already on ${thisDevice()}`}>Pick any folder — you'll choose whether it syncs next.</ChoiceText>
               </button>
             )}
 
@@ -195,7 +197,7 @@ export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
         ) : (
           <>
             <button onClick={() => void keepInPlace()} disabled={busy} className={CHOICE}>
-              <ChoiceText title="Keep it where it is">Only on this {deviceNoun()}. The folder doesn't move and nothing changes.</ChoiceText>
+              <ChoiceText title="Keep it where it is">Only on {thisDevice()}. The folder doesn't move and nothing changes.</ChoiceText>
             </button>
 
             <button

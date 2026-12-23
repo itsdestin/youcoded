@@ -263,8 +263,20 @@ describe('a ticket written while not connected to GitHub', () => {
   });
 });
 
-// The computer refuses ticket sending, log reading and rewording to a browser or paired phone.
-describe('a ticket written from a browser or paired phone', () => {
+// A computer that says it accepts changes from a paired screen sends the ticket itself.
+describe('a ticket written on a paired screen of a current computer', () => {
+  beforeEach(() => setConnectionMode('remote'));
+  afterEach(() => setConnectionMode('local'));
+
+  it('offers the logs and sends through the computer', () => {
+    Object.assign(window, { claude: { capabilities: { projectWrites: true }, dev: {}, shell: {} } });
+    render(<BugReportPopup open onClose={() => {}} />);
+    expect(screen.getByRole('switch', { name: 'Include recent logs' })).toBeInTheDocument();
+  });
+});
+
+// An older computer refuses ticket sending, log reading and rewording to a browser or paired phone.
+describe('a ticket written from a paired screen of an older computer', () => {
   beforeEach(() => setConnectionMode('remote'));
   afterEach(() => setConnectionMode('local'));
 

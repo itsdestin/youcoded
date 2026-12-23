@@ -1,6 +1,8 @@
 import { canRunClaudeCode } from './claude-box';
 import http from 'http';
 import { dropSubscriber } from './artifacts/project-watcher';
+import { dropGitSubscriber } from './git/git-watcher';
+import { serveThemeFile, themeFilesBase } from './remote-theme-files';
 import { RemoteDownloads } from './remote-download';
 import { dropDocCommentsSubscriber } from './doc-comments/doc-comments-watcher';
 import { staticAssetPolicy } from './remote-static-policy';
@@ -137,7 +139,10 @@ export function choosePhonePageSource(opts: { serveBuiltPage: boolean; hasBuild:
 
 /** The sign-in handshake. `capabilities` (shared/capabilities.ts) says what the screen may do;
  *  `sessionNaming` is the older flag the UI reads before first paint. */
-export function authOkMessage(who: { deviceId: string; secret?: string }, focusSessionId: string | null = null, local = false, wall = false) {
+export function authOkMessage(who: { deviceId: string; secret?: string }, opts: {
+  focusSessionId?: string | null; local?: boolean; wall?: boolean; themeFiles?: string | null;
+} = {}) {
+  const { focusSessionId = null, local = false, wall = false, themeFiles = null } = opts;
   return {
     type: 'auth:ok' as const,
     deviceId: who.deviceId,
@@ -150,6 +155,8 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
       ...(local ? (hostOs() === 'ios' ? IOS_LOCAL_CAPABILITIES : ANDROID_LOCAL_CAPABILITIES) : REMOTE_SCREEN_CAPABILITIES),
       // An iPhone has Claude Code only if its iOS can run the box (claude-box.ts).
       ...(local && hostOs() === 'ios' ? { claudeCode: canRunClaudeCode() } : {}),
+      // A paired screen changes files as the computer does; private files stay refused (phone-read-deny.ts).
+      ...(local ? {} : { projectWrites: true, contentSearch: true, pickHostFiles: true, git: true }),
       sessionRecord: true,
       nativeSessions: process.env.YOUCODED_NATIVE !== '0',
       // Set by the host, not the transport.
@@ -161,6 +168,9 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
     },
     // A phone with no place of its own opens the computer's session.
     focus: { sessionId: focusSessionId },
+    // Where a paired screen loads theme pictures (remote-theme-files.ts). The page turns its pictures on when it reads this; an
+    // older phone app would look for them among its own themes.
+    ...(themeFiles !== null ? { themeFiles } : {}),
     // Requests sent right behind the sign-in are held and answered after it.
     pipelined: true,
     // A page asks for binary file reads only when it sees this (older computers never say it).
@@ -386,6 +396,7 @@ export class RemoteServer {
       // Download links first: the SPA fallback would answer an expired one with index.html.
       // The token in the path is the authorization (remote-download.ts).
       if (this.downloads.handleHttpRequest(req, res)) return;
+      if (serveThemeFile(req, res, (token) => this.devices.isThemeToken(token))) return;
       if (hasStaticBuild) {
         this.handleHttpRequest(req, res, staticDir);
       } else {
@@ -821,7 +832,7 @@ export class RemoteServer {
           if (!localTokenMatches(msg.token, this.local.token)) { ws.send(JSON.stringify({ type: 'auth:failed', reason: 'invalid-credentials' })); ws.close(4001, 'Auth failed'); return; }
           releaseUnauth();
           this.addClient(ws, 'local', ip, { sendsReady: msg.readyHandshake === true, owner: true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
-          ws.send(JSON.stringify(authOkMessage({ deviceId: 'local' }, this.getFocusSessionId(), true, this.wallAdvertised()))); replayEarly(); return;
+          ws.send(JSON.stringify(authOkMessage({ deviceId: 'local' }, { focusSessionId: this.getFocusSessionId(), local: true, wall: this.wallAdvertised() }))); replayEarly(); return;
         }
 
         if (!this.config.passwordHash) {
@@ -838,7 +849,7 @@ export class RemoteServer {
             releaseUnauth();
             this.config.markPaired();
             this.addClient(ws, result.device.id, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
-            ws.send(JSON.stringify(authOkMessage({ deviceId: result.device.id }, this.getFocusSessionId(), false, this.wallAdvertised())));
+            ws.send(JSON.stringify(authOkMessage({ deviceId: result.device.id }, { focusSessionId: this.getFocusSessionId(), wall: this.wallAdvertised(), themeFiles: this.themeFilesFor(result.device.id) })));
             replayEarly();
             return;
           }
@@ -878,7 +889,7 @@ export class RemoteServer {
           releaseUnauth();
           this.config.markPaired();
           this.addClient(ws, paired.deviceId, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
-          ws.send(JSON.stringify(authOkMessage({ deviceId: paired.deviceId, secret: paired.secret }, this.getFocusSessionId(), false, this.wallAdvertised())));
+          ws.send(JSON.stringify(authOkMessage({ deviceId: paired.deviceId, secret: paired.secret }, { focusSessionId: this.getFocusSessionId(), wall: this.wallAdvertised(), themeFiles: this.themeFilesFor(paired.deviceId) })));
           replayEarly();
         } else {
           this.recordFailedAttempt();
@@ -1032,7 +1043,7 @@ export class RemoteServer {
           watchSubscriberId: () => this.watchSubscriberId(client),
           currentWatchId: () => client.watchId,
           get watchedRoots() { return (client.watchedRoots ??= new Set<string>()); },
-          mintDownload: (request) => this.downloads.mint(request as any, { deviceId: client.deviceId, socketId: client.id }),
+          mintDownload: (request) => this.downloads.mint({ ...request, chatRoots: this.sessionRoots(), owner: client.owner === true }, { deviceId: client.deviceId, socketId: client.id }),
           docCommentsSubscriberId: () => this.docCommentsSubscriberId(client),
           currentDocCommentsId: () => client.docCommentsWatchId,
           relayToOthers: (message) => {
@@ -1132,6 +1143,11 @@ export class RemoteServer {
     isDeviceRevoked: (deviceId) => this.devices.isRevoked(deviceId),
   });
 
+  private themeFilesFor(deviceId: string): string | null {
+    const token = this.devices.themeToken(deviceId);
+    return token ? themeFilesBase(token) : null;
+  }
+
   /** Allocated on first use, released on close. */
   private watchSubscriberId(client: AuthenticatedClient): number {
     if (client.watchId === undefined) {
@@ -1139,7 +1155,7 @@ export class RemoteServer {
       client.watchId = watchId;
       // A vanished phone never sends unwatch. Tests pass a bare `{ ws }`.
       if (typeof (client.ws as any).once === 'function') {
-        client.ws.once('close', () => dropSubscriber(watchId));
+        client.ws.once('close', () => { dropSubscriber(watchId); dropGitSubscriber(watchId); });
       }
     }
     return client.watchId;

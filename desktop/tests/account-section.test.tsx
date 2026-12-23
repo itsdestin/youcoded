@@ -576,6 +576,6 @@ describe("AccountSection from a browser or paired phone", () => {
     function Probe() { ctx = useAccount(); return null; }
     render(<AccountProvider pollIntervalMs={10}><Probe /></AccountProvider>);
     await act(async () => { await ctx.startSignIn(); });
-    expect(ctx.signInError).toBe("Sign-in failed: Changing your account isn't available via remote access yet.");
+    expect(ctx.signInError).toBe("To sign in, open YouCoded on your computer.");
   });
 });

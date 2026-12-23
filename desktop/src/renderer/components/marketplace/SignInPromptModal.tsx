@@ -2,7 +2,7 @@
 
 import React from "react";
 import { Button, Dialog, FieldError } from "../ui";
-import { useAccount } from "../../state/account-context";
+import { signInFailureText, useAccount } from "../../state/account-context";
 import { GitHubMark } from "./MarketplaceAuthChip";
 
 interface Props {
@@ -45,7 +45,7 @@ export default function SignInPromptModal({ open, onClose, title, message }: Pro
         )}
         {signInPending && <Button variant="ghost" size="sm" onClick={cancelSignIn}>Cancel</Button>}
         {signInError && !signInPending && (
-          <FieldError as="p" className="text-center">{signInError} Try again.</FieldError>
+          <FieldError as="p" className="text-center">{signInFailureText(signInError)}</FieldError>
         )}
       </div>
     </Dialog>

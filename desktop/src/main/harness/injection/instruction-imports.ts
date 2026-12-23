@@ -118,6 +118,7 @@ export async function importRoots(cwd: string, file: string): Promise<string[]> 
   return [...new Set([...roots, ...await Promise.all(roots.map(realpathOr))])];
 }
 
+// The longer, phone's list on purpose: an import reaches the model without anyone being asked.
 function isPrivate(file: string, home: string): boolean {
   return isPhoneDeniedPath(canonicalize(file, home), canonicalize(home, home))
     || /^\.env(\..*)?$|^\.envrc$/i.test(path.basename(file));

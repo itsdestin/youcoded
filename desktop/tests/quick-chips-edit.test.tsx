@@ -135,7 +135,8 @@ describe('quick chips — editing an existing chip', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove' })); // the confirm
     await waitFor(() => expect(setChips).toHaveBeenCalledTimes(1));
     expect(setChips.mock.calls[0][0]).toEqual([CHIPS[1]]);
-    expect(screen.queryByLabelText('Chip message')).toBeNull();
+    // The page leaves only once the save has answered, which is after the save was asked for.
+    await waitFor(() => expect(screen.queryByLabelText('Chip message')).toBeNull());
   });
 
   it('Keep it backs out of removing and writes nothing', async () => {
