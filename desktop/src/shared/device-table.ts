@@ -52,6 +52,8 @@ export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
   { channel: 'provider:agy-skills-status', why: 'The computer\'s own window reads which skills the last Antigravity import brought across; nothing draws it yet, and a phone is answered "nothing".' },
   { channel: 'provider:agy-refresh-usage', why: 'A window asks for newer Antigravity plan limits when the usage card opens. A phone is answered too: inside the minute with the last numbers at once, and the newer ones follow in the status push.' },
   { channel: 'remote:attention-changed', why: 'The computer tells its windows that a chat\'s attention state changed.' },
+  { channel: 'fs:find-files', why: 'The search behind "@" in the message box. A phone or browser builds the same list from the folder listing it already reads.' },
+  { channel: 'fs:save-pasted-text', why: 'Saves a very long paste as a file; a phone or browser uploads it instead. The card appears either way.' },
 ];
 
 export const DEVICE_TABLE: DeviceRow[] = [
@@ -109,6 +111,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
     note: 'A browser can read a project but not change it.' },
   { id: 'git-review', name: 'See and commit a file\'s Git changes', group: 'Chat, files and projects',
     channels: ['git:'], apis: ['git'], capability: 'git', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    note: '' },
+  { id: 'plain-terminal', name: 'Start a plain terminal from the new-chat form', group: 'Chat, files and projects',
+    channels: ['session:terminal-programs'], apis: [], capability: 'nativeWindows', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },
   { id: 'reopen-closed-chats', name: 'Reopen a chat you closed', group: 'Chat, files and projects',
     channels: ['session:reopen-list', 'session:forget-reopen'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
@@ -198,6 +203,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'integrations', name: 'Connect outside services (integrations)', group: 'Setup and settings',
     channels: ['integrations:'], apis: ['integrations'], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'A browser is refused all of it. The phone-app cell has not been tried on a phone.' },
+  { id: 'outside-agents', name: 'Let the assistant hand work to outside agents (switch them on)', group: 'Setup and settings',
+    channels: ['linked-agents:'], apis: ['linkedAgents'], capability: 'openInOs', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    note: 'Adding one runs a program on the computer. A phone still sees the hand-off cards and can answer them.' },
   { id: 'report-a-bug', name: 'Look at the log and report a bug', group: 'Setup and settings',
     channels: ['dev:log-tail', 'dev:diagnostics', 'dev:summarize-issue', 'dev:submit-issue'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'The phone-app cell has not been tried on a phone.' },

@@ -16,7 +16,7 @@ interface Props {
 
 export default function SignInPromptModal({ open, onClose, title, message }: Props) {
   useEscClose(open, onClose);
-  const { signedIn, signInPending, signInError, startSignIn } = useAccount();
+  const { signedIn, signInPending, signInError, startSignIn, cancelSignIn } = useAccount();
 
   // Auto-close once signed in.
   React.useEffect(() => {
@@ -61,8 +61,9 @@ export default function SignInPromptModal({ open, onClose, title, message }: Pro
               Complete sign-in in your browser. This window will close automatically.
             </p>
           )}
+          {signInPending && <Button variant="ghost" size="sm" onClick={cancelSignIn}>Cancel</Button>}
           {signInError && !signInPending && (
-            <FieldError as="p" className="text-center">Sign-in failed: {signInError}. Try again.</FieldError>
+            <FieldError as="p" className="text-center">{signInError} Try again.</FieldError>
           )}
         </div>
       </OverlayPanel>

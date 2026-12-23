@@ -142,6 +142,12 @@ describe('startDeviceFlow', () => {
     };
     await expect(startDeviceFlow(fetchFn)).rejects.toThrow('network');
   });
+
+  // GitHub answered, so the internet connection is not the thing to blame.
+  test('an answer without a code throws "refused", not "network"', async () => {
+    const fetchFn: FetchLike = async () => ({ ok: false, status: 422, json: async () => ({ error: 'unauthorized_client' }) });
+    await expect(startDeviceFlow(fetchFn)).rejects.toThrow('refused');
+  });
 });
 
 // ---------------------------------------------------------------------------

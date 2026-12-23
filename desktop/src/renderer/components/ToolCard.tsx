@@ -5,6 +5,7 @@ import { answerPermission } from '../state/phone-actions';
 import PendingAnswerNote from './PendingAnswerNote';
 import { useSpecialistDefinition, useSpecialistRunByChild } from '../hooks/useSpecialists';
 import { TaskConsentBlock } from './SpecialistEnvelope';
+import { AgentStepDetails, LinkedConsentBlock } from './tool-views/LinkedAgentViews';
 import { hasNestedAsk } from '../utils/specialist-cards';
 import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 import { Pill, Tooltip } from './ui';
@@ -269,6 +270,12 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         <TaskConsentBlock tool={tool} sessionId={sessionId} />
       )}
 
+      {/* Outside agents: what a Yes hands over, or lets happen, sits above the buttons. */}
+      {tool.status === 'awaiting-approval' && tool.requestId && tool.toolName === 'AskAgent' && (
+        <LinkedConsentBlock tool={tool} folder={sessionCwd ? basename(sessionCwd) : undefined} />
+      )}
+      {tool.status === 'awaiting-approval' && tool.requestId && tool.toolName === 'AgentStep' && <AgentStepDetails tool={tool} />}
+
       {/* Remote access batch 2 (§7): the ask was answered on another device while
           this client could not see it. Neutral by design — nothing failed and no
           socket closed; the result comes with the transcript or a Refresh. */}
@@ -389,6 +396,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             // forced this ask below every rule, so a grant could never skip it.
             suppressAlwaysAllow={!!ask?.noAlways || tool.toolName === 'max_steps' || tool.toolName === 'doom_loop' || tool.external === true
               || !!tool.floorStop
+              || tool.toolName === 'AskAgent' || tool.toolName === 'AgentStep'
               || (tool.toolName === 'Task' && !!tool.input?.task_id)
               || (tool.toolName === 'Task' && !tool.input?.task_id && !hireDefinition)
               // A hire with no work_dir has NO permission subject at all
@@ -449,7 +457,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       {/* Expanded details — per-tool parsed views, raw fallback otherwise.
           Skill cards never render a body (the only response is the redundant
           "Launching skill: X" line). */}
-      {!staticHeader && expanded && (
+      {!staticHeader && expanded && !(tool.toolName === 'AgentStep' && tool.status === 'awaiting-approval') && (
         <div data-testid="tool-card-body">
           <ToolBody tool={tool} sessionId={sessionId} />
         </div>
