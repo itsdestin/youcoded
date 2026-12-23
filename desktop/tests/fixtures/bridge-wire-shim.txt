@@ -981,6 +981,7 @@ session.stopWorkflow#2 | session:workflow-stop {"sessionId":{"sessionId":"s","id
 session.switch#0 | session:switch {} wait 30000 | = | = | reject unsupported
 session.switch#1 | session:switch {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
 session.switch#2 | session:switch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+session.terminalPrograms | session:terminal-programs "<undefined>" wait 30000 | = | = | reject unsupported
 session.unwatch#0 | session:unwatch {} wait 30000 | = | = | reject unsupported
 session.unwatch#1 | session:unwatch {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
 session.unwatch#2 | session:unwatch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported

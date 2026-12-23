@@ -494,6 +494,9 @@ function AppInner() {
   // when this window regains focus — so a default saved in ANOTHER window shows here too
   // (see useSessionDefaults for why).
   const sessionDefaults = useSessionDefaults(settingsOpen);
+  // Live, not only at open: a phone's first-chat screen is this form and can open before the settings are read.
+  const { setSkipUnlocked: setWelcomeSkipUnlocked } = welcomeForm;
+  useEffect(() => { setWelcomeSkipUnlocked(sessionDefaults.skipPermissions === true); }, [sessionDefaults.skipPermissions, setWelcomeSkipUnlocked]);
 
   // The detector's startup safety net asks "still starting?" — the init gate's answer.
   const isStarting = useCallback((sid: string) => !registry.get().started.has(sid), [registry]);
@@ -1369,7 +1372,8 @@ function AppInner() {
     // Use the explicitly chosen model; fall back to the current session's model.
     // realModelAlias guards against sending the literal 'unknown' sentinel to CC.
     // WHY no fallback for Antigravity: the open tab's model is a Claude alias or a native id; agy's model is its own id, and none means agy's default.
-    const m = provider === 'antigravity' ? sessionModel : sessionModel || realModelAlias(currentModel);
+    // Nor for a terminal: its `model` is the program it starts with.
+    const m = provider === 'antigravity' || provider === 'shell' ? sessionModel : sessionModel || realModelAlias(currentModel);
     // The projects tip's moment: the fifth session ever started (tips.ts).
     if (bumpCounter('sessions-started') === 5) triggerTip('projects');
     // A session started while the tour's form stop is up moves the tour on.
@@ -1386,7 +1390,7 @@ function AppInner() {
         cwd,
         // WHY the three named arms (was: native, else Claude): an Antigravity create must never take the Claude path. An absent provider is the
         // form's own default, which is Claude Code.
-        runtime: provider === 'native' ? 'native' : provider === 'antigravity' ? 'antigravity' : 'claude',
+        runtime: provider === 'native' ? 'native' : provider === 'antigravity' || provider === 'shell' ? provider : 'claude',
         model: m,
         skipPermissions: dangerous,
         binding,
@@ -2374,6 +2378,7 @@ function AppInner() {
                   <ScreenMark name="welcome/new-session" />
                   <NewSessionFields
                     form={welcomeForm}
+                    includeTerminal
                     onManageProjects={() => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' })}
                     onManageModels={() => { setProvidersAutoOpen(true); setSettingsOpen(true); }}
                   />
