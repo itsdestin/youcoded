@@ -42,7 +42,8 @@ import { confirmStartOver, resumeMessage, type EngineHandle, type EngineRun, typ
 import { automationProjectDir, claudeSessionFile, parseRunNote, READ_ONLY_TOOLS, removeClaudeSession, savedClaudeRun, type RunNote } from './automation-sessions';
 import { buildJobDecide } from './job-decide';
 import { firstMessage, readEnding, runBrief } from './run-brief';
-import { PAGE_CHANGE_TOOL, PAGE_READ_TOOL, PAGE_REFUSED, describePages, pageArgAllowed, runPagesFor } from './run-pages';
+import { wordAsk } from './ask-words';
+import { PAGE_READ_TOOL, PAGE_REFUSED, describePages, pageArgAllowed, runPagesFor } from './run-pages';
 import { PAGES_MCP_SERVER_ID, PAGES_ROOTS_ENV } from '../claude-code-pages-mcp';
 
 /** The part of a child process this engine uses (so a test can stand in for `claude`). */
@@ -125,22 +126,6 @@ function subjectOf(tool: string, input: Record<string, unknown>): string | undef
   }
   if (tool === 'WebFetch') { const url = str('url'); return url ? (siteKeyFor(url) ?? url) : undefined; }
   return undefined;
-}
-
-function wordAsk(tool: string, input: Record<string, unknown>): { action: string; detail?: string } {
-  const str = (k: string): string | undefined => (typeof input[k] === 'string' ? (input[k] as string) : undefined);
-  // The two page tools (plain ifs: their names are built from the page program's id).
-  if (tool === `mcp__${PAGES_MCP_SERVER_ID}__${PAGE_READ_TOOL}`) return { action: 'Read a page’s information', detail: str('page') };
-  if (tool === `mcp__${PAGES_MCP_SERVER_ID}__${PAGE_CHANGE_TOOL}`) return { action: 'Change a page’s information', detail: str('page') };
-  switch (tool) {
-    case 'Bash': return { action: 'Run a command', detail: str('command') };
-    case 'Write': return { action: 'Write a file', detail: str('file_path') };
-    case 'Edit': return { action: 'Change a file', detail: str('file_path') };
-    case 'Read': return { action: 'Read a file', detail: str('file_path') };
-    case 'Glob': case 'Grep': return { action: 'Look through a folder', detail: str('path') };
-    case 'WebFetch': return { action: 'Visit a website', detail: str('url') };
-    default: return { action: `Use ${tool}` };
-  }
 }
 
 function defaultSpawn(args: string[], opts: { cwd: string }): ClaudeProcess {

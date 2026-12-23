@@ -13,7 +13,7 @@
 // titled by kind, the page itself in the top card with no label, then a small
 // label over one card per group. Settings save as you change them, so no Save.
 import React, { useState } from 'react';
-import type { PageSummary, PagesBridge } from '../../../shared/pages-types';
+import type { PageSummary } from '../../../shared/pages-types';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, Tooltip } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import { TrashIcon } from '../project-view/icons';
@@ -32,10 +32,7 @@ import { useDrawnSlot } from './sharing/share-drawing-tray';
 import { PageSharingRow as SharingRow, PageSharingPage as SharingPage, ShareFlow } from './sharing/PageSharing';
 import { usePageShare } from './sharing/use-page-share';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
-
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
+import { pagesBridge as bridge } from './pages-bridge';
 
 /** Where the page lives, as the library card says it. */
 function homeWords(page: PageSummary): string {
@@ -269,7 +266,7 @@ function ReachRow({ page, c, onConnect }: { page: PageSummary; c: NonNullable<Pa
                   {/* WHY Tooltip, not title: the app draws its own hover hints (no-native-title-hints guard). */}
                   <Tooltip text={f.name} placement="bottom"><span className="min-w-0 flex-1 truncate">{f.name}</span></Tooltip>
                   <Tooltip text="Forget this file" placement="bottom">
-                    <Button size="icon-sm" variant="ghost" aria-label={`Forget ${f.name}`} className="hover:text-destructive-fg" onClick={() => { void forgetFile(f.id); }}>
+                    <Button size="icon-sm" variant="ghost-remove" aria-label={`Forget ${f.name}`} onClick={() => { void forgetFile(f.id); }}>
                       <TrashIcon size={14} />
                     </Button>
                   </Tooltip>
@@ -316,7 +313,7 @@ function SiteRow({ page, site }: { page: PageSummary; site: string }) {
         <span className="text-fg">{main}</span>
       </span>
       <Tooltip text="Ask before opening" placement="bottom">
-        <Button size="icon-sm" variant="ghost" aria-label={`Ask before opening ${site}`} className="hover:text-destructive-fg" onClick={() => { void forget(); }}>
+        <Button size="icon-sm" variant="ghost-remove" aria-label={`Ask before opening ${site}`} onClick={() => { void forget(); }}>
           <TrashIcon size={14} />
         </Button>
       </Tooltip>
