@@ -70,6 +70,8 @@ export interface PagesStoreDeps {
   /** Per-page freshness, kept in memory by the service and never on disk
    *  (design §3: approvals must not share a 60-a-minute write path). */
   refreshState?: (pageId: string) => PageRefreshState | undefined;
+  /** Was this saved key turned away since the app started? */
+  keyRefused?: (savedKeyId: string) => boolean;
   /** Whether the built-in Office page is listed (add-on installed). PageHost closes a page the list does
    *  not carry. Remote clients get the row and hide it. */
   officeListed?: () => Promise<boolean>;
@@ -206,6 +208,8 @@ export class PagesStore {
     const jsonStat = await fs.stat(path.join(dir, 'page.json')).catch(() => null);
     const updated = Math.max(htmlStat.mtimeMs, jsonStat?.mtimeMs ?? 0);
     let approvals = saved.pages[approvalKey(home, slug)] ?? {};
+    // As recorded, before `inForce` drops them: a program allowed once says it changed, not that it is new.
+    const recorded = approvals;
     const openSites = saved.openSites[approvalKey(home, slug)] ?? [];
     const folders = saved.folders[approvalKey(home, slug)] ?? {};
     const remembered = saved.remembered[approvalKey(home, slug)] ?? {};
@@ -250,6 +254,8 @@ export class PagesStore {
         approved,
         ...(cannotRun.has(c.id) ? { cannotRun: cannotRun.get(c.id) } : {}),
         ...(c.kind === 'key' || c.kind === 'device' ? { savedKey: !!saved.keys[savedKeyId(c.service, c.address)] } : {}),
+        ...((c.kind === 'key' || c.kind === 'device') && this.deps.keyRefused?.(savedKeyId(c.service, c.address)) ? { keyRefused: true as const } : {}),
+        ...(c.kind === 'program' && !approved && recorded[c.id]?.programHash ? { changed: true as const } : {}),
         // A files line's folder is shown as `~/…`; remembered files by name only — a
         // screen (a phone included) never learns a full path (step 2 design §1).
         ...(c.kind === 'files' && approved && folders[c.id] ? { folder: homeRelative(folders[c.id]) } : {}),

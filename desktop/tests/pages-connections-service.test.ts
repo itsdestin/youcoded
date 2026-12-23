@@ -136,6 +136,30 @@ describe('the time on the band', () => {
     expect((await service.listAndWatch())[0].refresh).toEqual({ at: fresh.at, failed: true });
   });
 
+  it('keeps the last good time across a restart, so an offline page still says how old it is', async () => {
+    await writePage('weather', [WEATHER]);
+    await service.approve('personal:weather', { weather: KEY }, { remote: false });
+    await service.fetch('personal:weather', { url: 'https://api.openweathermap.org/data' });
+    const at = (await service.listAndWatch())[0].refresh!.at;
+    service.stop();
+    await vi.waitFor(() => expect(readFileSync(path.join(root, 'local', 'page-refresh-times.json'), 'utf8')).toContain(at!));
+    start();
+    expect((await service.listAndWatch())[0].refresh).toEqual({ at, failed: false });
+  });
+
+  it('marks a saved key the service turned away, until it takes one', async () => {
+    await writePage('weather', [WEATHER]);
+    await service.approve('personal:weather', { weather: KEY }, { remote: false });
+    const line = async () => (await service.listAndWatch())[0].connections![0];
+    fetchMock.mockResolvedValue(new Response('nope', { status: 401 }));
+    await service.fetch('personal:weather', { url: 'https://api.openweathermap.org/data' });
+    expect(await line()).toMatchObject({ savedKey: true, keyRefused: true });
+    await service.approve('personal:weather', {}, { remote: false });
+    fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+    await service.fetch('personal:weather', { url: 'https://api.openweathermap.org/data' });
+    expect((await line()).keyRefused).toBeUndefined();
+  });
+
   it('is not written to disk, because a fetch may happen sixty times a minute', async () => {
     await writePage('weather', [WEATHER]);
     await service.approve('personal:weather', { weather: KEY }, { remote: false });
@@ -303,7 +327,7 @@ describe('a page that runs a program', () => {
     await writeProgram('board', 'work-items.mjs', ECHO);
     await service.approve('personal:board', {}, { remote: false });
     await writeProgram('board', 'work-items.mjs', ECHO + '// edited');
-    expect(await connection()).toMatchObject({ approved: false });
+    expect(await connection()).toMatchObject({ approved: false, changed: true });
     expect((await service.listAndWatch())[0].refresh).toBeUndefined();
     expect((await service.approve('personal:board', {}, { remote: false })).ok).toBe(true);
     expect(await connection()).toMatchObject({ approved: true });

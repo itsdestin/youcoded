@@ -140,7 +140,7 @@ export async function checkDeviceSocketAccess(
   const secrets = credentialSecrets(credential);
   const hello = connection.socketHello;
   if (hello?.includes(SOCKET_KEY_TOKEN) && !credential) {
-    return no(refuse('not-approved', `There is no saved key for ${connection.service}. Remove this connection and add the key again.`));
+    return no(refuse('not-approved', `There is no saved key for ${connection.service}. ${REPLACE_KEY_HOW}`));
   }
 
   try {
@@ -150,6 +150,10 @@ export async function checkDeviceSocketAccess(
   }
   return { ok: true, connection, httpUrl, credential, secrets, hello };
 }
+
+/** Where a person replaces a key: the page only shows these words, so they have to say where. */
+export const REPLACE_KEY_HOW = 'Open this page’s settings (the gear at the top), remove this connection, then add the key again.';
+export const KEY_REFUSED = `The device refused the saved key. ${REPLACE_KEY_HOW}`;
 
 /** Where and how to open the wire for an approved device: the ws address, the
  *  upgrade headers, and the greeting with the key substituted. Shared by the
@@ -210,15 +214,15 @@ export async function performPageSocket(request: PageFetchRequest, ctx: PageSock
 
     try { ws = connect(wsUrl.toString(), headers); }
     catch (error) {
-      finish(refuse('network', `The app could not reach ${httpUrl.hostname}. ${redact(error instanceof Error ? error.message : String(error), secrets)}`));
+      finish(refuse('network', `The app could not reach ${httpUrl.hostname}. Try again.`));
       return;
     }
     ws.on('unexpected-response', (_req, res) => {
       // 3xx is never followed.
       finish(refuse('network', `${httpUrl.hostname} answered ${res?.statusCode ?? 'without a socket'} instead of opening a socket.`));
     });
-    ws.on('error', (e) => {
-      finish(refuse('network', `The app could not reach ${httpUrl.hostname}. ${redact(e?.message ?? '', secrets)}`.trim()));
+    ws.on('error', () => {
+      finish(refuse('network', `The app could not reach ${httpUrl.hostname}. Try again.`));
     });
     ws.on('open', () => {
       try {

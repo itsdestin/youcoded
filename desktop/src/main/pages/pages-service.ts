@@ -2,6 +2,7 @@
 // Desktop and remote both reach it through getPagesService().
 import { PageChatsStore } from './page-chats-store';
 import { PageVersions } from './page-versions';
+import { PageRefreshTimes } from './page-refresh-times';
 import { recoverSwap } from './sharing/page-swap';
 import { baseDirFor } from './sharing/page-install';
 import { keepChangesDirFor } from './sharing/page-update-chat';
@@ -76,11 +77,14 @@ class PagesService {
   private watcher: FSWatcher | null = null;
   private watchedRoot: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  /** Freshness, per page. In memory and never on disk (design §3, finding 10):
-   *  a fetch can happen 60x a minute, and approvals must not share that write
-   *  path. It rides the `pages:changed` broadcast instead. */
+  /** Freshness, per page. It rides the `pages:changed` broadcast; only the last good time is kept on disk
+   *  (page-refresh-times.ts), never in the approvals file. */
   private readonly freshness = new Map<string, PageRefreshState>();
+  private readonly refreshTimes: PageRefreshTimes;
   private readonly gate = new PageRateGate();
+  /** Saved keys a service or device turned away, so the card does not offer one as the answer. In memory: a
+   *  restart asks the service again. */
+  private readonly refusedKeys = new Set<string>();
   /** Live connections to home devices (page-live-socket.ts). Every connect and
    *  reconnect asks `socketAccess`, so the approval chain is the same one the
    *  one-shot exchange uses and is re-run each time. */
@@ -104,8 +108,9 @@ class PagesService {
 
   constructor(private readonly deps: PagesServiceDeps) {
     this.programs = new PageProgramRunner(deps.programTimeoutMs);
+    this.refreshTimes = new PageRefreshTimes(() => path.join(deps.localFallbackDir(), 'page-refresh-times.json'), this.freshness);
     this.store = new PagesStore({
-      ...deps, refreshState: (id) => this.freshness.get(id),
+      ...deps, refreshState: (id) => this.freshness.get(id), keyRefused: (keyId) => this.refusedKeys.has(keyId),
       // WHY the pinned restore point: it is what a cut-short update rolls back to (page-swap.ts).
       recoverSwap: deps.recoverSwap ?? ((id, dir) => recoverSwap(dir, (at) => this.versions.restorePinned(id, at))),
     });
@@ -117,11 +122,13 @@ class PagesService {
       access: (pageId, url, signal) => this.socketAccess(pageId, url, signal),
       gate: this.gate,
       connect: deps.liveSocketConnect,
+      keyRefused: (c) => this.noteKeyAnswer(c, true),
     });
     this.videos = new PageLiveVideos({
       access: (pageId, connectionId, signal) => this.videoAccess(pageId, connectionId, signal),
       gate: this.gate,
       connect: deps.liveSocketConnect,
+      keyRefused: (c) => this.noteKeyAnswer(c, true),
     });
     this.files = new PageFiles({
       ...deps.fileDialogs,
@@ -283,6 +290,7 @@ class PagesService {
   /** list() plus keeping the per-project watchers in step with the projects
    *  that have a Pages/ folder right now. */
   async listAndWatch(): Promise<PageSummary[]> {
+    await this.refreshTimes.loaded;
     const pages = await this.store.list();
     this.closeSocketsOfChangedPages(pages);
     const roots = new Set<string>();
@@ -305,7 +313,7 @@ class PagesService {
     for (const p of pages) {
       now.add(p.id);
       // Manifest only: approval state changes are closed for separately, per connection.
-      const manifest = (p.connections ?? []).map(({ approved: _a, savedKey: _k, cannotRun: _c, ...rest }) => rest);
+      const manifest = (p.connections ?? []).map(({ approved: _a, savedKey: _k, cannotRun: _c, keyRefused: _r, changed: _g, ...rest }) => rest);
       const sig = `${p.htmlStamp}|${JSON.stringify(manifest)}`;
       const before = this.seenSignature.get(p.id);
       this.seenSignature.set(p.id, sig);
@@ -414,6 +422,8 @@ class PagesService {
         } else {
           await store.saveKey(target.service, target.address, typed, keyPlacement(c), parts);
         }
+        // A new key, or the person choosing the saved one again, is a fresh try.
+        this.refusedKeys.delete(savedKeyId(target.service, target.address));
       } catch (e) { return { ok: false, message: messageOf(e) }; }
     }
 
@@ -521,6 +531,7 @@ class PagesService {
       await this.deps.connections.removeApproval(pageKey, connectionId).catch(() => { /* already gone */ });
     }
     this.freshness.delete(id);
+    this.refreshTimes.changed();
     // The person withdrew this connection: its live sockets stop at once.
     this.closeLiveFor(id, connectionId, 'This connection was removed, so its live connection stopped.');
     return this.listAndWatch();
@@ -567,6 +578,7 @@ class PagesService {
       .map((c) => ({ page: p.id, connection: c.id })));
     await this.deps.connections?.deleteSavedKey(service, address).catch(() => { /* nothing saved under that name */ });
     for (const id of affected) this.freshness.delete(id);
+    this.refreshTimes.changed();
     for (const c of connectionsOn) this.closeLiveFor(c.page, c.connection, 'The saved key was deleted, so the live connection stopped.');
     const keys = await this.savedKeys();
     this.broadcastNow();
@@ -690,7 +702,7 @@ class PagesService {
   /** What fetch and the live socket judge a request by. A device is reached only at the allowed address;
    *  one with no recorded address is dropped, never sent to the suggestion. */
   private async doorContext(id: string, signal: AbortSignal): Promise<
-    { ok: true; ctx: { connections: PageConnection[]; approved: Record<string, string>; credential: (c: PageConnection) => Promise<PageCredential | null>; signal: AbortSignal; fetchImpl?: typeof fetch; lookup?: PagesServiceDeps['lookup'] } }
+    { ok: true; ctx: { connections: PageConnection[]; approved: Record<string, string>; credential: (c: PageConnection) => Promise<PageCredential | null>; signal: AbortSignal; fetchImpl?: typeof fetch; lookup?: PagesServiceDeps['lookup']; keyAnswered: (c: PageConnection, refused: boolean) => void } }
     | { ok: false; refusal: PageFetchResult }
   > {
     const store = this.deps.connections;
@@ -719,6 +731,7 @@ class PagesService {
         signal,
         fetchImpl: this.deps.fetchImpl,
         lookup: this.deps.lookup,
+        keyAnswered: (c: PageConnection, refused: boolean) => this.noteKeyAnswer(c, refused),
       },
     };
   }
@@ -740,11 +753,21 @@ class PagesService {
     return checkDeviceSocketAccess(`http://${c.address}${c.videoProfile?.socketPath ?? '/api/websocket'}`, door.ctx, c.id);
   }
 
+  private noteKeyAnswer(c: PageConnection, refused: boolean): void {
+    const target = savedKeyTarget(c);
+    if (!target) return;
+    const keyId = savedKeyId(target.service, target.address);
+    if (this.refusedKeys.has(keyId) === refused) return;
+    if (refused) this.refusedKeys.add(keyId); else this.refusedKeys.delete(keyId);
+    this.schedule();
+  }
+
   private noteFreshness(id: string, succeeded: boolean): void {
     const prev = this.freshness.get(id) ?? { at: null, failed: false };
     const next: PageRefreshState = succeeded ? { at: new Date().toISOString(), failed: false } : { at: prev.at, failed: true };
     if (prev.at === next.at && prev.failed === next.failed) return;
     this.freshness.set(id, next);
+    if (succeeded) this.refreshTimes.changed();
     this.schedule();
   }
 
@@ -782,6 +805,7 @@ class PagesService {
   }
 
   stop(): void {
+    void this.refreshTimes.flush();
     this.programs.stopAll();
     this.sockets.closeAll();
     this.videos.closeAll();

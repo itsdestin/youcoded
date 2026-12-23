@@ -21,15 +21,18 @@ export function PageCodeChanged({ page }: { page: PageSummary }) {
 
   return (
     <span
-      className="flex items-center gap-1 shrink-0 text-xs font-normal text-fg-muted"
+      // It gives up its words long before the page's name does (ScreenBand).
+      className="flex items-center gap-1 min-w-0 shrink-[20] text-xs font-normal text-fg-muted"
       data-page-code-changed
       style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
     >
       <span aria-hidden="true" className="text-fg-faint">·</span>
-      <Tooltip text="Its connections are the same, so it still reaches only what you allowed." placement="bottom">
-        <span className="max-sm:hidden">Code changed since you allowed this</span>
+      <Tooltip text="Code changed since you allowed this. Its connections are the same, so it still reaches only what you allowed." placement="bottom">
+        <span className="min-w-0 truncate">
+          <span className="max-lg:hidden">Code changed since you allowed this</span>
+          <span className="lg:hidden">Code changed</span>
+        </span>
       </Tooltip>
-      <span className="sm:hidden">Code changed</span>
       <CloseButton onClick={() => { void dismiss(); }} label="Dismiss the code-changed note" className="w-6 h-6" />
     </span>
   );
