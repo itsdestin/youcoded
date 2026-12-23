@@ -149,7 +149,7 @@ describe('failures, as a phone and a window see them', () => {
 describe('a local-engine download or install starts once, from whichever door asked', () => {
   it('download, resume, add-vision, install and restart each make exactly one call', async () => {
     const mm = { download: vi.fn(async () => ({ downloadId: 'd' })), resume: vi.fn(async () => ({ downloadId: 'd' })), addVision: vi.fn(async () => ({ downloadId: 'd' })) };
-    const em = { install: vi.fn(async () => {}), restart: vi.fn(async () => {}), status: vi.fn(() => ({ state: 'running' })) };
+    const em = { install: vi.fn(async () => {}), restart: vi.fn(async () => {}), status: vi.fn(() => ({ state: 'running' })), registryHook: () => ({ installed: () => true }) };
     const rt: any = { modelManager: mm, engineManager: em };
     for (const run of [(n: string, p: unknown) => call(n, p, desktopCtx(rt)), (n: string, p: unknown) => serve(n, p, phoneCtx(rt))]) {
       await run('models:download', { repo: 'r', quant: { file: 'f' } });
@@ -287,5 +287,31 @@ describe('provider:catalog carries the Antigravity rows', () => {
     const broken = { savedModels: async () => { throw new Error('x'); }, status: () => ({ state: 'unknown', at: 0 }) };
     const rows: any[] = await call('provider:catalog', undefined, desktopCtx(runtime(broken)));
     expect(rows.map((r) => r.label)).toEqual(['AB', 'Antigravity']);
+  });
+});
+
+// A model downloaded with no engine cannot be picked anywhere, and nothing said why.
+describe('Download brings the engine with it', () => {
+  const runtime = (installed: boolean, download = vi.fn(async () => ({ downloadId: 'd' }))) => {
+    const install = vi.fn(async () => { installed = true; });
+    return { install, rt: { modelManager: { download, resume: download }, engineManager: { registryHook: () => ({ installed: () => installed }), install } } as any };
+  };
+
+  it.each([['models:download', { repo: 'a/b', quant: {} }], ['models:resume', { modelId: 'm' }]] as const)('%s with no engine installs it', async (name, payload) => {
+    const { rt, install } = runtime(false);
+    expect(await call(name, payload, desktopCtx(rt))).toEqual({ downloadId: 'd' });
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
+  it('an engine already there is left alone', async () => {
+    const { rt, install } = runtime(true);
+    await call('models:download', { repo: 'a/b', quant: {} }, desktopCtx(rt));
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it('a refused download fetches nothing', async () => {
+    const { rt, install } = runtime(false, vi.fn(async () => { throw new Error('Not enough disk space.'); }));
+    await expect(call('models:download', { repo: 'a/b', quant: {} }, desktopCtx(rt))).rejects.toThrow('disk space');
+    expect(install).not.toHaveBeenCalled();
   });
 });
