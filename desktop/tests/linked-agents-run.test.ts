@@ -116,6 +116,15 @@ describe('the agent asking to do something', () => {
   });
 });
 
+describe('the crash backstop', () => {
+  it.skipIf(process.platform === 'win32')('notes the agent’s process group for the hand-off and clears it at the end', async () => {
+    const seen: string[] = [];
+    const r = rig('ok', { groups: { record: async (pid) => { seen.push(`record ${pid}`); }, remove: async (pid) => { seen.push(`remove ${pid}`); } } });
+    await r.start();
+    expect(seen).toEqual([expect.stringMatching(/^record \d+$/), seen[0]?.replace('record', 'remove')]);
+  });
+});
+
 describe('a hand-off that fails', () => {
   it('says it is not signed in, with the agent’s own words', async () => {
     const r = rig('auth');

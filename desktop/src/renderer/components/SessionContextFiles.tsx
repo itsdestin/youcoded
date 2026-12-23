@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, ErrorState, SettingRow } from './ui';
 import type { SessionContextFile } from '../../shared/types';
+import type { SkippedImport, SkippedImportReason } from '../../shared/project-instruction-summary';
 
 // The pop-up's rows for the every-project file and for what `.claude` folders hold (card #255).
 
@@ -93,3 +94,25 @@ export function FileRow({ file, title, description, openFile }: {
 
 export const ruleWhen = (f: SessionContextFile) =>
   (f.when ? `Read when it works on files matching ${f.when}` : 'Read before every chat');
+
+const WHY_SKIPPED: Record<SkippedImportReason, string> = {
+  outside: 'it is outside this project’s folder',
+  private: 'it can hold passwords or keys',
+  missing: 'there is no such file',
+  'too-deep': 'it is more than four imports deep',
+  'too-big': 'the file is too large',
+  'not-text': 'it is not a text file',
+  limit: 'too many imports',
+  unreadable: 'it couldn’t be read',
+};
+
+/** The `@` lines a file asked for and did not get, one row each, under that file. */
+export function SkippedImports({ skipped }: { skipped?: SkippedImport[] }) {
+  return (
+    <>
+      {skipped?.map((s) => (
+        <SettingRow key={s.path} variant="item" title={s.path.split(/[\\/]/).pop()} description={`Not imported: ${WHY_SKIPPED[s.reason]}`} />
+      ))}
+    </>
+  );
+}
