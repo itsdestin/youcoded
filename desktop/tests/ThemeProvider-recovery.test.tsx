@@ -93,6 +93,36 @@ it('a theme folder removed while the app is open leaves the list, and the look f
   expect(view.result.current.theme).not.toBe('mine');
 });
 
+// A phone is told "Theme not found" as an ordinary answer, and gets null when no answer came at all.
+const asPhone = () => {
+  (window as any).claude.theme.readFile = async (slug: string) =>
+    (installed.includes(slug) ? theme(slug) : { ok: false, error: 'Theme not found' });
+};
+
+it('a removed theme leaves the list on a phone too', async () => {
+  installed = ['mine', 'other']; asPhone();
+  storage.set('youcoded-theme', 'mine');
+  const view = await mount();
+  installed = ['mine'];
+  await pushReload('other');
+  await flush();
+  expect(view.result.current.allThemes.some((t) => t.slug === 'other')).toBe(false);
+});
+
+it('a phone that loses the computer mid-reload removes nothing and changes no choice', async () => {
+  installed = ['mine']; asPhone();
+  storage.set('youcoded-theme', 'mine');
+  const view = await mount();
+  // What the phone's page does with a dropped connection: the read answers null, the list answers empty.
+  (window as any).claude.theme.readFile = async () => null;
+  (window as any).claude.theme.list = async () => [];
+  await pushReload('mine');
+  await flush();
+  expect(view.result.current.allThemes.some((t) => t.slug === 'mine')).toBe(true);
+  expect(view.result.current.theme).toBe('mine');
+  expect(themeWrites()).toEqual([]);
+});
+
 // Chromium keeps the picture it already has for an address (seen: no second request), so a replaced
 // wallpaper needs a new one.
 it('a hot reload gives the theme\'s pictures a new address, which a later full reload keeps', async () => {
@@ -107,16 +137,4 @@ it('a hot reload gives the theme\'s pictures a new address, which a later full r
   expect(url()).toBe('theme-asset://pic/assets/wall.png?v=1');
   await act(async () => { await view.result.current.reloadUserThemes(); });
   expect(url()).toBe('theme-asset://pic/assets/wall.png?v=1');
-});
-
-// A phone's readFile answers a theme that is gone with null or {ok:false}; it does not reject like the desktop's.
-it('a removed theme leaves a phone\'s list too', async () => {
-  installed = ['mine', 'other'];
-  storage.set('youcoded-theme', 'mine');
-  const desktopRead = (window as any).claude.theme.readFile;
-  (window as any).claude.theme.readFile = async (slug: string) => (installed.includes(slug) ? desktopRead(slug) : { ok: false, error: 'Theme not found' });
-  const view = await mount();
-  installed = ['mine'];
-  await pushReload('other');
-  expect(view.result.current.allThemes.some((t) => t.slug === 'other')).toBe(false);
 });

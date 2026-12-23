@@ -25,6 +25,16 @@ export function useRemoteSaves<C extends { enabled?: boolean }>(
     }, noSnap, () => { void toggleEnabled(); });
   }, [run, setConfig, setEnableError]);
 
+  // Switches the server on, or starts one that is switched on but never bound. Its own notice: it is pressed far from the switch.
+  const turnOn = useCallback(async () => {
+    setEnableError('');
+    await run('turnOn', 'the remote access setting', async () => {
+      const updated = await (window as any).claude.remote.setConfig({ enabled: true });
+      if (updated?.error) setEnableError(String(updated.error));
+      setConfig((prev) => (prev ? { ...prev, ...updated } : prev));
+    }, noSnap, () => { void turnOn(); });
+  }, [run, setConfig, setEnableError]);
+
   const setKeepAwake = useCallback(async (hours: number) => {
     await run('keepAwake', 'the keep awake setting', async () => {
       const updated = await (window as any).claude.remote.setConfig({ keepAwakeHours: hours });
@@ -32,7 +42,7 @@ export function useRemoteSaves<C extends { enabled?: boolean }>(
     }, noSnap, () => { void setKeepAwake(hours); });
   }, [run, setConfig]);
 
-  return { toggleEnabled, setKeepAwake, enabledNotice: notice('enabled', 'mt-1'), keepAwakeNotice: notice('keepAwake', 'mt-2') };
+  return { toggleEnabled, turnOn, turnOnNotice: notice('turnOn', 'mt-1'), setKeepAwake, enabledNotice: notice('enabled', 'mt-1'), keepAwakeNotice: notice('keepAwake', 'mt-2') };
 }
 
 /** Cleared on the next try, on an edit and on close. */

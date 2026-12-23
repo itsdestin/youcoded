@@ -298,7 +298,7 @@ export function registerIpcHandlers(
   };
 
   // --- Theme file watcher ---
-  // The watcher tells this computer's windows; phones are told of removals only, so their list drops the theme.
+  // Phones and remote browsers have no window here; without the broadcast a removed theme stays in their list.
   const stopThemeWatcher = watchThemes((slug) => remoteServer?.broadcast({ type: IPC.THEME_RELOAD, payload: { slug } }));
 
   // The channels are table entries; the theme favourites and window controls act on objects built here.

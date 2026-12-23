@@ -1182,8 +1182,8 @@ pre.yc-code code {
    twice). The drawer behind is opaque, so nothing is lost. Not for marketplace cards, whose wallpaper blur shows.
    (0,3,0) beats theme-engine's injected rule. Guard: tests/drawer-card-glass.test.ts. */
 [data-wallpaper] .command-drawer .layer-surface {
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* Scroll strip without a scrollbar. */
@@ -1254,8 +1254,8 @@ pre.yc-code code {
 [data-input-style="minimal"] .input-bar-container {
   border-top: none;
   background: transparent !important;
-  backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 [data-input-style="terminal"] .input-bar-container {
@@ -1396,7 +1396,7 @@ html[data-phone-swipe] :is(.screen-view, .phone-page-shell, [data-swipe-away]) *
    copy (painted once; no backdrop-filter on phone pages). Must be a stacking context. !important so layouts and the
    theme engine cannot make tabs differ. ── */
 .phone-page, [data-chrome-style] .screen-view.phone-page { background-color: var(--panel) !important; }
-.phone-page, .phone-page::before { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.phone-page, .phone-page::before { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 /* Veil over the backdrop; phone pages only. */
 .phone-page-veil { display: none; }
 .phone-page .phone-page-veil { display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none; background-color: color-mix(in srgb, var(--panel) 58%, transparent); }
@@ -1404,7 +1404,7 @@ html[data-phone-swipe] :is(.screen-view, .phone-page-shell, [data-swipe-away]) *
 /* The tab bar has no fill, so Marketplace and Library end above it too. */
 .phone-page:has(> .phone-place-foot--floating) { padding-bottom: var(--place-foot-h, 0px); }
 /* The drawer paints nothing: the shell is the page. */
-.phone-page .settings-drawer { background-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.phone-page .settings-drawer { background-color: transparent !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 /* Tab switches swap in place with no slide (the attribute lasts only for the switch). */
 html[data-phone-tab] .session-menu,
 html[data-phone-tab] .screen-view { animation: none !important; }
@@ -1694,8 +1694,8 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
    --top-chrome-bottom / --bottom-chrome-height that others read. The donut is collapsed instead. */
 [data-chrome-style='float'] .chrome-glass {
   background-color: transparent !important;
-  backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   clip-path: polygon(0 0, 100% 0, 100% 0, 0 0);
 }
 

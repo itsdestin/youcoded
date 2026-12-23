@@ -21,8 +21,10 @@ const FAILED_AT: Record<DevSetupStep, string> = {
  */
 export type ContributionHandover = { title: string; kind: 'bug' | 'feature'; initialInput: string; onStarted: () => void };
 
-export function ContributePopup({ open, onClose, handover, screen = 'settings/development/contribute' }: {
+export function ContributePopup({ open, onClose, handover, onChatStarted, screen = 'settings/development/contribute' }: {
   open: boolean; onClose: () => void; handover?: ContributionHandover;
+  /** A new conversation opened from here. */
+  onChatStarted?: () => void;
   /** Opened from a ticket, this is the ticket flow's next step, so the photo-only build marks it
    *  as the ticket screen's state (screens/settings.ts). */
   screen?: string;
@@ -88,6 +90,7 @@ export function ContributePopup({ open, onClose, handover, screen = 'settings/de
     try {
       await window.claude.dev.openSessionIn(handover ? { cwd: at, initialInput: handover.initialInput } : { cwd: at });
       if (handover) { void window.claude.dev.clearSetupStatus?.().catch(() => {}); handover.onStarted(); return; }
+      onChatStarted?.();
       dismiss();
     } catch (e: unknown) {
       // Its own phase: 'failed' would retry setup and clone a second ~1GB workspace.
