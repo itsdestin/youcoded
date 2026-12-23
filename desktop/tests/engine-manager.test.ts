@@ -95,10 +95,9 @@ describe('EngineManager — on a temp home', () => {
     userData = path.join(root, 'userData');
     home = new NativeHome(root);
   });
-  // WHY maxRetries: a background write the manager started (drive scans, status
-  // files) can land after the test ends; a bare rmSync then throws ENOTEMPTY into
-  // a passing test under load (test-suite-hygiene → teardown retries).
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }));
+  // WHY async: the manager saves what it saw on a drive without being awaited. rmSync blocks that write
+  // while it retries, and can give up with ENOTEMPTY on a slow machine (test-suite-hygiene → teardown retries).
+  afterEach(() => fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }));
 
   /** Plant a fake usable install so status()/hook tests need no download. */
   function plantInstall(backend = 'cpu') {
