@@ -239,6 +239,12 @@ describe('an address the person typed that did not load', () => {
     ['net::ERR_NAME_NOT_RESOLVED at https://shop.example/x', 'That address wasn\'t found. Check the spelling.'],
     ['net::ERR_INTERNET_DISCONNECTED', 'This computer isn\'t connected to the internet.'],
     ['net::ERR_CONNECTION_REFUSED', 'The site refused the connection.'],
+    ['net::ERR_CERT_AUTHORITY_INVALID', 'The site\'s security certificate can\'t be trusted, so it wasn\'t opened.'],
+    ['net::ERR_SSL_PROTOCOL_ERROR', 'A secure connection to the site couldn\'t be made.'],
+    ['net::ERR_CONNECTION_TIMED_OUT', 'The site took too long to answer. Try again.'],
+    ['net::ERR_CONNECTION_RESET', 'The connection to the site was cut off. Try again.'],
+    ['net::ERR_EMPTY_RESPONSE', 'The connection to the site was cut off. Try again.'],
+    ['net::ERR_TOO_MANY_REDIRECTS', 'The site kept redirecting in a loop, so it never loaded.'],
     ['net::ERR_SOMETHING_NEW', 'That page couldn\'t be opened.'],
   ])('%s is said in plain words and the tab stops spinning', async (error, words) => {
     const { result, loading } = await open(error);

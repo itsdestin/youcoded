@@ -818,6 +818,11 @@ export function personLoadError(err: unknown): string | null {
   if (/ERR_NAME_NOT_RESOLVED/.test(m)) return 'That address wasn\'t found. Check the spelling.';
   if (/ERR_INTERNET_DISCONNECTED/.test(m)) return 'This computer isn\'t connected to the internet.';
   if (/ERR_CONNECTION_REFUSED/.test(m)) return 'The site refused the connection.';
+  if (/ERR_CERT_/.test(m)) return 'The site\'s security certificate can\'t be trusted, so it wasn\'t opened.';
+  if (/ERR_SSL_/.test(m)) return 'A secure connection to the site couldn\'t be made.';
+  if (/ERR_(CONNECTION_)?TIMED_OUT/.test(m)) return 'The site took too long to answer. Try again.';
+  if (/ERR_(CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE)/.test(m)) return 'The connection to the site was cut off. Try again.';
+  if (/ERR_TOO_MANY_REDIRECTS/.test(m)) return 'The site kept redirecting in a loop, so it never loaded.';
   return 'That page couldn\'t be opened.';
 }
 
