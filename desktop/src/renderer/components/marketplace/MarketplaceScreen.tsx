@@ -655,7 +655,7 @@ export default function MarketplaceScreen({
                   message="Nothing matches those filters."
                   action={{ label: "Clear filters", onClick: () => setFilter(emptyFilter()) }}
                   // Keeps the second button beside the first when one follows.
-                  className={onAskAssistant && filter.query.trim() ? 'pb-0' : ''}
+                  className={onAskAssistant && filter.query.trim() ? 'pb-2' : ''}
                 />
                 {onAskAssistant && filter.query.trim() && (
                   <div className="flex justify-center">
