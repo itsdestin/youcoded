@@ -163,6 +163,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/context#size-phone', 'dialog', 'narrow'), session: 'wb-2', params: { contextSize: 'medium' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat/context#about', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: [{ do: 'click', target: { role: 'button', label: 'What is this?' } }] },
   { ...chat('chat/announcement', 'dialog'), params: { announcement: '1' } },
+  // a file attached to a message, on a screen with no app of its own to open it: a phone browser (with Download) and the Android app
+  { ...chat('chat/attached-file#browser', 'dialog'), params: { connection: 'remote' }, viewport: { width: 390, height: 844 }, mark: 'chat/attached-file' },
+  { ...chat('chat/attached-file#browser-wide', 'dialog'), params: { connection: 'remote' }, mark: 'chat/attached-file' },
+  { ...chat('chat/attached-file#android', 'dialog'), params: { platform: 'android' }, viewport: { width: 390, height: 844 }, mark: 'chat/attached-file' },
   chat('chat/quick-chips', 'dialog'),
   chat('chat/quick-chips/edit', 'dialog'),
   chat('chat/quick-chips/add', 'dialog'),

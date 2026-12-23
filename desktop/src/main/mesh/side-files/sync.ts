@@ -106,6 +106,8 @@ export class SideFiles {
   /** one queue per chat: whatever writes its files or its note takes a turn */
   readonly #queues = new Map<string, Promise<unknown>>();
   readonly #cleaned = new Set<string>();
+  /** chats whose attached files are being fetched now */
+  readonly #arriving = new Map<string, Promise<void>>();
   /** chats whose program is about to start */
   readonly #starting = new Map<string, number>();
   #turn: Promise<unknown> = Promise.resolve();
@@ -236,8 +238,23 @@ export class SideFiles {
     return total;
   }
   /** This device's copy of a file attached under the path `recorded` (as a saved chat names it). `chats`: the ids the chat may be kept under; no other chat's copy is then offered.
-   *  `at`: the message's time: the version attached then. Null when there is none here, or that version was not kept. */
-  async attachment(recorded: string, o: { chats?: string[]; at?: number } = {}): Promise<string | null> {
+   *  `at`: the message's time: the version attached then. Null when there is none here, or that version was not kept.
+   *  `waitMs`: while the chat's files are being fetched, wait this long for that version; `'arriving'` when they still are. */
+  async attachment(recorded: string, o: { chats?: string[]; at?: number; waitMs?: number } = {}): Promise<string | null> {
+    const coming = o.waitMs === undefined ? [] : (o.chats ?? []).flatMap((c) => this.#arriving.get(c) ?? []);
+    if (coming.length) {
+      const now = await this.#pick(recorded, o);
+      // a copy of that very moment needs no waiting; anything else may be an older version with the right one on its way
+      if (now?.kept && (o.at === undefined || Math.abs(now.at - o.at) <= 10_000)) return now.file;
+      let timer: NodeJS.Timeout | undefined;
+      const late = await Promise.race([Promise.all(coming).then(() => false), new Promise<boolean>((r) => { timer = setTimeout(() => r(true), o.waitMs); })]);
+      clearTimeout(timer);
+      if (late) return 'arriving';
+    }
+    const pick = await this.#pick(recorded, o);
+    return pick?.kept ? pick.file : null;
+  }
+  async #pick(recorded: string, o: { chats?: string[]; at?: number }): Promise<{ file: string; at: number; kept: boolean } | undefined> {
     const root = path.join(this.#o.dir, 'files'); const folder = attachmentFolder(recorded);
     const found: Array<{ file: string; at: number; kept: boolean }> = [];
     for (const dir of o.chats ? o.chats.map((c) => this.#mirror(c)) : (await entries(root)).map((e) => path.join(root, e.name))) {
@@ -250,20 +267,23 @@ export class SideFiles {
     found.sort((a, b) => a.at - b.at || Number(a.kept) - Number(b.kept));
     // the last one attached before the message was recorded (a few seconds later is still that message's), else the first after it
     const before = o.at === undefined ? found : found.filter((v) => v.at <= o.at! + 10_000);
-    const pick = before.at(-1) ?? found[0];
-    return pick?.kept ? pick.file : null;
+    return before.at(-1) ?? found[0];
   }
   /** Where the files attached to this chat are kept: the one folder the assistant may read without asking. */
   attachmentDir(chat: string): string { return path.join(this.#mirror(chat), 'att'); }
   /** A saved chat was opened to be read: take its attached files (not the rest of its side files) from whoever has them. Never rejects. */
-  async fetchAttached(chat: string): Promise<void> {
-    this.#waiting++;
-    await this.#inTurn(async () => {
+  fetchAttached(chat: string): Promise<void> {
+    const running = this.#arriving.get(chat); if (running) return running;
+    // WHY the background work gives way: a person is reading this chat now
+    this.#background?.abort(); this.#waiting++;
+    const done = this.#inTurn(async () => {
       const [c] = await this.#o.chats([chat]); const id = splitChatId(chat); if (!c || !id) return;
       for (const from of new Set([c.host, this.#o.superHost(), ...(c.before ?? [])])) {
         if (from && from !== this.#o.self && this.#o.online(from)) await this.#takeAttached(chat, id, from);
       }
-    }).catch((e) => this.#failed('side-attached-fetch-failed', e)).finally(() => { this.#waiting--; });
+    }).catch((e) => this.#failed('side-attached-fetch-failed', e)).finally(() => { this.#waiting--; this.#arriving.delete(chat); });
+    this.#arriving.set(chat, done);
+    return done;
   }
   async #takeAttached(chat: string, id: { runtime: RuntimeKind; id: string }, from: string): Promise<void> {
     const signal = this.#stop.signal; const here = this.#chat(chat);
