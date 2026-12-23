@@ -9,6 +9,9 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
     expect(c.details).toBe('Overloaded (provider error 529)');
     expect(c.actions).toEqual(['switch-model', 'try-again']);
     expect(errorCardCopy('temporary', 'network', 'Cannot connect to API: getaddrinfo EAI_AGAIN', 'openai')!.line).toContain("Couldn't reach OpenAI");
+    // The app has already checked that the internet works before this card can show (an offline computer
+    // gets the No internet card), so the line never sends the person to check it.
+    expect(errorCardCopy('temporary', 'network', '', 'openai')!.line).toBe("Couldn't reach OpenAI. The app tried again for about a minute.");
   });
 
   it('a reply cut off before it finished says so, without claiming a minute of retries', () => {
