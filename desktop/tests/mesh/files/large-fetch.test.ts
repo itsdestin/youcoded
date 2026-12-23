@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { FilesWorld, listFiles } from './world';
 
-const world = async (names = ['A', 'B']): Promise<FilesWorld> => { const w = new FilesWorld(names, { extra: { largeFileBytes: 4000 } }); await w.all(); w.write(names[0], 'seed.txt', 's\n'); await w.quiesce(); return w; };
+const world = async (names = ['A', 'B'], autoLarge = true): Promise<FilesWorld> => { const w = new FilesWorld(names, { autoLarge, extra: { largeFileBytes: 4000 } }); await w.all(); w.write(names[0], 'seed.txt', 's\n'); await w.quiesce(); return w; };
 const file = (w: FilesWorld, n: string, rel: string): string => path.join(w.devs.get(n)!.root, rel);
 const has = (w: FilesWorld, n: string, rel: string, b: Buffer): boolean => { try { return fs.readFileSync(file(w, n, rel)).equals(b); } catch { return false; } };
 const big = (): Buffer => randomBytes(2_000_000);
@@ -82,4 +82,77 @@ describe('fetching a large file', () => {
     const { createHash } = await import('crypto');
     expect(await w.devs.get('A')!.project.largePiece(createHash('sha256').update('p'.repeat(100)).digest('hex'), 0, 100)).toBeNull();
   }, 600_000);
+});
+
+describe('files that are not here, as the person handles them', () => {
+  const phone = (): Promise<FilesWorld> => world(['A', 'B'], false);   // neither fetches by itself; A is where the files are made
+  const rows = async (w: FilesWorld): Promise<string[]> => { const t = w.devs.get('B')!.transport.large; await t.refresh('p1'); return t.rows('p1').rows.map((r) => `${r.path} ${r.state}`); };
+
+  it('a folder renamed on the phone takes the files it does not have yet along; nothing is deleted or sent again', async () => {
+    const w = await phone(); const v = big();
+    w.write('A', 'docs/a.txt', 'small\n'); w.write('A', 'docs/in/b.txt', 'two\n'); fs.writeFileSync(file(w, 'A', 'docs/v.mp4'), v);
+    await sync(w);
+    expect(await rows(w)).toEqual(['docs/v.mp4 not-here']);
+    const sent = vi.spyOn(w.devs.get('B')!.project, 'largePiece');
+    fs.renameSync(file(w, 'B', 'docs'), file(w, 'B', 'papers'));
+    await sync(w);
+    expect(listFiles(w.devs.get('A')!.root).sort()).toEqual(['papers/a.txt', 'papers/in/b.txt', 'papers/v.mp4', 'seed.txt']);
+    expect(has(w, 'A', 'papers/v.mp4', v)).toBe(true);
+    expect(await rows(w)).toEqual(['papers/v.mp4 not-here']);
+    expect(sent).not.toHaveBeenCalled();
+  }, 900_000);
+
+  for (const at of ['large:follow-waiting', 'large:follow-added', 'large:follow-removed']) {
+    it(`a stop at ${at} while following a renamed folder loses nothing`, async () => {
+      const w = await phone(); const v = big();
+      w.write('A', 'docs/a.txt', 'small\n'); fs.writeFileSync(file(w, 'A', 'docs/v.mp4'), v);
+      await sync(w);
+      let stopped = false;
+      await w.device('B', { crash: (p) => { if (p === at && !stopped) { stopped = true; throw new Error('stopped here'); } } });
+      await sync(w);
+      fs.renameSync(file(w, 'B', 'docs'), file(w, 'B', 'papers'));
+      await w.devs.get('B')!.project.pump().catch(() => undefined);
+      expect(stopped).toBe(true);
+      await w.device('B'); await sync(w);
+      expect(listFiles(w.devs.get('A')!.root).sort()).toEqual(['papers/a.txt', 'papers/v.mp4', 'seed.txt']);
+      expect(has(w, 'A', 'papers/v.mp4', v)).toBe(true);
+    }, 900_000);
+  }
+
+  it('a folder whose files went to different places leaves the missing file where it was', async () => {
+    const w = await phone(); const v = big();
+    w.write('A', 'docs/a.txt', 'small\n'); w.write('A', 'docs/b.txt', 'two\n'); fs.writeFileSync(file(w, 'A', 'docs/v.mp4'), v);
+    await sync(w);
+    fs.mkdirSync(file(w, 'B', 'x')); fs.mkdirSync(file(w, 'B', 'y'));
+    fs.renameSync(file(w, 'B', 'docs/a.txt'), file(w, 'B', 'x/a.txt')); fs.renameSync(file(w, 'B', 'docs/b.txt'), file(w, 'B', 'y/b.txt')); fs.rmdirSync(file(w, 'B', 'docs'));
+    await sync(w);
+    expect(await rows(w)).toEqual(['docs/v.mp4 not-here']);
+    expect(has(w, 'A', 'docs/v.mp4', v)).toBe(true);
+  }, 900_000);
+
+  it('deleting a file the phone does not have deletes it everywhere, and it stays deleted after a restart', async () => {
+    const w = await phone(); const v = big();
+    fs.writeFileSync(file(w, 'A', 'v.mp4'), v); await sync(w);
+    expect(await w.devs.get('B')!.project.deleteMissing('v.mp4')).toBe(true);
+    await sync(w);
+    expect(fs.existsSync(file(w, 'A', 'v.mp4'))).toBe(false);
+    await w.device('B'); await sync(w);
+    expect(w.files('B')).toEqual(w.files('A'));
+    expect(fs.existsSync(file(w, 'A', 'v.mp4'))).toBe(false);
+    expect(await w.devs.get('B')!.project.deleteMissing('seed.txt')).toBe(false);
+  }, 900_000);
+
+  it('stop means stop: nothing starts again by itself, and asking again goes on from there', async () => {
+    const w = await world(); const v = randomBytes(12_000_000);
+    const t = w.devs.get('B')!.transport.large;
+    fs.writeFileSync(file(w, 'A', 'v.mp4'), v);
+    await until(w, () => (t.rows('p1').rows[0]?.done ?? 0) > 2_000_000);
+    expect(await t.stopOne('p1', 'v.mp4')).toBe(true);
+    for (let i = 0; i < 40; i++) { await w.step(); await w.deliver(); }
+    t.retry(); await t.idle();
+    expect(t.rows('p1').rows[0]).toMatchObject({ state: 'not-here' });
+    expect(fs.existsSync(file(w, 'B', 'v.mp4'))).toBe(false);
+    await t.get('p1', 'v.mp4');
+    await until(w, () => has(w, 'B', 'v.mp4', v));
+  }, 900_000);
 });

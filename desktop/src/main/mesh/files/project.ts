@@ -470,6 +470,7 @@ export class MeshProject {
     await this.writeHeld();
     await this.retryTrash();
     if (this.o.largeFileBytes !== undefined) {
+      await this.followMoves(before);
       await this.large.prepare(before, new Set(Object.keys(this.state.held ?? {})), new Set(this.unsettledFn ? await this.unsettledFn() : []));
       if (this.large.noted.size) await this.markNotes();
     }
@@ -520,7 +521,7 @@ export class MeshProject {
   private async fileIs(rel: string, oid: string): Promise<boolean> {
     const full = path.join(this.root, rel);
     const note = await this.hist.notes.of(oid);
-    if (!note) return (await this.blobIdOfFile(full)) === oid;
+    if (!note) return !!(await this.lstatOrNull(full))?.isFile() && (await this.blobIdOfFile(full)) === oid;
     const st = await this.lstatOrNull(full);
     return !!st?.isFile() && st.size === note.size && (await this.large.fingerprintOf(rel, st)) === note.sha;
   }
@@ -536,6 +537,71 @@ export class MeshProject {
   // ---- large files: what waits, what can be served, putting an arrived one in place (files/large-fetch.ts drives these) -------------------------------------
   get largeDir(): string { return path.join(this.meshDir, 'large'); }
   private async headNotes(): Promise<Awaited<ReturnType<LargeStage['notesOf']>>> { const head = await this.head(); return head ? this.large.notesOf(head) : new Map(); }
+  /** Delete a file that has not arrived here, as the person asked: the next round records it for every device. False: it is not one that is waiting. */
+  async deleteMissing(rel: string): Promise<boolean> {
+    const done = await this.serial(async () => {
+      await this.loadState();
+      const held = { ...this.state.held };
+      if (held[rel]?.why !== 'arriving' || await this.lstatOrNull(path.join(this.root, rel))) return false;
+      await this.here.add(rel); await this.here.save();   // the person's word stands in for having seen it here (files/here.ts)
+      await this.sgit.run(['update-index', '--force-remove', '--', rel]);
+      delete held[rel];
+      await this.saveHeld(held);
+      return true;
+    });
+    if (done) { await this.pump(); this.o.onArriving?.(this.o.projectId); }
+    return done;
+  }
+
+  /** A folder was renamed or moved outside the app: the files waiting under its old name follow it, when every file that WAS here under it is now under one new folder. Anything less and they stay. */
+  private async followMoves(head: string | null): Promise<void> {
+    const arriving = Object.entries(this.state.held ?? {}).filter(([, h]) => h.why === 'arriving');
+    if (!head || !arriving.length) return;
+    const gone = new Map<string, string[]>();   // the outermost folder that no longer exists -> waiting paths under it
+    for (const [p] of arriving) {
+      const parts = p.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        const dir = parts.slice(0, i).join('/');
+        if (await this.lstatOrNull(path.join(this.root, dir))) continue;
+        gone.set(dir, [...(gone.get(dir) ?? []), p]); break;
+      }
+    }
+    if (!gone.size) return;
+    const tracked = await this.entriesOf(head); const notes = await this.large.notesOf(head);
+    let fresh: string[] | null = null;
+    for (const [dir, waiting] of gone) {
+      const under = [...tracked].filter(([p]) => p.startsWith(`${dir}/`) && !waiting.includes(p) && this.state.held?.[p] === undefined);
+      if (!under.length) continue;   // nothing of it was ever here: there is nothing to tell where it went
+      fresh ??= (await this.sgit.run(['ls-files', '--others', '--exclude-standard', '-z'], { workTree: this.root })).out.split('\0').filter(Boolean);
+      const first = under[0][0].slice(dir.length);   // "/a/b"
+      const found: string[] = [];
+      for (const c of fresh.filter((f) => f.endsWith(first))) {
+        const to = c.slice(0, -first.length);
+        if (!to || [...tracked.keys()].some((p) => p.startsWith(`${to}/`))) continue;
+        let all = true;
+        for (const [p, oid] of under) if (!(await this.fileIs(`${to}${p.slice(dir.length)}`, oid))) { all = false; break; }
+        if (all) found.push(to);
+      }
+      if (found.length !== 1) continue;
+      const to = found[0]; const held = { ...this.state.held };
+      for (const p of waiting) {
+        const n = notes.get(p); const at = `${to}${p.slice(dir.length)}`;
+        if (!n || tracked.has(at) || this.neverHere(at) || await this.cannotTouch(at)) continue;
+        // an older version that was here moved with the folder; anything else at the new name is left alone, and so is the note
+        if (await this.lstatOrNull(path.join(this.root, at)) && !(held[p].base && await this.fileIs(at, held[p].base))) continue;
+        // WHY this order: stopped anywhere, both names are still waiting and the round simply does it again; the old name goes last
+        await this.here.add(p); await this.here.save();
+        held[at] = held[p]; await this.saveHeld(held);
+        this.o.crash?.('large:follow-waiting');
+        await this.sgit.run(['update-index', '--add', '--cacheinfo', `${n.mode},${n.oid},${at}`]);
+        await this.sgit.run(['update-index', '--skip-worktree', '--', at]);
+        this.o.crash?.('large:follow-added');
+        await this.sgit.run(['update-index', '--force-remove', '--', p]);
+        this.o.crash?.('large:follow-removed');
+        delete held[p]; await this.saveHeld(held);
+      }
+    }
+  }
   largeWanted(): Promise<Array<{ path: string; sha: string; size: number; hasOld: boolean }>> {
     return this.serial(async () => {
       await this.loadState();
@@ -822,13 +888,26 @@ export class MeshProject {
   private heldNow = 0;
   /** The files held back from the last commit as still being written (relative paths). */
   private heldPaths = new Set<string>();
+  /** Unstaging puts a waiting path back as the last commit had it. A note this device has just moved there (followMoves) has no earlier entry to go back to: unstaging would throw it away. */
+  private async heldToUnstage(head: string | null): Promise<string[]> {
+    const held = Object.keys(this.state.held ?? {}); if (!head || !held.length) return held;
+    const committed = await this.entriesOf(head); const out: string[] = [];
+    for (const p of held) {
+      if (!committed.has(p) && this.state.held![p].why === 'arriving') {
+        const oid = (await this.sgit.run(['ls-files', '-s', '-z', '--', p])).out.split(/\s+/)[1];
+        if (oid && await this.hist.notes.of(oid)) continue;
+      }
+      out.push(p);
+    }
+    return out;
+  }
   private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldNow = r.length; this.heldPaths = new Set(r);
     // WHY what is never on disk too, and not only its skip-worktree mark: `add -A` over a shortcut (or a file) standing where its folder was drops the entry, the mark with it, and the absence then read as a deletion
     const head = await this.head();
     // (a file still waiting for the trash is left out only while it is still the deleted version: changed since, it is the person's new file)
     const waiting: string[] = [];
     for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if (await this.stillIs(rel, oid)) waiting.push(rel);
-    return [...r, ...waiting, ...Object.keys(this.state.held ?? {}), ...(head ? await this.notOnDisk(head) : [])];
+    return [...r, ...waiting, ...await this.heldToUnstage(head), ...(head ? await this.notOnDisk(head) : [])];
   }
 
   /** Before ANY write under the project folder: it is there and it is this project's. WHY (fourth live run, E2): a write with "create the folders on the way" brought a renamed-away project folder back to life as a stub holding only hidden bits, which then looked like a different folder and could not be renamed back. */

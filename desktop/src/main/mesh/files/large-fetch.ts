@@ -14,7 +14,7 @@ import { reportFailure } from '../../report-failure';
 export type LargeState = 'not-here' | 'downloading' | 'cant-now' | 'no-room';
 export interface LargeRow { path: string; size: number; state: LargeState; /** bytes here so far */ done: number; /** an older version of the file is here and still opens */ hasOld: boolean; /** with `no-room`: bytes still needed */ need?: number }
 
-interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; state: LargeState; done: number; need?: number }
+interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number }
 interface Active { item: Item; peer: string; asked: Map<number, number>; got: Map<number, Buffer>; wake: () => void; gone: boolean }
 
 export interface LargeOptions {
@@ -57,14 +57,27 @@ export class LargeTransfers {
       let it = this.items.get(k);
       if (!it) {
         const done = await sizeOf(path.join(p.largeDir, `${w.sha}.part`));
-        it = { project: projectId, sha: w.sha, size: w.size, paths: [], hasOld: false, tapped: done !== null, state: 'not-here', done: done ?? 0 };
+        const stopped = (await sizeOf(path.join(p.largeDir, `${w.sha}.stop`))) !== null;
+        it = { project: projectId, sha: w.sha, size: w.size, paths: [], hasOld: false, tapped: done !== null && !stopped, stopped, state: 'not-here', done: done ?? 0 };
         this.items.set(k, it);
       }
       if (!seen.has(k)) { it.paths = []; it.hasOld = false; seen.add(k); }
       it.paths.push(w.path); it.hasOld ||= w.hasOld;
     }
-    for (const [k, it] of this.items) if (it.project === projectId && !seen.has(k)) { this.items.delete(k); await fs.promises.rm(path.join(p.largeDir, `${it.sha}.part`), { force: true }); }
+    for (const [k, it] of this.items) if (it.project === projectId && !seen.has(k)) { this.items.delete(k); await fs.promises.rm(path.join(p.largeDir, `${it.sha}.part`), { force: true }); await fs.promises.rm(path.join(p.largeDir, `${it.sha}.stop`), { force: true }); }
     this.run();
+  }
+  /** Stop fetching this file (and do not start it again by itself) until it is asked for. What has arrived is kept. */
+  async stopOne(projectId: string, rel: string): Promise<boolean> {
+    await this.refresh(projectId);
+    const it = [...this.items.values()].find((i) => i.project === projectId && i.paths.includes(rel));
+    const p = this.o.project(projectId);
+    if (!it || !p) return false;
+    await fs.promises.mkdir(p.largeDir, { recursive: true });
+    await fs.promises.writeFile(path.join(p.largeDir, `${it.sha}.stop`), '');
+    it.stopped = true; it.tapped = false; it.state = 'not-here';
+    this.active?.wake();
+    return true;
   }
   drop(projectId: string): void { for (const [k, it] of this.items) if (it.project === projectId) this.items.delete(k); }
 
@@ -85,7 +98,8 @@ export class LargeTransfers {
     const it = [...this.items.values()].find((i) => i.project === projectId && i.paths.includes(rel));
     const p = this.o.project(projectId);
     if (!it || !p) return false;
-    it.tapped = true;
+    it.tapped = true; it.stopped = false;
+    await fs.promises.rm(path.join(p.largeDir, `${it.sha}.stop`), { force: true });
     // WHY an empty partial now: it is what says "this one was asked for" after a restart
     await ensureDirOne(p.largeDir).catch(() => fs.promises.mkdir(p.largeDir, { recursive: true }));
     await (await fs.promises.open(path.join(p.largeDir, `${it.sha}.part`), 'a')).close();
@@ -101,7 +115,7 @@ export class LargeTransfers {
 
   private run(): void {
     if (this.busy || this.stopped) return;
-    const next = [...this.items.values()].filter((i) => (this.o.auto || i.tapped) && (i.state === 'not-here' || i.state === 'downloading')).sort((a, b) => Number(b.tapped) - Number(a.tapped))[0];
+    const next = [...this.items.values()].filter((i) => (this.o.auto || i.tapped) && !i.stopped && (i.state === 'not-here' || i.state === 'downloading')).sort((a, b) => Number(b.tapped) - Number(a.tapped))[0];
     if (!next) return;
     this.busy = this.download(next).catch((cause) => { next.state = 'cant-now'; reportFailure({ what: 'fetch a large project file (it is tried again)', cause, where: 'mesh.files' }); })
       .finally(() => {
@@ -130,7 +144,7 @@ export class LargeTransfers {
         await (await fs.promises.open(part, 'a')).close();
         await fs.promises.truncate(part, have); it.done = have;
         for (const peer of this.o.peers()) { have = await this.pull(it, peer, part, have); if (have === it.size || this.stopped) break; }
-        if (have !== it.size) { it.state = 'cant-now'; return; }
+        if (have !== it.size) { it.state = it.stopped ? 'not-here' : 'cant-now'; return; }
       }
     }
     it.done = it.size;
@@ -152,7 +166,7 @@ export class LargeTransfers {
     const wait = this.o.pieceWaitMs ?? 30_000;
     let heard = Date.now();
     try {
-      while (write < total && !a.gone && !this.stopped && this.items.get(key(it.project, it.sha)) === it) {
+      while (write < total && !a.gone && !this.stopped && this.items.get(key(it.project, it.sha)) === it && !it.stopped) {
         const window = this.o.link.directTo?.(peer) ? 16 : 6;
         while (ask < total && ask - write < window && this.send(peer, it.project, KIND_LARGE_GET, { project: it.project, sha: it.sha, index: ask })) { a.asked.set(ask, Date.now()); ask++; }
         const piece = a.got.get(write);
