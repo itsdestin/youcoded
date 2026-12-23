@@ -55,7 +55,8 @@ export function composerDisabled(s: { moved: boolean; started: boolean; terminal
 }
 
 /** What the switched-off box says instead of its usual hint. */
-export function composerDisabledReason(s: { moved: boolean; started: boolean; promptWaiting: boolean }): string {
+export function composerDisabledReason(s: { ended?: boolean; moved: boolean; started: boolean; promptWaiting: boolean }): string {
+  if (s.ended) return 'This chat has ended';
   if (s.moved) return 'This chat moved to another device';
   return !s.started && !s.promptWaiting ? 'Starting…' : 'Waiting for approval...';
 }

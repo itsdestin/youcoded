@@ -91,6 +91,22 @@ export function createPageShareMock(search: string = typeof location !== 'undefi
       if (!s) return { ok: true, mode: 'none', unpublished: false, installs: null, ...(start === 'not-yours' && pageId === MONEY ? { notYours: true as const } : {}) };
       return { ok: true, mode: s.mode, url: s.url, version: s.version, installs: s.mode === 'public' && q.get('shareInstalls') !== 'unknown' ? 128 : null, unpublished: s.unpublished };
     },
+    // The marketplace's Pages tab: `?pagesMarket=none|failed|empty|offline`.
+    async browse() {
+      const market = q.get('pagesMarket');
+      if (market === 'failed') return { ok: false as const, code: 'OFFLINE', message: 'The marketplace could not be reached.' };
+      const sample = (id: string, name: string, description: string, owner: string, installs: number) =>
+        ({ id, name, description, owner, version: 1, icon: 'list' as const, installs, connections: [], programs: false });
+      return {
+        ok: true as const, offline: market === 'offline',
+        pages: market === 'none' ? null : market === 'empty' ? [] : [
+          sample('money-4f2a9c', 'Money', 'Track your bills, accounts and due dates in one place.', 'samrivera', 128),
+          sample('meals-a1', 'Meal planner', 'Plan the week’s meals and build the shopping list.', 'jordanlee', 54),
+          sample('habits-b2', 'Habit tracker', 'Tick off what you did today and watch your streaks grow.', 'priyashah', 31),
+          sample('reading-c3', 'Reading list', 'Books to read, books finished and what you thought.', 'mayachen', 12),
+        ],
+      };
+    },
     async listing(pageId) {
       if (q.get('shareListing') === 'none' || shared[pageId]?.mode !== 'public') return { ok: true as const, listing: null };
       return {
