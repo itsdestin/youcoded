@@ -127,6 +127,22 @@ describe('arrow keys on the chat screen', () => {
     expect(scrollBy).not.toHaveBeenCalled();
   });
 
+  // Ctrl+F follows the same cover rule as the arrows.
+  const ctrlF = () => fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+
+  it('Ctrl+F opens find in the chat pane beside an open page', () => {
+    const view = render(pane());
+    act(() => { ctrlF(); });
+    expect(view.container.querySelector('.find-row')).not.toBeNull();
+  });
+
+  it('Ctrl+F stays out of that pane while a popup is open over the page', () => {
+    const view = render(pane());
+    view.rerender(pane(true));
+    act(() => { ctrlF(); });
+    expect(view.container.querySelector('.find-row')).toBeNull();
+  });
+
   it('belong to the list or menu they were aimed at', async () => {
     const view = render(chat(<><div role="listbox"><div role="option" aria-selected="false" data-t="a">x</div></div><button data-t="b">y</button></>));
     await down(view.container.querySelector('[data-t="a"]')!);
