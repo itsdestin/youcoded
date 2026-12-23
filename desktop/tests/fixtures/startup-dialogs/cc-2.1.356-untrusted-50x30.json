@@ -1,0 +1,143 @@
+{
+ "ccVersion": "2.1.356",
+ "scenario": "untrusted",
+ "key": "untrusted-50x30",
+ "folder": "plain",
+ "trusted": false,
+ "args": [],
+ "files": [],
+ "auth": false,
+ "cols": 50,
+ "rows": 30,
+ "capturedAt": "2026-12-23T01:35:58.419Z",
+ "chunks": [
+  {
+   "t": 204,
+   "b64": "GzcbW3IbOBtbPzI1aA=="
+  },
+  {
+   "t": 211,
+   "b64": "G1s/MjVsG1s/MjAwNGgbWz8yMDMxaBtbPzEwMDRo"
+  },
+  {
+   "t": 219,
+   "b64": "DQ0KG1szODsyOzI1NTsxOTM7N23ilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIAbWzM5bQ0NChtbMkcbWzM4OzI7MjU1OzE5Mzs3bRtbMW1UcnVzdBtbOEd0aGlzG1sxM0dmb2xkZXI/G1syMm0bWzM5bQ0NCg0NChtbMkcbWzFtL3RtcC9zdGFydHVwLXVudHJ1c3RlZC0wbnVIOUMvcHJvamVjdBtbMjJtDQ0KDQ0KG1syR0ZpbGVzG1s4R2hlcmUbWzEzR2NhbhtbMTdHcnVuG1syMUdjb2RlG1syNkd3aXRob3V0G1szNEdhc2tpbmcuDQ0KG1syRxtdODtpZD10cTNiajM7aHR0cHM6Ly9jb2RlLmNsYXVkZS5jb20vZG9jcy9lbi9wZXJtaXNzaW9ucyNwcm9qZWN0LWFsbG93LXJ1bGVzLWFuZC13b3Jrc3BhY2UtdHJ1c3QHG1szODsyOzE2ODsxNjg7MTY4bUxlYXJuIG1vcmUbWzM5bRtdODs7Bw0NCg0NChtbMkcbWzM4OzI7MTc3OzE4NTsyNDlt4p2vG1s0R05vLBtbOEdleGl0G1szOW0NDQobWzRHWWVzLBtbOUdJG1sxMUd0cnVzdBtbMTdHdGhpcxtbMjJHZm9sZGVyDQ0KDQ0KG1syRxtbMzg7MjsxNjg7MTY4OzE2OG1lbnRlchtbOEd0bxtbMTFHY29uZmlybRtbMTlHwrcbWzIxR2VzYxtbMjVHdG8bWzI4R2NhbmNlbBtbMzltDQ0KG1sxQxtbNEE="
+  },
+  {
+   "t": 220,
+   "b64": "G1s+MHEbWz91G103NTAxOz8HG1tj"
+  },
+  {
+   "t": 1033,
+   "b64": "G1sxRBtbNEING1sxQxtbNEEgG1s0R05vLCBleGl0DRtbMUMbWzFCG1szODsyOzE3NzsxODU7MjQ5beKdrxtbNEdZZXMsIEkgdHJ1c3QgdGhpcyBmb2xkZXIbWzM5bQ0NCg0KDQobWzFDG1szQQ=="
+  },
+  {
+   "t": 1113,
+   "b64": "G1s+NG0bWzx1G1s/MTAwNGwbWz8yMDMxbBtbPzIwMDRsG1sxRBtbM0IbWzJLG1sxQRtbMksbWzFBG1sySxtbMUEbWzJLG1sxQRtbMksbWzFBG1sySxtbMUEbWzJLG1sxQRtbMksbWzFBG1sySxtbMUEbWzJLG1sxQRtbMksbWzFBG1sySxtbMUEbWzJLG1tHG1sxQRtbSw0bWzFCG1tLDRtbMUIbW0sNG1sxQhtbSw0bWzFCG1tLDRtbMUIbW0sNG1sxQhtbSw0bWzFCG1tLDRtbMUIbW0sNG1sxQhtbSw0bWzFCG1tLDRtbMUIbW0sNG1sxQhtbSw0bWzEyQQ=="
+  },
+  {
+   "t": 1246,
+   "b64": "G1s/MjAwNGgbWz8yMDMxaBtbPzEwMDRo"
+  },
+  {
+   "t": 1258,
+   "b64": "G10wO0NsYXVkZSBDb2RlBw=="
+  },
+  {
+   "t": 1285,
+   "b64": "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"
+  },
+  {
+   "t": 1345,
+   "b64": "G10wO+KcsyBDbGF1ZGUgQ29kZQc="
+  },
+  {
+   "t": 1352,
+   "b64": "G1syRBtbNEING1sxN0MbWzJBG1szODsyOzE2ODsxNjg7MTY4bSAoc2hpZnQrdGFiIHRvIGN5Y2xlKSDCtyDihpAgZm9yIOKApg0bWzIyQxtbMUIbWzM4OzI7MjU1OzEwNzsxMjhtTm90IGxvZ2dlZCBpbiDCtyBydW4gL2xvZ2luG1szOW0NDQobWzMxRxtbMzg7MjsxNjg7MTY4OzE2OG3il5AbWzMzR21lZGl1bRtbNDBHwrcbWzQyRy9lZmZvcnQbWzM5bQ0NChtbMkMbWzVB"
+  },
+  {
+   "t": 1360,
+   "b64": "G1s+MHEbWz91G103NTAxOz8HG1tj"
+  },
+  {
+   "t": 1864,
+   "b64": "G1syRBtbNUI="
+  },
+  {
+   "t": 2118,
+   "b64": "G1s/MTAwNGwbWz40bRtbPHUbWz8yMDMxbBtbPzIwMDRsGyhCDxtbMG0bWz8xMDE2bBtbPzEwMDZsG1s/MTAwM2wbWz8xMDAybBtbPzEwMDBsG1s/N2gbWz8yNWgbNxtbchs4G10wOwc="
+  }
+ ],
+ "marks": [
+  {
+   "t": 1023,
+   "label": "dialog-1-visible",
+   "chunkIndex": 4
+  },
+  {
+   "t": 1024,
+   "label": "send",
+   "chunkIndex": 4,
+   "data": "\u001b[B"
+  },
+  {
+   "t": 1108,
+   "label": "send",
+   "chunkIndex": 5,
+   "data": "\r"
+  },
+  {
+   "t": 1190,
+   "label": "dialog-1-gone",
+   "chunkIndex": 6
+  },
+  {
+   "t": 1356,
+   "label": "main-prompt-visible",
+   "chunkIndex": 11
+  }
+ ],
+ "dialogs": [
+  {
+   "present": true,
+   "kind": "select",
+   "heading": "Trust this folder?",
+   "options": [
+    "No, exit",
+    "Yes, I trust this folder"
+   ],
+   "numbers": [
+    null,
+    null
+   ],
+   "defaultCursor": 0,
+   "selection": "cursor-arrows",
+   "footer": "enter to confirm · esc to cancel",
+   "body": [
+    "<tmp-path>",
+    "Files here can run code without asking.",
+    "Learn more"
+   ]
+  }
+ ],
+ "outcome": {
+  "steps": [
+   {
+    "dialog": 1,
+    "answered": "Yes, I trust this folder",
+    "gone": true
+   }
+  ],
+  "reachedMainPrompt": true,
+  "exitCode": null,
+  "folderTrusted": true,
+  "bypassAccepted": false,
+  "userSettingsKeys": [
+   "hooks"
+  ],
+  "credentialsWritten": false,
+  "sessionStartHookAt": [
+   1393
+  ]
+ }
+}

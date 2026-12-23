@@ -56,3 +56,17 @@ describe('Put back with changes still unsaved', () => {
     expect(screen.getByText(/not saved yet, so nothing was put back/)).toBeInTheDocument();
   });
 });
+
+describe('Page settings, opened for another page', () => {
+  it('starts on the page’s settings, not on the last page’s Sharing screen', async () => {
+    (window as any).claude.pageShare = { state: async () => ({ ok: true, mode: 'link', url: 'https://example.test/x', version: 1, installs: null, unpublished: false }), notes: async () => ({ ok: false }) };
+    const dialog = (p: any) => <PageSettingsDialog page={p} onClose={() => {}} onConnect={() => {}} />;
+    const view = render(dialog(page));
+    fireEvent.click(await screen.findByText('Shared with a link'));
+    expect(screen.queryByText('What it can reach')).not.toBeInTheDocument();
+    view.rerender(dialog(null));
+    view.rerender(dialog({ ...page, id: 'p:other', name: 'Other' }));
+    await act(async () => {});
+    expect(screen.getByText('What it can reach')).toBeInTheDocument();
+  });
+});

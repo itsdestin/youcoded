@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
 import { PageHost } from '../src/renderer/components/pages/PageHost';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import { readComposerDraft, writeComposerDraft } from '../src/renderer/components/composer-draft-recovery';
 
 const snapshot = vi.hoisted(() => ({ current: { pages: [] as any[], loaded: true, failed: false } }));
@@ -23,6 +24,7 @@ const host = (id: string) => (
 );
 
 beforeEach(() => {
+  vi.stubGlobal('localStorage', queueBrowserStorage());
   snapshot.current.pages = ['p:one', 'p:two'].map((id) => ({ ...doc(id), html: undefined }));
   (window as any).claude = {
     capabilities: { openExternal: true },
@@ -30,7 +32,7 @@ beforeEach(() => {
     pageShare: { updates: async () => [{ pageId: 'p:one', contentId: 'sha256:n', changed: true }], onUpdateChanged: () => () => {}, updateApply: async () => ({ ok: true, chatMessage: 'Bring over what is new.' }), keepChanges: async () => ({ ok: true }), state: async () => ({ ok: true, mode: 'none' }), notes: async () => ({ ok: false }) },
   };
 });
-afterEach(() => { cleanup(); delete (window as any).claude; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete (window as any).claude; });
 
 async function mount(id: string) {
   const view = render(host(id));

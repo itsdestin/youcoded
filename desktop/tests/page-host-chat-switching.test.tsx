@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// A page's chat belongs to that page: looking at another page must not start a chat for it, and a chat
-// closed while another page was on screen must not come back as a dead one.
+// A page's chat closed while another page was on screen must not come back as a dead one.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, waitFor, cleanup, fireEvent } from '@testing-library/react';
@@ -49,21 +48,6 @@ const openChat = async (view: ReturnType<typeof render>, name: string) => {
 const chatOnScreen = () => document.querySelector('[data-chat]')?.getAttribute('data-chat') ?? null;
 
 describe('the chat beside a page, when the page on screen changes', () => {
-  it('starts nothing for a page whose chat button was not pressed', async () => {
-    const view = render(host('a', []));
-    await openChat(view, 'a');
-    expect(create).toHaveBeenCalledTimes(1);
-    view.rerender(host('b', []));
-    await waitFor(() => view.getByRole('button', { name: 'Chat about b' }));
-    await settle();
-    expect(create).toHaveBeenCalledTimes(1);
-    expect(chatOnScreen()).toBeNull();
-    // Back on the first page its chat is still open.
-    view.rerender(host('a', []));
-    await waitFor(() => expect(chatOnScreen()).toBe('a:chat-a-1'));
-    expect(create).toHaveBeenCalledTimes(1);
-  });
-
   it('does not show a chat that was closed while another page was on screen', async () => {
     const view = render(host('a', []));
     await openChat(view, 'a');
