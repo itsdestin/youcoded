@@ -360,3 +360,21 @@ describe('Friends panel — incognito', () => {
     expect(u.queryByText(/who's online is hidden/)).toBeNull();
   });
 });
+
+describe('friends panel, "Last seen"', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('counts up while the list is open (card #216)', async () => {
+    const seen = Math.floor(Date.now() / 1000) - 5 * 60;
+    (window as any).claude = { social: makeSocial({ listFriends: vi.fn().mockResolvedValue(ok([{ id: 'github:al', display_name: 'Al', handle: 'al', avatar_url: null, last_seen_at: seen }])) }) };
+    const u = await openPanel();
+    expect(await u.findByText('Last seen 5m ago')).toBeTruthy();
+    vi.useFakeTimers({ now: Date.now() });
+    // A remount of the clock is not allowed here: only the passing of time may change the words.
+    fireEvent.click(u.getByRole('button', { name: 'Hide friends' }));
+    fireEvent.click(u.getByRole('button', { name: /^Show all/ }));
+    expect(u.getByText('Last seen 5m ago')).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(3 * 60_000); });
+    expect(u.getByText('Last seen 8m ago')).toBeTruthy();
+  });
+});
