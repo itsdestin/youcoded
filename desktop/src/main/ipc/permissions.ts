@@ -5,11 +5,20 @@ import { IPC } from '../../shared/backend-contract';
 import type { HookRelay } from '../hook-relay';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { takeCommentAnswer } from '../cc-outside-comments';
+import { DECLINED_RESULT } from '../../shared/declined-result';
 
 let hookRelay: HookRelay | undefined;
 /** Called by registerIpcHandlers with the hook relay (the same object the phone door holds). It is the
  *  one thing a table handler needs that the runtime does not carry. */
 export function bindPermissionHooks(relay: HookRelay | undefined): void { hookRelay = relay; }
+
+/** A No with no reason reaches Claude Code as "Permission denied by hook": say the person chose it, which also
+ *  lets the card read as not run (declined-result.ts). */
+function withDeclineReason(answer: object): object {
+  const outer = answer as { decision?: { behavior?: string; message?: string } };
+  if (outer.decision?.behavior !== 'deny' || outer.decision.message !== undefined) return answer;
+  return { ...outer, decision: { ...outer.decision, message: DECLINED_RESULT } };
+}
 
 export const permissionsChannels: MainChannelDef[] = [
   // Native asks share the channel; their ids are 'native-'-prefixed so routing is exact: the native broker
@@ -22,7 +31,7 @@ export const permissionsChannels: MainChannelDef[] = [
       if (ctx.runtime?.agy.respondPermission(requestId, decision as Record<string, unknown>)) return true;
       // An outside-file comment answer may carry "Allow for this chat"; it is recorded and stripped here, since
       // Claude Code's hook answer has no such field.
-      return hookRelay ? hookRelay.respond(requestId, takeCommentAnswer(requestId, decision as object)) : false;
+      return hookRelay ? hookRelay.respond(requestId, withDeclineReason(takeCommentAnswer(requestId, decision as object))) : false;
     },
   }),
   // list READS the store directly: it only reports what is on disk. No runtime means no grants to show.
