@@ -931,6 +931,12 @@ minutes later still lands in the loop and finishes the turn as if nothing happen
   `native:retry` works there like on desktop; **remote
   (phone → parked desktop) is fully live and must work.**
 
+- **The erase waits for the replacement's words or tool calls.** Until a retry writes
+  non-blank text, or finishes a reply that calls a tool, the failed attempt's words stay up
+  and the retry's thinking is held back: the screen can only drop parts from the end. A
+  retry that only thinks, comes back empty or fails leaves them on screen and in history.
+  A queued message or background report arriving meanwhile keeps them, ahead of itself.
+
 ### Accepted limitations (declared, not bugs)
 
 Each of these was found during the build, judged, and deliberately left. They are

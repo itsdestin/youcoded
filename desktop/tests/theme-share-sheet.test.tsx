@@ -7,9 +7,11 @@ vi.mock('../src/renderer/state/theme-context', () => ({
   useTheme: () => ({ allThemes: [{ slug: 'sunset', name: 'Sunset', dark: true, tokens: { canvas: '#000', accent: '#f00', fg: '#fff', 'fg-muted': '#999' } }] }),
 }));
 vi.mock('../src/renderer/components/ConnectGithubModal', () => ({
-  default: ({ onConnected }: { onConnected: () => void }) => <button onClick={onConnected}>finish connecting</button>,
+  default: ({ onConnected, signInAgain }: { onConnected: () => void; signInAgain?: boolean }) =>
+    <button data-sign-in-again={String(!!signInAgain)} onClick={onConnected}>finish connecting</button>,
 }));
 import ThemeShareSheet from '../src/renderer/components/ThemeShareSheet';
+import { GITHUB_SIGN_IN_EXPIRED } from '../src/shared/github-messages';
 
 afterEach(cleanup);
 
@@ -37,6 +39,18 @@ describe('the theme publish window', () => {
     authed = true;
     await act(async () => { fireEvent.click(screen.getByText('finish connecting')); });
     expect(screen.getByRole('button', { name: 'Publish to Marketplace' })).toBeTruthy();
+  });
+
+  it('offers a new GitHub sign-in when publishing finds the stored one expired', async () => {
+    bridge({ authed: () => true, publish: async () => { throw new Error(`Error invoking remote method 'theme-marketplace:publish': Error: ${GITHUB_SIGN_IN_EXPIRED}`); } });
+    await show();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Publish to Marketplace' })); });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }));
+    // Without this the window sees the stored (dead) sign-in, says "connected" and closes.
+    expect(screen.getByText('finish connecting').dataset.signInAgain).toBe('true');
+    await act(async () => { fireEvent.click(screen.getByText('finish connecting')); });
+    expect(screen.getByRole('button', { name: 'Publish to Marketplace' })).toBeTruthy();
+    expect(screen.queryByText(/expired/)).toBeNull();
   });
 
   it('shows a publish failure without the app\'s internal wrapper', async () => {

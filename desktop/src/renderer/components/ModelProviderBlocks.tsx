@@ -390,6 +390,21 @@ export function ChatGptBlock() {
     }
   };
 
+  // The plan's list is otherwise re-read hourly, so a just-upgraded plan needs a way to ask.
+  // Hidden where the bridge cannot do it (an older paired computer): never a dead button.
+  const [checkingModels, setCheckingModels] = useState(false);
+  const [refreshUnsupported, setRefreshUnsupported] = useState(false);
+  const canRefresh = !refreshUnsupported && typeof window.claude?.providers?.refreshCatalog === 'function';
+  const checkModels = async () => {
+    setCheckingModels(true);
+    setNote(null);
+    try { await window.claude.providers.refreshCatalog(); }
+    catch (e) {
+      if ((e as { code?: unknown } | null)?.code === 'REMOTE_UNSUPPORTED') setRefreshUnsupported(true);
+      else setNote(plainMessage(e, 'Could not check for new models.'));
+    } finally { setCheckingModels(false); }
+  };
+
   // Word status line (no glyphs), plus a detail line where needed.
   let line: React.ReactNode = 'Checking…';
   let detail: { text: React.ReactNode; tone?: 'muted' | 'bad' } | null = null;
@@ -491,10 +506,21 @@ export function ChatGptBlock() {
         action={action}
       >
         {/* No bars on the official route; an empty component would leave a blank strip. */}
-        {view?.state === 'signed-in' && !official && (
+        {view?.state === 'signed-in' && (!official || canRefresh) && (
           <div className="space-y-2">
-            <PlanWindows usage={view.usage} />
-            <ChatGptExtras extras={extras} />
+            {!official && (
+              <>
+                <PlanWindows usage={view.usage} />
+                <ChatGptExtras extras={extras} />
+              </>
+            )}
+            {canRefresh && (
+              <div className="flex justify-end">
+                <Button variant="secondary" size="sm" disabled={checkingModels} onClick={() => void checkModels()}>
+                  {checkingModels ? 'Checking for new models…' : 'Check for new models'}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </ProviderRow>

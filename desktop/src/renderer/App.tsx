@@ -21,6 +21,7 @@ import { useAppBackButton } from './hooks/useAppBackButton';
 import { useHostStatusData } from './hooks/useHostStatusData';
 import { useChatFeeds } from './hooks/useChatFeeds';
 import { useArtifactFeeds } from './hooks/useArtifactFeeds';
+import { useShowOpenChat } from './hooks/use-show-open-chat';
 import { arriving, matchModelAlias, matchPermissionMode, type EndedInfo } from './state/session-registry';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
@@ -2110,12 +2111,8 @@ function AppInner() {
       window.claude?.session?.switch?.(id);
     });
   }, [noteUserSwitch]);
-  // A Resume search's "Already open" row. A chat in another window is brought forward there.
-  const showOpenChat = useCallback((id: string) => {
-    const other = registry.has(id) ? undefined : windowDirectory?.windows.find((w: any) => w.sessions?.some((x: any) => x.id === id));
-    if (other) window.claude.detach?.focusAndSwitch?.({ windowId: other.window.id, sessionId: id });
-    else handleSelectSession(id);
-  }, [windowDirectory, handleSelectSession]);
+  // A Resume search's "Already open" row, and a file tapped in a page's chat.
+  const showOpenChat = useShowOpenChat(registry, windowDirectory, handleSelectSession);
   const handleCloseSession = useCallback((id: string, name?: string) => {
     // WHY: a pending tab is not a writer. Closing it invalidates admission
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
@@ -2679,7 +2676,8 @@ function AppInner() {
         settingsDangerBadge={settingsDangerBadge} projectRoot={currentSession?.cwd ?? null}
         canAskAboutFiles={!!currentSession && !isShellSession}
         connection={phoneConnection}
-        onShowChat={(id) => { handleSelectSession(id); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }}
+        // The page stays when the chat is another window's: that window comes forward instead.
+        onShowChat={(id) => { if (!showOpenChat(id)) dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }}
         onCreatePage={() => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' })}
         // A page's button opens the same dialog with its message waiting; nothing is sent until Start. Refused while it is open.
         onStartSession={offerPageSession}

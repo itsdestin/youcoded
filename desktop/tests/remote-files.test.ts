@@ -461,12 +461,19 @@ describe('live refresh over remote (R12)', () => {
     expect(subB?.ok).toBe(true);
     expect(__watchersStartedForTest()).toBe(started + 2);
 
-    fs.writeFileSync(path.join(root, 'made-by-the-assistant.md'), '# new\n');
+    let nextWrite = 0;
+    // WHY a new file per try: on macOS a watcher can miss what is written in its first moments.
+    let tries = 0;
+    let evt: any;
     await vi.waitFor(() => {
-      expect(b.frames.some((f) => f.type === 'artifacts:changed' && f.payload?.kind === 'add')).toBe(true);
+      evt = b.frames.find((f) => f.type === 'artifacts:changed' && f.payload?.kind === 'add');
+      if (!evt && Date.now() >= nextWrite) {
+        fs.writeFileSync(path.join(root, `made-by-the-assistant-${++tries}.md`), '# new\n');
+        nextWrite = Date.now() + 2_000;
+      }
+      expect(evt).toBeDefined();
     }, { timeout: WATCH_EVENT_MS });
-    const evt = b.frames.find((f) => f.type === 'artifacts:changed' && f.payload?.kind === 'add');
-    expect(evt.payload).toMatchObject({ projectRoot: root, artifactId: 'made-by-the-assistant.md', by: 'external' });
+    expect(evt.payload).toMatchObject({ projectRoot: root, artifactId: expect.stringMatching(/^made-by-the-assistant-\d+\.md$/), by: 'external' });
     // And the old socket, being closed, was never sent anything after it went.
     expect(a.frames.filter((f) => f.type === 'artifacts:changed')).toEqual([]);
 
