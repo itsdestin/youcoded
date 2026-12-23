@@ -269,7 +269,7 @@ describe('the other device lacks the chat\'s model', () => {
     expect(screen.getByRole('button', { name: 'OK' })).toBeInTheDocument();
   });
   it('an assistant chat picks from the other device\'s own models before anything moves; Cancel moves nothing', async () => {
-    const targetModels = { providers: [{ id: 'p2', label: 'Theirs', type: 'openai', ready: true }], catalog: [{ id: 'm2', providerId: 'p2', label: 'Their Model' }] };
+    const targetModels = { providers: [{ id: 'p2', label: 'Theirs', type: 'openai', ready: true as const }], catalog: [{ id: 'm2', providerId: 'p2', label: 'Their Model' }] };
     moveFacts.mockResolvedValue(facts({ targetRefuses: 'model-missing', runtime: 'native', targetModels }));
     await openMenu('This computer');
     fireEvent.click(row('Phone'));
