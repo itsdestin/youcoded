@@ -133,6 +133,20 @@ describe('checkImport', () => {
     expect(await checkImport(ctx())).toBeNull();
   });
 
+  // Running out of time says nothing about the folder's size.
+  it('says the check took too long, not that there are too many files, when a slow drive runs out the clock', async () => {
+    const c = ctx();
+    let now = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 20_000));
+    try {
+      const refusal = await checkImport(c);
+      expect(refusal).toMatch(/took too long/);
+      expect(refusal).not.toMatch(/too many files/);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('rejects a missing source', async () => {
     expect(await checkImport(ctx({ sourcePath: path.join(tmp, 'ghost') }))).toMatch(/no longer exists/);
   });
