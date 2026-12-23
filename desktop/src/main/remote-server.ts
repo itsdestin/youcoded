@@ -658,6 +658,12 @@ export class RemoteServer {
 
     fs.readFile(filePath, (err, data) => {
       if (err) {
+        // A gone script (the computer updated) must fail as one, not arrive as the page with a 200.
+        if (path.relative(staticDir, filePath).startsWith(`assets${path.sep}`)) {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
         // SPA fallback.
         fs.readFile(path.join(staticDir, 'index.html'), (err2, html) => {
           if (err2) {

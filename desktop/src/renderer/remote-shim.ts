@@ -1166,6 +1166,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           flushSendQueue();
           // A different host's positions mean nothing: forget them BEFORE anything asks for a fill.
           readyReconnect = hasConnectedBefore && lastReadyHost === getWsUrl();
+          if (readyReconnect) (window as any).__ycCheckPageVersion?.(); // index.html: reload if the computer updated
           pieceParts.clear(); // a half-arrived answer from the last connection never completes
           openedHere.clear(); // every conversation is opened again on this connection
           ptyEarly.clear();

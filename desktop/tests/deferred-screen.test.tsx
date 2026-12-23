@@ -72,6 +72,21 @@ describe('a deferred screen that crashes or fails to load', () => {
     warn.mockRestore();
   });
 
+  // A browser remembers a failed import(), so after a computer update only a reload can get the screen.
+  it('Try again reloads the page when the screen\'s code itself would not load', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    const load = vi.fn<() => Promise<typeof Settings>>().mockRejectedValue(new TypeError('Failed to fetch dynamically imported module: /assets/x.js'));
+    const Deferred = deferredScreen(load);
+    render(<Deferred load wanted crashName="Games" title="x" />);
+    await screen.findByText('Games didn’t load');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(reload).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+    warn.mockRestore();
+  });
+
   // A pre-loaded, never-opened screen must not cover the app with its crash notice.
   it('a crash in a screen that is mounted but closed draws nothing, and opening it tries again', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});

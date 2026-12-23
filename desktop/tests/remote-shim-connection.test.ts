@@ -446,6 +446,8 @@ describe('remote-shim — client:ready', () => {
       await authenticate(ws1, p);
       (window as any).claude.on.sessionCreated(() => {});
       expect(ws1.sentOf('client:ready')).toHaveLength(1);
+      const checkVersion = vi.fn();                             // index.html's "is this page still current?"
+      (globalThis as any).__ycCheckPageVersion = checkVersion;
 
       ws1.close();                                              // the connection drops
       vi.advanceTimersByTime(1000);                             // the shim's first reconnect delay
@@ -458,6 +460,8 @@ describe('remote-shim — client:ready', () => {
       const readies = ws2.sentOf('client:ready');
       expect(readies).toHaveLength(1);
       expect(readies[0].payload.reconnect).toBe(true);
+      expect(checkVersion).toHaveBeenCalledTimes(1);            // the computer may have updated while away
+      delete (globalThis as any).__ycCheckPageVersion;
     });
 
     // A computer that said `pipelined` gets the list and conversation requests with the sign-in, saving

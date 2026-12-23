@@ -2,9 +2,10 @@
 // mounted closed to keep state, which would load them at once, and lazy remembers
 // a failed load forever. Nothing renders until `load` is true; a failure is retried
 // the next time it turns true.
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import ErrorBoundary from './ErrorBoundary';
 import { ErrorState } from './ui';
+import { CODE_NOT_LOADED } from '../utils/code-not-loaded';
 
 /** What every deferred screen also takes; a crash is contained to the screen. */
 interface ScreenSafety {
@@ -32,12 +33,13 @@ export function deferredScreen<P extends object>(importScreen: () => Promise<Com
     const [Screen, setScreen] = useState<ComponentType<P> | null>(() => loaded);
     // `failed` shows a notice with Try again; `attempt` re-runs the effect.
     const [failed, setFailed] = useState(false);
+    const needsReload = useRef(false);
     const [attempt, setAttempt] = useState(0);
     useEffect(() => {
       if (Screen || !load) return;
       let live = true;
       setFailed(false);
-      fetchScreen().then((screen) => { if (live) setScreen(() => screen); }, (err) => { console.warn('[deferred-screen] could not load', err); if (live) setFailed(true); });
+      fetchScreen().then((screen) => { if (live) setScreen(() => screen); }, (err) => { console.warn('[deferred-screen] could not load', err); needsReload.current = CODE_NOT_LOADED.test(String(err?.message)); if (live) setFailed(true); });
       return () => { live = false; };
     }, [Screen, load, wanted, attempt]);
     const name = crashName ?? 'This screen';
@@ -48,7 +50,7 @@ export function deferredScreen<P extends object>(importScreen: () => Promise<Com
             <ErrorState
               title={`${name} didn’t load`}
               explainer="The screen didn’t finish loading. Check your connection and try again."
-              onRetry={() => setAttempt((a) => a + 1)}
+              onRetry={() => (needsReload.current ? location.reload() : setAttempt((a) => a + 1))}
               moreActions={crashClose ? [{ label: 'Close', onClick: () => { crashClose(); setFailed(false); } }] : undefined}
             />
           </div>
