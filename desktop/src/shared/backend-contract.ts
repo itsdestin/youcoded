@@ -1411,7 +1411,7 @@ interface ClaudeApi {
     setContextSize: (sessionId: string, mode: import('./context-preferences').ContextMode, summarize?: boolean) => Promise<import('./types').NativeContextSizeResult>;
     setEffort: (sessionId: string, effort: import('./reasoning-types').ChatEffort) => Promise<import('./types').NativeEffortResult>;
     // Per-session permission mode. The returned (applied) mode is authoritative.
-    setPermissionMode: (sessionId: string, mode: 'ask' | 'auto-edit' | 'full-auto') => Promise<'ask' | 'auto-edit' | 'full-auto'>;
+    setPermissionMode: (sessionId: string, mode: 'ask' | 'auto-edit' | 'plan' | 'full-auto') => Promise<'ask' | 'auto-edit' | 'plan' | 'full-auto'>;
     // Push: a session's mode was seeded or changed anywhere. Returns unsubscribe.
     onPermissionMode?: (cb: (e: { sessionId: string; mode: string }) => void) => () => void;
     getContextPreferences: () => Promise<import('./context-preferences').ContextPreferences>;
