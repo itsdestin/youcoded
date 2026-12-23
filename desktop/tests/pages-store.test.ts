@@ -280,7 +280,7 @@ describe('the built-in Automations page', () => {
       listProjects: async () => [],
       deviceId: () => 'dev-1',
       localFallbackDir: () => path.join(root, 'local'),
-      automationsForDeletedPage: async () => {},
+      automationsListed: true,
     });
     expect((await store.list()).find((p) => p.id === AUTOMATIONS_PAGE_ID)).toMatchObject({ name: 'Automations', home: { kind: 'builtin' }, pinned: false });
     expect((await store.setPinned(AUTOMATIONS_PAGE_ID, true)).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(true);

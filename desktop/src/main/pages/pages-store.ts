@@ -67,6 +67,9 @@ export interface PagesStoreDeps {
   /** Whether the built-in Office page is listed (add-on installed). PageHost closes a page the list does
    *  not carry. Remote clients get the row and hide it. */
   officeListed?: () => Promise<boolean>;
+  /** Whether the built-in Automations page is listed: true wherever the app runs automations. This list is the
+   *  only way into that screen. */
+  automationsListed?: boolean;
   /** Finish or roll back a page update that was cut short (page-swap.ts). Asked once per page folder per run of the
    *  app, before the page is read, so a half-swapped page is never listed or opened. */
   recoverSwap?: (pageId: string, dir: string) => Promise<unknown>;
@@ -112,8 +115,7 @@ export class PagesStore {
     const builtins: PageSummary[] = (await this.deps.officeListed?.().catch(() => false))
       ? [{ ...OFFICE_PAGE_SUMMARY, pinned: pinned.has(OFFICE_PAGE_ID) }]
       : [];
-    // This list is the only way into the Automations screen: listed wherever the app runs automations (their dep is wired).
-    if (this.deps.automationsForDeletedPage) builtins.push({ ...AUTOMATIONS_PAGE_SUMMARY, pinned: pinned.has(AUTOMATIONS_PAGE_SUMMARY.id) });
+    if (this.deps.automationsListed) builtins.push({ ...AUTOMATIONS_PAGE_SUMMARY, pinned: pinned.has(AUTOMATIONS_PAGE_SUMMARY.id) });
     // An unreadable file reads as "nothing approved".
     let saved: ConnectionsSnapshot = { pages: {}, keys: {}, openSites: {}, folders: {}, remembered: {} };
     try { saved = (await this.deps.connections?.read()) ?? saved; } catch { saved = { pages: {}, keys: {}, openSites: {}, folders: {}, remembered: {} }; }
@@ -455,7 +457,7 @@ export class PagesStore {
   async setPinned(id: string, pinned: boolean): Promise<PageSummary[]> {
     // The built-in pages have no folder, but pin like any page when they are listed.
     const pinnable = (await this.locate(id)) !== null
-      || (id === AUTOMATIONS_PAGE_SUMMARY.id && !!this.deps.automationsForDeletedPage)
+      || (id === AUTOMATIONS_PAGE_SUMMARY.id && !!this.deps.automationsListed)
       || (id === OFFICE_PAGE_ID && !!(await this.deps.officeListed?.().catch(() => false)));
     if (pinnable) {
       const target = this.pinsPath();
