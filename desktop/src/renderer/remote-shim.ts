@@ -2330,6 +2330,7 @@ export function installShim(): void {
     },
     // Refused to a visiting phone (main/ipc/network.ts).
     network: shared.network,
+    mcp: shared.mcp,
     search: shared.search,
     // Object payloads (payload.slug / payload.rule). Not gated on native.supported.
     // The read-head below takes payload.filePath / maxBytes, with desktop's clamp and deny list.
@@ -2342,6 +2343,7 @@ export function installShim(): void {
     arcade: shared.arcade,
     permissions: shared.permissions,
     // Object payloads; preload is positional.
+    linkedAgents: shared.linkedAgents,
     specialists: {
       ...shared.specialists,
       list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => invoke('specialists:list', opts ?? {}),

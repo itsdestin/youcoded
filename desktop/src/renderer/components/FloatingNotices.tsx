@@ -5,6 +5,7 @@ import { APP_NOTICE_EVENT, type AppNoticeDetail } from '../utils/announce';
 import { closeNeedsYou, getFloatingNotices, showNeedsYou, showRoutineToast, subscribeFloatingNotices } from '../state/floating-notices';
 import { Toast } from './ui/Toast';
 import { Button } from './ui/Button';
+import { useToastBottom } from '../hooks/useToastClearance';
 import { CONTENT_Z } from './overlays/Overlay';
 
 function routeNotice(d: AppNoticeDetail): void {
@@ -23,6 +24,7 @@ function routeNotice(d: AppNoticeDetail): void {
 
 export default function FloatingNotices() {
   const { routine, needsYou } = useSyncExternalStore(subscribeFloatingNotices, getFloatingNotices, getFloatingNotices);
+  const bottom = useToastBottom();
   useEffect(() => {
     const onNotice = (e: Event) => routeNotice((e as CustomEvent<AppNoticeDetail>).detail);
     window.addEventListener(APP_NOTICE_EVENT, onNotice);
@@ -34,7 +36,7 @@ export default function FloatingNotices() {
   return (
     <div
       className="fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none"
-      style={{ bottom: 'var(--toast-clearance, 4rem)', width: 'max-content', maxWidth: 'calc(100vw - 2rem)', zIndex: CONTENT_Z[4] }}
+      style={{ bottom, width: 'max-content', maxWidth: 'calc(100vw - 2rem)', zIndex: CONTENT_Z[4] }}
     >
       {routine && (
         <Toast

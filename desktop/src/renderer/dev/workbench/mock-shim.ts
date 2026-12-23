@@ -26,6 +26,7 @@ import { createLiveMocks } from './mock/live';
 import { createSystemMocks } from './mock/system';
 import { createModelMocks } from './mock/models';
 import { createMarketMocks } from './mock/market';
+import { createConnectionsMock } from './mock/connections';
 import { HAND_WRITTEN } from './mock/hand-written';
 import { withCatchAll, NAMESPACES, applyFailSwitch, applyStallSwitch } from './mock/catch-all';
 import { setLatency, getLatency, delay } from './mock/latency';
@@ -56,7 +57,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   const { artifacts, project, folders, fs, git, chatsearch, chatImport } = filesMocks;
   const { syncSpaces, sync, remote } = syncMocks;
   const { session, permissions, detach, tags, windowNs } = sessionsMocks;
-  const { native, on, specialists, summarySubs, modes } = liveMocks;
+  const { native, on, specialists, linkedAgents, summarySubs, modes } = liveMocks;
   const { defaults, firstRun, shell, buddy, perfMock, update, devMock } = systemMocks;
   const { providers, models, engine } = modelsMocks;
   const { theme, appearance, skills, marketplace, integrations } = marketMocks;
@@ -88,7 +89,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       saveClipboardImage: async () => '/home/you/uploads/pasted-image.png',
     } } : {}),
     session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun, alerts: createAlertsMock(),
-    artifacts, chatImport, syncSpaces, sync, project, account, social, appearance, specialists, shell,
+    artifacts, chatImport, syncSpaces, sync, project, account, social, appearance, specialists, linkedAgents, shell,
     // Only the buddy chat view: it draws every dot from main's merged summary; the main window computes its
     // own.
     ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'buddy-chat' ? { attention: { presence: () => {}, getSummary: async () => {
@@ -97,7 +98,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       store.getState().sessions.forEach((x: any, i: number) => { perSession[x.id] = { status: colours[i] ?? 'gray' }; });
       return { anyNeedsAttention: true, perSession };
     } } } : { attention: { presence: (p: { sessionId: string | null }) => { if (p?.sessionId === 'wb-6' && !unseen.opened) { unseen.opened = true; summarySubs.forEach((say) => say()); } } } }),
-    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, performance: perfMock,
+    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, mcp: createConnectionsMock(store, activeScenario), performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
     // The built-in Automations page's fake (automations-mock.ts).

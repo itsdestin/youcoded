@@ -370,6 +370,10 @@ export function createFileMocks(ctx: MockContext) {
     },
     get: async (_projectRoot: string, artifactId: string, opts?: { full?: boolean }) => {
       if (filesRefused()) return refuseAsToday('artifacts:get');
+      // `?versions=missing`: the file is gone from disk, and its earlier versions are still kept.
+      if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('versions') === 'missing') {
+        return { ok: true, content: null, orphan: true, binary: false, sizeBytes: 0 };
+      }
       // An in-session edit wins over the seeded body, or Save would appear to do nothing.
       const edited = EDITED_ARTIFACTS.get(artifactId);
       if (edited !== undefined) {
@@ -417,6 +421,21 @@ export function createFileMocks(ctx: MockContext) {
       return { ok: true, mtimeMs };
     },
     checkExistence: async () => ({ ok: true, missingIds: [] as string[] }),
+    // `?versions=none|missing` for the other two states; a restore only answers.
+    versions: async () => {
+      const mode = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('versions');
+      const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
+      return {
+        ok: true as const, missing: mode === 'missing', excluded: false,
+        versions: mode === 'none' ? [] : [
+          { id: 'v3', at: ago(0.5), reason: 'assistant' as const, bytes: 4_200, chatName: 'Tighten the launch brief' },
+          { id: 'v2', at: ago(26), reason: 'before-restore' as const, bytes: 4_050 },
+          { id: 'v1', at: ago(75), reason: 'assistant' as const, bytes: 24 * 1024 * 1024, tooLarge: true, chatName: 'Draft the launch plan for the spring community garden open day' },
+          { id: 'v0', at: ago(200), reason: 'assistant' as const, bytes: 3_900 },
+        ],
+      };
+    },
+    restoreVersion: async () => ({ ok: true as const }),
     // Real shape: { ok, base64, mime } or { ok:false, reason }. Every image gets the sample PNG; non-images
     // are refused so the glyph fallback shows.
     readBinary: async (absolutePath: string) => {
