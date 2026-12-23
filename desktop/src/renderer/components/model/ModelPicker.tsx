@@ -8,6 +8,7 @@ import { SearchFilterPill } from '../ui/SearchFilterPill';
 import { POPOVER_Z } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useOnRemoteReconnect } from '../../hooks/useOnRemoteReconnect';
+import { useOnWindowFocus } from '../../hooks/useOnWindowFocus';
 import { prefersTouchInput } from '../../utils/touch-input';
 import type { PortableModelRef } from '../../../shared/types';
 
@@ -442,6 +443,8 @@ export default function ModelPicker({
   const reconnectReloadRef = useRef(false);
   const staleLoadRef = useRef(false);
   useOnRemoteReconnect(() => { reconnectReloadRef.current = true; setReload((n) => n + 1); });
+  // A closed list re-reads when it next opens anyway.
+  useOnWindowFocus(() => { if (open) setReload((n) => n + 1); });
 
   useEffect(() => {
     // The first fetch runs while closed (the trigger needs the model's name); after that only an
