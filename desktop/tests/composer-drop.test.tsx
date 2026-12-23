@@ -61,3 +61,46 @@ describe('dropping on the message box', () => {
     expect(fireEvent.dragOver(box(), fileDrag([]))).toBe(false);
   });
 });
+
+describe('pasting a copied file into the message box', () => {
+  const clip = (files: File[], text = '') => ({
+    clipboardData: {
+      files,
+      items: files.map((f) => ({ kind: 'file', type: f.type, getAsFile: () => f })),
+      getData: (type: string) => (type === 'text/plain' ? text : ''),
+    },
+  });
+  const pdf = () => new File(['x'], 'report.pdf', { type: 'application/pdf' });
+
+  it('on the computer attaches the file by its path, even when the clipboard also names it', async () => {
+    dialog.pathForFile = (f: File) => `/home/u/${f.name}`;
+    dialog.saveClipboardImage = vi.fn();
+    render(composer('paste-a'));
+    let kept = true;
+    await act(async () => { kept = fireEvent.paste(box(), clip([pdf()], '/home/u/report.pdf')); });
+    expect(kept).toBe(false);
+    expect(screen.getByText('report.pdf')).toBeInTheDocument();
+    await act(async () => { fireEvent.paste(box(), clip([new File(['x'], 'cat.png', { type: 'image/png' })])); });
+    expect(screen.getByText('cat.png')).toBeInTheDocument();
+    expect(dialog.saveClipboardImage).not.toHaveBeenCalled();
+  });
+
+  it('still takes a screenshot, which has no path, the old way', async () => {
+    dialog.pathForFile = () => '';
+    dialog.saveClipboardImage = vi.fn(async () => '/tmp/paste-1.png');
+    render(composer('paste-b'));
+    await act(async () => { fireEvent.paste(box(), clip([new File(['x'], 'image.png', { type: 'image/png' })])); });
+    expect(screen.getByText('paste-1.png')).toBeInTheDocument();
+  });
+
+  it('in a browser uploads a copied file, but pastes words as words', async () => {
+    dialog.uploadFile = vi.fn(async (f: File) => `/u/${f.name}`);
+    render(composer('paste-c'));
+    let kept = false;
+    await act(async () => { kept = fireEvent.paste(box(), clip([pdf()], 'A1\tB1')); });
+    expect(kept).toBe(true);
+    expect(dialog.uploadFile).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.paste(box(), clip([pdf()])); });
+    expect(screen.getByText('report.pdf')).toBeInTheDocument();
+  });
+});

@@ -54,8 +54,8 @@ export function usePhoneSessionActions<S extends { id: string }>(a: {
     readHost: () => (window as any).claude.native.getPermissionMode(sid),  // in preload and the shim, not the renderer's Window type
   }), [registry]);
 
-  const cycleClaudeNow = useCallback((sid: string, from: string, to: PermissionMode): boolean => cycleClaudeModeNow({
-    sessionId: sid, from, to,
+  const cycleClaudeNow = useCallback((sid: string, from: string, to: PermissionMode, refused: () => boolean): boolean => cycleClaudeModeNow({
+    sessionId: sid, from, to, refused,
     read: () => registry.get().permissionModes.get(sid),
     write: (m) => registry.dispatch({ type: 'permissionMode', id: sid, mode: m as PermissionMode | 'unknown' }),
     sendKey: () => window.claude.session.sendInput(sid, '\x1b[Z'),

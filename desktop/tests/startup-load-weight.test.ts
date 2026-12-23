@@ -19,7 +19,7 @@ const HEAVY_FILES = ['doc-comments/docx-comments.ts', 'doc-comments/xlsx-comment
 
 function resolveRelative(from: string, spec: string): string | null {
   const base = path.resolve(path.dirname(from), spec);
-  for (const c of [`${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts'), base]) {
+  for (const c of [`${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts'), path.join(base, 'index.tsx'), base]) {
     if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
   }
   return null;
@@ -107,4 +107,18 @@ describe('startup does not load features nobody has used yet', () => {
     expect([...packages.keys()]).toContain('fs');
     expect([...packages.keys()].some((p) => p === 'zod')).toBe(true);
   });
+});
+
+// The file viewers read documents in a Web Worker, which has its own copy of the library. A static
+// import on the screen side loads it a second time on the screen's own thread for a backup path only.
+describe('a file viewer does not load the library its worker reads with', () => {
+  for (const [viewer, lib] of [['XlsxView.tsx', 'exceljs'], ['DocxView.tsx', 'mammoth']]) {
+    it(`${viewer}: ${lib} is loaded only inside the backup path`, () => {
+      const { chainTo, packages } = walk(path.join(SRC, 'renderer/components/artifact-views', viewer));
+      const found = [...packages].filter(([pkg]) => pkg.split('/')[0] === lib).map(([pkg, chain]) => `${pkg} via ${show(chain)}`);
+      expect(found).toEqual([]);
+      // the walker did follow the viewer's own imports, so the empty list means something
+      expect(chainTo.size).toBeGreaterThan(3);
+    }, WALK_BUDGET_MS);
+  }
 });

@@ -947,7 +947,7 @@ export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChan
   'settings:set': { request: { field: string; value: unknown }; response: boolean };
   'settings:repair-notice': { request: void; response: DamagedFileNotice | null };
   'modes:get': { request: void; response: ModelModes };
-  'modes:set': { request: Partial<ModelModes>; response: ModelModes | null };
+  'modes:set': { request: Partial<ModelModes>; response: ModelModes };
   'analytics:get-opt-in': { request: void; response: boolean };
   'analytics:set-opt-in': { request: { enabled: boolean }; response: void };
   // dev:*. log-tail stays a bare number on the wire: Android reads it that way.

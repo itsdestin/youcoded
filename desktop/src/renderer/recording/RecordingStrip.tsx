@@ -11,7 +11,7 @@ import type { RecorderPhase } from './useRecorder';
 export function RecordingStrip({ rec }: { rec: { phase: RecorderPhase; level: number; seconds: number; micSilent: boolean; stop: () => Promise<void>; cancel: () => void; unsaved?: { error: string } | null; retry?: () => Promise<void>; discard?: () => void } }) {
   const recording = rec.phase === 'recording';
   // Escape cancels: the band is the only thing showing a microphone is open. Through the shared stack, so the same
-  // press does not also stop the reply; notPopup, so Enter still sends.
+  // press does not also stop the reply; notPopup, so a permission card still takes Enter.
   useEscClose(recording, rec.cancel, { notPopup: true });
   if (rec.phase === 'idle') {
     if (!rec.unsaved) return null;
