@@ -1,6 +1,7 @@
 // Office start screen backend. No electron import at the top: office-ipc.ts imports this and its tests use fakes.
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
+import JSZip from 'jszip';
 import type { OfficeFile, OfficeKind } from '../../shared/office-types';
 
 const EXT: Record<OfficeKind, 'docx' | 'xlsx' | 'pptx'> = { document: 'docx', spreadsheet: 'xlsx', presentation: 'pptx' };
@@ -139,10 +140,22 @@ export function blankName(kind: OfficeKind, n: number): string {
 
 const MAX_NUMBER = 1000;
 
+/** The add-on's blank workbook (0.1.45) names its only tab in Spanish. */
+async function englishSheetName(bytes: Buffer): Promise<Buffer> {
+  // Not a zip: copied as it is.
+  if (bytes.subarray(0, 2).toString() !== 'PK') return bytes;
+  const zip = await JSZip.loadAsync(bytes);
+  const workbook = await zip.file('xl/workbook.xml')?.async('string');
+  if (!workbook?.includes('name="Hoja1"')) return bytes;
+  zip.file('xl/workbook.xml', workbook.replace('name="Hoja1"', 'name="Sheet1"'));
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
 /** Exclusive create ('wx'): never replaces, tries the next number. */
 export async function createBlank(root: string, kind: OfficeKind, dir: string): Promise<OfficeFile> {
   const ext = EXT[kind];
-  const bytes = await fsp.readFile(path.join(root, 'templates', `blank.${ext}`));
+  const template = await fsp.readFile(path.join(root, 'templates', `blank.${ext}`));
+  const bytes = ext === 'xlsx' ? await englishSheetName(template) : template;
   for (let n = 1; n <= MAX_NUMBER; n++) {
     const target = path.join(dir, blankName(kind, n));
     let fh: fsp.FileHandle;
