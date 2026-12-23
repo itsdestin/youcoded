@@ -22,8 +22,20 @@ describe('a call that never ran does not read as if it ran', () => {
     expect(buildToolGroupHeadline([call('Bash', 'exit 1'), call('Bash', 'Unknown tool Bash. Available: Read.')])).toBe('Ran a command');
   });
 
+  // "Didn't run · Tidy the notes" did not say what had been refused.
+  it.each([
+    ['Task', "Didn't bring in a specialist"],
+    ['Read', "Didn't read a file"],
+    ['Grep', "Didn't search the code"],
+    ['Glob', "Didn't look for files"],
+  ])('a refused %s call says which thing did not happen', (tool, words) => {
+    const error = `Unknown tool ${tool}. Available: Bash.`;
+    expect(friendlyToolDisplay(call(tool, error)).label).toBe(words);
+    expect(buildToolGroupHeadline([call(tool, error)])).toBe(words);
+  });
+
   it('a tool with no words of its own says it did not run', () => {
-    expect(friendlyToolDisplay(call('Read', 'Unknown tool Read. Available: Bash.')).label).toBe("Didn't run");
+    expect(friendlyToolDisplay(call('SomethingNew', 'Unknown tool SomethingNew. Available: Bash.')).label).toBe("Didn't run");
   });
 });
 

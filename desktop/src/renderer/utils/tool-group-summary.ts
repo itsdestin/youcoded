@@ -41,6 +41,7 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   Read: {
     done: (n) => (n === 1 ? 'read a file' : `read ${n} files`),
     active: (n) => (n === 1 ? 'reading a file' : `reading ${n} files`),
+    refused: (n) => (n === 1 ? "didn't read a file" : `didn't read ${n} files`),
   },
   // Antigravity reading its own files: not work on the person's files, so no count.
   [OWN_FILES]: { done: () => 'looked in its own files', active: () => 'looking in its own files' },
@@ -63,10 +64,12 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   Grep: {
     done: (n) => (n === 1 ? 'searched the code' : `ran ${n} code searches`),
     active: (n) => (n === 1 ? 'searching the code' : `running ${n} code searches`),
+    refused: () => "didn't search the code",
   },
   Glob: {
     done: (n) => (n === 1 ? 'looked for files' : `ran ${n} file searches`),
     active: (n) => (n === 1 ? 'looking for files' : `running ${n} file searches`),
+    refused: () => "didn't look for files",
   },
   WebSearch: {
     done: (n) => (n === 1 ? 'searched the web' : `ran ${n} web searches`),
@@ -81,6 +84,7 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   Task: {
     done: (n) => (n === 1 ? 'brought in a specialist' : `brought in ${n} specialists`),
     active: (n) => (n === 1 ? 'bringing in a specialist' : `bringing in ${n} specialists`),
+    refused: (n) => (n === 1 ? "didn't bring in a specialist" : `didn't bring in ${n} specialists`),
   },
   AskAgent: {
     done: (n) => (n === 1 ? 'asked another agent' : `asked other agents ${n} times`),
