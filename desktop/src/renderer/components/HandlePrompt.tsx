@@ -23,14 +23,14 @@ export default function HandlePrompt() {
 
   // Open when signed in, no handle and not dismissed.
   useEffect(() => {
-    if (closedRef.current) return;
+    // Not from a browser or paired phone, which cannot save one.
+    if (closedRef.current || !featureWorks('account')) return;
     // This account's key, else the legacy global one.
     const dismissed = user
       ? localStorage.getItem(dismissKey(user.id)) === '1' ||
         localStorage.getItem(LEGACY_DISMISS_KEY) === '1'
       : false;
-    // Not from a browser or paired phone, which cannot save one.
-    setOpen(Boolean(featureWorks('account') && signedIn && user && !user.handle && !dismissed));
+    setOpen(Boolean(signedIn && user && !user.handle && !dismissed));
   }, [signedIn, user]);
 
   if (!open || !user) return null;
