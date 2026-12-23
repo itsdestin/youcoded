@@ -1165,9 +1165,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const paths = files
       .map((f) => (pathForFile ? pathForFile(f) : (f as any).path) as string)
       .filter(Boolean);
-    if (paths.length > 0) { addFiles(paths); return; }
     // A browser gives no path: upload instead. Each file goes to the chat it was dropped on, even if another is shown by then.
     const upload = window.claude?.dialog?.uploadFile;
+    // WHY say it: the computer app cannot upload, so an item that is not a file on disk would just vanish.
+    const lost = upload ? [] : files.filter((f) => !pathForFile?.(f));
+    if (lost.length) announceFailed(lost.length === 1 ? `attach ${lost[0].name || 'the dropped item'}` : `attach ${lost.length} of the dropped items`);
+    if (paths.length > 0) { addFiles(paths); return; }
     if (!upload) return;
     const release = uploads.hold(sessionId);
     void (async () => {
