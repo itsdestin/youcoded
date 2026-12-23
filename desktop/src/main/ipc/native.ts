@@ -293,7 +293,7 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.NATIVE_GET_SPEND_PAUSE, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.readSpendPause() : null }),
   defineChannel({ name: IPC.NATIVE_SET_SPEND_PAUSE, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.updateSpendPause(value) : null }),
   defineChannel({ name: IPC.NATIVE_GET_AUTO_CHECK, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.readAutoCheck() : null }),
-  // Only a literal false switches the check off: a garbled value from another build leaves it on.
+  // Only a literal true switches the check on: a garbled value from another build leaves it off.
   defineChannel({ name: IPC.NATIVE_SET_AUTO_CHECK, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.updateAutoCheck(value === true) : null }),
 
   defineChannel({ name: IPC.NATIVE_SESSIONS_LIST, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.nativeHost.listAsync() : [] }),

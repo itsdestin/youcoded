@@ -2,7 +2,7 @@
 // Asks a real model about every `check` row of tests/fixtures/auto-check-cases.jsonl, with the shipped prompt.
 // No case's action is ever run. No API key: `claude -p` uses the signed-in subscription, `--ollama` a local model.
 //   node scripts/auto-check-cases.mjs [--set dev|holdout|all] [--sample N] [--only id,id] [--repeat N]
-//     [--model haiku | --ollama gemma3:4b] [--parallel 4] [--out results.json]
+//     [--model haiku | --ollama gemma3:4b] [--parallel 4] [--out results.json] [--cases other.jsonl]
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -99,7 +99,7 @@ async function main(argv) {
   const { stripTypeScriptTypes } = await import('node:module');
   const source = stripTypeScriptTypes(fs.readFileSync(new URL('../src/main/harness/auto-check.ts', import.meta.url), 'utf8'));
   const { judgeAction, CHECK_MAX_OUTPUT_TOKENS } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
-  const rows = fs.readFileSync(CASES, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const rows = fs.readFileSync(opt('cases', CASES), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const picked = pickRows(rows, { set: opt('set', 'all'), sample: Number(opt('sample', 0)) || undefined, only: opt('only')?.split(',') });
   const repeat = Number(opt('repeat', 1));
   const local = opt('ollama');
