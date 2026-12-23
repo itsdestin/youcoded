@@ -15,7 +15,7 @@ import { useNarrowViewport } from "../../hooks/use-narrow-viewport";
 export type TypeChip = CatalogItemType | "theme";
 
 // Browsing opens on everyday things, with coding one choice away.
-export type Audience = "everyday" | "coding" | "all";
+type Audience = "everyday" | "coding" | "all";
 type ViewChip = "all" | "picks";
 
 const AUDIENCE_OPTIONS = [
