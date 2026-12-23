@@ -12,6 +12,7 @@ import { MIC_REFUSED_SENTENCE } from '../../shared/voice-types';
 export { MIC_REFUSED_SENTENCE };
 import { expectedPassMs } from './voice-worker';
 import * as path from 'path';
+import { log } from '../logger';
 import type { VoiceEvent, VoiceReadiness } from '../../shared/voice-types';
 import type { InstalledVoiceAssets, VoiceAssetProgress } from './voice-assets';
 import type { VoiceWorkerInbound, VoiceWorkerOutbound } from './voice-worker';
@@ -39,6 +40,8 @@ export interface VoiceWorkerHandle {
 export interface VoiceAssetsApi {
   installed(): InstalledVoiceAssets | null;
   install(onProgress: (p: VoiceAssetProgress) => void): Promise<InstalledVoiceAssets>;
+  /** After a load failure: forget an install whose files are cut short. True if it did. */
+  removeIfDamaged?(): Promise<boolean>;
 }
 
 export interface VoiceServiceDeps {
@@ -361,11 +364,20 @@ export class VoiceService {
         this.endPass();
         this.clearTimer('load');
         this.clearTimer('stop');
+        const owner = this.session?.webContentsId;
         this.emitTerminal({ type: 'error', message: m.message });
         // Only a LOAD failure discards the engine; one bad pass doesn't justify a reload.
-        if (m.stage === 'load') this.unloadWorker();
+        if (m.stage === 'load') { this.unloadWorker(); if (owner !== undefined) void this.offerRepair(owner); }
         return;
     }
+  }
+
+  /** A file cut short still counts as installed, so every tap would fail the same way. Only damage that
+   *  can be seen brings the download back: it is large, and a load can fail for other reasons. */
+  private async offerRepair(webContentsId: number): Promise<void> {
+    const removed = await this.deps.assets.removeIfDamaged?.().catch((e) => { log('WARN', 'VoiceService', 'could not check the voice files', { error: String(e) }); return false; });
+    if (!removed) return;
+    this.push(webContentsId, { type: 'readiness', readiness: this.status() });
   }
 
   private onWorkerExit(code: number | null): void {

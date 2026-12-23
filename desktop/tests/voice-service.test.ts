@@ -465,6 +465,17 @@ describe('voice-service: exactly one ending per start', () => {
     expect(h.endings()).toEqual([{ type: 'final', text: 'all of it' }]);
   });
 
+  it('7g. a load failure on damaged files sends the download card back', async () => {
+    const h = harness();
+    const assets = (h.service as any).deps.assets;
+    const removeIfDamaged = vi.fn(async () => { assets.installed = () => null; return true; });
+    assets.removeIfDamaged = removeIfDamaged;
+    await h.service.start(1);
+    h.worker.say({ type: 'error', stage: 'load', message: 'bad model' });
+    await vi.waitFor(() => expect(h.events.some((e: any) => e.event.type === 'readiness' && e.event.readiness.state === 'needs-download')).toBe(true));
+    expect(removeIfDamaged).toHaveBeenCalledTimes(1);
+  });
+
   it('8. a second window is refused, with a reason a person can act on', async () => {
     const h = harness();
     await h.service.start(1);

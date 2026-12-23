@@ -74,6 +74,8 @@ interface CompleteMarker {
   requiredRelPaths: string[];
   /** Records WHICH model this is, so a re-pin under the same name re-downloads. */
   archiveDigest?: string;
+  /** Each required file's size when installed; absent on older installs. */
+  sizes?: Record<string, number>;
 }
 
 const shared = new Map<string, VoiceAssets>();
@@ -215,7 +217,7 @@ export class VoiceAssets {
         await unpackTarGz(wrapperArchive, runtimePartial);
         requireLayout(runtimePartial, runtime.requiredRelPaths, 'speech runtime');
         requireLayout(runtimePartial, VOICE_WRAPPERS.requiredRelPaths, 'speech runtime');
-        writeMarkerAndRename(runtimePartial, runtimeFinal, [...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths]);
+        await writeMarkerAndRename(runtimePartial, runtimeFinal, [...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths]);
         await fsp.rm(runtimeArchive, { force: true });
         await fsp.rm(wrapperArchive, { force: true });
       }
@@ -237,7 +239,7 @@ export class VoiceAssets {
       }
       const required = [...left.map((f) => `${set.innerDir}/${f.rel}`), ...[...(set.archive?.requiredRelPaths ?? []), ...(set.finish?.makes ?? [])].map((r) => `${set.innerDir}/${r}`)];
       requireLayout(partial, required, set.label);
-      writeMarkerAndRename(partial, set.rootDir, required, set.id);
+      await writeMarkerAndRename(partial, set.rootDir, required, set.id);
       await fsp.rm(partDir, { recursive: true, force: true });
       onProgress({ phase: 'ready' });
     } catch (e: unknown) {
@@ -266,6 +268,27 @@ export class VoiceAssets {
     } catch {
       return false; // no marker, unreadable marker, or half-deleted → not usable
     }
+  }
+
+  /** After the engine failed to load: a required file that is empty, or not the size it was installed at (a power
+   *  cut can leave one short), unmarks its folder so the download is offered again. A scan of names alone misses it. */
+  async removeIfDamaged(): Promise<boolean> {
+    let removed = false;
+    for (const dir of [runtimeDir(this.userDataPath), this.modelRoot()]) {
+      const markerFile = path.join(dir, '.complete');
+      // benign: no readable marker means this folder already counts as not installed
+      const marker = await fsp.readFile(markerFile, 'utf8').then((t) => JSON.parse(t) as CompleteMarker).catch(() => null);
+      for (const rel of marker?.requiredRelPaths ?? []) {
+        const st = await fsp.stat(path.join(dir, rel)).catch(() => null); // benign: a missing file already counts as not installed
+        const size = marker!.sizes?.[rel];
+        if (st?.isFile() && (st.size === 0 || (size !== undefined && st.size !== size))) {
+          await fsp.rm(markerFile, { force: true });
+          removed = true;
+          break;
+        }
+      }
+    }
+    return removed;
   }
 
   /** In-flight install. Each unpack deletes its scratch dir, so two concurrent
@@ -360,7 +383,7 @@ export class VoiceAssets {
         await unpackTarGz(wrapperArchive, runtimePartial);
         requireLayout(runtimePartial, runtime.requiredRelPaths, 'speech runtime');
         requireLayout(runtimePartial, VOICE_WRAPPERS.requiredRelPaths, 'speech runtime');
-        writeMarkerAndRename(runtimePartial, runtimeFinal, [
+        await writeMarkerAndRename(runtimePartial, runtimeFinal, [
           ...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths,
         ]);
       }
@@ -373,7 +396,7 @@ export class VoiceAssets {
         fs.renameSync(dest, path.join(modelPartial, MODEL_DIR_NAME, file.name));
       }
       requireLayout(modelPartial, MODEL_REQUIRED_REL_PATHS, 'speech model');
-      writeMarkerAndRename(modelPartial, modelFinal, MODEL_REQUIRED_REL_PATHS, VOICE_MODEL_ID);
+      await writeMarkerAndRename(modelPartial, modelFinal, MODEL_REQUIRED_REL_PATHS, VOICE_MODEL_ID);
 
       fs.rmSync(runtimeArchive, { force: true });
       fs.rmSync(wrapperArchive, { force: true });
@@ -586,10 +609,12 @@ function requireLayout(dir: string, requiredRelPaths: string[], what: string): v
 }
 
 /** Marker LAST, then atomic rename. */
-function writeMarkerAndRename(
+async function writeMarkerAndRename(
   partialDir: string, finalDir: string, requiredRelPaths: string[], archiveDigest?: string,
-): void {
-  const marker: CompleteMarker = { sherpaVersion: SHERPA_VERSION, requiredRelPaths, archiveDigest };
+): Promise<void> {
+  const sizes: Record<string, number> = {};
+  for (const rel of requiredRelPaths) sizes[rel] = (await fsp.stat(path.join(partialDir, rel))).size;
+  const marker: CompleteMarker = { sherpaVersion: SHERPA_VERSION, requiredRelPaths, archiveDigest, sizes };
   fs.writeFileSync(path.join(partialDir, '.complete'), JSON.stringify(marker));
   fs.rmSync(finalDir, { recursive: true, force: true });
   fs.renameSync(partialDir, finalDir);

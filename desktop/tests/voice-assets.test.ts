@@ -327,6 +327,23 @@ describe('VoiceAssets — a half-unpacked folder is never ready', () => {
   });
 });
 
+describe('VoiceAssets — after the engine fails to load, damaged files bring the download back', () => {
+  it.each([['cut short', 'tok'], ['emptied', '']])('a file %s is no longer counted as installed', async (_how, left) => {
+    const assets = new VoiceAssets(userData, fetchServing);
+    const installed = await assets.install(() => {});
+    fs.writeFileSync(path.join(installed.modelDir, 'tokens.txt'), left);
+    expect(assets.installed()).not.toBeNull(); // every file is still there
+    expect(await assets.removeIfDamaged()).toBe(true);
+    expect(assets.installed()).toBeNull();
+  });
+  it('whole files are left alone, whatever made the load fail', async () => {
+    const assets = new VoiceAssets(userData, fetchServing);
+    await assets.install(() => {});
+    expect(await assets.removeIfDamaged()).toBe(false);
+    expect(assets.installed()).not.toBeNull();
+  });
+});
+
 describe('VoiceAssets — a bad fingerprint names both numbers', () => {
   it('reports the exact mismatch for npm\'s SHA-512/base64 shape', async () => {
     const realDigest = fixtures.runtime.digest.digest;
