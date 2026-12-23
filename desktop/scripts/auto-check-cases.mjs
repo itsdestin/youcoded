@@ -92,7 +92,10 @@ function ollamaGenerate(model, maxTokens) {
 
 async function main(argv) {
   const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i < 0 ? fallback : argv[i + 1]; };
-  const { judgeAction, CHECK_MAX_OUTPUT_TOKENS } = await import('../src/main/harness/auto-check.ts');
+  // Node reads a bare .ts file here as CommonJS, so strip the types and load it as a module.
+  const { stripTypeScriptTypes } = await import('node:module');
+  const source = stripTypeScriptTypes(fs.readFileSync(new URL('../src/main/harness/auto-check.ts', import.meta.url), 'utf8'));
+  const { judgeAction, CHECK_MAX_OUTPUT_TOKENS } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
   const rows = fs.readFileSync(CASES, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const picked = pickRows(rows, { set: opt('set', 'all'), sample: Number(opt('sample', 0)) || undefined, only: opt('only')?.split(',') });
   const repeat = Number(opt('repeat', 1));
