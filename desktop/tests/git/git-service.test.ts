@@ -555,6 +555,24 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(r).toMatchObject({ ok: true, branch: 'main', uncommitted: null, stagedCount: 2, unmerged: [] });
   });
 
+  // Git leaves your own version, unmarked, in all of these: 'no markers' there does not mean anyone resolved it.
+  it.each([
+    ['marked -merge', 'a.txt -merge\n', 'side\n'],
+    ['marked binary', 'a.txt binary\n', 'side\n'],
+    ['whose merge driver failed', 'a.txt merge=boom\n', 'side\n'],
+    ['binary on the other side only', '', Buffer.from([0, 1, 2])],
+  ])('a conflict git never wrote markers for (a file %s) stays conflicted', async (_n, attributes, theirs) => {
+    sh(root, ['config', 'merge.boom.driver', 'false']);
+    await put('.gitattributes', attributes);
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '--allow-empty', '-m', 'attributes']);
+    await midMerge(() => put('a.txt', theirs), () => put('a.txt', 'main\ntwo\n'));
+    expect(await fs.promises.readFile(path.join(root, 'a.txt'), 'utf8')).toBe('main\ntwo\n');
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(true);
+    expect(r.unmerged).toEqual(['a.txt']);
+  });
+
   // Unmerged (`u`) porcelain lines must report as conflicted, never clean.
   it('fileStatus + fileReview: a mid-merge conflicted file reports conflicted, never clean', async () => {
     sh(root, ['checkout', '-b', 'side']);

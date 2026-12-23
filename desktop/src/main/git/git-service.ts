@@ -82,14 +82,20 @@ async function worktreeAddCounts(abs: string): Promise<GitFileCounts> {
   return text === null ? { added: 0, removed: 0 } : countsFromHunks([synthesizeAddHunk(text)]);
 }
 
-// A both-changed file whose markers are gone was resolved by hand, so including it is safe. Anything that
-// cannot be checked (binary, oversized, unreadable) stays in conflict.
-async function resolvedByHand(abs: string): Promise<boolean> {
+const hasConflictMarkers = (text: string) => /^(<<<<<<<|>>>>>>>)/m.test(text);
+
+// A both-changed file whose markers are gone was resolved by hand, so including it is safe. But only if git
+// wrote markers at all: for a `-merge` or `binary` file, a binary other side or a failed merge driver it leaves
+// your own version untouched, and committing that would silently drop theirs. AUTO_MERGE is the file exactly as
+// git left it. Anything that cannot be checked (binary, oversized, unreadable, no AUTO_MERGE) stays in conflict.
+async function resolvedByHand(repoRoot: string, rel: string, abs: string): Promise<boolean> {
   try {
     const stat = await fs.promises.lstat(abs);
     if (!stat.isFile() || stat.size > MAX_BUFFER) return false;
     const bytes = await fs.promises.readFile(abs);
-    return !bytes.subarray(0, 8000).includes(0) && !/^(<<<<<<<|>>>>>>>)/m.test(bytes.toString('utf8'));
+    if (bytes.subarray(0, 8000).includes(0) || hasConflictMarkers(bytes.toString('utf8'))) return false;
+    const asGitLeftIt = await execGit(repoRoot, ['cat-file', 'blob', `AUTO_MERGE:${rel}`]);
+    return asGitLeftIt.code === 0 && hasConflictMarkers(asGitLeftIt.stdout);
   } catch { return false; }
 }
 
@@ -180,7 +186,7 @@ export async function gitFileReview(
 
   let uncommitted: GitUncommitted | null = null;
   if (entry) {
-    const conflicted = entry.kind === 'conflicted' && !(entry.markers && await resolvedByHand(abs));
+    const conflicted = entry.kind === 'conflicted' && !(entry.markers && await resolvedByHand(repoRoot, rel, abs));
     // cat-file -e answers "does HEAD have a copy of this file?" — false for
     // untracked, staged-new AND unborn-HEAD repos, which all render as pure
     // additions (there is nothing to diff against).

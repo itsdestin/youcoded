@@ -10,7 +10,7 @@ export interface PorcelainEntry {
   kind: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted';
   // Lets Discard restore a renamed file's old path; only set for rename/copy lines.
   origPath?: string;
-  /** Conflicted, and both sides have a version: git writes such a conflict into the file as markers. */
+  /** Conflicted, and both sides have a version: git can write such a conflict into the file as markers. */
   markers?: true;
 }
 
