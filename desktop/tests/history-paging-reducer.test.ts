@@ -204,6 +204,20 @@ describe('history paging reducer', () => {
     expect(st.get('s')!.totals.outputTokens).toBe(65);
   });
 
+  it('a blank first load is remembered through another try, and cleared once a page lands', () => {
+    let st = withSession('s');
+    st = chatReducer(st, { type: 'HISTORY_PAGE_REQUESTED', sessionId: 's' });
+    expect(st.get('s')!.history.firstLoad).toBeUndefined();
+    st = chatReducer(st, { type: 'HISTORY_PAGE_FAILED', sessionId: 's', blank: true });
+    expect(st.get('s')!.history.firstLoad).toBe('failed');
+    st = chatReducer(st, { type: 'HISTORY_PAGE_REQUESTED', sessionId: 's' });
+    expect(st.get('s')!.history.firstLoad).toBe('retrying');
+    st = chatReducer(st, { type: 'HISTORY_PAGE_FAILED', sessionId: 's' });
+    expect(st.get('s')!.history.firstLoad).toBe('retrying');
+    st = chatReducer(st, { type: 'HISTORY_PAGE_LOADED', sessionId: 's', events: [], cursor: null, hasMore: false });
+    expect(st.get('s')!.history.firstLoad).toBeUndefined();
+  });
+
   it('HISTORY_PAGE_FAILED clears loading and keeps the cursor', () => {
     let st = withSession('s');
     st = chatReducer(st, {

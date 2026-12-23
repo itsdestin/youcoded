@@ -875,6 +875,7 @@ function AppInner() {
   }, []);
 
   const loadFirstPage = useCallback((sid: string, hint?: PageHint) => firstPages.load(sid, hint), [firstPages]);
+  const retryHistory = useCallback((sid: string) => { void firstPages.retry(sid); }, [firstPages]);
 
   // Which chats a phone watches: the one on screen and a few looked at lately. Inert on the computer's own windows. Placed
   // here because it needs the first-page loader.
@@ -1642,7 +1643,7 @@ function AppInner() {
         window.claude?.detach?.openDetached?.({ sessionId: nativeSession.id });
       }
       // Hydrate the chat view from disk — the most recent page only.
-      void loadFirstPage(nativeSession.id);
+      void loadFirstPage(nativeSession.id, { resumed: true });
       return true;
     }
 
@@ -1667,7 +1668,7 @@ function AppInner() {
       if (launchInNewWindow && !agySession.reused) {
         window.claude?.detach?.openDetached?.({ sessionId: agySession.id });
       }
-      void loadFirstPage(agySession.id);
+      void loadFirstPage(agySession.id, { resumed: true });
       return true;
     }
 
@@ -2238,6 +2239,7 @@ function AppInner() {
                       {...chatViewProps}
                       filling={remoteWatch.isFilling(s.id)}
                       ended={endedActions(s.id)}
+                      onRetryHistory={retryHistory}
                       modelLoadingDemo={s.id === sessionId /* the workbench's ?modelLoading= demo applies to the visible chat only */}
                     />
                   </ErrorBoundary>}

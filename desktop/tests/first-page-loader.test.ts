@@ -341,3 +341,52 @@ describe('abandon (the phone stopped watching while its open was still running)'
     expect(r.opens[1].fresh).toBeUndefined();
   });
 });
+
+// A chat opened from a saved conversation must not sit there blank after a failed load.
+describe('a saved conversation whose first load fails', () => {
+  const settle = () => new Promise((res) => setTimeout(res, 0));
+  const failing = () => {
+    let down = true;
+    const r = rig(() => (down ? (Promise.reject(new Error('no')) as any) : real));
+    return { ...r, up: () => { down = false; } };
+  };
+  const blanks = (r: ReturnType<typeof failing>) => r.actions.filter((a) => a.type === 'HISTORY_PAGE_FAILED' && a.blank);
+
+  it('is asked twice more by itself, then marked so the empty chat says so', async () => {
+    for (const hint of [LOC, { resumed: true }]) {
+      const r = failing();
+      await r.loader.load('s', hint);
+      await settle();
+      expect(r.opens).toHaveLength(3);
+      expect(blanks(r)).toHaveLength(1);
+      expect(r.actions.at(-1)).toMatchObject({ type: 'HISTORY_PAGE_FAILED', blank: true });
+    }
+  });
+
+  it('a new chat is never marked: an unfound transcript is normal there', async () => {
+    const r = failing();
+    await r.loader.load('s');
+    await settle();
+    expect(r.opens).toHaveLength(1);
+    expect(blanks(r)).toHaveLength(0);
+  });
+
+  it('an automatic try that works shows the history and marks nothing', async () => {
+    let n = 0;
+    const r = rig(() => (++n === 1 ? (Promise.reject(new Error('no')) as any) : real));
+    await r.loader.load('s', { resumed: true });
+    await settle();
+    expect(r.types()).toContain('HISTORY_PAGE_LOADED');
+    expect(r.actions.filter((a) => a.type === 'HISTORY_PAGE_FAILED' && a.blank)).toHaveLength(0);
+  });
+
+  it('Try again asks again, past the run limit', async () => {
+    const r = failing();
+    await r.loader.load('s', { resumed: true });
+    await settle();
+    for (let i = 0; i < FIRST_PAGE_MAX_RUNS * 2; i++) { r.loader.noteLiveActivity('s'); await settle(); }
+    r.up();
+    await r.loader.retry('s');
+    expect(r.types()).toContain('HISTORY_PAGE_LOADED');
+  });
+});

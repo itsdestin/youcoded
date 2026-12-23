@@ -2,7 +2,7 @@
 // Paged history: ChatView fetches the next OLDER page when the top of the list scrolls into view.
 // Scaffolding mirrors chatview-empty-response-gate.test.tsx.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, cleanup } from '@testing-library/react';
+import { render, cleanup, fireEvent } from '@testing-library/react';
 
 function emptySessionState() {
   return {
@@ -194,5 +194,33 @@ describe('an older page that could not be read', () => {
     await vi.waitFor(() => expect(container.textContent).not.toContain("Couldn't load earlier messages."));
     // the marker is back and, being in view, fetches the page from the NEW cursor
     await vi.waitFor(() => expect(requestPage).toHaveBeenLastCalledWith(expect.objectContaining({ beforeCursor: { path: 'p', offset: 50, sizeAtRead: 900 } })));
+  });
+});
+
+describe('ChatView: a saved conversation that could not be loaded', () => {
+  const show = (firstLoad?: 'failed' | 'retrying', onRetryHistory = vi.fn()) => {
+    mocks.state = { ...emptySessionState(), history: { cursor: null, hasMore: false, loading: false, firstLoad } };
+    return { onRetryHistory, ...render(<ChatView sessionId="s1" visible={true} sessionActive={true} onRetryHistory={onRetryHistory} />) };
+  };
+
+  it('says so with Try again instead of inviting a new conversation', () => {
+    const r = show('failed');
+    expect(r.queryByText(/Start a conversation/)).toBeNull();
+    expect(r.getByRole('alert').textContent).toContain("Couldn't load this conversation.");
+    fireEvent.click(r.getByText('Try again'));
+    expect(r.onRetryHistory).toHaveBeenCalledWith('s1');
+  });
+
+  it('shows that it is loading while another try runs', () => {
+    const r = show('retrying');
+    expect(r.queryByText(/Start a conversation/)).toBeNull();
+    expect(r.queryByRole('alert')).toBeNull();
+    expect(r.getByText('Loading conversation…')).toBeTruthy();
+  });
+
+  it('an ordinary empty chat still invites one', () => {
+    const r = show();
+    expect(r.queryByRole('alert')).toBeNull();
+    expect(r.getByText(/Start a conversation/)).toBeTruthy();
   });
 });

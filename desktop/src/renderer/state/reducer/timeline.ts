@@ -77,7 +77,8 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
     case 'HISTORY_PAGE_REQUESTED': {
       const session = next.get(action.sessionId);
       if (!session) return state;
-      next.set(action.sessionId, { ...session, history: { ...session.history, loading: true } });
+      const again = session.history.firstLoad === 'failed' ? { firstLoad: 'retrying' as const } : {};
+      next.set(action.sessionId, { ...session, history: { ...session.history, ...again, loading: true } });
       return next;
     }
 
@@ -85,7 +86,8 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       // Keep the cursor: the sentinel retries on scroll.
       const session = next.get(action.sessionId);
       if (!session) return state;
-      next.set(action.sessionId, { ...session, history: { ...session.history, loading: false } });
+      const blank = action.blank ? { firstLoad: 'failed' as const } : {};
+      next.set(action.sessionId, { ...session, history: { ...session.history, ...blank, loading: false } });
       return next;
     }
 

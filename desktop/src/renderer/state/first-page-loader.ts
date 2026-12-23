@@ -9,6 +9,7 @@ import { applyOpenReply } from './session-fill';
  * live conversation blank because that load failed:
  *  - a resume locator that arrives after the first ask is picked up by the running attempt;
  *  - a failed load is forgotten and the next live event asks again (bounded);
+ *  - a chat opened from a saved conversation also asks again by itself, then is marked so the empty chat says so;
  *  - a renderer rebuilt under running sessions passes `toEnd`, or the page stops where the
  *    live tailer started and messages vanish.
  * The first request is `session:open`, whose answer also carries what only the computer's
@@ -20,12 +21,17 @@ interface PageLocator { claudeSessionId: string; projectSlug: string }
 /** What a caller knows about where this session's first page comes from: the
  *  resume locator, and/or `toEnd` — this renderer was rebuilt while the session
  *  kept running, so the page must read to EOF (TranscriptPageRequest.toEnd). */
-export type PageHint = Partial<PageLocator> & { toEnd?: boolean };
+export type PageHint = Partial<PageLocator> & { toEnd?: boolean;
+  /** Opened from a saved conversation (implied by `claudeSessionId`): an empty chat would look like lost history. */
+  resumed?: boolean };
 
 /** Whole load runs (each up to decideFirstPage's attempt budget) per session,
  *  counting the first. Bounded so a session that never gets a transcript (a
  *  plain shell) cannot keep asking on every event. */
 export const FIRST_PAGE_MAX_RUNS = 4;
+
+/** Tries a saved conversation gets by itself after a failed load, before the chat says so. */
+const AUTO_RETRIES = 2;
 
 export interface FirstPageLoaderDeps {
   /** `session:open`. Rejects, or answers undefined, on a bridge with no host record to fill from (the Android app's own runtime). */
@@ -56,6 +62,8 @@ export interface FirstPageLoader {
   /** Drops a fill in flight after the phone sent `session:unwatch`: its answer is applied to
    *  nothing, so the next `watch` must start a new open instead of joining it. */
   abandon: (sessionId: string) => void;
+  /** The person pressed Try again: ask again, whatever has already been spent. */
+  retry: (sessionId: string) => Promise<FillOutcome>;
   /** A live transcript event arrived: re-ask if this session's load failed. */
   noteLiveActivity: (sessionId: string) => void;
   /** Forget every session not in `liveIds` (closed sessions; a native id can
@@ -73,6 +81,7 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
   const failed = new Set<string>();
   const runs = new Map<string, number>();
   const hints = new Map<string, PageHint>();
+  const autoRetries = new Map<string, number>();
   /** The run in flight per session: a caller that orders work after the page
    *  must wait for it, not resolve at once. */
   const inflight = new Map<string, Promise<FillOutcome>>();
@@ -85,9 +94,18 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
   };
 
   const fail = (sid: string): FillOutcome => {
-    deps.dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId: sid });
     busyOrDone.delete(sid);
     failed.add(sid);
+    const h = hints.get(sid);
+    const resumed = !!(h?.resumed || h?.claudeSessionId);
+    // Its own count, not `runs`: a dropped connection gives a run back and would retry for ever.
+    const tried = autoRetries.get(sid) ?? 0;
+    const again = resumed && tried < AUTO_RETRIES && (runs.get(sid) ?? 0) < FIRST_PAGE_MAX_RUNS;
+    if (again) {
+      autoRetries.set(sid, tried + 1);
+      void sleep(FIRST_PAGE_RETRY_MS * 3 * (tried + 1)).then(() => { if (failed.has(sid)) void load(sid); });
+    }
+    deps.dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId: sid, ...(resumed && !again ? { blank: true as const } : {}) });
     return 'failed';
   };
 
@@ -139,7 +157,7 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
     if (reply && !reply.ok && reply.gone) {
       // An ended conversation is an answer, not a failure.
       deps.gone?.(sid);
-      inflight.delete(sid); busyOrDone.delete(sid); failed.delete(sid); runs.delete(sid);
+      inflight.delete(sid); busyOrDone.delete(sid); failed.delete(sid); runs.delete(sid); autoRetries.delete(sid);
       return 'ok';
     }
     if (!reply || !reply.ok) return bad();
@@ -199,7 +217,12 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
   const abandon = (sid: string): void => {
     // Only a fill still running is abandoned; a finished one is a conversation this page holds and resumes from its cursor.
     if (!inflight.has(sid)) return;
-    inflight.delete(sid); busyOrDone.delete(sid); failed.delete(sid); runs.delete(sid);
+    inflight.delete(sid); busyOrDone.delete(sid); failed.delete(sid); runs.delete(sid); autoRetries.delete(sid);
+  };
+
+  const retry = (sid: string): Promise<FillOutcome> => {
+    autoRetries.delete(sid); runs.delete(sid);
+    return load(sid);
   };
 
   return {
@@ -207,11 +230,12 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
     refill,
     watch,
     abandon,
+    retry,
     // One Set lookup per live event — the hot path pays nothing else.
     noteLiveActivity: (sid) => { if (failed.has(sid)) void load(sid); },
     retainOnly: (liveIds) => {
       for (const id of failed) if (!liveIds.has(id)) failed.delete(id);
-      for (const map of [busyOrDone, runs, hints, inflight]) for (const id of map.keys()) if (!liveIds.has(id)) map.delete(id);
+      for (const map of [busyOrDone, runs, hints, inflight, autoRetries]) for (const id of map.keys()) if (!liveIds.has(id)) map.delete(id);
     },
   };
 }

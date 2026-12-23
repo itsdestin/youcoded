@@ -70,6 +70,7 @@ import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useBrowserExpanded } from '../state/browser-store';
 import { summariseAndContinue, restartEngineAndContinue } from '../state/native-slash-actions';
 import { HistoryTopMarker } from './HistoryTopMarker';
+import { ErrorState } from './ui';
 import { useOlderHistory } from './chat/use-older-history';
 import ErrorBoundary from './ErrorBoundary';
 
@@ -123,6 +124,8 @@ interface Props {
   compact?: boolean;
   /** Set when this chat crashed: Close and Resume for its 'Session ended unexpectedly.' notice. */
   ended?: React.ComponentProps<typeof AttentionBanner>['ended'];
+  /** Try again for a saved conversation whose history could not be loaded. */
+  onRetryHistory?: (sessionId: string) => void;
 }
 
 // Memoised at the bottom of the file (WHY there).
@@ -142,7 +145,7 @@ function whenConnected(send: () => void): void {
   if (!refusedWhileDisconnected()) send();
 }
 
-function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact, ended }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact, ended, onRetryHistory }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -835,13 +838,22 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           {visible && <ChatEdgeFade belowFindRow={findOpen} />}
           {/* Center the hint between measured chrome edges, clearing even a
               floating header's extra margin. Use the actual provider name. */}
-          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && (
+          {/* A saved conversation that could not be loaded: an invitation to start one would read as lost history. */}
+          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && state.history.firstLoad === 'failed' && (
+            <div
+              className="absolute inset-x-0 z-10 flex items-center justify-center px-4"
+              style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}
+            >
+              <ErrorState variant="inline" message="Couldn't load this conversation." onRetry={() => onRetryHistory?.(sessionId)} />
+            </div>
+          )}
+          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && state.history.firstLoad !== 'failed' && (
             <div
               // select-none: a hint, not content; Ctrl+A must not paint it.
               className="empty-chat-hint absolute inset-x-0 flex items-center justify-center text-fg-muted text-sm pointer-events-none select-none"
               style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}
             >
-              Start a conversation with {assistantName(provider)}
+              {state.history.firstLoad === 'retrying' ? 'Loading conversation…' : `Start a conversation with ${assistantName(provider)}`}
             </div>
           )}
           {/* Chat-history find bar: a sibling of the scroll container so its own text isn't matched, in its own ROW
