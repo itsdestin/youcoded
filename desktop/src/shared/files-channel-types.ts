@@ -32,6 +32,7 @@ type AppendVersionArgs = {
   type: 'create' | 'edit' | 'delete' | 'read' | 'delivered';
   author: 'agent' | 'user';
   toolUseId?: string;
+  comment?: boolean;
 };
 /** Ok, or a coded refusal the screen explains. */
 type OkOrCode = { ok: true } | { ok: false; error: string };

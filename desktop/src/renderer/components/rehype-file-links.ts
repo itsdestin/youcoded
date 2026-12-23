@@ -48,7 +48,9 @@ const textOf = (node: Element | RootContent): string =>
 /** Whether the label names a different file or address. Plain words claim nothing. */
 function claimsAnother(label: string, path: string): boolean {
   const target = path.replace(/\\/g, '/');
-  return label.split(/\s+/).some((word) => {
+  // Its own name is taken out whole first, or "02 heat islands.pdf, p. 5" reads as naming "islands.pdf".
+  const name = target.slice(target.lastIndexOf('/') + 1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return label.replace(new RegExp(`(^|[\\s("'\`])${name}(?=$|[\\s)"'\`,;:.!?])`, 'g'), '$1').split(/\s+/).some((word) => {
     const bare = word.replace(/^[(`'"]+|[)`'",.;!?]+$/g, '').replace(/(?::\d+(?:[-:]\d+)?|#L?\d+(?:-L?\d+)?)$/i, '').replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
     if (!/[/]|^[\w-]+(?:\.[\w-]+)*\.[a-z][a-z0-9]*$/i.test(bare)) return false;
     return bare !== target && !target.endsWith(`/${bare}`);

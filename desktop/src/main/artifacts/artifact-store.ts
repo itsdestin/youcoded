@@ -226,6 +226,8 @@ export interface AppendVersionInput {
   toolUseId?: string;
   /** Conversation id when it differs from sessionId (see VersionEvent.conversationId). */
   conversationId?: string;
+  /** See VersionEvent.comment. */
+  comment?: boolean;
 }
 
 export interface AppendVersionResult {
@@ -387,6 +389,7 @@ export async function appendVersionsDirect(
         type: input.type,
         author: input.author,
         ...(input.toolUseId ? { toolUseId: input.toolUseId } : {}),
+        ...(input.comment ? { comment: true } : {}),
         ...(input.conversationId ? { conversationId: input.conversationId } : {}),
       };
       let artifactId: string;
