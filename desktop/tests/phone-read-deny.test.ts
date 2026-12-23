@@ -247,41 +247,66 @@ describe('project:*', () => {
 });
 
 describe('fs:read-head', () => {
-  it('a phone is refused a file outside every folder the computer shows; the computer is not', async () => {
-    const f = path.join(stranger, 'plain.txt');
-    expect(await phone('fs:read-head', { filePath: f })).toMatchObject({ ok: false, error: 'not-allowed' });
-    expect((await computer('fs:read-head', { filePath: f })).ok).toBe(true);
+  it('a phone previews any file it could attach, wherever it is', async () => {
+    expect(await phone('fs:read-head', { filePath: path.join(stranger, 'plain.txt') })).toMatchObject({ ok: true });
+    expect(await phone('fs:read-head', { filePath: path.join(project, 'notes.md') })).toMatchObject({ ok: true });
   });
-  it('a phone is refused EVERY file in a known folder (only its own uploads preview); the computer reads them all', async () => {
-    for (const rel of ['notes.md', '.git/config', '.git-credentials', 'id_rsa', 'deploy.pem']) {
-      const r = await phone('fs:read-head', { filePath: path.join(project, rel) });
-      expect(r.ok, rel).toBe(false);
+  it('but never a private one; the computer reads them all', async () => {
+    for (const rel of ['.git/config', '.git-credentials', 'id_rsa', 'deploy.pem']) {
+      expect(await phone('fs:read-head', { filePath: path.join(project, rel) }), rel).toMatchObject({ ok: false, error: KEPT });
     }
-    expect(await phone('fs:read-head', { filePath: path.join(project, '.git', 'config') })).toMatchObject({ error: KEPT });
     expect(await phone('fs:read-head', { filePath: path.join(home, '.claude', 'youcoded-remote.json') })).toMatchObject({ ok: false, error: KEPT });
     expect((await computer('fs:read-head', { filePath: path.join(project, '.git', 'config') })).ok).toBe(true);
-    expect((await computer('fs:read-head', { filePath: path.join(project, 'notes.md') })).ok).toBe(true);
   });
   it.skipIf(!canSymlink)('a link in a project to a secret is refused', async () => {
     expect(await phone('fs:read-head', { filePath: path.join(project, 'innocent-link.txt') })).toMatchObject({ ok: false, error: KEPT });
   });
-  it.skipIf(!canSymlink)('a link placed in the upload folder that points at a project file is refused', async () => {
-    fs.mkdirSync(uploadDir(), { recursive: true });
-    const link = path.join(uploadDir(), `deny-test-link-${process.pid}.txt`);
-    fs.symlinkSync(path.join(project, 'notes.md'), link);
-    try { expect(await phone('fs:read-head', { filePath: link })).toMatchObject({ ok: false, error: 'not-allowed' }); }
-    finally { fs.rmSync(link, { force: true }); }
-  });
-  it('a path that does not exist outside the folders is not-allowed, not "orphan" (no existence oracle)', async () => {
-    expect(await phone('fs:read-head', { filePath: path.join(stranger, 'nope.txt') })).toMatchObject({ ok: false, error: 'not-allowed' });
-  });
-  it('the phone\'s attach preview of an uploaded file works, and the upload is the only folder outside the roots it can read', async () => {
+  it('the phone\'s attach preview of an uploaded file works', async () => {
     const up = await phone('file:upload', { name: 'photo-notes.md', data: Buffer.from('# attached\n').toString('base64') });
     expect(typeof up.path).toBe('string');
     const head = await phone('fs:read-head', { filePath: up.path });
     expect(head).toMatchObject({ ok: true });
     expect(head.text).toContain('# attached');
     await fs.promises.rm(up.path, { force: true });
+  });
+});
+
+describe('fs:list, fs:search and fs:places (the picker)', () => {
+  const names = (r: any) => r.entries.map((e: any) => e.name);
+  it('a phone sees any folder, with the private files left out; the computer sees those too', async () => {
+    const seen = names(await phone('fs:list', { dir: project }));
+    expect(seen).toContain('notes.md');
+    for (const secret of ['id_rsa', 'deploy.pem']) expect(seen).not.toContain(secret);
+    expect(names(await computer('fs:list', { dir: project }))).toEqual(expect.arrayContaining(['id_rsa', 'deploy.pem']));
+    expect(names(await phone('fs:list', { dir: stranger }))).toContain('plain.txt');
+  });
+  it.skipIf(!canSymlink)('a link to a secret is not listed for a phone', async () => {
+    expect(names(await phone('fs:list', { dir: project }))).not.toContain('innocent-link.txt');
+  });
+  it('a private folder is refused, and search neither names nor enters one', async () => {
+    fs.mkdirSync(path.join(home, '.ssh'), { recursive: true });
+    expect(await phone('fs:list', { dir: path.join(home, '.ssh') })).toEqual({ ok: false, error: KEPT });
+    expect(await phone('fs:search', { dir: path.join(project, '.git'), query: 'config' })).toEqual({ ok: false, error: KEPT });
+    expect(names(await phone('fs:search', { dir: project, query: 'id_rsa' }))).toEqual([]);
+    expect(names(await phone('fs:search', { dir: project, query: 'NOTES' }))).toContain('notes.md');
+  });
+  it('places start at the home folder', async () => {
+    expect((await phone('fs:places', {})).places[0]).toMatchObject({ name: 'Home', path: home });
+  });
+});
+
+describe('artifacts:import-file from a phone', () => {
+  const add = (sourcePath: string, projectRoot = project) => phone('artifacts:import-file', { projectRoot, sourcePath, destDir: projectRoot, opts: { mode: 'copy', onCollision: 'keep-both' } });
+  it('copies a file on the computer, and an attachment under its own name', async () => {
+    expect(await add(path.join(stranger, 'plain.txt'))).toMatchObject({ ok: true, relPath: 'plain.txt' });
+    const up = await phone('file:upload', { name: 'from-phone.txt', data: Buffer.from('hi').toString('base64') });
+    expect(await add(up.path)).toMatchObject({ ok: true, relPath: 'from-phone.txt' });
+    for (const n of ['plain.txt', 'from-phone.txt']) fs.rmSync(path.join(project, n));
+    fs.rmSync(up.path, { force: true });
+  });
+  it('refuses a private file, and a folder the computer does not show', async () => {
+    expect(await add(path.join(project, 'deploy.pem'))).toMatchObject({ ok: false, error: KEPT });
+    expect(await add(path.join(project, 'notes.md'), stranger)).toMatchObject({ ok: false, error: 'not-allowed' });
   });
 });
 

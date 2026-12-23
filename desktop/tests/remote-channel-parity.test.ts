@@ -86,7 +86,6 @@ describe('remote channels — every channel is answered', () => {
   * `unsupported` refusal. Bridge one and delete its row (the checks fail on a stale exemption).
   */
   const FILE_WRITES_NOT_OVER_REMOTE = [
-    'artifacts:import-file',
     'artifacts:include-external',
     'artifacts:exclude',
     'artifacts:delete-project',

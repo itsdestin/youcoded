@@ -2,7 +2,8 @@
 // choice (Replace / Keep both / Skip).
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, Dialog, SegmentedTabs } from '../ui';
-import { getPlatform } from '../../platform';
+import { isAndroid, isRemoteMode } from '../../platform';
+import { isUploadedFile } from '../../../shared/upload-name';
 
 export type ImportMode = 'move' | 'copy';
 export type CollisionMode = 'replace' | 'keep-both' | 'skip';
@@ -43,9 +44,8 @@ export function ImportFileDialog({
   // never individually reviewed.
   const [onCollision, setOnCollision] = useState<CollisionMode>('keep-both');
 
-  // Android's picker has already copied the file to ~/attachments/, so "Move" would only delete
-  // that temp copy: offer Copy alone.
-  const isAndroid = getPlatform() === 'android';
+  // A file picked on a phone is already a temp copy, so "Move" would only delete that: offer Copy alone.
+  const copyOnly = (isAndroid() && !isRemoteMode()) || sources.some(isUploadedFile);
   const multiple = sources.length > 1;
   const hasCollisions = collisions.length > 0;
 
@@ -63,7 +63,7 @@ export function ImportFileDialog({
       footer={(
         <div className="flex flex-col gap-2">
           <Button variant="primary" className="w-full" onClick={() => confirm('copy')}>Copy</Button>
-          {!isAndroid && (
+          {!copyOnly && (
             <Button variant="secondary" className="w-full" onClick={() => confirm('move')}>Move</Button>
           )}
           <Button variant="secondary" className="w-full" onClick={onCancel}>Cancel</Button>

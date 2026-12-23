@@ -465,7 +465,7 @@ export type BytesAuthorization =
  * May this path be handed out as raw bytes? Resolved first: canonicalize() is string work, so a link inside a project
  * pointing at a secret would otherwise pass. Used by read-binary and Download.
  */
-export async function authorizeBytesRead(absolutePath: unknown, extraRoots: readonly string[] = []): Promise<BytesAuthorization> {
+export async function authorizeBytesRead(absolutePath: unknown, extraRoots: readonly string[] = [], anyFolder = false): Promise<BytesAuthorization> {
   if (typeof absolutePath !== 'string' || absolutePath.length === 0) {
     return { ok: false, error: 'no path' };
   }
@@ -484,14 +484,16 @@ export async function authorizeBytesRead(absolutePath: unknown, extraRoots: read
   if (verdict === 'outside-roots') {
     verdict = evaluateBinaryRead(canon, roots, await trackedExternalPaths(roots));
   }
+  // anyFolder: a paired screen may attach any file on the computer, so it may see it; its caller applies the private list.
+  if (verdict === 'outside-roots' && anyFolder) verdict = 'allowed';
   if (verdict !== 'allowed') return { ok: false, error: 'not-allowed' };
   return { ok: true, realPath };
 }
 
 /** Base64 for the binary viewers; the renderer cannot fetch file:// URLs. */
-export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean; extraRoots?: readonly string[] }) {
+export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean; extraRoots?: readonly string[]; anyFolder?: boolean }) {
   try {
-    const auth = await authorizeBytesRead(absolutePath, opts?.extraRoots);
+    const auth = await authorizeBytesRead(absolutePath, opts?.extraRoots, opts?.anyFolder);
     if (!auth.ok) return auth;
     if (opts?.refusePrivate && await isPhoneDeniedFile(absolutePath as string, auth.realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
     // The phone's ceiling is the smaller one.

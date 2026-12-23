@@ -50,7 +50,7 @@ vi.mock('../src/main/artifacts/read-service', async (importOriginal) => ({
   checkArtifactExistence: m.checkArtifactExistence, resolveArtifactPath: m.resolveArtifactPath,
   judgeRecordLocation: m.judgeRecordLocation, isKnownRoot: m.isKnownRoot,
 }));
-vi.mock('../src/main/ipc/file-gates', () => ({
+vi.mock('../src/main/ipc/file-gates', () => ({ isVisitor: (ctx: any) => ctx.door === 'remote' && !ctx.desktop,
   refuseUnknownRoot: m.refuseUnknownRoot, refuseUnknownProject: m.refuseUnknownProject,
 }));
 
@@ -76,7 +76,7 @@ beforeEach(() => {
 
 describe('door policy', () => {
   it('refuses a phone the project-wide writes and allows the rest', () => {
-    const writes = [IPC.ARTIFACTS_IMPORT_FILE, IPC.ARTIFACTS_INCLUDE_EXTERNAL, IPC.ARTIFACTS_EXCLUDE, IPC.ARTIFACTS_DELETE_PROJECT];
+    const writes = [IPC.ARTIFACTS_INCLUDE_EXTERNAL, IPC.ARTIFACTS_EXCLUDE, IPC.ARTIFACTS_DELETE_PROJECT];
     for (const c of artifactsChannels as any[]) {
       expect(c.remoteAllowed === false, c.name).toBe(writes.includes(c.name));
     }
@@ -154,17 +154,17 @@ describe('what each door forces on a read', () => {
     const c = chan(IPC.ARTIFACTS_READ_BINARY);
     expect(c.remotePayload({ absolutePath: '/x', maxBytes: 1e12 }).maxBytes).toBe(REMOTE_BINARY_PREVIEW_MAX_BYTES);
     await c.handler({ absolutePath: '/x', maxBytes: 7 }, desktopCtx());
-    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: false, raw: false });
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { anyFolder: false, maxBytes: undefined, refusePrivate: false, raw: false });
     await c.handler({ absolutePath: '/x', maxBytes: 7 }, remoteCtx());
-    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: 7, refusePrivate: true, raw: false });
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { anyFolder: true, maxBytes: 7, refusePrivate: true, raw: false });
   });
 
   it('read-binary: raw bytes only for the computer\'s own windows, never over the phone\'s JSON bridge', async () => {
     const c = chan(IPC.ARTIFACTS_READ_BINARY);
     await c.handler({ absolutePath: '/x', raw: true }, desktopCtx());
-    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: false, raw: true });
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { anyFolder: false, maxBytes: undefined, refusePrivate: false, raw: true });
     await c.handler({ absolutePath: '/x', raw: true }, remoteCtx());
-    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: true, raw: false });
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { anyFolder: true, maxBytes: undefined, refusePrivate: true, raw: false });
   });
 
   it('list-folder and search-content: refusePrivate only for a phone', async () => {

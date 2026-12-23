@@ -27,7 +27,7 @@ export interface DeviceRow {
   apis: string[];
   /** The matching yes/no in shared/capabilities.ts, when there is one; the test keeps the two from contradicting. */
   capability?: 'nativeWindows' | 'openInOs' | 'openExternal' | 'git' | 'themePictures' | 'themeRigs'
-    | 'nativeSessions' | 'chatgptAccount' | 'buddy' | 'projectWrites' | 'contentSearch' | 'liveHandoff' | 'assistantBrowser';
+    | 'nativeSessions' | 'chatgptAccount' | 'buddy' | 'projectWrites' | 'pickHostFiles' | 'contentSearch' | 'liveHandoff' | 'assistantBrowser';
   doors: Record<Door, DoorState>;
   /** What a device that cannot do it shows: 'gone' = nothing; 'greyed' = a setup item with "Set this up on your computer".
    *  Read only where a door is not 'works'. */
@@ -42,6 +42,8 @@ export interface DeviceRow {
 /** Channels the table does not list as a feature, with the reason. They are plumbing between a window and the computer
  *  that no person ever sees as a feature, so there is nothing to show or hide. */
 export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
+  { channel: 'artifacts:include-external', why: 'No screen calls it: old records still carry pins.' },
+  { channel: 'artifacts:exclude', why: 'No screen calls it: old records still carry exclusions.' },
   { channel: 'session:selected', why: 'A window tells the computer which chat it is showing.' },
   { channel: 'session:terminal-ready', why: 'A window tells the computer its terminal has drawn.' },
   { channel: 'session:terminal-ack', why: 'A window confirms it received terminal output.' },
@@ -107,10 +109,15 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['artifacts:append-version', 'artifacts:rename', 'artifacts:remove-record', 'artifacts:save', 'project:write-context-file'],
     apis: [], capability: 'projectWrites', doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: true,
     note: 'Over remote access, passwords, key files and .git stay on the computer (Destin, 2026-12-22).' },
-  { id: 'add-project-files', name: 'Add files to a project, or delete its file records', group: 'Chat, files and projects',
-    channels: ['artifacts:import-file', 'artifacts:include-external', 'artifacts:exclude', 'artifacts:delete-project'],
-    apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'not-yet' }, whenNotWorking: 'gone', verified: true,
-    note: 'Waits for the remote file picker (this device or the computer), card 112.' },
+  { id: 'add-project-files', name: 'Add files to a project', group: 'Chat, files and projects',
+    channels: ['artifacts:import-file'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: true,
+    note: 'Over remote access the file comes from this device or the computer (HostFilePicker).' },
+  { id: 'forget-project-files', name: 'Also delete the app\'s own record of a removed project\'s files', group: 'Chat, files and projects',
+    channels: ['artifacts:delete-project'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'not-yet' }, whenNotWorking: 'gone', verified: false,
+    note: 'Over remote access the project is removed but its record stays on the computer.' },
+  { id: 'browse-computer', name: 'Choose the computer\'s files and folders', group: 'Chat, files and projects',
+    channels: ['fs:places', 'fs:list', 'fs:search'], apis: [], capability: 'pickHostFiles', doors: { computer: 'works', phoneApp: 'hidden', remote: 'works' }, whenNotWorking: 'gone', verified: true,
+    note: 'The phone app on its own backend uses the phone\'s picker.' },
   { id: 'git-review', name: 'See and commit a file\'s Git changes', group: 'Chat, files and projects',
     channels: ['git:'], apis: ['git'], capability: 'git', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },

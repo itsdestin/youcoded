@@ -4,11 +4,7 @@
 // shows (saved folders, indexed projects). A live session's folder counts ONLY for that session's recorded files
 // (`records: true`), or a phone could reach any file by starting a session there.
 import fs from 'fs';
-import path from 'path';
 import { isKnownRoot, isKnownProjectRef } from '../artifacts/read-service';
-import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
-import { uploadDir } from '../upload-store';
-import { canonicalize } from '../../shared/artifacts/canonicalize';
 import * as os from 'os';
 import { ownRecordingKey, recordingsRootReal } from '../media/recording-store';
 import type { MainChannelCtx } from './channel-def';
@@ -29,18 +25,8 @@ export async function refuseUnknownProject(projectId: unknown, ctx: MainChannelC
   return (await isKnownProjectRef(projectId, opts.records ? sessionRoots(ctx) : [])) ? null : { ok: false, error: 'not-allowed' };
 }
 
-/**
- * Gate on a phone's fs:read-head (used only to preview its uploads): the upload temp folder, judged on the
- * resolved path, plus the deny list. Null = allowed. A missing file is judged by its typed name, so the answer
- * never reveals whether a path elsewhere exists.
- */
-export async function refuseHeadOutsideKnownFolders(filePath: unknown): Promise<{ ok: false; error: string } | null> {
-  if (typeof filePath !== 'string' || filePath.length === 0 || !path.isAbsolute(filePath)) return { ok: false, error: 'no path' };
-  if (await isPhoneDeniedFile(filePath)) return { ok: false, error: KEPT_ON_COMPUTER };
-  const real = await fs.promises.realpath(filePath).catch(() => path.resolve(filePath));
-  const upDir = canonicalize(await fs.promises.realpath(uploadDir()).catch(() => uploadDir()), null);
-  return canonicalize(real, null).startsWith(upDir + '/') ? null : { ok: false, error: 'not-allowed' };
-}
+/** A paired phone or browser looking at a computer; false for the Android app's own page, which owns its backend. */
+export const isVisitor = (ctx: MainChannelCtx): boolean => ctx.door === 'remote' && !ctx.desktop;
 
 /** A phone may read a recording only if its chat has an open session it can see (the folder is outside every
  *  project). `sessionsOf` maps a chat key to session ids; a key may itself be one. Other files: null. */

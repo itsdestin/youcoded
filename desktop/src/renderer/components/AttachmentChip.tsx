@@ -10,7 +10,8 @@ import { READ_HEAD_DEFAULT_BYTES, type ReadHeadResult } from '../../shared/read-
 import { MarkdownHeadPreview, MonoHeadPreview } from './HeadPreview';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { Tooltip } from './ui';
-import { attachmentPreviewFor } from '../utils/remote-attachment-previews';
+import { attachmentPreviewFor, rememberAttachmentPreview } from '../utils/remote-attachment-previews';
+import { isRemoteMode } from '../platform';
 
 // ── Head cache ───────────────────────────────────────────────────────────────
 // Keyed by path, holding the promise so chips share one read.
@@ -70,6 +71,16 @@ function fileUrl(path: string): string {
   return `file://${path.replace(/\\/g, '/')}`;
 }
 
+async function pictureFromComputer(path: string): Promise<string | undefined> {
+  const res = await window.claude.artifacts.readBinary(path, { raw: true }).catch(() => null); // benign: the card shows the file-type picture instead
+  if (!res?.ok) return undefined;
+  const bytes = 'bytes' in res && res.bytes ? res.bytes : 'base64' in res && res.base64 ? Uint8Array.from(atob(res.base64), (c) => c.charCodeAt(0)) : null;
+  if (!bytes) return undefined;
+  const ext = fileExtension(path).toLowerCase();
+  rememberAttachmentPreview(path, new Blob([bytes as BlobPart], { type: ext === 'svg' ? 'image/svg+xml' : `image/${ext}` }));
+  return attachmentPreviewFor(path);
+}
+
 /** Fallback preview: type glyph and extension. */
 function GlyphPreview({ path }: { path: string }) {
   const ext = fileExtension(path);
@@ -85,18 +96,23 @@ function GlyphPreview({ path }: { path: string }) {
 function Preview({ path, imageSrc }: { path: string; imageSrc?: string }) {
   const kind = previewKind(path);
   const [imgFailed, setImgFailed] = useState(false);
+  const [fetched, setFetched] = useState<string | undefined>();
   const head = useFileHead(path, kind === 'markdown' || kind === 'text');
 
   if (kind === 'image' && !imgFailed) {
     return (
       <img
         // A phone-picked picture shows from the browser's own copy.
-        src={imageSrc ?? attachmentPreviewFor(path) ?? fileUrl(path)}
+        src={imageSrc ?? fetched ?? attachmentPreviewFor(path) ?? fileUrl(path)}
         alt=""
         loading="lazy"
         className="w-full h-full object-cover"
         // Never show a broken-image icon.
-        onError={() => setImgFailed(true)}
+        onError={() => {
+          // A paired screen cannot open the computer's file by address, so it asks for the picture itself, once.
+          if (fetched || !isRemoteMode()) { setImgFailed(true); return; }
+          void pictureFromComputer(path).then((url) => { if (url) setFetched(url); else setImgFailed(true); });
+        }}
       />
     );
   }

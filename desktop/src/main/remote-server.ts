@@ -139,7 +139,7 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
       // An iPhone has Claude Code only if its iOS can run the box (claude-box.ts).
       ...(local && hostOs() === 'ios' ? { claudeCode: canRunClaudeCode() } : {}),
       // A paired screen changes files as the computer does; private files stay refused (phone-read-deny.ts).
-      ...(local ? {} : { projectWrites: true, contentSearch: true }),
+      ...(local ? {} : { projectWrites: true, contentSearch: true, pickHostFiles: true }),
       sessionRecord: true,
       nativeSessions: process.env.YOUCODED_NATIVE !== '0',
       // Set by the host, not the transport.

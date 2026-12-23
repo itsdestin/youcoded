@@ -536,6 +536,9 @@ export const IPC = {
   // the cwd for older entries and the slug is lossy.
   // fs:read-head: first bytes of a user-chosen file for a preview tile, capped in main (shared/read-head.ts); sensitive paths refused.
   FS_READ_HEAD: 'fs:read-head',
+  FS_PLACES: 'fs:places',
+  FS_LIST: 'fs:list',
+  FS_SEARCH: 'fs:search',
   FILE_UPLOAD: 'file:upload',
   PERMISSIONS_LIST: 'permissions:list',
   PERMISSIONS_REMOVE: 'permissions:remove',
@@ -1070,7 +1073,8 @@ interface ClaudeApi {
   firstRun: FirstRunBridge;
   on: BridgeListeners;
   dialog: {
-    openFile: () => Promise<string[]>;
+    /** `anchor`: what was pressed. A remote screen opens its "This device / Your computer" menu beside it. */
+    openFile: (anchor?: Element | null) => Promise<string[]>;
     /** Desktop only: a dropped file's on-disk path (Electron removed File.path). Absent on remote/Android. */
     pathForFile?: (file: File) => string;
     openFolder: () => Promise<string | null>;
@@ -1354,6 +1358,11 @@ interface ClaudeApi {
   // capped in main (shared/read-head.ts).
   fs: {
     readHead: (filePath: string, maxBytes?: number) => Promise<import('./read-head').ReadHeadResult>;
+    /** The computer's own folders, for the picker a remote screen draws (HostFilePicker). */
+    places: (foldersOnly?: boolean) => Promise<import('./computer-files').ComputerPlaces>;
+    list: (dir: string, foldersOnly?: boolean) => Promise<import('./computer-files').ComputerFilesAnswer>;
+    /** No `dir` = the home folder. */
+    search: (query: string, dir?: string, foldersOnly?: boolean) => Promise<import('./computer-files').ComputerFilesAnswer>;
   };
   permissions: {
     list: () => Promise<import('./permission-types').StoredProject[]>;

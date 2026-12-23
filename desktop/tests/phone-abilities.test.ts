@@ -334,7 +334,7 @@ describe('native sessions from a phone: remote access is identical to the deskto
   });
   it('the handshake opens file changes and search, and nothing that needs the computer itself', () => {
     const c: any = authOkMessage({ deviceId: 'd' }).capabilities;
-    expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: false, themePictures: false, themeRigs: false, buddy: false, projectWrites: true, contentSearch: true, sessionRecord: true, nativeSessions: true });
+    expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: false, themePictures: false, themeRigs: false, buddy: false, projectWrites: true, contentSearch: true, pickHostFiles: true, sessionRecord: true, nativeSessions: true });
   });
 });
 

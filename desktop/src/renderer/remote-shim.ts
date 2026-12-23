@@ -2,6 +2,7 @@
 
 // Type-only, plus table-error-flag: importing it from backend-contract would pull the whole contract into the
 // Android bundle.
+import { requestHostPick } from './state/host-file-picker';
 import { rememberAttachmentPreview } from './utils/remote-attachment-previews';
 import { decodeBinaryFrame } from '../shared/binary-frame';
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
@@ -1574,6 +1575,8 @@ export async function disconnectFromHost(): Promise<void> {
 }
 
 /** Browser file picker; uploads each file to the desktop and returns the desktop paths. */
+const canPickHostFiles = (): boolean => normalizeCapabilities(window.claude?.capabilities).pickHostFiles;
+
 async function pickAndUploadFiles(): Promise<string[]> {
   const paths: string[] = [];
   const files = await new Promise<FileList | null>((resolve) => {
@@ -1870,14 +1873,18 @@ export function installShim(): void {
     dialog: {
       // WHY `|| !isAndroidAppPage()` (2026-12-22): a browser opened straight on the computer's address never has a targetUrl,
       // so Attach asked the COMPUTER to open its own picker, was refused, and the button did nothing.
-      openFile: () => (targetUrl || !isAndroidAppPage())
-        ? pickAndUploadFiles()                   // Remote — pick on device, upload to desktop
+      openFile: (anchor?: Element | null) => (targetUrl || !isAndroidAppPage())
+        // Remote: this device's files (uploaded) or the computer's own. An older computer cannot list its files.
+        ? (canPickHostFiles() ? requestHostPick({ kind: 'files', anchor, fromDevice: pickAndUploadFiles }) : pickAndUploadFiles())
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
         : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? []).catch(() => [] as string[])
         : invoke('dialog:open-file')             // Local Android — native file picker
             .then((r: any) => r?.paths ?? r ?? [])
             .catch(() => [] as string[]),
-      openFolder: () => invoke('dialog:open-folder').catch(() => null),
+      // Only ever the computer's folders: a project lives there.
+      openFolder: () => canPickHostFiles()
+        ? requestHostPick({ kind: 'folder' }).then((picked) => picked[0] ?? null)
+        : invoke('dialog:open-folder').catch(() => null),
       openSound: () => invoke('dialog:open-sound').catch(() => null),
       // Over remote, upload the pasted picture. `
       // 

@@ -229,6 +229,33 @@ describe('remote-shim — downloads', () => {
     });
   });
 
+  describe('window.claude.dialog on a computer that can list its files', () => {
+    it('asks where from, and hands back what was chosen; this device\'s picker opens inside the press', async () => {
+      await loadShim(null, { capabilities: { pickHostFiles: true } });
+      const { hostPick } = await import('../src/renderer/state/host-file-picker');
+      const off = hostPick.subscribe(() => {});
+      const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+      const pending = (window as any).claude.dialog.openFile(null);
+      expect(click).not.toHaveBeenCalled();
+      void hostPick.get()!.fromDevice!();
+      expect(click).toHaveBeenCalledTimes(1);
+      hostPick.get()!.answer(['/home/me/a.png']);
+      await expect(pending).resolves.toEqual(['/home/me/a.png']);
+      off();
+    });
+    it('a folder is only ever the computer\'s, and cancel is null', async () => {
+      await loadShim(null, { capabilities: { pickHostFiles: true } });
+      const { hostPick } = await import('../src/renderer/state/host-file-picker');
+      const off = hostPick.subscribe(() => {});
+      const pending = (window as any).claude.dialog.openFolder();
+      expect(hostPick.get()).toMatchObject({ kind: 'folder' });
+      expect(hostPick.get()!.fromDevice).toBeUndefined();
+      hostPick.get()!.answer([]);
+      await expect(pending).resolves.toBeNull();
+      off();
+    });
+  });
+
   // The other side of the same test: only the phone app's own page asks its backend for a picker (no AndroidHost here).
   describe('window.claude.dialog.openFile on the phone app page with no computer', () => {
     it('asks its own backend, and opens no browser picker', async () => {

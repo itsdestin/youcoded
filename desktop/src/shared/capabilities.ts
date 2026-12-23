@@ -31,6 +31,9 @@ export interface Capabilities {
   /** This screen may change a project's files and records: copy a file into the folder, record a file the assistant
    *  made outside it. A screen watching a computer only reads. */
   projectWrites: boolean;
+  /** Choose files and folders on the host's own disk: the system dialog in its window, the app's picker on a paired screen.
+   *  False on a phone's own backend, which uses the phone's picker. */
+  pickHostFiles: boolean;
   /** Search inside the CONTENTS of a project's files (the Files tab search box). */
   contentSearch: boolean;
   /** A running conversation on another device can be taken over from here ("live handoff"). */
@@ -70,6 +73,7 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   chatgptAccount: true,
   buddy: true,
   projectWrites: true,
+  pickHostFiles: true,
   contentSearch: true,
   liveHandoff: true,
   sessionRecord: true,
@@ -96,6 +100,7 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   chatgptAccount: false,
   buddy: false,
   projectWrites: false,
+  pickHostFiles: false,
   contentSearch: false,
   liveHandoff: true,
   // FALSE on purpose: a host that sends none has no record, so the screen keeps inferring the lines itself.
@@ -122,6 +127,7 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   chatgptAccount: true,
   buddy: false,
   projectWrites: true,
+  pickHostFiles: false,
   contentSearch: true,
   liveHandoff: true,
   sessionRecord: true,
@@ -145,6 +151,7 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   chatgptAccount: true,
   buddy: false,
   projectWrites: true,
+  pickHostFiles: false,
   contentSearch: false,
   liveHandoff: true,
   sessionRecord: true,

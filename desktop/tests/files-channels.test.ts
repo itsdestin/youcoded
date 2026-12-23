@@ -59,7 +59,7 @@ import { CHANNEL_TABLE } from '../src/main/ipc/channel-table';
 import { __resetProjectWatchersForTest } from '../src/main/artifacts/project-watcher';
 
 const FAMILY = /^(artifacts|project|git|chatsearch|pages):/;
-const SINGLES = ['fs:read-head', 'file:upload'];
+const SINGLES = ['fs:read-head', 'fs:places', 'fs:list', 'fs:search', 'file:upload'];
 const inFamily = (name: string) => FAMILY.test(name) || SINGLES.includes(name);
 
 let server: RemoteServer;
@@ -131,16 +131,16 @@ describe('which of these a phone may call', () => {
   const entries = CHANNEL_TABLE.filter((d) => inFamily(d.name));
   const phoneOpen = (d: (typeof entries)[number]) => !d.desktopOnly && d.remoteAllowed !== false;
 
-  it('the table holds all 59 channels of the group', () => {
-    expect(entries).toHaveLength(59); // 21 artifacts + 5 project + 2 chatsearch + 9 git + 20 pages (10 + 4 socket + 3 video + plaid + 2 program) + 2 singles
+  it('the table holds all 62 channels of the group', () => {
+    expect(entries).toHaveLength(62); // 21 artifacts + 5 project + 2 chatsearch + 9 git + 20 pages (10 + 4 socket + 3 video + plaid + 2 program) + 5 singles
   });
 
   it('exactly these are open to a phone; everything else is refused', () => {
     expect(entries.filter(phoneOpen).map((d) => d.name).sort()).toEqual([
-      'artifacts:append-version', 'artifacts:check-existence', 'artifacts:download', 'artifacts:get', 'artifacts:list-all-files', 'artifacts:list-folder',
+      'artifacts:append-version', 'artifacts:check-existence', 'artifacts:download', 'artifacts:get', 'artifacts:import-file', 'artifacts:list-all-files', 'artifacts:list-folder',
       'artifacts:list-project', 'artifacts:list-projects-index', 'artifacts:list-session', 'artifacts:read-binary',
       'artifacts:remove-record', 'artifacts:rename', 'artifacts:resolve-path', 'artifacts:save', 'artifacts:search-content', 'artifacts:unwatch-project', 'artifacts:watch-project',
-      'chatsearch:read', 'chatsearch:resolve', 'file:upload', 'fs:read-head',
+      'chatsearch:read', 'chatsearch:resolve', 'file:upload', 'fs:list', 'fs:places', 'fs:read-head', 'fs:search',
       'pages:approve', 'pages:delete-saved-key', 'pages:fetch', 'pages:get', 'pages:list', 'pages:refresh',
       'pages:remove-connection', 'pages:saved-keys', 'pages:set-data', 'pages:set-pinned',
       // The live socket and camera video (HA-pages branch): open to a phone, each owned by the phone that opened it.
@@ -149,10 +149,10 @@ describe('which of these a phone may call', () => {
     ]);
   });
 
-  it('a phone never imports files, deletes a project, commits or stages', () => {
+  it('a phone never deletes a project, commits or stages', () => {
     const refused = entries.filter((d) => !phoneOpen(d)).map((d) => d.name).sort();
     expect(refused).toEqual([
-      'artifacts:delete-project', 'artifacts:exclude', 'artifacts:import-file', 'artifacts:include-external',
+      'artifacts:delete-project', 'artifacts:exclude', 'artifacts:include-external',
       'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status', 'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
       // A bank sign-in opens a browser on the computer, so a phone never reaches Plaid.
       'pages:plaid',

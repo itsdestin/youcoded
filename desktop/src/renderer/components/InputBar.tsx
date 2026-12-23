@@ -961,7 +961,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   const handleAttachClick = useCallback(async () => {
     try {
-      const paths = await window.claude.dialog.openFile();
+      const paths = await window.claude.dialog.openFile(formRef.current);
       if (paths.length > 0) {
         addFiles(paths);
       }

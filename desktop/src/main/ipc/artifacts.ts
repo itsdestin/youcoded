@@ -28,7 +28,7 @@ import {
   isWithinRoot,
 } from '../artifacts/read-service';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
-import { refuseUnknownRoot, refuseUnknownProject, refuseUnseenRecording } from './file-gates';
+import { isVisitor, refuseUnknownRoot, refuseUnknownProject, refuseUnseenRecording } from './file-gates';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { getMediaSupport } from '../media/service';
 
@@ -45,7 +45,6 @@ const sendChanged = (ctx: MainChannelCtx, payload: unknown) => {
   else ctx.broadcast(ARTIFACT_CHANGED, payload);
 };
 /** A paired phone or browser; the phone app on its own backend has `desktop` and is the owner. */
-const isVisitor = (ctx: MainChannelCtx) => ctx.door === 'remote' && !ctx.desktop;
 /** A phone may change files in a folder the computer shows or an open chat runs in. */
 const phoneFolderGate = async (p: { projectRoot?: unknown } | undefined, ctx: MainChannelCtx) =>
   (await refuseUnknownRoot(p?.projectRoot, ctx, { records: true })) ?? undefined;
@@ -156,7 +155,7 @@ export const artifactsChannels: MainChannelDef[] = [
     // A recording is readable by a phone only for a chat it can see.
     remoteGuard: async (p, ctx) => (await refuseUnseenRecording(p?.absolutePath, ctx, (k) => getMediaSupport()?.chatKeys.sessionsOf(k) ?? [])) ?? undefined,
     // `raw` (bytes, not base64) for computer windows and phones that accept binary frames.
-    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { extraRoots: ctx.remote?.sessionRoots(), maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true) }),
+    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { extraRoots: ctx.remote?.sessionRoots(), anyFolder: isVisitor(ctx), maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true) }),
   }),
 
   defineChannel({
@@ -416,7 +415,10 @@ export const artifactsChannels: MainChannelDef[] = [
   // Policy lives in artifacts/import-file.ts. 'replace' may overwrite only disclosedCollisions,
   // the names the dialog showed the user.
   defineChannel({
-    name: IPC.ARTIFACTS_IMPORT_FILE, kind: 'handle', remoteAllowed: false,
+    name: IPC.ARTIFACTS_IMPORT_FILE, kind: 'handle', remoteOnError: readFailure,
+    // Into a project the computer shows; neither end may be on the private list.
+    remoteGuard: async (p, ctx) => (await refuseUnknownRoot(p?.projectRoot, ctx))
+      ?? (await isPhoneDeniedFile(p?.sourcePath, p?.destDir) ? { ok: false as const, error: KEPT_ON_COMPUTER } : undefined),
     handler: ({ projectRoot, sourcePath, destDir, opts }) => importFile({
       projectRoot, sourcePath, destDir,
       mode: opts.mode,

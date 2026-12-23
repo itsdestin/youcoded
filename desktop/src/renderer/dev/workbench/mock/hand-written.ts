@@ -42,7 +42,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'native.submitAdminPassword',
   // So the context panel has file text without a filesystem.
   'native.sessionContextText', 'native.onSessionContext',
-  'fs.readHead',
+  'fs.readHead', 'fs.places', 'fs.list', 'fs.search',
   // Specialists, served as fixtures.
   'specialists.list', 'specialists.getDelegatedModels', 'specialists.setDelegatedModel',
   'specialists.steer', 'specialists.interrupt', 'on.specialistEvent',

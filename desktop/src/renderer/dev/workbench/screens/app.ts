@@ -27,11 +27,12 @@ export const APP: readonly ScreenEntry[] = [
   ...(['lost', 'password'] as const).map((t) => ({
     name: `dev/toast#${t}`, tags: ['dev', 'narrow'], viewport: { width: 390, height: 844 }, session: 'wb-1', params: { toast: t },
   })),
-  // Designs for choosing the computer's files over remote access (mockups/PickerDesigns.tsx).
-  ...['start-menu', 'start-tabs', 'browse-recent', 'browse-list', 'browse-tiles', 'folder'].flatMap((d): ScreenEntry[] => [
-    { name: `dev/picker#${d}`, tags: ['dev', 'narrow'], viewport: { width: 390, height: 844 }, session: 'wb-1', params: { picker: d } },
-    ...(d === 'browse-list' ? [{ name: `dev/picker#${d}-wide`, tags: ['dev'], session: 'wb-1', params: { picker: d } }] : []),
-  ]),
+  // Choosing the computer's files over remote access (HostFilePicker.tsx).
+  { name: 'files/host-picker', tags: ['narrow'], viewport: { width: 390, height: 844 }, session: 'wb-1' },
+  { name: 'files/host-picker/browse', tags: ['narrow'], viewport: { width: 390, height: 844 }, session: 'wb-1' },
+  { name: 'files/host-picker/browse#pictures', tags: ['narrow'], viewport: { width: 390, height: 844 }, session: 'wb-1', open: ['Pictures 86 items', 'works_town_mid.png 1.8 MB · 4m ago'] },
+  { name: 'files/host-picker/browse#wide', tags: [], session: 'wb-1', open: ['Pictures 86 items', 'works_town_mid.png 1.8 MB · 4m ago'] },
+  { name: 'files/host-picker/folder', tags: ['narrow'], viewport: { width: 390, height: 844 }, session: 'wb-1', open: ['Documents 48 items'] },
   { name: 'dev/toast#turned-off', tags: ['dev'], session: 'wb-1', params: { toast: 'turned-off' }, sameAs: { name: 'dev/toast#n-plugin-turned-off', why: 'The same notice raised by its catalogue name for the review deck.' } },
   // "Signed out of your YouCoded account" notice.
   ...['held', 'cant', 'failed'].map((w) => ({ name: `dev/toast#strip-${w}`, tags: ['dev', 'notice'], session: 'wb-1', params: { toast: 'none', strip: w } })),

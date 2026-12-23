@@ -13,6 +13,7 @@ import type { resolveConversations, readConversation } from '../main/chatsearch-
 import type { getPagesService } from '../main/pages/pages-service';
 import type { ensureProjectCoalesced } from '../main/artifacts/project-manager';
 import type { readFileHead } from '../main/fs-read-head';
+import type { ComputerFilesAnswer, ComputerPlaces } from './computer-files';
 import type { ChatsearchReadRequest } from './chatsearch-refs';
 import type { PageFetchRequest, PageProgramResult, PlaidResult, PageSocketCall, PageSocketOpenResult, PageSocketCallResult, PageVideoStartRequest, PageVideoCall, PageVideoStartResult } from './pages-types';
 
@@ -107,6 +108,9 @@ export interface FilesChannelTypes {
   'pages:video-ping': { request: PageVideoCall; response: PageSocketCallResult };
   // ── Singles ──
   'fs:read-head': { request: { filePath: string; maxBytes?: number }; response: Answer<typeof readFileHead> };
+  'fs:places': { request: { foldersOnly?: boolean }; response: ComputerPlaces };
+  'fs:list': { request: { dir: string; foldersOnly?: boolean }; response: ComputerFilesAnswer };
+  'fs:search': { request: { query: string; dir?: string; foldersOnly?: boolean }; response: ComputerFilesAnswer };
   /** Phone only: the attach button hands a file to the computer, which answers where it landed. */
   'file:upload': { request: { name?: string; data: string }; response: { path: string } | { error: string } };
 }
