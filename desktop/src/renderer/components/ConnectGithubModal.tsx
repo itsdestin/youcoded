@@ -6,6 +6,8 @@ import { useEscClose } from '../hooks/use-esc-close';
 import { getCapabilities } from '../platform';
 import { stripInvokeWrapper } from '../utils/ipc-error';
 import { Button, CARD_LEVEL_1, Dialog, ErrorState, FieldError } from './ui';
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 type Stage = 'checking' | 'gh-missing' | 'code' | 'done' | 'error';
 
@@ -134,10 +136,10 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
 
   const copyCode = useCallback(() => {
     if (!code) return;
-    navigator.clipboard?.writeText(code.userCode).then(
-      () => { if (!cancelledRef.current) { setCopied(true); setTimeout(() => { if (!cancelledRef.current) setCopied(false); }, 1500); } },
-      () => {},
-    );
+    void copyText(code.userCode).then((ok) => {
+      if (!ok) { announceFailed('copy'); return; }
+      if (!cancelledRef.current) { setCopied(true); setTimeout(() => { if (!cancelledRef.current) setCopied(false); }, 1500); }
+    });
   }, [code]);
 
   // Windows installs via winget; mac/linux get the command to run.
@@ -218,7 +220,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
                     variant="ghost"
                     size="sm"
                     className="hover:bg-edge shrink-0"
-                    onClick={() => navigator.clipboard?.writeText(installNote.text).catch(() => {})}
+                    onClick={() => void copyText(installNote.text).then((ok) => { if (!ok) announceFailed('copy'); })}
                   >
                     Copy
                   </Button>
@@ -277,7 +279,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
                       <Button
                         variant="secondary"
                         size="sm"
-                        onClick={() => navigator.clipboard?.writeText(code.verificationUri).catch(() => {})}
+                        onClick={() => void copyText(code.verificationUri).then((ok) => { if (!ok) announceFailed('copy'); })}
                         className="shrink-0"
                       >
                         Copy

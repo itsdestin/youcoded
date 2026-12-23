@@ -13,6 +13,7 @@ import type {
   PersistedComment,
   TextQuoteSelector,
 } from '../../shared/doc-comments-types';
+import { newId } from '../utils/new-id';
 
 export type CommentAuthor = SharedCommentAuthor;
 
@@ -574,7 +575,7 @@ export function addComment(
   },
 ): string {
   // Minted here and sent with the add, so the optimistic id is the persisted id.
-  const id = `c-${crypto.randomUUID()}`;
+  const id = `c-${newId()}`;
   const author = opts?.author ?? 'user';
   const comment: DocComment = {
     id,
