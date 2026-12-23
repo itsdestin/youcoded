@@ -7,7 +7,8 @@ export interface ScreenBuffer {
   getLine(y: number): { readonly isWrapped: boolean; translateToString(trimRight?: boolean): string } | undefined;
 }
 
-const TUI_RULE = /^[─━▔]{10,}\s*$/;
+// The optional tail is the box's top edge carrying a chat's name.
+const TUI_RULE = /^[─━▔]{10,}(?: \S.* [─━]+)?\s*$/;
 
 /**
  * The buffer as text, wrapped rows joined into one logical line.
