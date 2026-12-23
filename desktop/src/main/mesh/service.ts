@@ -110,7 +110,7 @@ import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { KIND_WHERE, parseWhere, whereBody } from './direct/where';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
-import { forgetConversations } from '../chatsearch-index/index-store';
+import { dropTurns } from '../chatsearch-index/index-store';
 import { LARGE_FILE_BYTES } from './files/large';
 import type { LargeRow } from './files/large-fetch';
 import { within } from './files/missing-words';
@@ -3018,9 +3018,9 @@ export class MeshService {
         for (const key of await list(root)) for (const f of await list(path.join(root, key))) if (ids.some((id) => f === `${id}.jsonl` || f.startsWith(`${id}.jsonl.diverged-`))) out.push(path.join(root, key, f));
         return out;
       },
-      forgetSearch: async (chat) => {
+      forgetSearch: async (chat, texts, reread) => {
         const p = splitChatId(chat);
-        return !p || !this.o.searchDir || forgetConversations(this.o.searchDir, new Set([p.id, ...this.localIdsOf(chat)]));
+        return !p || !this.o.searchDir || dropTurns(this.o.searchDir, new Set([p.id, ...this.localIdsOf(chat)]), texts, reread);
       },
       sideFiles: async (chat, file) => new Map([...(await listSide({ chat, roots, file })).list].map(([k, f]) => [k, f.file])),
       helperFiles: async (chat, ids) => {

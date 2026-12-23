@@ -12,6 +12,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHmac, randomBytes } from 'node:crypto';
 import { analyseLine } from './store/classify';
+import { extractCcUserTurns, extractNativeUserTurns } from '../chatsearch-index/index-core';
 import type { RuntimeKind } from './store/chain';
 import { countsForCombine } from './control/combine-chain';
 import { writeFileDurable, readFileIfExists } from './fs-durable';
@@ -83,8 +84,8 @@ export interface EraseDeps {
   chatFiles(chat: string): Promise<string[]>;
   /** The app's own backup copies of those files (older sync). Never a reason to keep a version. */
   backupFiles(chat: string): Promise<string[]>;
-  /** Drop what chat search indexed from the chat; it is read again from what is left. False: the index is busy. */
-  forgetSearch(chat: string): Promise<boolean>;
+  /** Drop these messages from what chat search indexed of the chat; `reread`: a chat file went. False: the index is busy. */
+  forgetSearch(chat: string, texts: ReadonlySet<string>, reread: boolean): Promise<boolean>;
   /** Helper and result files in the runtime's folders: key -> file. */
   sideFiles(chat: string, file: string | null): Promise<Map<string, string>>;
   /** A helper's files in the runtime's folders, by its id: a device's own notes need not list one it was only given. */
@@ -259,9 +260,12 @@ export class Eraser {
     const groups = await groupsOf(sides, replaced);
     const idsAt = (att: boolean): Set<string> => new Set([...groups].filter(([n]) => n.startsWith('att:') === att).flatMap(([, g]) => g.ids));
     const refs = new Refs(idsAt(false), idsAt(true));
+    // what chat search may hold of the deleted lines, less anything a line that stays also says
+    const said = { gone: new Set<string>(), kept: new Set<string>() };
+    const heard = (l: Buffer | Uint8Array, isGone: boolean): void => { for (const t of typed(runtime, l)) said[isGone ? 'gone' : 'kept'].add(t); };
     for (const [wire, local] of locals) {
       const marks = copies.get(wire)!.marks; let i = 0;
-      for await (const l of copyLines(d.store, local)) { const m = marks[i++]; refs.feed(l, m !== null && m !== undefined && gone.has(m)); await turn(); }
+      for await (const l of copyLines(d.store, local)) { const m = marks[i++]; const isGone = m !== null && m !== undefined && gone.has(m); refs.feed(l, isGone); heard(l, isGone); await turn(); }
     }
 
     const files: Array<{ file: string; backup: boolean; sig: string; mtimeMs: number; deleted: boolean; remove: boolean; from: string[] }> = [];
@@ -278,7 +282,7 @@ export class Eraser {
           if (l[l.length - 1] !== 10 || !isObject(l) || (counts && !gone.has(m) && !mainMarks.has(m))) sure = false;
           if (!stray && !gone.has(m) && !kept.has(m) && hasWords(runtime, l)) stray = true;
           if (counts) seenMarks.add(m);
-          refs.feed(l, gone.has(m));
+          refs.feed(l, gone.has(m)); heard(l, gone.has(m));
           await turn();
         }
       } catch { files.push({ ...entry, deleted: false, remove: false, from: [] }); continue; /* benign: unreadable: left */ }
@@ -321,13 +325,14 @@ export class Eraser {
     step('before-note'); await this.#save(note); step('noted');
     // tell a device that has these files but never had the lines
     for (const k of [...sideGone, ...left.map(noteKey)]) for (const v of targets) if (!flags[`${SIDE}${v}:${sideHash(k)}`] && !flagged.has(sideHash(k))) await d.setFlag(chat, `${SIDE}${v}:${sideHash(k)}`, true);
+    let reread = false;
     for (const f of files) {
       if (!f.remove) { d.log?.('erase-file-left'); continue; }
       const now = await fsp.stat(f.file).catch(() => null /* benign: gone */);
       if (!now) continue;
       if (`${now.size}:${now.mtimeMs}` !== f.sig) { note.left[f.file] = f.sig; continue; }
       await fsp.rm(f.file, { force: true }); // DESTRUCTIVE-OK(erase): a chat file holding deleted lines and nothing that stays
-      delete note.left[f.file]; this.#left.delete(f.file); step('file-removed');
+      delete note.left[f.file]; this.#left.delete(f.file); reread ||= !f.backup; step('file-removed');
     }
     // a file outside the Mesh's own folder waits, like the chat file, while it may be in use
     let waiting = false;
@@ -355,7 +360,8 @@ export class Eraser {
     // prepared transfers are made again when asked for
     await fsp.rm(path.join(d.sideDir, 'out'), { recursive: true, force: true }); // DESTRUCTIVE-OK(erase): temporary bundles
     await d.store.eraseAsides((l) => gone.has(mark(l)));
-    if (!(await d.forgetSearch(chat))) waiting = true;
+    // WHY before the copies go, and no further while the index is busy: they are where these words are read from again
+    if (!(await d.forgetSearch(chat, new Set([...said.gone].filter((t) => !said.kept.has(t))), reread))) return;
     step('sides-done');
     await this.#save(note);
     await this.#eraseCopies(chat, targets, wires, gone, mark, step);
@@ -416,6 +422,12 @@ export class Eraser {
   }
 }
 
+/** A person's message on this line, as chat search would index it. */
+function typed(runtime: RuntimeKind, line: Uint8Array): string[] {
+  const text = `${Buffer.from(line).toString('utf8').replace(/\n$/, '')}\n`;
+  const read = runtime === 'claude-code' ? extractCcUserTurns(text, '', 1) : extractNativeUserTurns(text, '', 1, false);
+  return read.turns.map((t) => t.text);
+}
 function isObject(line: Buffer): boolean {
   try { const o: unknown = JSON.parse(line.toString('utf8')); return !!o && typeof o === 'object'; } catch { return false; /* benign: not known: the file is left */ }
 }

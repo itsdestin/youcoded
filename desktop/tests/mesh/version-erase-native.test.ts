@@ -92,6 +92,7 @@ describe('delete this version, built-in chat', () => {
     // the next look at what is left indexes none of the deleted words
     await refreshTurns({ dir: search('B'), provider: 'native', lane: 'native', conversations: [{ id: ID, transcriptPath: path.join(folder('B'), `${ID}.jsonl`) }] });
     expect(fs.existsSync(turnsPath(search('B'), 'native')) ? fs.readFileSync(turnsPath(search('B'), 'native'), 'utf8') : '').not.toContain(MARK);
+    expect(fs.readFileSync(turnsPath(search('B'), 'native'), 'utf8')).toContain('shared question');
     for (const d of ['A', 'B']) {
       expect(named(W.dirs[d], 'gone-0001.jsonl'), d).toBe(false);
       expect((await row(d))!.versions.length, d).toBe(1);

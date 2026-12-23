@@ -12,6 +12,7 @@ import { extractCcUserTurns, extractNativeUserTurns, type IndexTurn } from './in
 import { AGY_IGNORE, ignoredInText } from '../agy/lane-file';
 import {
   CHATSEARCH_FORMAT_VERSION,
+  decodeTurnLine,
   encodeTurnLine,
   type ConversationStats,
   type TurnsStateFile,
@@ -107,11 +108,12 @@ function findNextNewlineEnd(p: string, from: number, size: number): number {
 }
 
 /**
- * Drop everything indexed from these conversations, so the next refresh reads their files again from the start: a vanished or
- * same-size file would otherwise keep words that were deleted. False: a refresh holds the lock, try again.
+ * Drop these messages of these conversations and no others: a conversation can hold words from a file Claude Code has
+ * since cleaned up, which could never be read back. `reread`: their file was replaced, so read it from the start when
+ * there is one again (an offset into the old file would skip lines). False: a refresh holds the lock, try again.
  */
-export async function forgetConversations(dir: string, ids: ReadonlySet<string>): Promise<boolean> {
-  if (!fs.existsSync(dir)) return true; // nothing was ever indexed
+export async function dropTurns(dir: string, ids: ReadonlySet<string>, texts: ReadonlySet<string>, reread: boolean): Promise<boolean> {
+  if ((!texts.size && !reread) || !fs.existsSync(dir)) return true;
   const release = await acquireBuildLock(dir);
   if (!release) return false;
   try {
@@ -121,11 +123,18 @@ export async function forgetConversations(dir: string, ids: ReadonlySet<string>)
       let raw: string;
       try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; throw e; }
       const lines = raw.split('\n').filter(Boolean);
-      const kept = lines.filter((line) => !ids.has(line.match(/^\{"c":"([^"]+)"/)?.[1] ?? ''));
-      const known = Object.keys(state.conversations).filter((id) => ids.has(id));
-      if (kept.length === lines.length && !known.length) continue;
-      await atomicWrite(file, kept.length ? `${kept.join('\n')}\n` : '');
-      for (const id of known) delete state.conversations[id];
+      const stale = new Set<string>();
+      const kept = lines.filter((line) => {
+        const turn = decodeTurnLine(line);
+        if (!turn || !ids.has(turn.conversationId) || !texts.has(turn.text)) return true;
+        stale.add(turn.conversationId);
+        return false;
+      });
+      if (reread) for (const id of ids) if (state.conversations[id]) stale.add(id);
+      if (!stale.size) continue;
+      if (kept.length !== lines.length) await atomicWrite(file, kept.length ? `${kept.join('\n')}\n` : '');
+      // a size no file reaches reads as "shrunk", which is what makes the next refresh start over
+      for (const id of stale) if (state.conversations[id]) state.conversations[id].size = Number.MAX_SAFE_INTEGER;
       state.turnsBytes = fs.statSync(file).size;
       await atomicWrite(statePath(dir, provider), JSON.stringify(state, null, 2));
     }

@@ -362,6 +362,32 @@ describe('delete this version', () => {
     expect(fs.existsSync(shared), 'the one the other chat points to').toBe(true);
   }, 600_000);
 
+  it('takes only the deleted words out of chat search, and leaves it alone as the chat goes on', async () => {
+    const dir = (n: string): string => path.join(W.dirs[n], 'search');
+    const roots = await world(['A', 'B']);
+    await W.stop('A'); await W.boot('A', { ...roots('A'), searchDir: dir('A') });
+    // (a message the person typed: the shared fixture's carries a tool result, which search never indexes)
+    fs.writeFileSync(fileIn(W.devs.A.home), Buffer.concat(MAIN)); await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => !!(await row('B')), 'B knows the chat', 60_000);
+    fs.writeFileSync(fileIn(W.devs.B.home), Buffer.concat([...SHARED, user('u-t', `${MARK} typed`, { promptId: 'p1' }), answer('a-t', 're')])); await W.devs.B.svc.chatFeedPoke();
+    await W.until(async () => (await row('A'))?.versions.length === 2 && (await row('A'))!.versions.every((v) => v.lines >= 4), 'two', 90_000);
+    await W.elapse(60_000);
+    const r = (await row('A'))!; const version = r.versions.find((v) => v.version !== r.mainVersion)!.version;
+    fs.mkdirSync(dir('A'), { recursive: true });
+    const index = path.join(dir('A'), 'claude-turns.jsonl');
+    const entry = (c: string, x: string): string => `${JSON.stringify({ c, t: 1, ts: 'x', x })}\n`;
+    // (the second line stands for words from a file Claude Code has since cleaned up: nothing on disk to read them from)
+    const stays = entry(ID, 'shared question') + entry(ID, 'words from a cleaned-up file') + entry('other-chat', 'another chat');
+    fs.writeFileSync(index, stays + entry(ID, `${MARK} typed`));
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await W.until(() => !fs.readFileSync(index, 'utf8').includes(MARK), 'the deleted message leaves the index', 120_000, 500);
+    expect(fs.readFileSync(index, 'utf8')).toBe(stays);
+    for (let i = 0; i < 4; i++) {
+      fs.appendFileSync(fileIn(W.devs.A.home), Buffer.concat(turn(`m${i}`, `main goes on ${i}`))); await W.devs.A.svc.chatFeedPoke(); await W.elapse(60_000);
+      expect(fs.readFileSync(index, 'utf8'), `after reply ${i + 1}`).toBe(stays);
+    }
+  }, 600_000);
+
   it('never removes a file holding a line it cannot read', async () => {
     await world(['A', 'B']);
     const version = await twoVersions(['A', 'B']);
