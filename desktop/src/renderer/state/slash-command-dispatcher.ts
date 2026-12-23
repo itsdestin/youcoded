@@ -146,8 +146,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
     case '/clear':
     case '/reset':
     case '/new': {
-      // Clears the timeline at once, independent of the PTY write. Attachments are dropped
-      // with a warning.
+      // Clears the timeline at once, independent of the PTY write. Attachments stay in the
+      // message box, with a warning.
       if (!input.sessionId) return { handled: false };
       if (refusedWhileDisconnected()) return { handled: true }; // as /compact above
       if (input.files.length > 0 && input.callbacks.onToast) {
