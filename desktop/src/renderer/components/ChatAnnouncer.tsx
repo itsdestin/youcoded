@@ -30,8 +30,9 @@ export function ChatAnnouncer({ visible, asks, thinking, turnId, turns }: {
 
   return (
     <>
-      <div role="status" aria-live="polite" className="sr-only">{visible ? reply : ''}</div>
-      <div role="alert" aria-live="assertive" className="sr-only">{visible && waiting ? waitingAskText(asks[asks.length - 1]) : ''}</div>
+      {/* No role: an always-present "alert" would read as an error box on screen to anything looking for one. */}
+      <div aria-live="polite" aria-atomic="true" data-announce="reply" className="sr-only">{visible ? reply : ''}</div>
+      <div aria-live="assertive" aria-atomic="true" data-announce="ask" className="sr-only">{visible && waiting ? waitingAskText(asks[asks.length - 1]) : ''}</div>
     </>
   );
 }

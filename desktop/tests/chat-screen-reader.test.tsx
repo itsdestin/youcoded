@@ -14,7 +14,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); document.body.innerHTML = ''; }
 
 const write = { toolUseId: 't1', requestId: 'r1', toolName: 'Write', input: { file_path: '/a/notes.md' }, status: 'awaiting-approval' } as unknown as ToolCallState;
 const turns = new Map([['t', { id: 't', segments: [{ type: 'text', content: 'Done.' }] } as unknown as AssistantTurn]]);
-const spoken = () => [screen.getByRole('status').textContent, screen.getByRole('alert').textContent];
+const spoken = () => ['reply', 'ask'].map((k) => document.querySelector(`[data-announce="${k}"]`)!.textContent);
 
 describe('ChatAnnouncer', () => {
   it('says a question is waiting, naming the action, and says a reply arrived only once the turn ends', () => {
