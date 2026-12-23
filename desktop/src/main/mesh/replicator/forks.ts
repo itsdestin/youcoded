@@ -50,6 +50,7 @@ async function folderIsThisVersion(ctx: RepCtx, local: Buffer, desc: VersionDesc
 
 export async function setupVersion(ctx: RepCtx, wire: Buffer, desc: VersionDescriptor): Promise<{ local: Buffer; incarnation: number } | null> {
   const run = ctx.runOf(wire);
+  if (ctx.erasedKeep(wire) === 0) return null; // deleted: never set up again
   // WHY named, not thrown (review 5, finding 7): once the store has set aside as many copies of a chat as this device may keep (`MAX_INCARNATIONS`), the id map has no id left to give. That used to throw out of every
   // call that touched the chat, including the start of the whole replicator. It is now this chat's own named state: `stuck(too-many-set-aside-copies ...)`, no copy is made, the other chats go on.
   let cur: Awaited<ReturnType<typeof ctx.ids.current>>;
@@ -74,6 +75,8 @@ export async function setupVersion(ctx: RepCtx, wire: Buffer, desc: VersionDescr
   // so no peer can serve them; a whole copy from line 0 would wait for signed points that do not exist. The lines after the fork point do come from peers.
   if (desc.parent === null) return register();
   const forkLine = desc.forkLine as number;
+  const kept = ctx.erasedKeep(desc.parent);
+  if (kept !== null && kept < forkLine && ctx.erasedKeep(wire) === null) { ctx.needPrefix(desc.parent, forkLine); return null; }
   const parentDesc = ctx.directory.describe(desc.parent);
   if (!parentDesc) {
     // asked for at most every WANT_GAP_MS (fuzz seed 815612: every answer made the next ask, without end)

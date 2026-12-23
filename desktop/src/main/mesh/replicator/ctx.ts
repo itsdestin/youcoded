@@ -150,6 +150,9 @@ export interface RepCtx {
   run<T>(wire: Buffer, fn: () => Promise<T>): Promise<T>;
   runOf(wire: Buffer): VRun;
   /** Local id of the current incarnation, registered in the store (a fork is made here when its parent allows). `null` when the version cannot be set up yet. */
+  /** Lines a deleted version may still hold (null: not deleted), and "a fork that stays needs this many of them". */
+  erasedKeep(wire: Buffer): number | null;
+  needPrefix(wire: Buffer, lines: number): void;
   localOf(wire: Buffer): Promise<{ local: Buffer; incarnation: number; desc: VersionDescriptor } | null>;
   bump(counter: string): void;
   /** `keep`: waits for room under this device's share when it is used up (the newest per key is sent then). */

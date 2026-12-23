@@ -38,6 +38,7 @@ import { readCheckpoint, readCheckpointState, appendCheckpoint, writeCheckpoint,
 import { readSideFor, writeSideFor, keepBadSideFile, formatLine, parseFormat } from './sidefile';
 import { readMarksState, readPartial, setMarks } from './marks';
 import { checkRollback, noteHw, readHw, type HwEnv } from './highwater';
+import { eraseAsidesHolding, eraseVersionFiles } from './erase';
 import { asLine, isDiskFull } from './storeutil';
 import { chainStep, defaultChainSeeds, hex, unhex, versionTag, type ChainSeedFn, type RuntimeKind } from './chain';
 import { CLASSIFIER_VERSION, analyseLine, initialReplyState, type ReplyEndOptions } from './classify';
@@ -1157,6 +1158,15 @@ export class ChatStore {
     const f = await this.fs.open(this.ixPath(st.dir), { create: false });
     try { const r = this.mustRec(await f.read(recPos(n - 1), REC)); return { h: r.h, c: r.c }; } finally { await f.close(); }
   }
+
+  /** Destroy this version's lines past `keep` (0: all of it) and every set-aside copy of it. Repeatable (erase.ts). */
+  eraseVersion(version: VersionId, keep: number): Promise<void> {
+    return this.guard(() => {
+      const key = this.keyOf(version);
+      return this.exclusive(() => this.mutate(key, () => eraseVersionFiles({ fs: this.fs, root: this.root, stamp: this.stamp, chunkBytes: this.chunkBytes, now: this.now(), readRange: (x, from, to) => this.readRange(x, from, to, true), mustRec: (b, pos) => this.mustRec(b, pos), ixPath: (d) => this.ixPath(d), chunkPath: (d, start) => this.chunkPath({ dir: d }, start), load: () => this.state(version), forget: () => { this.versions.delete(key); } }, key, keep)));
+    });
+  }
+  eraseAsides(holds: (line: Buffer) => boolean): Promise<void> { return this.guard(() => this.exclusive(() => eraseAsidesHolding(this.root, holds))); }
 
   /**
    * The copy is damaged (its bytes no longer match its chain): move everything into aside/ (kept, never deleted, retention rule 5.3) and RETIRE the version id: it is never refilled (asides.ts).

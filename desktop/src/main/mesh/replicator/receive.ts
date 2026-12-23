@@ -139,8 +139,12 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
     if (b.from + lines.length === head.lines && (await ctx.store.hashAt(v.local, 0, head.lines).catch(() => null /* benign: see above */)) !== hex(b.head.hash)) { ctx.bump('lines-refused-faulted'); return; }
     await ctx.clearFault(wire); ctx.bump(b.from === head.lines ? 'fault-cleared-by-extension' : 'fault-cleared-by-cover');
   }
+  // a deleted version takes no line past what is kept of it (the batch is already verified; the signed point is then not backed, so not kept)
+  const cap = ctx.erasedKeep(wire);
+  const capped = cap !== null && b.from + lines.length > cap;
+  if (cap !== null) { if (b.from >= cap) return; if (capped) lines = lines.slice(0, cap - b.from); }
   // 5. keep the signed point (a non-writer needs it to serve; the writer signs on demand)
-  if (!iAmWriter) {
+  if (!iAmWriter && !capped) {
     let span = 0; for (const l of lines) span += l.length;
     // WHY the catch: this file is a write too, and a full disk fails it BEFORE the store is touched; it must end the same way (no ack, a nak, the named status), not as an unnamed handler error
     let kept: Awaited<ReturnType<typeof ctx.heads.add>>;
