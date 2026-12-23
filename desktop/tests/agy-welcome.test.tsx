@@ -41,7 +41,8 @@ vi.mock('../src/renderer/components/FolderSwitcher', () => ({
 }));
 
 const HOME = join(tmpdir(), `agy-welcome-home-${process.pid}`);
-const wipe = () => rmSync(HOME, { recursive: true, force: true });
+// Retried: the wizard's state save can still be landing in the folder as it is removed (ENOTEMPTY, seen 2026-12-22).
+const wipe = () => rmSync(HOME, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
 // jsdom exposes no usable `localStorage` here (same as first-run-chatgpt.test.ts).
 beforeAll(() => {
   const store = new Map<string, string>();

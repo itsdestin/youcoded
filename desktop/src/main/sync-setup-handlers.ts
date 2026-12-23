@@ -42,6 +42,21 @@ async function safeExec(
   }
 }
 
+/** One Google sign-in: killed when `signal` fires, and settles only after rclone has really exited. */
+function signInExec(args: string[], signal: AbortSignal): Promise<{ code: number; stderr: string }> {
+  if (signal.aborted) return Promise.resolve({ code: 1, stderr: '' });
+  return new Promise((resolve) => {
+    // Not execFile's own `signal` option: that reports back before the process is gone, and the old one
+    // still holds rclone's sign-in port.
+    const child = execFile('rclone', args, { timeout: AUTH_TIMEOUT }, (err, _stdout, stderr) => {
+      signal.removeEventListener('abort', kill);
+      resolve({ code: err ? 1 : 0, stderr: stderr?.toString() || err?.message || '' });
+    });
+    const kill = () => { child.kill(); };
+    signal.addEventListener('abort', kill, { once: true });
+  });
+}
+
 /** Find a binary in PATH. Returns the full path or null. */
 async function findBinary(name: string): Promise<string | null> {
   // Use 'where' on Windows, 'which' elsewhere
@@ -135,50 +150,43 @@ export async function checkSyncPrereqs(backend: 'drive' | 'github' | 'icloud'): 
 /**
  * Install rclone. Refused on a phone.
  */
-export async function installRclone(): Promise<{ success: boolean; error?: string }> {
+export async function installRclone(): Promise<{ success: boolean; error?: string; details?: string }> {
   // Google Drive backup does not exist on a phone; refuse before anything runs.
   if (isRunningOnPhone()) return { success: false, error: "Google Drive backup isn't available on this phone." };
-  let cmd: string;
-  let args: string[];
+  const installer = await import('./prerequisite-installer');
+
+  // Not the distro script (needs sudo, and there is no terminal for its password) or Homebrew (a stock Mac has none).
+  if (process.platform !== 'win32') return installer.installRcloneUserLocal();
 
   // winget can be absent (Server/LTSC/policy): probe first for a clear message.
-  if (process.platform === 'win32') {
-    const { detectWinget } = await import('./prerequisite-installer');
-    const wingetCheck = await detectWinget();
-    if (!wingetCheck.installed) {
-      return { success: false, error: wingetCheck.error };
-    }
+  const wingetCheck = await installer.detectWinget();
+  if (!wingetCheck.installed) {
+    return { success: false, error: wingetCheck.error };
   }
+  const result = await safeExec(
+    'winget',
+    ['install', '--id', 'Rclone.Rclone', '--accept-source-agreements', '--accept-package-agreements'],
+    { timeout: INSTALL_TIMEOUT },
+  );
+  // winget changes PATH in the registry; this process still has the old one. Looked for even after a failure:
+  // "already installed" is reported as one.
+  installer.refreshPath();
+  if (await findBinary('rclone')) return { success: true };
+  return result.code !== 0
+    ? { success: false, error: "Couldn't install the Google Drive tool.", details: result.stderr || result.stdout }
+    : { success: false, error: 'Installed but not found in PATH — try restarting the app' };
+}
 
-  switch (process.platform) {
-    case 'win32':
-      cmd = 'winget';
-      args = ['install', '--id', 'Rclone.Rclone', '--accept-source-agreements', '--accept-package-agreements'];
-      break;
-    case 'darwin':
-      cmd = 'brew';
-      args = ['install', 'rclone'];
-      break;
-    default: {
-      // Linux: use the official install script
-      cmd = 'bash';
-      args = ['-c', 'curl -fsSL https://rclone.org/install.sh | sudo bash'];
-      break;
-    }
-  }
-
-  const result = await safeExec(cmd, args, { timeout: INSTALL_TIMEOUT });
-  if (result.code !== 0) {
-    return { success: false, error: result.stderr || 'Installation failed' };
-  }
-
-  // Verify it's now available
-  const found = await findBinary('rclone');
-  return found ? { success: true } : { success: false, error: 'Installed but not found in PATH — try restarting the app' };
+/** A Drive connection that can upload. A sign-in given up part-way leaves the section with no credentials. */
+async function driveRemoteSignedIn(name: string): Promise<boolean> {
+  const shown = await safeExec('rclone', ['config', 'show', name]);
+  return shown.code === 0
+    && /^type = drive\s*$/m.test(shown.stdout)
+    && /^(?:(?:token|service_account_file|service_account_credentials)[ \t]*=[ \t]*\S|env_auth[ \t]*=[ \t]*true)/m.test(shown.stdout);
 }
 
 /**
- * Whether any rclone "drive" remote exists.
+ * Whether any signed-in rclone "drive" remote exists.
  */
 export async function checkGdriveRemote(): Promise<{
   configured: boolean;
@@ -189,31 +197,45 @@ export async function checkGdriveRemote(): Promise<{
 
   const remotes = listResult.stdout.split('\n').map(r => r.trim().replace(/:$/, '')).filter(Boolean);
   for (const remote of remotes) {
-    const typeResult = await safeExec('rclone', ['config', 'show', remote]);
-    if (typeResult.code === 0 && typeResult.stdout.includes('type = drive')) {
-      return { configured: true, remoteName: remote };
-    }
+    if (await driveRemoteSignedIn(remote)) return { configured: true, remoteName: remote };
   }
   return { configured: false, remoteName: null };
 }
 
+type GdriveAuthResult = { success: boolean; remoteName: string; error?: string; details?: string };
+
+const SIGN_IN_UNFINISHED = "Google sign-in wasn't finished.";
+
+let gdriveSignIn: { abort: AbortController; done: Promise<unknown> } | null = null;
+
 /**
- * rclone's Google Drive OAuth flow (opens the browser; resolves on sign-in or timeout).
+ * rclone's Google Drive OAuth flow (opens the browser; resolves on sign-in or timeout). A new call stops the
+ * one still waiting: rclone's sign-in listens on one fixed port, so two can never run together.
  */
-export async function authGdrive(existingRemote?: string): Promise<{
-  success: boolean;
-  remoteName: string;
-  error?: string;
-}> {
+export async function authGdrive(existingRemote?: string): Promise<GdriveAuthResult> {
   // The name becomes a command argument: only a plain connection name is accepted.
   if (existingRemote !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(existingRemote)) {
     return { success: false, remoteName: existingRemote, error: 'Google sign-in failed' };
   }
+  const previous = gdriveSignIn;
+  previous?.abort.abort();
+  const abort = new AbortController();
+  // Chained so the old attempt's `config delete` is over before this one picks a name.
+  // benign: the previous attempt's own caller already has its failure.
+  const done = Promise.resolve(previous?.done).catch(() => {}).then(() => runGdriveSignIn(existingRemote, abort.signal));
+  gdriveSignIn = { abort, done };
+  return done;
+}
+
+async function runGdriveSignIn(existingRemote: string | undefined, signal: AbortSignal): Promise<GdriveAuthResult> {
   // Pick a remote name that doesn't conflict with existing ones
   const listResult = await safeExec('rclone', ['listremotes']);
-  const existingRemotes = listResult.code === 0
-    ? listResult.stdout.split('\n').map(r => r.trim().replace(/:$/, '')).filter(Boolean)
-    : [];
+  // Without the list there is no telling which names are taken: `config create` would overwrite a working
+  // connection, and the failed-sign-in cleanup below would then delete it.
+  if (listResult.code !== 0) {
+    return { success: false, remoteName: existingRemote ?? '', error: "Couldn't read your Google Drive connections.", details: listResult.stderr };
+  }
+  const existingRemotes = listResult.stdout.split('\n').map(r => r.trim().replace(/:$/, '')).filter(Boolean);
 
   // Repairing an existing connection: sign it in again in place, or "Sign in again" would add a second account.
   // `config update` swaps the token only when sign-in finishes, so cancelling changes nothing.
@@ -221,11 +243,11 @@ export async function authGdrive(existingRemote?: string): Promise<{
   if (existingRemote !== undefined) {
     const exists = existingRemotes.includes(existingRemote);
     const args = exists ? ['config', 'update', existingRemote] : ['config', 'create', existingRemote, 'drive'];
-    const result = await safeExec('rclone', args, { timeout: AUTH_TIMEOUT });
+    const result = await signInExec(args, signal);
     if (result.code !== 0) {
       // A connection just created and never signed in is removed.
       if (!exists) await safeExec('rclone', ['config', 'delete', existingRemote]);
-      return { success: false, remoteName: existingRemote, error: result.stderr || 'Google sign-in failed or timed out' };
+      return { success: false, remoteName: existingRemote, error: SIGN_IN_UNFINISHED, details: result.stderr };
     }
     return { success: true, remoteName: existingRemote };
   }
@@ -238,21 +260,21 @@ export async function authGdrive(existingRemote?: string): Promise<{
   }
 
   // Create the rclone remote — this opens the browser for OAuth
-  const result = await safeExec('rclone', ['config', 'create', remoteName, 'drive'], {
-    timeout: AUTH_TIMEOUT,
-  });
+  const result = await signInExec(['config', 'create', remoteName, 'drive'], signal);
 
   if (result.code !== 0) {
-    return { success: false, remoteName, error: result.stderr || 'Google sign-in failed or timed out' };
+    // rclone writes the section BEFORE sign-in; left behind it reads as a connected account.
+    await safeExec('rclone', ['config', 'delete', remoteName]);
+    return { success: false, remoteName, error: SIGN_IN_UNFINISHED, details: result.stderr };
   }
 
-  // Verify the remote was actually created
-  const check = await checkGdriveRemote();
-  if (!check.configured) {
+  // Check the connection just made, by name: with a second account, "any Drive connection" is the first one.
+  if (!(await driveRemoteSignedIn(remoteName))) {
+    await safeExec('rclone', ['config', 'delete', remoteName]);
     return { success: false, remoteName, error: 'Sign-in seemed to work but the connection was not saved' };
   }
 
-  return { success: true, remoteName: check.remoteName || remoteName };
+  return { success: true, remoteName };
 }
 
 /**
