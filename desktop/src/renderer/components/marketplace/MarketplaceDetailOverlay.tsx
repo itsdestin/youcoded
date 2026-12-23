@@ -26,7 +26,7 @@ import FileViewerOverlay, { type FileViewerTarget } from "./FileViewerOverlay";
 import UpdateButton from "./UpdateButton";
 import { Button, Callout, CARD_LEVEL_1, Chip, ErrorState, LoadingState, Pill, SettingRow } from "../ui";
 import MarkdownContent from "../MarkdownContent";
-import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSection } from "./DetailPage";
+import { DetailActions, DetailIdentity, DetailPage, InstallFailed, RemoveConfirm, type DetailSection } from "./DetailPage";
 import { CountChip, ThumbsChip } from "./FactChips";
 import { workbenchThemeLiked } from "../../workbench-mode";
 import { Tooltip } from '../ui';
