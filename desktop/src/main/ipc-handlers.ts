@@ -12,7 +12,7 @@ import os from 'os';
 import { resolveNoFolderCwd } from './no-folder';
 import { sessionDiscovery } from './session-discovery';
 import { timeSessionSetup } from './session-setup-timing';
-import { SessionManager } from './session-manager';
+import { SessionManager, prepareTerminalSession } from './session-manager';
 import { wireDocCommentsSessionLifecycle } from './doc-comments/session-lifecycle';
 import { snapshotResumeBoundary } from './transcript-page-source';
 import { createTranscriptPager } from './transcript-pager';
@@ -366,6 +366,12 @@ export function registerIpcHandlers(
     await adminCapabilityReady();
     checkWindow();
     let opts = resolveNoFolderCwd(rawOpts, app.getPath('userData'));
+    if (opts.provider === 'shell') {
+      // Second check beside the channel's phone guard: a terminal is only opened from this computer's own windows.
+      if (!event) throw new Error('A terminal session can only be opened from the app itself.');
+      opts = await prepareTerminalSession(opts);
+      checkWindow();
+    }
     // A Claude Code chat in the app's own "No folder" folder is not asked "Trust this folder?" (mcp-reconciler.ts has WHY).
     if ((opts.provider ?? 'claude') === 'claude' && opts.cwd && opts.cwd !== rawOpts.cwd && path.basename(opts.cwd) === NO_FOLDER_DIR_NAME) {
       await trustAppOwnedFolder(opts.cwd);
