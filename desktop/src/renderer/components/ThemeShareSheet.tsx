@@ -5,6 +5,7 @@ import { Button, CARD_LEVEL_1, Dialog, FieldError, LoadingState } from './ui';
 import { Tooltip } from './ui';
 import ConnectGithubModal from './ConnectGithubModal';
 import { plainMessage } from '../utils/ipc-error';
+import { GITHUB_SIGN_IN_EXPIRED } from '../../shared/github-messages';
 
 interface ThemeShareSheetProps {
   themeSlug: string;
@@ -23,6 +24,8 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
   // Null until asked (or where it cannot be): Publish is offered and says what went wrong itself.
   const [githubAuthed, setGithubAuthed] = useState<boolean | null>(null);
   const [connecting, setConnecting] = useState(false);
+  // Publishing was refused: github:status still reads the dead sign-in as connected.
+  const [expired, setExpired] = useState(false);
   // Bumped after connecting, so both reads run again.
   const [attempt, setAttempt] = useState(0);
 
@@ -80,7 +83,11 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
         setPublishError('Your theme was sent, but GitHub didn’t return a link. Check GitHub.');
       }
     } catch (err: any) {
-      setPublishError(plainMessage(err, 'Failed to publish'));
+      const message = plainMessage(err, 'Failed to publish');
+      // The main-process sentence points at Sync settings; here the button is right above.
+      const signInExpired = message.includes(GITHUB_SIGN_IN_EXPIRED);
+      setExpired(signInExpired);
+      setPublishError(signInExpired ? 'GitHub sign-in expired.' : message);
     } finally {
       setPublishing(false);
     }
@@ -147,7 +154,7 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
             publishing,
             previewLoading,
             onPublish: handlePublish,
-            githubAuthed,
+            githubAuthed: expired ? false : githubAuthed,
             onConnect: () => setConnecting(true),
           })}
           {publishError && (
@@ -156,7 +163,8 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
         </div>
         </div>
       </Dialog>
-      {connecting && <ConnectGithubModal onClose={() => setConnecting(false)} onConnected={() => setAttempt((n) => n + 1)} />}
+      {connecting && <ConnectGithubModal signInAgain={expired} onClose={() => setConnecting(false)}
+        onConnected={() => { setExpired(false); setPublishError(null); setAttempt((n) => n + 1); }} />}
     </>
   );
 }

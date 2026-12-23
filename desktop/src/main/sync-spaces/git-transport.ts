@@ -10,6 +10,7 @@ import { promisify } from 'util';
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, PERSONAL_KEPT_HERE, conflictCopyName, isNeverSyncPath, isPersonalKeptHere } from './guards';
 import { nextGcCounter } from './gc-policy';
 import { GITHUB_AUTH_ERROR_CODE } from '../github-client';
+import { GITHUB_SIGN_IN_EXPIRED } from '../../shared/github-messages';
 import { matchGitCorruption, isNetworkFailureStderr, stderrTail, REPO_CORRUPT_ERROR_CODE } from '../sync-error-classifier';
 import { deleteZeroByteObjects, brokenBackupName, pruneBrokenBackups } from './repair';
 import { mapLimit } from '../map-limit';
@@ -77,7 +78,7 @@ export function classifyGitAuthFailure(
   return {
     code: GITHUB_AUTH_ERROR_CODE,
     message: tokenUsed
-      ? 'GitHub sign-in expired — reconnect your GitHub account in the Sync settings'
+      ? GITHUB_SIGN_IN_EXPIRED
       : 'Not connected to GitHub — connect your GitHub account in the Sync settings',
   };
 }
