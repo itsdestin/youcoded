@@ -2,11 +2,13 @@
 //   Start something new        → syncSpaces.createProject(name)
 //   Use existing → keep        → folders.add(path)
 //   Use existing → move+sync   → ImportProjectModal (consent + move)
+//   Folders you have worked in → folders.add(path), from past chats
 //   Import chats               → ImportChatsModal (computer only)
 // New or existing is asked first; the sync decision is its own step with its consequence.
 import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import ImportProjectModal from '../ImportProjectModal';
 import ImportChatsModal from '../ImportChatsModal';
+import { useWorkedFolders } from './use-worked-folders';
 // "this computer" reads wrong on a phone, hence deviceNoun.
 import { deviceNoun, getCapabilities, isRemoteMode } from '../../platform';
 import { plainMessage } from '../../utils/ipc-error';
@@ -49,6 +51,7 @@ export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
   const [syncEnabled, setSyncEnabled] = useState<boolean | null>(null);
   const cancelledRef = useRef(false);
   const inFlightRef = useRef(false);
+  const worked = useWorkedFolders();
 
   useEffect(() => {
     cancelledRef.current = false;
@@ -93,21 +96,21 @@ export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
     }
   }, []);
 
-  const keepInPlace = useCallback(async () => {
-    if (step.kind !== 'existing' || inFlightRef.current) return;
+  const addInPlace = useCallback(async (path: string) => {
+    if (inFlightRef.current) return;
     inFlightRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      await window.claude.folders.add(step.path);
-      if (!cancelledRef.current) onAdded(step.path);
+      await window.claude.folders.add(path);
+      if (!cancelledRef.current) onAdded(path);
     } catch (err: any) {
       if (!cancelledRef.current) setError(plainMessage(err));
     } finally {
       inFlightRef.current = false;
       if (!cancelledRef.current) setBusy(false);
     }
-  }, [step, onAdded]);
+  }, [onAdded]);
 
   // The shared notice box.
   const syncOffNote = syncEnabled === false && (
@@ -184,6 +187,23 @@ export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
               </button>
             )}
 
+            {getCapabilities().pickHostFiles && worked.length > 0 && (
+              <div className={`${CARD_LEVEL_1} p-3`}>
+                <ChoiceText title="Folders you have worked in">Add one as a project. It stays where it is.</ChoiceText>
+                <div className="scroll-mask mt-2 max-h-48 overflow-y-auto">
+                  {worked.map((f) => (
+                    <div key={f.path} className="flex items-center gap-2 py-1">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-fg">{f.name}</span>
+                        <span className="block truncate font-mono text-2xs text-fg-muted">{f.path}</span>
+                      </span>
+                      <Button size="sm" variant="secondary" aria-label={`Add ${f.name}`} disabled={busy} onClick={() => void addInPlace(f.path)}>Add</Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {getCapabilities().openInOs ? (
               <button onClick={() => { setError(null); setStep({ kind: 'import-chats' }); }} disabled={busy} className={CHOICE}>
                 <ChoiceText title="Import chats from ChatGPT or Claude">Bring your past chats in as files you can read and ask about.</ChoiceText>
@@ -196,7 +216,7 @@ export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
           </>
         ) : (
           <>
-            <button onClick={() => void keepInPlace()} disabled={busy} className={CHOICE}>
+            <button onClick={() => void addInPlace(existing.path)} disabled={busy} className={CHOICE}>
               <ChoiceText title="Keep it where it is">Only on {thisDevice()}. The folder doesn't move and nothing changes.</ChoiceText>
             </button>
 
