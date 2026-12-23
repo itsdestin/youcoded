@@ -420,8 +420,8 @@ process.on('message', (msg) => {
         reportFailedStart();
         break;
       }
-      const shell = resolveCommand(msg.command);
-      const args = msg.args || [];
+      let shell = resolveCommand(msg.command);
+      let args = msg.args || [];
       // Also removed here because a box (iPhone) worker is a thread no starter cleaned. Must match
       // inherited-session-env.ts (pinned by pty-worker-writes.test.ts); this script cannot import it.
       const INHERITED_SESSION = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_EFFORT'];
@@ -438,6 +438,11 @@ process.on('message', (msg) => {
       }
       // A Mac app opened from the Dock inherits no language setting, so programs treat text as plain ASCII.
       if (process.platform === 'darwin' && !childEnv.LANG && !childEnv.LC_ALL && !childEnv.LC_CTYPE) childEnv.LANG = 'en_US.UTF-8';
+      // Linux: the program runs in its own systemd scope (own-scope.ts); same pid, so signals reach it.
+      if (msg.scope && childEnv.XDG_RUNTIME_DIR && path.isAbsolute(shell)) {
+        args = [...msg.scope.slice(1), shell, ...args];
+        shell = msg.scope[0];
+      }
       try {
         ptyProcess = pty.spawn(shell, args, {
           name: 'xterm-256color',

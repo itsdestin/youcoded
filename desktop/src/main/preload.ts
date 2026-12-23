@@ -395,8 +395,9 @@ function officePush<A extends unknown[]>(channel: string, cb: (...args: A) => vo
 
 function unwrapInvokeError<T>(p: Promise<T>): Promise<T> {
   return p.catch((e: unknown) => {
-    if (e instanceof Error && INVOKE_ERROR_PREFIX.test(e.message)) {
-      throw new Error(e.message.replace(INVOKE_ERROR_PREFIX, ''));
+    const message = (e as { message?: unknown } | null)?.message;
+    if (typeof message === 'string' && INVOKE_ERROR_PREFIX.test(message)) {
+      throw new Error(message.replace(INVOKE_ERROR_PREFIX, ''));
     }
     throw e;
   });
@@ -444,7 +445,7 @@ contextBridge.exposeInMainWorld('claude', {
     // begin returns a pending token at once; wait is a separate bounded call.
     handoff: shared.session.handoff,
     create: (opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native'; model?: string }) =>
-      ipcRenderer.invoke(IPC.SESSION_CREATE, opts),
+      unwrapInvokeError(ipcRenderer.invoke(IPC.SESSION_CREATE, opts)),
     // The ONE way a conversation is filled (main/session-open.ts). Apply the answer, then `play` its pushes; main
     // holds live pushes until then, so there is no overlap or gap.
     open: (req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }) =>
