@@ -55,7 +55,7 @@ export function LocalModelSetup({ onBack }: { onBack: () => void }) {
       <div className="w-full flex flex-col items-center gap-4">
         <p className="text-base font-medium text-fg text-center">Choose a model</p>
         <div className="w-full text-left">
-          <LocalModelBrowser />
+          <LocalModelBrowser setup />
         </div>
         <Button variant="secondary" onClick={() => setView('suggested')} className={PILL}>
           Back

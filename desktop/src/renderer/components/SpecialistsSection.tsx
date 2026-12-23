@@ -3,6 +3,7 @@ import type { SpecialistDefinitionView, DelegatedModelsView, SpecialistDraft, Sp
 import SpecialistEditor, { NEW_DRAFT, type EditorTarget } from './SpecialistEditor';
 import { deviceNoun } from '../platform';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, EmptyState, ErrorState, FieldError, LoadingState, Pill, SectionLabel } from './ui';
 import type { ExplainerSection } from './SettingsExplainer';
 import { refreshSpecialistRoster, reloadSpecialistRosters, useSpecialistRoster, provenanceWithinGroup, NOT_IMPLEMENTED_ON_MOBILE } from '../hooks/useSpecialists';
@@ -71,14 +72,17 @@ export default function SpecialistsSection({ cwd }: {
   const [folderError, setFolderError] = useState<string | null>(null);
   const folders = roster.status === 'ready' ? roster.result.folders : undefined;
   // Held here, not in the form, so a Refresh that redraws the list cannot lose what was typed.
-  const [editor, setEditor] = useState<{ target: EditorTarget; draft: SpecialistDraft | null } | null>(null);
+  // `start` is what the form first showed, to tell whether anything was typed since.
+  const [editor, setEditor] = useState<{ target: EditorTarget; draft: SpecialistDraft | null; start: SpecialistDraft | null } | null>(null);
+  useUnsavedText(!!editor?.draft && JSON.stringify(editor.draft) !== JSON.stringify(editor.start));
   const [removing, setRemoving] = useState<{ id: string; busy: boolean; error: string | null } | null>(null);
   // The same test as Open folder: only the computer's own window writes these files.
   const canEdit = !!getCapabilities().openInOs;
 
   const open = (target: EditorTarget) => {
     setRemoving(null);
-    setEditor({ target, draft: target.kind === 'new' ? NEW_DRAFT : null });
+    const start = target.kind === 'new' ? NEW_DRAFT : null;
+    setEditor({ target, draft: start, start });
   };
   const remove = async (id: string) => {
     setRemoving({ id, busy: true, error: null });
@@ -99,7 +103,7 @@ export default function SpecialistsSection({ cwd }: {
       draft={editor.draft}
       cwd={cwd}
       // A read or save that lands after its form was closed must not touch the one open now.
-      onDraft={(draft) => setEditor((e) => e && e.target === editor.target ? { ...e, draft } : e)}
+      onDraft={(draft) => setEditor((e) => e && e.target === editor.target ? { ...e, draft, start: e.start ?? draft } : e)}
       onClose={() => setEditor((e) => e?.target === editor.target ? null : e)}
     />
   );

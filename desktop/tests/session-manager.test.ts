@@ -1369,15 +1369,30 @@ describe('provider launch paths', () => {
   });
 });
 
-describe('a new chat in a folder that is gone', () => {
-  it('is refused with the folder named, instead of quietly starting in the home folder', () => {
+describe('a chat in a folder that is gone', () => {
+  const gone = path.join(tmpDir, 'moved-away');
+
+  it.each([
+    ['a new Claude Code chat', {}],
+    ['a resumed Claude Code chat', { resumeSessionId: 'abc' }],
+    ['a new built-in chat', { provider: 'native' as const, binding: { providerId: 'p', modelId: 'm' } }],
+    ['a new Antigravity chat', { provider: 'antigravity' as const }],
+  ])('refuses %s, naming the folder, instead of running it in the home folder', (_label, extra) => {
     const manager = new SessionManager();
     mockWorker.send.mockClear();
-    const gone = path.join(tmpDir, 'moved-away');
-    expect(() => manager.createSession({ cwd: gone, name: 'x', skipPermissions: true })).toThrow(`That folder is no longer there: ${gone}`);
-    expect(mockWorker.send).not.toHaveBeenCalled();
-    // A resume still falls back: the built-in assistant finds the real folder afterwards.
-    try { expect(manager.createSession({ cwd: gone, name: 'r', skipPermissions: false, resumeSessionId: 'old' }).cwd).toBe(os.homedir()); }
-    finally { manager.destroyAll(); }
+    try {
+      expect(() => manager.createSession({ name: 'x', cwd: gone, skipPermissions: true, ...extra })).toThrow(`That folder is no longer there: ${gone}`);
+      expect(manager.listSessions()).toHaveLength(0);
+      expect(mockWorker.send).not.toHaveBeenCalled();
+    } finally { manager.destroyAll(); }
+  });
+
+  it('still uses home when no folder was asked for, and lets a built-in resume find its own', () => {
+    const manager = new SessionManager();
+    try {
+      expect(manager.createSession({ name: 'x', cwd: '', skipPermissions: false }).cwd).toBe(os.homedir());
+      expect(manager.createSession({ name: 'x', cwd: gone, skipPermissions: false, provider: 'native', resumeSessionId: 'n1' }).cwd).toBe(os.homedir());
+      expect(manager.createSession({ name: 'x', cwd: gone, skipPermissions: false, provider: 'antigravity', resumeSessionId: 'a1' }).cwd).toBe(os.homedir());
+    } finally { manager.destroyAll(); }
   });
 });

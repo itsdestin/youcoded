@@ -12,7 +12,10 @@ export type ViewMode = 'chat' | 'terminal';
 /** What another device took over, and what Resume needs to bring it back. */
 interface MovedInfo { device?: string; claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string }
 /** A chat whose program crashed or could not start. `resume` is missing on a phone, which is not told the ids. */
-export interface EndedInfo { talked: boolean; /** Messages are on screen: the way back sits under them instead of covering them. */ readable: boolean; resume?: { claudeSessionId: string; projectSlug: string; projectPath: string } }
+export interface EndedInfo {
+  talked: boolean; /** Messages are on screen: the way back sits under them instead of covering them. */ readable: boolean;
+  /** The terminal's last lines when it ended: the program's own reason. */
+  said?: string; resume?: { claudeSessionId: string; projectSlug: string; projectPath: string } }
 
 /** A raw model id as a status-bar alias. 'unknown', never a guess: the chip says so instead of naming a model. */
 export function matchModelAlias(model?: string | null): ModelAlias | 'unknown' {

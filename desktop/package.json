@@ -38,6 +38,7 @@
     "ai": "^7.0.89",
     "bcryptjs": "^3.0.3",
     "chokidar": "^5.0.0",
+    "cross-spawn": "^7.1.2",
     "diff": "^9.0.0",
     "exceljs": "^4.4.0",
     "jpeg-js": "^0.4.4",

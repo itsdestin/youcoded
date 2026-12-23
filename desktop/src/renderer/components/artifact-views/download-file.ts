@@ -1,4 +1,5 @@
 import { announce } from '../../utils/announce';
+import { getCapabilities, isRemoteMode } from '../../platform';
 
 // Save a copy of a file to THIS device; one helper so the places offering it cannot drift.
 // The channel resolves when the host accepts; the browser's own download shows progress, so
@@ -16,8 +17,29 @@ const REFUSALS: Record<string, string> = {
   'no path': 'the file has no path.',
 };
 
+// Phone-only calls are not part of the shared bridge type.
+const androidApp = () => (window as any).claude?.android as { shareFile?: (path: string) => Promise<{ ok: boolean; reason?: string }> } | undefined;
+
+/** How a file leaves this screen: a computer's file is downloaded to the phone; the phone app's own is shared out. */
+export function fileExit(): 'Download' | 'Share' | null {
+  if (isRemoteMode()) return 'Download';
+  return getCapabilities().shareFiles && androidApp()?.shareFile ? 'Share' : null;
+}
+
+async function shareFile(absolutePath: string, name: string): Promise<void> {
+  try {
+    const res = await androidApp()!.shareFile!(absolutePath);
+    // Success says nothing: the share sheet is on screen.
+    if (!res?.ok) announce(res?.reason ? `Couldn’t share ${name}. ${res.reason}` : `Couldn’t share ${name}.`, { durationMs: 5000 });
+  } catch (err) {
+    console.warn('[share] failed:', err);
+    announce(`Couldn’t share ${name}.`, { durationMs: 5000 });
+  }
+}
+
 export async function downloadFile(absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }): Promise<void> {
   const name = absolutePath.split('/').pop() ?? absolutePath;
+  if (fileExit() === 'Share') return shareFile(absolutePath, name);
   const download = window.claude?.artifacts?.download;
   if (typeof download !== 'function') {
     announce(`Download isn’t available here.`);
