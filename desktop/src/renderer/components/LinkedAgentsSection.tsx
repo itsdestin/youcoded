@@ -4,6 +4,7 @@ import { Button, ErrorState, FieldError, FoldRow, LoadingState, SettingRow, Text
 import { getCapabilities } from '../platform';
 import { takeOtherAgentsRequest } from './linked-agents-nav';
 import { useUnsavedText } from './assistant-settings/unsaved-text';
+import { openExternalUrl } from './DeliverablesCard';
 
 // Settings → Specialists → Other agents: the outside agents on this computer, each OFF until switched on, plus a
 // command of the person's own. Nothing here installs anything. The computer's own window only: a phone sees the
@@ -49,6 +50,10 @@ export default function LinkedAgentsSection() {
     const done = setTimeout(() => { sought.current = false; observer.disconnect(); }, 1500);
     return () => { observer.disconnect(); clearTimeout(done); };
   }, [loaded, open]);
+
+  // Opened once when a program is here: most people have none, and then it stays folded.
+  const detected = !!agents?.some((a) => a.found || a.needs);
+  useEffect(() => { if (detected) setOpen(true); }, [detected]);
 
   const write = async (change: () => Promise<LinkedAgentsWriteResult>): Promise<boolean> => {
     setWriteError(null);
@@ -101,9 +106,12 @@ export default function LinkedAgentsSection() {
                 // WHY the command only for one the person added: "opencode acp" meant nothing on the built-in list.
                 description={a.custom
                   ? <>{a.found ? null : 'Not found on this computer: '}<span className="font-mono break-all">{a.command}</span></>
+                  : a.needs ? <>Needs one more piece: <span className="font-mono">{a.needs.piece}</span></>
                   : a.found ? 'Installed on this computer' : 'Not found on this computer'}
                 accessory={a.custom ? (
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => void write(() => window.claude.linkedAgents.remove(a.id))}>Remove</Button>
+                ) : a.needs ? (
+                  <Button size="sm" variant="secondary" onClick={() => openExternalUrl(a.needs!.url)}>Get it</Button>
                 ) : undefined}
                 control={(
                   <Toggle

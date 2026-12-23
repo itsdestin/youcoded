@@ -16,10 +16,13 @@ export interface ContentHit {
   anchor: string;
 }
 
+/** A conversation whose messages hold only some of the words: the rest may be in its title, which only the list knows. */
+export type PartialContentHit = ContentHit & { found: string[] };
+
 export type ContentSearchResponse =
   /** `building`: older chats are still being read, so the answer may grow. */
   /** `stale`: newer messages are being read in; asking once more shortly may find more. */
-  | { ok: true; hits: ContentHit[]; building: boolean; stale?: boolean }
+  | { ok: true; hits: ContentHit[]; partials?: PartialContentHit[]; building: boolean; stale?: boolean }
   | { ok: false; error: string };
 
 /** Longest query main will scan for. */

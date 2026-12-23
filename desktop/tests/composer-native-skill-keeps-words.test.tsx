@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// A "/skill" message in a YouCoded-runtime chat: a skill that does not start gives the words back, and attached
-// files (which a skill cannot take yet) are never thrown away.
+// A "/skill" message in a YouCoded-runtime chat: attached files go with it as paths, and a skill that does not
+// start gives the words and files back.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act, waitFor } from '@testing-library/react';
@@ -44,25 +44,31 @@ describe('a skill typed into a YouCoded-runtime chat', () => {
     expect(screen.getByText('notes.txt')).toBeInTheDocument();
   });
 
-  it('that runs clears the words and keeps the attached files in the box', async () => {
+  it('takes the attached files along as paths and empties the box', async () => {
     render(composer('skill-ok'));
     await sendText('/summarize\nthe notes');
-    expect(invokeSkill).toHaveBeenCalledWith('skill-ok', 'summarize', 'the notes');
+    expect(invokeSkill).toHaveBeenCalledWith('skill-ok', 'summarize', 'the notes /p/notes.txt');
     expect(box().value).toBe('');
-    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    expect(screen.queryByText('notes.txt')).toBeNull();
   });
 
-  it('that runs with a pasted-text card takes the card along and does not leave it to be sent twice', async () => {
+  it('with only a file and the command sends the file as its words', async () => {
+    render(composer('skill-bare'));
+    await sendText('/page-builder ');
+    expect(invokeSkill).toHaveBeenCalledWith('skill-bare', 'page-builder', '/p/notes.txt');
+  });
+
+  it('that runs with a pasted-text card sends its words, and the other file as a path', async () => {
     const paste = '/p/youcoded-paste-1-abc123.txt';
     rememberPastedText(paste, 'long pasted words');
     render(<ChatProvider><SkillProvider><InputBar sessionId="skill-paste" provider="native" initialAttachments={[paste, '/p/notes.txt']} /></SkillProvider></ChatProvider>);
     await sendText('/summarize');
-    expect(invokeSkill).toHaveBeenCalledWith('skill-paste', 'summarize', 'long pasted words');
+    expect(invokeSkill).toHaveBeenCalledWith('skill-paste', 'summarize', 'long pasted words /p/notes.txt');
     expect(screen.queryByText('Pasted text')).toBeNull();
-    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    expect(screen.queryByText('notes.txt')).toBeNull();
   });
 
-  it('that starts on Try again takes its words back out of the box, so Enter cannot run it twice', async () => {
+  it('that starts on Try again takes its words and files back out of the box, so Enter cannot run it twice', async () => {
     invokeSkill.mockResolvedValueOnce({ ok: false, reason: 'unreadable' }).mockResolvedValue({ ok: true });
     render(<>{composer('skill-retry')}</>);
     await sendText('/summarize the notes');
@@ -70,7 +76,7 @@ describe('a skill typed into a YouCoded-runtime chat', () => {
     const retry = getChatNotice('skill-retry')!.actions![0];
     await act(async () => { retry.onClick(); });
     expect(box().value).toBe('');
-    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    expect(screen.queryByText('notes.txt')).toBeNull();
   });
 
   it('whose answer is lost says it cannot tell, and offers no Try again', async () => {

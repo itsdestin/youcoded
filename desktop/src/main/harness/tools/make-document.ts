@@ -57,7 +57,11 @@ const DESCRIPTION =
   + 'or Write, whenever the user asks for one of these. Give `sheets` for .xlsx, `blocks` for .docx and .pdf. '
   + 'The finished file appears in the chat as a file card, so do not also send it with SendUserFile. '
   + 'It cannot change an existing document: to revise one you made, call again with the whole content. A file you did not '
-  + 'make in this chat, or that was changed since, is never replaced; use a new name.';
+  + 'make in this chat, or that was changed since, is never replaced; use a new name. '
+  // Otherwise the model answers "add a chart" with a second copy that has none.
+  + 'It cannot draw charts either. Asked for a chart, or a small change to a document you did not make, and with no '
+  + 'other way to do it, say so and point to Insert > Chart (spreadsheet) or editing it in Office (Word) instead of '
+  + 'making a stripped second copy.';
 
 /** The bytes for this call, or a message the model can act on. */
 async function render(args: Input, ext: string, ctx: ToolContext): Promise<Buffer> {
@@ -147,7 +151,9 @@ async function target(args: Input, ctx: Pick<ToolContext, 'cwd' | 'readRegistry'
   const before = old ? fingerprintOf(old) : null;
   if (before !== null && before !== made.get(canonical)) {
     return fail(`MakeDocument rejected: ${args.file_path} already exists and was not made in this chat, or has been `
-      + 'changed since. It was left as it is. Use a different file name (for example add "-2"), and tell the user.');
+      + 'changed since. It was left as it is. For a new document, use a different file name (for example add "-2") and tell the user. '
+      + 'If they asked for a chart or a change in this file, do not make a second copy without it: unless you can change the file another way, '
+      + 'say you cannot and point to Insert > Chart (spreadsheet) or editing it in Office (Word).');
   }
   return { ext, abs, canonical, name, old, made, before };
 }

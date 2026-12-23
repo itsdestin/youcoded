@@ -174,11 +174,11 @@ describe('the save label of a document', () => {
     const { container } = render(<OfficeView />);
     const frame = () => container.querySelector('iframe')!;
     await waitFor(() => expect(frame().getAttribute('src')).toBe('office://t9/index.html'));
-    expect(screen.queryByText('Saved')).toBeNull();
+    expect(screen.queryByText(/^Saved/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Versions' })).toBeInTheDocument();
     await waitFor(() => {
       act(() => { window.dispatchEvent(new MessageEvent('message', { data: { type: 'yc:office-loaded' }, origin: 'office://t9', source: frame().contentWindow })); });
-      expect(screen.getByText('Saved')).toBeInTheDocument();
+      expect(screen.getByText('Saved in you')).toBeInTheDocument();
     });
   });
 });

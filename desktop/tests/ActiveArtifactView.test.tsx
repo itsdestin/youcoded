@@ -1339,3 +1339,37 @@ describe('code files show the small popover for a fresh draft, not the panel', (
     expect(container.querySelector('[data-comments-list]')).toBeNull();
   });
 });
+
+describe('sending the comments from a full-width viewer', () => {
+  afterEach(() => { commentLayout.narrow = false; commentLayout.expanded = undefined; commentLayout.dispatch = undefined; });
+  const open = async (narrow: boolean, expanded: boolean) => {
+    (window as any).claude = { artifacts: { onChanged: () => () => {} } };
+    Object.assign(commentLayout, { narrow, expanded, dispatch: vi.fn() });
+    const ref = React.createRef<ActiveArtifactHandle>();
+    const props = {
+      artifact: { id: 'md-send', kind: 'internal', path: 'notes.md' } as any,
+      content: 'A document to discuss.', projectRoot: '/proj', projectId: 'p1',
+      projectName: 'Proj', sessionId: 's1', onContentChange: vi.fn(),
+    };
+    const view = render(<ActiveArtifactView ref={ref} {...props} />);
+    await waitFor(() => expect(ref.current).toBeTruthy());
+    act(() => { ref.current!.toggleComments(); });
+    return { ref, again: () => view.rerender(<ActiveArtifactView ref={ref} {...props} />) };
+  };
+
+  it('shrinks a viewer the person had expanded, so the chat is in view', async () => {
+    const { ref } = await open(false, true);
+    act(() => { ref.current!.showChat(); });
+    expect(commentLayout.dispatch!.mock.calls).toEqual([[{ type: 'DRAWER_EXPAND_TOGGLED' }]]);
+  });
+
+  it('shrinks once when Comments did the expanding', async () => {
+    const { ref, again } = await open(true, false);
+    commentLayout.expanded = true;
+    again();
+    act(() => { ref.current!.showChat(); });
+    commentLayout.expanded = false;
+    again();
+    expect(commentLayout.dispatch).toHaveBeenCalledTimes(2);
+  });
+});

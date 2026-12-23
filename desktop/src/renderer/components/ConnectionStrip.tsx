@@ -28,9 +28,10 @@ export interface ConnectionStripProps {
 
 /** After ~20 s of silence, say the computer may be off. "Slow" starts at 5 s, so
  *  15 s more; a reconnect's silence is of unknown length, so it waits the full 20 s. */
-const UNREACHABLE_MESSAGE = "Can't reach your computer. It may be asleep or off. YouCoded will keep trying.";
-const UNREACHABLE_AFTER_SLOW_MS = 15_000;
-const UNREACHABLE_AFTER_RECONNECTING_MS = 20_000;
+export const CANT_REACH_COMPUTER = "Can't reach your computer. It may be asleep or off.";
+const UNREACHABLE_MESSAGE = `${CANT_REACH_COMPUTER} YouCoded will keep trying.`;
+export const UNREACHABLE_AFTER_SLOW_MS = 15_000;
+export const UNREACHABLE_AFTER_RECONNECTING_MS = 20_000;
 
 export function ConnectionStrip({ sessionId, conversationStatus, waitingForComputer, filling, onRefresh, onUsePhoneOnly, ownBackend, noDraft }: ConnectionStripProps) {
   // "Up to date" only after a transition out of restoring/incomplete, never an initial `complete`.

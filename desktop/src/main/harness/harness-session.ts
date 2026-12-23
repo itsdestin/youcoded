@@ -439,6 +439,8 @@ export class HarnessSession extends EventEmitter {
   private get history(): ModelMessage[] { return this.modelHistory.messages; }
   private abort: AbortController | null = null;
   private interrupted = false;
+  /** A retried attempt still on screen. See keepDisplaced. */
+  private displaced: { drop: () => void; origins: string[] } | null = null;
   /** The engine refused the last request though our estimate fit. Kept so Summarise can still fall back to the app's
    *  own note; cleared by the next turn or summary. */
   private windowRefused = false;
@@ -1466,6 +1468,7 @@ export class HarnessSession extends EventEmitter {
     // The only text the catch pushes to history. Reset per step.
     let partialAssistantText = '';
     let releaseLocalTurn: (() => void) | undefined;
+    let serviceName: string | undefined;   // an added service, as the person named it
 
     try {
       // Wait for a background read of the opening rather than read it twice.
@@ -1480,6 +1483,8 @@ export class HarnessSession extends EventEmitter {
         onPrefillProgress: (p) => this.stream.prefillProgress(p),
         cacheKey: this.opts.sessionId, helper: this.opts.isSpecialistChild === true,
       });
+      // The registry names an added service's SDK provider with its label ('<label>.chat').
+      if (turnProviderType === 'openai-compatible') serviceName = (model as { provider?: string }).provider?.replace(/\.chat$/, '');
       // Held only once the model is built, so this turn's own start can still swap in a waiting engine.
       if (turnProviderType === 'local-engine') releaseLocalTurn = holdLocalTurn();
       const modelContinuationBinding = this.continuationKey(model);
@@ -1501,6 +1506,7 @@ export class HarnessSession extends EventEmitter {
         // Reset at the very top: the steer drain and compaction can throw into the catch, which would push the
         // previous step's text a second time.
         partialAssistantText = '';
+        this.displaced = null;
         // Checked only when another request is about to be made: a reply that has finished is never "paused". The
         // figure is an estimate and one request can carry it well past the amount.
         if (spendPause !== null) {
@@ -1627,7 +1633,9 @@ export class HarnessSession extends EventEmitter {
         // An interrupted turn never completes as turn-complete.
         if (step.interrupted || this.interrupted || this.abort.signal.aborted) {
           // A whitespace-only partial is none.
-          if (step.text && step.text.trim().length > 0) {
+          if (this.keepDisplaced(partialAssistantText)) {
+            partialAssistantText = '';
+          } else if (step.text && step.text.trim().length > 0) {
             this.modelHistory.append({ role: 'assistant', content: step.text }, this.capture.attemptOrigins(step.attempt, true));
             this.capture.acceptAttemptText(step.attempt);
             // Now in history: a throwing emit below must not let the catch push it twice.
@@ -1638,6 +1646,9 @@ export class HarnessSession extends EventEmitter {
           this.emitEvent('user-interrupt', meter.abandoned());
           return;
         }
+
+        // A retry that finished without writing anything still replaces the failed attempt.
+        this.replaceDisplaced();
 
         // One emptiness test for both the push and the retry, or a blank message is pushed and retried, which
         // providers reject.
@@ -1904,7 +1915,9 @@ export class HarnessSession extends EventEmitter {
       });
     } catch (err: any) {
       // The one acceptance made outside the loop; same emptiness rule.
-      if (partialAssistantText.trim()) {
+      if (this.keepDisplaced(partialAssistantText)) {
+        // Kept above.
+      } else if (partialAssistantText.trim()) {
         this.modelHistory.append({ role: 'assistant', content: partialAssistantText }, this.lastAttempt === undefined ? null : this.capture.attemptOrigins(this.lastAttempt, true));
         if (this.lastAttempt !== undefined) this.capture.acceptAttemptText(this.lastAttempt);
       } else if (this.lastAttempt !== undefined) {
@@ -1918,7 +1931,7 @@ export class HarnessSession extends EventEmitter {
         const sorted = logTurnFailure(this.opts.sessionId, failure, this.profile.providerType);
         // Model-load is sorted first: classifyProviderError names the engine's bare 500 by its HTTP status.
         // A load failure keeps its own code for the card.
-        const closedApp = closedLocalAppLine(failure, this.profile.providerType);
+        const closedApp = closedLocalAppLine(failure, this.profile.providerType, serviceName);
         const errorCode = closedApp ? 'local-app-closed' : sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
         const words = closedApp ?? describeProviderError(failure);
         const text = sorted.code === 'long-wait' ? `${longWaitLine(sorted.retryAfterSec!)}\n${words}` : words;
@@ -1931,6 +1944,22 @@ export class HarnessSession extends EventEmitter {
       this._currentUsageProgress = null;
       this.abort = null;
     }
+  }
+
+  private replaceDisplaced(): void {
+    const displaced = this.displaced;
+    this.displaced = null;
+    displaced?.drop();
+  }
+
+  /** No retry wrote anything: the failed attempt's text is still on screen, so it enters history. */
+  private keepDisplaced(text: string): boolean {
+    const displaced = this.displaced;
+    this.displaced = null;
+    if (!displaced || !text.trim()) return false;
+    this.modelHistory.append({ role: 'assistant', content: text }, displaced.origins);
+    this.capture.acceptKept(displaced.origins);
+    return true;
   }
 
   /** Consumes one step's stream; throws on an error part (→ withRetry). `reportPartial` feeds the catch. */
@@ -2038,7 +2067,8 @@ export class HarnessSession extends EventEmitter {
       messages: streamArgs.messages as ModelMessage[], systemText: this.systemText,
       abortSignal: this.abort!.signal, isFirstAttempt, signed: !!chatGptBinding,
       reportPartial, registerRetraction,
-      onOutput: () => { this.overflowOutputStarted = true; },
+      onOutput: () => { this.overflowOutputStarted = true; this.replaceDisplaced(); },
+      displace: (drop) => { this.displaced = { drop, origins: this.capture.attemptOrigins(attempt, true) }; },
       onInterrupted: () => { this.interrupted = true; },
       onSpend: (spend) => { this.attemptSpend = spend; },
       recordEvent: (uuid, kind) => this.capture.recordAttemptEvent(attempt, uuid, kind),

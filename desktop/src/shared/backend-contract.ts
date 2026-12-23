@@ -1049,7 +1049,7 @@ interface SessionBridge {
   /** Ask the program to repaint once after a hidden window's backlog was cut. Desktop window only; a no-op for remote clients. */
   requestRepaint(sessionId: string): void;
   respondToPermission(requestId: string, decision: object): Promise<boolean>;
-  browse(): Promise<any[]>;
+  browse(opts?: { includeOpen?: boolean }): Promise<any[]>;
   switch(sessionId: string): Promise<unknown>;
   noteSelected(sessionId: string | null): void;
   setFlag(sessionId: string, flag: string, value: boolean): Promise<unknown>;

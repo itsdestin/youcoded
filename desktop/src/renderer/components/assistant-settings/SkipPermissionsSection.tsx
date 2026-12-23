@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button, ConsentRow, Dialog, OneJobCard, OneJobText, SettingRow, Toggle, Tooltip } from '../ui';
 import { useScreenOpen } from '../../shoot-mode';
+import { useClaudeStatus } from '../model/availability';
 
 // The Skip permissions switch in Assistant settings → Permissions. Turning it ON needs a
 // dialog with a tick box; turning it OFF is immediate. The wording is the owner's; keep it.
@@ -22,6 +23,10 @@ export default function SkipPermissionsSection({ defaults, onDefaultsChange }: {
   useScreenOpen('settings/assistant/permissions/skip-confirm', () => setConfirming(true));
 
   const close = () => { setConfirming(false); setAccepted(false); };
+
+  // A Claude Code switch: nothing to set where it cannot run, as for the messages row. Unknown still shows.
+  const { status: claude } = useClaudeStatus();
+  if (claude?.state === 'not-installed' || claude?.state === 'not-possible') return null;
 
   return (
     <section>

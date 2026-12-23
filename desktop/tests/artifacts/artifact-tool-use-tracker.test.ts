@@ -76,6 +76,8 @@ describe('artifact tool-use tracker', () => {
     comment('c3', 'ReadFileComments', `${ROOT}/other.docx`);
     comment('c4', 'mcp__youcoded-doc-comments-evil__AddComment', `${ROOT}/evil.docx`);
     expect(appendVersion.mock.calls.map((c) => [c[2].path, c[2].type])).toEqual([['essay.docx', 'edit'], ['notes.md', 'read']]);
+    // Marked, so the file list can say "commented" and not "edited".
+    expect(appendVersion.mock.calls.map((c) => c[2].comment)).toEqual([true, undefined]);
   });
 
   it('every append carries the transcript toolUseId — the replay-dedupe key main uses', () => {

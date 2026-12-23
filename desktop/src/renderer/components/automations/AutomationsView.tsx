@@ -15,7 +15,7 @@ import { AnchorTip, Button, Callout, Chip, EmptyState, ErrorState, LoadingState,
 import { ChipRow } from '../marketplace/FactChips';
 import { ScreenMark } from '../../shoot-mode';
 import { announceFailed } from '../../utils/announce';
-import { automationsBridge, handToBuilder, publishAutomations, refreshAutomations, useAutomations, useBuilderDraft } from './use-automations';
+import { automationsBridge, handToBuilder, handToView, publishAutomations, refreshAutomations, useAutomations, useBuilderDraft, useWantedJob } from './use-automations';
 import { OUTCOME, scheduleWords } from './automation-words';
 import { AutomationDetails, JobGlyph, blankAutomation, type DetailsTab } from './AutomationDetails';
 import type { AddStep } from './AutomationPermissions';
@@ -64,6 +64,12 @@ export function AutomationsView({ visible }: { visible: boolean }) {
     setOpen({ job: handed, isNew: true, tab: 'settings' });
     handToBuilder(null);
   }, [handed]);
+  const wanted = useWantedJob();
+  useEffect(() => {
+    if (!wanted) return;
+    setPending({ id: wanted, tab: 'settings', addMenu: false });
+    handToView(null);
+  }, [wanted]);
   // Deleted somewhere else (a phone, the page's own delete) while open: close. An edit would bring it back.
   const gone = !!open && !open.isNew && loaded && !failed && !jobs.some((j) => j.id === open.job.id);
   useEffect(() => { if (gone) setOpen(null); }, [gone]);

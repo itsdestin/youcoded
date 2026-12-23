@@ -2,13 +2,12 @@
 // page's iframe: a tab strip with save state and Versions, over the start screen or the front
 // tab's editor. Idle tabs sleep to save memory; saving is automatic, with kept versions.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, CARD_LEVEL_1, Dialog, DocumentTabs, EmptyState, ErrorState, LoadingState, SearchFilterPill, SectionLabel } from '../ui';
+import { Button, DocumentTabs, EmptyState, ErrorState, LoadingState, SearchFilterPill, SectionLabel } from '../ui';
 import { OfficeFileRow, askAbout, type OfficeRowActions } from './OfficeFileList';
 import { MenuIcon } from '../context-menu/menu-icons';
 import { isWorkbenchDocument } from '../../workbench-mode';
 import type { DocumentTab } from '../ui';
-import type { OfficeBridge, OfficeFile, OfficeKind, OfficeStatus, OfficeVersion } from '../../../shared/office-types';
-import { formatVersionTime } from '../../utils/format-time';
+import type { OfficeBridge, OfficeFile, OfficeKind, OfficeStatus } from '../../../shared/office-types';
 import { HistoryGlyph, HomeGlyph, KIND_LABEL, OfficeKindGlyph } from './office-icons';
 import { HOME_TAB, officeCommentsPreview, cancelClose, closeDoc, finishClose, flushOffice, flushOfficeSpellings, heldInline, markCopied, noteCloseFailedWhileHidden, openDoc, putDocBack, replaceDoc, selectTab, showVersions, tabPlace, useCopying, useOfficeTabs, useSaveState, whenDocGone } from './office-store';
 import { officeFileFor } from './office-files';
@@ -16,6 +15,7 @@ import type { OfficeSaveState } from './office-store';
 import { OfficeSaveFailed } from './OfficeSaveFailed';
 import { OfficeRecoverOffer } from './OfficeRecoverOffer';
 import { OfficeNote } from './OfficeNote';
+import { VersionsDialog } from './OfficeVersionsDialog';
 import { EditorFrame, stripExt } from './EditorFrame';
 import type { EditorFrameHandle } from './EditorFrame';
 import { ScreenMark } from '../../shoot-mode';
@@ -172,7 +172,7 @@ export function OfficeView({ projectRoot = null, visible = true, onAsked }: {
                   onCloseWithoutSaving={() => closeDoc(front.file.path)}
                 />
               : (saveState.phase !== 'saved' || saveState.copiedTo || drawn.get(front.file.path))
-                && <span className="text-2xs text-fg-muted">{saveLabel(saveState)}</span>}
+                && <span className={`text-2xs text-fg-muted${saveState.copiedTo ? '' : ' max-w-xs truncate'}`}>{saveLabel(saveState, front.file.folder)}</span>}
             <Button variant="ghost" size="sm" onClick={() => showVersions(front.file)} disabled={copying}>
               <HistoryGlyph />
               Versions
@@ -243,11 +243,12 @@ export function OfficeView({ projectRoot = null, visible = true, onAsked }: {
 
 // Exported for its test. 'unsaved' (waiting for autosave) reads "Edited": "Saving…" for up to
 // 20 s looked stuck.
-export function saveLabel(s: OfficeSaveState): string {
+export function saveLabel(s: OfficeSaveState, folder?: string): string {
   if (s.phase === 'unsaved') return 'Edited';
   if (s.phase !== 'saved') return 'Saving…';
   // After "Save a copy…", say where it went — the folder's name only, never a full path.
-  return s.copiedTo ? `Saved a copy to ${s.copiedTo} — now editing the copy.` : 'Saved';
+  if (s.copiedTo) return `Saved a copy to ${s.copiedTo} — now editing the copy.`;
+  return folder ? `Saved in ${folder}` : 'Saved';
 }
 
 function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onOpen, onChanged, onAsked }: {
@@ -447,91 +448,6 @@ function FileList({ files, verb, actions, preview = null }: { files: readonly Of
     </div>
   );
 }
-
-const REASON: Record<OfficeVersion['reason'], string> = {
-  opened: 'When you opened it',
-  autosave: 'Saved while you worked',
-  'before-restore': 'Kept before a restore',
-  assistant: 'Before the assistant changed it',
-};
-
-const RESTORE_FAILED = "Office couldn't restore this version.";
-
-function VersionsDialog({ file, shown, onClose }: { file: OfficeFile | null; shown: boolean; onClose: () => void }) {
-  const [versions, setVersions] = useState<OfficeVersion[] | null>(null);
-  // Unreadable list: offer Retry, never "no versions", which reads as the copies being gone.
-  const [listFailed, setListFailed] = useState(false);
-  // The version being restored (its button waits), and a restore's failure with what to retry.
-  const [restoring, setRestoring] = useState<string | null>(null);
-  const [failed, setFailed] = useState<{ message: string; version: OfficeVersion } | null>(null);
-  const [asked, setAsked] = useState(0);
-  useEffect(() => {
-    setVersions(null);
-    setListFailed(false);
-    setFailed(null);
-    if (!file) return;
-    let current = true;
-    officeBridge()?.versions(file.path).then(
-      (list) => { if (current) setVersions(list); },
-      () => { if (current) setListFailed(true); },
-    );
-    return () => { current = false; };
-  }, [file, asked]);
-  // Save first, so unwritten typing lands in the "Kept before a restore" copy. If it cannot be
-  // saved, nothing is restored.
-  const restore = async (v: OfficeVersion) => {
-    if (!file || restoring) return;
-    setRestoring(v.id);
-    setFailed(null);
-    try {
-      const saved = await flushOffice(file.path);
-      if (!saved.ok) { setFailed({ message: "Your latest changes couldn't be saved, so nothing was restored.", version: v }); return; }
-      const r = await (officeBridge()?.restore(file.path, v.id) ?? Promise.resolve({ ok: false as const, message: RESTORE_FAILED }))
-        .catch(() => ({ ok: false as const, message: RESTORE_FAILED }));
-      if (r.ok) { onClose(); return; }
-      setFailed({ message: r.message, version: v });
-    } finally {
-      setRestoring(null);
-    }
-  };
-  return (
-    // busy while restoring, so nothing is typed between the save and the restore.
-    <Dialog open={file !== null && shown} onClose={onClose} busy={restoring !== null} title="Versions" subtitle={file?.name} size="panel" screen="office/versions">
-      {/* One unlabelled card holds the explanation and the copies (a label would repeat the title). */}
-      {failed && <ErrorState message={failed.message} onRetry={() => void restore(failed.version)} />}
-      <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
-      <p className="text-xs text-fg-muted">
-        Office saves as you work and keeps a copy every few minutes. Restoring one keeps your current version too.
-      </p>
-      {listFailed && <ErrorState message="Office couldn't load the versions of this file." onRetry={() => setAsked((n) => n + 1)} />}
-      {versions === null && !listFailed && <LoadingState what="versions" />}
-      {versions && versions.length === 0 && <EmptyState message="No earlier versions yet." />}
-      {versions && versions.length > 0 && (
-        <div className="flex flex-col">
-          <div className="flex items-center gap-3 h-11 px-2">
-            <div className="min-w-0 flex-1">
-              <div className="text-sm text-fg">Now</div>
-              <div className="text-2xs text-fg-muted">The version you are editing</div>
-            </div>
-          </div>
-          {versions.map((v) => (
-            <div key={v.id} className="flex items-center gap-3 h-11 px-2 rounded-md hover:bg-inset">
-              <div className="min-w-0 flex-1">
-                <div className="text-sm text-fg">{formatVersionTime(v.at)}</div>
-                <div className="text-2xs text-fg-muted">{REASON[v.reason]}</div>
-              </div>
-              <Button variant="secondary" size="sm" onClick={() => void restore(v)} disabled={restoring !== null}>
-                {restoring === v.id ? 'Restoring…' : 'Restore'}
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
-      </div>
-    </Dialog>
-  );
-}
-
 
 function relative(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime();

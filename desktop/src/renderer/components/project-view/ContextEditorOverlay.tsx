@@ -293,6 +293,7 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
         {!loadError && (isGlobal ? (
           <Callout tone="warning" title="Global file — affects every project." className="shrink-0">
             Editing this changes how your assistant works in every folder on this machine, not just this project.
+            {' '}Chats already open keep the old version. Start a new chat to use it.
           </Callout>
         ) : (
           <div className={file.scope === 'project' ? 'py-1 text-xs text-fg-2 leading-relaxed shrink-0' : 'bg-inset border border-edge rounded-lg px-3 py-2 text-xs text-fg-2 shrink-0'}>

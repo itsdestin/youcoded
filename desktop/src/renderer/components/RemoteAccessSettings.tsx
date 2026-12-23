@@ -12,8 +12,10 @@ import { RemotePasswordFields } from './remote/RemotePasswordFields';
 import { renderPrerequisite, renderSetupProgress, plainReason } from './remote-access-setup';
 import { useRemoteAccess, MIN_REMOTE_PASSWORD_LENGTH } from './use-remote-access';
 
-// Explainer behind the popup's (i) button.
-const REMOTE_ACCESS_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
+const TAILSCALE_DOWNLOAD = 'https://tailscale.com/download';
+
+// Explainer behind the popup's (i) button. `canInstall` false: the app has no installer on this computer.
+const remoteAccessExplainer = (canInstall: boolean): { intro: string; sections: ExplainerSection[] } => ({
   intro:
     "Remote access lets you use YouCoded from any phone, tablet, or other computer — even when you're across the world. Your main computer keeps doing all the actual work; the other device just shows you what's happening and lets you type.",
   sections: [
@@ -21,7 +23,7 @@ const REMOTE_ACCESS_EXPLAINER: { intro: string; sections: ExplainerSection[] } =
       heading: 'What is Tailscale?',
       paragraphs: [
         "Tailscale is a free app that makes a private, secure link between your devices, like they're on the same WiFi, even when they're far apart. We use it because it's much safer than opening your computer to the open internet.",
-        'You install it once on your main computer (that\'s what the "Set up" button does), then sign in with Google or GitHub. After that, you can scan a QR code on your phone to connect.',
+        `${canInstall ? 'You install it once on your main computer (that\'s what the "Set up" button does)' : 'You install it once on your main computer, from Tailscale\'s website'}, then sign in with Google or GitHub. After that, you can scan a QR code on your phone to connect.`,
       ],
     },
     {
@@ -35,7 +37,7 @@ const REMOTE_ACCESS_EXPLAINER: { intro: string; sections: ExplainerSection[] } =
     {
       heading: 'Common issues',
       bullets: [
-        { term: '"Tailscale not installed"', text: 'Click "Set up" and follow the prompts. It downloads about 50MB and asks you to sign in through a browser.' },
+        { term: '"Tailscale not installed"', text: canInstall ? 'Click "Set up" and follow the prompts. It downloads about 50MB and asks you to sign in through a browser.' : "Install it from Tailscale's website, then press Check again. It asks you to sign in through a browser." },
         { term: '"Switched off" or "Not signed in"', text: 'Tailscale is installed but not running. The Remote access panel has a button that fixes whichever one it is.' },
         { term: "Phone can't connect", text: 'Make sure Tailscale is also installed on your phone and signed in to the same account. Both devices need it running at the same time.' },
         { term: "QR code won't scan", text: 'Tap "Copy link" instead, send the link to your phone (text it to yourself), and open it in your phone\'s browser.' },
@@ -44,7 +46,7 @@ const REMOTE_ACCESS_EXPLAINER: { intro: string; sections: ExplainerSection[] } =
       ],
     },
   ],
-};
+});
 
 const KEEP_AWAKE_OPTIONS = [
   { label: 'Off', value: 0 },
@@ -184,10 +186,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
         panelRef={popupRef}
       >
             {showInfo ? (
-              <SettingsExplainer
-                intro={REMOTE_ACCESS_EXPLAINER.intro}
-                sections={REMOTE_ACCESS_EXPLAINER.sections}
-              />
+              <SettingsExplainer {...remoteAccessExplainer(tailscale?.canInstall !== false)} />
             ) : (
             <div className="space-y-4">
                 {loading ? (
@@ -447,12 +446,27 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
 
 // The connect instructions, the QR code and Copy link: the same block after setup and under Add device.
 function ConnectQr({ url, prompt, copied, onCopyLink, small }: { url: string; prompt: string; copied: boolean; onCopyLink: () => void; small?: boolean }) {
+  // One code on screen at a time, so the camera cannot pick up the wrong one.
+  const [getting, setGetting] = useState(false);
   return (
     <>
       {/* Tailscale must also be installed and running on the receiving device. */}
-      <Callout tone="warning" title="Before scanning:" className="mb-2">
+      <Callout tone="warning" title="Before scanning:" className="mb-2" actions={
+        <Button variant="secondary" size="sm" onClick={() => setGetting((g) => !g)}>
+          {getting ? 'Back to the connect code' : 'Get Tailscale on your phone'}
+        </Button>
+      }>
         Download Tailscale on your other device, sign in to the same account, and make sure it&apos;s running. The page won&apos;t load without it.
       </Callout>
+      {getting ? (
+        <>
+          <p className="text-3xs text-fg-muted mb-2">Scan with your phone&apos;s camera to get Tailscale:</p>
+          <div className="flex justify-center bg-white rounded-lg p-3 w-fit mx-auto">
+            <QRCodeSVG value={TAILSCALE_DOWNLOAD} size={140} />
+          </div>
+          <p className="text-3xs text-fg-muted mt-2 text-center font-mono">{TAILSCALE_DOWNLOAD}</p>
+        </>
+      ) : (<>
       <p className="text-3xs text-fg-muted mb-2">{prompt}</p>
       <div className="flex justify-center bg-white rounded-lg p-3 w-fit mx-auto">
         <QRCodeSVG value={url} size={140} />
@@ -461,6 +475,7 @@ function ConnectQr({ url, prompt, copied, onCopyLink, small }: { url: string; pr
       <Button variant="secondary" size={small ? 'sm' : undefined} onClick={onCopyLink} className="w-full mt-2">
         {copied ? 'Copied!' : 'Copy link'}
       </Button>
+      </>)}
     </>
   );
 }

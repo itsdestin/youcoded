@@ -59,6 +59,16 @@ export function useBuilderDraft(): AutomationSummary | null {
   return useSyncExternalStore(subscribe, () => builderDraft, () => builderDraft);
 }
 
+// An automation to open in the Automations page (the chat's button, the "Turned on" notice); waits like the draft above.
+let wantedJob: string | null = null;
+export function handToView(jobId: string | null): void {
+  wantedJob = jobId;
+  for (const s of [...subs]) s();
+}
+export function useWantedJob(): string | null {
+  return useSyncExternalStore(subscribe, () => wantedJob, () => wantedJob);
+}
+
 /** Page ids with a job waiting for the person, and how many jobs wait in all — for the dots. */
 export function useAutomationsWaiting(): { total: number; pages: ReadonlySet<string> } {
   const { jobs } = useAutomations();

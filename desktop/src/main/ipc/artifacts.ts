@@ -352,6 +352,7 @@ export const artifactsChannels: MainChannelDef[] = [
         type: args.type,
         author: args.author,
         toolUseId: typeof args.toolUseId === 'string' && args.toolUseId ? args.toolUseId : undefined,
+        comment: args.comment === true,
         // A Claude Code resume gets a new desktop id; this keeps earlier files listed.
         conversationId: conversationIdFor(ctx, sessionId),
       });

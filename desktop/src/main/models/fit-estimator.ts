@@ -315,7 +315,7 @@ export function estimateFit(input: FitInputs): FitEstimate {
   const splits = fit === 'tight' && need > poolFree && !clamped && !shortNow;
   return {
     fit,
-    label: clamped ? 'Will be tight — lower its context length' : labelFor(fit, input.poolIsGpu, splits),
+    label: clamped ? 'Will be tight — slow or forgetful' : labelFor(fit, input.poolIsGpu, splits),
     breakdown: {
       modelBytes: input.modelBytes,
       contextBytes: input.kvBytes,

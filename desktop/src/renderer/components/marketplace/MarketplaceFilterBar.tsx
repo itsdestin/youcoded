@@ -59,7 +59,7 @@ function activeFilterCount(f: FilterState): number {
 // only what the grouped grid shows. Same pill as the Library's switcher.
 // `pagesTab`: the "Pages" choice, where Pages are offered. `count: null` = not known, so no number is shown.
 export interface PagesTab { active: boolean; count: number | null; icon: React.ReactNode; onPick(): void; onLeave?(): void }
-function useTypeTabs(active: string, pagesTab?: PagesTab) {
+function useTypeTabs(active: string, pagesTab?: PagesTab, countsUnknown?: boolean) {
   const mp = useMarketplace();
   const counts: Record<CatalogItemType, number> = { plugin: 0, skill: 0, specialist: 0, tool: 0, prompt: 0 };
   let grouped = 0;
@@ -68,14 +68,15 @@ function useTypeTabs(active: string, pagesTab?: PagesTab) {
     if (!s.catalog?.partOf) grouped += 1;
   }
   const themes = mp.themeEntries.length;
+  const shown = (n: number) => (countsUnknown ? null : n);
   return [
-    { id: "all", label: <SegmentedTabLabel icon={null} text="All" count={grouped + themes} active={active === "all"} /> },
+    { id: "all", label: <SegmentedTabLabel icon={null} text="All" count={shown(grouped + themes)} active={active === "all"} /> },
     ...CATALOG_ITEM_TYPES.map((t) => ({
       id: t,
-      label: <SegmentedTabLabel icon={typeIcon(t)} text={CATALOG_TYPE_LABEL[t].many} count={counts[t]} active={active === t} />,
+      label: <SegmentedTabLabel icon={typeIcon(t)} text={CATALOG_TYPE_LABEL[t].many} count={shown(counts[t])} active={active === t} />,
     })),
     ...(pagesTab ? [{ id: "page", label: <SegmentedTabLabel icon={pagesTab.icon} text="Pages" count={pagesTab.count} active={pagesTab.active} /> }] : []),
-    { id: "theme", label: <SegmentedTabLabel icon={<PaletteIcon />} text="Themes" count={themes} active={active === "theme"} /> },
+    { id: "theme", label: <SegmentedTabLabel icon={<PaletteIcon />} text="Themes" count={shown(themes)} active={active === "theme"} /> },
   ];
 }
 
@@ -84,11 +85,12 @@ interface Props {
   onChange(next: FilterState): void;
 }
 
-export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Props & { pagesTab?: PagesTab }) {
+/** `countsUnknown`: the catalog has not been read, so no kind shows a number. */
+export default function MarketplaceFilterBar({ value, onChange, pagesTab, countsUnknown }: Props & { pagesTab?: PagesTab; countsUnknown?: boolean }) {
   const compact = useNarrowViewport();
   const [sheetOpen, setSheetOpen] = useState(false);
   const shown = pagesTab?.active ? "page" : (value.type ?? "all");
-  const typeTabs = useTypeTabs(shown, pagesTab);
+  const typeTabs = useTypeTabs(shown, pagesTab, countsUnknown);
 
   // "all" → null, so isActive() / activeFilterCount() see no type filter.
   const setTypeTab = (id: string) => {
@@ -126,6 +128,7 @@ export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Prop
             onClose={() => setSheetOpen(false)}
             setTypeTab={setTypeTab}
             pagesTab={pagesTab}
+            countsUnknown={countsUnknown}
           />
         )}
       </>
@@ -177,9 +180,10 @@ function filterSelects(value: FilterState, onChange: (next: FilterState) => void
 
 // Changes apply live; "Apply" just closes.
 function FilterSheet({
-  value, onChange, onClose, setTypeTab, pagesTab,
+  value, onChange, onClose, setTypeTab, pagesTab, countsUnknown,
 }: {
   pagesTab?: PagesTab;
+  countsUnknown?: boolean;
   value: FilterState;
   onChange(next: FilterState): void;
   onClose(): void;
@@ -188,7 +192,7 @@ function FilterSheet({
   // The Esc stack closes the sheet before the screen.
   useEscClose(true, onClose);
   const shown = pagesTab?.active ? "page" : (value.type ?? "all");
-  const typeTabs = useTypeTabs(shown, pagesTab);
+  const typeTabs = useTypeTabs(shown, pagesTab, countsUnknown);
 
   const clearAll = () => {
     // Keeps the query, resets the rest.

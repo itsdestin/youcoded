@@ -51,25 +51,22 @@ export function monotonic(): (v: number | undefined) => number | undefined {
   };
 }
 
-/** Label while the model reads: size, then percentage and ETA as progress arrives. */
+/** Label while the model reads: percentage and ETA as progress arrives. No token counts: they mean nothing here. */
 export function prefillLabel(p: {
   promptTokens: number; source?: 'prompt' | 'tool-output';
   processed?: number; cached?: number; etaMs?: number | null;
 }): string {
   const what = p.source === 'tool-output' ? 'Reading tool output' : 'Reading your prompt';
   const parts: string[] = [];
-  // Percentage once there is progress, else the token count.
   if (p.processed != null && p.promptTokens > 0) {
     // 100% only when truly done: rounding reaches it at 99.5% while prefill still runs.
     const done = p.processed >= p.promptTokens;
     const pct = done ? 100 : Math.min(99, Math.floor((p.processed / p.promptTokens) * 100));
-    parts.push(`${pct}% of ${p.promptTokens.toLocaleString()} tokens`);
-  } else {
-    parts.push(`${p.promptTokens.toLocaleString()} tokens`);
+    parts.push(`${pct}%`);
   }
   const eta = formatEta(p.etaMs);
   if (eta) parts.push(eta);
-  return `${what} — ${parts.join(', ')}…`;
+  return parts.length > 0 ? `${what} — ${parts.join(', ')}…` : `${what}…`;
 }
 
 const THINKING_LINES = [

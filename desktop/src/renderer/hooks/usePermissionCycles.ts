@@ -7,6 +7,7 @@ import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStat
 import type { PermissionMode } from '../../shared/types';
 import type { NativePermissionMode } from '../../shared/permission-types';
 import { NATIVE_MODES } from '../state/session-registry';
+import { PERMISSION_MODE_MEANING } from './permission-mode-words';
 
 type ClaudeModes = Map<string, PermissionMode | 'unknown'>;
 type NativeModes = Map<string, NativePermissionMode | 'unknown'>;
@@ -40,8 +41,10 @@ export function useNativePermissionCycle<M>(deps: {
   gateFullAuto: (proceed: () => void, declined?: () => void) => void;
   /** R6-2: a phone draws the new mode at once (hooks/usePhoneSessionActions.ts); true = handled there. */
   cycleNativeNow: (sessionId: string, from: NativePermissionMode | 'unknown', to: NativePermissionMode) => boolean;
+  /** Says what the new mode means. */
+  toast?: (message: string) => void;
 }) {
-  const { latest, setNativePermissionModes, gateFullAuto, cycleNativeNow } = deps;
+  const { latest, setNativePermissionModes, gateFullAuto, cycleNativeNow, toast } = deps;
   return useCallback(async (forId?: unknown) => {
     const sessionId = cycleTarget(forId, latest);
     if (!sessionId) return;
@@ -49,7 +52,7 @@ export function useNativePermissionCycle<M>(deps: {
     // `current` may be 'unknown' — indexOf then returns -1, which wraps to index 0: cycling from unknown starts fresh.
     const next = NATIVE_MODES[(NATIVE_MODES.indexOf(current as NativePermissionMode) + 1) % NATIVE_MODES.length];
     const apply = async (to = next) => {
-      if (cycleNativeNow(sessionId, current, to)) return;
+      if (cycleNativeNow(sessionId, current, to)) { toast?.(PERMISSION_MODE_MEANING[to]); return; }
       try {
         const applied = await window.claude.native.setPermissionMode(sessionId, to);
         // Validate before storing: the normal path returns a bare mode string, but the remote path turns a host
@@ -57,6 +60,7 @@ export function useNativePermissionCycle<M>(deps: {
         // PERMISSION_DISPLAY lookup — leave state unchanged on anything unexpected.
         if (NATIVE_MODES.includes(applied as NativePermissionMode)) {
           setNativePermissionModes((prev) => new Map(prev).set(sessionId, applied as NativePermissionMode));
+          toast?.(PERMISSION_MODE_MEANING[applied as NativePermissionMode]);
         } else {
           console.error('Native permission mode not applied:', applied);
         }
@@ -70,7 +74,7 @@ export function useNativePermissionCycle<M>(deps: {
     // WHY: Plan's next stop is Full auto, so Cancel goes on to Ask first (as Antigravity's Auto does); else Plan has no way out.
     if (next === 'full-auto') { gateFullAuto(() => { void apply(); }, current === 'plan' ? () => { void apply('ask'); } : undefined); return; }
     await apply();
-  }, [latest, setNativePermissionModes, gateFullAuto, cycleNativeNow]);
+  }, [latest, setNativePermissionModes, gateFullAuto, cycleNativeNow, toast]);
 }
 
 /** The page chat's chip: that session's mode, and the same cycle the status bar's chip runs. Null where there is

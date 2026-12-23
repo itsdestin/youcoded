@@ -1126,6 +1126,9 @@ export function registerIpcHandlers(
       // WHY the conversation record is fed from this one line, like native's: it is what makes the chat a Conversation Store row (Resume list,
       // search metadata, sync). The desktop id IS the record id (identity-mapped, like native), so no id lookup is needed.
       noteTranscriptEvent(sessionId, event, 'antigravity');
+      // Named from its opening words, as other chats are; a title Antigravity sends still replaces them. Only the
+      // message is fed: scheduled reviews would ask a model on Antigravity's behalf.
+      if (event.type === 'user-message') sessionNamer.noteEvent(event);
       void runtime.usage?.noteSpent(event, { modelId: 'Antigravity', providerType: 'antigravity' });
       // Welcome back: a chat with a message in it comes back after "Resume on Next Launch". Its own id is the conversation id (identity-mapped).
       if (event.type === 'user-message') trackWelcomeBack(sessionId, sessionId, 'antigravity');
@@ -1138,6 +1141,7 @@ export function registerIpcHandlers(
       // Saved under the CHAT's id, never agy's own: any other id makes a second, empty conversation that also syncs.
       if (update.kind === 'title') {
         if (update.title.trim()) {
+          sessionNamer.invalidate(sessionId); // an opening-words name still being written must not beat Antigravity's own
           void runtime.applyAutomaticTitle(sessionId, sessionId, 'antigravity', update.title.trim())
             .catch((e) => log('WARN', 'IPC', 'antigravity title could not be applied', { sessionId, error: failureKind(e) }));
         }

@@ -104,7 +104,9 @@ export function statusInfo(artifact: ArtifactRecord, isDeleted: boolean, session
   const sessionVersions = versionsInSession(artifact, sessionId);
   const versions = sessionVersions.length > 0 ? sessionVersions : artifact.versions;
   // 'read' and 'delivered' are not modifications; a delivered-only file says "delivered".
-  const modifying = versions.filter((v) => v.type !== 'read' && v.type !== 'delivered').length;
+  const changed = versions.filter((v) => v.type !== 'read' && v.type !== 'delivered');
+  const modifying = changed.filter((v) => !v.comment).length;
+  if (modifying === 0 && changed.length > 0) return 'commented';
   if (modifying === 0) return versions.some((v) => v.type === 'delivered') ? 'delivered' : 'viewed';
   if (modifying > 1) return 'edited';
   // By the kind of the one change, not the count: one edit of a file already there is not "created".

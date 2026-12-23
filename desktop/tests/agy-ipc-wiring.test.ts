@@ -84,6 +84,16 @@ describe('an Antigravity chat’s "What the assistant was given" record', () => 
 });
 
 describe('an Antigravity chat in the conversation list', () => {
+  it('is named from the opening words when Antigravity sends no title', async () => {
+    const { publishers, renames } = await openChat();
+    publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u1', timestamp: Date.now(), data: { text: 'Plan my garden beds' } } as never);
+    await vi.waitFor(() => expect(renames).toEqual(['Plan my garden beds']));
+    await vi.waitFor(async () => {
+      const records = await getConversationStore()!.list('antigravity');
+      expect(records.map((r) => r.title)).toEqual(['Plan my garden beds']);
+    });
+  });
+
   it('has one record, under the chat\'s own id, and the name Antigravity gives it lands there', async () => {
     const { publishers, renames } = await openChat();
     publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u1', timestamp: Date.now(), data: { text: 'hi' } } as never);

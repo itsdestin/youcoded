@@ -47,12 +47,14 @@ export interface SettingsBodyProps {
   onSyncAutoOpenHandled?: () => void;
   providersAutoOpen?: boolean;
   onProvidersAutoOpenHandled?: () => void;
-  assistantPageAutoOpen?: 'specialists' | 'assistants' | null;
+  assistantPageAutoOpen?: 'specialists' | 'assistants' | 'local' | null;
   onAssistantPageAutoOpenHandled?: () => void;
   onShowMeAround?: () => void;
+  /** A new conversation opened from Help's ticket or Contribute screen. */
+  onChatStarted?: () => void;
 }
 
-export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, remoteAutoOpen, onRemoteAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround }: SettingsBodyProps) {
+export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, remoteAutoOpen, onRemoteAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround, onChatStarted }: SettingsBodyProps) {
   // Phone apps have no sound, remote access or shortcuts of their own.
   const phoneApp = isAndroid();
   const { defaults, setDefaults, loaded } = useEditableSessionDefaults(open);
@@ -159,9 +161,9 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
           onOpenBug={() => setReportContext({})}
           onOpenContribute={() => setShowContribute(true)}
         />
-        {/* A new conversation started from either popup closes Help: nothing to come back to. */}
-        <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} onChatStarted={() => setShowHelp(false)} />
-        <ContributePopup open={showContribute} onClose={() => setShowContribute(false)} onChatStarted={() => setShowHelp(false)} />
+        {/* A new conversation started from either popup closes Help and Settings, which would cover it. */}
+        <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} onChatStarted={() => { setShowHelp(false); onChatStarted?.(); }} />
+        <ContributePopup open={showContribute} onClose={() => setShowContribute(false)} onChatStarted={() => { setShowHelp(false); onChatStarted?.(); }} />
 
         {/* No physical keyboard on touch screens. */}
         {!prefersTouchInput() && (<>
