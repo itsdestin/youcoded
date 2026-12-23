@@ -5,6 +5,7 @@
 import { IPC } from '../../shared/backend-contract';
 import { installClaude, nodeRefusal } from '../prerequisite-installer';
 import { claudeSignIn } from '../claude-sign-in';
+import { checkInternet } from '../network-check';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 export const claudeCodeChannels: MainChannelDef[] = [
@@ -23,6 +24,8 @@ export const claudeCodeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.CLAUDE_CODE_INSTALL, kind: 'handle',
     handler: async (_p, ctx) => {
+      // WHY first: offline, the installer fails with its own shell command as the message.
+      if (!(await checkInternet())) return { success: false, offline: true, error: 'No internet connection. Connect, then try again.' };
       // Node first: setup doesn't install it for everyone, and Claude Code sessions need it.
       const refusal = await nodeRefusal('to install Claude Code');
       if (refusal) return { success: false, error: refusal };
