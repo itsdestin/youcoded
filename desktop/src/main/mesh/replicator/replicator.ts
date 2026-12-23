@@ -154,7 +154,7 @@ export class Replicator {
       ownRefilled: (wire, lines, hash) => self.ownRefilled(wire, lines, hash),
       localOf: (wire) => self.localOf(wire),
       bump: (c) => { self.#ctx.counters.set(c, (self.#ctx.counters.get(c) ?? 0) + 1); },
-      sendLive: (kind, body, to) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}) }),
+      sendLive: (kind, body, to, keep) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}), ...(keep ? { yields: true, keep } : {}) }),
       want: (wire, peer, opts) => self.want(wire, peer, opts),
       reconsider: (wire) => self.reconsider(wire),
       recency: (wire) => self.recency(wire),
@@ -666,7 +666,7 @@ export class Replicator {
   private async adopt(wire: Buffer): Promise<void> {
     const v = await this.queue(wire, () => this.localOf(wire));
     const desc = this.#directory.describe(wire);
-    if (desc) { const g = chatGroup(this.#o.setId, desc.chatId); this.#o.link.follow(g); void this.#o.link.sync(g); }
+    if (desc) { const g = chatGroup(this.#o.setId, desc.chatId); this.#o.link.follow(g); this.#o.link.syncLater(g); }
     this.#o.link.retryPending();
     if (v) await this.queue(wire, () => checkRepair(this.#ctx, wire), { hold: true });
     await this.reconsider(wire);
@@ -926,7 +926,7 @@ export class Replicator {
       const full = whole && !this.#asking.has(key) && this.#asking.size >= PULL_WINDOW;
       if (full || !(this.#ctx.budget.hasMessageRoom() && (opts.urgent || this.#ctx.askRate.take()))) {
         if (opts.haveLines !== undefined) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
-        if (!full && !this.#backlog.has(key)) this.#ctx.bump('want-paced');
+        if (!this.#backlog.has(key)) this.#ctx.bump('want-paced');
         run.wantAt.delete(peer.hex); this.#asking.delete(key); this.#backlog.set(key, wire); this.pump(); return;
       }
     }
@@ -1085,7 +1085,8 @@ export class Replicator {
     if (!dir.announce) throw new Error('this directory does not take announcements');
     const intro = await dir.announce({ ...d, writer: this.#ctx.crypto.self });
     await this.adopt(d.version);
-    this.#ctx.sendLive(KIND_INTRO, introBodyOf(intro));
+    // WHY it waits for room: taking in a whole library creates hundreds of chats in seconds, and announced at once they passed the relay's limit, which closes the connection
+    this.#ctx.sendLive(KIND_INTRO, introBodyOf(intro), undefined, `intro/${d.version.toString('hex')}`);
   }
   /** THE WRITER'S GATE, part 1: may this process append at all yet? (review 3, findings 1 and 2; design decision of the lead.)
    *  A writer restored from an old backup cannot know locally that it is behind, so this gate is best-effort and SIMPLE. It opens once EVERY roster device that is currently reachable (heard from since start, and

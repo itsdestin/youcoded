@@ -2780,16 +2780,16 @@ export class MeshService {
   /** Destin, watching deck W-13: full parity. Set or clear one named flag (`complete`, `priority`, `tag:<id>`) on a chat everywhere (a `flag` control entry). Each flag is its own name, so two devices setting DIFFERENT flags both keep theirs. */
   async flagChat(chatId: string, name: string, on: boolean, at?: number): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.flag(chatId, name, on, at); }
   /** The signed time of the entry behind each flag (see ChatControl.flagsAt). */
-  async flagTimesOf(chat: string): Promise<Record<string, number>> { return this.#ctl ? { ...(await this.#ctl.row(chat)).flagsAt } : {}; }
+  flagTimesOf(chat: string): Promise<Record<string, number>> { return this.steady(async () => (this.#ctl ? { ...(await this.#ctl.row(chat)).flagsAt } : {})); }
   /**
    * Chat settings (the note) and personal records (tags, projects) as the Mesh holds them. `set*` writes an entry ONLY when the value differs from what the log already says, so applying what arrived, importing twice, or saving the same value
    * again writes nothing (no echo between devices, no growth from a repeat). `at` is when the value was really set (see ControlLog.setting).
    */
-  async settingsOf(key: string): Promise<Record<string, SettingValue>> { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settings } : {}; }
+  settingsOf(key: string): Promise<Record<string, SettingValue>> { return this.steady(async () => { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settings } : {}; }); }
   /** The signed time of the entry behind each folded setting (see ChatControl.settingsAt). */
-  async settingTimesOf(key: string): Promise<Record<string, number>> { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settingsAt } : {}; }
+  settingTimesOf(key: string): Promise<Record<string, number>> { return this.steady(async () => { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settingsAt } : {}; }); }
   /** The flags (complete, priority, `tag:<id>`) the log holds for one chat. Read only; a flag nobody ever set is absent. */
-  async flagsOf(chat: string): Promise<Record<string, boolean>> { return this.#ctl ? { ...(await this.#ctl.row(chat)).flags } : {}; }
+  flagsOf(chat: string): Promise<Record<string, boolean>> { return this.steady(async () => (this.#ctl ? { ...(await this.#ctl.row(chat)).flags } : {})); }
   async setSetting(key: string, field: string, value: SettingValue, at?: number, keepAt = false): Promise<boolean> {
     const log = isRecordKey(key) ? this.#records : this.#ctl;
     if (!log) throw new Error('the control log is not running');
@@ -2805,7 +2805,7 @@ export class MeshService {
   /** Every personal record key that has entries, with its folded settings. */
   async recordSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>> { return this.#records ? (await this.#records.rows()).map((r) => ({ key: r.chat, settings: { ...r.settings } })) : []; }
   /** Every chat that has a note, a chat setting or a flag, for applying them to this device's own records. */
-  async chatSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>> { return this.#ctl ? (await this.#ctl.rows()).filter((r) => Object.keys(r.settings).length > 0 || Object.keys(r.flags).length > 0).map((r) => ({ key: r.chat, settings: { ...r.settings } })) : []; }
+  chatSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>> { return this.steady(async () => (this.#ctl ? (await this.#ctl.rows()).filter((r) => Object.keys(r.settings).length > 0 || Object.keys(r.flags).length > 0).map((r) => ({ key: r.chat, settings: { ...r.settings } })) : [])); }
   /** Be told when a record or chat setting may have changed (an entry made here or arrived). Returns the way to stop. */
   private tellRecordListeners(key: string): void {
     for (const l of this.#recordListeners) { try { l(key); } catch (cause) { reportFailure({ what: 'apply a tag, project or note change from another device (it applies at the next change)', cause, where: 'mesh.records' }); } }
@@ -2820,7 +2820,7 @@ export class MeshService {
     return row?.title ? { title: row.title, renamed: row.titleSource === 'renamed', at: row.titleAt } : null;
   }
   /** WHY (2026-12-17, names that did not sync): does the control log hold anything for this chat? A rename or flag of a chat nobody here knows must not invent log entries for it, so callers that only have an id ask first. */
-  async knowsChat(chatId: string): Promise<boolean> { return !!this.#ctl && (await this.#ctl.row(chatId)).entryCount > 0; }
+  knowsChat(chatId: string): Promise<boolean> { return this.steady(async () => !!this.#ctl && (await this.#ctl.row(chatId)).entryCount > 0); }
   /**
    * WHY (2026-12-17): the app's own automatic title (it names a chat after a few messages) only ever reached this device's list; other devices showed the first message. It goes out as the chat's SUMMARY title,
    * the lowest-ranking name: a person's rename (a `renamed` entry) always beats it, and a newer generated title replaces an older one. Only the device the chat runs on writes it (one writer per chat).
@@ -2862,14 +2862,16 @@ export class MeshService {
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
   /** True while the chat store and replicator run (a device that just left its set, or has none, has no store running: its chat list is empty here, never an error). */
   chatsReady(): boolean { return !!this.#rep && !!this.#repStore; }
-  async chats(only?: string): Promise<ChatRow[]> {
+  chats(only?: string): Promise<ChatRow[]> { return this.steady(() => this.chatsNow(only)); }
+  /** Every read the window can make at any moment goes through this. */
+  private async steady<T>(read: () => Promise<T>): Promise<T> {
     for (let tried = 0; ; tried++) {
       const store = this.#repStore;
-      try { return await this.chatsNow(only); }
+      try { return await read(); }
       catch (e) {
-        // WHY asked again: a change of group puts the store away under a read that is running. Only then is the restart waited for (code inside a restart that reads the list must not wait for itself).
+        // WHY asked again: a change of group puts the store away under a read that is running. Only then is the restart waited for (code inside a restart that reads must not wait for itself).
         if (tried >= 3 || !(e instanceof StoreError && e.code === 'closed') || (!this.#restarting && this.#repStore === store)) throw e;
-        // (bounded: a switch whose saving keeps failing must not leave the list waiting for ever)
+        // (bounded: a switch whose saving keeps failing must not leave the screen waiting for ever)
         await Promise.race([this.#restarting, new Promise<void>((done) => { setTimeout(done, 20_000).unref?.(); })]);
       }
     }

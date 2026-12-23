@@ -309,3 +309,12 @@ describe('a device reached directly on the home network', () => {
     for (let i = 0; i < 60; i += 7) expect((await world.readAll('B', wireId(`d${i}`))).length, `chat ${i}`).toBe(3);
   }, 600_000);
 });
+
+describe('a whole library taken in at once', () => {
+  it('announces its chats inside this device\'s share of the relay\'s limit', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
+    let most = 0;
+    for (let i = 0; i < 180; i++) { await world.create('A', wireId(`lib-${i}`), { chatId: `synthetic:lib-${i}` }); most = Math.max(most, world.devs.A.link.budget.used().messages); }
+    expect(most).toBeLessThanOrEqual(world.devs.A.link.budget.maxMessages + 10);
+  }, 300_000);
+});

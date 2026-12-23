@@ -83,6 +83,17 @@ describe('link: delivery', () => {
     expect([...devs.B.got].sort()).toEqual(['approval', 'move asked', 'stop', 'typed line']);   // and nothing of the copy
     await devs.A.link.stop();
   });
+  it('connecting with hundreds of chats followed does not spend the allowance reading them all, and what waits in one is still read', async () => {
+    const { devs } = await world(['A', 'B']);
+    for (let i = 0; i < 200; i++) devs.B.link.follow(`chat.${i}`);
+    devs.B.carrier.setOnline(false);
+    await devs.A.link.sendDurable({ group: 'chat.3', kind: 'note', body: noteBody('left for later') });
+    devs.B.carrier.setOnline(true);
+    await devs.B.link.syncAll(); await settle();
+    expect(devs.B.got).toContain('left for later');                                             // one of the first
+    expect(devs.B.link.budget.used().messages).toBeLessThanOrEqual(devs.B.link.budget.maxMessages / 2 + 10);
+    await devs.B.link.stop();
+  });
   it('a newer announcement takes the place of an unsent one, so they do not pile up', async () => {
     const { devs } = await world(['A', 'B']);
     const first = send(devs.A, 'one'); // on its way already: kept
