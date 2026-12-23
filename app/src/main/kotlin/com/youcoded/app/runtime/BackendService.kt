@@ -189,15 +189,11 @@ class BackendService : Service() {
         var ready = false
         val log = BackendLog.rotate(installer.userData)
         p.inputStream.bufferedReader().use { reader ->
-            log.bufferedWriter().use { out ->
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    out.write(line); out.newLine(); out.flush()
-                    if (line.startsWith("YOUCODED_HEADLESS_READY") && gen == generation) {
-                        ready = true
-                        Log.i(TAG, "backend ready in ${System.currentTimeMillis() - launchedAt} ms")
-                        _state.value = State.Ready(port, token)
-                    }
+            BackendLog.pump(reader, { log.bufferedWriter() }) { line ->
+                if (line.startsWith("YOUCODED_HEADLESS_READY") && gen == generation) {
+                    ready = true
+                    Log.i(TAG, "backend ready in ${System.currentTimeMillis() - launchedAt} ms")
+                    _state.value = State.Ready(port, token)
                 }
             }
         }
