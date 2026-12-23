@@ -181,12 +181,13 @@ export const buddyChannels: MainChannelDef[] = [
       // A buddy button whose screen only an app window has. Renderer input: only known screens get through.
       const show = request?.show;
       // The chat itself, its model and its terminal are in the window that has the chat; the rest in the main one.
-      const ownerId = sid && show !== 'resume' && show !== 'providers' ? deps.windowRegistry?.getOwner?.(sid) : undefined;
+      const perChat = show === undefined || show === 'model' || show === 'terminal';
+      const ownerId = sid && perChat ? deps.windowRegistry?.getOwner?.(sid) : undefined;
       const owner = ownerId === undefined ? null : deps.windowFor?.(ownerId);
       const target = owner && !owner.isDestroyed() ? owner : win;
       bringForward(target);
       if (sid) target.webContents.send(IPC.SESSION_FOCUS_REQUEST, sid);
-      if (show === 'resume' || show === 'providers' || show === 'model' || show === 'terminal') {
+      if (show === 'resume' || show === 'providers' || show === 'model' || show === 'terminal' || show === 'specialists' || show === 'agents') {
         target.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_SHOW', show, keyBox: request?.keyBox === true, sessionId: sid });
       }
     },

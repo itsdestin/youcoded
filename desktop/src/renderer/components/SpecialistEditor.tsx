@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SpecialistDefinitionView, SpecialistDraft, SpecialistSaveResult } from '../../shared/types';
-import { Button, CARD_LEVEL_1, CloseButton, ErrorState, FieldError, LoadingState, RadioGroup, Select, SettingRow, Textarea, TextInput } from './ui';
+import { Button, CARD_LEVEL_1, CloseButton, Dialog, ErrorState, FieldError, LoadingState, RadioGroup, Select, SettingRow, Textarea, TextInput } from './ui';
 import { reloadSpecialistRosters } from '../hooks/useSpecialists';
+import { useEscClose } from '../hooks/use-esc-close';
 
 // The add / edit form on Settings → Specialists, shaped like the provider form. It offers two access levels
 // and never names a tool: main/harness/specialists/personal-editor.ts decides what each one writes.
@@ -20,10 +21,13 @@ const MODEL_OPTIONS = [
 
 type Failure = Extract<SpecialistSaveResult, { ok: false }>;
 
-export default function SpecialistEditor({ target, draft, cwd, onDraft, onClose }: {
+export default function SpecialistEditor({ target, draft, dirty, cwd, onDraft, onSaved, onClose }: {
   target: EditorTarget;
   /** Null until an existing specialist's words have been read. */
   draft: SpecialistDraft | null;
+  /** Something typed has not been saved: leaving asks first. */
+  dirty: boolean;
+  onSaved: (id: string) => void;
   cwd?: string;
   onDraft: (draft: SpecialistDraft) => void;
   onClose: () => void;
@@ -31,7 +35,16 @@ export default function SpecialistEditor({ target, draft, cwd, onDraft, onClose 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const sourceId = target.source?.id;
+
+  // Typed instructions are easy to lose to a stray press (the assistant form's rule).
+  const close = () => { if (busy) return; if (dirty) setConfirmDiscard(true); else onClose(); };
+  // Escape and Android Back close this form first, not the settings window under it. Registered a render late so
+  // it sits above that window even when a kept form reopens together with it.
+  const [armed, setArmed] = useState(false);
+  useEffect(() => setArmed(true), []);
+  useEscClose(armed, close);
 
   const load = useCallback(async () => {
     if (!sourceId) return;
@@ -71,7 +84,7 @@ export default function SpecialistEditor({ target, draft, cwd, onDraft, onClose 
       });
       if (!res.ok) { setFailure(res); setBusy(false); return; }
       await reloadSpecialistRosters();
-      onClose();
+      onSaved(res.id);
     } catch (e) {
       setFailure({ ok: false, error: (e as Error).message });
       setBusy(false);
@@ -87,7 +100,7 @@ export default function SpecialistEditor({ target, draft, cwd, onDraft, onClose 
     <div ref={ref} className={`${CARD_LEVEL_1} px-3 py-2.5 space-y-2.5`} data-testid="specialist-editor">
       <div className="flex items-center gap-3">
         <p className="flex-1 min-w-0 truncate text-xs text-fg font-medium">{title}</p>
-        <CloseButton size="icon-sm" label={target.kind === 'edit' ? 'Stop editing' : 'Close New specialist'} onClick={onClose} />
+        <CloseButton size="icon-sm" label={target.kind === 'edit' ? 'Stop editing' : 'Close New specialist'} onClick={close} />
       </div>
 
       {!draft ? (
@@ -135,12 +148,24 @@ export default function SpecialistEditor({ target, draft, cwd, onDraft, onClose 
           {failure && !failure.field && <ErrorState mode="recoverable" message={failure.error} onRetry={() => void save()} variant="inline" busy={busy} />}
 
           <div className="flex justify-end gap-2 pt-1">
-            <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button variant="secondary" size="sm" onClick={close} disabled={busy}>Cancel</Button>
             <Button size="sm" onClick={() => void save()} disabled={busy}>
               {busy ? 'Saving…' : target.kind === 'edit' ? 'Save' : 'Add specialist'}
             </Button>
           </div>
         </>
+      )}
+      {confirmDiscard && (
+        <Dialog noScreen="opens over the specialist form when closing it with unsaved changes" open layer={3} size="prompt"
+          title="Discard your changes?" onClose={() => setConfirmDiscard(false)}
+          footer={(
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" size="md" onClick={() => setConfirmDiscard(false)}>Keep editing</Button>
+              <Button variant="danger" size="md" onClick={onClose}>Discard</Button>
+            </div>
+          )}>
+          <p className="text-xs text-fg-2">What you typed here has not been saved.</p>
+        </Dialog>
       )}
     </div>
   );

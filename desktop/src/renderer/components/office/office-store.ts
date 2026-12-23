@@ -483,6 +483,7 @@ export function markNote(path: string, note: string, opts: { failed?: boolean; s
   // Numbered so an earlier note's timer cannot clear a later one.
   const seq = (noteSeq[path] = (noteSeq[path] ?? 0) + 1);
   setSave(path, { ...saveStateFor(path), note, noteFailed: opts.failed });
+  // `stay`: news the person may not be looking for, so it must still be there when they look.
   if (!opts.failed && !opts.stay) setTimeout(() => { if (noteSeq[path] === seq) clearNote(path); }, COPIED_NOTE_MS);
 }
 export function clearNote(path: string): void {

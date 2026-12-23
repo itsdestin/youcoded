@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SpecialistDefinitionView, DelegatedModelsView, SpecialistDraft, SpecialistsListResult } from '../../shared/types';
 import SpecialistEditor, { NEW_DRAFT, type EditorTarget } from './SpecialistEditor';
 import { deviceNoun } from '../platform';
@@ -56,6 +56,15 @@ export const SPECIALISTS_EXPLAINER_SECTIONS: ExplainerSection[] = [
   },
 ];
 
+type OpenForm = { target: EditorTarget; draft: SpecialistDraft | null; start: SpecialistDraft | null };
+const isDirty = (f: OpenForm) => !!f.draft && JSON.stringify(f.draft) !== JSON.stringify(f.start);
+// An unsaved form outlives the page: clicking outside the window, switching pages or reading the (i) page must not
+// throw away what was typed. Memory only.
+let keptForm: OpenForm | null = null;
+
+/** "Discard" from outside the form (a link that leaves this page) means discard. */
+export function forgetSpecialistForm(): void { keptForm = null; }
+
 export default function SpecialistsSection({ cwd }: {
   /** Active chat's working folder; without it the roster omits project .claude/agents. */
   cwd?: string;
@@ -72,17 +81,20 @@ export default function SpecialistsSection({ cwd }: {
   const [folderError, setFolderError] = useState<string | null>(null);
   const folders = roster.status === 'ready' ? roster.result.folders : undefined;
   // Held here, not in the form, so a Refresh that redraws the list cannot lose what was typed.
-  // `start` is what the form first showed, to tell whether anything was typed since.
-  const [editor, setEditor] = useState<{ target: EditorTarget; draft: SpecialistDraft | null; start: SpecialistDraft | null } | null>(null);
-  useUnsavedText(!!editor?.draft && JSON.stringify(editor.draft) !== JSON.stringify(editor.start));
+  const [editor, setEditor] = useState<OpenForm | null>(() => keptForm);
+  useUnsavedText(!!editor && isDirty(editor));
+  useEffect(() => { keptForm = editor && isDirty(editor) ? editor : null; }, [editor]);
+  // The one just created: scrolled to and marked, so saving visibly did something.
+  const [added, setAdded] = useState<string | null>(null);
   const [removing, setRemoving] = useState<{ id: string; busy: boolean; error: string | null } | null>(null);
   // The same test as Open folder: only the computer's own window writes these files.
   const canEdit = !!getCapabilities().openInOs;
 
   const open = (target: EditorTarget) => {
     setRemoving(null);
-    const start = target.kind === 'new' ? NEW_DRAFT : null;
-    setEditor({ target, draft: start, start });
+    setAdded(null);
+    const draft = target.kind === 'new' ? NEW_DRAFT : null;
+    setEditor({ target, draft, start: draft });
   };
   const remove = async (id: string) => {
     setRemoving({ id, busy: true, error: null });
@@ -101,9 +113,16 @@ export default function SpecialistsSection({ cwd }: {
       key={`${editor.target.kind}-${editor.target.source?.id ?? ''}`}
       target={editor.target}
       draft={editor.draft}
+      dirty={isDirty(editor)}
       cwd={cwd}
       // A read or save that lands after its form was closed must not touch the one open now.
       onDraft={(draft) => setEditor((e) => e && e.target === editor.target ? { ...e, draft, start: e.start ?? draft } : e)}
+      onSaved={(id) => {
+        // Directly too: the window can be closed while Saving, and a saved form must not come back as unsaved.
+        keptForm = null;
+        if (editor.target.kind !== 'edit') setAdded(id);
+        setEditor((e) => e?.target === editor.target ? null : e);
+      }}
       onClose={() => setEditor((e) => e?.target === editor.target ? null : e)}
     />
   );
@@ -194,7 +213,7 @@ export default function SpecialistsSection({ cwd }: {
       {/* ── 1. Models for specialists ─────────────────────────────────────── */}
       {/* -mt-2: the heading's own intro sits 8px under it. */}
       <p className="-mt-2 text-2xs text-fg-dim leading-relaxed">
-        Your assistant may utilize “specialists” to help it accomplish some tasks. This menu allows you to configure which specialists your assistant has access to. Click the (i) above for additional information.
+        Your assistant may utilize “specialists” to help it accomplish some tasks. This menu allows you to configure which specialists your assistant has access to. Click the (i) above for additional information. They work in chats with the built-in assistant, not Claude Code.
       </p>
 
       <div>
@@ -288,7 +307,7 @@ export default function SpecialistsSection({ cwd }: {
                         </>
                       ) : null;
                       return (
-                        <RosterRow key={key} d={d} folders={folders} actions={actions}>
+                        <RosterRow key={key} d={d} folders={folders} actions={actions} added={d.source === 'personal' && d.id === added}>
                           {confirming && (
                             <ConfirmDelete
                               name={d.displayName}
@@ -399,17 +418,21 @@ function TierRow({ tier, title, hint, value, loaded, onPick, onClear }: {
   );
 }
 
-function RosterRow({ d, folders, actions, children }: {
+function RosterRow({ d, folders, actions, added, children }: {
   d: SpecialistDefinitionView;
+  added?: boolean;
   folders?: SpecialistsListResult['folders'];
   actions?: ReactNode;
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const canShell = d.allowedTools.includes('Bash');
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => { if (added) ref.current?.scrollIntoView?.({ block: 'center' }); }, [added]);
   return (
     <li
-      className={`px-3 py-1.5 ${d.offered ? '' : 'opacity-50'}`}
+      ref={ref}
+      className={`px-3 py-1.5 ${d.offered ? '' : 'opacity-50'} ${added ? 'bg-accent/10' : ''}`}
       data-testid={`specialist-row-${d.id}`}
     >
       {/* Narrow screens put the buttons on their own line rather than squeezing the description. */}
@@ -437,6 +460,7 @@ function RosterRow({ d, folders, actions, children }: {
       </button>
       {actions && <div className="ml-auto shrink-0 flex items-center gap-1.5">{actions}</div>}
       </div>
+      {added && d.offered && <p className="mt-1 text-2xs text-fg-2" role="status">Added. Ask your assistant to use {d.displayName}.</p>}
       {children}
       {open && (
         <div className="mt-1 pl-2 border-l-2 border-edge-dim space-y-1 text-2xs">
