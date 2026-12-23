@@ -76,7 +76,7 @@ export function GitReviewView({
   };
   const [busy, setBusy] = useState(false);
   // The kind names the failed op in the notice and picks what Try again runs.
-  const [opError, setOpError] = useState<{ kind: OpKind; detail: string } | null>(null);
+  const [opError, setOpError] = useState<{ kind: OpKind; detail: string; timedOut?: boolean } | null>(null);
   const aliveRef = useRef(true);
 
   // Set by the newest read only; cleared by any success.
@@ -184,7 +184,7 @@ export function GitReviewView({
       .catch((e: unknown) => { if (aliveRef.current) { console.warn('[git-review] show more failed:', e); setMoreFailed(true); } });
   };
 
-  const run = async (kind: OpKind, op: () => Promise<{ ok: boolean; error?: string }>) => {
+  const run = async (kind: OpKind, op: () => Promise<{ ok: boolean; error?: string; timedOut?: boolean }>) => {
     // One git op at a time, or a second wipes the first's error mid-flight.
     if (busy) return false;
     setBusy(true);
@@ -194,7 +194,7 @@ export function GitReviewView({
     try {
       const r = await op();
       // git's real stderr, never a guessed cause.
-      if (!r.ok) setOpError({ kind, detail: r.error ?? '' });
+      if (!r.ok) setOpError({ kind, detail: r.error ?? '', timedOut: r.timedOut });
       else refresh();
       return r.ok;
     } finally { setBusy(false); }
@@ -381,7 +381,7 @@ export function GitReviewView({
           {opError ? (
             <div className="mb-1">
               <GitFailure
-                sentence={opSentence(opError.kind, opError.detail)}
+                sentence={opError.timedOut ? 'The commit was still running after 10 minutes, so it was stopped.' : opSentence(opError.kind, opError.detail)}
                 detail={opError.detail}
                 onRetry={opError.kind === 'commit' ? () => void commitNow() : toggleInclude}
               />

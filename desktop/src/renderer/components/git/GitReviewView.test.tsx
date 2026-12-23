@@ -46,6 +46,15 @@ function mountWith(overrides: Partial<typeof review> = {}, props: Partial<React.
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('GitReviewView', () => {
+  it('says a commit that was stopped took too long', async () => {
+    const git = mountWith({ stagedCount: 1 });
+    git.commit.mockResolvedValue({ ok: false, error: 'lint running', timedOut: true });
+    await screen.findByText('Uncommitted changes');
+    fireEvent.change(screen.getByPlaceholderText('Commit message'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Commit 1 staged file' }));
+    expect(await screen.findByText('The commit was still running after 10 minutes, so it was stopped.')).toBeInTheDocument();
+  });
+
   it('keeps Commit off while any file is in conflict, and names the files', async () => {
     mountWith({ stagedCount: 2, unmerged: ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'] });
     await screen.findByText('Uncommitted changes');

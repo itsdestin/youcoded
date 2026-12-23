@@ -14,6 +14,8 @@ import type {
 } from '../../shared/git-types';
 
 export const LOG_PAGE = 20;
+// A commit runs the project's own checks (hooks: tests, linting), which can take far longer than a git command.
+const COMMIT_TIMEOUT_MS = 10 * 60_000;
 // The patch is parsed: the person's colour, external-diff and textconv settings would empty or garble it.
 const PLAIN_PATCH = ['--no-color', '--no-ext-diff', '--no-textconv'];
 const MAX_UNTRACKED_BYTES = 1024 * 1024; // beyond this, show as binary-style stub
@@ -300,8 +302,9 @@ export async function gitCommit(projectRoot: string, message: string, relPath?: 
     repoRoot = await resolveRepoRoot(projectRoot);
   }
   if (!repoRoot) return { ok: false, error: 'not-a-git-repository' };
-  const r = await execGit(repoRoot, ['commit', '-m', message]);
-  return r.code === 0 ? { ok: true } : { ok: false, error: r.stderr.trim() || r.stdout.trim() || `git exited with code ${r.code}` };
+  const r = await execGit(repoRoot, ['commit', '-m', message], { timeoutMs: COMMIT_TIMEOUT_MS });
+  if (r.code === 0) return { ok: true };
+  return { ok: false, error: r.stderr.trim() || r.stdout.trim() || `git exited with code ${r.code}`, ...(r.timedOut ? { timedOut: true as const } : {}) };
 }
 
 export async function gitDiscard(projectRoot: string, relPath: string): Promise<GitOpResult> {

@@ -16,9 +16,11 @@ export interface GitExecResult {
   stderr: string;
   /** The output did not fit in MAX_BUFFER, so there is none. */
   tooLarge?: boolean;
+  /** Stopped for running past its limit. */
+  timedOut?: boolean;
 }
 
-export async function execGit(cwd: string, args: string[]): Promise<GitExecResult> {
+export async function execGit(cwd: string, args: string[], opts: { timeoutMs?: number } = {}): Promise<GitExecResult> {
   try {
     // Strip inherited GIT_DIR etc.: they silently retarget every call away from `cwd`.
     // GIT_LITERAL_PATHSPECS: a name like `[id]` would otherwise match as a pattern, and
@@ -37,14 +39,14 @@ export async function execGit(cwd: string, args: string[]): Promise<GitExecResul
       ...args,
     ], {
       cwd,
-      timeout: GIT_TIMEOUT_MS,
+      timeout: opts.timeoutMs ?? GIT_TIMEOUT_MS,
       maxBuffer: MAX_BUFFER,
       // Never let git prompt: a hung credential prompt would wedge the handler.
       env,
     });
     return { code: 0, stdout: String(stdout), stderr: String(stderr) };
   } catch (err: unknown) {
-    const e = err as { code?: number | string; stdout?: string; stderr?: string; message?: string };
+    const e = err as { code?: number | string; stdout?: string; stderr?: string; message?: string; killed?: boolean };
     if (typeof e.code === 'number') {
       // git ran and exited nonzero — pass its real stderr through untouched
       return { code: e.code, stdout: e.stdout ?? '', stderr: e.stderr ?? '' };
@@ -52,7 +54,7 @@ export async function execGit(cwd: string, args: string[]): Promise<GitExecResul
     // spawn failure (git not installed, ENOENT) or timeout kill
     return {
       code: -1, stdout: '', stderr: e.stderr || e.message || String(err),
-      ...(e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? { tooLarge: true } : {}),
+      ...(e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? { tooLarge: true } : e.killed ? { timedOut: true } : {}),
     };
   }
 }

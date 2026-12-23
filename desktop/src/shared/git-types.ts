@@ -79,4 +79,6 @@ export interface GitCommitFileDiffResult {
 export interface GitOpResult {
   ok: boolean;
   error?: string;
+  /** A commit stopped for running too long (git-service.ts COMMIT_TIMEOUT_MS). */
+  timedOut?: true;
 }
