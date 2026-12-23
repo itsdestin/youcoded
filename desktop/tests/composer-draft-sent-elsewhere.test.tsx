@@ -9,6 +9,7 @@ import InputBar, { type InputBarHandle } from '../src/renderer/components/InputB
 import { addToStoredDraft } from '../src/renderer/components/composer-draft-recovery';
 import { clearRecoveryDraft, flushRecoveryDrafts, readRecoveryDraft } from '../src/renderer/state/draft-recovery';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
+import { RESTORE_UNSENT_EVENT } from '../src/renderer/state/submit-outgoing';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
 
@@ -28,11 +29,11 @@ beforeEach(() => {
 afterEach(() => { cleanup(); flushRecoveryDrafts(); vi.restoreAllMocks(); });
 
 /** The main box, plus (when `side` names a chat) the compact box a page or the buddy window shows. */
-function setup() {
+function setup(provider: 'native' | 'antigravity' = 'native') {
   const main = React.createRef<InputBarHandle>();
   const tree = (id: string, side: string | null, covered = false) => (
     <ChatProvider><SkillProvider>
-      <div data-testid="main"><InputBar ref={main} sessionId={id} covered={covered} provider="native" /></div>
+      <div data-testid="main"><InputBar ref={main} sessionId={id} covered={covered} provider={provider} /></div>
       {side && <div data-testid="side"><InputBar sessionId={side} compact provider="native" /></div>}
     </SkillProvider></ChatProvider>
   );
@@ -112,6 +113,48 @@ describe('words sent or erased in another box do not come back', () => {
     t.show('a');
     expect(t.box('main').value).toContain('newer words');
     expect(t.main.current!.readDraftPayload().attachments).toEqual(['/p/shot.png']);
+  });
+
+  it.each([
+    ['a reference added from the file', () => window.dispatchEvent(new CustomEvent('youcoded:compose-insert', { detail: { ref: { id: 'r1', kind: 'doc', path: '/p/a.md', fileName: 'a.md', quote: 'q', label: 'a.md' } } }))],
+    ['comments sent to the assistant', () => window.dispatchEvent(new CustomEvent('youcoded:compose-send-comments', { detail: { lead: 'Please fix', refs: [{ id: 'r1', kind: 'doc', path: '/p/a.md', fileName: 'a.md', quote: 'q', label: 'a.md' }] } }))],
+  ])('%s while the box is covered joins the newer words, not the old ones', (_name, add) => {
+    const t = setup();
+    t.type('main', 'old');
+    t.show('a', 'a', true);
+    t.type('side', 'newer words');
+    t.show('a', null, true);
+    act(() => { add(); });
+    t.show('a');
+    expect(t.box('main').value).toContain('newer words');
+  });
+
+  it.each([
+    ['an Antigravity command', 'antigravity', new CustomEvent('youcoded:agy-command', { detail: { sessionId: 'a', text: '/build ', send: false } })],
+    ['a discarded message', 'native', new CustomEvent(RESTORE_UNSENT_EVENT, { detail: { sessionId: 'a', text: 'unsent' } })],
+  ] as const)('%s does not replace words the covered box has not seen', (_name, provider, event) => {
+    const t = setup(provider);
+    t.show('a', 'a', true);
+    t.type('side', 'newer words');
+    t.show('a', null, true);
+    act(() => { window.dispatchEvent(event); });
+    t.show('a');
+    expect(t.box('main').value).toBe('newer words');
+  });
+
+  it('a send that fails while the box is covered does not replace the newer words', async () => {
+    let answer!: (r: unknown) => void;
+    (window as any).claude.native.send = vi.fn(() => new Promise((r) => { answer = r; }));
+    const t = setup();
+    t.type('main', 'old');
+    fireEvent.keyDown(t.box('main'), { key: 'Enter' });
+    expect(t.box('main').value).toBe('');
+    t.show('a', 'a', true);
+    t.type('side', 'newer words');
+    t.show('a', null, true);
+    await act(async () => { answer({ status: 'failed', reason: 'refused' }); });
+    t.show('a');
+    expect(t.box('main').value).toBe('newer words');
   });
 
   it('a saved copy that was merely lost is still given back from memory', () => {
