@@ -1445,7 +1445,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     const events = collect(session);
     await session.send('go');
     const at = (f: (e: any) => boolean) => events.findIndex(f);
-    const drop = at(e => looseData(e).dropPart);
+    const drop = at(e => !!looseData(e).dropPart);
     const thought = at(e => looseData(e).text === 'NEW_THOUGHT');
     const answer = at(e => e.type === 'assistant-text' && e.data.text === 'WHOLE_ANSWER');
     expect(drop).toBeGreaterThanOrEqual(0);
