@@ -20,6 +20,8 @@ interface RoutineSlot extends RoutineToastObject {
 }
 export interface NeedsYouNotice {
   id: number; message: string; tone?: 'default' | 'error';
+  /** What the notice is about. A newer one for the same thing replaces it; different things each keep theirs. */
+  key?: string;
   /** Its own button (drawn filled, rightmost; Dismiss is the outlined one on the left). */
   action?: { label: string; onClick: () => void };
 }
@@ -41,13 +43,21 @@ export function showRoutineToast(input: RoutineToastInput): void {
   set({ ...state, routine: { ...obj, n: ++shows } });
 }
 
-/** Queues a notice that needs you and returns its id. An identical waiting sentence is not added twice. */
+/** Queues a notice that needs you and returns its id. An identical waiting sentence is not added twice, unless it
+ *  has a key: then its button belongs to that one thing. */
 export function showNeedsYou(n: Omit<NeedsYouNotice, 'id'>): number {
-  const same = state.needsYou.find((x) => x.message === n.message && x.action?.label === n.action?.label);
-  if (same) return same.id;
+  const at = state.needsYou.findIndex((x) => (n.key ? x.key === n.key : !x.key && x.message === n.message && x.action?.label === n.action?.label));
+  if (at >= 0 && !n.key) return state.needsYou[at].id;
   const id = nextId++;
-  set({ ...state, needsYou: [...state.needsYou, { ...n, id }] });
+  const needsYou = [...state.needsYou];
+  needsYou.splice(at >= 0 ? at : needsYou.length, at >= 0 ? 1 : 0, { ...n, id });
+  set({ ...state, needsYou });
   return id;
+}
+
+/** Closes the notice about `key`, if one is waiting: what it offered has since been done. */
+export function closeNeedsYouKey(key: string): void {
+  if (state.needsYou.some((x) => x.key === key)) set({ ...state, needsYou: state.needsYou.filter((x) => x.key !== key) });
 }
 
 /** Closes exactly this one; the others keep their places. */
