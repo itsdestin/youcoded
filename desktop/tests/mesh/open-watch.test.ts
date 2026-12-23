@@ -62,10 +62,27 @@ describe('rig M4: the open refused as "gone" right after a hand-over', () => {
     expect(await openWatchRetrying(async () => (++asks < 3 ? { ok: false as const, reason: 'gone' } : { ok: true as const, sessionId: 'w' }), async () => undefined)).toBe(true);
     expect(asks).toBe(3);
   });
-  it('but a chat that is really gone is believed after a bounded wait of about 5 asks (never forever)', async () => {
+  it('but a chat that is really gone is believed after a bounded wait (never forever)', async () => {
     let asks = 0;
     expect(await openWatchRetrying(async () => { asks++; return { ok: false as const, reason: 'gone' }; }, async () => undefined)).toBe(false);
-    expect(asks).toBe(5);   // about five asks (4 s), not the 30+ it once took
+    expect(asks).toBe(19);
+  });
+});
+
+describe('a new computer whose program takes a while (two-computer run: the old window gave up after 4 s)', () => {
+  it('keeps asking, more slowly, lets the hand-over go on meanwhile, and swaps the tab when the program is up', async () => {
+    let asks = 0; const pauses: number[] = []; const swaps: string[] = []; const due: Array<() => void> = [];
+    const opens = new WatchOpens({
+      open: async () => (++asks <= 9 ? { ok: false as const, reason: 'gone' } : { ok: true as const, sessionId: 'w' }),
+      swap: (_w, _old, id) => swaps.push(id), runsHere: () => false, finished: () => false, paired: async () => true,
+      after: (ms, fn) => { pauses.push(ms); due.push(fn); return { cancel: () => undefined }; }, log: () => undefined,
+    });
+    let answered: boolean | undefined;
+    void opens.open('native:c', 1, 'old').then((ok) => { answered = ok; });
+    for (let i = 0; i < 100 && !swaps.length; i++) { await new Promise((r) => setTimeout(r, 0)); due.shift()?.(); }
+    expect(answered).toBe(false);   // not held up for the slow program
+    expect(swaps).toEqual(['w']);
+    expect(pauses).toEqual([800, 800, 800, 800, 1600, 3200, 6400, 10000, 10000]);
   });
 });
 

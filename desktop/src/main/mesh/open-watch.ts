@@ -1,8 +1,12 @@
 // "Show the chat again where it runs now", after a hand-over: asks a few times, because the new device's claim or copy can reach this one a moment late.
 /** WHY about 32 s of asking (two-computer run 11: five seconds of asks ended in an empty window, and the new device's copy was listed here only seconds later): a hand-over must always end in a working watch tab. */
 const OPEN_WATCH_TRIES = 40;
-/** How many `gone` answers are waited out (5 asks, four 0.8 s waits between them: about 3.2 s at the caller's pace) before it is believed. WHY small: `gone` is only the new device's session not being up for a moment; a chat that really was closed there stays gone, and the old tab that stays behind says so and offers to open the chat (App.tsx). */
-const GONE_TRIES = 5;
+/** How many `gone` answers are waited out before it is believed: about two minutes at the pauses below. WHY so long (two-computer run: 4 s was too short): right after a hand-over the new device
+ *  answers "gone" until its program is up, and a slow computer takes far longer than a few seconds. WHY bounded: a chat that was really closed there is gone for good. */
+const GONE_TRIES = 19;
+/** `gone` answers asked at the quick pace; later ones are spaced out, and the hand-over stops waiting for them. */
+const GONE_QUICK = 4;
+const GONE_PAUSE_MAX_MS = 10_000;
 /** WHY these are waited for without using up the tries (two-computer try F: the new device's first fill came more than 5 s late on a loaded machine, "host-offline", and the old tab was left for good): the hand-over has just
  *  happened, so the other device exists and will answer; only the link is slow or down. The caller spaces these out and stops the loop when nobody wants the tab any more. */
 const UNREACHABLE = new Set(['host-offline', 'connecting', 'device-offline']);
@@ -74,14 +78,15 @@ export class WatchOpens {
     const over = (): boolean => this.d.finished() || w.cancelled || this.d.runsHere(chat);
     let answer!: (ok: boolean) => void;
     w.run = new Promise<boolean>((res) => { answer = res; });
-    let pause = PAUSE_MS; let lastRefusal = 'none'; let toldEarly = false;
+    let pause = PAUSE_MS; let gone = 0; let lastRefusal = 'none'; let toldEarly = false;
     void openWatchRetrying(
       // WHY asked here each time: a removed device never comes back on, so "off" would be waited out for ever
       async () => { const r = (await this.d.paired(chat)) ? await this.d.open(chat, windowId, endedSessionId, () => !over()) : { ok: false as const, reason: 'unpaired' }; if (r && !r.ok) lastRefusal = r.reason; return r; },
       (reason) => new Promise<void>((res) => {
-        const slow = !!reason && UNREACHABLE.has(reason);
-        const ms = slow ? pause : PAUSE_MS;
-        if (slow) { pause = Math.min(pause * 2, UNREACHABLE_PAUSE_MAX_MS); toldEarly = true; answer(false); }
+        const late = reason === 'gone' && ++gone > GONE_QUICK;
+        const slow = late || (!!reason && UNREACHABLE.has(reason));
+        const ms = slow ? Math.min(pause * (late ? 2 : 1), late ? GONE_PAUSE_MAX_MS : UNREACHABLE_PAUSE_MAX_MS) : PAUSE_MS;
+        if (slow) { pause = Math.min(late ? ms : pause * 2, UNREACHABLE_PAUSE_MAX_MS); toldEarly = true; answer(false); }
         const timer = this.d.after(ms, () => done());
         const done = (): void => { w.wake = null; timer.cancel(); res(); };
         w.wake = done;
