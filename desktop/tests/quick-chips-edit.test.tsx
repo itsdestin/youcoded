@@ -254,3 +254,33 @@ describe('quick chips — set aside', () => {
     expect(setChips).not.toHaveBeenCalled();
   });
 });
+
+describe('quick chips — a save that fails', () => {
+  beforeEach(() => { setupWindowClaude(CHIPS); vi.spyOn(console, 'error').mockImplementation(() => {}); });
+
+  it('keeps the form open, says so, and Try again saves what the form holds now', async () => {
+    await mount();
+    openEditor();
+    fireEvent.click(pencil('Git Status'));
+    setChips.mockRejectedValueOnce(new Error('disk full'));
+    fireEvent.change(screen.getByLabelText('Chip name'), { target: { value: 'Status' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(screen.getByText("Couldn't save your quick chips.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Chip name'), { target: { value: 'Repo' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    expect(setChips).toHaveBeenLastCalledWith([CHIPS[0], { label: 'Repo', prompt: 'run git status' }]);
+    expect(screen.queryByLabelText('Chip name')).toBeNull();
+    expect(screen.queryByText("Couldn't save your quick chips.")).toBeNull();
+  });
+
+  it('says so when a removal fails, on the same page', async () => {
+    await mount();
+    openEditor();
+    fireEvent.click(pencil('Git Status'));
+    setChips.mockRejectedValueOnce(new Error('disk full'));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remove' })); });
+    expect(screen.getByText("Couldn't save your quick chips.")).toBeInTheDocument();
+    expect(screen.getByLabelText('Chip name')).toBeInTheDocument();
+  });
+});

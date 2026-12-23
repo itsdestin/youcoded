@@ -341,3 +341,22 @@ describe('abandon (the phone stopped watching while its open was still running)'
     expect(r.opens[1].fresh).toBeUndefined();
   });
 });
+
+describe('first-page loader: a resumed conversation whose history cannot be read', () => {
+  const failures = (r: ReturnType<typeof rig>) => r.actions.filter((a) => a.type === 'HISTORY_PAGE_FAILED') as any[];
+
+  it('is marked lost, a brand new chat is not, and Try again works past the run limit', async () => {
+    const r = rig(() => Promise.reject(new Error('read failed')));
+    await r.loader.load('fresh');
+    expect(failures(r).at(-1).lost).toBeUndefined();
+    for (let i = 0; i < FIRST_PAGE_MAX_RUNS; i++) await r.loader.load('old', LOC);
+    await r.loader.load('native', { resumed: true });
+    expect(failures(r).at(-1).lost).toBe(true);
+    const before = r.opens.length;
+    await r.loader.load('old');
+    expect(r.opens.length).toBe(before); // the limit holds for automatic asks
+    await r.loader.retry('old');
+    expect(r.opens.length).toBe(before + 1);
+    expect(failures(r).at(-1)).toMatchObject({ sessionId: 'old', lost: true });
+  });
+});

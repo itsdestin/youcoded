@@ -15,6 +15,7 @@ import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/s
 import type { ModelBinding } from '../shared/provider-types';
 import { EventEmitter } from 'events';
 import { log } from './logger';
+import { ownScopePrefix } from './own-scope';
 import { withoutInheritedSession } from './inherited-session-env';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
@@ -284,8 +285,13 @@ export class SessionManager extends EventEmitter {
     if (!PROVIDER_CAPS[provider].launchable) {
       throw new Error(`SessionManager: the ${provider} provider cannot start a session yet.`);
     }
-    // Resolve CWD: fall back to home directory if empty or nonexistent.
+    // Resolve CWD: fall back to home directory if empty (or, on a resume or a terminal, nonexistent).
     const cwdExists = !!opts.cwd && fs.existsSync(opts.cwd);
+    // A NEW chat must not: the assistant would work in the whole home folder, without the project's files or instructions, possibly with
+    // Skip permissions on. A resume still falls back, because the built-in assistant locates the real folder afterwards (ipc-handlers.ts).
+    if (!cwdExists && opts.cwd && !opts.resumeSessionId && provider !== 'shell') {
+      throw new Error(`That folder is no longer there: ${opts.cwd}`);
+    }
     // A resume with a missing cwd falls back to $HOME and runs in the wrong project: log it.
     if (!cwdExists && opts.cwd && opts.resumeSessionId) {
       log('WARN', 'SessionManager', 'resume cwd does not exist — falling back to home; resume may open the wrong project', {
@@ -575,6 +581,7 @@ export class SessionManager extends EventEmitter {
           cwd: resolvedCwd, ...spawnSize,
           // Shells get neither hook identity nor a mod-control secret.
           sessionId: isShell ? '' : id, pipeName: isShell ? '' : this.pipeName,
+          scope: ownScopePrefix(),
           ...(attachment ? { controlEnv: attachment.env } : {}),
         });
         // From here a live terminal can start even before 'spawned' returns.

@@ -85,7 +85,7 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       // Keep the cursor: the sentinel retries on scroll.
       const session = next.get(action.sessionId);
       if (!session) return state;
-      next.set(action.sessionId, { ...session, history: { ...session.history, loading: false } });
+      next.set(action.sessionId, { ...session, history: { ...session.history, loading: false, ...(action.lost ? { failed: true } : {}) } });
       return next;
     }
 

@@ -167,7 +167,8 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
         <button type="button" onClick={() => setOpen(null)} className="self-start text-sm text-fg-dim hover:text-fg transition-colors">‹ All options</button>
         <Head g={g} big />
         <Facts facts={g.facts} />
-        <Ways ways={g.ways} onPick={onPick} offline={offline} lastWay={lastWay} />
+        {/* The local model needs no sign-in, so the offline notice does not stand in for it. */}
+        <Ways ways={g.ways} onPick={onPick} offline={offline && g.id !== 'local'} lastWay={lastWay} />
         {g.note && <p className="text-sm text-fg-dim leading-snug">{g.note}</p>}
       </section>
     );
