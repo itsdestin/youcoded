@@ -61,7 +61,7 @@ export type SpecialistResumeOutcome =
 
 // Runtime services injected into tools that need process-level collaborators.
 // Structural, so tests inject fakes and tools never import the implementations.
-export interface LocalVision {
+interface LocalVision {
   /** 'ready' = the vision file is there; 'available' = published but not added; 'none' = none found. */
   state: 'ready' | 'available' | 'none';
   /** The vision file's size, for the button's own label. */
