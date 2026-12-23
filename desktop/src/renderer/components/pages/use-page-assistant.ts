@@ -43,7 +43,8 @@ async function startChoice(defaults: { model?: string; startModel?: ModelChoice 
   if (named?.runtime === 'antigravity') return { runtime: 'antigravity', model: named.modelId, binding: null };
   if (named?.runtime === 'native') return { runtime: 'native', binding: { providerId: named.providerId, modelId: named.modelId } };
   const runtime = named ? 'claude' : defaultRuntime();
-  if (runtime !== 'claude') return { runtime, binding: runtime === 'native' ? loadLastBinding() : null };
+  if (runtime === 'antigravity') return { runtime, binding: null };
+  if (runtime !== 'claude') return { runtime, binding: loadLastBinding() };
   const model = named?.alias ?? defaults?.model;
   const reason = claudeUnavailableReason(await claudeStatusNow());
   const online = networkOnlineNow();
