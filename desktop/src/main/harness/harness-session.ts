@@ -1383,6 +1383,7 @@ export class HarnessSession extends EventEmitter {
     if (this.abort && !this.atDeliveryBoundary) {
       throw new Error('HarnessSession: spliceNotice called while a turn is in flight — callers must only splice at an idle boundary.');
     }
+    this.keepDisplaced();   // a notice on screen would pin words still waiting to be replaced
     const injected = injectedLabel(meta);
     const uuid = this.emitEvent('user-message', { text, injected, ...(meta ? { injectedMeta: meta } : {}) });
     this.modelHistory.append(markAppGenerated({ role: 'user', content: text }), [uuid]);

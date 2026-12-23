@@ -1436,6 +1436,21 @@ describe('HarnessSession — multi-step turn driver', () => {
     expectHalfKept(session, events);
   });
 
+  it('keeps the half-written answer ahead of a background report that arrives after an empty retry', async () => {
+    const model = scriptedModel([
+      halfThenFail(), stream(finishChunk('stop')), stream(...textChunks('t', 'AFTER_REPORT'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1] }), async () => model as any);
+    let spliced = false;
+    session.setDeliveryBoundary(async () => { if (!spliced) { spliced = true; await session.spliceNotice('REPORT_TOKEN'); } });
+    const events = collect(session);
+    await session.send('go');
+    expectHalfKept(session, events);
+    const history = JSON.stringify((session as any).history);
+    expect(history.indexOf('HALF_ANSWER')).toBeLessThan(history.indexOf('REPORT_TOKEN'));
+    expect(history).toContain('AFTER_REPORT');
+  });
+
   it('replaces the half-written answer once a retry thinks and then writes, thinking first', async () => {
     const model = scriptedModel([
       halfThenFail(),
