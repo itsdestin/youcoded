@@ -8,6 +8,7 @@ import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import { listUserThemes, userThemeDir, userThemeManifest, THEMES_DIR } from '../theme-watcher';
 import { atomicWrite } from '../atomic-write';
+import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { THEME_DEFAULT_FIELD, decideThemeDefault, parseThemeDefault } from '../../shared/theme-default';
 
@@ -16,10 +17,39 @@ import { THEME_DEFAULT_FIELD, decideThemeDefault, parseThemeDefault } from '../.
 export const SAFE_SLUG_RE = /^[a-z0-9_]+(?:-[a-z0-9_]+)*$/;
 const INVALID_SLUG = 'Invalid theme slug';
 
+// Tell the windows so their theme lists re-read the stars without a polled fetch (the appearance pipe).
+function announceFavorites(): void {
+  try {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.APPEARANCE_SYNC, { themeFavoritesChanged: Date.now() });
+  } catch { /* best-effort broadcast */ }
+}
+
+// A theme built here has no other way into Appearance, which lists starred themes: a download is starred by
+// the install, a build by nothing. So each local one is starred the first time it is listed. Downloads carry
+// source "community"; `_preview` is the builder's scratch copy.
+async function starNewLocalThemes(slugs: string[]): Promise<void> {
+  if (!favorites) return;
+  const offered = favorites.offeredThemes();
+  const seen: string[] = [];
+  const local: string[] = [];
+  for (const slug of slugs) {
+    if (slug.startsWith('_') || offered.has(slug)) continue;
+    try {
+      const manifest = JSON.parse(await fs.promises.readFile(userThemeManifest(slug), 'utf8'));
+      seen.push(slug);
+      if (manifest?.source !== 'community') local.push(slug);
+    } catch { /* benign: unreadable or half-written; looked at again on the next listing */ }
+  }
+  if (seen.length && favorites.starThemesOnce(seen, local)) announceFavorites();
+}
+
 const appearancePrefPath = () => path.join(os.homedir(), '.claude', 'youcoded-appearance.json');
 
 /** The theme favourites live in the skill config store, which main builds; handed over by ipc-handlers.ts. */
-interface ThemeFavorites { getThemeFavorites(): string[]; setThemeFavorite(slug: string, favorited: boolean): void }
+interface ThemeFavorites {
+  getThemeFavorites(): string[]; setThemeFavorite(slug: string, favorited: boolean): void;
+  offeredThemes(): Set<string>; starThemesOnce(seen: string[], star: string[]): boolean;
+}
 let favorites: ThemeFavorites | null = null;
 export function bindAppearance(store: ThemeFavorites): void { favorites = store; }
 
@@ -50,7 +80,15 @@ export function settleThemeDefault(isNewInstall: boolean, file = appearancePrefP
 }
 
 export const appearanceChannels: MainChannelDef[] = [
-  defineChannel({ name: IPC.THEME_LIST, kind: 'handle', handler: () => listUserThemes() }),
+  defineChannel({
+    name: IPC.THEME_LIST, kind: 'handle',
+    handler: async () => {
+      const slugs = listUserThemes();
+      // The list is the answer either way: a star that cannot be saved must not hide every theme.
+      await starNewLocalThemes(slugs).catch((e) => log('WARN', 'Themes', 'could not star a new theme', { error: String(e) }));
+      return slugs;
+    },
+  }),
 
   // Open to phones (they learn the slug from appearance:get). Read-only; guards: plain slug, path inside the themes folder.
   defineChannel({
@@ -109,10 +147,7 @@ export const appearanceChannels: MainChannelDef[] = [
     handler: ({ slug, favorited }) => {
       if (!favorites) throw new Error('theme favourites are not ready');
       favorites.setThemeFavorite(slug, favorited);
-      // Tell the peer windows so ThemeContext re-reads without a polled fetch (the existing appearance pipe).
-      try {
-        for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.APPEARANCE_SYNC, { themeFavoritesChanged: Date.now() });
-      } catch { /* best-effort broadcast */ }
+      announceFavorites();
       return favorites.getThemeFavorites();
     },
   }),

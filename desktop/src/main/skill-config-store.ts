@@ -131,6 +131,23 @@ export class SkillConfigStore {
     return config.themeFavorites!;
   }
 
+  /** Installed themes already considered for a first star (see starThemesOnce). */
+  offeredThemes(): Set<string> {
+    this.getThemeFavorites(); // seeds the record
+    return new Set(this.load().themeFavoritesOffered ?? []);
+  }
+
+  /** Records `seen` as considered and stars `star`. A later un-star sticks. True when something was starred. */
+  starThemesOnce(seen: string[], star: string[]): boolean {
+    const offered = this.offeredThemes();
+    const config = this.load();
+    const fresh = star.filter(s => !offered.has(s));
+    config.themeFavoritesOffered = [...new Set([...offered, ...seen])];
+    config.themeFavorites = [...new Set([...(config.themeFavorites ?? []), ...fresh])];
+    this.save();
+    return fresh.length > 0;
+  }
+
   setThemeFavorite(slug: string, favorited: boolean): void {
     const config = this.load();
     // Offer any new built-in BEFORE applying the change, so unstarring a new
@@ -264,6 +281,8 @@ export class SkillConfigStore {
     if (id.startsWith('theme:') && config.themeFavorites) {
       const slug = id.slice('theme:'.length);
       config.themeFavorites = config.themeFavorites.filter(s => s !== slug);
+      // A later theme under the same name is new: it gets its first star again.
+      config.themeFavoritesOffered = config.themeFavoritesOffered?.filter(s => s !== slug);
     }
     this.save();
   }
