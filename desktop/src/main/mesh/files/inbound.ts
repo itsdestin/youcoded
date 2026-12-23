@@ -49,6 +49,9 @@ const SHORT_YOUCODED = /^youcod~\d+$/;
 // Folder names of DEFAULT_IGNORES ('node_modules/' -> 'node_modules'): an incoming file inside one would be skipped by sync everywhere,
 // so its only purpose is to plant files where nothing looks (a build folder that a tool then runs).
 const IGNORED_DIRS = new Set(DEFAULT_IGNORES.filter((p) => p.endsWith('/') && !p.includes('*')).map((p) => p.slice(0, -1).toLowerCase()));
+// WHY these are also ordinary words: a person's "Build" or "Out" folder is not skipped by a case-sensitive sender, so refusing it here stopped their whole project for good.
+// They count only as written in DEFAULT_IGNORES; the others are tool folders under any spelling.
+const ORDINARY_WORDS = new Set(['build', 'dist', 'out', 'target']);
 
 // Device names Windows reserves, with or without an extension ("CON", "aux.c").
 const WINDOWS_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(\..*)?$/i;
@@ -77,7 +80,7 @@ export function unsafeNameReason(p: string): string | null {
     if (f === '.git' || SHORT_GIT.test(f)) return 'names git\'s own folder';
     if (f === '.youcoded' || SHORT_YOUCODED.test(f)) return 'names this app\'s own folder';
     // A directory component of DEFAULT_IGNORES (the last component may be a plain file named like one, e.g. a file "build": allowed).
-    if (i < parts.length - 1 && IGNORED_DIRS.has(f)) return `inside a skipped folder (${f})`;
+    if (i < parts.length - 1 && IGNORED_DIRS.has(f) && (c === f || !ORDINARY_WORDS.has(f))) return `inside a skipped folder (${f})`;
   }
   return null;
 }
