@@ -135,8 +135,8 @@ export function AddFlow({ onClose, onCreate, onAdded, screens, start, layer }: {
   const browse = () => {
     // WHY close the Pages screens first: the marketplace opens under them otherwise and would never be seen.
     onClose();
-    dispatch({ type: 'PAGE_CLOSED' });
-    dispatch({ type: 'PAGES_VIEW_CLOSED' });
+    // Closes an open page's screen too, not only the list.
+    dispatch({ type: 'PAGE_VIEW_CLOSED' });
     askForPagesTab();
     window.dispatchEvent(new Event(OPEN_MARKETPLACE_EVENT));
   };
