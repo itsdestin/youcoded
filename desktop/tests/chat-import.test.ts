@@ -275,7 +275,7 @@ describe('the one-at-a-time job', () => {
   });
 
   it('lists the folder when a later part is damaged after chats were written', async () => {
-    const zip = await zipOf({ 'conversations.json': JSON.stringify([gpt('c1')]), 'conversations-2.json': '[{"a":' });
+    const zip = await zipOf({ 'conversations-1.json': JSON.stringify([gpt('c1')]), 'conversations-2.json': '[{"a":' });
     const listed: string[] = [];
     const options = { folder, spawn: fake([]), register: (f: string) => { listed.push(f); } };
     expect(await startImport(zip, false, options)).toMatchObject({ ok: false, error: 'damaged', imported: 1 });
