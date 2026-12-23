@@ -17,10 +17,10 @@ concurrency:
 jobs:
   bench:
     name: Hold and drag on a simulated iPhone (${{ matrix.mac }})
-    # Any one of these is an answer; Macs of a given kind are often all busy.
+    # The newer Macs are often all busy; an Intel one runs the same simulated iPhone.
     strategy:
       fail-fast: false
-      matrix: { mac: [macos-26, macos-15-intel, macos-14] }
+      matrix: { mac: [macos-15-intel] }
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 40
     env:

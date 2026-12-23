@@ -43,7 +43,7 @@ final class TouchTests: XCTestCase {
         (s["items"] as? [[Any]])?.first { ($0.first as? String) == label }.flatMap { middle($0.last) }
     }
 
-    private func run() {
+    private func walk() {
         let end = Date().addingTimeInterval(90)
         while Date() < end, ((state()["words"] as? [String: Any])?.count ?? 0) < 2 { }
         // Where the page starts on screen: touch a known spot and compare with what the page saw.
@@ -84,11 +84,11 @@ final class TouchTests: XCTestCase {
     }
 
     func testApp() {
-        name_ = "app"; _ = get("/__clear"); app = XCUIApplication(); app.launch(); run()
+        name_ = "app"; _ = get("/__clear"); app = XCUIApplication(); app.launch(); walk()
     }
 
     func testSafari() {
         name_ = "safari"; _ = get("/__clear"); app = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        app.terminate(); app.launch(); app.open(URL(string: "http://localhost:5400/?mode=workbench")!); run()
+        app.terminate(); app.launch(); app.open(URL(string: "http://localhost:5400/?mode=workbench")!); walk()
     }
 }
