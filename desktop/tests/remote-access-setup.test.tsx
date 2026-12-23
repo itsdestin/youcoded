@@ -242,7 +242,8 @@ describe('a switched-off server has no QR code to scan', () => {
     await click('Turn on and show QR code');
     await tick(10);
     expect(qr()).toBeNull();
-    expect(screen.getAllByText(/port is busy/).length).toBeGreaterThan(0);
+    // Once: a second copy of the same red box sat a few lines above the first.
+    expect(screen.getAllByText(/port is busy/)).toHaveLength(1);
   });
 
   it('signing in with the server off leads to that button, not to an error with an unknown cause', async () => {

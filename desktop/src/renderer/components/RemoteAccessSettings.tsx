@@ -118,10 +118,6 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   const hasClients = clients.length > 0;
   // Both: a switched-on server whose port never bound is not listening, and a switched-off one has nothing to scan.
   const listening = !!config?.enabled && status?.state === 'listening';
-  // Why the last try to listen failed, in the server's or system's words.
-  const notListening = enableError ? plainReason(enableError)
-    : status?.state === 'failed' ? (status.reason ? `Not running: ${plainReason(status.reason)}` : 'Not running.')
-      : null;
   const canPair = !!(tailscale?.installed && tailscale?.connected && tailscale?.url && config?.hasPassword);
   const isFullyConnected = listening && tailscale?.installed && tailscale?.connected;
   const statusText = loading
@@ -219,8 +215,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                                 {config?.enabled ? 'Show QR code' : 'Turn on and show QR code'}
                               </Button>
                               {/* No QR means the server did not start: say why, beside the button that was pressed. */}
-                              {/* Only once pressed: before that the Server section below already says it. */}
-                              {showSetupQR && !listening && notListening && <FieldError as="p" size="2xs">{notListening}</FieldError>}
+                              {/* Why it did not start is said once, under the Enabled switch just below. */}
                               {saveNotices.turnOn}
                             </div>
                           )
