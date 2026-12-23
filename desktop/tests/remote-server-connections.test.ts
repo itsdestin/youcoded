@@ -14,13 +14,13 @@ describe('ChatGPT account capabilities', () => {
 
   it.each([true, false])('advertises ChatGPT status to local and remote clients (local=%s)', (local) => {
     vi.stubEnv('YOUCODED_CHATGPT', '1');
-    expect(authOkMessage({ deviceId: 'phone' }, null, local).capabilities)
+    expect(authOkMessage({ deviceId: 'phone' }, { local }).capabilities)
       .toMatchObject({ chatgptAccount: true, openExternal: local });
   });
 
   it.each([true, false])('honors the ChatGPT kill switch in the handshake (local=%s)', (local) => {
     vi.stubEnv('YOUCODED_CHATGPT', '0');
-    expect(authOkMessage({ deviceId: 'phone' }, null, local).capabilities)
+    expect(authOkMessage({ deviceId: 'phone' }, { local }).capabilities)
       .toMatchObject({ chatgptAccount: false });
   });
 });

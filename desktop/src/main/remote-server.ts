@@ -139,7 +139,10 @@ export function choosePhonePageSource(opts: { serveBuiltPage: boolean; hasBuild:
 
 /** The sign-in handshake. `capabilities` (shared/capabilities.ts) says what the screen may do;
  *  `sessionNaming` is the older flag the UI reads before first paint. */
-export function authOkMessage(who: { deviceId: string; secret?: string }, focusSessionId: string | null = null, local = false, wall = false, themeFiles: string | null = null) {
+export function authOkMessage(who: { deviceId: string; secret?: string }, opts: {
+  focusSessionId?: string | null; local?: boolean; wall?: boolean; themeFiles?: string | null;
+} = {}) {
+  const { focusSessionId = null, local = false, wall = false, themeFiles = null } = opts;
   return {
     type: 'auth:ok' as const,
     deviceId: who.deviceId,
@@ -829,7 +832,7 @@ export class RemoteServer {
           if (!localTokenMatches(msg.token, this.local.token)) { ws.send(JSON.stringify({ type: 'auth:failed', reason: 'invalid-credentials' })); ws.close(4001, 'Auth failed'); return; }
           releaseUnauth();
           this.addClient(ws, 'local', ip, { sendsReady: msg.readyHandshake === true, owner: true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
-          ws.send(JSON.stringify(authOkMessage({ deviceId: 'local' }, this.getFocusSessionId(), true, this.wallAdvertised()))); replayEarly(); return;
+          ws.send(JSON.stringify(authOkMessage({ deviceId: 'local' }, { focusSessionId: this.getFocusSessionId(), local: true, wall: this.wallAdvertised() }))); replayEarly(); return;
         }
 
         if (!this.config.passwordHash) {
@@ -846,7 +849,7 @@ export class RemoteServer {
             releaseUnauth();
             this.config.markPaired();
             this.addClient(ws, result.device.id, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
-            ws.send(JSON.stringify(authOkMessage({ deviceId: result.device.id }, this.getFocusSessionId(), false, this.wallAdvertised(), this.themeFilesFor(result.device.id))));
+            ws.send(JSON.stringify(authOkMessage({ deviceId: result.device.id }, { focusSessionId: this.getFocusSessionId(), wall: this.wallAdvertised(), themeFiles: this.themeFilesFor(result.device.id) })));
             replayEarly();
             return;
           }
@@ -886,7 +889,7 @@ export class RemoteServer {
           releaseUnauth();
           this.config.markPaired();
           this.addClient(ws, paired.deviceId, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
-          ws.send(JSON.stringify(authOkMessage({ deviceId: paired.deviceId, secret: paired.secret }, this.getFocusSessionId(), false, this.wallAdvertised(), this.themeFilesFor(paired.deviceId))));
+          ws.send(JSON.stringify(authOkMessage({ deviceId: paired.deviceId, secret: paired.secret }, { focusSessionId: this.getFocusSessionId(), wall: this.wallAdvertised(), themeFiles: this.themeFilesFor(paired.deviceId) })));
           replayEarly();
         } else {
           this.recordFailedAttempt();

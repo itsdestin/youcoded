@@ -1,8 +1,9 @@
-// A phone's attachment lands in one temp folder as `<13-digit time>-<name>` (main/ipc/files.ts).
-export const UPLOAD_DIR_NAME = 'claude-desktop-uploads';
+// A phone's attachment is stored as `<13-digit time>-<name>` in the app's upload folder (main/upload-store.ts).
+// The older temp-folder name still counts: an unsent message can hold one from before the folder moved.
+const UPLOAD_FILE = /(?:^|\/)(?:\.cache\/youcoded\/uploads|claude-desktop-uploads)\/[^/]+$/;
 
 export function isUploadedFile(p: string): boolean {
-  return p.replace(/\\/g, '/').split('/').slice(-2)[0] === UPLOAD_DIR_NAME;
+  return UPLOAD_FILE.test(p.replace(/\\/g, '/'));
 }
 
 /** The file's name as its owner knows it. */
