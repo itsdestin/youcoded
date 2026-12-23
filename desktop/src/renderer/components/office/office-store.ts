@@ -84,11 +84,20 @@ export function reloadAfterOfficeSave(reload: () => void = () => window.location
 // Unsaved Office documents count in the one quit prompt (main/unsaved-quit.ts): unsaved is any
 // save state but "Saved". Discard there runs the editor's discard, dropping its journal too.
 const unsavedHolds = new Map<string, () => void>();
+// The host that can bring a document forward (OfficeAlerts, mounted with or without the page).
+let reviewer: ((path: string) => void) | null = null;
+export function setOfficeReviewer(fn: (path: string) => void): void { reviewer = fn; }
 function syncUnsavedHold(path: string): void {
   const unsaved = (saves[path]?.phase ?? 'saved') !== 'saved';
   const release = unsavedHolds.get(path);
   if (unsaved && !release) {
-    unsavedHolds.set(path, holdUnsavedEditor({ name: path.split(/[\\/]/).pop() ?? path, discard: () => discarders.get(path)?.() }));
+    unsavedHolds.set(path, holdUnsavedEditor({
+      name: path.split(/[\\/]/).pop() ?? path,
+      discard: () => discarders.get(path)?.(),
+      review: () => reviewer?.(path),
+      // Main's own reason once a save has failed.
+      hint: { subscribe: subscribeSaves, get: () => saves[path]?.message ?? (saves[path]?.phase === 'saving' ? 'Saving…' : 'Not saved yet') },
+    }));
   } else if (!unsaved && release) {
     unsavedHolds.delete(path);
     release();

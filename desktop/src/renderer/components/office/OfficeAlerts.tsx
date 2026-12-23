@@ -4,13 +4,14 @@
 // reach its recovery journal as they are made, so a closing window never has to wait on its saves.)
 import { useEffect } from 'react';
 import { announce } from '../../utils/announce';
-import { clearCloseFailed, useOfficeAlerts, watchUnsavedPrompt } from './office-store';
+import { clearCloseFailed, setOfficeReviewer, useOfficeAlerts, watchUnsavedPrompt } from './office-store';
 import { UnsavedBeforeQuit } from '../UnsavedBeforeQuit';
 
 export function OfficeAlerts({ onReview }: { onReview: (path: string) => void }) {
   const { closeFailed } = useOfficeAlerts();
   // Main's refused-quit prompt reaches every window, whether or not it ever opened Office.
   useEffect(() => { watchUnsavedPrompt(); }, []);
+  useEffect(() => { setOfficeReviewer(onReview); }, [onReview]);
   // The notice stays until closed and queues behind others; cleared at once so the store never
   // holds a notice the floating list already owns.
   useEffect(() => {

@@ -7,9 +7,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { OfficeView } from '../../src/renderer/components/office/OfficeView';
 import { OfficeSaveFailed } from '../../src/renderer/components/office/OfficeSaveFailed';
 import type { EditorFrameHandle } from '../../src/renderer/components/office/EditorFrame';
-import { holdInline, officeDocFor, openDoc, registerFlush, registerInlineReveal, resetOfficeStoreForTests } from '../../src/renderer/components/office/office-store';
+import { holdInline, markFailed, officeDocFor, openDoc, previewQuitRefused, registerFlush, registerInlineReveal, resetOfficeStoreForTests } from '../../src/renderer/components/office/office-store';
 import { resetOfficeAvailabilityForTests } from '../../src/renderer/components/office/office-availability';
 import type { OfficeBridge, OfficeFile, OfficeStatus } from '../../src/shared/office-types';
+import { OfficeAlerts } from '../../src/renderer/components/office/OfficeAlerts';
 import { PageHost } from '../../src/renderer/components/pages/PageHost';
 import { ArtifactProvider } from '../../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../../src/renderer/state/artifact-tracker';
@@ -109,5 +110,21 @@ describe('Office Home and the file panel do not ignore or misreport a click', ()
     expect(await screen.findByRole('menuitem', { name: /Rename/ })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /Ask about this/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Ask about this' })).toBeNull();
+  });
+});
+
+describe('the quit warning for an Office file that will not save', () => {
+  it('says why, and Open takes you to the document', async () => {
+    const dismissPrompt = vi.fn();
+    withOffice({ dismissPrompt, proceedClose: vi.fn() } as Partial<OfficeBridge>);
+    const review = vi.fn();
+    render(<OfficeAlerts onReview={review} />);
+    act(() => { markFailed(FILE.path, "This file is on a read-only disk, so Office couldn't save it."); previewQuitRefused(); });
+    expect(await screen.findByText("This file is on a read-only disk, so Office couldn't save it.")).toBeInTheDocument();
+    expect(screen.queryByText(/save it there/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(review).toHaveBeenCalledWith(FILE.path);
+    expect(dismissPrompt).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
