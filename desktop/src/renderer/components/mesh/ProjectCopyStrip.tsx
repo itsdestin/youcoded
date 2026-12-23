@@ -38,7 +38,7 @@ export function CopyingStrip({ view, onStop }: { view: CopyView; onStop: () => v
   return (
     <StatusStrip tone={waiting ? 'idle' : 'busy'}
       action={<Button variant="secondary" size="sm" className="shrink-0" onClick={onStop}>{C.stop}</Button>}
-      detail={waiting ? (view.holderName ? C.waitingDetail(other) : C.queuedDetail) : undefined}>
+      detail={waiting && view.holderName ? C.waitingDetail(other) : undefined}>
       {/* WHY two rows inside the one strip: title first, then the standard bar with the sizes in line (the owner's Q-2 / Q-3 pick, "two lines") */}
       <span className="flex flex-col gap-1.5 w-full" data-copy-strip={waiting ? 'waiting' : 'copying'} data-copy-phase={view.phase}>
         <span className="truncate">{waiting ? (view.holderName ? C.waiting(other) : C.queued) : C.copying}</span>

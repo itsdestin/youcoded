@@ -55,7 +55,7 @@
     },
     {
       "do": "expect",
-      "text": "Tablet was added."
+      "text": "Tablet was paired."
     },
     {
       "do": "click",

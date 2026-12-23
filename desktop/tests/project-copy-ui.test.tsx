@@ -136,7 +136,7 @@ describe('the offer\'s second button', () => {
     await waitFor(() => expect(b).toBeEnabled());
     fireEvent.click(b);
     fireEvent.click(await screen.findByRole('button', { name: C.go }));
-    expect(await screen.findByText(C.noSpace)).toBeInTheDocument();
+    expect(await screen.findByText(/^Not enough room\./)).toBeInTheDocument();
     expect(continueHere).not.toHaveBeenCalled();
   });
   it('a refused takeover NEVER cancels the copy (two-computer run 4): the copy keeps going and its strip stays', async () => {
@@ -196,7 +196,7 @@ describe('the strip', () => {
   it('done: one line with no bar and no Stop', () => {
     rememberAndDone();
     strip();
-    expect(screen.getByText("Budget sync is complete. The assistant may now access this project's files")).toBeInTheDocument();
+    expect(screen.getByText("Budget sync is complete. The assistant may now access this project's files.")).toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.queryByRole('button', { name: C.stop })).toBeNull();
   });
@@ -208,13 +208,13 @@ describe('the strip', () => {
     expect(screen.getByText(C.stopped('Desktop'))).toBeInTheDocument();
   });
   it('no space: the red notice with Try again; held files: its own truthful sentence; anything else: the general error', () => {
-    expect(copyFailure({ reason: 'not-enough-space', needBytes: 1, freeBytes: 0 }).message).toBe(C.noSpace);
+    expect(copyFailure({ reason: 'not-enough-space', needBytes: 1, freeBytes: 0 }).message).toBe(C.noSpace(0));
     expect(copyFailure({ reason: 'held-files', paths: ['x'] }).message).toBe(C.heldFiles);
     expect(copyFailure({ reason: 'verify-failed' }).title).toBe('Something went wrong');
     noteCopyEvent(ev({ type: 'failed', failure: { reason: 'not-enough-space', needBytes: 1, freeBytes: 0 } }));
     const view = getCopy(CHAT)!;
     render(<CopyStripFor view={view} onStop={() => {}} onRetry={() => {}} onDismiss={() => {}} onReport={() => {}} onRetrySwitch={() => {}} />);
-    expect(screen.getByText(C.noSpace)).toBeInTheDocument();
+    expect(screen.getByText(/^Not enough room\./)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
   it('a stored copy outlives the screen: it is still there to show again, until dismissed', () => {
@@ -443,7 +443,6 @@ describe('the strip across windows and restarts', () => {
     render(<CopyStripFor view={getCopy(CHAT)!} onStop={() => {}} onDismiss={() => {}} onReport={() => {}} onRetrySwitch={() => {}} />);
     // queued after a restart: no device is named, so the strip says it is waiting for its turn (S6)
     expect(screen.getByText(C.queued)).toBeInTheDocument();
-    expect(screen.getByText(C.queuedDetail)).toBeInTheDocument();
   });
   it('S5: a restricted tab whose project is here already (finished while no window was open) switches too', async () => {
     const target = { projectSlug: 's', projectPath: '/h/Budget', provider: 'claude' as const, model: null };
@@ -484,7 +483,7 @@ describe('live two-copy test fixes (U3 to U8)', () => {
     try {
       reportContinueFailure({ reason: 'signed-out' } as never, 't');
       reportContinueFailure({ reason: 'model-missing' } as never, 't');
-      expect(seen[0]).toMatchObject({ message: 'Your Claude sign-in has expired.', action: { label: 'Sign in again' } });
+      expect(seen[0]).toMatchObject({ message: 'Claude isn’t signed in on this computer.', action: { label: 'Sign in' } });
       expect(seen[1].message).toBe('That device does not have this chat\'s model.');
     } finally { window.removeEventListener('youcoded:notice', on); }
   });
@@ -526,14 +525,14 @@ describe('live two-copy test fixes (U3 to U8)', () => {
     await waitFor(() => expect(b).toBeEnabled());
     fireEvent.click(b);
     expect(await screen.findByRole('button', { name: C.go })).toBeEnabled();
-    expect(screen.queryByText(C.noSpace)).toBeNull();
+    expect(screen.queryByText(/^Not enough room\./)).toBeNull();
     cleanup();
     install({ fetchProjectFacts: async () => ({ ok: true, facts: { ...facts, enough: false, approx: false } }), continueHere: vi.fn() });
     render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
     const b2 = await screen.findByRole('button', { name: C.second });
     await waitFor(() => expect(b2).toBeEnabled());
     fireEvent.click(b2);
-    expect(await screen.findByText(C.noSpace)).toBeInTheDocument();
+    expect(await screen.findByText(/^Not enough room\./)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: C.go })).toBeDisabled();
   });
   it('U5: the greyed button names the device the failure carries, and wakes by itself when the device is back', async () => {

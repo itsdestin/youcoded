@@ -46,17 +46,17 @@ describe('the offer popup', () => {
     const Parent = () => { const [open, setOpen] = React.useState(true); return open ? <TalkOnlyOfferFlow target={{ chatId: 'claude-code:c1' }} onClose={() => setOpen(false)} onStarted={() => {}} onFailed={() => {}} /> : null; };
     render(<Parent />);
     fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
-    expect(await screen.findByText(/not signed in to Claude/)).toBeInTheDocument();
+    expect(await screen.findByText(/Claude isn’t signed in on this computer/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByText(/not signed in to Claude/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Claude isn’t signed in on this computer/)).toBeNull());
   });
   it('a refusal for no Claude sign-in shows the sign-in stop, not a failure toast about "that device"', async () => {
     install(vi.fn(async () => ({ ok: false, failure: { reason: 'signed-out' } })));
     const onFailed = vi.fn();
     render(<TalkOnlyOfferFlow target={{ chatId: 'claude-code:c1' }} onClose={() => {}} onStarted={() => {}} onFailed={onFailed} />);
     fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
-    expect(await screen.findByText(/not signed in to Claude/)).toBeInTheDocument();
+    expect(await screen.findByText(/Claude isn’t signed in on this computer/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
     expect(onFailed).not.toHaveBeenCalled();
   });

@@ -18,12 +18,8 @@ export default function MovedGate({ device, onExit, onResume, canResume = true }
   return (
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas px-6">
       <ThemeMascot small={false} variant="idle" fallback={AppIcon} className="w-16 h-16 text-fg-dim mb-6" />
-      <p className="text-sm text-fg font-medium mb-1">
+      <p className="text-sm text-fg font-medium mb-6">
         This session was taken over on {device ?? 'another device'}.
-      </p>
-      <p className="text-xs text-fg-muted mb-6 max-w-sm text-center">
-        Claude Code ended here when the conversation moved. You can resume it on this
-        device, or close it out.
       </p>
       <div className="flex gap-3">
         <Button variant="secondary" size="lg" onClick={onExit} className="py-1.5">

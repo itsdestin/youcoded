@@ -43,7 +43,7 @@ export function RestoreDeletedFiles({ now = Date.now() }: { now?: number }) {
   if (!isAndroid() || !mesh?.trashList || !mesh.trashRestore || !mesh.trashRestoreAll) return null;
   const empty = !!list && list.every((p) => p.files.length === 0);
   return (
-    <FoldRow className="mb-2" title={T.title} description={T.description} onToggle={(next) => { if (next) void load(); }}>
+    <FoldRow className="mb-2" title={T.title} onToggle={(next) => { if (next) void load(); }}>
       <div className="space-y-2">
         {failed && <ErrorState variant="inline" message={T.loadFailed} onRetry={() => void load()} />}
         {outcome && <div className="text-2xs text-fg-muted space-y-0.5" role="status">{restoreSummary(outcome.restored, outcome.failed).map((l) => <p key={l}>{l}</p>)}</div>}

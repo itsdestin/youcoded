@@ -124,4 +124,4 @@ export function useWatchedNotice(sessionId: string | null | undefined): string |
   return watched ? watchedNoticeText(name) : null;
 }
 /** The sentence itself (exported so a test and the non-React callers say the same words). */
-export const watchedNoticeText = (deviceName?: string | null): string => `This lives on ${deviceName || 'another device'}. Opening it from here is coming soon.`;
+export const watchedNoticeText = (deviceName?: string | null): string => `This lives on ${deviceName || 'another device'}.`;

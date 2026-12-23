@@ -551,7 +551,7 @@ describe('the device that is asked "Pair this device?"', () => {
   it('after the other person agrees, says the device was added; Done closes the invitation', async () => {
     current = state([DESKTOP, PHONE], { hosting: { stage: 'added', code: CODE, expiresAtMs: NOW + 1e5, who: { name: 'Tablet', platform: 'android' } } });
     await openDevices();
-    expect(screen.getByText('Tablet was added.')).toBeInTheDocument();
+    expect(screen.getByText('Tablet was paired.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(names()).toContain('addClose'));
   });
@@ -636,7 +636,6 @@ describe('the 30-day popup', () => {
     current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale });
     render(<MeshStaleOffer active />);
     expect(await screen.findByText('Not on for 34 days')).toBeInTheDocument();
-    expect(screen.getByText('Nothing is removed unless you say yes.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
     await waitFor(() => expect(calls).toContainEqual(['staleAnswer', 'tablet', false]));
     expect(screen.queryByText(/Not on for/)).toBeNull();
@@ -807,7 +806,7 @@ describe('the "added by" / "removed by" notice', () => {
     current = state([DESKTOP, PHONE]);
     noticesNow = [{ keys: ['laptop'], kind: 'added', names: ['Laptop'], by: 'Phone' }, { keys: ['removed:tablet'], kind: 'removed', names: ['Tablet', 'Home server'], by: 'Phone' }];
     render(<><FloatingNotices /><MeshNoticeGate /></>);
-    await waitFor(() => expect(shown()).toEqual(['Laptop was added by Phone.', 'Tablet and Home server were removed by Phone.']));
+    await waitFor(() => expect(shown()).toEqual(['Laptop was paired by Phone.', 'Tablet and Home server were removed by Phone.']));
     expect(calls).toEqual([['ackNotices', ['laptop']], ['ackNotices', ['removed:tablet']]]);
     expect(noticesNow).toEqual([]);
   });
@@ -825,7 +824,7 @@ describe('the "added by" / "removed by" notice', () => {
     expect(shown()).toEqual([]);
     noticesNow = [{ keys: ['laptop'], kind: 'added', names: ['Laptop'], by: 'Phone' }];
     pushNotice!(); pushNotice!();
-    await waitFor(() => expect(shown()).toEqual(['Laptop was added by Phone.']));
+    await waitFor(() => expect(shown()).toEqual(['Laptop was paired by Phone.']));
     await waitFor(() => expect(calls.filter((c) => c[0] === 'ackNotices')).toHaveLength(1));
   });
   it('a wrong clock is a notice that stays (shown once, not again every poke), and closes itself when the gap is gone', async () => {
@@ -912,7 +911,12 @@ describe('the super-host screens', () => {
     expect(screen.getByText(/^Not reachable since /)).toBeInTheDocument();
     expect(screen.queryByText(/Our server is holding your chats/)).toBeNull();
     cleanup();
-    current = state([ME, { ...HOLDER, online: false, unreachableMs: 60 * MIN }]);
+    // with cloud caching off the server holds nothing, so there is no box
+    current = state([ME, { ...HOLDER, online: false, unreachableMs: 60 * MIN }], { cloudCaching: false });
+    await openDevices();
+    expect(screen.queryByText(/Our server is holding your chats/)).toBeNull();
+    cleanup();
+    current = state([ME, { ...HOLDER, online: false, unreachableMs: 60 * MIN }], { cloudCaching: true });
     await openDevices();
     expect(screen.getByText(/Our server is holding your chats until the super-host is back/)).toBeInTheDocument();
   });

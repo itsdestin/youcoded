@@ -377,7 +377,7 @@ describe('pairing a box with no screen', () => {
       const f = fake({ status: { canPair: false } }); const out: string[] = []; let asked = 0;
       expect(await runCli(['setup'], f.cli, { ...io([], out), readLine: async () => { asked++; return 'x'; } })).toBe(1);
       expect(asked).toBe(0);
-      expect(out).toContain("This version of YouCoded can't pair devices yet: it has no relay server set up.");
+      expect(out).toContain("This version of YouCoded can't pair devices yet.");
       expect(out.join('\n')).not.toContain('other device');
       expect(f.isUp()).toBe(false);
     });

@@ -98,7 +98,7 @@ describe('a chat that is not all here yet', () => {
     chats: async () => [{ chatId: `claude-code:${ID}`, hostDevice: 'other', mainVersion: 'ab', versions: [{ version: 'ab', writer: 'other', heldBy: ['other'], bytes: 10, behindBy: 5, ...version }] }],
   } as never);
   it.each([
-    ['still downloading', { lines: 3, state: 'pulling' }, ['other'], 'You can read this chat once it arrives.'],
+    ['still downloading', { lines: 3, state: 'pulling' }, ['other'], 'Downloading messages...'],
     ['none of it here, its device off', { lines: 0, state: 'not-copied-yet' }, [], "This chat isn't on this device yet."],
   ])('%s is never shown in part', async (_n, version, online, words) => {
     setActiveMeshUi(ui(version, online) as never);

@@ -248,7 +248,7 @@ describe('the strip above the message box', () => {
       watch('host-offline', 'laptop');
       strip();
       await press();
-      await screen.findByText('This device is not signed in to Claude, so it cannot take over this chat yet.'); // (the popup is swapped once the facts arrive, so look the dialog up afterwards)
+      await screen.findByText('Claude isn’t signed in on this computer.'); // (the popup is swapped once the facts arrive, so look the dialog up afterwards)
       const d = screen.getByRole('dialog');
       expect(within(d).queryByRole('button', { name: 'Continue here' })).toBeNull();
       expect(within(d).getByRole('button', { name: 'Sign in' })).toBeInTheDocument();

@@ -23,7 +23,7 @@
     },
     {
       "do": "expect",
-      "text": "The chat will continue on this device"
+      "text": "Continue on this device"
     },
     {
       "do": "click",

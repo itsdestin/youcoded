@@ -132,7 +132,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       const provider = providerOfKind(kindOfChatId(a.chat));
       try {
         // WHY the scratch folder is made inside the try: a failure to make it is a failed start, like any other, never a start in the wrong folder
-        if (a.talkOnly && !d.talkOnlyDir) return failed('No folder to talk in without files.'); // no scratch folder to run in: a talk-only start is refused, never run somewhere else
+        if (a.talkOnly && !d.talkOnlyDir) return failed('No folder to continue in without project files.'); // no scratch folder to run in: a talk-only start is refused, never run somewhere else
         const cwd = a.talkOnly ? await d.talkOnlyDir!(a.chat) : a.cwd!;
         await d.createSession({ name: path.basename(a.cwd ?? cwd) /* WHY the project's name even when talk-only: no new words on the tab; a resumed chat takes its stored title anyway */, cwd, skipPermissions: false, provider, resumeSessionId: a.sessionId, meshStart: true, ...(a.talkOnly ? { talkOnly: { transcriptCwd: a.cwd } } : {}), ...(a.note ? { contextNote: a.note } : {}), ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) });
       } catch (e) { return failed(e instanceof Error ? e.message : String(e)); /* benign: the cause goes to the caller, who leaves the chat this device's */ }

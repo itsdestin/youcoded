@@ -10,9 +10,9 @@
   },
   "steps": [
     { "do": "click", "target": { "role": "button", "label": "Continue here", "nth": 1 } },
-    { "do": "expect", "text": "The chat will continue on this device" },
+    { "do": "expect", "text": "Continue on this device" },
     { "do": "click", "target": { "role": "button", "label": "Cancel", "nth": 1 } },
-    { "do": "expect", "text": "The chat will continue on this device", "not": true },
+    { "do": "expect", "text": "Continue on this device", "not": true },
     { "do": "expect", "text": "Laptop (offline)" }
   ]
 }
