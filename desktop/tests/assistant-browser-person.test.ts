@@ -438,6 +438,7 @@ describe('the browser itself crashing', () => {
     };
     svc.onContextClosed(svc.context);
     await vi.waitFor(() => expect(svc.run).toBe('stopped'));
+    // A settle: nothing more should start.
     await new Promise((r) => setTimeout(r, 20));
     expect(contexts).toHaveLength(2);
   });
