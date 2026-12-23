@@ -61,6 +61,8 @@ export function bridgeMethods(wire: BridgeWire) {
       batteryExemptionRequest: () => call('mesh:battery-exemption-request', {}),
       setBatteryAskShown: (shown: boolean) => call('mesh:battery-ask-shown-set', { shown }),
       directSet: (enabled: boolean) => call('mesh:direct-set', { enabled }),
+      setCloudCaching: (on: boolean) => call('mesh:set-cloud-caching', { on }),
+      setKeepOldChats: (on: boolean) => call('mesh:set-keep-old-chats', { on }),
       renameDevice: (name: string) => call('mesh:rename-device', { name }),
       makeSuperHost: () => call('mesh:make-super-host'),
       removeSuperHost: () => call('mesh:remove-super-host'),

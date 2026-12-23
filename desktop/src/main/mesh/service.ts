@@ -67,7 +67,7 @@ import { ControlLog, CONTROL_KINDS } from './control';
 import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID } from './files/internal-projects';
 import { pickCarried } from './carried-mode';
 import { cleanedSetting } from './control/settings';
-import { isRecordKey, fieldFits, SETTING_FIELDS, type SettingValue } from './control/settings';
+import { isRecordKey, fieldFits, SETTING_FIELDS, SET_PREFS_KEY, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
 import { becomeHost, type BecomeHostResult, type BesideInfo } from './become-host';
 import { ChatFiles } from './chat-files';
@@ -223,7 +223,11 @@ export interface InboxItem { from: string; counter: number; text: string }
 /** One thing that happened to the set that this device did not do itself (see MeshService.deviceNotices). `key` is what acknowledging names; `by` is the signer's device id. */
 /** The control-log flag that says an open of a chat was closed by the person: `closed:<open token>`. */
 const CLOSED_PREFIX = 'closed:';
-export interface DeviceNotice { key: string; kind: 'added' | 'removed' | 'removed-here'; device: string; name: string; by: string; byName: string }
+export interface DeviceNotice {
+  key: string; kind: 'added' | 'removed' | 'removed-here' | 'followed'; device: string; name: string; by: string; byName: string;
+  /** `followed` only: the other devices now paired with this one, and the `added` keys this one notice stands for. */
+  names?: string[]; alsoAck?: string[];
+}
 export interface MeshStatus {
   deviceId: string;
   inSet: boolean;
@@ -849,7 +853,7 @@ export class MeshService {
     if (!this.#offline) this.#relay?.start();
     // Heads are repeated now and then so that a frame the relay dropped, or an entry that never left its author, still reaches everyone.
     const armHeads = (): void => {
-      this.#headsTimer = this.#clock.setTimeout(() => { this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); if (!this.#stopped) armHeads(); }, this.o.headsEveryMs ?? 30_000);
+      this.#headsTimer = this.#clock.setTimeout(() => { this.bg('apply the cloud caching switch (it is tried again within half a minute)', this.applyCloudCaching()); this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); if (!this.#stopped) armHeads(); }, this.o.headsEveryMs ?? 30_000);
     };
     armHeads();
     // Whatever a previous run left half done is finished now (a killed backend between the steps of a pairing).
@@ -1079,7 +1083,7 @@ export class MeshService {
     const records = new ControlLog({
       store, identity: id, signKeyFor: (d) => this.roster.knownSignKeyFor(d), link, setId, now: this.o.now, log: this.quietWhenStopped,
       scope: { name: 'records', owns: isRecordKey },
-      onChange: (key) => this.tellRecordListeners(key),
+      onChange: (key) => { if (key === SET_PREFS_KEY) this.bg('apply the cloud caching switch (it is tried again within half a minute)', this.applyCloudCaching()); this.tellRecordListeners(key); },
     });
     this.#records = records;
     this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.quietWhenStopped, sleep: (ms) => new Promise<void>((res) => this.#clock.setTimeout(() => res(), ms)), now: () => this.#clock.now() });
@@ -2455,6 +2459,36 @@ export class MeshService {
     if (on && this.keepers().filter((h) => h !== toHex(this.id.deviceId)).length > 0) { this.reviewHolding(); return 'ok'; }
     return set(on);
   }
+  // ---------------------------------------------------------------- the two switches on the Devices screen
+  /** "Enable cloud caching?": the set's value, else what this device's own switch says (on). */
+  async cloudCaching(): Promise<boolean> { const v = (await this.settingsOf(SET_PREFS_KEY)).cloudCaching; return typeof v === 'boolean' ? v : !this.#fallbackOff; }
+  /** WHY written to the records log first: the switch is one for every device, and it must hold even when the relay is not connected right now. */
+  async setCloudCaching(on: boolean): Promise<void> { await this.setSetting(SET_PREFS_KEY, 'cloudCaching', on); await this.applyCloudCaching(); }
+  /** Make this device's relay-holding behaviour and the relay itself match the set's switch. Does nothing until someone has used the switch. */
+  private async applyCloudCaching(): Promise<void> {
+    const on = (await this.settingsOf(SET_PREFS_KEY)).cloudCaching;
+    if (typeof on !== 'boolean' || this.#stopped) return;
+    if (this.#fallbackOff === on) { this.#fallbackOff = !on; await writeFileDurable(path.join(this.dir, 'relay-fallback.json'), Buffer.from(JSON.stringify({ off: !on }))); }
+    const relay = this.#relay as RelayClient | null;
+    const base = this.#base;
+    if (relay ? relay.state !== 'ready' : !base?.connected) return; // the half-minute check applies it once connected
+    if ((relay ? relay.holding : base?.holding?.()) === on) return;
+    // WHY with a super-host the automation decides when to turn it back ON (holding-policy.ts): the relay stays off while the keeper is reachable
+    if (on && this.keepers().some((h) => h !== toHex(this.id.deviceId))) { this.reviewHolding(); return; }
+    if (relay) await relay.setHolding(on); else await base?.setHolding?.(on);
+  }
+  /** "Save old chats in full" (this computer only; DECISIONS round 2 Q-11): the saved choice, else on for the super-host and off elsewhere. */
+  async keepsOldChatsInFull(): Promise<boolean> {
+    const raw = await readFileIfExists(path.join(this.dir, 'keep-old-chats.json'));
+    if (raw) {
+      try { const v = (JSON.parse(raw.toString('utf8')) as { on?: unknown }).on; if (typeof v === 'boolean') return v; } catch (cause) { reportFailure({ what: 'read the "Save old chats in full" switch (the usual choice is used)', cause, where: 'mesh.service' }); }
+    }
+    return this.holdsRole();
+  }
+  async setKeepOldChats(on: boolean): Promise<void> { await writeFileDurable(path.join(this.dir, 'keep-old-chats.json'), Buffer.from(JSON.stringify({ on }))); }
+  /** This device's own name: what the set lists it as, else what it would pair as. */
+  selfName(): string { return this.roster.verified ? (this.roster.activeDevices().find((d) => d.deviceId.equals(this.id.deviceId))?.name ?? this.o.deviceName) : this.o.deviceName; }
+
   // ---------------------------------------------------------------- host changes (design 5.4, 2.1, 2.6, 2.7): engine actions, no screen yet
   private get hostChange(): HostChange { if (!this.#hostChange) throw new Error('the control log is not running'); return this.#hostChange; }
   /** Write what this device owes for the chat now (the old host speaking for the tail it holds). Done by itself when the device learns of a takeover. */
@@ -3133,7 +3167,18 @@ export class MeshService {
       if (shown.has(key) || out.some((o) => o.key === key)) continue;
       out.push({ key, kind: e.kind === 'add' ? 'added' : 'removed', device, name: v.devices.get(device)?.name ?? device.slice(0, 8), by: f.signer, byName: v.devices.get(f.signer)?.name ?? f.signer.slice(0, 8) });
     }
-    return out;
+    return this.asFollowed(out, shown, v);
+  }
+  /** WHY one notice instead of several "added" ones for a device that FOLLOWED a join (nobody touched it): DECISIONS round 3 Q-14, a window with the names. */
+  private async asFollowed(out: DeviceNotice[], shown: ReadonlySet<string>, v: { devices: ReadonlyMap<string, { name: string }> }): Promise<DeviceNotice[]> {
+    const self = toHex(this.id.deviceId);
+    const followed = await this.#join.joined();
+    const flag = followed ? `followed:${followed.toSet}` : '';
+    if (!followed || shown.has(flag)) return out;
+    const names = this.roster.activeDevices().filter((d) => toHex(d.deviceId) !== self).map((d) => d.name);
+    if (names.length === 0) return out;
+    const alsoAck = out.filter((o) => o.kind === 'added').map((o) => o.key);
+    return [...out.filter((o) => o.kind !== 'added'), { key: flag, kind: 'followed', device: self, name: '', names, alsoAck, by: followed.by, byName: v.devices.get(followed.by)?.name ?? '' }];
   }
   /**
    * A removed device is handed, by the relay's refusal, the signed add and remove statements up to its own removal (removal-chain.ts). It is NEVER taken on the relay's word: the chain must check out with

@@ -7,16 +7,16 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { memoWhileClosed } from '../memo-while-closed';
 import { Dialog, SettingRow } from '../ui';
-import { useCurrentPlatform } from '../../platform';
+import { deviceNoun, useCurrentPlatform } from '../../platform';
 import { BugReportPopup } from '../development/BugReportPopup';
 import { useScreenOpen } from '../../shoot-mode';
 import type { MeshAck, MeshFailure, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 import { CameraScan, canScan, codeFromScan } from './CameraScan';
-import { DirectAskBody, DirectRow, AddDeviceBody, CountsBody, DeviceListBody, type DeviceCog, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, MakeSuperHostBody, NumberWaitBody, RemoveBody, RenameBody, StaleBody } from './DevicesViews';
+import { SwitchRow, DirectAskBody, DirectRow, AddDeviceBody, CountsBody, DeviceListBody, type DeviceCog, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, MakeSuperHostBody, NumberWaitBody, RemoveBody, RenameBody, StaleBody } from './DevicesViews';
 import { BatteryAsk } from './BatteryAsk';
-import { clockWords, directWords, nothingToCombine, W } from './mesh-words';
+import { clockWords, directWords, nothingToCombine, switchWords, W } from './mesh-words';
 import { OPEN_DEVICES_EVENT, takeOpenDevices, takeOpenJoin } from './open-devices';
-import { OneJobCard, OneJobText, Button, Callout } from '../ui';
+import { OneJobCard, OneJobText, Button, Callout, SectionLabel } from '../ui';
 
 const POLL_MS = 1500;
 const ok: MeshAck = { ok: true };
@@ -105,6 +105,8 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const { state: s, refresh } = useMeshState(open);
   const [view, setView] = useState<View>('list');
   const [hostStep, setHostStep] = useState<'number' | 'counts'>('number');
+  // the joining device's own two steps: compare the number, then (only when there is something to combine) the counts
+  const [joinStep, setJoinStep] = useState<'number' | 'counts'>('number');
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<MeshFailure | null>(null);
@@ -147,13 +149,13 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const close = () => {
     if (s?.hosting) void b?.addClose();
     if (s?.joining) void b?.joinCancel();
-    setView('list'); setHostStep('number'); setFailure(null); setPreview(null); setTicked(new Set()); setTyped(''); setNote(null);
+    setView('list'); setHostStep('number'); setJoinStep('number'); setFailure(null); setPreview(null); setTicked(new Set()); setTyped(''); setNote(null);
     onClose();
   };
   const toList = async () => {
     if (s?.hosting) await b?.addClose();
     if (s?.joining) await b?.joinCancel();
-    setView('list'); setHostStep('number'); setFailure(null); setPreview(null); setTicked(new Set());
+    setView('list'); setHostStep('number'); setJoinStep('number'); setFailure(null); setPreview(null); setTicked(new Set());
     await refresh();
   };
   /** Run one engine call with the busy flag; a refusal becomes the shown failure. */
@@ -168,7 +170,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
 
   // ---- the person's actions
   const openAdd = async () => { setNote(null); setView('add'); await run(() => b!.addOpen()); };
-  const openJoin = () => { setNote(null); setFailure(null); setCameraOk(canScan()); setView(canScan() ? 'join-scan' : 'join-type'); };
+  const openJoin = () => { setNote(null); setFailure(null); setJoinStep('number'); setCameraOk(canScan()); setView(canScan() ? 'join-scan' : 'join-type'); };
   // WHY: the "Pair again" window opens Devices already on the join screen, once per opening
   const joinedAtOpen = useRef(false);
   useEffect(() => {
@@ -257,17 +259,20 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
     body = <OneJobText><p>Loading {W.loading}…</p></OneJobText>;
   } else if (joining) {
     // This device is joining another set.
-    title = joining.stage === 'combine' ? W.combineTitle : joining.stage === 'confirm' ? W.askTitle : W.waitTitle;
-    size = joining.stage === 'combine' ? 'panel' : 'prompt';
+    const counting = joining.stage === 'combine' && joinStep === 'counts' && !!joining.combine;
+    title = counting ? W.combineTitle : joining.stage === 'combine' || joining.stage === 'confirm' ? W.askTitle : W.waitTitle;
+    size = counting ? 'panel' : 'prompt';
     if (joining.stage === 'failed') {
       body = <FailureNotice failure={joining.failure ?? { reason: 'error' }} onReport={() => setReport(true)} onRetry={() => { void b?.joinCancel().then(() => { setFailure(null); setView(canScan() && cameraOk ? 'join-scan' : 'join-type'); return refresh(); }); }} />;
     } else if (joining.stage === 'done') {
       body = <OneJobCard actions={<Button onClick={() => { void b?.joinCancel().then(() => { setNote(W.joinedNote); setView('list'); return refresh(); }); }}>{W.done}</Button>}><OneJobText><p>{W.joinedNote}</p></OneJobText></OneJobCard>;
-    } else if (joining.stage === 'combine' && joining.combine) {
-      body = <CountsBody mine={joining.combine.mine} theirs={joining.combine.theirs} number={joining.number ?? ''} busy={busy}
+    } else if (counting) {
+      body = <CountsBody mine={joining.combine!.mine} theirs={joining.combine!.theirs} busy={busy}
         onYes={() => void doCombine()} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
-    } else if (joining.stage === 'confirm') {
-      body = <NumberAskBody number={joining.number ?? ''} busy={busy} onAdd={() => void doCombine()} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
+    } else if (joining.stage === 'combine' || joining.stage === 'confirm') {
+      const c = joining.stage === 'combine' ? joining.combine : undefined;
+      body = <NumberAskBody name={joining.hostName} number={joining.number ?? ''} network={joining.network} busy={busy}
+        onAdd={() => (c && !nothingToCombine(c.mine, c.theirs) ? setJoinStep('counts') : void doCombine())} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
     } else {
       body = <NumberWaitBody number={joining.number ?? null} onCancel={joining.stage === 'adding' ? undefined : () => void toList()} waiting={joining.stage === 'connecting' ? W.connecting : joining.stage === 'adding' ? W.finishing : W.waitUnder} />;
     }
@@ -279,7 +284,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
         onYes={() => void doAdd()} onCancel={() => void run(() => b!.addDecide(false))} />;
     } else if (hosting.stage === 'asking') {
       title = W.askTitle; size = 'prompt';
-      body = <NumberAskBody name={nameOfWho} number={hosting.number ?? ''} busy={busy}
+      body = <NumberAskBody name={nameOfWho} number={hosting.number ?? ''} network={hosting.network} busy={busy}
         onAdd={() => (hosting.combine && !nothingToCombine(hosting.combine.mine, hosting.combine.theirs) ? setHostStep('counts') : void doAdd())} onCancel={() => void run(() => b!.addDecide(false))} />;
     } else if (hosting.stage === 'waiting-agree') {
       title = W.waitTitle; size = 'prompt';
@@ -328,7 +333,11 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
         {note && <Callout compact tone="info">{note}</Callout>}
         {s.inSet && s.direct?.available && <DirectRow enabled={s.direct.enabled} busy={directBusy} onToggle={() => void toggleDirect()} />}
         {failure && <FailureNotice failure={failure} onReport={() => setReport(true)} />}
-        <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} now={now} onRemove={(d) => void startRemove(d.id)} {...(s.needsRepair ? { onRepair: openJoin } : {})} {...(cog ? { cog } : {})} />
+        <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} now={now} onRemove={(d) => void startRemove(d.id)} {...(s.needsRepair ? { onRepair: openJoin } : {})} {...(cog ? { cog } : {})}
+          {...(s.inSet && s.keepOldChats !== undefined && deviceNoun() !== 'phone' && b?.setKeepOldChats ? { hereExtra: <SwitchRow kind="old" enabled={s.keepOldChats} busy={busy} onToggle={() => void run(() => b.setKeepOldChats!(!s.keepOldChats))} /> } : {})} />
+        {s.inSet && s.cloudCaching !== undefined && b?.setCloudCaching && (
+          <section><SectionLabel className="mb-2">{switchWords.allDevices}</SectionLabel><SwitchRow kind="cache" enabled={s.cloudCaching} busy={busy} onToggle={() => void run(() => b.setCloudCaching!(!s.cloudCaching))} /></section>
+        )}
       </div>
     );
   }

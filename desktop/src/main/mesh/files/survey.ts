@@ -8,7 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES } from '../../sync-spaces/guards';
 import { CarrierGit } from './git-run';
-import { neverSyncRule, scanTree, type Issue, type TreeEntry } from './inbound';
+import { cannotTravel, neverSyncRule, scanTree, type Issue, type TreeEntry } from './inbound';
 import type { Stay } from './fetch-wire';
 
 export interface Survey {
@@ -45,7 +45,7 @@ export async function surveyFolder(root: string, o: { workDir: string; signal?: 
       const st = await fs.promises.lstat(path.join(root, rel)).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; });
       if (!st) continue;   // it vanished while looking
       // a link, or a folder that is a repository of its own, is left out of what travels (the snapshot's rule): neither counts nor stops the copy
-      if (!st.isFile()) continue;
+      if (!st.isFile() || cannotTravel(rel)) continue;   // the snapshot leaves these out too
       // secrets never leave the folder; files over the cap stay behind too (staging unstages them): neither is part of the tree that is checked
       if (neverSyncRule(rel)) { staysTotal++; if (stays.length < keep) stays.push({ path: rel, why: 'never-sync' }); continue; }
       if (st.size > MAX_SYNC_FILE_BYTES) { staysTotal++; if (stays.length < keep) stays.push({ path: rel, why: 'over-cap' }); continue; }

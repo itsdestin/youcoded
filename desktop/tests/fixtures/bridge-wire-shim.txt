@@ -523,9 +523,15 @@ mesh.restoreFromBackup#2 | mesh:restore-from-backup {"sessionId":"s","id":"i","t
 mesh.setBatteryAskShown#0 | mesh:battery-ask-shown-set {} wait 30000 | = | = | reject unsupported
 mesh.setBatteryAskShown#1 | mesh:battery-ask-shown-set {"shown":"s0"} wait 30000 | = | = | reject unsupported
 mesh.setBatteryAskShown#2 | mesh:battery-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.setCloudCaching#0 | mesh:set-cloud-caching {} wait 30000 | = | = | reject unsupported
+mesh.setCloudCaching#1 | mesh:set-cloud-caching {"on":"s0"} wait 30000 | = | = | reject unsupported
+mesh.setCloudCaching#2 | mesh:set-cloud-caching {"on":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 mesh.setDirectAskShown#0 | mesh:direct-ask-shown-set {} wait 30000 | = | = | reject unsupported
 mesh.setDirectAskShown#1 | mesh:direct-ask-shown-set {"shown":"s0"} wait 30000 | = | = | reject unsupported
 mesh.setDirectAskShown#2 | mesh:direct-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.setKeepOldChats#0 | mesh:set-keep-old-chats {} wait 30000 | = | = | reject unsupported
+mesh.setKeepOldChats#1 | mesh:set-keep-old-chats {"on":"s0"} wait 30000 | = | = | reject unsupported
+mesh.setKeepOldChats#2 | mesh:set-keep-old-chats {"on":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 mesh.staleAnswer#0 | mesh:stale-answer {} wait 30000 | = | = | reject unsupported
 mesh.staleAnswer#1 | mesh:stale-answer {"device":"s0","remove":"s1"} wait 30000 | = | = | reject unsupported
 mesh.staleAnswer#2 | mesh:stale-answer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"remove":{"raw":true}} wait 30000 | = | = | reject unsupported

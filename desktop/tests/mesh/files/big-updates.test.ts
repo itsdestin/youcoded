@@ -27,4 +27,14 @@ describe('more new files than one transfer can carry', () => {
     for (let i = 0; i < 8; i++) expect(w.read('B', `a${i}.bin`)).toBe(w.read('A', `a${i}.bin`));
     expect(w.read('A', 'mine.txt')).toBe('kept\n');
   }, 600_000);
+
+  it('never take along a file that grew over the size limit in the same save', async () => {
+    const w = new FilesWorld(['A', 'B'], { extra: { maxBundleBytes: MB }, maxFileBytes: 300 * 1024 }); await w.all();
+    w.write('A', 'grow.bin', 'small\n'); await w.quiesce();
+    w.write('A', 'grow.bin', randomBytes(400 * 1024).toString('base64'));
+    for (let i = 0; i < 6; i++) w.write('A', `z${i}.bin`, randomBytes(150 * 1024).toString('base64'));
+    await w.quiesce();
+    for (let i = 0; i < 6; i++) expect(w.read('B', `z${i}.bin`)).toBe(w.read('A', `z${i}.bin`));
+    expect([null, 'small\n']).toContain(w.read('B', 'grow.bin'));
+  }, 600_000);
 });

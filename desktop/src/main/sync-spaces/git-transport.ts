@@ -187,7 +187,7 @@ export class GitTransport implements SyncTransport {
   private readonly extraIgnores: string[];
   /** Mesh project files only: links and nested repositories are kept out of the history, so they never stop everything else (the other devices refuse an update that holds one). `repositories`: the folders already
    *  left out, which stay out while they are still repositories even once files arriving from another device put entries under them. The GitHub path leaves this off. */
-  private readonly leaveOut?: { repositories: () => string[] };
+  private readonly leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean };
   /** The two-way GitHub sync only: a folder the Mesh had taken over gets its older history back before this touches it. */
   private readonly takeBack: boolean;
   /** What the last push left out (only with `leaveOut`). */
@@ -196,7 +196,7 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[] }; takeBackFromMesh?: boolean; commitBytes?: number }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean }; takeBackFromMesh?: boolean; commitBytes?: number }) {
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
@@ -286,10 +286,10 @@ export class GitTransport implements SyncTransport {
     if (r.tokenUsed && r.code !== 0 && classifyGitAuthFailure(r.stderr, true)) { try { this.onAuthRejected?.(); } catch { /* benign: dropping a remembered token must never fail a sync */ } }
   }
 
-  private async git(space: SyncSpace, args: string[]): Promise<ExecResult> {
+  private async git(space: SyncSpace, args: string[], extraEnv: Record<string, string> = {}): Promise<ExecResult> {
     // GIT_LITERAL_PATHSPECS: every path we pass is a real file name. Without it ":x" or
     // "f[1].md" is read as pathspec magic, and a reset can miss an over-cap file.
-    const baseEnv = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root, GIT_LITERAL_PATHSPECS: '1', ...(this.leaveOut ? { LC_ALL: 'C' } : {}) };
+    const baseEnv = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root, GIT_LITERAL_PATHSPECS: '1', ...(this.leaveOut ? { LC_ALL: 'C' } : {}), ...extraEnv };
     // Refuse a sync folder this app did not create BEFORE git reads anything from it.
     await this.ensureTrusted(space);
     const token = this.getAuthToken ? await this.getAuthToken().catch(() => null) : null;
@@ -508,21 +508,42 @@ export class GitTransport implements SyncTransport {
    * photos would be an update too big to ever send (mesh/files/project.ts stepToward).
    */
   private async commitInSteps(space: SyncSpace, message: string, limit: number): Promise<void> {
-    const staged = (await this.git(space, ['diff', '--cached', '--no-renames', '--name-only', '-z'])).stdout.split('\0').filter(Boolean);
-    const sizes = await mapLimit(staged, 16, async (rel) => {
-      try { return (await fs.promises.lstat(path.join(space.root, rel))).size; } catch { return 0; /* a removal */ }
+    const raw = (await this.git(space, ['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '-z'])).stdout.split('\0');
+    const staged: Array<{ rel: string; mode: string; oid: string }> = [];
+    for (let i = 0; i + 1 < raw.length; i += 2) { const [, mode, , oid] = raw[i].split(' '); staged.push({ rel: raw[i + 1], mode, oid }); }
+    const sizes = await mapLimit(staged, 16, async (f) => {
+      try { return (await fs.promises.lstat(path.join(space.root, f.rel))).size; } catch { return 0; /* a removal */ }
     });
-    const steps: string[][] = [[]];
+    const steps: (typeof staged)[] = [[]];
     let bytes = 0; let chars = 0;
     for (let i = 0; i < staged.length; i++) {
       // (names are passed on the command line, which Windows limits to about 32,000 characters)
-      if (steps[steps.length - 1].length && (bytes + sizes[i] > limit || chars + staged[i].length > 20_000)) { steps.push([]); bytes = 0; chars = 0; }
-      steps[steps.length - 1].push(staged[i]); bytes += sizes[i]; chars += staged[i].length + 3;
+      if (steps[steps.length - 1].length && (bytes + sizes[i] > limit || chars + staged[i].rel.length > 16_000)) { steps.push([]); bytes = 0; chars = 0; }
+      steps[steps.length - 1].push(staged[i]); bytes += sizes[i]; chars += staged[i].rel.length + 80;
     }
-    for (const step of steps.slice(0, -1)) {
-      const c = await this.git(space, ['commit', '-q', '-m', message, '--', ...step]);
+    if (steps.length < 2) return;
+    // WHY a second index and not `git commit -- names`: that re-reads the folder, and would put back a file this save had just taken out
+    const env = { GIT_INDEX_FILE: path.join(this.gitDir(space), `youcoded-steps-${process.pid}`) };
+    const run = async (args: string[]): Promise<string> => {
+      const c = await this.git(space, args, env);
       this.assertLocalOk(space, 'commit', c, isCommitBenign);
-      if (c.code !== 0 && isLockContended(c)) return;
+      return c.stdout.trim();
+    };
+    try {
+      const head = await this.git(space, ['rev-parse', '-q', '--verify', 'HEAD']);
+      let parent = head.code === 0 ? head.stdout.trim() : '';
+      await run(['read-tree', parent || '--empty']);
+      for (const step of steps.slice(0, -1)) {
+        const gone = step.filter((f) => /^0+$/.test(f.oid)).map((f) => f.rel);
+        const put = step.filter((f) => !/^0+$/.test(f.oid)).flatMap((f) => ['--cacheinfo', `${f.mode},${f.oid},${f.rel}`]);
+        if (gone.length) await run(['update-index', '--force-remove', '--', ...gone]);
+        if (put.length) await run(['update-index', '--add', ...put]);
+        const tree = await run(['write-tree']);
+        parent = await run(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', message]);
+        await run(['update-ref', 'HEAD', parent]);
+      }
+    } finally {
+      await fs.promises.rm(env.GIT_INDEX_FILE, { force: true });
     }
   }
 
@@ -948,7 +969,9 @@ export class GitTransport implements SyncTransport {
     const known: string[] = [];
     for (const dir of this.leaveOut!.repositories()) if (await fs.promises.lstat(path.join(space.root, dir, '.git')).then(() => true, () => false /* benign: no longer a repository */)) known.push(dir);
     const repos = [...new Set([...found, ...known])];
-    if (repos.length) await fs.promises.writeFile(file, [...base, ...repos.map((r) => `${excludeLineFor(r)}/`)].join('\n') + '\n');
+    // WHY here and not after the add: git itself refuses some of these names ("git~1"), which fails the whole add; and the other devices refuse an update that holds one
+    const unsafe = others.stdout.split('\0').filter((p) => p && !p.endsWith('/') && this.leaveOut!.unsafe?.(p));
+    if (repos.length || unsafe.length) await fs.promises.writeFile(file, [...base, ...repos.map((r) => `${excludeLineFor(r)}/`), ...unsafe.map(excludeLineFor)].join('\n') + '\n');
     return repos;
   }
 

@@ -77,6 +77,8 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_MAKE_SUPER_HOST, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.makeSuperHost(), OFF) }),
   defineChannel({ name: IPC.MESH_REMOVE_SUPER_HOST, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.stopSuperHost(), OFF) }),
   defineChannel({ name: IPC.MESH_DIRECT_SET, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.directSet(req?.enabled === true), { enabled: false, available: false }) }),
+  defineChannel({ name: IPC.MESH_SET_CLOUD_CACHING, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.setCloudCaching(req?.on === true), OFF) }),
+  defineChannel({ name: IPC.MESH_SET_KEEP_OLD_CHATS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.setKeepOldChats(req?.on === true), OFF) }),
   // Windows and macOS only: nothing listens until the person has answered the network-access window once. Window-only; with the Mesh off the answer is `shown: false` and nothing is saved.
   defineChannel({ name: IPC.MESH_DIRECT_ASK_SHOWN, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.directAskShown(), { shown: false }) }),
   defineChannel({ name: IPC.MESH_DIRECT_ASK_SHOWN_SET, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.setDirectAskShown(req?.shown !== false), { shown: false }) }),
