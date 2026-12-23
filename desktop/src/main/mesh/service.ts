@@ -30,6 +30,7 @@
 // (meeting-client.ts). The older openPairing() / joinStart() / hostPairingMessage() / joinMessage() surface stays as the DIRECT
 // test carrier (unit tests and the rig's hostile-pipe case move the bytes themselves).
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
+import { StoreError } from './store/errors';
 import { holdsSame } from './side-files/place';
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
@@ -543,7 +544,7 @@ export class MeshService {
         await l.sendDurable({ group: GROUP_ROSTER, kind: KIND_ROSTER, body: rosterBody(entries), wide: false, optional: false });
       },
       caughtUp: async () => (await this.#link?.caughtUp(GROUP_ROSTER)) === true,
-      quiesce: async () => { this.#switching = true; this.#stopped = true; await this.shutdownLive(); },
+      quiesce: async () => { this.holdReaders(); this.#switching = true; this.#stopped = true; await this.shutdownLive(); },
       restartLive: () => this.restartLive(),
       later: (fn, ms) => { const t = setTimeout(() => { if (!this.#halted && (!this.#stopped || this.#switching)) fn(); }, ms); t.unref?.(); },
       crash: o.joinCrash,
@@ -603,6 +604,7 @@ export class MeshService {
     // WHY: once stopped for good, a retry that a set switch scheduled before must not run (a stopped service is a dead process: it writes nothing more)
     this.#halted = true;
     await this.shutdownLive();
+    this.releaseReaders();
   }
   /** Everything stop() does after setting the flag; also the first half of a set switch (restartLive). */
   private async shutdownLive(): Promise<void> {
@@ -647,7 +649,16 @@ export class MeshService {
    * A set switch finished on disk (join-sets.ts): forget every part of the old set and go live on the new one. The folders of the chat store, the replicator and the chat
    * feed are NOT touched: they hold the user's chats and are the same on both sides of the switch.
    */
-  private async restartLive(): Promise<void> {
+  /** Set while the store is put away to be opened again; readers wait for it. */
+  #restarting: Promise<void> | null = null;
+  #reopened: (() => void) | null = null;
+  private holdReaders(): void { this.#restarting ??= new Promise<void>((done) => { this.#reopened = done; }); }
+  private releaseReaders(): void { this.#reopened?.(); this.#reopened = null; this.#restarting = null; }
+  private restartLive(): Promise<void> {
+    this.holdReaders();
+    return this.restartNow().finally(() => this.releaseReaders());
+  }
+  private async restartNow(): Promise<void> {
     this.#stopped = true;
     await this.shutdownLive();
     // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
@@ -2719,7 +2730,19 @@ export class MeshService {
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
   /** True while the chat store and replicator run (a device that just left its set, or has none, has no store running: its chat list is empty here, never an error). */
   chatsReady(): boolean { return !!this.#rep && !!this.#repStore; }
-  async chats(only?: string): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return this.withoutHelperCopies((await listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }, only)).filter((r) => !this.#foldedStrays.has(r.chatId) || this.#chatFile.has(r.chatId))); }
+  async chats(only?: string): Promise<ChatRow[]> {
+    for (let tried = 0; ; tried++) {
+      const store = this.#repStore;
+      try { return await this.chatsNow(only); }
+      catch (e) {
+        // WHY asked again: a change of group puts the store away under a read that is running. Only then is the restart waited for (code inside a restart that reads the list must not wait for itself).
+        if (tried >= 3 || !(e instanceof StoreError && e.code === 'closed') || (!this.#restarting && this.#repStore === store)) throw e;
+        // (bounded: a switch whose saving keeps failing must not leave the list waiting for ever)
+        await Promise.race([this.#restarting, new Promise<void>((done) => { setTimeout(done, 20_000).unref?.(); })]);
+      }
+    }
+  }
+  private async chatsNow(only?: string): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return this.withoutHelperCopies((await listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }, only)).filter((r) => !this.#foldedStrays.has(r.chatId) || this.#chatFile.has(r.chatId))); }
   /** WHY: earlier versions copied each helper of a YouCoded chat as a chat of its own. They are left out of the list by what their first line says (the same answer on every device that holds it); nothing is deleted. */
   readonly #helperCopies = new Map<string, boolean>();
   private async withoutHelperCopies(rows: ChatRow[]): Promise<ChatRow[]> {

@@ -133,3 +133,20 @@ describe('the note arrives before the relay has been told', () => {
     } finally { await W.close(); await gate.close(); }
   }, 240_000);
 });
+
+describe('the chat list while a device changes group', () => {
+  it('can be read the whole time: it never fails because the old group is being put away', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'B']) await W.boot(n);
+    await W.makeSet('A'); await W.makeSet('B');
+    for (let i = 1; i <= 8; i++) await makeChat(W, i % 2 ? 'A' : 'B', i);
+    await sleep(1500);
+    const errors: string[] = []; let reading = true;
+    const read = async (n: string): Promise<void> => { while (reading) { await W.get(n).chats().catch((e: unknown) => { errors.push(`${n} ${String(e)}`); }); await sleep(1); } };
+    const readers = [read('A'), read('B'), read('A'), read('B')];
+    await W.pair('B', 'A');
+    await merged(['A', 'B'], await W.setIdOf('B'));
+    reading = false; await Promise.all(readers);
+    expect(errors.slice(0, 3)).toEqual([]);
+  }, 300_000);
+});
