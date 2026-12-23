@@ -2010,7 +2010,8 @@ export class MeshService {
    * WHY: after a restart the feed can be on a shorter file than the chat's own newest (nothing is open to say which), and handing that over would drop every turn after it.
    */
   private async handOverCopy(chat: string): Promise<{ v: string; lines: number; hash: string } | null> {
-    const fed = await this.finalTranscriptOf(chat);
+    // WHY not the followed file while the session here is an old one (it would not end, or began before the chat went elsewhere): its lines are a side copy, and handing them over put them in the main chat's place, over newer messages
+    const fed = this.#oldSession.has(chat) ? null : await this.finalTranscriptOf(chat);
     const rep = this.#rep; const store = this.#repStore; if (!rep || !store) return fed;
     const d = await this.hostChange.decision(chat); const entry = d.versions[d.main]?.hostEntry;
     const named = entry ? await this.hostChange.named(chat, entry) : undefined;

@@ -210,7 +210,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     // Claude Code writes a fresh file that starts as a copy of the resumed one; the built-in assistant goes on writing the one it read
     const fresh = native ? from : path.join(path.dirname(from), `${randomUUID()}.jsonl`); const sid = path.basename(fresh, '.jsonl');
     if (!native) fs.writeFileSync(fresh, Buffer.concat([fs.readFileSync(from), cc.title(), ...['mode', 'permission-mode'].map((t) => nl({ type: t, sessionId: sid }))]));
-    Object.assign(app[d], { file: fresh, open: true, replying: false, tab: 'run', wants: true }); extra.delete(d);
+    Object.assign(app[d], { file: fresh, open: true, replying: false, tab: 'run', wants: true, wasStuck: false }); extra.delete(d);
     trace?.(`    ${d} resumes ${path.basename(from).slice(0, 6)} [${given(d, from).join('')}] into ${path.basename(fresh).slice(0, 6)}; files: ${chatFiles(d).map((f) => `${path.basename(f).slice(0, 6)}=${marksOf(fs.readFileSync(f, 'utf8')).join('')}`).join(' ')}`);
     W.clock.jump(1_000);   // (starting the program takes a moment: without it the file's takeover and its session start share one instant on this clock)
     // said AS that device, as its own app says it: the mesh only follows the new file for a chat open on the device it is told on
@@ -257,7 +257,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const fault = a?.fault;
       if (fault === 'slow-exit') { a.fault = null; a.closing = true; await vsleep(20_000 + 50_000 * (n % 2)); if (a.open && file) { await lastWords(d, file); await dev[d].svc.chatFeedPoke(); } a.closing = false; }
       // (a copy left open from pairing is not the chat's program: what it holds is that device's own version)
-      const spare = extra.has(d);
+      // (nor is a program that would not end when told: what it holds is a side copy)
+      const spare = extra.has(d) || !!a?.wasStuck;
       emptied(d);
       if (file && !spare) exited = { d, marks: given(d, file) };
       if (fault === 'late-write' && file) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
@@ -395,7 +396,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       for (const m of inMain) if (!main.has(m) && !((cut || everCut) && unclosed.has(m))) breaksNow('left-main', `${m} was in the main chat and is no longer: ${shown}`);
       if (!cut) for (const m of written.slice(judgedFrom)) if (!main.has(m.id) && !afterExit.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'closing-lines-left-behind' : 'not-in-main', `${m.id}, nothing was ever cut off, yet: ${shown}`);
       // (a program started before the chat went elsewhere and came back does not know the turns written there)
-      if (app[d].open && host === d && app[d].file && !(extra.has(d) && held(d))) { const has = new Set(given(d, app[d].file!)); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
+      if (app[d].open && host === d && app[d].file && !(extra.has(d) && held(d)) && !(app[d].wasStuck && held(d))) { const has = new Set(given(d, app[d].file!)); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
       // (a session that WILL not end cannot be helped: what is promised then is that nothing is taken and it takes no new messages)
       if (app[d].open && host && host !== d && app[d].fault === 'old-stuck' && !held(d)) breaksNow('stuck-session-takes-messages', `${d} cannot end its old session and still lets messages into it`);
       if (app[d].open && host && host !== d && app[d].fault !== 'old-stuck' && !(extra.has(d) && held(d))) breaksNow('runs-what-it-does-not-own', `${d} runs the chat, its list says ${host} owns it`);
@@ -489,10 +490,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       // (a move that could not start there has still handed the chat over: the new device keeps it)
       // (the device that gave it may not be the first found running it: an offline one can still hold an old session)
       const gave = !!claim && !!owner && online(owner) && claim.aware.has(owner);
-      if ((ok || (r as { reason?: string }).reason === 'cannot-start') && claim && (!holder || claim.aware.has(holder) || gave)) claim = null;
+      // (a move to a device whose own old program will not end hands the chat over and then answers "error": the person's later press all the same)
+      if ((ok || (r as { reason?: string }).reason === 'cannot-start' || app[to].fault === 'old-stuck') && claim && (!holder || claim.aware.has(holder) || gave)) claim = null;
       if (!(r instanceof Error) && !ok) unnamed(`the move to ${to} asked on ${by}`, (r as { reason?: string }).reason, s.fault);
       const unanswered = !!muted && !(r instanceof Error) && (r as { reason?: string }).reason === 'no-answer';
-      told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to), went: (r as { reason?: string }).reason === 'cannot-start' };
+      told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to), went: (r as { reason?: string }).reason === 'cannot-start' || app[to].fault === 'old-stuck' };
       trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r)}`);
       return;
     }
