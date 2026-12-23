@@ -4,13 +4,14 @@
 //     deadline once the service answers "still working" (or stays unanswered for many asks after it);
 //   - failed/cancelled/expired still count as "may have been charged": nothing says no money was billed;
 //   - completed: download -> AI label -> files index -> settle; a dead app's jobs are adopted by the next.
+//     A finished video is paid for: fetching it is retried for hours, and only a refusal or that window ends it.
 // Every ending is written to the files index so a restart can still draw the card.
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import type { MediaJobFact, MediaJobReason, MediaServiceKey } from '../../shared/media-types';
 import type { Job, MediaLedger } from './ledger';
 import type { LabelKind, LabelResult } from './label';
-import { MediaAbortError } from './errors';
+import { MediaAbortError, MediaProviderError } from './errors';
 import type { VideoJob, VideoPollOptions, VideoPollResult, VideoProvider } from './types';
 
 /** The ledger's `Job` names only the first fields; the rest ride along in the JSON. */
@@ -24,6 +25,8 @@ export interface VideoJobRow {
   /** The maker as shown on the file ("Google Veo 3.1 Lite") and who is paid. */
   maker: string; service: MediaServiceKey;
   startedAt: number;
+  /** Set once the service says it finished (kept, so a restart still knows). */
+  done?: { costUsd: number; costComputed: boolean };
 }
 
 export interface VideoFileExtras { durationSec?: number; jobState?: 'failed' | 'unconfirmed'; jobReason?: MediaJobReason; chargeId?: string; service?: MediaServiceKey; jobDetail?: string }
@@ -44,7 +47,8 @@ export interface MediaJobsDeps {
 const BASE_DELAY_MS = 5_000;
 const MAX_DELAY_MS = 60_000;
 const DEADLINE_MS = 30 * 60_000;
-const MAX_DOWNLOAD_TRIES = 3;
+// Failed attempts to fetch a finished video. Counted, not timed, so sleep does not use them up: about 6 awake hours.
+const MAX_DOWNLOAD_TRIES = 360;
 // Past the deadline, this many asks in a row with no answer end the job: about 30 awake minutes at the slowest pace.
 const LATE_UNANSWERED_ASKS = 30;
 // A service that never answers would otherwise hold its job past the deadline.
@@ -229,8 +233,13 @@ export class MediaJobs {
       }
       if (j.stopped) return;
       switch (r.state) {
-        case 'completed': return await this.complete(j, r);
+        case 'completed': return await this.download(j, r);
         case 'failed': case 'cancelled': case 'expired': return await this.finish(j, r.state, r.error);
+      }
+      // Finished already: nothing but a refusal or the retry window may end it.
+      if (row.done) {
+        if (r.state === 'unknown' && r.permanent) return await this.unsaved(j);
+        return await this.retryDownload(j, r.error);
       }
       // Deadline checked only after asking: a video finished while the app was closed must still download.
       const late = this.now() - j.since > this.deadline;
@@ -266,7 +275,11 @@ export class MediaJobs {
     const { row } = j;
     const key = await this.d.keyForRow(row.account);
     if (!key) return await this.finish(j, 'lost');
-    const cost = r.costUsd ?? row.estimate;
+    if (!row.done) {
+      row.done = { costUsd: r.costUsd ?? row.estimate, costComputed: r.costComputed ?? false };
+      await this.d.ledger.putJob(row.chatKey, row as unknown as Omit<Job, 'owner'>).catch((e) => this.log('WARN', 'media: could not note that a video is finished', { error: String(e) }));
+    }
+    const cost = r.costUsd ?? row.done.costUsd;
     const madeAt = new Date(this.now()).toISOString();
     let file = '', name = '';
     try {
@@ -297,12 +310,8 @@ export class MediaJobs {
     } catch (e) {
       if (file) await fs.rm(file, { force: true }).catch(() => {}); // benign: deleting a half-written file; a leftover is harmless
       if (j.stopped || this.disposed) return;
-      j.downloadTries++;
-      this.log('WARN', 'media: video download failed', { id: row.id, tries: j.downloadTries, error: String((e as Error)?.message ?? e) });
-      if (j.downloadTries < MAX_DOWNLOAD_TRIES) { j.nextAt = this.now() + Math.min(this.max, this.base * 2 ** j.downloadTries); return; }
-      // It finished, so it was billed: settle even though saving failed.
-      await this.d.ledger.settle(row.chatKey, row.chargeId, cost).catch((er) => this.log('WARN', 'media: could not settle a charge', { error: String(er) }));
-      return await this.end(j, { state: 'failed', reason: 'download' }, { jobState: 'failed' });
+      if (e instanceof MediaProviderError && e.permanent) return await this.unsaved(j);
+      return await this.retryDownload(j, String((e as Error)?.message ?? e));
     }
     // Stop may have arrived with the last bytes.
     if (j.stopped) { await fs.rm(file, { force: true }).catch(() => {}); return; } // benign: deleting a half-written file; a leftover is harmless
@@ -310,7 +319,19 @@ export class MediaJobs {
     return await this.finishSaved(j);
   }
 
-  private async complete(j: Live, r: VideoPollResult): Promise<void> { return this.download(j, r); }
+  private async retryDownload(j: Live, why?: string): Promise<void> {
+    j.downloadTries++;
+    this.log('WARN', 'media: video download failed', { id: j.row.id, tries: j.downloadTries, error: why });
+    if (j.downloadTries >= MAX_DOWNLOAD_TRIES) return await this.unsaved(j);
+    j.nextAt = this.now() + Math.min(this.max, this.base * 2 ** j.downloadTries);
+  }
+
+  /** It finished, so it was billed: settle even though saving failed. */
+  private async unsaved(j: Live): Promise<void> {
+    const { row } = j;
+    await this.d.ledger.settle(row.chatKey, row.chargeId, row.done?.costUsd ?? row.estimate).catch((e) => this.log('WARN', 'media: could not settle a charge', { error: String(e) }));
+    await this.end(j, { state: 'failed', reason: 'download' }, { jobState: 'failed' });
+  }
 
   /** Each step retries alone: the video is saved and paid, never download it again. */
   private async finishSaved(j: Live): Promise<void> {

@@ -235,6 +235,11 @@ describe('downloadVideo', () => {
     expect(loop).toHaveBeenCalledTimes(4); // first request + 3 hops, then refuses
     expect(fs.readdirSync(dir)).toEqual(['a.mp4']);
   });
+  it('says when a refusal is permanent, so the poller knows to stop asking', async () => {
+    const at = async (status: number) => (await fails(downloadVideo(orJob, path.join(tmpDir(), 'p.mp4'), { ...opts, fetch: (async () => new Response('no', { status })) as any }))).permanent;
+    expect([await at(401), await at(404), await at(410)]).toEqual([true, true, true]);
+    expect([await at(429), await at(503)]).toEqual([false, false]);
+  });
   it('removes a stale .part before writing, so an old partial can never be mistaken for this download', async () => {
     const dir = tmpDir(); const dest = path.join(dir, 's.mp4');
     fs.writeFileSync(`${dest}.part`, 'OLD-PARTIAL-DATA-THAT-IS-LONG');

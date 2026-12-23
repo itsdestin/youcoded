@@ -7,7 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { MediaJobs, type VideoJobRow, type MediaJobsDeps } from '../src/main/media/jobs';
 import { MediaLedger } from '../src/main/media/ledger';
-import { MediaAbortError } from '../src/main/media/errors';
+import { MediaAbortError, MediaProviderError } from '../src/main/media/errors';
 import type { MediaJobFact } from '../src/shared/media-types';
 import type { VideoPollResult } from '../src/main/media/types';
 
@@ -203,15 +203,49 @@ describe('completed: download, label, record, settle', () => {
     expect(last()).toBeUndefined(); // done: the fact is dropped, the card reads the file record
     expect(charges.get('ch_1')!.state).toBe('settled');
   });
-  it('a download that keeps failing ends as "could not be saved", the charge settled (it was billed), and leaves no stray file', async () => {
+  const finished = { state: 'completed' as const, costUsd: 0.4, costComputed: false };
+  // WHY whole minutes per step: the window is hours of back-off, far too many one-second steps.
+  const minutes = async (n: number) => { for (let i = 0; i < n; i++) { await vi.advanceTimersByTimeAsync(60_000); await whenIdle(); } };
+
+  it('download trouble is retried for hours before it ends as "could not be saved", settled (it was billed), with no stray file', async () => {
     downloadFn.mockRejectedValue(new Error('network'));
-    polls = Array.from({ length: 6 }, () => ({ state: 'completed' as const, costUsd: 0.4, costComputed: false }));
+    pollFn.mockResolvedValue(finished);
     await jobs.start(row());
     await advance(10 * 60_000);
+    expect(charges.get('ch_1')!.state).toBe('sent'); // still being made, as far as the card shows
+    expect(last()).toMatchObject({ state: 'making' });
+    expect([...jobsInLedger.keys()]).toEqual(['m_0123456789abcdef']);
+    await minutes(8 * 60);
     expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
     expect(files['m_0123456789abcdef']).toMatchObject({ jobState: 'failed', jobReason: 'download' });
     expect(await fs.readdir(dir)).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it('a permanent refusal of the download ends at once', async () => {
+    downloadFn.mockRejectedValue(new MediaProviderError('unknown', 'gone', 'HTTP 404', undefined, true));
+    pollFn.mockResolvedValue(finished);
+    await jobs.start(row());
+    await advance(6_000);
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
+    expect(files['m_0123456789abcdef']).toMatchObject({ jobState: 'failed', jobReason: 'download' });
+  });
+  it('after a restart, a video known to be finished outlasts a long time without a network', async () => {
+    downloadFn.mockRejectedValue(new Error('network'));
+    pollFn.mockResolvedValue(finished);
+    await jobs.start(row());
+    await advance(6_000);
+    orphans.push({ ...jobsInLedger.get('m_0123456789abcdef'), owner: { instanceId: 'dead', pid: 1, startedAt: 0 } });
+    jobs.dispose();
+    jobs = new MediaJobs(makeDeps());
+    pollFn.mockResolvedValue({ state: 'unknown', error: 'network' });
+    await jobs.adopt();
+    await minutes(3 * 60);
+    expect(charges.get('ch_1')!.state).toBe('sent');
+    pollFn.mockResolvedValue(finished);
+    downloadFn.mockImplementation(async (_j: any, dest: string) => { await fs.writeFile(dest, 'mp4bytes'); return { bytes: 8 }; });
+    await minutes(2);
+    expect(files['m_0123456789abcdef']).toMatchObject({ kind: 'video', name: '2026-12-13 ocean loop.mp4' });
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
   });
   it('a download that fails once is tried again on the next round', async () => {
     downloadFn.mockRejectedValueOnce(new Error('blip'));

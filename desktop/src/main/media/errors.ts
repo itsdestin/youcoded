@@ -9,6 +9,8 @@ export class MediaProviderError extends Error {
     /** The service's status and words. Never contains the key. */
     readonly serviceDetail: string,
     readonly billingUrl?: string,
+    /** Asking again cannot help (a free GET that was refused). */
+    readonly permanent = false,
   ) {
     super(message);
     this.name = 'MediaProviderError';
