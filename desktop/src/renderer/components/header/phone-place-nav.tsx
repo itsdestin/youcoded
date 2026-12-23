@@ -19,7 +19,7 @@ export function usePhonePlaces(): boolean {
 
 /** The menu's head for a place: the title where the menu has its logo and the ✕ at right, back to the chat. A screen
  *  with steps of its own (Games: a game, then the list) passes onBack and gets Settings' ‹ before the title. */
-export function PhonePlaceTop({ title, onClose, onBack, extra }: { title: React.ReactNode; onClose: () => void; onBack?: () => void; extra?: React.ReactNode }) {
+export function PhonePlaceTop({ title, onClose, onBack, extra, hideClose = false }: { title: React.ReactNode; onClose: () => void; onBack?: () => void; extra?: React.ReactNode; hideClose?: boolean }) {
   const noChatYet = usePhoneNoChatYet();
   return (
     <div className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2 select-none">
@@ -32,7 +32,7 @@ export function PhonePlaceTop({ title, onClose, onBack, extra }: { title: React.
       <div className="flex items-center gap-1.5 shrink-0">
         {extra}
         {/* Hidden until the first chat exists: there is nothing to go back to. */}
-        {!noChatYet && <CloseButton onClick={onClose} label="Back to chat" />}
+        {!noChatYet && !hideClose && <CloseButton onClick={onClose} label="Back to chat" />}
       </div>
     </div>
   );

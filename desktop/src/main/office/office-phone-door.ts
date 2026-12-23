@@ -39,6 +39,42 @@ const PHONE_SCRIPT = `(function(){
   function find(w){ try { var a=(w.Asc&&w.Asc.editor)||w.editor; if(a&&a.asc_registerCallback) return a; for(var i=0;i<w.frames.length;i++){var r=find(w.frames[i]); if(r) return r;} } catch(e){} return null; }
   window.addEventListener('message',function(e){ var t=e.data&&e.data.type; if(e.source!==window.parent||(t!=='yc:office-journal'&&t!=='yc:office-save')) return;
     var a=find(window); if(a&&a.asc_closeCellEditor) try{a.asc_closeCellEditor();}catch(x){} });
+  /* Documents: YouCoded's own formatting bar. sdkjs reports what is under the caret through callbacks. */
+  var fmt={}, sent='', wired=null;
+  function hex(c){ function h(v){ return ('0'+v.toString(16)).slice(-2); } return c&&!(c.get_auto&&c.get_auto())&&c.get_r?'#'+h(c.get_r())+h(c.get_g())+h(c.get_b()):'#000000'; }
+  function tell(){ var j=JSON.stringify(fmt); if(j!==sent){ sent=j; window.parent.postMessage({type:'yc:phone-state',format:fmt},'*'); } }
+  function wire(a){ if(wired===a||!a.put_TextPrFontSize||!a.put_Style) return; wired=a;
+    function on(name,f){ a.asc_registerCallback(name,function(v,w){ try{ f(v,w); }catch(x){} tell(); }); }
+    on('asc_onFontSize',function(v){ fmt.size=v>0?v:undefined; });
+    on('asc_onFontFamily',function(v){ fmt.font=(v&&v.get_Name&&v.get_Name())||undefined; });
+    on('asc_onParaStyleName',function(v){ fmt.style=v||'Normal'; });
+    on('asc_onStrikeout',function(v){ fmt.strike=!!v; });
+    on('asc_onVerticalAlign',function(v){ fmt.baseline=v||0; });
+    on('asc_onPrAlign',function(v){ fmt.align=v; });
+    on('asc_onParaSpacingLine',function(v){ fmt.spacing=v&&v.get_LineRule&&v.get_LineRule()===1?Math.round(v.get_Line()*100)/100:undefined; });
+    on('asc_onTextColor',function(v){ fmt.color=hex(v); });
+    on('asc_onCanCopyCut',function(v){ fmt.selected=!!v; });
+    tell(); }
+  function rgb(h){ return [parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)]; }
+  var HEX=/^#[0-9a-f]{6}$/i;
+  window.addEventListener('message',function(e){ var d=e.data; if(e.source!==window.parent||!d||d.type!=='yc:phone-format') return; var a=wired, v=d.value; if(!a) return;
+    try { switch(d.op){
+      case 'size': if(v>0&&v<=300) a.put_TextPrFontSize(v); break;
+      case 'font': a.put_TextPrFontName(String(v)); break;
+      case 'style': a.put_Style(String(v)); break;
+      case 'strike': a.put_TextPrStrikeout(!!v); break;
+      case 'baseline': a.put_TextPrBaseline(v===1||v===2?v:0); break;
+      case 'align': a.put_PrAlign(3); break;
+      case 'indent': a.IncreaseIndent(); break;
+      case 'outdent': a.DecreaseIndent(); break;
+      case 'spacing': if(v>0&&v<=10) a.put_PrLineSpacing(1,v); break;
+      case 'clear': a.ClearFormating(); break;
+      case 'color': if(HEX.test(v)){ var c=rgb(v), w=window.__ycEditorWindow&&window.__ycEditorWindow(); a.put_TextColor(w.AscCommon.CreateAscColorCustom(c[0],c[1],c[2])); } break;
+      /* The second call leaves marker mode, where the next touch would paint. */
+      case 'highlight': if(v===null) a.SetMarkerFormat(true,false); else if(HEX.test(v)){ var m=rgb(v); a.SetMarkerFormat(true,true,m[0],m[1],m[2]); } a.SetMarkerFormat(false); break;
+      case 'focus': if(a.asc_enableKeyEvents) a.asc_enableKeyEvents(true); break;
+    } } catch(x) { console.warn('[yc-phone] '+d.op+' failed: '+x); } });
+  setInterval(function(){ var a=find(window); if(a) wire(a); },400);
   var n=0, timer=setInterval(function(){ var a=find(window); if(++n>400) clearInterval(timer);
     if(!window.__ycDrawn||!a) return; clearInterval(timer);
     /* yc-bridge fits the page twice in the first second; rewrapping before that keeps its small zoom. */

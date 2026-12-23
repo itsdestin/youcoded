@@ -23,7 +23,7 @@ import { fileTypeGroup, fileTypeLabel } from '../../../../shared/artifacts/categ
 import type { FileTypeGroup } from '../../../../shared/artifacts/categorization';
 import { ProjectDetailOverlay } from '../ProjectDetailOverlay';
 import {
-  TOOL_BTN_ACCENT, TOOL_BTN_NEUTRAL, PencilIcon, CheckIcon, FolderIcon, LinkIcon, ExternalLinkIcon, DownloadIcon,
+  TOOL_BTN_ACCENT, TOOL_BTN_NEUTRAL, PencilIcon, CheckIcon, FolderIcon, LinkIcon, ExternalLinkIcon, DownloadIcon, SaveIcon,
 } from '../detail-tool-icons';
 
 // Compact relative time for the meta strip.
@@ -31,6 +31,9 @@ import { formatRelativeTime as relTime } from '../../../utils/format-time';
 import { getCapabilities, isRemoteMode } from '../../../platform';
 import { downloadFile } from '../../artifact-views/download-file';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
+import { usePhoneLayout } from '../../../hooks/use-phone-layout';
+import { PhoneFilePage } from '../PhoneFilePage';
+import { Button } from '../../ui';
 
 // Internal files are relative to the project.
 function artifactAbsPath(projectPath: string, a: ArtifactRecord): string {
@@ -1087,6 +1090,77 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     </>
   );
 
+  const phone = usePhoneLayout();
+  const [saving, setSaving] = useState(false);
+  const save = async (): Promise<boolean> => {
+    setSaving(true);
+    try { return (await viewRef.current?.saveEdit()) ?? true; } finally { setSaving(false); }
+  };
+  const viewer = (
+    <ActiveArtifactView
+      ref={viewRef}
+      artifact={artifact}
+      content={content}
+      contentInfo={contentInfo}
+      contentState={contentState}
+      onRetryRead={retryRead}
+      projectRoot={project.path}
+      projectId={project.id}
+      projectName={project.name}
+      sessionId="project-view"
+      onContentChange={setContent}
+      onDiskRead={applyDiskRead}
+      onEditStateChange={setEditState}
+      onCommentsStateChange={setCommentsState}
+      // Ask Your Assistant leaves Projects for the chat.
+      commentsActionsInPane={askInPane}
+    />
+  );
+  if (phone) {
+    const { editing } = editState;
+    // An Office file saves on the way out and stays if that fails; other files ask, as everywhere.
+    const back = () => {
+      if (editing && editState.autosaves) { if (!saving) void save().then((ok) => { if (ok) handleClose(); }); return; }
+      handleClose();
+    };
+    return (
+      <PhoneFilePage
+        title={filename}
+        editing={editing}
+        onBack={back}
+        onClose={() => guardUnsaved(() => dispatch({ type: 'PROJECT_VIEW_CLOSED' }))}
+        tools={editing ? (
+          <Button variant="primary" size="sm" className="solid-accent text-xs gap-1.5" disabled={saving} onClick={() => { void save(); }}>
+            <SaveIcon size={13} />
+            {saving ? 'Saving…' : 'Save'}
+          </Button>
+        ) : isRemoteMode() ? (
+          <Button variant="ghost" size="icon" aria-label="Download" onClick={handleDownload}><DownloadIcon size={16} /></Button>
+        ) : null}
+        floating={!editing && (
+          <div className="absolute right-3.5 bottom-3.5 z-20 flex items-center gap-2 pointer-events-none">
+            {commentsState?.available && (
+              <Button variant="raised" size="lg" className="gap-2 shadow-lg pointer-events-auto" aria-pressed={commentsState.active} onClick={() => viewRef.current?.toggleComments()}>
+                <ChatIcon className="w-4 h-4" />
+                Comments
+                {commentsState.count > 0 && <span className="text-fg-muted">{commentsState.count}</span>}
+              </Button>
+            )}
+            {editState.isEditable && (
+              <Button variant="primary" size="lg" className="solid-accent gap-2 shadow-lg pointer-events-auto" onClick={() => viewRef.current?.startEdit()}>
+                <PencilIcon size={15} />
+                Edit
+              </Button>
+            )}
+          </div>
+        )}
+      >
+        {unsavedDialog}
+        <div className="h-full min-h-0">{viewer}</div>
+      </PhoneFilePage>
+    );
+  }
+
   const modifiedAt = relTime(artifact.lastModified);
   // A discovered file has no edit history: the time is the file's modified time.
   const meta = artifact.discovered ? (
@@ -1106,24 +1180,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
       {unsavedDialog}
       {/* The viewer scrolls itself. */}
       <div className="h-full min-h-0">
-        <ActiveArtifactView
-          ref={viewRef}
-          artifact={artifact}
-          content={content}
-          contentInfo={contentInfo}
-          contentState={contentState}
-          onRetryRead={retryRead}
-          projectRoot={project.path}
-          projectId={project.id}
-          projectName={project.name}
-          sessionId="project-view"
-          onContentChange={setContent}
-          onDiskRead={applyDiskRead}
-          onEditStateChange={setEditState}
-          onCommentsStateChange={setCommentsState}
-          // Ask Your Assistant leaves Projects for the chat.
-          commentsActionsInPane={askInPane}
-        />
+        {viewer}
       </div>
     </ProjectDetailOverlay>
   );

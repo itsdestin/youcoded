@@ -23,8 +23,19 @@ import { reportFailure } from '../../utils/report-failure';
 
 export type OfficeCommand = 'undo' | 'redo' | 'bold' | 'italic' | 'underline' | 'markers' | 'numbering' | 'align-left' | 'align-center' | 'align-right';
 export type OfficeCommandState = Partial<Record<OfficeCommand, { on: boolean; enabled: boolean }>>;
+/** Text formatting at the caret, as a phone's editor page reports it (office-phone-door.ts). */
+export interface OfficeFormat {
+  size?: number; font?: string; style?: string; strike?: boolean;
+  /** 1 superscript, 2 subscript. */
+  baseline?: number;
+  /** 0 right, 1 left, 2 centre, 3 justified. */
+  align?: number;
+  spacing?: number; color?: string; selected?: boolean;
+}
 export interface EditorFrameHandle {
   command(cmd: OfficeCommand): void;
+  format(op: string, value?: unknown): void;
+  focus(): void;
   /** Save now (the strip's Retry after a failed save). */
   save(): void;
   /** Whether "Save a copy…" can succeed for this document (main knows: an edited copy exists
@@ -93,9 +104,11 @@ const RECOVERED_OVER_CHANGE = "Recovered changes that hadn't been saved. The fil
 
 /** The theme as the editor gets it. Its CSP (font-src 'self') blocks the theme's Google
  *  stylesheets, so each goes through the editor origin's font route, which main fetches. */
-const editorTheme = (origin: string) => {
+const editorTheme = (origin: string, paper = false) => {
   const theme = readOfficeTheme();
-  return { ...theme, fontLinks: editorFontLinks(theme.fontLinks, origin) };
+  // Paper: the editor's surroundings and page outline go white, so the page has no edge inside the pane.
+  const tokens = paper ? { ...theme.tokens, canvas: '#ffffff', edge: '#ffffff' } : theme.tokens;
+  return { ...theme, tokens, wallpaper: theme.wallpaper && !paper, fontLinks: editorFontLinks(theme.fontLinks, origin) };
 };
 
 function officeBridge(): OfficeBridge | undefined {
@@ -106,6 +119,8 @@ function officeBridge(): OfficeBridge | undefined {
 // and top gap (it has no setting for them; hiding them leaves empty strips). Sizes are the editor's
 // at 100% UI scale. Explicit size because an iframe does not stretch between inset edges.
 const SLIM_OVERSCAN: React.CSSProperties = { top: '-1.125rem', left: 0, width: 'calc(100% + 0.875rem)', height: 'calc(100% + 2rem)' };
+/** Paper: also crops most of the strip the editor keeps beside the page, so text gets that width. */
+const PAPER_OVERSCAN: React.CSSProperties = { ...SLIM_OVERSCAN, left: '-1.25rem', width: 'calc(100% + 3.375rem)' };
 
 export function stripExt(name: string): string {
   return name.replace(/\.(docx|xlsx|pptx|odt|ods|odp|doc|xls|ppt|csv)$/i, '');
@@ -117,6 +132,9 @@ interface EditorFrameProps {
   slim?: boolean;
   /** Slim mode: which commands are on / available, for the host's bar. */
   onCommandState?: (s: OfficeCommandState) => void;
+  onFormat?: (f: OfficeFormat) => void;
+  /** The page fills the pane edge to edge, with no paper outline (a phone's Word file). */
+  paper?: boolean;
   /** Photo-only mark once the document is drawn. */
   screen?: string;
   /** The tab was closed: save what is unsaved, then call onClosed (at most 5 s later). */
@@ -143,7 +161,7 @@ const isSaveCmd = (cmd: string) => cmd === 'save_file';
 const isSaveAsCmd = (cmd: string) => cmd === 'save_dialog' || cmd === 'save_file_as';
 
 export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(function EditorFrame(
-  { file, hidden = false, slim = false, onCommandState, screen, closing = false, onClosed, onCloseFailed, onSwitchTo }, handleRef,
+  { file, hidden = false, slim = false, onCommandState, onFormat, paper = false, screen, closing = false, onClosed, onCloseFailed, onSwitchTo }, handleRef,
 ) {
   const ref = useRef<HTMLIFrameElement>(null);
   // 'unavailable': this host refuses Office outright (remote, phone) — a fact, not a failure.
@@ -172,6 +190,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   dismissRef.current = dismissTop;
   const stateCb = useRef(onCommandState);
   stateCb.current = onCommandState;
+  const formatCb = useRef(onFormat);
+  formatCb.current = onFormat;
   const closedCb = useRef(onClosed);
   closedCb.current = onClosed;
   const closeFailedCb = useRef(onCloseFailed);
@@ -537,6 +557,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
 
   useImperativeHandle(handleRef, () => ({
     command: (cmd) => post({ type: 'yc:office-cmd', cmd }),
+    format: (op, value) => post({ type: 'yc:phone-format', op, value }),
+    focus: () => { ref.current?.focus(); post({ type: 'yc:phone-format', op: 'focus' }); },
     // No Retry while kept after a restore: a save would undo the restore.
     save: () => { const s = save.current; if (!keptRef.current && !s.saving && !s.requested) requestSave(); },
     canSaveCopy: async () => {
@@ -816,7 +838,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (e.origin !== opened.origin || e.source !== ref.current?.contentWindow) return;
       const d = e.data as { yc?: string; type?: string; state?: OfficeCommandState } | null;
       if (d?.yc === 'ready') {
-        post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin) });
+        post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin, paper) });
         post({ type: OFFICE_MODE_MESSAGE, slim });
         // An add-on that can take raw bytes waits for this; older ones ignore it.
         post({ yc: 'event', name: 'host-features', payload: { binBytes: !isRemoteMode() } });
@@ -833,6 +855,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         setPhase('failed');
       }
       if (d?.type === 'yc:office-state' && d.state) stateCb.current?.(d.state);
+      if (d?.type === 'yc:phone-state') formatCb.current?.((d as { format?: OfficeFormat }).format ?? {});
       if (d?.type === 'yc:office-esc') dismissRef.current();
       // Save pressed with nothing the editor thinks is waiting: save what this side still holds,
       // else say so — a press is never met with silence.
@@ -849,7 +872,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (d?.type === 'yc:office-comments-changed') b?.commentsChanged?.(opened.token);
     };
     window.addEventListener('message', onMessage);
-    const stopTheme = watchOfficeTheme(() => post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin) }));
+    const stopTheme = watchOfficeTheme(() => post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin, paper) }));
     return () => { window.removeEventListener('message', onMessage); stopTheme(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- post/save read refs; slim is fixed per frame
   }, [file.path, opened]);
@@ -863,7 +886,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals"
       // select-none: a select-all on the app page would tint the whole editor box blue.
       className={`absolute border-0 select-none ${slim ? '' : 'inset-0 w-full h-full'} ${phase === 'open' ? '' : 'invisible'}`}
-      style={slim ? SLIM_OVERSCAN : undefined}
+      style={slim ? (paper ? PAPER_OVERSCAN : SLIM_OVERSCAN) : undefined}
       // Inert while a copy is written: the overlay alone left the frame reachable by Tab.
       inert={copying}
     />
