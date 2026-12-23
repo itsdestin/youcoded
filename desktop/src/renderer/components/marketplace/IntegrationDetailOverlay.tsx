@@ -1,7 +1,7 @@
 // The integration detail page, on the same shell as the others (DetailPage.tsx). Only what an
 // integration DOES differs: Install / Finish setup / Connect / Uninstall.
 import { isRemoteMode } from '../../platform';
-import React from "react";
+import React, { useState } from "react";
 import type { IntegrationEntry, IntegrationState } from "../../../shared/types";
 import { platformListDisplay } from "../../../shared/platform-display";
 import { Button, Callout, Chip, Pill, SettingRow } from "../ui";
@@ -43,6 +43,13 @@ export function IntegrationDetailOverlay({
   const finishes = !!item.setup.postInstallCommand;
   // No "one step left": nothing records that setup finished, so this stays after it has.
   const finishNote = finishes && s.installed && !s.connected && !unavailable;
+  // Twice: removing takes one press otherwise, and there is no undo.
+  const [removing, setRemoving] = useState(false);
+  const uninstall = (
+    <Button variant="secondary" size="lg" onClick={() => { if (removing) { setRemoving(false); void onUninstall(); } else setRemoving(true); }}>
+      {removing ? 'Really remove?' : 'Uninstall'}
+    </Button>
+  );
   if (!unavailable) {
     if (!s.installed) {
       // While failed, the notice below carries Try again.
@@ -50,12 +57,12 @@ export function IntegrationDetailOverlay({
     } else if (!s.connected) {
       actions = (
         <DetailActions>
-          <Button variant="secondary" size="lg" onClick={() => { void onUninstall(); }}>Uninstall</Button>
+          {uninstall}
           <Button size="lg" onClick={() => { void onConnect(); }}>{finishes ? 'Finish setup' : 'Connect'}</Button>
         </DetailActions>
       );
     } else {
-      actions = <DetailActions><Button variant="secondary" size="lg" onClick={() => { void onUninstall(); }}>Uninstall</Button></DetailActions>;
+      actions = <DetailActions>{uninstall}</DetailActions>;
     }
   }
 
