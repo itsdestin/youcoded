@@ -64,21 +64,23 @@ function Output({ id, text, live, failed }: { id: string; text: string; live: bo
   const boxRef = useRef<HTMLDivElement>(null);
   // What scrolls: the opened step as a whole, else the output itself.
   const scrollerRef = useRef<HTMLElement>(null);
+  const placeRef = useRef(0);
   const setBox = useCallback((el: HTMLDivElement | null) => {
     boxRef.current = el;
     scrollerRef.current = el && (el.closest<HTMLElement>(':is(.step-box, .step-open) .step-body') ?? el);
   }, []);
   const reveal = useChunkedReveal(lines, { resetKey: open ? 'open' : 'closed', rootRef: scrollerRef, active: open, chunk: FILE_BOX_CHUNK, firstChunk: Math.min(Math.max(FILE_BOX_CHUNK, firstError + 50), 2000) });
-  // Opens where it went wrong, or the reader would have to go looking for it. After useChunkedReveal's own scroll to the top.
+  // Undoes useChunkedReveal's scroll to the top, which would hide the row just pressed; then opens where it went wrong.
   useEffect(() => {
     const scroller = scrollerRef.current;
     const line = boxRef.current?.querySelector<HTMLElement>('[data-error]');
+    if (scroller && open && scroller !== boxRef.current) scroller.scrollTop = placeRef.current;
     if (scroller && line && firstError > 5) scroller.scrollTop += line.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientHeight / 2;
   }, [firstError, open]);
   const count = `${lines.length.toLocaleString()} ${lines.length === 1 ? 'line' : 'lines'} of output`;
   return (
     <>
-      <button type="button" onClick={toggle} aria-expanded={open} className="flex gap-2.5 w-full text-left text-fg-dim hover:text-fg">
+      <button type="button" onClick={(e) => { placeRef.current = e.currentTarget.closest('.step-body')?.scrollTop ?? 0; toggle(); }} aria-expanded={open} className="flex gap-2.5 w-full text-left text-fg-dim hover:text-fg">
         <span className="step-gutter select-none" aria-hidden="true">#</span>
         <span className="inline-flex items-center gap-1.5">{live ? `${count} so far` : count} <ChevronIcon className="w-3 h-3" expanded={open} /></span>
       </button>

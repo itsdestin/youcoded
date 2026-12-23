@@ -46,6 +46,8 @@ describe('passwordless admin approval choices', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     expect(screen.getByText('Always allow admin commands?')).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Only this exact command' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Only this exact command' }), { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Always allow in Full auto' }));
     fireEvent.click(screen.getByRole('radio', { name: label }));
     expect(respondToPermission).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));

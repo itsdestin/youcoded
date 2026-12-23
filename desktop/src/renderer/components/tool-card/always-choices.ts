@@ -97,19 +97,22 @@ function claudeRule(toolName: unknown, content: unknown): string {
 const EDITS = 'changing, moving and deleting files';
 const isAcceptEdits = (u: object) => (u as { type?: unknown; mode?: unknown }).type === 'setMode' && (u as { mode?: unknown }).mode === 'acceptEdits';
 
+/** An offer can also take a rule away, or save one that blocks or asks. */
+const ruleKind = (u: { type?: unknown; behavior?: unknown }) => (u.type === 'removeRules' ? 'forgetting the rule for ' : u.behavior === 'deny' ? 'blocking ' : u.behavior === 'ask' ? 'asking first about ' : '');
+
 /** Claude Code's own offer in words, so a Yes to it is never wider than it reads. */
 function claudeRules(updates: object[]): string {
   // Each part says how far it reaches: one offer can mix a chat-only folder with an every-project rule.
   const byPlace = new Map<string, Set<string>>();
-  for (const u of updates as Array<{ type?: unknown; mode?: unknown; rules?: unknown; directories?: unknown; destination?: unknown }>) {
+  for (const u of updates as Array<{ type?: unknown; behavior?: unknown; mode?: unknown; rules?: unknown; directories?: unknown; destination?: unknown }>) {
     const place = u.destination === 'session' ? 'until this chat ends' : u.destination === 'userSettings' ? 'in every project' : 'in this project';
     const said = byPlace.get(place) ?? new Set<string>();
     byPlace.set(place, said);
-    if (Array.isArray(u.rules)) for (const r of u.rules as Array<{ toolName?: unknown; ruleContent?: unknown }>) said.add(claudeRule(r?.toolName, r?.ruleContent));
+    if (Array.isArray(u.rules)) for (const r of u.rules as Array<{ toolName?: unknown; ruleContent?: unknown }>) said.add(`${ruleKind(u)}${claudeRule(r?.toolName, r?.ruleContent)}`);
     // This mode also lets file commands (mkdir, mv, rm) through, which "edits" alone does not say.
     if (isAcceptEdits(u)) said.add(EDITS);
     else if (u.type === 'setMode') said.add(`switching this chat to Claude Code's “${String(u.mode)}” mode`);
-    if (Array.isArray(u.directories)) for (const d of u.directories) if (typeof d === 'string') said.add(`using files in ${d}`);
+    if (Array.isArray(u.directories)) for (const d of u.directories) if (typeof d === 'string') said.add(`${u.type === 'removeDirectories' ? 'no longer ' : ''}using files in ${d}`);
   }
   const list = (said: string[]) => {
     const edits = said.indexOf(EDITS);

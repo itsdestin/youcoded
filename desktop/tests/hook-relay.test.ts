@@ -194,17 +194,19 @@ describe('HookRelay', () => {
 
     // The relay script passes Claude Code `decision` alone, so "Always allow" rules must ride inside it.
     it.each([
-      ['allow', [{ type: 'addRules', rules: [], behavior: 'allow', destination: 'session' }, { type: 'setMode', mode: 'acceptEdits', destination: 'session' }]],
-      ['deny', [{ type: 'addRules', rules: [], behavior: 'allow', destination: 'session' }]],
-    ])('a %s with updatedPermissions reaches Claude Code correctly', async (behavior, updates) => {
-      const r = new HookRelay((relay as any).pipeName + '-always-' + behavior, 60_000);
+      ['allow', [{ type: 'addRules', rules: [], behavior: 'allow', destination: 'session' }, { type: 'setMode', mode: 'acceptEdits', destination: 'session' }], false],
+      ['allow', [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }], true],
+      ['allow', [], true],
+      ['deny', [{ type: 'addRules', rules: [], behavior: 'allow', destination: 'session' }], true],
+    ])('a %s with updatedPermissions reaches Claude Code correctly', async (behavior, updates, inside) => {
+      const r = new HookRelay((relay as any).pipeName + '-always-' + behavior + updates.length, 60_000);
       await r.start();
       const { client, event, received } = await connectAsk(r, 'sess-a', { permission_suggestions: updates });
       // A screen can only pick from Claude Code's own offer.
       const invented = { type: 'setMode', mode: 'bypassPermissions', destination: 'session' };
-      r.respond(event.payload._requestId, { decision: { behavior }, updatedPermissions: [...updates, invented] });
+      r.respond(event.payload._requestId, inside ? { decision: { behavior, updatedPermissions: [...updates, invented] } } : { decision: { behavior }, updatedPermissions: [...updates, invented] });
       const out = JSON.parse((await received).trim());
-      expect(out.decision).toEqual(behavior === 'allow' ? { behavior, updatedPermissions: updates } : { behavior });
+      expect(out.decision).toEqual(behavior === 'allow' && updates.length ? { behavior, updatedPermissions: updates } : { behavior });
       r.stop();
       client.destroy();
     });

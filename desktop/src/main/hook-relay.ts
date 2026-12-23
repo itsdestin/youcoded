@@ -72,10 +72,11 @@ type PermissionExpiryReason = 'app-timeout' | 'hook-closed';
 
 /** The card sends `updatedPermissions` beside `decision`; the relay script passes Claude Code `decision` alone. */
 function forRelay(answer: object, offered: readonly object[]): object {
-  const { decision, updatedPermissions, ...rest } = answer as { decision?: { behavior?: string }; updatedPermissions?: unknown };
-  if (!decision || updatedPermissions === undefined) return answer;
-  const updates = decision.behavior === 'allow' ? chosenUpdates(updatedPermissions, offered) : [];
-  return { ...rest, decision: updates.length ? { ...decision, updatedPermissions: updates } : decision };
+  const { decision, updatedPermissions, ...rest } = answer as { decision?: { behavior?: string; updatedPermissions?: unknown }; updatedPermissions?: unknown };
+  if (!decision) return answer;
+  const { updatedPermissions: inside, ...plain } = decision;
+  const updates = decision.behavior === 'allow' ? chosenUpdates(updatedPermissions ?? inside, offered) : [];
+  return { ...rest, decision: updates.length ? { ...plain, updatedPermissions: updates } : plain };
 }
 
 export class HookRelay extends EventEmitter {

@@ -22,6 +22,16 @@ describe('commandGist', () => {
     expect(commandGist('find . -name "*.log" -delete')).toBe('Delete files and search files');
   });
 
+  it.each([
+    ['"rm" -rf x', 'Delete files'], ['\\rm x', 'Delete files'], ['{ rm x; }', 'Delete files'], ['( sudo reboot )', 'Run something as administrator and run reboot'],
+    ['echo "<<EOF"\nrm -rf x\nEOF', 'Delete files and run EOF'], ['cat <<EOF\n$(rm -rf x)\nEOF', 'Read files and run a script'],
+    ['timeout -s KILL 5 rm x', 'Delete files'], ['nice -n 10 rm x', 'Delete files'], ['find . -execdir rm {} \\;', 'Delete files and search files'],
+    ['rsync --delete a/ b/', 'Delete files and copy files'], ['echo hi | xargs -n 1 rm -rf', 'Delete files'], ['sudo rm -rf x', 'Delete files and run something as administrator'],
+    ['git push', 'Push code'], ['git -C site push --force origin main', 'Overwrite published code'], ['git reset --hard', 'Throw away changes'], ['git clean -fdx', 'Throw away changes'],
+    ['npm publish', 'Publish a package'], ['npm install x', 'Install packages'], ['sudo pacman -S vim', 'Run something as administrator and install packages'],
+    ['gh repo delete x', 'Delete something on GitHub'], ['docker system prune', 'Remove containers'], ['git log | head', 'Work with the project’s history'],
+  ])('is not softened: %s', (command, words) => expect(commandGist(command)).toBe(words));
+
   it('says a script runs when a command is hidden inside another', () => {
     expect(commandGist('echo "$(rm -rf dist)"')).toBe('Run a script');
     expect(commandGist('cat `ls`')).toBe('Run a script');

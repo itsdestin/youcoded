@@ -28,43 +28,86 @@ const GROUPS: Array<[phrase: string, programs: string]> = [
   ['use containers', 'docker podman kubectl'],
 ];
 const PHRASE = new Map(GROUPS.flatMap(([phrase, programs]) => programs.split(' ').map((p) => [p, phrase] as const)));
-/** Said first, whatever the order they run in: a title must not bury them behind "and 3 more". */
-const WEIGHTY = ['delete files', 'run something as administrator', ...GROUPS.slice(1, 9).map(([phrase]) => phrase).filter((p) => p !== 'run something as administrator'), 'change files'];
+/** Said first, whatever the order they run in: a title must not bury them behind "and 3 other things". */
+const WEIGHTY = ['delete files', 'throw away changes', 'overwrite published code', 'delete something on GitHub', 'remove containers', 'run something as administrator',
+  'push code', 'publish a package', 'install packages', 'use the internet', 'connect to another computer', 'move files', 'copy files', 'stop a program', 'change who can use files', 'write files', 'change files'];
 const weight = (phrase: string) => (WEIGHTY.indexOf(phrase) + WEIGHTY.length + 1) % (WEIGHTY.length + 1);
 /** Setting up, waiting and printing: true, but not what the command is for. */
 const QUIET = new Set(['cd', 'echo', 'printf', 'sleep', 'export', 'set', 'true', 'false', ':', 'test', '[', 'wait', 'date', 'exit', 'pushd', 'popd', 'unset', 'local', 'read']);
-const PREFIX = new Set(['time', 'nice', 'nohup', 'command', 'builtin', 'then', 'do', 'else', '!', 'stdbuf', 'setsid']);
+/** Programs that start the one written after them, with the options of theirs that take a separate value. */
+const WRAPPERS = new Map<string, string>([
+  ['time', '-f -o'], ['nice', '-n'], ['ionice', '-c -n'], ['nohup', ''], ['command', ''], ['builtin', ''], ['then', ''], ['do', ''], ['else', ''], ['!', ''], ['stdbuf', '-i -o -e'], ['setsid', ''],
+  ['timeout', '-s -k --signal --kill-after'], ['env', '-u -C'], ['xargs', '-n -P -I -L -d -s -a -E'], ['sudo', '-u -g -h -p -C'], ['doas', '-u'], ['(', ''], ['{', ''],
+]);
+const INSTALLS = /^(install|i|add|ci|-S\w*)$/;
 
 /** The parts of one line that each start a program; a part fed by a pipe keeps its `|`. */
 function pieces(line: string): string[] {
-  const bare = line.replace(/\d?>&\d|&>{1,2}\s*\/dev\/null|\d?>{1,2}\s*\/dev\/null/g, ' ').replace(/\\[\s\S]/g, 'x').replace(/'[^']*'/g, 'x').replace(/"[^"]*"/g, (q) => (/\$\(|`/.test(q) ? ' $(x) ' : 'x'));
+  const bare = line.replace(/\d?>&\d|&>{1,2}\s*\/dev\/null|\d?>{1,2}\s*\/dev\/null/g, ' ')
+    // `\rm` and `"rm"` still run rm.
+    .replace(/\\([A-Za-z])/g, '$1').replace(/\\[\s\S]/g, 'x')
+    .replace(/'([^']*)'/g, (_q, inner: string) => (/^[\w./+-]+$/.test(inner) ? inner : 'x'))
+    .replace(/"([^"]*)"/g, (_q, inner: string) => (/\$\(|`/.test(inner) ? ' $(x) ' : /^[\w./+-]+$/.test(inner) ? inner : 'x'));
   return bare.replace(/\|\|/g, ';').replace(/\|&?/g, ';|').split(/&&?|;|\n/).map((p) => p.trim()).filter((p) => p && p !== '|');
+}
+
+/** What a program's own second word makes of it: `git push`, `npm publish`. */
+function byVerb(program: string, words: string[]): string | undefined {
+  const at = words.findIndex((w, i) => i > 0 && !w.startsWith('-') && !/^-[Cc]$/.test(words[i - 1]));
+  const verb = words[at] ?? '';
+  const has = (pattern: RegExp) => words.some((w) => pattern.test(w));
+  if (program === 'git') {
+    if (verb === 'push') return has(/^(--force\S*|-f|--delete|-d|--mirror|\+\S+|:\S+)$/) ? 'overwrite published code' : 'push code';
+    if (verb === 'clean' || (verb === 'reset' && has(/^--hard$/)) || verb === 'restore' || (verb === 'checkout' && has(/^(--|\.|-f|--force)$/))
+      || (verb === 'branch' && has(/^(-D|-d|--delete)$/)) || (verb === 'stash' && has(/^(drop|clear)$/))) return 'throw away changes';
+  }
+  if (program === 'gh' && has(/^delete$/)) return 'delete something on GitHub';
+  if (/^(npm|pnpm|yarn|bun|cargo|uv|twine)$/.test(program) && /^(publish|upload)$/.test(verb)) return 'publish a package';
+  if (/^(npm|pnpm|yarn|bun|cargo|go|pip3?|uv|apt|apt-get|dnf|brew)$/.test(program) && INSTALLS.test(verb)) return 'install packages';
+  if (/^(pacman|paru)$/.test(program) && INSTALLS.test(words[1] ?? '')) return 'install packages';
+  if (/^(docker|podman|kubectl)$/.test(program) && has(/^(rm|rmi|prune|delete)$/)) return 'remove containers';
+  return undefined;
 }
 
 function phrasesOf(piece: string): string[] {
   const out: string[] = [];
   const fed = piece[0] === '|';
-  let words = piece.replace(/^\|\s*/, '').split(/\s+/);
-  while (words.length && (/^\w+\+?=/.test(words[0]) || PREFIX.has(words[0]) || words[0] === 'timeout')) {
-    words = words[0] === 'timeout' ? words.slice(1).filter((w, i, all) => !(all.slice(0, i + 1).every((x) => /^-|^[\d.]+[smhd]?$/.test(x)))) : words.slice(1);
+  let words = piece.replace(/^\|\s*/, '').replace(/^([({])(?=\S)/, '$1 ').split(/\s+/);
+  let handsOver = false;
+  for (;;) {
+    if (/^\w+\+?=/.test(words[0] ?? '')) { words = words.slice(1); continue; }
+    const wrapper = words[0] ?? '';
+    const valued = WRAPPERS.get(wrapper);
+    if (valued === undefined) break;
+    if (wrapper === 'sudo' || wrapper === 'doas') out.push('run something as administrator');
+    handsOver = true;
+    words = words.slice(1);
+    while (/^-/.test(words[0] ?? '')) words = words.slice(valued.split(' ').includes(words[0]) ? 2 : 1);
+    if (wrapper === 'timeout') words = words.slice(1);
   }
-  const program = (words[0] ?? '').replace(/^[({]+/, '').split('/').pop() ?? '';
+  const program = (words[0] ?? '').split('/').pop() ?? '';
+  const known = PHRASE.get(program);
   if (/^(for|while|until|if|case|function|select)$/.test(program) || /\$\(|`|<\(/.test(piece)) out.push('run a script');
   else if (/^(done|fi|esac|\}|\)|)$/.test(program) || QUIET.has(program)) { /* nothing of its own */ }
   else if ((program === 'sed' || program === 'perl') && words.some((w) => /^-\w*i/.test(w))) out.push('change files');
   // After a pipe these only trim what the part before them printed.
-  else if (fed && (program === 'sed' || program === 'grep' || program === 'rg' || PHRASE.get(program) === 'read files')) { /* nothing of its own */ }
+  else if (fed && !handsOver && (program === 'sed' || program === 'grep' || program === 'rg' || known === 'read files')) { /* nothing of its own */ }
   else if (program === 'sed') out.push('read files');
-  else out.push(PHRASE.get(program) ?? (/^[\w.+-]{1,24}$/.test(program) ? `run ${program}` : 'run a script'));
+  else out.push(byVerb(program, words) ?? known ?? (/^[\w.+-]{1,24}$/.test(program) ? `run ${program}` : 'run a script'));
   if (/(^|[^>])>{1,2}\s*[^\s>&]/.test(piece)) out.push('write files');
-  if (/\s-delete\b|\s-exec\b/.test(piece) && program === 'find') out.push(/-delete\b|\brm\b/.test(piece) ? 'delete files' : 'run a script');
+  if (program === 'find' && /\s-(delete|exec|execdir|ok|okdir)\b/.test(piece)) out.push(/\s-delete\b|\brm\b/.test(piece) ? 'delete files' : 'run a script');
+  if ((program === 'rsync' && /\s--(delete|remove-source)/.test(piece)) || (program === 'ssh' && /\brm\b/.test(piece))) out.push('delete files');
   return out;
 }
 
 /** Never empty: "Run a command" when nothing in it says more. */
 export function commandGist(command: string): string {
-  // A document typed into a command is its input, not more commands.
-  const text = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\n|$)/g, '$3').slice(0, 20_000);
+  // A document typed into a command is its input, not more commands, unless the shell runs part of it first.
+  const text = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n([\s\S]*?)\n\s*\2(?=\n|$)/g, (all, quote: string, _end, after: string, body: string, at: number) => {
+    const before = command.slice(command.lastIndexOf('\n', at) + 1, at);
+    if ((before.match(/"/g)?.length ?? 0) % 2 || (before.match(/'/g)?.length ?? 0) % 2 || /(^|\s)#/.test(before)) return all;
+    return !quote && /\$\(|`/.test(body) ? `${after}; $(x)` : after;
+  }).slice(0, 20_000);
   const seen = new Set(commandLines(text).flatMap(pieces).flatMap(phrasesOf));
   const all = [...seen].sort((a, b) => weight(a) - weight(b));
   if (all.length === 0) return 'Run a command';
