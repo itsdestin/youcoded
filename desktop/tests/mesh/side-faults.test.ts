@@ -151,6 +151,17 @@ describe('faults found in review', () => {
     expect((await B.s.status(CC_CHAT)).state).toBe('here');
   }, 60_000);
 
+  it('a device removed from the set is no longer owed, and the chat is not said to be missing for ever', async () => {
+    const w = world(); const a = home(); claudeChat(a); const b = home(); const gone = new Set<string>();
+    w.device(A_HEX, a); const B = w.device(B_HEX, b, { isMember: (d: string) => !gone.has(d) });
+    w.chats[0] = { chat: CC_CHAT, host: B_HEX, stamp: '2', lastUsedMs: Date.now(), before: [A_HEX, C_HEX] };
+    w.l.off.add(C_HEX);
+    await B.s.placeHere(CC_CHAT); await B.s.sweep();
+    expect((await B.s.status(CC_CHAT)).state).toBe('missing');
+    gone.add(C_HEX);
+    expect((await B.s.status(CC_CHAT)).state).toBe('here');
+  }, 60_000);
+
   it('to-do lists follow the chat to a new session id even where that id already has a to-do folder', async () => {
     const w = world(); const a = home(); claudeChat(a); const b = home(); let file: string | null = null;
     w.device(A_HEX, a); const B = w.device(B_HEX, b, { fileFor: async () => file });

@@ -268,7 +268,7 @@ export class SideFiles {
   /** A takeover leaves this device owed the files of everyone who ran the chat before (which of them ran it last is not known). Answers whether someone new is owed. */
   #owe(c: SideChat, note: Note): boolean {
     if (c.host !== this.#o.self) { if (c.host) note.ranBy = c.host; delete note.paid; return false; }
-    const owed = [note.ranBy, ...(c.before ?? [])].filter((d): d is string => !!d && d !== this.#o.self && !note.paid?.includes(d) && !note.owes?.includes(d));
+    const owed = [note.ranBy, ...(c.before ?? [])].filter((d): d is string => !!d && d !== this.#o.self && this.#o.isMember(d) && !note.paid?.includes(d) && !note.owes?.includes(d));
     if (!owed.length) return false;
     note.owes = [...new Set([...(note.owes ?? []), ...owed])];
     return true;
@@ -515,10 +515,12 @@ export class SideFiles {
   /** One object per chat, shared by everyone who changes it, so no change is written over by an older picture. */
   #fresh(chat: string): Note { const n: Note = { chat, from: null, seen: {}, missing: { files: 0, bytes: 0 }, recs: {} }; this.#notes.set(chat, n); return n; }
   async #note(chat: string): Promise<Note | null> {
-    const have = this.#notes.get(chat); if (have !== undefined) return have;
+    // WHY filtered on every read: a device removed from the set never answers, and would be owed for ever
+    const have = this.#notes.get(chat); if (have !== undefined) { if (have?.owes) have.owes = have.owes.filter((d) => this.#o.isMember(d)); return have; }
     const read = await fsp.readFile(this.#noteFile(chat), 'utf8').then((s) => JSON.parse(s) as Note).catch(() => null /* benign: none, or unreadable: asked again from the start */);
     const now = this.#notes.get(chat); if (now) return now;
     const note = read && read.chat === chat && read.seen && read.missing ? { ...read, recs: read.recs ?? {} } : null;
+    if (note?.owes) note.owes = note.owes.filter((d) => this.#o.isMember(d));
     this.#notes.set(chat, note);
     return note;
   }
