@@ -91,7 +91,8 @@ jobs:
         env:
           BETA_VERSION: ${{ needs.version.outputs.version }}
         run: |
-          node -e "var p=require('path').resolve('package.json'),pkg=JSON.parse(require('fs').readFileSync(p,'utf8'));pkg.version=process.argv[1];require('fs').writeFileSync(p,JSON.stringify(pkg,null,2)+'\n')" "$BETA_VERSION"
+          # The lockfile's root too: `npm test` below fails when the two disagree (single-version-source.test.ts).
+          node -e "var fs=require('fs'),v=process.argv[1];for(const f of ['package.json','package-lock.json']){const j=JSON.parse(fs.readFileSync(f,'utf8'));j.version=v;if(j.packages)j.packages[''].version=v;fs.writeFileSync(f,JSON.stringify(j,null,2)+'\n')}" "$BETA_VERSION"
           echo "Set desktop/package.json version to $BETA_VERSION"
 
       - name: Install dependencies
