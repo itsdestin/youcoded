@@ -27,5 +27,5 @@ export const kindOfChatId = (chat: string): MeshChatKind => {
 
 /** Its file is written by YouCoded (one TranscriptEvent a line), not by Claude Code: the line rules differ. */
 export const writtenByYouCoded = (kind: MeshChatKind): boolean => byKind(kind, { 'claude-code': false, native: true, antigravity: true });
-/** It can be moved to, or continued on, another device. Antigravity cannot yet: its history does not travel into agy. */
-export const canMove = (kind: MeshChatKind): boolean => byKind(kind, { 'claude-code': true, native: true, antigravity: false });
+/** A phone cannot run Antigravity (Google's program is not in the app), so it is never offered one of its chats: it reads and watches them. */
+export const phoneCannotRun = (platform: string, kind: MeshChatKind): boolean => byKind(kind, { 'claude-code': false, native: false, antigravity: true }) && /android|ios|phone|ipad/i.test(platform);

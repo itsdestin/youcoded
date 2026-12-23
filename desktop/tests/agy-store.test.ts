@@ -337,3 +337,32 @@ describe('AgyStore', () => {
     expect((await store.readHeader('/work/proj', 'a'))?.acpSessionId).toBe('ACP-9');
   });
 });
+
+describe('which agy conversation a chat reopens', () => {
+  const user = (uuid: string) => ({ type: 'user-message', sessionId: 'a', uuid, timestamp: 1, data: { text: uuid } }) as unknown as TranscriptEvent;
+  const id = async (s: AgyStore) => (await s.readHeader('/work/proj', 'a'))!.acpSessionId;
+
+  it('this device’s own while every turn was its own, none once another device added one', async () => {
+    const home = path.join(tmp, `home-${n++}`); const store = new AgyStore(home);
+    await store.create(header('a'));
+    await store.append('/work/proj', user('mine'));
+    expect(await id(new AgyStore(home))).toBe('ACP-1');   // the app restarted
+    // a refused message is not a turn agy missed
+    await store.append('/work/proj', user('refused'));
+    await store.retract('/work/proj', 'a', 'refused');
+    expect(await id(store)).toBe('ACP-1');
+    fs.appendFileSync(store.pathFor('/work/proj', 'a'), `${JSON.stringify(user('theirs'))}\n`);   // arrives from another device
+    expect(await id(store)).toBeNull();
+    // told the whole copy, the new conversation is current again
+    await store.updateHeader('/work/proj', 'a', { acpSessionId: 'ACP-2' });
+    expect(await id(store)).toBe('ACP-2');
+  });
+
+  it('none after another device cleared the chat', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    await store.append('/work/proj', user('one'));
+    fs.appendFileSync(store.pathFor('/work/proj', 'a'), `${JSON.stringify({ type: 'context-clear', sessionId: 'a', uuid: 'c', timestamp: 2, data: {} })}\n`);
+    expect(await id(store)).toBeNull();
+  });
+});

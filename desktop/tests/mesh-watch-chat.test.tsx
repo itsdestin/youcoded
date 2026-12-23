@@ -179,15 +179,13 @@ describe('the strip above the message box', () => {
     // a chat that was not marked complete stays, with the offer to run it on this device (main closes the tab of one that was: mesh/move-integration.test.ts)
     expect(screen.getByRole('button', { name: 'Continue here' })).toBeInTheDocument();
   });
-  it('a chat that cannot move (Antigravity) offers no Continue here, in any state', async () => {
-    for (const state of ['host-offline', 'not-hosted']) {
-      act(() => { applyWatchState({ sessionId: SID, hostDevice: 'phone', version: 'ab12', state, stays: true }); });
-      const { container, unmount } = strip();
-      await waitFor(() => expect(container.querySelector('[data-watch-strip]')).not.toBeNull());
-      await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
-      expect(screen.queryByRole('button', { name: 'Continue here' })).toBeNull();
-      unmount();
-    }
+  it('a chat this device cannot run (Antigravity on a phone) offers no Continue here', async () => {
+    act(() => { applyWatchState({ sessionId: SID, hostDevice: 'phone', version: 'ab12', state: 'host-offline', stays: true }); });
+    const { container, unmount } = strip();
+    await waitFor(() => expect(container.querySelector('[data-watch-strip]')).not.toBeNull());
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });   // settle
+    expect(screen.queryByRole('button', { name: 'Continue here' })).toBeNull();
+    unmount();
   });
   it('words never use the engine\'s own vocabulary', async () => {
     for (const st of ['host-offline', 'update-needed', 'not-hosted', 'gone']) {

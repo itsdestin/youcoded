@@ -127,15 +127,6 @@ describe('the channels', () => {
   });
 });
 
-describe('an Antigravity chat does not move between devices yet', () => {
-  it('Continue here and Move are refused, and nothing is taken over or started', async () => {
-    const t = fake();
-    expect(await t.ui.continueHere({ chatId: 'antigravity:a1' })).toEqual({ ok: false, failure: { reason: 'error' } });
-    expect(await t.ui.moveChat({ chatId: 'antigravity:a1', to: 'other' })).toEqual({ ok: false, failure: { reason: 'error' } });
-    expect(t.startChatHere).not.toHaveBeenCalled(); expect(t.moveChatTo).not.toHaveBeenCalled();
-  });
-});
-
 describe('Continue here when the chat\'s project folder is not on this device (talk-only engine)', () => {
   const GONE = '/definitely/not/a/folder/on/this/device';
   it('is refused by name, and nothing is taken over (it used to resume in the home folder without a word)', async () => {

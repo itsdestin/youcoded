@@ -9,6 +9,7 @@ import { sideChatDir } from './old-chats-size';
 import { entries, listSide, validKey } from './side-files/list';
 import { writeFileDurable } from './fs-durable';
 import type { RuntimeKind } from './store/chain';
+import { AGY_SET, olderLine1 } from '../agy/lane-file';
 
 const SIDECARS = ['delegations.json', 'plans.json', 'shells.json'];
 
@@ -19,7 +20,7 @@ export function derivedId(...from: string[]): string {
 }
 
 export interface ResumedChat {
-  runtime: Extract<RuntimeKind, 'claude-code' | 'native'>;
+  runtime: RuntimeKind;
   /** The original chat, every conversation id it has had here, and its chat file here (null = none). */
   oldChat: string; oldIds: string[]; oldFile: string | null;
   newId: string; title: string | null;
@@ -87,6 +88,11 @@ export async function writeResumedChat(c: ResumedChat): Promise<string> {
   if (c.runtime === 'native' && c.title !== null && out.length) {
     const head = JSON.parse(out[0]) as Record<string, unknown>;
     out[0] = `${JSON.stringify({ ...head, title: c.title })}\n`;
+  }
+  // (an Antigravity file's later change lines win over line 1, and no timestamp: two devices must write the same bytes)
+  if (c.runtime === 'antigravity' && c.title !== null && out.length) {
+    const from = olderLine1(JSON.parse(out[0]));
+    out.push(`${JSON.stringify({ type: AGY_SET, set: { title: c.title }, ...(from ? { from } : {}) })}\n`);
   }
   await writeNew(file, Buffer.from(out.join('')));
   return file;

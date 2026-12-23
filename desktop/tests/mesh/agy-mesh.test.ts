@@ -1,10 +1,15 @@
-// Antigravity chats sync between a person's devices like the assistant's own (decided 2026-12-22), but do not move yet: they can be
-// listed, watched and typed into from another device, and no screen or call carries one on there.
+// Antigravity chats sync and move between a person's devices like the assistant's own. What differs: agy must be installed, signed
+// in and its notice accepted on the device that takes one, it cannot run without the project, and only our saved copy travels.
 // (The start of such a chat asking the Mesh the same questions is tested on the real wiring in ../agy-ipc-wiring.test.ts.)
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
+import { makeMoveHost, type MoveHostDeps } from '../../src/main/mesh-move-host';
+import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge';
+import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
+import { AgyStore } from '../../src/main/agy/store';
+import { serviceWorld } from './service-world';
 import { makeMeshHostApp, type MeshHostAppDeps } from '../../src/main/mesh-host-app';
 import { mergeMeshRows } from '../../src/main/mesh/browse-rows';
 import { sharesWithDevices, resolveResumeMode } from '../../src/main/carried-start';
@@ -16,7 +21,7 @@ import { chatIdOf } from '../../src/renderer/components/mesh/session-chat';
 import { nativeStoreSlug } from '../../src/main/slug-encoding';
 import type { PastSession } from '../../src/shared/types';
 import type { MeshChatFact } from '../../src/shared/mesh-devices-types';
-import { MESH_CHAT_KINDS, canMove, travellingKind, writtenByYouCoded } from '../../src/shared/mesh-chat-kind';
+import { MESH_CHAT_KINDS, phoneCannotRun, travellingKind, writtenByYouCoded } from '../../src/shared/mesh-chat-kind';
 
 const host = () => makeMeshHostApp({
   runtime: () => null, isLive: () => true,
@@ -122,6 +127,80 @@ describe('what another device may send for an Antigravity chat', () => {
 describe('the kind of a chat', () => {
   it('is named for each provider that travels, and a shell or an unknown provider does not travel', () => {
     expect(['claude', undefined, 'native', 'antigravity', 'shell', 'something-new'].map((p) => travellingKind(p))).toEqual(['claude-code', 'claude-code', 'native', 'antigravity', null, null]);
-    expect(MESH_CHAT_KINDS.map((k) => [k, canMove(k), writtenByYouCoded(k)])).toEqual([['claude-code', true, false], ['native', true, true], ['antigravity', false, true]]);
+    expect(MESH_CHAT_KINDS.map((k) => [k, writtenByYouCoded(k)])).toEqual([['claude-code', false], ['native', true], ['antigravity', true]]);
   });
+});
+
+describe('whether a device can take an Antigravity chat', () => {
+  it('is never a phone, which can still take the other kinds', () => {
+    expect(['android', 'ios', 'phone', 'linux', 'win32', 'darwin'].map((p) => phoneCannotRun(p, 'antigravity'))).toEqual([true, true, true, false, false, false]);
+    expect([phoneCannotRun('android', 'native'), phoneCannotRun('android', 'claude-code')]).toEqual([false, false]);
+  });
+
+  const host = (over: Partial<MoveHostDeps> = {}) => makeMoveHost({ modelsFor: async () => ({ provider: 'antigravity', native: [], claude: [] }), claudeSignIn: async () => 'signed-out', talkOnlyDir: async () => os.tmpdir(), ...over } as unknown as MoveHostDeps);
+  const chat = { chat: 'antigravity:a1', cwd: os.tmpdir(), runtime: 'antigravity' as const, model: 'gemini-pro', provider: null };
+
+  it.each(['agy-missing', 'agy-signed-out', 'agy-notice'] as const)('answers %s before anything else, and every takeover asks the same', async (why) => {
+    const h = host({ antigravityRefusal: async () => why });
+    expect(await h.canStart({ ...chat, cwd: path.join(os.tmpdir(), 'not-there-agy') })).toBe(why);
+    expect(await h.signInRefusal!('antigravity')).toBe(why);
+  });
+
+  it('asks nothing of Claude’s sign-in, needs the project folder, and never talks without the files', async () => {
+    const h = host({ antigravityRefusal: async () => null });
+    expect(await h.canStart(chat)).toBeNull();
+    expect(await h.canStart({ ...chat, cwd: path.join(os.tmpdir(), 'not-there-agy') })).toBe('project-missing');
+    expect(await h.canStart({ ...chat, talkOnly: true })).toBe('cannot-start');
+  });
+});
+
+describe('moving an Antigravity chat', () => {
+  let W: ReturnType<typeof serviceWorld>;
+  afterEach(async () => { bindMoveHost(null); bindMeshHost(null); await W?.stopAll(); });
+
+  it('there and back: each device reopens the whole chat in its own folder, and never an agy conversation that missed turns', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    for (const [d, other] of [[A, B], [B, A]]) (d.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [other.svc.status().deviceId];
+    const cwd = os.tmpdir(); const chat = 'antigravity:a1';
+    const [onA, onB] = [new AgyStore(A.home), new AgyStore(B.home)];
+    let n = 0;
+    const say = async (store: AgyStore, text: string) => {
+      await store.append(cwd, { type: 'user-message', sessionId: 'a1', uuid: `u${++n}`, timestamp: n, data: { text } } as never);
+      await store.append(cwd, { type: 'turn-complete', sessionId: 'a1', uuid: `t${n}`, timestamp: n, data: {} } as never);
+    };
+    const texts = async (store: AgyStore) => (await store.readEvents(cwd, 'a1')).flatMap((e) => (e.type === 'user-message' ? [(e.data as { text: string }).text] : []));
+    let runs = 'A';
+    const started: Array<{ runtime: string; cwd: string | null; sessionId: string }> = [];
+    bindMeshHost({ sessionIdForChat: () => null, chatIdForSession: () => null, instanceOf: () => null, closeChat: async () => undefined } as never);
+    bindMoveHost({
+      hasSession: () => false, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null,
+      endSession: async () => ({ windowId: 7 }), canStart: async () => null,
+      startSession: async (a) => { started.push(a); runs = runs === 'A' ? 'B' : 'A'; return true; },
+    } as MoveHostApp);
+    await onA.create({ v: 1, provider: 'antigravity', sessionId: 'a1', acpSessionId: 'agy-on-A', cwd, createdAt: 1 });
+    await say(onA, 'tides');
+    const move = async (from: typeof A, to: typeof A, lines: number) => {
+      await from.svc.chatFeedPoke();
+      await W.until(async () => (await to.svc.chats()).find((x) => x.chatId === chat)?.lines === lines, `${to.name} holds the chat`, 60_000);
+      await W.inSync(60_000);
+      let done = false; const going = from.svc.moveChatTo(to.svc.status().deviceId, chat).finally(() => { done = true; });
+      await W.until(() => done, `the move to ${to.name} finishes`, 120_000, 250);
+      expect(await going).toMatchObject({ ok: true });
+      await W.until(() => runs === to.name, `it starts on ${to.name}`, 60_000);
+    };
+
+    await move(A, B, 3);
+    expect(started.at(-1)).toMatchObject({ runtime: 'antigravity', cwd, sessionId: 'a1' });
+    expect(await texts(onB)).toEqual(['tides']);
+    expect((await onB.readHeader(cwd, 'a1'))!.acpSessionId).toBeNull();   // A's agy conversation means nothing here
+    await onB.updateHeader(cwd, 'a1', { acpSessionId: 'agy-on-B' });
+    await say(onB, 'moons');
+
+    await move(B, A, 5);
+    await W.until(async () => (await texts(onA)).length === 2, 'A has the newer turn', 60_000);
+    expect((await onA.readHeader(cwd, 'a1'))!.acpSessionId).toBeNull();   // agy on A never saw 'moons'
+  }, 180_000);
 });

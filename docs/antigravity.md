@@ -155,7 +155,10 @@ show (`renderer/state/phone-actions.ts`). Compact's limit uses the same fallback
   only on the device that made the chat (its record says `made`; older chats are recorded once, before the Mesh starts); anywhere else a
   new conversation starts from the saved copy. agy's private store is never read.
 - **With the Mesh on, these files sync like the assistant's chats** (chat kind `antigravity`, `shared/mesh-chat-kind.ts`): listed, watched and
-  typed into from another device. They do NOT move between devices yet (no move, no Continue here).
+  typed into from another device. They move and can be continued elsewhere. The target must have agy
+  installed, signed in and its notice accepted (`mesh-move-host.ts`), and the project (agy cannot talk without files). Only our copy travels:
+  a new agy conversation is told it (`reseed.ts`, the newest 200,000 characters plus the first request). A device reopens its old
+  agy conversation only if no turn was added elsewhere (`store.readHeader`).
 - **The old GitHub sync and the backups never carry them** (`syncsTranscript: false`): no copy at turn end, no flush, no sweep, no materialize. Nothing about the chat leaves the
   computer through sync: its record (folder, tags, note) in `~/YouCoded/Personal/Conversations/antigravity/`, its name in
   `ConversationNames/antigravity/` and any `Handoffs/antigravity/` are kept out of the Personal space's git and out of the daily cloud backup

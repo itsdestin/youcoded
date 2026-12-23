@@ -77,9 +77,9 @@ export function MeshNoticeGate() {
 }
 
 /** The status bar's device chip place (Destin, watching deck W-1/W-2: right of the model chip). Draws nothing, and loads nothing, unless the Mesh is on. */
-export function MeshDeviceChipGate({ sessionId }: { sessionId: string | null }) {
+export function MeshDeviceChipGate({ sessionId, runtime }: { sessionId: string | null; runtime?: string }) {
   const on = useOn(true);
-  return on ? <Suspense fallback={null}><Chip sessionId={sessionId} /></Suspense> : null;
+  return on ? <Suspense fallback={null}><Chip sessionId={sessionId} runtime={runtime} /></Suspense> : null;
 }
 
 /** "Continue this chat here?" for an open chat that takes nothing. Loads nothing unless the Mesh is on. */

@@ -1647,6 +1647,16 @@ export function registerIpcHandlers(
     // and the old tab waits out its whole linger (2.7 s) before the words are carried.
     ownerOf: (id) => windowRegistry?.getOwner(id) ?? windowRegistry?.resolveAudience(id).windowIds[0] ?? windowRegistry?.getLeaderId() ?? (!mainWindow.isDestroyed() ? mainWindow.webContents.id : null) ?? null,
     createSession: (opts) => createSession(null, opts),
+    antigravityRefusal: async () => {
+      if (!runtime) return 'agy-missing';
+      // WHY a fresh answer counts for a little while: asking starts agy, and one move asks this several times
+      const seen = runtime.agy.status();
+      if (seen.state !== 'ready' || Date.now() - seen.at > 30_000) await runtime.agy.account.status(true);
+      const { state } = runtime.agy.status();
+      if (state === 'not-installed') return 'agy-missing';
+      if (state === 'signed-out') return 'agy-signed-out';
+      return (await runtime.agy.notice()).needed ? 'agy-notice' : null;
+    },
     cameUp: (conversationId) => firstStarts.outcome(conversationId),
     startWhy: (conversationId) => firstStarts.why(conversationId),
     settling: (sessionId) => firstStarts.pending(sessionId),

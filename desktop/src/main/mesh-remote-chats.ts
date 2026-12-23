@@ -23,7 +23,7 @@ import { WATCH_CALLS, type MeshWatchCallResult } from '../shared/mesh-watch-type
 import { PROMPT_REFUSAL_COPY, type PromptAnswerRequest, type PromptAnswerResult, type PromptRefusal } from '../shared/prompt-answer-types';
 import type { AudienceFills } from './audience-fill';
 import type { ProxyState, SessionProxy } from './mesh/watch/proxy';
-import { canMove, meshKindOf } from '../shared/mesh-chat-kind';
+import { phoneCannotRun, meshKindOf } from '../shared/mesh-chat-kind';
 
 /** What a window is told about a watched chat's connection. DATA only (the screens that draw it come from approved designs later). */
 export interface WatchStateEvent {
@@ -40,7 +40,7 @@ export interface WatchStateEvent {
   refused?: { what: string; reason: string };
   /** Destin, watching deck W-13: full parity. The chat's OWN numbers as the device running it reads them (context %, usage windows, git branch, session stats). Absent until the first set has arrived: a screen never shows this device's numbers for this chat. */
   status?: Record<string, unknown>;
-  /** True for a chat that cannot move to another device yet (Antigravity): no screen offers to carry it on here. */
+  /** True for a chat this device cannot run (an Antigravity chat on a phone): no "Continue here". */
   stays?: true;
 }
 
@@ -578,7 +578,7 @@ if (r.state === 'sent') {
   closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
 
   // ---------------------------------------------------------------- inside
-  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(canMove(meshKindOf(e.info.provider)) ? {} : { stays: true as const }), ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
+  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(phoneCannotRun(process.platform, meshKindOf(e.info.provider)) ? { stays: true as const } : {}), ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
   private onStatus(e: Entry, s: unknown): void {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return;
     // WHY: the device running the chat bumps `metaRev` when its pin / complete / tags / note change; the window's Session details reads them again (it listens for this same event a local change sends).

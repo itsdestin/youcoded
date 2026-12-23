@@ -8,6 +8,8 @@
 //   - a chat still arriving: spinner, bar and "12.4 / 30.1 MB" on ONE line in the opened card, where Resume normally is (chats-3 D-1 a);
 //   - a chat whose device is off: the normal Resume button, then ONE popup with Continue here / Cancel (chats-3 O-1: "this should just be a normal resume session button, then offer a popup");
 //   - a chat only on a device that is off: the same pattern, one button OK (chats-3 D-2, awaiting the owner's confirmation).
+import { phoneCannotRun } from '../../shared/mesh-chat-kind';
+import { deviceNoun } from '../platform';
 import { Button, Dialog, FieldError, OneJobCard, OneJobText, ProgressBar } from './ui';
 import BrailleSpinner from './BrailleSpinner';
 import { StatusStrip } from './ui/StatusStrip';
@@ -17,7 +19,6 @@ import { deviceLabel, failureWords, stuckWords, watchWords } from './mesh/mesh-w
 import { useEscClose } from '../hooks/use-esc-close';
 import { MB } from '../../shared/format-bytes';
 import type { MeshChatFact, MeshFailure } from '../../shared/mesh-devices-types';
-import { canMove } from '../../shared/mesh-chat-kind';
 
 /** What the chip says. WHY one shared rule (mesh-words `deviceLabel`): the status-bar chip and this row must name this device and the others the same way. */
 const rowLabel = (f: MeshChatFact): string => deviceLabel({ name: f.deviceName, isThis: f.isThisDevice, offline: !f.deviceOnline });
@@ -100,8 +101,8 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
   useEscClose(!!prompt, onClose);
   if (!prompt) return null;
   const { fact, busy, failure } = prompt;
-  // An Antigravity chat cannot move between devices yet, so like a chat that is not here it can only be waited for.
-  const away = prompt.kind === 'away' || !canMove(fact.runtime);
+  // a chat this device cannot run can only be waited for, like one that is not here
+  const away = prompt.kind === 'away' || phoneCannotRun(deviceNoun(), fact.runtime);
   const name = prompt.kind === 'away' ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
   // Words awaiting the owner's approval: "<name> is offline" would be false for these two.
   const why = away ? undefined : fact.needsContinue;
@@ -115,7 +116,6 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
       </>)}>
         <OneJobText>
           {away
-            // (a chat that cannot move yet but is read in the preview behind this is never told it "will open" later)
             ? <p>{prompt.kind === 'offline' && fact.contents === 'here' ? `This chat runs on ${name}.` : watchWords.storedOffline(name)}</p>
             : why === 'removed' ? <p>The device this chat ran on was removed. Continuing here moves the chat to this device.</p>
             : why === 'unsettled' ? <p>This chat was continued on two devices at once. Continuing here moves it to this device, and anything different on another device stays as a second version.</p>
