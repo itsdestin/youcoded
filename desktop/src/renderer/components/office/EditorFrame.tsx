@@ -13,8 +13,8 @@ import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } f
 import { EmptyState, ErrorState, LoadingState } from '../ui';
 import type { OfficeBridge, OfficeFile, OfficeSaveCopyResult } from '../../../shared/office-types';
 import { OFFICE_MODE_MESSAGE, OFFICE_THEME_MESSAGE, editorFontLinks, readOfficeTheme, watchOfficeTheme } from './office-theme';
-import { claimOfficeToken, clearNote, markChanged, markFailed, markNote, markSaved, markSaving, markUnchanged, mergeDuplicateTab, noteCloseFailedWhileHidden, noteCopying, noteRecoverOffer, onCommentsRequest, openCopyBeside, onDocumentReplaced, registerFlush, releaseOfficeToken, saveStateFor } from './office-store';
-import type { FlushResult } from './office-store';
+import { claimOfficeToken, clearNote, markChanged, markFailed, markNote, markSaved, markSaving, markUnchanged, mergeDuplicateTab, noteCloseFailedWhileHidden, noteCopying, noteRecoverOffer, onCommentsRequest, openCopyBeside, onDocumentReplaced, registerFlush, releaseOfficeToken, returnOfficeToken, saveStateFor, endInline, revealInline } from './office-store';
+import type { FlushResult, TokenHolder } from './office-store';
 import { ScreenMark } from '../../shoot-mode';
 import { useDismissTop } from '../../hooks/use-esc-close';
 import { plainMessage } from '../../utils/ipc-error';
@@ -113,6 +113,9 @@ interface EditorFrameProps {
   onCloseFailed?: (message: string) => void;
   /** "Save a copy…" landed: the host moves this slot to the copy (same tab / same in-place slot). */
   onSwitchTo?: (copyPath: string, folder: string) => void;
+  /** Slim mode: another editor already has this file, so leave edit mode. `inOffice`: an Office
+   *  tab has it (now in front), so show the Office page. */
+  onGiveWay?: (inOffice: boolean) => void;
 }
 
 // `bytes`: the frame can take raw bytes back for open_file / recovery_load (add-on that sets it).
@@ -130,7 +133,7 @@ const isSaveCmd = (cmd: string) => cmd === 'save_file';
 const isSaveAsCmd = (cmd: string) => cmd === 'save_dialog' || cmd === 'save_file_as';
 
 export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(function EditorFrame(
-  { file, hidden = false, slim = false, onCommandState, screen, closing = false, onClosed, onCloseFailed, onSwitchTo }, handleRef,
+  { file, hidden = false, slim = false, onCommandState, screen, closing = false, onClosed, onCloseFailed, onSwitchTo, onGiveWay }, handleRef,
 ) {
   const ref = useRef<HTMLIFrameElement>(null);
   // 'unavailable': this host refuses Office outright (remote, phone) — a fact, not a failure.
@@ -168,6 +171,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   closeFailedCb.current = onCloseFailed;
   const switchToCb = useRef(onSwitchTo);
   switchToCb.current = onSwitchTo;
+  const giveWayCb = useRef(onGiveWay);
+  giveWayCb.current = onGiveWay;
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
   const copyingRef = useRef(copying);
@@ -411,6 +416,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     const b = officeBridge();
     let gone = false;
     let token: string | null = null;
+    const mine: TokenHolder = { path: file.path, ...(slim ? { panel: { flush: () => flushRef.current() } } : {}) };
     const failWith = (message: string) => { if (!gone) { setFailure(message); setPhase('failed'); } };
     if (parked) return;
     openErrorRef.current = '';
@@ -420,15 +426,34 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     b.open(file.path).then((r) => {
       if (!r.ok) { failWith(r.message); return; }
       if (gone) { void b.close(r.token).catch(() => {}); return; }
-      // Another tab already shows this file under another spelling (link, capitals): two editors
-      // would overwrite each other, so give back this share and bring that tab forward.
-      const keep = claimOfficeToken(r.token, file.path);
-      if (keep) { void b.close(r.token).catch(() => {}); mergeDuplicateTab(file.path, keep); return; }
+      // Another editor may already show this file under another spelling (see claimOfficeToken):
+      // two editors would overwrite each other.
+      const load = () => {
+        replacedRef.current = false;
+        // Edits kept from last time for a file that changed since: offered on the strip.
+        noteRecoverOffer(file.path, r.recoverOffer === true);
+        setOpened({ token: r.token, origin: r.origin });
+      };
+      // Give back this share. An Office tab keeps the file: bring it forward.
+      const giveWay = (keep: string | null) => {
+        if (token) { releaseOfficeToken(token, mine); token = null; }
+        void b.close(r.token).catch(() => {});
+        mergeDuplicateTab(file.path, keep);
+        giveWayCb.current?.(keep !== null);
+      };
+      const other = claimOfficeToken(r.token, mine);
+      if (other && !other.panel) { giveWay(other.path); return; }
       token = r.token;
-      replacedRef.current = false;
-      // Edits kept from last time for a file that changed since: offered on the strip.
-      noteRecoverOffer(file.path, r.recoverOffer === true);
-      setOpened({ token: r.token, origin: r.origin });
+      if (!other?.panel) { load(); return; }
+      // A file panel's editor has it: save its typing, end it, then load here.
+      void other.panel.flush().then((saved) => {
+        if (gone) return;
+        if (saved.ok) { endInline(other.path); load(); return; }
+        // It cannot save: it stays, shown with its reason and actions.
+        returnOfficeToken(r.token, other);
+        giveWay(null);
+        revealInline(other.path);
+      });
     }, (e: unknown) => {
       // Remote and phone refuse Office outright: a known fact, so a plain notice with no Retry
       // rather than "couldn't open", which would blame the file.
@@ -441,8 +466,9 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (s.timer) { clearTimeout(s.timer); s.timer = 0; }
       if (s.requestTimer) { clearTimeout(s.requestTimer); s.requestTimer = 0; }
       if (retry.current.timer) { clearTimeout(retry.current.timer); retry.current.timer = 0; }
-      if (token) { releaseOfficeToken(token, file.path); void b.close(token).catch(() => {}); }
+      if (token) { releaseOfficeToken(token, mine); void b.close(token).catch(() => {}); }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- slim is fixed per frame
   }, [file.path, attempt, parked]);
 
   // Registered so Done and the header Office icon can wait for the last save, and so the quit

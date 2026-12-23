@@ -299,30 +299,45 @@ export function whenDocGone(path: string, ms = 8000): Promise<boolean> {
   });
 }
 
-// One tab per real file: tabs are keyed by opening path, main by REAL path, so a link or other
-// capitals would give two editors on one working copy. Same token from main = duplicate.
-const tokenTabs = new Map<string, string>();
-/** A frame's open succeeded with `token`. Returns the path of another open tab already showing
- *  that document (the caller then gives way to it), or null after recording this tab as its holder. */
-export function claimOfficeToken(token: string, path: string): string | null {
-  const holder = tokenTabs.get(token);
-  if (holder && holder !== path && state.docs.some((d) => d.file.path === holder)) return holder;
-  tokenTabs.set(token, path);
-  return null;
+// One editor per real file. Tabs and panel editors are keyed by path, main by REAL path, so a link,
+// other capitals or a Windows file panel's forward slashes would give two editors on one working
+// copy. Main's token is the identity: the same token means the same file.
+export interface TokenHolder {
+  path: string;
+  /** Set for a file panel's in-place editor: how to save what it holds. */
+  panel?: { flush: () => Promise<FlushResult> };
 }
-export function releaseOfficeToken(token: string, path: string): void {
-  if (tokenTabs.get(token) === path) tokenTabs.delete(token);
+const tokenHolders = new Map<string, TokenHolder>();
+/** A frame's open succeeded with `token`. Returns who already shows that document, or null. A
+ *  panel editor in the way hands over at once (the caller saves and ends it, see EditorFrame); a
+ *  tab keeps it and the caller gives way. */
+export function claimOfficeToken(token: string, mine: TokenHolder): TokenHolder | null {
+  const other = tokenHolders.get(token);
+  if (!other || other === mine) { tokenHolders.set(token, mine); return null; }
+  if (other.panel) tokenHolders.set(token, mine);
+  return other;
 }
-/** The tab `dupPath` turned out to be `keepPath`'s file under another spelling: drop it (its
- *  editor never started, so nothing is unsaved) and bring the existing tab forward, as opening
- *  the same spelling twice would. */
-export function mergeDuplicateTab(dupPath: string, keepPath: string): void {
+export function releaseOfficeToken(token: string, mine: TokenHolder): void {
+  if (tokenHolders.get(token) === mine) tokenHolders.delete(token);
+}
+/** The panel editor being taken over could not save: it keeps the document. */
+export function returnOfficeToken(token: string, to: TokenHolder): void {
+  tokenHolders.set(token, to);
+}
+/** Leave edit mode in the panel editor of `path`. */
+export function endInline(path: string): void {
+  inlineHolders.get(path)?.();
+}
+/** The tab `dupPath` turned out to be a file already open elsewhere: drop it (its editor never
+ *  started, so nothing is unsaved). `keepPath` is the tab showing that file, brought forward as
+ *  opening the same spelling twice would; null when a file panel keeps it. */
+export function mergeDuplicateTab(dupPath: string, keepPath: string | null): void {
   set({
     ...state,
     docs: state.docs
       .filter((d) => d.file.path !== dupPath)
       .map((d) => (d.file.path === keepPath ? { ...d, asleep: false, closing: false } : d)),
-    active: keepPath,
+    active: keepPath ?? (state.active === dupPath ? HOME_TAB : state.active),
   });
   forgetSaveState(dupPath);
 }
@@ -525,7 +540,7 @@ export function resetOfficeStoreForTests(): void {
   unsavedHolds.clear();
   inlineCopies.clear();
   inlineRevealers.clear();
-  tokenTabs.clear();
+  tokenHolders.clear();
   promptWatched = false;
   reloaders.clear();
   changedSubscribed = false;
