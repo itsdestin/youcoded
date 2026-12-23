@@ -26,6 +26,8 @@ export interface ArtifactState {
   pageChatAsk: number;
   // ProjectView uses the key 'project-view'.
   activeArtifactBySession: Record<string, string | null>;
+  /** Goes up each time something is opened in that chat's panel, the file already open included. */
+  openedCountBySession?: Record<string, number>;
   /** Records added to the list here that no refresh has listed yet; only these survive a
    *  refresh that lacks them. */
   localArtifactIdsBySession?: Record<string, string[]>;
@@ -56,6 +58,8 @@ export const initialArtifactState: ArtifactState = {
   activeSessionPreviewBySession: {},
   referencedSessionsBySession: {},
 };
+
+const opened = (s: ArtifactState, id: string) => ({ ...s.openedCountBySession, [id]: (s.openedCountBySession?.[id] ?? 0) + 1 });
 
 export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactState {
   switch (a.type) {
@@ -140,6 +144,7 @@ export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactSt
     case 'ACTIVE_ARTIFACT_SET':
       return {
         ...s,
+        openedCountBySession: opened(s, a.sessionId),
         activeArtifactBySession: { ...s.activeArtifactBySession, [a.sessionId]: a.artifactId },
         pillError: { ...s.pillError, [a.sessionId]: null },
         pillPending: { ...s.pillPending, [a.sessionId]: null },
@@ -177,6 +182,7 @@ export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactSt
     case 'SESSION_PREVIEW_SET':
       return {
         ...s,
+        openedCountBySession: opened(s, a.sessionId),
         drawerOpenBySession: { ...s.drawerOpenBySession, [a.sessionId]: true },
         activeArtifactBySession: { ...s.activeArtifactBySession, [a.sessionId]: null },
         activeSessionPreviewBySession: { ...s.activeSessionPreviewBySession, [a.sessionId]: { provider: a.provider, id: a.id, title: a.title } },
@@ -213,6 +219,7 @@ export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactSt
         gitReviewBySession: without(s.gitReviewBySession),
         activeSessionPreviewBySession: without(s.activeSessionPreviewBySession),
         referencedSessionsBySession: without(s.referencedSessionsBySession),
+        ...(s.openedCountBySession ? { openedCountBySession: without(s.openedCountBySession) } : {}),
       };
       return changed ? next : s;
     }

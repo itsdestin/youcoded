@@ -1432,7 +1432,7 @@ function AppInner() {
 
   const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string): Promise<StartAnswer> => {
     const epoch = sessionEpochRef.current;
-    markKeyboardStartOrClose(openSessionIdRef.current);
+    const stayedHere = markKeyboardStartOrClose(openSessionIdRef.current);
     // Use the explicitly chosen model; fall back to the current session's model.
     // realModelAlias guards against sending the literal 'unknown' sentinel to CC.
     // WHY no fallback for Antigravity: the open tab's model is a Claude alias or a native id; agy's model is its own id, and none means agy's default.
@@ -1462,6 +1462,7 @@ function AppInner() {
         initialInput,
       }));
     } catch (err: any) {
+      stayedHere();
       if (epoch !== sessionEpochRef.current) return;
       // Never a silent return to the empty screen.
       setStartingSession(false);
@@ -1480,8 +1481,9 @@ function AppInner() {
       }
       return;
     }
-    if (epoch !== sessionEpochRef.current) return;
+    if (epoch !== sessionEpochRef.current) return stayedHere();
     if (info?.id) adoptCreatedSession(info);
+    else stayedHere();
     setStartingSession(false);
     // WHY patch from the reply: session:created runs before nativeHost.resume
     // resolves the header-derived harnessId, so a resumed pill's announcement
@@ -1492,6 +1494,7 @@ function AppInner() {
     // Launch-in-new-window: hand the freshly-created session off to a peer
     // window via the same ownership-transfer path used by drag-detach.
     if (launchInNewWindow && info?.id) {
+      stayedHere();
       window.claude?.detach?.openDetached?.({ sessionId: info.id });
     }
   }, [currentModel]);

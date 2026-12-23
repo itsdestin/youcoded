@@ -15,9 +15,12 @@ export function markPointerSwitch(): void { markedAt = Date.now(); }
 const START_MS = 60_000;
 let keyed: { from: string | null; at: number } | null = null;
 /** A chat is being started or closed from the keyboard: the message box takes focus once the chat this leads to
- *  is on screen and usable. `from` is the chat on screen now, or null when a chat behind it is closing. */
-export function markKeyboardStartOrClose(from: string | null): void {
-  keyed = lastInputWasPointer() ? null : { from, at: Date.now() };
+ *  is on screen and usable. `from` is the chat on screen now, or null when a chat behind it is closing.
+ *  Call the returned function if this leaves the window on the same chat, or a later switch would take focus. */
+export function markKeyboardStartOrClose(from: string | null): () => void {
+  const mark = lastInputWasPointer() ? null : { from, at: Date.now() };
+  keyed = mark;
+  return () => { if (keyed === mark) keyed = null; };
 }
 
 export function useFocusComposerAfterSwitch(

@@ -381,12 +381,11 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   const [findOpen, setFindOpen] = useState(false);     // Ctrl+F find-in-document
   const [sortBy, setSortBy] = useState<SortKey>('recent');
   // Taking turns, an open list hides the content: anything opened from elsewhere (a chat pill, a row under
-  // "referenced", a panel dragged thin) must put it away. The maps, not the ids: re-opening the same file counts.
-  const activeMap = useArtifactSelector((s) => s.activeArtifactBySession);
-  const previewMap = useArtifactSelector((s) => s.activeSessionPreviewBySession);
+  // "referenced", a panel dragged thin) must put it away. A count, not the file id: re-opening the same file counts.
+  const openedCount = useArtifactSelector((s) => s.openedCountBySession?.[sessionId]);
   useEffect(() => {
     if (oneAtATime) setListOpen(false);
-  }, [oneAtATime, activeMap, previewMap]);
+  }, [oneAtATime, openedCount]);
 
   // Sort and visibility toggles sit behind ONE trigger (FileFilterPopover). Click-outside is owned HERE: the
   // parent wraps trigger AND popover in one ref and closes on mousedown outside it.
