@@ -12,7 +12,7 @@ export function deviceVoiceEngine(): DeviceVoice { return (device ??= createDevi
 // window.claude.tts is looked up at call time so the store never holds a bridge that was swapped or not yet installed.
 const bridge: TtsBridge = {
   status: () => window.claude.tts.status(),
-  download: () => window.claude.tts.download(),
+  download: (lang) => window.claude.tts.download(lang),
   speak: (r) => window.claude.tts.speak(r),
   stop: (id) => window.claude.tts.stop(id),
   ack: (id, seq) => window.claude.tts.ack(id, seq),

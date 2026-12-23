@@ -18,6 +18,50 @@ const deps = () => ({ openMic: openMic as any, transcribe: transcribe as any, no
 const speak = (n: number) => { for (let i = 0; i < n; i++) act(() => emit(slice(), 0.2)); };
 
 describe('useRecorder', () => {
+  it('a recording that cannot be saved is kept, returned or thrown, and Try again saves and attaches it', async () => {
+    saveRecording.mockResolvedValueOnce({ ok: false, error: 'The recording could not be saved: ENOSPC.' } as any);
+    saveRecording.mockRejectedValueOnce(new Error('connection lost')).mockRejectedValueOnce(new Error('connection lost'));
+    const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'written-copy', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
+    await act(async () => { await result.current.start(); }); speak(20);
+    await act(async () => { await result.current.stop(); });
+    expect(result.current.phase).toBe('idle');
+    expect(result.current.unsaved?.error).toContain('ENOSPC');
+    // It belongs to its chat: another chat neither shows it nor can lose it.
+    rerender({ id: 's2' });
+    expect(result.current.unsaved).toBeNull();
+    rerender({ id: 's1' });
+    await act(async () => { await result.current.retry(); });
+    expect(result.current.unsaved?.error).toContain('connection lost');
+    await act(async () => { await result.current.retry(); });
+    expect(result.current.unsaved).toBeNull();
+    expect(saveRecording).toHaveBeenCalledTimes(4); // a dropped call is tried once more by itself
+    expect(wavSeconds(saveRecording.mock.calls[3][1])).toBe(2);
+    expect(onAttach).toHaveBeenCalledWith(expect.objectContaining({ durationSec: 2, writtenCopy: 'tidy the budget' }));
+  });
+  it('Try again called off by leaving the chat keeps the recording waiting in its chat', async () => {
+    saveRecording.mockResolvedValueOnce({ ok: false, error: 'no' } as any);
+    const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'recording', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
+    await act(async () => { await result.current.start(); }); speak(20);
+    await act(async () => { await result.current.stop(); });
+    let saved!: (v: any) => void;
+    saveRecording.mockImplementationOnce(() => new Promise((r) => { saved = r; }));
+    let trying!: Promise<unknown>;
+    await act(async () => { trying = result.current.retry()!; });
+    rerender({ id: 's2' });
+    await act(async () => { saved({ ok: true, path: '/p/r.wav', name: 'r.wav', durationSec: 2 }); await trying; });
+    expect(onAttach).not.toHaveBeenCalled();
+    rerender({ id: 's1' });
+    expect(result.current.unsaved).not.toBeNull();
+  });
+  it('Discard drops a recording that could not be saved', async () => {
+    saveRecording.mockResolvedValueOnce({ ok: false, error: 'no' } as any);
+    const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps() }));
+    await act(async () => { await result.current.start(); }); speak(20);
+    await act(async () => { await result.current.stop(); });
+    await act(async () => { result.current.discard(); });
+    expect(result.current.unsaved).toBeNull();
+    expect(onAttach).not.toHaveBeenCalled();
+  });
   it('records slices, then on Stop saves one WAV and hands back the file with its written copy', async () => {
     const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'written-copy', onAttach, onProblem, deps: deps() }));
     expect(result.current.available).toBe(true);
@@ -83,12 +127,12 @@ describe('useRecorder', () => {
     expect(onAttach).toHaveBeenCalledTimes(1);
     expect(onProblem).not.toHaveBeenCalled();
   });
-  it('a save that keeps failing is reported, not silently lost', async () => {
+  it('a save that keeps failing is kept for Try again, not silently lost', async () => {
     saveRecording.mockRejectedValueOnce(new Error('gone')).mockRejectedValueOnce(new Error('gone'));
     const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps() }));
     await act(async () => { await result.current.start(); }); speak(20);
     await act(async () => { await result.current.stop(); });
-    expect(onProblem).toHaveBeenCalledWith('save');
+    expect(result.current.unsaved?.error).toBe('gone');
     expect(onAttach).not.toHaveBeenCalled();
     expect(result.current.phase).toBe('idle');
   });
@@ -101,7 +145,7 @@ describe('useRecorder', () => {
     const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps() }));
     await act(async () => { await result.current.start(); }); speak(20);
     await act(async () => { await result.current.stop(); });
-    expect(onAttach).not.toHaveBeenCalled(); expect(onProblem).toHaveBeenCalledWith('save', 'This chat is not open on this computer.');
+    expect(onAttach).not.toHaveBeenCalled(); expect(result.current.unsaved?.error).toBe('This chat is not open on this computer.');
   });
 
   // Voice typing and a recording must never hold the microphone together.
