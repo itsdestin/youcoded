@@ -140,7 +140,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   /** What broke inside a call into the app (the product swallows a throw there), raised after the step. */
   let broke: Broken | null = null;
   const hit = new Set<string>();
-  const expected = (kind: string): boolean => { if (!(kind in EXPECTED) || process.env.MESH_SIM_STRICT) return false; hit.add(kind); trace?.(`    (expected) ${kind}`); return true; };
+  // (the exception for a killed app holds only in a run where one was killed)
+  const expected = (kind: string): boolean => { if (!(kind in EXPECTED) || process.env.MESH_SIM_STRICT || (kind === 'failed-move-left-on-target' && !killedRuns.size)) return false; hit.add(kind); trace?.(`    (expected) ${kind}`); return true; };
   const breaks = (kind: string, detail: string): void => { if (!expected(kind)) broke ??= new Broken(kind, detail); };
   /** Faults: the device whose app dies before its n-th write; the devices that are dead until restarted. */
   const armed: Record<string, number> = {}; const dead = new Set<string>();
@@ -232,12 +233,17 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       toHost.push(...(await as(joiner, async () => dev[joiner].svc.joinDecide(true))));
     }
   };
-  /** Start `fn` as device `d` and move the clock until it answers. */
-  const drive = async <T>(d: string, what: string, fn: () => Promise<T>): Promise<T | Error> => {
+  /** Start `fn` as device `d` and move the clock until it answers. A throw fails the run, unless it is one of `named` or an app was killed. */
+  const drive = async <T>(d: string, what: string, fn: () => Promise<T>, named?: RegExp): Promise<T | Error> => {
     let done = false; let out: T | Error | undefined;
     void as(d, fn).then((r) => { out = r; }, (e: Error) => { out = e; }).finally(() => { done = true; });
     try { await W.until(() => done || dead.has(d), what, 900_000, 500); } catch { throw new Broken('hung', `${what} never answered`); }
+    if (done && out instanceof Error && !dead.size && !named?.test(out.message)) throw new Broken('threw', `${what}: ${out.stack?.split('\n').slice(0, 4).join(' | ')}`);
     return done ? (out as T | Error) : new Error('the app was killed');
+  };
+  /** "Something went wrong" with no cause, while nothing is wrong: something threw inside and was swallowed. */
+  const unnamed = (what: string, reason: string | undefined, fault?: string | null): void => {
+    if (reason === 'error' && !fault && !dead.size && !lagged.size && live().every(online) && !live().some((x) => app[x].fault)) breaksNow('unnamed-error', `${what} answers "something went wrong" with everyone online`);
   };
   /** What the app asks before it sends: is this chat held there (being moved away)? A held message is refused and stays in the box, so it was never sent. */
   const held = (d: string): boolean => dev[d].svc.sendHeld(CHAT) !== null;   // '' is a refusal too
@@ -369,6 +375,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (ok && holder && holder !== to && online(holder) && waited && app[holder].waiting) breaksNow('moved-with-a-message-waiting', `${to} took the chat while a message was still waiting on ${holder}`);
       // a hand-over made by a device that knew of the last "Continue here" replaces it
       if (ok && claim && (!holder || claim.aware.has(holder))) claim = null;
+      if (!(r instanceof Error) && !ok) unnamed(`the move to ${to} asked on ${by}`, (r as { reason?: string }).reason, s.fault);
       const unanswered = !!muted && !(r instanceof Error) && (r as { reason?: string }).reason === 'no-answer';
       told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to) };
       trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r)}`);
@@ -412,7 +419,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       case 'bare': {
         const h = await hostOf(d);
         if (!h || h === d || !online(d) || typeof dev[d].svc.takeOver !== 'function') return;
-        const r = await drive(d, `bare take-over on ${d}`, () => dev[d].svc.takeOver(CHAT, { reason: 'chip', knowing: true }));
+        const r = await drive(d, `bare take-over on ${d}`, () => dev[d].svc.takeOver(CHAT, { reason: 'chip', knowing: true }), /^(checking|already-host|no-such-chat|nothing-to-continue|chat-body-on-no-device|chat-too-big)/);
         trace?.(`    -> ${r instanceof Error ? r.message : 'taken'}`);
         return;
       }
@@ -432,6 +439,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r).slice(0, 120)}`);
         const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
         lastPress = r as typeof lastPress;
+        if (!(r instanceof Error) && !ok) unnamed(`"Continue here" on ${d}`, (r as { failure?: { reason: string } }).failure?.reason);
         // two "Continue here"s by devices that did not know of each other: either may win
         if (ok) claim = !claim || claim.aware.has(d) ? { on: d, aware: new Set([d]) } : null;
         // a press may change the main chat only to what its person was looking at: anything it did not show may go to a second version, the rest must stay
@@ -566,17 +574,25 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     if (to) {
       let r: unknown;
       for (let tries = 0; tries < 3; tries++) { exited = null; r = await drive(host, `final move to ${to}`, () => dev[host!].svc.moveChatTo(idOf(to), CHAT)); if ((r as { ok?: boolean }).ok) break; await settle(); }
-      if (!(r as { ok?: boolean }).ok) { breaksNow((r as { reason?: string }).reason === 'stale' && seq.skew?.some(Boolean) ? 'moves-refused-by-clock' : 'refused-for-ever', `all online and quiet, but the move from ${host} to ${to} answers ${JSON.stringify(r)}`); return hit; }
+      if (!(r as { ok?: boolean }).ok) breaksNow((r as { reason?: string }).reason === 'stale' && seq.skew?.some(Boolean) ? 'moves-refused-by-clock' : 'refused-for-ever', `all online and quiet, but the move from ${host} to ${to} answers ${JSON.stringify(r)}`);
+      else {
       claim = null;   // (asked of the device that runs it, after everyone agreed)
       await settle(); trace?.(`--- moved ${host} to ${to}`); await show();
       if (!app[to].open || app[host!]?.open) breaksNow('refused-for-ever', `the move to ${to} said ok, but it runs on ${live().filter((d) => app[d].open).join(',') || 'nobody'}`);
       if (held(to)) breaksNow('refused-for-ever', `all online and quiet, but ${to}, which runs the chat, still refuses messages`);
       await step({ k: 'say', d: live().indexOf(to), settle: true });
       await settle(); if (broke) throw broke; trace?.(`--- said on ${to}`); await show(); await check(true);
+      }
     }
-    // and on every device a message can be typed, by the way the app offers where it is not taken at once
+    // and on every device "Continue here" works, and then a typed message is accepted there
     for (const d of live()) {
-      trace?.(`--- probe ${d}`); exited = null; told = null; claim = null; inMain.clear(); await step({ k: 'probe', d: live().indexOf(d), settle: true }); await settle(); if (broke) throw broke; await show();
+      trace?.(`--- final Continue here on ${d}`); exited = null; told = null; claim = null; lastPress = null;
+      Object.assign(app[d], { open: false, replying: false });   // the window restarts the chat in its tab
+      await step({ k: 'continue', d: live().indexOf(d), settle: true }, true); await settle(); if (broke) throw broke;
+      const r = lastPress as { ok?: boolean; failure?: { reason: string } } | Error | null;
+      if (!r || r instanceof Error || !r.ok) throw new Broken('continue-refused', `all online and quiet, but "Continue here" on ${d} answers ${JSON.stringify(r)}`);
+      if (!app[d].open || held(d)) breaksNow('way-fails', `"Continue here" on ${d} said it worked, but it takes no message`);
+      await step({ k: 'say', d: live().indexOf(d), settle: true }); await settle(); if (broke) throw broke; await show(); await check(true);
     }
     return hit;
   } catch (e) {

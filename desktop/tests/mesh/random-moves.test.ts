@@ -4,6 +4,7 @@
 // A failure prints its seed and the shortest list of steps that still fails. MESH_SIM_SEED=123 replays one and prints what every device shows after each step.
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { Broken, describeStep, EXPECTED, kindOf, run, sequence, shorten, tagDevices, type Sequence, type Step } from './random-moves-sim';
 
 // Fixed step lists. KEPT: each must keep every promise (the first three fail when their old fix is switched off). KNOWN: one short way into each expected failure; when a build step mends one, its case here fails,
@@ -52,7 +53,7 @@ vi.mock('../../src/main/mesh/crypto/curves', async (original) => {
 beforeEach(async () => { const { promises } = await import('./sim-fs'); vi.spyOn(fs, 'promises', 'get').mockReturnValue(promises as never); tagDevices(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-const SHORT = [30002, 501, 3, 11, 800083, 800113, 800159];
+const SHORT = [30002, 501, 3, 11, 800083, 800113, 800159, 800163];
 const env = process.env;
 const seeds = env.MESH_SIM_SEED ? [Number(env.MESH_SIM_SEED)] : env.MESH_SIM_COUNT ? Array.from({ length: Number(env.MESH_SIM_COUNT) }, (_, i) => Number(env.MESH_SIM_FROM ?? 0) + i) : SHORT;
 const say = (line: string): void => { if (env.MESH_SIM_OUT) fs.appendFileSync(env.MESH_SIM_OUT, `${line}\n`); else process.stdout.write(`${line}\n`); };
@@ -61,6 +62,18 @@ describe('random moves between devices', () => {
   if (!env.MESH_SIM_SEED && !env.MESH_SIM_COUNT) {
     for (const [name, one] of KEPT) it(name, async () => { await run(one, env.TRACEK ? say : undefined); }, 120_000);
     for (const [name, one] of KNOWN) it(`still breaks: ${name}`, async () => { expect([...await run(one)], EXPECTED[name]).toContain(name); }, 120_000);
+    // the checks themselves: a "Continue here" that is broken must not pass, with right clocks or wrong ones (and the same steps unbroken do)
+    for (const skew of [undefined, [0, 2 * 86_400_000]]) it(`passes unbroken${skew ? ', with wrong clocks' : ''}`, async () => { await run(seq(2, [step('say'), move(-1, 1), step('say')], skew)); }, 120_000);
+    for (const [how, answer] of [
+      ['always refuses', async () => ({ ok: false as const, failure: { reason: 'error' as const } })],
+      ['always crashes', async () => { throw new Error('boom'); }],
+      ['always says "still checking"', async () => ({ ok: false as const, failure: { reason: 'chat-checking' as const } })],
+    ] as const) for (const skew of [undefined, [0, 2 * 86_400_000]]) {
+      it(`catches a "Continue here" that ${how}${skew ? ', with wrong clocks' : ''}`, async () => {
+        vi.spyOn(MeshDevicesUi.prototype, 'continueHere').mockImplementation(answer);
+        await expect(run(seq(2, [step('say'), move(-1, 1), step('say')], skew))).rejects.toThrow(/continue-refused|threw|way-fails|unnamed-error/);
+      }, 120_000);
+    }
     it('every expected failure has its case', () => { expect(KNOWN.map(([n]) => n).sort()).toEqual(Object.keys(EXPECTED).sort()); });
   }
   it(`${seeds.length} seeded sequences keep every promise`, async () => {

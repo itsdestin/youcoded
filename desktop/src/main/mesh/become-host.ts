@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 // "Continue here", the data half (design 5.4 "Becoming host"): after this device took a chat over, give it a session the app's own runtime can resume, and make the lines it
 // writes from then on part of the mesh as THIS device's lines of the same chat.
 //
@@ -50,6 +51,8 @@ export interface BecomeHostDeps {
   now?: () => number;
   /** True while the app has this chat open on this device (a file must not be replaced under a running session). */
   inUse?: (chat: string) => boolean;
+  /** The file the app writes this chat into now, when it follows one (a restarted session writes a fresh file). */
+  working?: (chat: string) => string | null;
 }
 
 /** The transcript was put beside an older file under a fresh session id: the app resumes THAT file; the older one is left exactly as it was. */
@@ -122,7 +125,10 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   const prior = d.aliasDir ? parseAlias(await d.fs.readFile(aliasPath(d, chat, T.idHex))) : null;
 
   // the file the app already has for this chat, and how it relates to the takeover point
-  const existing = prior ? prior.keptFile : await findChatFile(d.fs, d.roots, chat);
+  // WHY the followed file first: the file named by the chat's own id can be an older one the session no longer writes, and
+  // taking it for the chat left the running chat "still arriving" for good
+  const working = d.working?.(chat);
+  const existing = prior ? prior.keptFile : working && existsSync(working) ? working : await findChatFile(d.fs, d.roots, chat);
   let mode: 'none' | 'replace' | 'beside' = 'none';
   if (prior) mode = 'beside';
   else if (existing) {
