@@ -102,7 +102,11 @@ export function PageChatPane({ page, sessionId, chat, sessionName, status, error
     const t = setTimeout(() => { inputBarRef.current?.focusAfterSwitch(true); onFocusedRef.current?.(); }, 250);
     return () => clearTimeout(t);
   }, [wantFocus, sessionId, status, inputBarRef]);
-  const surface = React.useMemo(() => ({ ...COMPACT, onOpenFile }), [onOpenFile]);
+  // Hosts pass a new function each redraw; a new object here would redraw every card in the chat.
+  const openFileRef = useRef(onOpenFile);
+  openFileRef.current = onOpenFile;
+  const opensFiles = !!onOpenFile;
+  const surface = React.useMemo(() => ({ ...COMPACT, onOpenFile: opensFiles ? () => openFileRef.current?.() : undefined }), [opensFiles]);
 
   const starting = status === 'starting' || (status === 'idle' && !sessionId);
 
