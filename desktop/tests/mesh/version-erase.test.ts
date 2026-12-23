@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { nl } from './support/store/fixtures';
+import { cc, nl } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
 import { sideChatDir } from '../../src/main/mesh/old-chats-size';
 
@@ -193,4 +193,36 @@ describe('delete this version', () => {
     await settled(['A', 'B', 'C']);
     for (const n of ['A', 'B', 'C']) expect(Object.keys((await row(n))!.flags).filter((f) => f.startsWith('kept:')), n).toEqual([]);
   }, 600_000);
+  // the usual second version: "Continue here" forks the chat from the old host's copy, and what that host had not finished is left over
+  for (const lateC of [false, true]) {
+    it(`deletes what "Continue here" left behind, keeping the lines the chat was forked from${lateC ? ', also for a device that never had them' : ''}`, async () => {
+      W = serviceWorld(['A', 'B', 'C']);
+      const off = { chatInUse: () => false };
+      const A = await W.boot('A', off); const B = await W.boot('B', off); await W.boot('C', off);
+      await A.svc.createSet(); await W.pair('A', 'B'); await W.pair('A', 'C');
+      await W.until(() => ['A', 'B', 'C'].every((n) => W.devs[n].svc.status().rosterCount >= 4), 'all know all', 90_000);
+      const done = (n: number): Buffer[] => [cc.user(`question ${n}`, { sessionId: ID }), cc.block(`h${n}`, 'end_turn', 'text', { sessionId: ID }), cc.turnDuration()];
+      const file = (n: string): string => { const d = path.join(W.devs[n].claudeDir, '-synthetic-project'); fs.mkdirSync(d, { recursive: true }); return path.join(d, `${ID}.jsonl`); };
+      if (lateC) await W.stop('C');
+      fs.writeFileSync(file('A'), Buffer.concat([...done(1), ...done(2), cc.user('half', { sessionId: ID }), nl({ type: 'assistant', uuid: 'u3', sessionId: ID, message: { id: 'm-u3', model: 'synthetic-model-1', stop_reason: 'tool_use', content: [{ type: 'text', text: `${MARK} half a reply` }] } })]));
+      await A.svc.chatFeedPoke();
+      await W.until(async () => (await row('B'))?.lines === 8, 'B holds the chat', 30_000);
+      A.carrier.setOnline(false);
+      await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+      A.carrier.setOnline(true);
+      const names = lateC ? ['A', 'B'] : ['A', 'B', 'C'];
+      const other = async (n: string) => { const r = await row(n); return r?.versions.find((v) => v.version !== r.mainVersion && v.lines === 8 && v.behindBy === 0); };
+      await W.until(async () => (await Promise.all(names.map(other))).every(Boolean), 'the left-over version is listed', 90_000, 500);
+      const version = (await other('B'))!.version;
+      const mainText = async (n: string): Promise<string> => { const r = await row(n); const v = r?.versions.find((x) => x.version === r.mainVersion); if (!v) return ''; return Buffer.concat(await W.devs[n].svc.chatLines(v.version, 0, v.lines)).toString(); };
+      const before = await mainText('B');
+      expect(before).not.toContain(MARK);
+      expect(await B.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+      await W.elapse(60_000);
+      if (lateC) await W.boot('C', off);
+      await settled(['A', 'B', 'C']);
+      await W.until(async () => (await Promise.all(['A', 'B', 'C'].map(async (n) => (await mainText(n)) === before))).every(Boolean), 'the chat is the same everywhere', 180_000, 500);
+      for (const n of ['A', 'B', 'C']) expect((await row(n))!.versions.map((v) => v.version), n).toEqual([(await row('B'))!.mainVersion]);
+    }, 600_000);
+  }
 });
