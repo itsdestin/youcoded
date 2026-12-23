@@ -1,0 +1,4 @@
+{"type":"user_message","text":"Sort last year's receipts and total each month."}
+{"type":"assistant_text","text":"I looked through the receipts folder. Here is what I would do."}
+{"type":"tool_use","id":"plan-native-1","name":"ExitPlanMode","input":{"plan":"## Sort the receipts\n\n1. Move each file in `receipts/` into a folder for its month.\n2. Write `summary.csv` with a total per month.\n3. Check the totals against the bank export."}}
+{"type":"permission_request","tool_use_id":"plan-native-1","requestId":"native-plan-visual","permissionMode":"auto-edit"}

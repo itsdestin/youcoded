@@ -69,14 +69,14 @@ function effectiveConfig(server: ResolvedMcpServer): string {
   return JSON.stringify({ transport: t.type === 'stdio'
     ? ['stdio', t.command, t.args ?? [], t.cwd ?? null]
     : ['http', t.url],
-    env: sorted(server.env), headers: sorted(server.headers),
+    env: sorted(server.env), headers: sorted(server.headers), signedInAt: server.signIn?.at ?? null,
     missing: [...server.missingSecrets].sort(), credentialError: server.credentialError ?? null });
 }
 
 /** Credentials also get pasted into launch arguments or the server URL, and errors
 *  echo them. Collected here so logs blank them. From the command, only values
 *  tied to a secret-sounding name, so file paths stay readable. */
-const SECRET_NAME = /(key|token|secret|pass(word)?|auth|bearer|credential|session|cookie|sig(nature)?)/i;
+export const SECRET_NAME = /(key|token|secret|pass(word)?|auth|bearer|credential|session|cookie|sig(nature)?)/i;
 function transportSecrets(transport: ResolvedMcpServer['transport'] | undefined): string[] {
   if (!transport) return [];
   const out: string[] = [];
