@@ -13,7 +13,10 @@ export async function applyCloseChoices(id: string, result: CloseChoices): Promi
   const api = (window as any).claude?.session;
   const failed = new Set<string>();
   const run = (part: string, call: () => unknown) =>
-    Promise.resolve().then(call).catch((cause: unknown) => {
+    Promise.resolve().then(call).then((res: any) => {
+      // These channels answer a refusal ({ok:false}), they do not reject.
+      if (res?.ok === false && !res.unsupported) throw new Error(res.error || 'refused');
+    }).catch((cause: unknown) => {
       // A phone that cannot do this at all has already said so (remote shim).
       if (isUnsupportedHere(cause)) return;
       failed.add(part);

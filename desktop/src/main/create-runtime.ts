@@ -14,10 +14,12 @@ import { isLocalEndpoint, type ModelBinding } from '../shared/provider-types';
 import { ENGINE_PORT } from '../shared/ports';
 import { NativeHome } from './native-home';
 import { SecretsStore } from './providers/secrets-store';
-import { ProviderRegistry } from './providers/provider-registry';
+import { ProviderRegistry, OPENROUTER_BASE_URL } from './providers/provider-registry';
 import { OpenRouterHealth } from './providers/openrouter-health';
 import { OpenRouterSignIn } from './providers/openrouter-oauth';
 import { ClaudeAccount } from './providers/claude-account';
+import { UsageService, type SpentBy } from './usage-service';
+import type { TranscriptEvent } from '../shared/types';
 import type { ChatGptAuth } from './providers/chatgpt-auth';
 import { createSessionNamer } from './session-namer';
 import { NamingSettings } from './naming-settings';
@@ -65,6 +67,7 @@ import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
 import { mediaServiceFor } from './media/service';
 import { hostOs } from './headless/host-bridge';
+import { pageToolsService } from './pages/page-tools-native';
 import { ReplyAttention, type ScreenDoor } from './reply-attention';
 import { createDebouncedJsonWriter } from './debounced-json-writer';
 import { AgyManager } from './agy/manager';
@@ -115,7 +118,9 @@ export type RemoteNativeRuntime = Pick<NativeRuntime,
   // replyAttention: a phone reports what it shows, as a window does.
   | 'replyAttention'
   // imagePreparer: a phone's picture attachment needs the same shrink-before-send.
-  | 'imagePreparer'>;
+  | 'imagePreparer'
+  // usage: the usage view's figures (its channels answer the computer's window only).
+  | 'usage'>;
 
 type TitleAppliedListener = (desktopId: string, title: string) => void;
 
@@ -151,11 +156,15 @@ export interface NativeRuntime {
   imagePreparer: ImagePreparer;
   specialistCatalog: SpecialistCatalog;
   nativeHost: NativeSessionHost;
+  /** What was used, by day, provider and model. null on a phone's own backend (the view is desktop only). */
+  usage: UsageService | null;
   /** Antigravity (`agy`) chats: no PTY, no native host. Owned here so the computer's door and a phone's reach the same instance. */
   agy: AgyManager;
   modelManager: ModelManager;
   namingSettings: NamingSettings;
   sessionNamer: ReturnType<typeof createSessionNamer>;
+  /** One short answer from a chosen model, outside any chat (chat names, ticket rewording). */
+  generateOnce: (binding: ModelBinding, prompt: string, timeoutMs: number) => Promise<string>;
   applyAutomaticTitle: (
     desktopId: string, storeId: string, provider: SessionProvider, title: string,
     expectedAutoAt?: string, opening?: boolean,
@@ -298,17 +307,19 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       const p = (await providerRegistry.list()).find((x) => x.id === binding.providerId);
       return (p?.type as ProfileProviderType) ?? null;
     },
-    // Vision support: only OpenRouter and the local engine report it (same catalog field); null = unknown,
-    // which capability-profile treats as false, since a wrong true fails the whole turn.
+    // What the catalog says the model takes. Only OpenRouter and the local engine report pictures (same field);
+    // unknown is read as no pictures (a wrong yes fails the turn) and yes tools (nearly every model).
     async (binding) => {
       const providers = await providerRegistry.list();
       const p = providers.find((x) => x.id === binding.providerId);
-      if (p?.type !== 'openrouter' && p?.type !== 'local-engine') return null;
+      if (!p) return null;
+      const asks = p.type === 'openrouter' || p.type === 'local-engine';
       // `[p]`, not the whole list: get() fetches upstream for any listed provider, and 'openrouter' is
-      // enabled by default, so the full list would make an offline local session start wait.
-      const models = await modelCatalog.get([p]);
+      // enabled by default, so the full list would make an offline local session start wait. The others read
+      // only what is already loaded (the window lookup above ran first).
+      const models = await modelCatalog.get([p], { cacheOnly: !asks });
       const hit = models.find((m) => m.providerId === binding.providerId && m.id === binding.modelId);
-      return hit?.supportsVision ?? null;
+      return { vision: asks ? hit?.supportsVision : undefined, tools: hit?.supportsTools };
     },
     // Price, from the SAME catalog the picker shows. Local models skip it (the host stamps them
     // `free`); null means no published price, never a guessed zero.
@@ -332,6 +343,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       fileVersions: { keep: (p: string, before: Buffer, sessionId: string): Promise<void> => fileVersions.keep(p, before, nativeHost.rootChatOf(sessionId)) },
       // Its presence attaches the Browser tools (syncBrowserTools).
       ...(deps.browser ? { browser: deps.browser } : {}),
+      // The page tools a Claude Code chat has, for chats on the app's own models. No Pages on an iPhone.
+      ...(hostOs() === 'ios' ? {} : { pages: pageToolsService(path.join(userDataDir, 'native-page-tools')) }),
       // Its presence attaches MakeDocument (syncDocumentTool).
       ...(deps.documents ? { documents: deps.documents } : {}),
       // Its presence attaches make_picture (syncMediaTools); registerIpcHandlers installs the real runner
@@ -454,6 +467,21 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     return true;
   });
 
+  // Bounded by an abort, or a hung call hangs the caller. Nothing is caught: a provider error is the caller's.
+  const generateOnce = async (binding: ModelBinding, prompt: string, timeoutMs: number) => {
+    const model = await providerRegistry.languageModel(binding);
+    // `ai` loads on the first call, to keep launch fast.
+    const { generateText } = await import('ai');
+    // Lowest thinking the model allows, so it can't spend the short answer's allowance.
+    const providers = await providerRegistry.list();
+    const providerType = providers.find((x) => x.id === binding.providerId)?.type as ProfileProviderType | undefined;
+    const providerOptions = providerType
+      ? helperReasoning({ facts: (await reasoningFactsFor(binding)) ?? undefined, provider: providerType, modelId: binding.modelId, optionsKey: optionsKeyOf(model) })
+      : {};
+    const { text } = await generateText({ model, prompt, abortSignal: AbortSignal.timeout(timeoutMs), ...(Object.keys(providerOptions).length > 0 ? { providerOptions: providerOptions as any } : {}) });
+    return text;
+  };
+
   const sessionNamer = createSessionNamer({
     settings: () => namingSettings.read(),
     identify: namingIdentity,
@@ -467,21 +495,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     },
     getBinding: (sessionId: string) => nativeHost.getBinding(sessionId),
     isOpen: (sessionId: string) => !!sessionManager.getSession(sessionId),
-    // Bounded by a 15s abort, or a hung call hangs the namer. Nothing is caught: a provider error is the
-    // namer's "stay silent, retry" path.
-    generate: async (binding: ModelBinding, prompt: string) => {
-      const model = await providerRegistry.languageModel(binding);
-      // `ai` loads on the first naming call, to keep launch fast.
-      const { generateText } = await import('ai');
-      // Lowest thinking the model allows, so it can't spend the short answer's allowance.
-      const providers = await providerRegistry.list();
-      const providerType = providers.find((x) => x.id === binding.providerId)?.type as ProfileProviderType | undefined;
-      const providerOptions = providerType
-        ? helperReasoning({ facts: (await reasoningFactsFor(binding)) ?? undefined, provider: providerType, modelId: binding.modelId, optionsKey: optionsKeyOf(model) })
-        : {};
-      const { text } = await generateText({ model, prompt, abortSignal: AbortSignal.timeout(15_000), ...(Object.keys(providerOptions).length > 0 ? { providerOptions: providerOptions as any } : {}) });
-      return text;
-    },
+    // A provider error is the namer's "stay silent, retry" path.
+    generate: (binding: ModelBinding, prompt: string) => generateOnce(binding, prompt, 15_000),
     // Claude Code with no chosen naming model: the Auto-Title hook asks its own model, in-session.
     // This file is the request; title-update.sh writes a topic only when it finds one.
     askInSessionModel: (_sessionId: string, storeId: string) => {
@@ -567,14 +582,37 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // groups whose leader is gone.
   setTimeout(() => { void agy.sweepOrphans(); }, 5000).unref();
 
+  // Desktop only (card #231: "dont bother with android"), so a phone's backend counts and reads nothing.
+  const usage = hostOs() ? null : new UsageService({
+    dir: userDataDir,
+    claudeProjectsDir: path.join(os.homedir(), '.claude', 'projects'),
+    claudeUsageCache: path.join(os.homedir(), '.claude', '.usage-cache.json'),
+    chatgpt: () => chatgptForUi,
+    agyUsage: () => agy.usageForStatus() ?? null,
+    providers: () => providerRegistry.list(),
+    openRouterKey: async () => {
+      const p = (await providerRegistry.list()).find((x) => x.type === 'openrouter');
+      // A refused key shows no balance. One saved before keys were checked has no verdict: the balance
+      // request itself answers, and a key OpenRouter will not take gets no figure.
+      if (!p?.hasKey || p.health?.verdict === 'rejected') return null;
+      const key = await providerRegistry.endpointKey(p.id);
+      return key ? { key, baseUrl: p.baseUrl ?? OPENROUTER_BASE_URL } : null;
+    },
+    catalog: modelCatalog,
+  });
+  usage?.start();
+  nativeHost.on('usage-spent', (event: TranscriptEvent, who: SpentBy) => { void usage?.noteSpent(event, who); });
+
   return {
+    usage,
     nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
     chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, mcpConnections, modelCatalog, claudeAccount,
     searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, agy, modelManager, namingSettings,
-    sessionNamer, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
+    sessionNamer, generateOnce, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
     stampProviderTypes, sessionState, records, fills, replyAttention, replyScreens,
     onTitleApplied: (listener) => { titleListeners.push(listener); },
     cleanup: () => {
+      usage?.stop();
       openRouterSignIn.dispose();
       mcpConnections.dispose();
       offRegistry();

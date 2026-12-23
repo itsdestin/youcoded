@@ -21,6 +21,7 @@ import {
   DETAILS_OPEN_WITH_SUMMARY, DETAILS_OPEN, DETAILS_SUMMARY, DETAILS_CLOSE, DETAILS_OPEN_ANY,
   fenceOverHighlightLimit, canDrawInSlices, sliceCuts, nextSliceEnd, PROGRESSIVE_FIRST_CHARS, PROGRESSIVE_BATCH_CHARS,
 } from './markdown-blocks';
+import { scanOpenTable, tableSplitOf, type TableScan } from './markdown-open-table';
 import { Tooltip } from './ui';
 import { copyText } from './context-menu/clipboard';
 import { announceFailed } from '../utils/announce';
@@ -209,6 +210,7 @@ function CopyButton({ text }: { text: string }) {
   useEffect(() => () => { if (resetTimer.current) clearTimeout(resetTimer.current); }, []);
 
   const handleCopy = async () => {
+    // copyText, not navigator.clipboard: that does not exist in a phone browser over plain http.
     if (!(await copyText(text))) { announceFailed('copy'); return; }
     setCopied(true);
     if (resetTimer.current) clearTimeout(resetTimer.current);
@@ -498,80 +500,116 @@ const mdPreviewComponents = {
 };
 
 /**
- * The finished items of a long, still-typing tight list (splitOpenList). They are drawn inside the live
- * <ul>/<ol> through this context, so numbering, spacing and sibling selectors match a single render.
+ * The finished part of a long list or table that is still being typed (splitOpenList, markdown-open-table.ts).
+ * It is drawn inside the live <ul>/<ol>/<tbody> through this context, so numbering, spacing, column widths and
+ * sibling selectors match a single render.
  */
-interface FrozenList {
-  /** Line (1-based) of the document react-markdown is drawing where the live list starts: the head belongs to THAT list only. */
+interface FrozenBlock {
+  kind: 'list' | 'table';
+  /** Line (1-based) of the document react-markdown is drawing where the live block starts: the head belongs to THAT one only. */
   line: number;
   ordered: boolean;
-  /** Set by the live list when it drew the head; if it never does, the chunk falls back to the whole list. */
+  /** Set by the live block when it drew the head; if it never does, the chunk falls back to drawing it whole. */
   claimed: { current: boolean };
   /** The whole list's first number (the live tail would otherwise claim the number of ITS first item). */
   start: number;
   node: React.ReactNode;
 }
-const FrozenListContext = createContext<FrozenList | null>(null);
+const FrozenBlockContext = createContext<FrozenBlock | null>(null);
 
-/** Is this the top-level list that starts on `line` of the document react-markdown is drawing (not one nested inside an item)? */
-const isListAt = (node: any, line: number) => node?.position?.start?.line === line && node?.position?.start?.column === 1;
+type MdComponents = NonNullable<React.ComponentProps<typeof ReactMarkdown>['components']>;
+/** Is this the top-level element that starts on `line` of the document react-markdown is drawing (not one nested inside another)? */
+const isAt = (node: any, line: number) => node?.position?.start?.line === line && node?.position?.start?.column === 1;
+/** react-markdown's children without the trailing newline: the live block's own children start with one. */
+const withoutLastNewline = (children: React.ReactNode) => {
+  const kids = React.Children.toArray(children);
+  if (kids[kids.length - 1] === '\n') kids.pop();
+  return <>{kids}</>;
+};
+function derived(cache: WeakMap<object, MdComponents>, components: MdComponents, make: () => Record<string, unknown>): MdComponents {
+  let c = cache.get(components);
+  if (!c) { c = { ...components, ...make() } as MdComponents; cache.set(components, c); }
+  return c;
+}
 
-const liveListCache = new WeakMap<object, React.ComponentProps<typeof ReactMarkdown>['components']>();
-const chunkListCache = new WeakMap<object, React.ComponentProps<typeof ReactMarkdown>['components']>();
+const liveListCache = new WeakMap<object, MdComponents>();
+const chunkListCache = new WeakMap<object, MdComponents>();
+const liveTableCache = new WeakMap<object, MdComponents>();
+const chunkTableCache = new WeakMap<object, MdComponents>();
+
 /** components for the live tail: its first list also draws the frozen head, then its own (newest) items. */
-function liveListComponents(components: NonNullable<React.ComponentProps<typeof ReactMarkdown>['components']>) {
-  let c = liveListCache.get(components);
-  if (!c) {
+function liveListComponents(components: MdComponents) {
+  return derived(liveListCache, components, () => {
     const make = (tag: 'ul' | 'ol') => {
       const Base: any = (components as any)[tag] ?? tag;
       return function LiveList(props: any) {
-        const head = useContext(FrozenListContext);
-        const takes = !!head && head.ordered === (tag === 'ol') && isListAt(props.node, head.line);
+        const head = useContext(FrozenBlockContext);
+        const takes = !!head && head.kind === 'list' && head.ordered === (tag === 'ol') && isAt(props.node, head.line);
         // The head must be drawn by exactly one list; MarkdownChunk checks `claimed` after drawing.
         useLayoutEffect(() => { if (takes) head!.claimed.current = true; });
-        if (!head || head.ordered !== (tag === 'ol') || !isListAt(props.node, head.line)) return <Base {...props} />;
+        if (!takes) return <Base {...props} />;
         // start: only the real first number, and none when it is 1 (as react-markdown leaves it).
-        const start = tag === 'ol' ? { start: head.start === 1 ? undefined : head.start } : {};
-        return <Base {...props} {...start}>{head.node}{props.children}</Base>;
+        const start = tag === 'ol' ? { start: head!.start === 1 ? undefined : head!.start } : {};
+        return <Base {...props} {...start}>{head!.node}{props.children}</Base>;
       };
     };
-    c = { ...components, ul: make('ul'), ol: make('ol') };
-    liveListCache.set(components, c);
-  }
-  return c;
+    return { ul: make('ul'), ol: make('ol') };
+  });
 }
-/** components for a finished chunk: its list wrapper is removed, leaving the <li>s (and the newlines between them). */
-function chunkListComponents(components: NonNullable<React.ComponentProps<typeof ReactMarkdown>['components']>) {
-  let c = chunkListCache.get(components);
-  if (!c) {
+/** components for a finished chunk of a list: its list wrapper is removed, leaving the <li>s (and the newlines between them). */
+function chunkListComponents(components: MdComponents) {
+  return derived(chunkListCache, components, () => {
     const make = (tag: 'ul' | 'ol') => {
       const Base: any = (components as any)[tag] ?? tag;
       return function ChunkList(props: any) {
-        if (!isListAt(props.node, 1)) return <Base {...props} />;
-        // Drop the trailing newline: the live list's children start with one.
-        const kids = React.Children.toArray(props.children);
-        if (kids[kids.length - 1] === '\n') kids.pop();
-        return <>{kids}</>;
+        return isAt(props.node, 1) ? withoutLastNewline(props.children) : <Base {...props} />;
       };
     };
-    c = { ...components, ul: make('ul'), ol: make('ol') };
-    chunkListCache.set(components, c);
-  }
-  return c;
+    return { ul: make('ul'), ol: make('ol') };
+  });
+}
+/** components for a table's live tail: its body draws the frozen rows first. */
+function liveTableComponents(components: MdComponents) {
+  return derived(liveTableCache, components, () => ({
+    tbody: function LiveBody({ node, children, ...props }: any) {
+      const head = useContext(FrozenBlockContext);
+      // The body starts two lines below the header.
+      const takes = head?.kind === 'table' && isAt(node, head.line + 2);
+      useLayoutEffect(() => { if (takes) head!.claimed.current = true; });
+      return <tbody {...props}>{takes ? head!.node : null}{children}</tbody>;
+    },
+  }));
+}
+/** components for a finished chunk of rows: only the rows are left (not the header, the body or the table). */
+function chunkTableComponents(components: MdComponents) {
+  return derived(chunkTableCache, components, () => {
+    const Rows = ({ children }: any) => withoutLastNewline(children);
+    return {
+      tbody: Rows,
+      table: ({ children }: any) => <>{React.Children.toArray(children).filter((c: any) => c?.type === Rows)}</>,
+    };
+  });
 }
 
 /** Memo: `source` is final, so a chunk is never parsed again. */
-const FrozenListChunk = React.memo(function FrozenListChunk({ source, rehypePlugins, components }: {
+const FrozenBlockChunk = React.memo(function FrozenBlockChunk({ source, rehypePlugins, components }: {
   source: string;
   rehypePlugins: PluggableList;
-  components: NonNullable<React.ComponentProps<typeof ReactMarkdown>['components']>;
+  components: MdComponents;
 }) {
   return (
-    <ReactMarkdown remarkPlugins={remarkPluginsStable} rehypePlugins={rehypePlugins} components={chunkListComponents(components)}>
+    <ReactMarkdown remarkPlugins={remarkPluginsStable} rehypePlugins={rehypePlugins} components={components}>
       {source}
     </ReactMarkdown>
   );
 });
+
+type OpenScan = ListScan | TableScan;
+/** The scan of a piece still being typed as a long table or list, carried forward from `prev` when it only grew. */
+function scanOpenBlock(source: string, prev: OpenScan | null): OpenScan | null {
+  if (prev && source.startsWith(prev.source)) return prev.kind === 'list' ? scanOpenList(source, prev) : scanOpenTable(source, prev);
+  return scanOpenTable(source) ?? scanOpenList(source);
+}
 
 interface Props {
   content: string;
@@ -590,10 +628,10 @@ interface Props {
 }
 
 /** One piece of a streaming message. Memo: a finished block's `source` never changes. */
-const MarkdownChunk = React.memo(function MarkdownChunk({ source, defs, live, fenceAt, listScan, rehypePlugins: basePlugins, components }: {
+const MarkdownChunk = React.memo(function MarkdownChunk({ source, defs, live, fenceAt, openScan, rehypePlugins: basePlugins, components }: {
   source: string;
-  /** How far a scan of this piece as a growing list has got (see scanOpenList); null = draw it whole. */
-  listScan: ListScan | null;
+  /** How far a scan of this piece as a growing list or table has got (see scanOpenBlock); null = draw it whole. */
+  openScan: OpenScan | null;
   /** The reply is still streaming — the only time a long open fence may be drawn in chunks. */
   live: boolean;
   /** Where an open top-level fence starts in `source` when text comes before it (see DrawnGroup.fenceAt). */
@@ -649,48 +687,64 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ source, defs, live, fe
     };
   }, [frozenText, opening, line, over, crossAt, converted, plainPlugins, basePlugins, components]);
 
-  // A long, still-typing tight list draws finished items in chunks (splitOpenList). failedAt: a list whose head
-  // no live list claimed is drawn whole from then on.
+  // A long, still-typing list or table draws its finished items in chunks. failedAt: one whose head no live
+  // block claimed is drawn whole from then on. (The scan may have read a little past `source`: see its caller.)
   const [failedAt, setFailedAt] = useState(-1);
-  const listSplit = !split && !defs && listScan?.source === source && listScan.at !== failedAt ? listSplitOf(source, listScan) : null;
-  const listChunks = listSplit?.chunks;
+  const scan = !split && !defs && openScan?.source.startsWith(source) && openScan.at !== failedAt ? openScan : null;
+  const listSplit = scan?.kind === 'list' ? listSplitOf(source, scan) : null;
+  const tableSplit = scan?.kind === 'table' ? tableSplitOf(source, scan) : null;
+  const blockSplit = listSplit ?? tableSplit;
+  const blockChunks = blockSplit?.chunks;
+  const blockKind = listSplit ? 'list' : 'table';
+  const tableHead = tableSplit?.head ?? '';
   const listOrdered = listSplit?.ordered ?? false;
   const listStart = listSplit?.start ?? 1;
-  // The list's line in the document drawn below (text before it, if any, comes first).
-  const listLine = listSplit ? listSplit.prefix.split('\n').length : 1;
+  // The block's line in the document drawn below (text before it, if any, comes first).
+  const blockLine = blockSplit ? blockSplit.prefix.split('\n').length : 1;
   // WHY memoised on the chunk list: it is the same array until a whole new chunk freezes.
-  const frozenList = useMemo<FrozenList | null>(() => {
-    if (!listChunks || !components) return null;
+  const frozenBlock = useMemo<FrozenBlock | null>(() => {
+    if (!blockChunks || !components) return null;
+    const chunkSet = blockKind === 'list' ? chunkListComponents(components) : chunkTableComponents(components);
     return {
+      kind: blockKind,
       claimed: { current: false },
-      line: listLine,
+      line: blockLine,
       ordered: listOrdered,
       start: listStart,
-      node: listChunks.map((chunk, i) => (
-        <FrozenListChunk key={i} source={chunk} rehypePlugins={rehypePlugins} components={components} />
+      node: blockChunks.map((chunk, i) => (
+        <FrozenBlockChunk key={i} source={tableHead + chunk} rehypePlugins={rehypePlugins} components={chunkSet} />
       )),
     };
-  }, [listChunks, listOrdered, listStart, listLine, rehypePlugins, components]);
+  }, [blockChunks, blockKind, tableHead, listOrdered, listStart, blockLine, rehypePlugins, components]);
 
-  // Whatever precedes the list (open HTML, a misread fence) can stop the live list appearing where expected; the
+  // Whatever precedes the block (open HTML, a misread fence) can stop the live one appearing where expected; the
   // head would silently vanish, so redraw whole before paint.
   useLayoutEffect(() => {
-    if (frozenList && listScan && !frozenList.claimed.current) setFailedAt(listScan.at);
-  }, [frozenList, listScan]);
+    if (frozenBlock && openScan && !frozenBlock.claimed.current) setFailedAt(openScan.at);
+  }, [frozenBlock, openScan]);
 
+  let drawn = split ? prefix + opening + split.tail : withDefinitions(source, defs);
+  let drawnComponents = components;
+  if (listSplit) {
+    drawn = listSplit.prefix + listSplit.tail;
+    if (components) drawnComponents = liveListComponents(components);
+  } else if (tableSplit) {
+    drawn = tableSplit.prefix + tableSplit.head + tableSplit.tail;
+    if (components) drawnComponents = liveTableComponents(components);
+  }
   const markdown = (
     <ReactMarkdown
       remarkPlugins={remarkPluginsStable}
       rehypePlugins={rehypePlugins}
-      components={listSplit && components ? liveListComponents(components) : components}
+      components={drawnComponents}
     >
-      {split ? prefix + opening + split.tail : listSplit ? listSplit.prefix + listSplit.tail : withDefinitions(source, defs)}
+      {drawn}
     </ReactMarkdown>
   );
   // The Provider is ALWAYS the root: changing the root type would rebuild the block (flash, scroll jump, lost selection).
   return (
     <FrozenFenceContext.Provider value={frozen}>
-      <FrozenListContext.Provider value={frozenList}>{markdown}</FrozenListContext.Provider>
+      <FrozenBlockContext.Provider value={frozenBlock}>{markdown}</FrozenBlockContext.Provider>
     </FrozenFenceContext.Provider>
   );
 });
@@ -756,7 +810,7 @@ const GroupPage = React.memo(function GroupPage({ groups, startsPainted, rehypeP
           <React.Fragment key={g.key}>
             {newline ? '\n' : null}
             {g.paints && (
-              <MarkdownChunk source={g.draw} defs={g.defs} live={false} listScan={null} fenceAt={g.fenceAt} rehypePlugins={rehypePlugins} components={components} />
+              <MarkdownChunk source={g.draw} defs={g.defs} live={false} openScan={null} fenceAt={g.fenceAt} rehypePlugins={rehypePlugins} components={components} />
             )}
           </React.Fragment>
         );
@@ -804,8 +858,8 @@ export default React.memo(function MarkdownContent({ content, sessionId, preview
     // A progressive draw starts from its first slice, not the whole text (see the slices block below).
     progressive && canDrawInSlices(content) ? content.slice(0, nextSliceEnd(sliceCuts(content), 0, PROGRESSIVE_FIRST_CHARS, content.length)) : content,
   ));
-  // How far the last group's list scan has got. A ref is safe: scanOpenList checks the text itself.
-  const listScanRef = useRef<ListScan | null>(null);
+  // How far each growing list's or table's scan has got, by group. A ref is safe: the scan checks the text itself.
+  const openScansRef = useRef(new Map<number, OpenScan>());
   // Progressive draw (file viewer): the streaming path gets a prefix that grows one slice per frame (PROGRESSIVE_*
   // in markdown-blocks.ts). Text a prefix cannot draw faithfully is drawn whole.
   const cuts = useMemo(() => (progressive && canDrawInSlices(content) ? sliceCuts(content) : null), [progressive, content]);
@@ -852,10 +906,21 @@ export default React.memo(function MarkdownContent({ content, sessionId, preview
       }
       return <>{pages}</>;
     }
-    // Scanned here: only the last group of a live reply can be a growing list. `live` itself would redraw every reply's last group.
+    // Scanned here: only the end of a live reply can be a growing list or table. `live` itself would redraw every
+    // reply's last group. A group once scanned keeps its chunks when more text or the turn's end follows: drawing
+    // it whole then would replace every element in it (and drop a selection).
     const lastGroup = stream.groups[stream.groups.length - 1];
-    const listScan = live && lastGroup && lastGroup.fenceAt === undefined ? scanOpenList(lastGroup.draw, listScanRef.current) : null;
-    listScanRef.current = listScan;
+    const openScanFor = (g: DrawnGroupView): OpenScan | null => {
+      const held = openScansRef.current.get(g.key);
+      // Already read, and every finished chunk lies inside it (a group no longer last is drawn without what followed).
+      const tailAt = held?.ends.length ? held.itemStarts[held.ends[held.ends.length - 1]] : 0;
+      if (held && held.source.startsWith(g.draw) && g.draw.length > tailAt) return held;
+      if (!held && !(live && g === lastGroup)) return null;
+      const next = g.fenceAt === undefined ? scanOpenBlock(g.draw, held ?? null) : null;
+      if (next) openScansRef.current.set(g.key, next);
+      else openScansRef.current.delete(g.key);
+      return next;
+    };
     return (
       <>
         {stream.groups.map((g) => {
@@ -871,7 +936,7 @@ export default React.memo(function MarkdownContent({ content, sessionId, preview
                   defs={g.defs}
                   // live only for the group with an open fence, so the turn ending does not re-draw every other group.
                   live={live && g.fenceAt !== undefined}
-                  listScan={g === lastGroup ? listScan : null}
+                  openScan={openScanFor(g)}
                   fenceAt={g.fenceAt}
                   rehypePlugins={rehypePlugins}
                   components={components}

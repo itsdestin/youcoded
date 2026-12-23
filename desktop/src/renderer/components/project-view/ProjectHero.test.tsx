@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { ProjectHero } from './ProjectHero';
+import { EscCloseProvider, useEscClose } from '../../hooks/use-esc-close';
 import { getByHint, queryByHint } from '../../../../tests/helpers/hint-queries';
 
 // The card asks the screen's capabilities whether it can open a folder in the file manager.
@@ -402,5 +403,49 @@ describe('ProjectHero with a missing folder', () => {
     renderHero();
     expect(screen.queryByText('Folder missing')).toBeNull();
     expect((screen.getByRole('button', { name: 'New conversation' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+// Projects itself closes on Escape, and the app's Escape listener takes the key before any field sees it.
+describe('Escape while editing on the project card', () => {
+  const view = (over: Record<string, any> = {}) => {
+    const closeView = vi.fn();
+    function ProjectsScreen() {
+      useEscClose(true, closeView);
+      return <ProjectHero {...({ project: baseProject, displayName: null, stats: baseStats, repo: null, sync: null, description: 'old words', onOpenSwitcher: vi.fn(), onNewConversation: vi.fn(), onTurnOnSync: vi.fn(), onSyncNow: vi.fn(), onRenamed: vi.fn(), canRemove: true, onRemove: vi.fn(), ...over } as any)} />;
+    }
+    render(<EscCloseProvider><ProjectsScreen /></EscCloseProvider>);
+    return closeView;
+  };
+  beforeEach(() => setViewport(false));
+
+  it('drops the new description and leaves Projects open', () => {
+    const closeView = view();
+    fireEvent.click(screen.getByText(/old words/));
+    const field = screen.getByLabelText('Project description');
+    fireEvent.change(field, { target: { value: 'new words' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    fireEvent.blur(field);
+    expect(closeView).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Project description')).toBeNull();
+    expect((window as any).claude.folders.setDescription).not.toHaveBeenCalled();
+    // The next Escape closes the screen as before, and a later edit saves.
+    fireEvent.click(screen.getByText(/old words/));
+    const again = screen.getByLabelText('Project description');
+    fireEvent.change(again, { target: { value: 'kept words' } });
+    fireEvent.keyDown(again, { key: 'Enter' });
+    expect((window as any).claude.folders.setDescription).toHaveBeenCalledWith('/home/d/proj', 'kept words');
+  });
+
+  it('drops the new name and leaves Projects open', () => {
+    const closeView = view();
+    fireEvent.click(screen.getByRole('button', { name: /rename/i }));
+    const field = screen.getByLabelText('Project nickname');
+    fireEvent.change(field, { target: { value: 'other name' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    fireEvent.blur(field);
+    expect(closeView).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Project nickname')).toBeNull();
+    expect((window as any).claude.folders.rename).not.toHaveBeenCalled();
   });
 });

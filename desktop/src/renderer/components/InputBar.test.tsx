@@ -773,6 +773,12 @@ describe('InputBar — InputBarHandle hasDraft/fillDraft (Task 11)', () => {
     expect(ref.current!.hasDraft()).toBe(true);
   });
 
+  it('hasDraft() counts an attached file with no words', () => {
+    const ref = renderWithRef();
+    act(() => { ref.current!.returnToDraft('sess-1', '', ['/home/u/report.pdf']); });
+    expect(ref.current!.hasDraft()).toBe(true);
+  });
+
   it('fillDraft() replaces the composer content and focuses it', () => {
     const ref = renderWithRef();
     const textarea = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;

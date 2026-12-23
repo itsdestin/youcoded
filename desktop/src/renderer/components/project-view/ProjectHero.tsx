@@ -148,12 +148,13 @@ export function ProjectHero({
   const [renaming, setRenaming] = useState(false);
   const [nickname, setNickname] = useState(shownName);
   useEffect(() => { setNickname(shownName); setRenaming(false); }, [project.path, shownName]);
-  // Set by Escape, so the closing field's blur cannot save the dropped text.
-  const dropRename = useRef(false);
-  useEscClose(renaming, () => { dropRename.current = true; setNickname(shownName); setRenaming(false); });
-  const startRename = () => { dropRename.current = false; setRenaming(true); };
+  // Escape goes to the app's listener before the field: register each edit above the Projects screen's own
+  // entry, or Escape closes the whole screen. The ref stops the closing field's blur saving what was dropped.
+  const dropped = useRef(false);
+  useEscClose(renaming, () => { dropped.current = true; setNickname(shownName); setRenaming(false); });
+  const startRename = () => { dropped.current = false; setRenaming(true); };
   const commitRename = async () => {
-    if (dropRename.current) return;
+    if (dropped.current) return;
     const n = nickname.trim();
     setRenaming(false);
     if (!n || n === shownName) return;
@@ -178,12 +179,10 @@ export function ProjectHero({
     el.style.height = `${el.scrollHeight}px`;
   };
 
-  const dropDesc = useRef(false);
-  useEscClose(editingDesc, () => { dropDesc.current = true; setDescDraft(description ?? ''); setEditingDesc(false); });
-  const startDescription = () => { dropDesc.current = false; setEditingDesc(true); };
-
+  useEscClose(editingDesc, () => { dropped.current = true; setDescDraft(description ?? ''); setEditingDesc(false); });
+  const startDescription = () => { dropped.current = false; setEditingDesc(true); };
   const commitDescription = async () => {
-    if (dropDesc.current) return;
+    if (dropped.current) return;
     const d = descDraft.trim();
     setEditingDesc(false);
     if (d === (description ?? '').trim()) return;

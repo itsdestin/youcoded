@@ -348,7 +348,7 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
   const windowNs = {
     getId: async () => WORKBENCH_WINDOW_ID,
     // `?quit=ask` plays the close button being pressed; the answer is only logged.
-    onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' }) => void) => {
+    onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => void) => {
       // Restart to update raises the same prompt.
       restartAsk.listener = cb;
       if (typeof location === 'undefined' || new URLSearchParams(location.search).get('quit') !== 'ask') return () => {};

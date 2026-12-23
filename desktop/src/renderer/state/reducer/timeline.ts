@@ -85,7 +85,7 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       // Keep the cursor: the sentinel retries on scroll.
       const session = next.get(action.sessionId);
       if (!session) return state;
-      next.set(action.sessionId, { ...session, history: { ...session.history, loading: false } });
+      next.set(action.sessionId, { ...session, history: { ...session.history, loading: false, ...(action.lost ? { failed: true } : {}) } });
       return next;
     }
 
@@ -181,6 +181,10 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
           && session.attentionState === 'ok' && !session.isThinking
           ? { attentionState: 'error' as const, errorMessage: viewOnly.errorMessage,
               errorCode: viewOnly.errorCode, errorKind: viewOnly.errorKind }
+          : {}),
+        // Carried like the error above: from the newest page of a freshly reopened chat.
+        ...(viewOnly.unfinishedReply && session.timeline.length === 0 && !session.isThinking
+          ? { unfinishedReply: viewOnly.unfinishedReply }
           : {}),
         history: { cursor: action.cursor, hasMore: action.hasMore, loading: false },
       });

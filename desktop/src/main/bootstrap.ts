@@ -16,8 +16,10 @@ if (process.env.YOUCODED_COMPILE_CACHE !== '0') {
 // servers, windows and state writes out of that process.
 if (process.env.YOUCODED_KEYCHAIN_HELPER === '1') {
   require('./providers/keychain-helper');
-} else {
+} else if (require('./single-instance').claimInstance()) {
   require('./main');
   // Startup modules are compiled by now; save them (compile-cache-dir.ts: cannot wait for exit).
   require('./compile-cache-dir').saveCompileCache?.();
+} else {
+  void require('./single-instance').quitSecondCopy();
 }

@@ -76,6 +76,18 @@ describe('git-watcher', () => {
     await vi.waitFor(() => expect(events).toEqual([{ repoRoot: root }]));
   });
 
+  // What Windows does when git merely reads a file: an event with nothing written.
+  it('says nothing for a watch event that changed no file', async () => {
+    const watchSpy = vi.spyOn(fs, 'watch');
+    expect(watchGit(root, 1).ok).toBe(true);
+    await vi.waitFor(() => expect(events.length).toBe(1));
+    (watchSpy.mock.calls[0][1] as () => void)();
+    // settle (negative assertion): the debounce must pass with no second event.
+    await wait(SETTLE_MS);
+    expect(events.length).toBe(1);
+    watchSpy.mockRestore();
+  });
+
   it('stops emitting after the last subscriber unwatches', async () => {
     watchGit(root, 1);
     watchGit(root, 2);

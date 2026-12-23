@@ -212,8 +212,8 @@ export interface CcBackgroundRun {
 }
 
 /**
- * "The page before this one": `offset` is the byte where its page STARTS (native sessions carry an array index; the
- * renderer never looks). `sizeAtRead` notices a /clear or /compact rewrite.
+ * "The page before this one": `offset` is the byte where its page STARTS (built-in chats with helpers carry an array
+ * index instead, and `path` says which; the renderer never looks). `sizeAtRead` notices a /clear or /compact rewrite.
  */
 /** Payload for the TRANSCRIPT_PAGE request. `beforeCursor: null` = newest page. */
 export interface TranscriptPageRequest {
@@ -592,6 +592,10 @@ export interface SessionContext {
   skills?: SessionContextSkill[] | null;
   /** Whether the model was told its skills exist (false below the catalog threshold; /name still works). */
   skillsOffered?: boolean;
+  /** YouCoded's engine only: this model takes no tools, so the chat says it can only talk. */
+  noTools?: true;
+  /** YouCoded's engine only: part of this chat could not be written to disk; the system's words for why. */
+  notSaved?: string;
   /** Tools available to the assistant this session. */
   tools?: string[] | null;
   /** MCP servers dropped at session start to fit the tools budget. */

@@ -10,6 +10,11 @@ import { defineChannel, type MainChannelDef } from './channel-def';
 
 const defaultsPath = () => path.join(os.homedir(), '.claude', 'youcoded-defaults.json');
 
+/** The person's own model, for a ticket rewrite Claude Code cannot do; ipc-handlers.ts binds it. Null = none. */
+type OwnModel = (prompt: string, onlyDefault: boolean) => Promise<string | null>;
+let ownModel: OwnModel | undefined;
+export function bindDev(next: { ownModel: OwnModel }): void { ownModel = next.ownModel; }
+
 /** Register a finished workspace as a saved project folder (NOT a sync space — see setup below). */
 function registerWorkspaceFolder(absPath: string, why: string): void {
   try {
@@ -29,8 +34,8 @@ export const devChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.DEV_LOG_TAIL, kind: 'handle', remoteAllowed: false, handler: (maxLines) => readLogTail(typeof maxLines === 'number' ? maxLines : 200) }),
   // Environment snapshot prepended to the log tail in the bug-report flow.
   defineChannel({ name: IPC.DEV_DIAGNOSTICS, kind: 'handle', remoteAllowed: false, handler: () => gatherDiagnostics() }),
-  // Shells out to `claude -p` for a structured summary; falls back gracefully.
-  defineChannel({ name: IPC.DEV_SUMMARIZE_ISSUE, kind: 'handle', remoteAllowed: false, handler: (args) => summarizeIssue(args) }),
+  // Shells out to `claude -p` for a structured summary, else the person's own model.
+  defineChannel({ name: IPC.DEV_SUMMARIZE_ISSUE, kind: 'handle', remoteAllowed: false, handler: (args) => summarizeIssue(args, ownModel) }),
   // GitHub when signed in, otherwise a prefilled browser URL.
   defineChannel({ name: IPC.DEV_SUBMIT_ISSUE, kind: 'handle', remoteAllowed: false, handler: (args) => submitIssue(args) }),
   // Setup runs in main so closing the dialog cannot cancel it. A saved folder, NOT a sync space:

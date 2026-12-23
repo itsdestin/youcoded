@@ -10,15 +10,42 @@ export interface RestartDeps {
   service: () => Pick<UpdateService, 'planRestart' | 'launchInteractive' | 'startMacRootHelper' | 'openDiskImage' | 'confirmInstallReady' | 'releaseLaunch'>;
   /** Every session in every window (the prompt counts them all). */
   allSessionIds: () => string[];
-  /** Ask the MAIN window, under the update's OWN request key (not any window's close slot). */
-  ask: (sessions: number) => Promise<{ close: boolean; reopen?: boolean }>;
+  /** Ask the window that pressed Restart (`from`, its webContents id), else the main one, under the update's OWN
+   *  request key (not any window's close slot). */
+  ask: (sessions: number, from?: number) => Promise<{ close: boolean; reopen?: boolean }>;
   /** A whole-app shutdown has begun (runShutdown). */
   shuttingDown: () => boolean;
   /** Quit through the normal path; untracks after the gate; `installsAtExit` false = already installed. */
   quitForUpdate: (untrack: string[], installsAtExit: boolean) => void;
 }
 
-export function createRestartToUpdate(deps: RestartDeps): () => Promise<RestartResult> {
+/** "Restart now" after a setting that needs one: the same question about open chats, then an ordinary restart. */
+export function createRestartNow(deps: Pick<RestartDeps, 'allSessionIds' | 'ask' | 'shuttingDown'> & {
+  restart: (untrack: string[]) => void;
+}): (from?: number) => Promise<void> {
+  let running: Promise<void> | null = null;
+
+  async function run(from?: number): Promise<void> {
+    if (deps.shuttingDown()) return;
+    const count = deps.allSessionIds().length;
+    let reopen = true;
+    if (count > 0) {
+      const answer = await deps.ask(count, from);
+      if (!answer.close) return;
+      reopen = !!answer.reopen;
+    }
+    // A quit that began meanwhile is not turned into a restart.
+    if (deps.shuttingDown()) return;
+    deps.restart(reopen ? [] : deps.allSessionIds());
+  }
+
+  return (from) => {
+    if (!running) running = run(from).finally(() => { running = null; });
+    return running;
+  };
+}
+
+export function createRestartToUpdate(deps: RestartDeps): (from?: number) => Promise<RestartResult> {
   let running: Promise<RestartResult> | null = null;
 
   async function finishInteractive(result: UpdateLaunchResult, untrack: () => string[]): Promise<RestartResult> {
@@ -32,7 +59,7 @@ export function createRestartToUpdate(deps: RestartDeps): () => Promise<RestartR
     return { restarting: true };
   }
 
-  async function run(): Promise<RestartResult> {
+  async function run(from?: number): Promise<RestartResult> {
     if (deps.shuttingDown()) return { restarting: false };
     const svc = deps.service();
     // Checks come BEFORE any question: a pulled release must not cost a prompt.
@@ -42,7 +69,7 @@ export function createRestartToUpdate(deps: RestartDeps): () => Promise<RestartR
     const count = deps.allSessionIds().length;
     let reopen = true;
     if (count > 0) {
-      const answer = await deps.ask(count);
+      const answer = await deps.ask(count, from);
       if (!answer.close) return { restarting: false };
       reopen = !!answer.reopen;
     }
@@ -70,9 +97,9 @@ export function createRestartToUpdate(deps: RestartDeps): () => Promise<RestartR
     return { restarting: true };
   }
 
-  return () => {
+  return (from) => {
     // One Restart at a time: a second press joins the first instead of asking and quitting twice.
-    if (!running) running = run().finally(() => { running = null; });
+    if (!running) running = run(from).finally(() => { running = null; });
     return running;
   };
 }

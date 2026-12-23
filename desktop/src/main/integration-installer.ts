@@ -6,6 +6,7 @@ import path from "path";
 import os from "os";
 import type { IntegrationEntry, IntegrationIndex, IntegrationState, SkillEntry } from "../shared/types";
 import { installPlugin, uninstallPlugin } from "./plugin-installer";
+import { withGitInstalled } from "./git-on-demand";
 import { platformListDisplay } from "../shared/platform-display";
 import { atomicWriteSync } from "./atomic-write";
 import { readStoreFile } from "./store-file";
@@ -45,7 +46,9 @@ export class IntegrationInstaller {
 
   constructor(deps: IntegrationInstallerDeps = {}) {
     this.deps = deps;
-    if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+    // Built before the app's channels register: a full disk must not leave a window with nothing behind it.
+    try { if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true }); }
+    catch (err) { console.warn('[integrations] could not create the cache folder:', err); }
   }
 
   async listCatalog(): Promise<IntegrationIndex> {
@@ -123,7 +126,8 @@ export class IntegrationInstaller {
 
     // Hand off to the real plugin installer. It wires up all four Claude Code
     // registries so /reload-plugins picks the plugin up.
-    const result = await installPlugin({
+    // Pressed by the person, so Git is fetched if it is all that is missing (git-on-demand.ts).
+    const result = await withGitInstalled(() => installPlugin({
       id: plugin.id,
       sourceType: plugin.sourceType || "local",
       sourceRef: plugin.sourceRef || plugin.id,
@@ -132,7 +136,7 @@ export class IntegrationInstaller {
       description: plugin.description,
       author: plugin.author,
       version: plugin.version,
-    });
+    }), () => { /* the built-ins are fetched again at the next launch */ });
 
     if (result.status === "failed") {
       return this.recordFailure(entry.slug, result.error || "Plugin install failed");
