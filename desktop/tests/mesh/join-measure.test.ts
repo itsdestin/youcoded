@@ -130,6 +130,5 @@ describe.runIf(N > 0 && !(DEVICES > 1))('measure a join', () => {
     for (let i = 0; i < 18; i++) { await sleep(10_000); for (const n of ['A', 'B']) quiet[n].push(W.get(n).sendWindow().messages); }
     say(`messages per 10 s afterwards: A ${quiet.A.join(' ')} | B ${quiet.B.join(' ')}`);
     say(`RESULT names ${names || 'not yet'} | new chat line ${message || 'not yet'} | short message back ${pinged || 'not yet'} | everything ${all || 'not yet'} | longest queue ${queue} | gave up after ${t(t0)}; load ${fs.readFileSync('/proc/loadavg', 'utf8').split(' ')[0]}`);
-    expect(true).toBe(true);
   }, (MINUTES + 90) * 60_000);
 });
