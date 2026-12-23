@@ -10,6 +10,7 @@ import { log } from '../logger';
 import { saveEditorSettings } from './editor-settings';
 import { createOfficeCommands, OFFICE_COMMANDS, type EditorBinData } from './office-commands';
 import { grantPicked } from './office-pictures';
+import { watchOfficeFile } from './office-watch';
 import { discardRecoveryFor, keepRecoveryIn, moveRecovery, offerRecovery, pruneRecovery } from './office-recovery';
 import type { createSessions, OfficeSession } from './office-sessions';
 import type { PrintOutcome } from './office-print';
@@ -49,7 +50,7 @@ const MSG = {
   protected: "Office can't open files in this protected folder.",
   needsConfirm: "Office can't open settings files like this one yet.",
   noPermission: "Office doesn't have permission to open this file.",
-  openElsewhere: 'This file is already open in another window.',
+  openElsewhere: 'This file is already open in another window. Close it there, then try again.',
   couldNotOpen: "Office couldn't open this file.",
   couldNotCopy: "Office couldn't save a copy of this file.",
   refused: 'refused',
@@ -81,6 +82,8 @@ const MSG = {
 
 /** A walk on a hung folder never ends: cap how many run. */
 const MAX_WALKS = 2;
+/** How long a slow walk's finished list waits for the page to ask again. */
+const HELD_WALK_MS = 60_000;
 
 /** Autosave is far too frequent to keep every version. */
 const AUTOSAVE_SNAPSHOT_MS = 10 * 60 * 1000;
@@ -290,6 +293,12 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     const mine = opens.get(sender.id) ?? new Map<string, number>();
     opens.set(sender.id, mine);
     mine.set(session.token, (mine.get(session.token) ?? 0) + 1);
+    const { token: docToken, path: docPath } = session;
+    session.stopWatching ??= watchOfficeFile(docPath, () => {
+      void commandsFor(reg).changedOutside(docToken).then((changed) => {
+        try { if (changed) sender.send?.('office:changed', { path: docPath, token: docToken, outside: true }); } catch { /* benign: the window is going */ }
+      });
+    });
     // Recent = successfully opened, by real path. Not awaited: it must never delay an open.
     const kind = kindFor(realPath);
     if (kind) void recent.add(deps.userData, describeFile(realPath, kind, new Date())).catch((e) => log('WARN', 'Office', 'adding to Recent failed', errorKind(e)));
@@ -644,7 +653,12 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
         return candidate;
       });
       folderChanged(path.dirname(filePath), path.dirname(shown));
-      return { ok: true, file: await describeNow(target) };
+      const file = await describeNow(target);
+      // Home shows only Recent and the current project: elsewhere a copy would appear nowhere. Awaited, so the
+      // list the page asks for next has it.
+      await recent.add(deps.userData, { ...file, at: new Date().toISOString() })
+        .catch((e) => log('WARN', 'Office', 'adding a copy to Recent failed', errorKind(e)));
+      return { ok: true, file };
     } catch (e) {
       if (e instanceof NameTaken) return { ok: false, message: MSG.tooManyCopies };
       return { ok: false, message: fsSentence(e, 'copy') };
@@ -679,28 +693,35 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
   }
 
   // One walk per folder, at most MAX_WALKS; a hung walk is shared, not restarted. A create marks it stale.
-  interface RunningWalk { walk: ProjectWalk; stale: boolean }
+  // owed: an answer went out before the walk finished, so its full list is kept for the next ask (or a slow folder
+  // would be walked from the start every time).
+  interface RunningWalk { walk: ProjectWalk; stale: boolean; owed: boolean; doneAt?: number }
   const walks = new Map<string, RunningWalk>();
   let realWalks = 0;
-  function walkFor(folder: string): ProjectWalk | null {
+  function walkFor(folder: string): RunningWalk | null {
     const cur = walks.get(folder);
-    if (cur && !cur.stale) return cur.walk;
+    if (cur && !cur.stale && (cur.doneAt === undefined || Date.now() - cur.doneAt < HELD_WALK_MS)) return cur;
     if (realWalks >= MAX_WALKS) {
       log('WARN', 'Office', 'project list skipped: other project folders are still being read', { running: realWalks });
       return null;
     }
-    const entry: RunningWalk = { walk: startWalk(folder, { fs: deps.walkFs }), stale: false };
+    const entry: RunningWalk = { walk: startWalk(folder, { fs: deps.walkFs }), stale: false, owed: false };
     walks.set(folder, entry);
     realWalks++;
     void entry.walk.done.then(() => {
       realWalks--;
-      if (walks.get(folder) === entry) walks.delete(folder);
+      if (walks.get(folder) !== entry) return;
+      if (entry.owed) entry.doneAt = Date.now(); else walks.delete(folder);
     });
-    return entry.walk;
+    return entry;
   }
-  async function projectListFor(folder: string): Promise<OfficeFile[]> {
-    const walk = walkFor(folder);
-    return walk ? answerBy(walk, deps.walkDeadlineMs) : [];
+  async function projectListFor(folder: string): Promise<{ files: OfficeFile[]; partial?: 'reading' | 'capped' }> {
+    const entry = walkFor(folder);
+    if (!entry) return { files: [], partial: 'reading' };
+    const files = await answerBy(entry.walk, deps.walkDeadlineMs);
+    if (!entry.walk.finished()) { entry.owed = true; return { files, partial: 'reading' }; }
+    if (walks.get(folder) === entry) walks.delete(folder);
+    return { files, ...(entry.walk.capped() ? { partial: 'capped' as const } : {}) };
   }
   function folderChanged(...dirs: string[]): void {
     for (const d of dirs) { const w = walks.get(d); if (w) w.stale = true; }
@@ -711,8 +732,8 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     if (!(await isReady())) return { available: false, recent: [], project: null };
     const folder = await folderOf(projectRoot);
     // Rejects only on a real read error, so the screen shows Retry, not an empty Recent.
-    const [list, files] = await Promise.all([recent.list(deps.userData), folder ? projectListFor(folder) : null]);
-    return { available: true, recent: list, project: folder && files ? { name: path.basename(folder), files } : null };
+    const [list, found] = await Promise.all([recent.list(deps.userData), folder ? projectListFor(folder) : null]);
+    return { available: true, recent: list, project: folder && found ? { name: path.basename(folder), ...found } : null };
   }
 
   async function create(kind: unknown, projectRoot: unknown): Promise<{ ok: true; file: OfficeFile } | { ok: false; message: string }> {
