@@ -10,7 +10,9 @@ import { READ_HEAD_DEFAULT_BYTES, type ReadHeadResult } from '../../shared/read-
 import { MarkdownHeadPreview, MonoHeadPreview } from './HeadPreview';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { Tooltip } from './ui';
-import { attachmentPreviewFor } from '../utils/remote-attachment-previews';
+import { attachmentPreviewFor, rememberAttachmentPreview } from '../utils/remote-attachment-previews';
+import { isRemoteMode } from '../platform';
+import { originalFileName } from '../../shared/upload-name';
 
 // ── Head cache ───────────────────────────────────────────────────────────────
 // Keyed by path, holding the promise so chips share one read.
@@ -62,12 +64,20 @@ function useFileHead(path: string, enabled: boolean): HeadState {
 
 // ── Pieces ───────────────────────────────────────────────────────────────────
 
-export function fileNameOf(path: string): string {
-  return path.replace(/\\/g, '/').split('/').pop() || path;
-}
+export const fileNameOf = originalFileName;
 
 function fileUrl(path: string): string {
   return `file://${path.replace(/\\/g, '/')}`;
+}
+
+/** Keeps the computer's picture where attachmentPreviewFor finds it; false = not available. */
+async function pictureFromComputer(path: string): Promise<boolean> {
+  const res = await window.claude.artifacts.readBinary(path, { raw: true }).catch(() => null); // benign: the card shows the file-type picture instead
+  // An older computer sends text instead of bytes; its card keeps the file-type picture.
+  if (!res?.ok || !('bytes' in res) || !res.bytes) return false;
+  const ext = fileExtension(path).toLowerCase();
+  rememberAttachmentPreview(path, new Blob([res.bytes as BlobPart], { type: ext === 'svg' ? 'image/svg+xml' : `image/${ext}` }));
+  return attachmentPreviewFor(path) !== undefined;
 }
 
 /** Fallback preview: type glyph and extension. */
@@ -85,6 +95,7 @@ function GlyphPreview({ path }: { path: string }) {
 function Preview({ path, imageSrc }: { path: string; imageSrc?: string }) {
   const kind = previewKind(path);
   const [imgFailed, setImgFailed] = useState(false);
+  const [fetched, setFetched] = useState(false); // the draw after it finds the picture in attachmentPreviewFor
   const head = useFileHead(path, kind === 'markdown' || kind === 'text');
 
   if (kind === 'image' && !imgFailed) {
@@ -96,7 +107,11 @@ function Preview({ path, imageSrc }: { path: string; imageSrc?: string }) {
         loading="lazy"
         className="w-full h-full object-cover"
         // Never show a broken-image icon.
-        onError={() => setImgFailed(true)}
+        onError={() => {
+          // A paired screen cannot open the computer's file by address, so it asks for the picture itself, once.
+          if (fetched || !isRemoteMode()) { setImgFailed(true); return; }
+          void pictureFromComputer(path).then((got) => { if (got) setFetched(true); else setImgFailed(true); });
+        }}
       />
     );
   }

@@ -60,7 +60,7 @@ export function parseRgJsonLine(line: string): ContentHit | null {
   };
 }
 
-export function searchProjectContent(projectRoot: string, query: string, opts?: { refusePrivate?: boolean }): Promise<ContentSearchResult> {
+export function searchProjectContent(projectRoot: string, query: string, opts?: { refusePrivate?: boolean; skip?: (rel: string) => boolean }): Promise<ContentSearchResult> {
   const q = query.trim();
   if (!q) return Promise.resolve({ ok: true, hits: [], truncated: false });
 
@@ -116,7 +116,8 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
       while ((nl = buffer.indexOf('\n')) !== -1) {
         const hit = parseRgJsonLine(buffer.slice(0, nl));
         buffer = buffer.slice(nl + 1);
-        if (hit) {
+        // Skipped before counting, or refused files would use up the limit.
+        if (hit && !opts?.skip?.(hit.path)) {
           if (hits.length >= MAX_HITS) {
             truncated = true;
             child.kill('SIGKILL');
@@ -135,7 +136,7 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
     child.on('error', (e: any) => finish(`ripgrep failed to run (${e?.message ?? e})`));
     child.on('close', (code) => {
       const tail = parseRgJsonLine(buffer);
-      if (tail && hits.length < MAX_HITS) hits.push(tail);
+      if (tail && hits.length < MAX_HITS && !opts?.skip?.(tail.path)) hits.push(tail);
       // rg exits 2 on any error even with matches: fail only when there are none.
       if (code !== null && code !== 0 && code !== 1 && hits.length === 0) finish(`ripgrep exited with code ${code}`);
       else finish();

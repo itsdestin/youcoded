@@ -11,7 +11,8 @@ vi.mock('../src/renderer/state/game-context', () => ({
   useGameState: () => ({ connected: false, partyError: null, username: '', onlineUsers: [] }),
   useGameDispatch: () => vi.fn(),
 }));
-vi.mock('../src/renderer/state/account-context', () => ({
+vi.mock('../src/renderer/state/account-context', async (orig) => ({
+  ...(await orig<object>()),
   useAccount: () => ({ signedIn: false, user: null, signInPending: h.signInPending, signInError: h.signInError, startSignIn: h.startSignIn }),
 }));
 

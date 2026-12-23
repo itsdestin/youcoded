@@ -141,6 +141,17 @@ afterAll(async () => {
 
 beforeEach(() => { revoked.clear(); });
 
+describe("the Android app's own page", () => {
+  it('gets its own key file through the link it was given; a paired screen gets no link', async () => {
+    fs.writeFileSync(path.join(root, 'own.pem'), 'MINE');
+    expect(await mint(path.join(root, 'own.pem'))).toMatchObject({ ok: false, error: 'kept-on-computer' });
+    const link = await mint(path.join(root, 'own.pem'), { owner: true });
+    const got = await fetch(link.url);
+    expect(got.status).toBe(200);
+    expect(await got.text()).toBe('MINE');
+  });
+});
+
 describe('minting a link', () => {
   it('answers ok with a relative /download/ url, the name and the size', async () => {
     const res: any = await downloads.mint({ absolutePath: path.join(root, 'notes.md') }, phone);
@@ -690,7 +701,7 @@ describe('download hardening', () => {
     await res.arrayBuffer();
   });
 
-  it('over the WS host: a session-only folder downloads only its recorded files, and a record in an unknown folder is ignored', async () => {
+  it('over the WS host: an open chat’s folder downloads its files, and a record in an unknown folder is ignored', async () => {
     const sessionOnly = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-dl-session-')));
     fs.writeFileSync(path.join(sessionOnly, 'todo.md'), 'from a live session');
     fs.writeFileSync(path.join(sessionOnly, 'untracked.md'), 'never recorded');
@@ -724,8 +735,9 @@ describe('download hardening', () => {
         await host.handleMessage(client, JSON.stringify({ type: 'artifacts:download', id, payload }));
         return frames.find((f) => f.id === id)?.payload;
       };
-      // By path, a folder known only because a session runs there grants nothing.
-      expect(await ask({ absolutePath: path.join(sessionOnly, 'untracked.md') })).toMatchObject({ ok: false, error: 'outside-roots' });
+      expect(await ask({ absolutePath: path.join(sessionOnly, 'untracked.md') })).toMatchObject({ ok: true });
+      // The phone cannot name its own folders.
+      expect(await ask({ absolutePath: path.join(stray, 'notes', 'tracked.md'), chatRoots: [stray] })).toMatchObject({ ok: false, error: 'outside-roots' });
       // Its recorded file, asked for through the record, downloads.
       expect(await ask({ absolutePath: path.join(sessionOnly, 'todo.md'), projectRoot: sessionOnly, artifactId: 'rec-todo' }))
         .toMatchObject({ ok: true, name: 'todo.md' });

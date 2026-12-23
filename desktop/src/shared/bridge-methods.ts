@@ -367,6 +367,9 @@ export function bridgeMethods(wire: BridgeWire) {
     },
     fs: {
       readHead: (filePath: string, maxBytes?: number) => call('fs:read-head', { filePath, maxBytes }),
+      places: (foldersOnly?: boolean) => call('fs:places', { foldersOnly }),
+      list: (dir: string, foldersOnly?: boolean) => call('fs:list', { dir, foldersOnly }),
+      search: (query: string, dir?: string, foldersOnly?: boolean) => call('fs:search', { query, dir, foldersOnly }),
     },
     arcade: {
       status: () => call('arcade:status'),

@@ -3,9 +3,9 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { UPLOAD_DIR_NAME } from '../shared/upload-name';
 
 /** The temp folder a phone's uploads are written to (and the one folder, outside every project, a phone may preview). */
-const UPLOAD_DIR_NAME = 'claude-desktop-uploads';
 export const uploadDir = (): string => path.join(os.tmpdir(), UPLOAD_DIR_NAME);
 
 /** Largest phone attachment (shared/upload-limits.ts, which the phone's page also checks). Keeps the base64

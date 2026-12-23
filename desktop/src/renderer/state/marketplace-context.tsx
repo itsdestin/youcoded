@@ -11,6 +11,7 @@ import type { ThemeRegistryEntryWithStatus } from '../../shared/theme-marketplac
 import { useTheme } from './theme-context';
 import type { LoadedTheme } from '../themes/theme-types';
 import { themePreviewSrc } from '../themes/builtin/previews';
+import { loadableThemeAddress } from '../themes/theme-file-address';
 import { useSkills } from './skill-context';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 
@@ -174,7 +175,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const themeEntriesWithBuiltins = useMemo(() => {
     const builtins = (allThemes ?? []).filter(t => t.source === 'youcoded-core').map(builtinThemeEntry);
     const builtinSlugs = new Set(builtins.map(b => b.slug));
-    const listed = themeEntries.filter(t => !builtinSlugs.has(t.slug) && (t.installed || !isHiddenMaker(t.author, hiddenMakers)));
+    const listed = themeEntries.filter(t => !builtinSlugs.has(t.slug) && (t.installed || !isHiddenMaker(t.author, hiddenMakers)))
+      .map(t => (t.preview?.startsWith('theme-asset://') ? { ...t, preview: loadableThemeAddress(t.preview) } : t)); // an installed theme's own picture
     return [...listed, ...builtins];
   }, [themeEntries, allThemes, hiddenMakers]);
   const visibleSkillEntries = useMemo(

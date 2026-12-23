@@ -142,6 +142,7 @@ import { deferredScreen } from './components/deferred-screen';
 import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
 import FloatingNotices from './components/FloatingNotices';
+import HostFilePicker from './components/HostFilePicker';
 import { showRoutineToast } from './state/floating-notices';
 import type { ScreenNoticeData } from './components/ScreenNotice';
 import { BugReportPopup } from './components/development/BugReportPopup';
@@ -1833,15 +1834,15 @@ function AppInner() {
     // edge — no manual touched reset needed here.
     setWelcomeFormOpen(true);
   }, [sessionDefaults, phoneFirstSession]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Welcome back is asked once per launch, with no open chats, not while a phone catches up, and only in the leader window
-  // (a remote screen never asks; a non-leader waits).
+  // Welcome back is asked once per launch, with no open chats, not while a phone catches up, and in the leader window
+  // or on a remote screen (a non-leader waits). One answer, from either, clears the offer for both.
   const [welcomeBackIds, setWelcomeBackIds] = useState<string[] | null>(null);
   const welcomeBackSkipIds = useRef<ReadonlySet<string>>(new Set()); // ran with Skip permissions on at close
   const welcomeBackAsked = useRef(false);
   useEffect(() => {
     if (welcomeBackAsked.current || isFirstRun !== false || !sessionListLoaded || remoteCatchingUp) return;
     if (!(myWindowId != null && leaderWindowId !== -1) && getCapabilities().nativeWindows) return; // leader not yet known
-    if (!getCapabilities().nativeWindows || !isLeader) { welcomeBackAsked.current = true; return; } // R4-1: only a screen with its own windows has a leader window
+    if (!isRemoteMode() && (!getCapabilities().nativeWindows || !isLeader)) { welcomeBackAsked.current = true; return; } // R4-1: only a screen with its own windows has a leader window
     welcomeBackAsked.current = true;
     if (sessions.length > 0) return;
     let alive = true;
@@ -1862,7 +1863,11 @@ function AppInner() {
     ]).catch(() => [[], []] as [any[], any[]]);
     if (epoch !== sessionEpochRef.current) return { launched: [], needModel: [] };
     recoveryBatchRef.current = true;
+    // Another screen may have answered this offer while it stood here.
+    const openNow = await window.claude.session.list().catch(() => []); // benign: with no answer, every chat is reopened as asked
+    const openAlready = new Set(openNow.map((s: { resumeSessionId?: string }) => s.resumeSessionId));
     const results = await Promise.all(rows.map(async (r) => {
+      if (openAlready.has(r.sessionId)) return 'launched';
       let binding: ModelBinding | undefined;
       if (r.provider === 'native') {
         binding = resolveNativeBinding(r.lastUsedModel, providers as any[], catalog as any[]) ?? undefined;
@@ -2701,6 +2706,7 @@ function AppInner() {
       )}
       <StartupNotices />
       <FloatingNotices />
+      <HostFilePicker />
       {/* "Report bug" on a model switch that failed twice (memoWhileClosed would be overkill: it renders nothing while closed). */}
       {modelReportOpen && <BugReportPopup open onClose={() => setModelReportOpen(false)} context={{ surface: 'Model switch' }} />}
       {takeoverPrompt && <TakeoverDialog prompt={takeoverPrompt} onAnswer={resolveTakeover} />}

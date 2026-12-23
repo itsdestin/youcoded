@@ -13,7 +13,7 @@ import type { Allowance } from '../../../shared/work-limit';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { checkPathGuard, canonicalize, realpathNearestSync } from './guards';
-import { isPhoneDeniedPath, isSearchExcludedPath } from './credential-paths';
+import { isPrivatePath, isSearchExcludedPath } from './credential-paths';
 import { readOnlyVerdict } from '../../../shared/safe-readonly-commands';
 import { namePiecesMatch, type NamePiece } from '../../../shared/wildcard-match';
 
@@ -42,7 +42,7 @@ function containsCredentialFolders(dirWord: string, cwd: string): boolean {
   return false;
 }
 
-/** Extra places a look-only command must not read silently: the phone's deny list, the app's settings and saved
+/** Extra places a look-only command must not read silently: the private-file list, the app's settings and saved
  *  approvals, and process/device files (environments hold keys; /dev streams forever). Typed AND real location. */
 function isExtraDenied(word: string, cwd: string): boolean {
   const home = os.homedir();
@@ -54,7 +54,7 @@ function isExtraDenied(word: string, cwd: string): boolean {
     if (lower.startsWith('/proc/') || lower === '/proc') return true;
     if ((lower.startsWith('/dev/') || lower === '/dev') && lower !== '/dev/null') return true;
     if (/\/\.(youcoded|claude)(\/|$)/.test(lower) || /\/\.claude\.json$/.test(lower) || /\/\.config\/(youcoded|claude)(\/|$)/.test(lower)) return true;
-    if (isPhoneDeniedPath(c, canonicalize(home, cwd))) return true;
+    if (isPrivatePath(c, canonicalize(home, cwd))) return true;
   }
   return false;
 }

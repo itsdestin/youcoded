@@ -77,6 +77,16 @@ async function recordPreload(): Promise<string[]> {
   return lines;
 }
 
+// The recorded shim is a browser tab, where Attach opens the page's own file picker and asks the computer for nothing.
+// Just enough of a page for that picker, with the person cancelling; only for that call, as zoom reads `document` too.
+const PICKER_PAGE = {
+  body: { appendChild: () => {} },
+  createElement: () => {
+    let cancel: Fn = () => {};
+    return { style: {}, addEventListener: (type: string, fn: Fn) => { if (type === 'cancel') cancel = fn; }, click: () => queueMicrotask(() => cancel()), remove: () => {} };
+  },
+};
+
 async function recordShim(): Promise<string[]> {
   const sent: string[] = [];
   let answer: unknown;
@@ -120,6 +130,7 @@ async function recordShim(): Promise<string[]> {
   const lines: string[] = [];
   for (const [name, fn] of methods((window as any).claude)) {
     const rows: string[] = [];
+    if (name === 'dialog.openFile') (globalThis as any).document = PICKER_PAGE;
     for (const args of ARGS) {
       const outcomes: string[] = [];
       let wire = '';
@@ -132,6 +143,7 @@ async function recordShim(): Promise<string[]> {
       }
       rows.push(`| ${wire} | ${outcomes.join(' | ')}`);
     }
+    delete (globalThis as any).document;
     lines.push(...line(name, rows));
   }
   vi.unstubAllGlobals();

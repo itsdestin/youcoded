@@ -539,9 +539,9 @@ const sessionEntries: MainChannelDef[] = [
   }),
   defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', handler: ({ sessionId, title }) => ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as any }),
 
-  // ── Welcome back (the computer's own screen) ─────────────────────────────────
+  // ── Welcome back ─────────────────────────────────
   defineChannel({
-    name: IPC.SESSION_REOPEN_LIST, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: [] },
+    name: IPC.SESSION_REOPEN_LIST, kind: 'handle',
     handler: async () => {
       const store = ops().welcomeBackStore;
       if (!store) return [];
@@ -550,7 +550,7 @@ const sessionEntries: MainChannelDef[] = [
     },
   }),
   defineChannel({
-    name: IPC.SESSION_FORGET_REOPEN, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: { ok: true } },
+    name: IPC.SESSION_FORGET_REOPEN, kind: 'handle',
     handler: async ({ ids }) => {
       const store = ops().welcomeBackStore;
       if (!store) return { ok: true };
