@@ -5,7 +5,7 @@ import { defineChannel, type MainChannelDef } from './channel-def';
 import { IPC } from '../../shared/backend-contract';
 import type { MainChannelCtx } from './channel-def';
 import { isPhoneDeniedFile } from '../phone-read-deny';
-import { openPhoneDoor } from '../office/office-phone-door';
+import { openPhoneDoor, readyPhoneDoor } from '../office/office-phone-door';
 import { getOfficeSessions } from '../office/office-session-registry';
 
 type Listener = (event: { sender: any }, ...args: any[]) => unknown;
@@ -48,7 +48,11 @@ const from = (ctx: MainChannelCtx): { sender: unknown } => ({ sender: ctx.remote
 const COMPUTER_ONLY = new Set(['open_dialog', 'save_dialog', 'save_file_as', 'print_document', 'save_editor_settings']);
 
 export const officeChannels: MainChannelDef[] = [
-  defineChannel({ name: IPC.OFFICE_STATUS, kind: 'handle', handler: ({ projectRoot }, ctx) => ask(IPC.OFFICE_STATUS, from(ctx), projectRoot) as any }),
+  defineChannel({ name: IPC.OFFICE_STATUS, kind: 'handle', handler: async ({ projectRoot }, ctx) => {
+    const status = await ask(IPC.OFFICE_STATUS, from(ctx), projectRoot) as any;
+    const at = ctx.remote?.office?.();
+    return at && status?.available ? { ...status, phonePort: await readyPhoneDoor(at) } : status;
+  } }),
   defineChannel({ name: IPC.OFFICE_CREATE, kind: 'handle', desktopOnly: true, handler: ({ kind, projectRoot }, ctx) => ask(IPC.OFFICE_CREATE, { sender: ctx.sender }, kind, projectRoot) as any }),
   defineChannel({ name: IPC.OFFICE_PICK, kind: 'handle', desktopOnly: true, handler: (_p, ctx) => ask(IPC.OFFICE_PICK, { sender: ctx.sender }) as any }),
   defineChannel({ name: IPC.OFFICE_OPEN, kind: 'handle',
@@ -57,7 +61,7 @@ export const officeChannels: MainChannelDef[] = [
       const opened = await ask(IPC.OFFICE_OPEN, from(ctx), path) as any;
       const at = ctx.remote?.office?.();
       if (!at || !opened?.ok) return opened;
-      return { ...opened, phone: await openPhoneDoor(opened.token, at, (t) => !!getOfficeSessions()?.get(t)) };
+      return { ...opened, phone: await openPhoneDoor(opened.token, path, at, (t) => !!getOfficeSessions()?.get(t)) };
     } }),
   defineChannel({ name: IPC.OFFICE_INVOKE, kind: 'handle', handler: ({ token, cmd, args }, ctx) => {
     if (ctx.remote && COMPUTER_ONLY.has(String(cmd))) { if (cmd === 'save_editor_settings') return null; throw new Error('This works only on your computer for now.'); }

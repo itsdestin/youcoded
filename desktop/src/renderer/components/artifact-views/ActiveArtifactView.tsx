@@ -34,7 +34,7 @@ import { openEditorSearch, revealLineIn } from './cm/editor-registry';
 import { draftKey, stashDraft, takeDraft, clearDraft, settleDraft, rememberDraft } from './draft-store';
 import { ScreenMark } from '../../shoot-mode';
 import { isOfficeEditable } from '../office/office-files';
-import { useOfficeAvailable } from '../office/office-availability';
+import { preloadPhoneEditor, useOfficeAvailable } from '../office/office-availability';
 import { flushOffice } from '../office/office-store';
 import { holdUnsavedEditor } from '../../state/unsaved-editors';
 import { formatBytes } from '../../../shared/format-bytes';
@@ -222,6 +222,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // the phone too.
   const officeAvailable = useOfficeAvailable();
   const office = isOfficeEditable(artifact.path) && officeAvailable;
+  useEffect(() => { if (office) preloadPhoneEditor(artifact.path); }, [office, artifact.path]);
   const isEditable = office ? tier !== 'denied' : canEditArtifact(contentInfo, content, tier);
 
   // Edit state is owned here so the conflict banner can read and reset it.

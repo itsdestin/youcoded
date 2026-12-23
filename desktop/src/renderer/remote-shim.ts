@@ -416,6 +416,7 @@ let pendingSendQueue: { data: string; at: number }[] = [];
 function setConnectionState(state: RemoteConnectionState) {
   const was = connectionState;
   connectionState = state;
+  document.documentElement.dataset.remoteConnection = state;
   // A gone connection is not "slow".
   if (state !== 'connected') setComputerSlow(false);
   // A drop after a first connect: the strip says "reconnecting".

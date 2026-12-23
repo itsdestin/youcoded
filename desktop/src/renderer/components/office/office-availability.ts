@@ -7,6 +7,18 @@ import { useSyncExternalStore } from 'react';
 
 let available = false;
 let asked = false;
+let phonePort: number | null = null;
+/** TRIAL: fetch the editor for this file type into the phone's cache while its owner still reads. Once per type. */
+const fetched = new Set<string>();
+export function preloadPhoneEditor(file: string): void {
+  const kind = /\.(xls|csv|ods)/i.test(file) ? 'cell' : /\.(pp|odp)/i.test(file) ? 'slide' : 'word';
+  if (phonePort === null || fetched.has(kind)) return;
+  fetched.add(kind);
+  const frame = document.createElement('iframe');
+  frame.hidden = true;
+  frame.src = `${window.location.protocol}//${window.location.hostname}:${phonePort}/yc-preload.html?${kind}`;
+  document.body.appendChild(frame);
+}
 const listeners = new Set<() => void>();
 
 function ask(): void {
@@ -18,6 +30,7 @@ function ask(): void {
   office.status(null).then((s) => {
     if (s?.available !== true) return;
     available = true;
+    phonePort = s.phonePort ?? null;
     listeners.forEach((l) => l());
   }, () => { /* refused (remote, phone) or failed: Office stays hidden */ });
 }

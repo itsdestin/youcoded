@@ -48,8 +48,23 @@ export const autosaveDelay = (handOverMs: number) =>
   Math.min(AUTOSAVE_MAX_DELAY_MS, Math.max(AUTOSAVE_DELAY_MS, Math.round(handOverMs * AUTOSAVE_FREEZE_FACTOR)));
 /** The longest a closing tab waits for its last save. Main still drains a save it already has. */
 const CLOSE_SAVE_WAIT_MS = 5_000;
+/** TRIAL, phone: how long a save may ride out a slow or dropped connection. */
+const PHONE_SAVE_WAIT_MS = 120_000;
+/** Safe to send twice: each replaces what it wrote before. */
+const RESENDABLE = new Set(['write_editor_bin', 'save_file', 'open_file']);
+const lostConnection = (e: unknown) => (e as { outcomeUnknown?: unknown })?.outcomeUnknown === true || /connection|not connected|disconnected|timed out|timeout/i.test(String((e as Error)?.message ?? ''));
+async function sendOverPhone(send: () => Promise<unknown>, cmd: string, onLost: () => void): Promise<unknown> {
+  const until = Date.now() + PHONE_SAVE_WAIT_MS;
+  for (;;) {
+    try { return await send(); } catch (e) {
+      if (!RESENDABLE.has(cmd) || !lostConnection(e) || Date.now() > until) throw e;
+      onLost();
+      await new Promise((r) => setTimeout(r, 1_500));
+    }
+  }
+}
 /** An asked-for save with no save_file by now failed: the editor can give up without telling us. */
-const REQUESTED_SAVE_LIMIT_MS = 60_000;
+const REQUESTED_SAVE_LIMIT_MS = 150_000;
 /** A failed save retries after these pauses, then STOPS and tells the person: a read-only file or
  *  full disk fails every time, each try is a whole save, and a quiet loop hides unsaved work. */
 export const SAVE_RETRY_DELAYS_MS = [10_000, 30_000, 60_000];
@@ -321,7 +336,11 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   };
   // TRIAL, phone: a half-typed cell is no change yet, so the editor finishes it before the flush judges.
   const phoneFlush = async (capMs?: number): Promise<FlushResult> => {
-    if (isRemoteMode() && originRef.current && phaseRef.current === 'open') {
+    if (!isRemoteMode()) return flush(capMs);
+    const say = () => { if (mountedRef.current) markNote(file.path, document.documentElement.dataset.remoteConnection === 'connected' ? 'Saving…' : 'Reconnecting. Your changes are still here.'); };
+    say();
+    const saying = setInterval(say, 1_000);
+    if (originRef.current && phaseRef.current === 'open') {
       await new Promise<void>((resolve) => {
         const done = () => { clearTimeout(cap); journalWaiters.current = journalWaiters.current.filter((w) => w !== done); resolve(); };
         const cap = setTimeout(done, 1_500);
@@ -329,7 +348,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         post({ type: 'yc:office-journal' });
       });
     }
-    return flush(capMs);
+    try { return await flush(PHONE_SAVE_WAIT_MS); } finally { clearInterval(saying); }
   };
   const flushRef = useRef(phoneFlush);
   flushRef.current = phoneFlush;
@@ -714,7 +733,11 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       const wantsBytes = m.bytes === true && (m.cmd === 'open_file' || m.cmd === 'recovery_load');
       if (wantsBytes) sendArgs = { ...args, bytes: true };
       else if (m.cmd === 'recovery_begin' && 'data' in args) { const { data: _drop, ...rest } = args; sendArgs = rest; }
-      b.invoke(opened.token, m.cmd, sendArgs).then((result) => {
+      const send = () => b.invoke(opened.token, m.cmd, sendArgs);
+      const sent = isRemoteMode()
+        ? sendOverPhone(send, m.cmd, () => { if (mountedRef.current) markNote(file.path, 'Reconnecting. Your changes are still here.'); })
+        : send();
+      sent.then((result) => {
         // save_file_as and print answers name a folder, and the sealed frame is never told folders.
         const answer = m.cmd === 'save_file_as' || m.cmd === 'print_document' ? 'ok' : result;
         // Bytes from main (only ever asked for above) go to the frame by transfer, not by copy.

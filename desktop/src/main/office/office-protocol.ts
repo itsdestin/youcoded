@@ -148,6 +148,6 @@ export function registerOfficeProtocol(deps: HandlerDeps): void {
     resolveHost: async (host) => (await dnsLookup(host, { all: true, verbatim: true })).map((a) => a.address),
     ...deps,
   });
-  setPhoneDoorHandler(handler);
+  setPhoneDoorHandler(handler, path.join(deps.root, 'editors'));
   protocol.handle(OFFICE_SCHEME, handler);
 }

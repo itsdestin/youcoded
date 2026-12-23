@@ -33,6 +33,8 @@ export type OfficeOpen = { ok: true; token: string; origin: string; recoverOffer
 export interface OfficeStatus {
   /** False when this build carries no Office add-on (e.g. a platform without a bundle yet). */
   available: boolean;
+  /** TRIAL: where a phone fetches the editor ahead of time. */
+  phonePort?: number | null;
   recent: OfficeFile[];
   /** Office files in the project of the focused conversation. */
   project: { name: string; files: OfficeFile[] } | null;
