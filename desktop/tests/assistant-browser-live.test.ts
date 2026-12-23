@@ -51,6 +51,8 @@ const PAGES: Record<string, string> = {
     <iframe src="/frame-select" style="position:absolute;left:300px;top:100px;width:300px;height:200px;border:5px solid;padding:10px"></iframe></body>`,
   '/frame-select': `<!doctype html><body style="margin:0"><select id="f" style="position:absolute;left:10px;top:10px;width:150px;height:30px"><option>red</option><option>blue</option></select></body>`,
   '/home-link': `<!doctype html><title>Links</title><body style="margin:0"><a href="http://127.0.0.1:9/" style="display:block;width:300px;height:60px">Router</a></body>`,
+  '/framed-text': `<!doctype html><title>Framed</title><iframe src="/framed-inner"></iframe>`,
+  '/framed-inner': `<!doctype html><p id="p">words inside the frame</p>`,
   '/keys': `<!doctype html><title>Keys</title><input type="checkbox" id="c" autofocus><input id="t" aria-label="Note">
     <script>window.keys=[];addEventListener('keydown',(e)=>keys.push(e.key))</script>`,
   '/slow': `<!doctype html><title>Slow</title><p id="x">waiting</p><script>setTimeout(()=>{document.getElementById('x').textContent='READY NOW'},800)</script>`,
@@ -599,6 +601,14 @@ describe('Browser, live', () => {
     await vi.waitFor(() => expect(service.state('s-home').blocked).toBe('That link goes to 127.0.0.1:9, an address on this computer or your home network. Type it in the address box to open it.'));
     await openForPerson(env, 's-home', `${base}/home-link`);
     await vi.waitFor(() => expect(service.state('s-home').blocked).toBeNull());
+  }, 60_000);
+
+  live()('Copy reads a highlight inside an embedded frame', async () => {
+    await openForPerson(env, 's-framed', `${base}/framed-text`);
+    const page = (await service.activePage('s-framed', false))!;
+    await page.waitForLoadState('load');
+    await page.frames()[1].evaluate(() => getSelection()!.selectAllChildren(document.getElementById('p')!));
+    expect(await service.personSelection('s-framed')).toBe('words inside the frame');
   }, 60_000);
 
   live()('invalid input is a clear error, never a crash', async () => {

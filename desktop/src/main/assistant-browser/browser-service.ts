@@ -1012,7 +1012,12 @@ export class BrowserService extends EventEmitter {
     const page = e?.active;
     if (!e || !page || page.isClosed()) return '';
     await e.inputChain;
-    const text = await page.evaluate(readPageSelection, false).catch(() => '');
+    let text = await page.evaluate(readPageSelection, false).catch(() => '');
+    // A highlight inside an embedded frame belongs to that frame's document, not the page's.
+    for (const frame of text ? [] : page.frames()) {
+      text = await frame.evaluate(readPageSelection, false).catch(() => '');
+      if (text) break;
+    }
     return text.slice(0, 200_000);
   }
 
