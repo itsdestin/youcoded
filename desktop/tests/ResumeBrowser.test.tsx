@@ -895,6 +895,8 @@ describe('preview panel', () => {
       fireEvent.click(await screen.findByText('Permission ask timeout'));
       await waitFor(() => expect(container.querySelector('.preview-header-slide')).not.toBeNull());
       const strip = container.querySelector('.preview-header-slide')!;
+      // Solid behind the card, so no half line of a message shows above or beside it.
+      expect(strip).toHaveClass('preview-backdrop');
       const scroller = container.querySelector('[data-preview-id] .overflow-y-auto') as HTMLElement;
       const pos = { top: 1000, height: 3000 };
       Object.defineProperty(scroller, 'scrollTop', { configurable: true, get: () => pos.top });

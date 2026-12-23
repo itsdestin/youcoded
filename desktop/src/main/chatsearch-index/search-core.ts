@@ -1,7 +1,7 @@
 // Matching and ranking for "search what was said". Pure: the index's turns go in, one hit per conversation comes out.
 import type { IndexTurn } from './index-core';
 import type { ChatsearchProvider } from '../../shared/chatsearch-refs';
-import { contentQueryTerms, type ContentHit } from '../../shared/content-search-types';
+import { contentQueryTerms, type ContentHit, type PartialContentHit } from '../../shared/content-search-types';
 import { findWord } from '../../shared/word-match';
 
 export { contentQueryTerms };
@@ -75,6 +75,17 @@ export function createContentMatcher(query: string) {
       if (!conversation) conversations.set(turn.conversationId, conversation = { provider });
       conversation.all = count(conversation.all);
       if (!reply) conversation.own = count(conversation.own);
+    },
+    partials(): PartialContentHit[] {
+      return [...conversations]
+        .filter(([, c]) => c.all!.found.size < terms.length)
+        // Most words first, then newest, so the cap drops the least likely.
+        .sort((a, b) => b[1].all!.found.size - a[1].all!.found.size || b[1].all!.best.ts.localeCompare(a[1].all!.best.ts))
+        .slice(0, MAX_HITS)
+        .map(([id, c]) => ({
+          id, provider: c.provider, tier: 2 as const, found: [...c.all!.found],
+          snippet: snippetOf(c.all!.best.text, phrase, terms), anchor: anchorOf(c.all!.best.text, terms),
+        }));
     },
     results(): ContentHit[] {
       return [...conversations]

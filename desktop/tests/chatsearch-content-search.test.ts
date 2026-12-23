@@ -90,3 +90,18 @@ describe('searchTurnFiles', () => {
     expect(await searchTurnFiles(dir, 'anything')).toEqual({ hits: [], files: 0 });
   });
 });
+
+describe('chats holding only some of the words', () => {
+  it('are reported apart, saying which words were found, so a title can supply the rest', () => {
+    const m = createContentMatcher('budget printer')!;
+    m.add('claude', turn('some', 1, 'the printer is out of ink'));
+    m.add('claude', turn('all', 1, 'printer budget'));
+    expect(m.results().map((h) => h.id)).toEqual(['all']);
+    expect(m.partials()).toEqual([expect.objectContaining({ id: 'some', found: ['printer'], snippet: 'the printer is out of ink' })]);
+  });
+  it('are none for a one-word search', () => {
+    const m = createContentMatcher('printer')!;
+    m.add('claude', turn('a', 1, 'printer'));
+    expect(m.partials()).toEqual([]);
+  });
+});

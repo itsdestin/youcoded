@@ -359,7 +359,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Ref to always-current send function so the global keydown handler
   // (which only depends on [disabled]) can call it without stale closures
   const sendRef = useRef<(force?: boolean) => void>(() => {});
-  const sendMessageRef = useRef<((message: string, files?: Attachment[], force?: boolean) => boolean | 'keep-files') | null>(null);
+  const sendMessageRef = useRef<((message: string, files?: Attachment[], force?: boolean) => boolean) | null>(null);
 
   /** The unsent draft of any chat: the box itself for the one on screen, else what was saved when it was left. */
   const draftOf = (id: string): { text: string; attachments: string[] } => {
@@ -387,11 +387,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const returnToDraftRef = useRef<InputBarHandle['returnToDraft']>(() => {});
   returnToDraftRef.current = (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftToChange(id)));
   // Words that were given back and have since gone after all (a skill started by "Try again") leave the box, or Enter
-  // would run them twice. Only while they are still exactly what is there; files stay.
-  const takeBackRef = useRef<(id: string, words: string) => void>(() => {});
-  takeBackRef.current = (id, words) => {
+  // would run them twice. Only while the words are still exactly what is there; files that did not go with them stay.
+  const takeBackRef = useRef<(id: string, words: string, sent: string[]) => void>(() => {});
+  takeBackRef.current = (id, words, sent) => {
     const draft = draftToChange(id);
-    if (draft.text === tokenizeComposeRefs(words)) putDraft(id, { text: '', attachments: draft.attachments });
+    if (draft.text === tokenizeComposeRefs(words)) putDraft(id, { text: '', attachments: draft.attachments.filter((p) => !sent.includes(p)) });
   };
   useImperativeHandle(ref, () => ({
     queueDraftSnapshot: () => draftAuthority.current.snapshot(),
@@ -845,9 +845,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
 
   // Returns true when the message was consumed (input can clear), false when
-  // the send was refused and the draft should stay in the input bar, 'keep-files' when only the words went.
+  // the send was refused and the draft should stay in the input bar.
   const sendMessage = useCallback(
-    (message: string, files: Attachment[] = [], force = false): boolean | 'keep-files' => {
+    (message: string, files: Attachment[] = [], force = false): boolean => {
       // A past chat on the phone: nothing is running, so no gate or slash command applies. The bubble goes up
       // now, with a send id the restarted chat's real send reuses (submit-outgoing `sendId`); App starts the chat.
       if (onSendInstead) {
@@ -939,12 +939,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const route = routeSlashResult(provider, dispatchResult);
       if (route.via === 'native') {
         const compactionOperationId = getSessionState?.(sessionId)?.compactionPending?.id; // WHY: capture before awaiting IPC.
-        const run = runNativeSlashAction(route.action, { sessionId, dispatch, getSession: getSessionState, compactionOperationId,
-          onRetried: () => takeBackRef.current(sessionId, message) });
+        // A skill takes words only, so attached files go in them as paths, as an ordinary message carries them.
+        const paths = route.action.kind === 'invoke-skill' ? files.map((f) => f.path) : [];
+        const action = route.action.kind === 'invoke-skill' && paths.length
+          ? { ...route.action, args: [route.action.args, ...paths].filter(Boolean).join(' ') } : route.action;
+        const run = runNativeSlashAction(action, { sessionId, dispatch, getSession: getSessionState, compactionOperationId,
+          onRetried: () => takeBackRef.current(sessionId, message, paths) });
         if (route.action.kind !== 'invoke-skill') return true;
         // A skill that did not start (mistyped name, a reply still running) has explained itself; give the words back.
-        void run.then((started) => { if (!started) returnToDraftRef.current(sessionId, message, files.map((f) => f.path)); });
-        return 'keep-files'; // a skill cannot take attachments, so they stay in the box
+        void run.then((started) => { if (!started) returnToDraftRef.current(sessionId, message, paths); });
+        return true;
       }
       if (route.via === 'pty') {
         // Selected commands change Claude's own state through the mod; all other commands keep the existing PTY path.
@@ -1035,7 +1039,6 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     heldSendIdRef.current = undefined;
     // WHY: Compact, Clear and the usage card are carried out, not sent, and draw no message in an open Antigravity chat; the past chat had drawn one.
     if (ok && noSend && provider === 'antigravity') dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
-    if (ok === 'keep-files') returnToDraftRef.current(sessionId, '', held.paths);
     if (!ok) {
       dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
       // Ahead of what was typed since, files included. WHY the refs: this can run in the same commit that switched chats, when the textarea
@@ -1105,8 +1108,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     voiceBaseRef.current = '';
     if (voicePhaseRef.current !== 'idle') void voiceCancelRef.current();
     setText('');
-    // A skill keeps the attached files, but not a pasted card whose words just went with the command.
-    setAttachments(sent === 'keep-files' ? out.files : []);
+    setAttachments([]);
     draftsRef.current.delete(sessionId); // Clear stored draft after sending
     clearRecoveryDraft(`composer:${sessionId}`);
     onCloseDrawer?.();

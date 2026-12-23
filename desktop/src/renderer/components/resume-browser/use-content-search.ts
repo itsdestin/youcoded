@@ -1,14 +1,16 @@
 // The Resume search box looking inside chats: asks the computer after a short pause in typing, and asks again while
 // older chats are still being read.
 import { useEffect, useMemo, useState } from 'react';
-import { contentQueryTerms, type ContentHit } from '../../../shared/content-search-types';
+import { contentQueryTerms, type ContentHit, type PartialContentHit } from '../../../shared/content-search-types';
 
 const DEBOUNCE_MS = 200;
 const BUILDING_RECHECK_MS = 2000;
 const STALE_RECHECK_MS = 6000;
 const NO_HITS: ReadonlyMap<string, ContentHit> = new Map();
 
-interface Answer { query: string; hits: ReadonlyMap<string, ContentHit>; building: boolean; error: string | null }
+const NO_PARTIALS: readonly PartialContentHit[] = [];
+
+interface Answer { query: string; hits: ReadonlyMap<string, ContentHit>; partials?: readonly PartialContentHit[]; building: boolean; error: string | null }
 const NONE: Answer = { query: '', hits: NO_HITS, building: false, error: null };
 
 export function useContentSearch(search: string, open: boolean) {
@@ -27,7 +29,7 @@ export function useContentSearch(search: string, open: boolean) {
         const res = await window.claude.chatsearch.search(query);
         if (cancelled) return;
         if (!res?.ok) { setAnswer({ query, hits: NO_HITS, building: false, error: res?.error ?? '' }); return; }
-        setAnswer({ query, hits: new Map(res.hits.map((h) => [h.id, h])), building: res.building, error: null });
+        setAnswer({ query, hits: new Map(res.hits.map((h) => [h.id, h])), partials: res.partials, building: res.building, error: null });
         if (res.building) timer = setTimeout(ask, BUILDING_RECHECK_MS);
         else if (res.stale && !rechecked) { rechecked = true; timer = setTimeout(ask, STALE_RECHECK_MS); }
       } catch (e) {
@@ -46,6 +48,7 @@ export function useContentSearch(search: string, open: boolean) {
   const answered = !!query && answer.query === query;
   return {
     hits: usable ? answer.hits : NO_HITS,
+    partials: (usable && answer.partials) || NO_PARTIALS,
     terms: parsed?.terms ?? [],
     pending: !!query && !answered,
     building: usable && answer.building,
