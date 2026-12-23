@@ -769,6 +769,9 @@ function ConnectOpenRouterModal({
   const [keyDraft, setKeyDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
+  // Cancel, Escape and the close button all unmount this: a check still running then must not save.
+  const closed = useRef(false);
+  useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
 
   const save = async () => {
     const value = keyDraft.trim();
@@ -778,6 +781,7 @@ function ConnectOpenRouterModal({
     try {
       // Check BEFORE saving, so a mistyped replacement can't overwrite a working key.
       const res: any = await window.claude.providers.test(providerId, value);
+      if (closed.current) return;
       if (res?.verdict === 'rejected') {
         setNote({ tone: 'bad', text: res?.message ?? "OpenRouter didn't accept this key." });
         return;
@@ -941,6 +945,11 @@ export function SearchProvidersBlock() {
     .catch((e: unknown) => setLoadError(plainMessage(e, 'the list did not come back'))), []);
   useEffect(() => { void refresh(); }, [refresh]);
 
+  // Counts saves; Cancel and unmount move it on, so a check they abandoned never saves its key.
+  const attempt = useRef(0);
+  useEffect(() => () => { attempt.current++; }, []);
+  const cancelEdit = () => { attempt.current++; setBusy(false); setEditing(null); setDraft(''); };
+
   const openEditor = (id: SearchBackendId) => {
     setEditing(id);
     setDraft('');
@@ -952,9 +961,11 @@ export function SearchProvidersBlock() {
     const key = draft.trim();
     if (!key) return;
     setBusy(true);
+    const mine = ++attempt.current;
     try {
       // The invoke (and setKey) can reject, so catch. Save only if the test passed.
       const res = await window.claude.search.test(id, key) as { ok: boolean; message: string };
+      if (attempt.current !== mine) return;
       if (!res.ok) {
         setTestMsg((m) => ({ ...m, [id]: { ok: false, text: res.message } }));
         return; // keep the input open with the rejection message
@@ -966,9 +977,10 @@ export function SearchProvidersBlock() {
       setEditing(null);
       void refresh();
     } catch (e) {
+      if (attempt.current !== mine) return;
       setTestMsg((m) => ({ ...m, [id]: { ok: false, text: e instanceof Error ? e.message : "Couldn't reach the search service." } }));
     } finally {
-      setBusy(false);
+      if (attempt.current === mine) setBusy(false);
     }
   };
 
@@ -1053,7 +1065,7 @@ export function SearchProvidersBlock() {
                     >
                       Get a free key
                     </button>
-                    <Button variant="secondary" size="sm" onClick={() => { setEditing(null); setDraft(''); }}>
+                    <Button variant="secondary" size="sm" onClick={cancelEdit}>
                       Cancel
                     </Button>
                   </div>
