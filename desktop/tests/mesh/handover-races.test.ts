@@ -68,7 +68,7 @@ describe('races and failures around a handover', () => {
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
     A.carrier.setOnline(true);
     expect(await agree([A, B, C], 'B')).toBe('B');
-    await W.until(async () => (await rowOf(A))?.logicalVersions.length === 2 && (await rowOf(C))?.logicalVersions.length === 2, 'the holder\'s late reply is a second version', 120_000, 250);
+    await W.until(async () => (await rowOf(A))?.versions.length === 2 && (await rowOf(C))?.versions.length === 2, 'the holder\'s late reply is a second version', 120_000, 250);
     await everyLineEverywhere([A, B, C], [1, 2, 3]);
     for (const d of [A, B, C]) expect((await copiesOf(d)).find((c) => c.main)!.text, `${d.name}: the unseen reply is not in the main lineage`).not.toContain(mark(3));
   }, 400_000);

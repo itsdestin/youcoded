@@ -90,7 +90,7 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
   // ---- settle: every device shows B as host, and nothing more is on its way
   await W.elapse(20_000, 1_000);
   const devs = [A, B, C];
-  await W.until(async () => { for (const d of devs) { const r = await rowOf(d); if (!r || r.hostDeviceName !== 'B' || r.logicalVersions.length !== (cfg.late === 'real' && !carried ? 2 : 1)) return false; } return true; }, 'every device shows B as host (and the holder\'s late reply as a second version, when there is one)', 120_000, 250);
+  await W.until(async () => { for (const d of devs) { const r = await rowOf(d); if (!r || r.hostDeviceName !== 'B' || r.versions.length !== (cfg.late === 'real' && !carried ? 2 : 1)) return false; } return true; }, 'every device shows B as host (and the holder\'s late reply as a second version, when there is one)', 120_000, 250);
   await W.inSync(120_000);
   const mainLines = async (d: Dev): Promise<number> => { const r = (await rowOf(d))!; return r.versions.find((v) => v.version === r.mainVersion)!.lines; };
   await W.until(async () => new Set(await Promise.all(devs.map(mainLines))).size === 1, 'the main head is the same everywhere', 60_000, 250);
@@ -104,12 +104,11 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
     // I3 one row, same host and main head everywhere
     expect((await d.svc.chats()).filter((x) => x.chatId === CHAT), `${where}: one list row`).toHaveLength(1);
     expect(r.hostDeviceName, `${where}: host`).toBe('B');
-    expect(r.logicalVersions, `${where}: ${lateReal ? 'the chat and the holder\'s late reply' : 'ONE version: bookkeeping, nothing late, or an unanswered prompt never makes a second version'}`).toHaveLength(lateReal ? 2 : 1);
-    // I2 no new root or lane or chat: the chat has exactly the holder's copy and the taker's child, and no other chat appeared
-    expect(r.versions, `${where}: copies of the chat (a third would be a new root or lane)`).toHaveLength(2);
+    // I2 no new root or lane or chat: a second version only for a late reply (the holder's copy that is just an older piece of the chat is not one), and no other chat appeared
+    expect(r.versions, `${where}: ${lateReal ? 'the chat and the holder\'s late reply' : 'ONE version: bookkeeping, nothing late, or an unanswered prompt never makes a second version'}`).toHaveLength(lateReal ? 2 : 1);
     expect((await d.svc.chats()).filter((x) => x.chatId !== CHAT && x.chatId.includes(SESSION.slice(0, 8))), `${where}: no other chat`).toEqual([]);
     const copies = await Promise.all(r.versions.map(async (v) => ({ main: v.version === r.mainVersion, text: await text(d, v.version, v.lines) })));
-    const mainText = copies.find((c) => c.main)!.text; const otherText = copies.find((c) => !c.main)!.text;
+    const mainText = copies.find((c) => c.main)!.text; const otherText = copies.find((c) => !c.main)?.text ?? '';
     // I1 and I5 the main lineage holds the whole sealed head and the taker's own turn; whatever the holder wrote after its seal is in the holder's copy only, exactly once
     for (const n of [1, 2, 3, 4]) expect(mainText, `${where}: main has reply ${n}`).toContain(mark(n));
     if (carried) expect(mainText, `${where}: the turn written after the seal came too`).toContain(mark(5));
@@ -118,9 +117,9 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
     // that is in the sealed head too, and the sealed head is taken whole.
     const asked = cfg.head === 'stopped' ? 'question S' : cfg.head === 'unanswered' ? 'question U' : null;
     for (const q of ['question S', 'question U']) expect(mainText.split(q).length - 1, `${where}: ${q} in the main lineage exactly as often as it was asked`).toBe(q === asked ? 1 : 0);
-    expect(copies.filter((c) => c.text.includes(mark(5))), `${where}: the late reply is kept in exactly ${lateReal ? 'one' : 'no'} copy`).toHaveLength(carried ? 2 : lateReal ? 1 : 0);
+    expect(copies.filter((c) => c.text.includes(mark(5))), `${where}: the late reply is kept in exactly ${lateReal ? 'one' : 'no'} copy`).toHaveLength(carried || lateReal ? 1 : 0);
     // nothing the person typed is dropped from the store either
-    if (cfg.head === 'unanswered' || cfg.head === 'stopped') expect(otherText, `${where}: the unanswered prompt is still held, in the holder's copy`).toContain(cfg.head === 'stopped' ? 'question S' : 'question U');
+    if (lateReal && (cfg.head === 'unanswered' || cfg.head === 'stopped')) expect(otherText, `${where}: the unanswered prompt is still held, in the holder's copy`).toContain(cfg.head === 'stopped' ? 'question S' : 'question U');
     expect(otherText, `${where}: the taker's turn is not in the holder's copy`).not.toContain(mark(4));
     // I6 nothing deleted
     expect(r.deleted, `${where}: not deleted`).toBe(false);

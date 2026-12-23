@@ -246,7 +246,8 @@ export class HostChange {
       if (!A || !B || have.has([cands[i], cands[j]].sort().join('|'))) continue;
       // both claims carry a current-rule combine head: the combine rule decides (and says what this device may sign); otherwise the raw-chain rule below
       const mineSide = [A, B].find((e) => hostOf(e) === this.#self);
-      const mineCopy = (mineSide ? await this.named(chat, mineSide.idHex) : undefined) ?? copies.filter((c) => c.writer === this.#self).sort(byLength)[0];
+      const namedMine = mineSide ? await this.named(chat, mineSide.idHex) : undefined;
+      const mineCopy = namedMine?.writer === this.#self ? namedMine : copies.filter((c) => c.writer === this.#self).sort(byLength)[0];
       const plan = await planRelation(A, B, this.#self, async (counts) => {
         if (!mineCopy) return null;
         const scan = await scanCombine(chat, this.source(mineCopy), counts);
@@ -315,7 +316,9 @@ export class HostChange {
     if (my.lines > hc.lines) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }          // longer: a continuation, not an import of the same copy
     // WHY the host's HELD copy is always read, equal length included (review N3, P2): the host's claimed hash is only what the host SAYS; this device claims "same chat" only
     // from lines it holds itself, so a host that signed another device's hash can never make this device claim a copy it does not contain.
-    const theirs = (await this.named(chat, mv.hostEntry)) ?? copies.filter((c) => c.writer === host).sort(byLength)[0];
+    // WHY only the HOST's copy: the entry's line can also be held by this device's own copy, and judging that would claim "same chat" from nothing
+    const named = await this.named(chat, mv.hostEntry);
+    const theirs = named?.writer === host ? named : copies.filter((c) => c.writer === host).sort(byLength)[0];
     if (!theirs) return 'waiting';                                                                // the host's copy has not reached this device yet
     const scan = await scanCombine(chat, this.source(theirs), [my.lines]);
     if (!scan) return 'waiting';

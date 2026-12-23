@@ -134,7 +134,9 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     const stored: StoredCopy[] = list.flatMap((x) => (x.held ? [{ id: x.v.version, writer: x.v.writer, token: x.token, generation: x.generation, local: x.held.local, lines: x.v.lines, hash: x.held.hash }] : []));
     const byId = new Map((mv?.hostEntry ? await d.control?.entries?.(chatId) ?? [] : []).map((e) => [e.idHex, e as ParsedEntry]));
     const named = mv?.hostEntry ? await copyFor(d.store, chatId, mv.hostEntry, byId, stored) : undefined;
-    let chosen = named ?? stored.filter((c) => c.writer === hostId).sort(byLength)[0] ?? (mv?.hostRemoved ? [...stored].sort(byLength)[0] : undefined);
+    // WHY another device's copy does not stand in while the host is still paired: the host's own copy, even half-arrived, is what the chat is
+    const hostLongest = stored.filter((c) => c.writer === hostId).sort(byLength)[0];
+    let chosen = (named && (named.writer === hostId || mv?.hostRemoved) ? named : hostLongest) ?? named ?? (mv?.hostRemoved ? [...stored].sort(byLength)[0] : undefined);
     if (chosen && mv?.hostRemoved) chosen = await carriedForward(d.store, chatId, chosen, stored);
     // SECOND VERSIONS are worked out here by reading, never recorded: a copy is listed when it has a line no other listed copy has. So a line that lost is listed
     // whole, however late its last lines arrive, and an older piece of the chat is not listed. The same copies give the same list on every device.

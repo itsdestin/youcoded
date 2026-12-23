@@ -235,15 +235,15 @@ describe('chat feed: what is and is not a chat', () => {
     expect(spy).not.toHaveBeenCalledWith(expect.objectContaining({ what: expect.stringContaining('two files') }));
   }, 120_000);
   for (const [name, newerIsShort] of [['the newer file is the longer one', false], ['the older file is the longer one', true]] as const) {
-    it(`one chat id in two files where one is the first part of the other (${name}): ${newerIsShort ? 'the older, longer file is kept as a second copy' : 'one copy holds everything'}`, async () => {
+    it(`one chat id in two files where one is the first part of the other (${name}): every line is stored and one version is listed`, async () => {
       const A = await one();
       const fShort = file(A.claudeDir, ID, '-one'); const fLong = file(A.claudeDir, ID, '-two');
       const t1 = turnLines(1); write(fShort, t1); write(fLong, [...t1, ...turnLines(2)]);   // (the same bytes for the shared part: every line made here carries its own ids)
       setAge(fShort, newerIsShort ? 5 : 600); setAge(fLong, newerIsShort ? 600 : 5);
       await A.svc.chatFeedPoke();
-      // the long file always reaches the store whole; when the short (all of whose rows it holds) is the first copy, the long one is a second copy
+      // the long file always reaches the store whole. WHY one listed version either way: a copy that is only an older piece of the chat is not a second version
       expect((await stored(A.svc))).toContain(fs.readFileSync(fLong, 'utf8'));
-      expect(await linesOf(A.svc)).toEqual(newerIsShort ? [3, 6] : [6]);
+      expect(await linesOf(A.svc)).toEqual([6]);
     }, 120_000);
   }
   it('a second file that is only the first part of the first file, and grows, is compared again from where it was, not from the start, and no more often than every two seconds', async () => {
