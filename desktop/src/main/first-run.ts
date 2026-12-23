@@ -539,7 +539,7 @@ export class FirstRunManager extends EventEmitter {
   /** Key for YouCoded's own assistant, tested before setup finishes. WHY no failed 'auth' row on
    * a bad key: its "Try again" re-runs the whole install pass; the key page stays open instead. */
   async handleNativeApiKey(key: string, service: NativeKeyService, deps: FirstRunNativeDeps): Promise<void> {
-    const round = ++this.authRound; // Back cancels: a late answer then writes nothing
+    const round = ++this.authRound; // Back cancels: a late answer then finishes nothing (a non-OpenRouter key is already saved)
     this.updateState({ authMode: 'apikey', lastError: undefined });
     this.noteSetupChoice('key');
     if (service !== 'openrouter' && !isDirectProvider(service)) {

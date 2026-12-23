@@ -28,6 +28,7 @@ export function builtAppUserData(): string {
 
 /** The refused copy. A folder that cannot be written also refuses the lock, and must not look like a dead click. */
 export async function quitSecondCopy(): Promise<void> {
+  console.warn('[single-instance] a copy with this data folder is already running; this one is quitting');
   await app.whenReady();
   const probe = path.join(app.getPath('userData'), `.write-check-${process.pid}`);
   try {

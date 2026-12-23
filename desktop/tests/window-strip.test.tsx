@@ -42,4 +42,24 @@ describe('window controls before and instead of the app header', () => {
     closeWindow();
     expect(close).toHaveBeenCalled();
   });
+
+  it('the public bug report does not carry the name of the person\'s account folder', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const Leaky = (): React.ReactElement => {
+      const error = new Error('cannot read /home/jane/notes.txt');
+      error.stack = [
+        'Error: cannot read /home/jane/notes.txt',
+        '    at a (file:///C:/Users/Jane%20Doe/AppData/app.js:1:2)',
+        '    at b (C:\\Users\\Jane Doe\\AppData\\app.js:3:4)',
+        '    at c (/Users/jane/Applications/app.js:5:6)',
+      ].join('\n');
+      throw error;
+    };
+    render(<RootErrorBoundary><Leaky /></RootErrorBoundary>);
+    fireEvent.click(screen.getByRole('button', { name: 'Report bug' }));
+    const body = new URL(openExternal.mock.calls[0][0]).searchParams.get('body')!;
+    expect(body).not.toMatch(/jane/i);
+    expect(body).toContain('/home/user/notes.txt');
+    expect(body).toContain('C:\\Users\\user\\AppData\\app.js:3:4');
+  });
 });

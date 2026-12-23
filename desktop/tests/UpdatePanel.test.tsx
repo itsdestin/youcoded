@@ -599,7 +599,7 @@ describe('UpdatePanel — what it promises and how a failed Restart is worded', 
   });
 
   it.each([
-    ['check-unreachable', "Couldn't reach GitHub to check this update. The download is saved."],
+    ['check-unreachable', "Couldn't check this update with GitHub. The download is saved."],
     ['appimage-not-writable', "YouCoded is in a folder it can't change, so the update couldn't be installed."],
     ['dmg-corrupt', "macOS couldn't open the installer."],
     ['file-missing', 'The downloaded update is no longer on this computer.'],
@@ -615,7 +615,7 @@ describe('UpdatePanel — what it promises and how a failed Restart is worded', 
     mountApi({ supported: true, enabled: true }, { download: vi.fn().mockRejectedValue(new Error('check-unreachable: could not fetch the signed release file')) });
     render(<UpdatePanel open onClose={() => {}} updateStatus={{ current: '1.1.1', latest: '1.1.2', update_available: true, download_url: 'http://x' } as never} />);
     fireEvent.click(await screen.findByRole('button', { name: /update now/i }));
-    expect(await screen.findByText("Couldn't reach GitHub to check this update. The download is saved.")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't check this update with GitHub. The download is saved.")).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
   });
 

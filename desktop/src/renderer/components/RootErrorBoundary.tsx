@@ -6,10 +6,14 @@ const BUTTON: React.CSSProperties = {
   cursor: 'pointer', fontSize: 12,
 };
 
+// The issue is public and stack paths name the person's account folder (C:\Users\Jane Doe\…, /home/jane/…).
+const withoutUserName = (text: string) =>
+  text.replace(/([\\/](?:Users|home)[\\/]+)(?:[^\\/\r\n:'"]+(?=[\\/])|[^\\/\s:)'"]+)/gi, '$1user');
+
 // A plain link: the in-app report form needs the providers that may be what crashed.
 const reportUrl = (error: Error) =>
   `https://github.com/itsdestin/youcoded/issues/new?title=${encodeURIComponent('YouCoded stopped working')}` +
-  `&body=${encodeURIComponent((error.stack ?? error.message).slice(0, 1500))}`;
+  `&body=${encodeURIComponent(withoutUserName(error.stack ?? error.message).slice(0, 1500))}`;
 
 /**
  * Outermost error boundary — renders without any provider context.
