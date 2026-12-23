@@ -6,7 +6,7 @@ import { computeVideoCost } from '../catalog';
 import type { VideoJob, VideoPollOptions, VideoPollResult, VideoStartRequest } from '../types';
 import { describeFailure, failureStatus, fromBase64, isTransientStatus, mapGoogleFailure, redact, sendOnce, tryJson, unreadableReply } from './common';
 import { downloadToFile, GOOGLE_VIDEO_HOSTS } from './download';
-import { writeFile } from 'node:fs/promises';
+import { rename, rm, writeFile } from 'node:fs/promises';
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const INTERACTIONS = `${BASE}/interactions`;
@@ -102,6 +102,15 @@ export async function downloadVideo(job: VideoJob, destPath: string, o: VideoPol
   const video = findVideo(parsed);
   const bytes = fromBase64(video?.data);
   if (!bytes) throw new MediaProviderError('unknown', 'The finished video had no download link or data.', redact(`status: ${parsed?.status ?? 'none'}; reply began: ${text.slice(0, 300)}`, o.key));
-  await writeFile(destPath, bytes, { flag: 'wx' });
+  // `destPath` already exists (the poller's placeholder), so write beside it and rename over, as downloadToFile does.
+  const part = `${destPath}.part`;
+  await rm(part, { force: true });
+  try {
+    await writeFile(part, bytes, { flag: 'wx' });
+    await rename(part, destPath);
+  } catch (e) {
+    await rm(part, { force: true }).catch(() => {}); // benign: deleting a half-written file; a leftover is harmless
+    throw e;
+  }
   return { bytes: bytes.length };
 }

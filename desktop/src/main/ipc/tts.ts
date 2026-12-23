@@ -55,8 +55,12 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
 
 export const ttsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.TTS_STATUS, kind: 'handle', handler: (_p, ctx) => status(ctx) }),
-  // Downloads the basic voice; no `lang` means English.
-  defineChannel({ name: IPC.TTS_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: (p, ctx) => getTtsService().download(windowOf(ctx), parseBasicLang((p as { lang?: unknown } | undefined)?.lang) ?? 'en') }),
+  // Downloads the basic voice, or with `cancel` stops that download; no `lang` means English.
+  defineChannel({ name: IPC.TTS_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: async (p, ctx) => {
+    const { lang: asked, cancel } = (p ?? {}) as { lang?: unknown; cancel?: boolean };
+    const lang = parseBasicLang(asked) ?? 'en';
+    return cancel ? getTtsService().cancelDownload(lang) : getTtsService().download(windowOf(ctx), lang);
+  } }),
   defineChannel({
     name: IPC.TTS_SPEAK, kind: 'handle',
     handler: async (p, ctx): Promise<TtsSpeakResult> => {
