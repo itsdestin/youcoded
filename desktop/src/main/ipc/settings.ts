@@ -3,7 +3,7 @@
 // so no door can skip the check.
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
-import { getField, setField, settingsPath } from '../claude-settings';
+import { getField, requireReadableSettings, setField, settingsPath } from '../claude-settings';
 import { takeSetAsideFile } from '../store-file';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -11,6 +11,7 @@ export const settingsChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.SETTINGS_GET, kind: 'handle',
     handler: async (payload) => {
+      await requireReadableSettings();
       // An unsafe or missing path reads as "not set", never as an error.
       try { return await getField(payload?.field ?? ''); } catch { return undefined; }
     },
