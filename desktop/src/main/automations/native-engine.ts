@@ -206,6 +206,8 @@ export function nativeEngine(deps: NativeEngineDeps): RunEngine {
       if (saved) {
         session.seedHistory(saved.messages);
         const message = await resumeMessage(run, saved.cutOff);
+        // Stopped while that question was up: interrupt() came before there was anything to interrupt.
+        if (stopped) throw new Error('stopped');
         await fs.writeFile(ranFile, ''); // those questions are answered: a second restart does not ask them again
         await session.send(message);
       } else {
