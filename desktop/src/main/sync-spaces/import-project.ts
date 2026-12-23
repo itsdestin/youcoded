@@ -159,6 +159,10 @@ async function moveFolder(src: string, dest: string): Promise<string[]> {
     if (e?.code === 'EEXIST' || e?.code === 'ENOTEMPTY') {
       throw new Error('A project with that name already exists');
     }
+    // Off Windows these two are a permission refusal, not a file in use.
+    if (process.platform !== 'win32' && (e?.code === 'EPERM' || e?.code === 'EACCES')) {
+      throw new Error('This computer did not allow the folder to be moved, so nothing was moved.');
+    }
     if (e?.code === 'EBUSY' || e?.code === 'EPERM' || e?.code === 'EACCES') {
       throw new Error('Another program is using this folder (an open terminal, editor, or file). Close it and try again.');
     }

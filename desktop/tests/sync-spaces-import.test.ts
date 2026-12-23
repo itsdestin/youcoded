@@ -196,6 +196,28 @@ describe('checkImport', () => {
   });
 });
 
+// On Linux and Mac these codes are a permission refusal; closing programs never helps.
+describe('a folder the computer will not let move', () => {
+  it.each([['linux', 'EACCES', /did not allow/], ['darwin', 'EPERM', /did not allow/], ['linux', 'EBUSY', /Another program/], ['win32', 'EPERM', /Another program/]] as const)(
+    '%s %s', async (platform, code, words) => {
+      const youcodedRoot = path.join(tmp, 'YouCoded');
+      const projectsRoot = path.join(youcodedRoot, 'Projects');
+      fs.mkdirSync(projectsRoot, { recursive: true });
+      const source = path.join(tmp, 'locked');
+      fs.mkdirSync(source, { recursive: true });
+      const real = process.platform;
+      Object.defineProperty(process, 'platform', { value: platform });
+      const rename = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+      try {
+        const res = await importProjectFolder({ sourcePath: source, name: 'locked', projectsRoot, youcodedRoot, liveCwds: [], claudeDir: path.join(tmp, '.claude') });
+        expect(res).toMatchObject({ ok: false, error: expect.stringMatching(words) });
+      } finally {
+        rename.mockRestore();
+        Object.defineProperty(process, 'platform', { value: real });
+      }
+    });
+});
+
 describe('importProjectFolder', () => {
   // Full fake home: claudeDir + YouCoded roots + a source folder with content,
   // a saved-folder entry, a central-index entry, a sidecar with a manual
@@ -317,12 +339,12 @@ describe('importProjectFolder', () => {
     expect(fs.existsSync(s.source)).toBe(true);
   });
 
-  it('degrades a store-remap failure to ok:true + warning (corrupt central index)', async () => {
+  it('degrades a store-remap failure to ok:true + warning (an index it cannot use)', async () => {
     const s = await setup();
-    // Corrupt the index AFTER setup wrote a valid one: remapProjectPath's
-    // parseIndex (JSON.parse inside mutateFileUnderLock) throws on this, which
-    // must surface as a WARNING while the move itself still succeeds.
-    fs.writeFileSync(path.join(s.claudeDir, 'youcoded-projects-index.json'), '{not json');
+    // Spoil the index AFTER setup wrote a valid one: a format this version does not know makes
+    // remapProjectPath throw (merely damaged JSON is set aside and started fresh), which must
+    // surface as a WARNING while the move itself still succeeds.
+    fs.writeFileSync(path.join(s.claudeDir, 'youcoded-projects-index.json'), '{"newer":true}');
     const result = await importProjectFolder({
       sourcePath: s.source, name: 'budget-app',
       projectsRoot: s.projectsRoot, youcodedRoot: s.youcodedRoot,
