@@ -1,6 +1,5 @@
 // A page's frame may not show pop-ups or download files (PageHost's sandbox), and the browser drops them without a
 // word: a delete that "asks first" does nothing, an export saves nothing. The page reports each one and this says so.
-import React from 'react';
 import { Callout } from '../ui';
 
 export type PageBlockedKind = 'alert' | 'confirm' | 'prompt' | 'download';
