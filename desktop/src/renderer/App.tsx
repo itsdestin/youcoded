@@ -38,6 +38,7 @@ import { PhoneFirstSessionFrame, phoneNoChatYet } from './components/header/phon
 import { announceSwitch, announceNoSession, noteSwitchIntent, switchKindOf } from './state/switch-marks';
 import { markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere } from './state/raise-notice';
+import { commandRunsByName } from './utils/drawer-availability';
 import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
 import { sendClaudeCommand } from './state/claude-control';
 import { createConversationQueueActions } from './state/conversation-queue-actions';
@@ -1137,7 +1138,7 @@ function AppInner() {
       }
       // Not gated on `handled`: an unrecognized command still carries an invoke-skill intent for native sessions
       // (routeSlashResult). False = the dispatcher declined, so it falls through to the raw PTY send.
-      if (entry.source === 'youcoded' && runSlash(sessionId, entry.name)) return;
+      if (commandRunsByName(entry, registry.find(sessionId)?.provider) && runSlash(sessionId, entry.name)) return;
 
       // Guarded send first: a bubble added for a refused send would stay pending forever.
       if (!guardedPtySend(sessionId, `${entry.name}\r`)) {
