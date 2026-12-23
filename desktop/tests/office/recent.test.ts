@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -81,6 +81,20 @@ describe('Recent (files opened in Office)', () => {
     await recent.add(userData, await aFile('b.docx'));
     const saved = JSON.parse(await readFile(path.join(userData, 'office-recent.json'), 'utf8'));
     expect(saved.files.map((f: OfficeFile) => f.name)).toEqual(['b.docx']);
+  });
+
+  // An unplugged drive looks like a deleted file, except that its folder is gone too.
+  it('hides, but does not forget, a file whose folder cannot be reached', async () => {
+    const drive = path.join(dir, 'usb');
+    await mkdir(drive);
+    const p = path.join(drive, 'trip.docx');
+    await writeFile(p, 'x');
+    await recent.add(userData, { path: p, name: 'trip.docx', kind: 'document', folder: 'usb', at: '2026-09-28T10:00:00.000Z' });
+    await rename(drive, `${drive}-unplugged`);
+    await recent.add(userData, await aFile('b.docx'));
+    expect((await recent.list(userData)).map((f) => f.name)).toEqual(['b.docx']);
+    await rename(`${drive}-unplugged`, drive);
+    expect((await recent.list(userData)).map((f) => f.name)).toEqual(['b.docx', 'trip.docx']);
   });
 
   it('lists a file whose drive does not answer in time, without waiting for it', async () => {

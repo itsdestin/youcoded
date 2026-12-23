@@ -156,10 +156,11 @@ const RCLONE_MISSING: Pattern = {
   title: () => "rclone isn't installed",
   body: () =>
     "The rclone tool is needed for Google Drive sync but isn't installed. Install it to enable backups.",
-  fixAction: () => ({
+  // Setup offers "Install now" and then signs in again: no developer website.
+  fixAction: (instance) => ({
     label: 'Install rclone',
-    kind: 'open-external',
-    payload: { url: 'https://rclone.org/install/' },
+    kind: 'open-sync-setup',
+    payload: { backendId: instance.id },
   }),
 };
 

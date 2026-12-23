@@ -15,6 +15,8 @@ import BrailleSpinner from '../BrailleSpinner';
 import { ScreenMark } from '../../shoot-mode';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import BrowserAskCard from './BrowserAskCard';
+import { MenuIcon } from '../context-menu/menu-icons';
+import { addPagePicture, askAboutPage } from './ask-about-page';
 
 // Not saved: hiding the notice lasts until the next launch, so "no extra protection" is never hidden for good.
 let sandboxNoticeDismissedThisLaunch = false;
@@ -127,8 +129,10 @@ function zoomStepIn(percent: number): number | null {
 }
 
 /** The live picture of the chat's current tab — also the person's way to use it. */
-const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zoom, onZoom }: {
+const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zoom, onZoom, onAsk }: {
   sessionId: string; title: string; onPanelKey: (k: PanelKey) => void;
+  /** "Ask about this"; absent on an empty tab, where there is nothing to ask about. */
+  onAsk?: () => void;
   /** The page zoom to show in the pill; null hides it (pages can't be zoomed). */
   zoom: { percent: number; auto: boolean } | null;
   onZoom: (z: number | 'auto') => void;
@@ -432,6 +436,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
           y={menu.y}
           onClose={() => { setMenu(null); box.current?.focus({ preventScroll: true }); }}
           entries={[
+            ...(onAsk ? [{ type: 'item' as const, id: 'ask', label: 'Ask about this', icon: 'ask' as const, primary: true, run: onAsk }] : []),
             { type: 'item', id: 'copy', label: 'Copy', icon: 'copy', disabled: !menu.text, run: () => { void copyText(menu.text).then((ok) => { if (!ok) announceFailed('copy'); }); } },
             { type: 'item', id: 'paste', label: 'Paste', icon: 'paste', run: paste },
             { type: 'item', id: 'select-all', label: 'Select all', icon: 'select-all', run: () => send({ type: 'key', key: 'ControlOrMeta+a' }) },
@@ -442,7 +447,11 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
   );
 });
 
-export default function BrowserPanel({ sessionId }: { sessionId: string }) {
+export default function BrowserPanel({ sessionId, canAsk = true }: {
+  sessionId: string;
+  /** False in a plain terminal chat: it has no message box for anything to go into. */
+  canAsk?: boolean;
+}) {
   const state = useBrowserState(sessionId);
   const expanded = useBrowserExpanded(sessionId);
   const [info, setInfo] = useState<BrowserInfo | null>(null);
@@ -573,6 +582,7 @@ export default function BrowserPanel({ sessionId }: { sessionId: string }) {
   };
   const hasTabs = state?.run === 'running' && (state?.tabs.length ?? 0) > 0;
   const blank = !active || active.url === 'about:blank';
+  const ask = useCallback(() => { void askAboutPage(sessionId); }, [sessionId]);
 
   let body: React.ReactNode;
   let showingPicture = false;
@@ -591,7 +601,7 @@ export default function BrowserPanel({ sessionId }: { sessionId: string }) {
         {/* A new tab is a white page: say what to do instead (the picture is
             still drawn underneath it, so the stream stays warm). */}
         <div className="relative flex-1 min-h-0 flex flex-col rounded-lg border border-edge bg-panel overflow-hidden shadow-sm">
-          <LivePicture sessionId={sessionId} title={active?.title ?? ''} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} />
+          <LivePicture sessionId={sessionId} title={active?.title ?? ''} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} onAsk={blank || !canAsk ? undefined : ask} />
           {blank && !active?.loading && (
             <div className="absolute inset-0 flex items-center justify-center bg-panel pointer-events-none">
               <EmptyState message="Type an address or a search above." />
@@ -664,6 +674,12 @@ export default function BrowserPanel({ sessionId }: { sessionId: string }) {
           onBlur={() => setDraft(null)}
           onKeyDown={onAddressKey}
         />
+        {hasTabs && !blank && canAsk && (
+          <>
+            <PanelIconButton title="Ask about this" glyph={<MenuIcon name="ask" />} onClick={ask} />
+            <PanelIconButton name="camera" title="Add a picture of this page" onClick={() => void addPagePicture(sessionId)} />
+          </>
+        )}
       </div>
       {/* The short error line (FieldError), never grey text that reads as a hint. */}
       {openError && <div className="px-3 py-1.5"><FieldError as="p">{openError}</FieldError></div>}

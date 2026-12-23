@@ -29,6 +29,7 @@ import {
   type TimerFns,
   type TimerHandle,
 } from '../src/main/providers/chatgpt-auth';
+import { classifyFailure } from '../src/main/providers/provider-failure';
 import {
   CHATGPT_TOKEN_URL,
   CHATGPT_USAGE_URL,
@@ -636,7 +637,7 @@ describe('ChatGptAuth: the sign-in round', () => {
     expect(exchangeCalls()).toHaveLength(0);
   });
 
-  it("OpenAI's error_description reaches the log and waitForSignIn, never the HTML; the state is signed-out", async () => {
+  it("OpenAI's error_description reaches the log, waitForSignIn and status, never the HTML; the state is signed-out", async () => {
     const auth = h.build();
     await auth.signIn();
     const wait = auth.waitForSignIn();
@@ -649,9 +650,20 @@ describe('ChatGptAuth: the sign-in round', () => {
     expect(await wait).toEqual({ error: injected });
     expect(h.logs.some((l) => JSON.stringify(l.meta).includes('ATTACKER-TEXT'))).toBe(true);
     await settle();
-    expect(auth.status()).toEqual({ state: 'signed-out' });
+    // The card polls status, so the reason has to be in it.
+    expect(auth.status()).toEqual({ state: 'signed-out', signInFailed: injected });
     expect(exchangeCalls()).toHaveLength(0);
     expect(await portOpen(h.port)).toBe(false);
+    // A new round, a cancel and a sign-out each forget it.
+    await auth.signIn();
+    await auth.cancelSignIn();
+    expect(auth.status()).toEqual({ state: 'signed-out' });
+    await auth.signIn();
+    await hit(h.port, `/auth/callback?state=${h.stateFromOpened()}&error=access_denied`);
+    await settle();
+    expect(auth.status()).toEqual({ state: 'signed-out', signInFailed: 'access_denied' });
+    await auth.signOut();
+    expect(auth.status()).toEqual({ state: 'signed-out' });
   });
 
   it('cancelSignIn closes the listener, clears the timer and resolves waitForSignIn cancelled', async () => {
@@ -703,7 +715,8 @@ describe('ChatGptAuth: the sign-in round', () => {
     expect(auth.status()).toEqual({ state: 'waiting' });
     await h.clock.advance(1);
     expect(await wait).toBe('timed-out');
-    expect(auth.status()).toEqual({ state: 'signed-out' });
+    const timedOut = { state: 'signed-out', signInFailed: 'The sign-in timed out.' };
+    expect(auth.status()).toEqual(timedOut);
 
     // The late callback — even a valid one — gets the timed-out sentence and
     // changes nothing; so does any other path.
@@ -712,7 +725,7 @@ describe('ChatGptAuth: the sign-in round', () => {
     expect(late.text).toContain(CALLBACK_PAGE_TIMED_OUT);
     expect((await hit(h.port, '/anything')).text).toContain(CALLBACK_PAGE_TIMED_OUT);
     expect(exchangeCalls()).toHaveLength(0);
-    expect(auth.status()).toEqual({ state: 'signed-out' });
+    expect(auth.status()).toEqual(timedOut);
     expect(fs.existsSync(h.file)).toBe(false);
 
     await h.clock.advance(LINGER_MS - 1);
@@ -726,7 +739,7 @@ describe('ChatGptAuth: the sign-in round', () => {
     const auth = h.build();
     await auth.signIn({ timeoutMs: 1_000 });
     await h.clock.advance(1_000);
-    expect(auth.status()).toEqual({ state: 'signed-out' });
+    expect(auth.status()).toEqual({ state: 'signed-out', signInFailed: 'The sign-in timed out.' });
     expect((await hit(h.port, '/x')).text).toContain(CALLBACK_PAGE_TIMED_OUT);
     await h.clock.advance(5_000);
     // Same fixed port: had the lingering server not been closed, this would
@@ -844,11 +857,11 @@ describe('ChatGptAuth: the sign-in round', () => {
     const r = await hit(h.port, `/auth/callback?state=${h.stateFromOpened()}&code=code-1`);
     expect(r.text).toContain('YouCoded could not save the sign-in: keychain vanished mid-flow');
     expect(await wait).toEqual({ error: 'YouCoded could not save the sign-in: keychain vanished mid-flow' });
-    expect(auth.status()).toEqual({ state: 'signed-out' });
+    expect(auth.status()).toEqual({ state: 'signed-out', signInFailed: 'YouCoded could not save the sign-in: keychain vanished mid-flow' });
     expect(fs.existsSync(h.file)).toBe(false);
   });
 
-  it('a refused exchange ends the round signed-out with the fixed page; the description goes to waitForSignIn only', async () => {
+  it('a refused exchange ends the round signed-out with the fixed page; the description goes to the app only', async () => {
     h.fetch.routes.push(tokenRoute({ exchangeStatus: 400 }));
     const auth = h.build();
     await auth.signIn();
@@ -857,7 +870,7 @@ describe('ChatGptAuth: the sign-in round', () => {
     expect(r.text).toContain(CALLBACK_PAGE_FAILED);
     expect(r.text).not.toContain('code already used');
     expect(await wait).toEqual({ error: expect.stringContaining('code already used') });
-    expect(auth.status()).toEqual({ state: 'signed-out' });
+    expect(auth.status()).toEqual({ state: 'signed-out', signInFailed: expect.stringContaining('code already used') });
   });
 });
 
@@ -1041,6 +1054,14 @@ describe('ChatGptAuth: accessToken', () => {
     expect(h.secrets.has(ref)).toBe(true);
     expect(auth.status()).toMatchObject({ state: 'signed-in' });
     expect(JSON.stringify(h.logs)).not.toContain(TOKEN_MARKER);
+  });
+
+  it('a busy or failing renewal carries its status, so a reply waits and tries again', async () => {
+    h.fetch.routes.push([CHATGPT_TOKEN_URL, () => new Response('{}', { status: 503, headers: { 'retry-after': '7' } })]);
+    await h.seedSignedIn({ expiresInMs: 1000 });
+    const auth = h.build();
+    const err = await auth.accessToken().catch((e) => e);
+    expect(classifyFailure(err)).toMatchObject({ kind: 'temporary', retryAfterSec: 7 });
   });
 
   it('refresh-after-signOut leaves no secret: the fresh pair is discarded', async () => {
@@ -1330,6 +1351,17 @@ describe('ChatGptAuth: models()', () => {
     await vi.waitFor(() => expect(auth.models()).resolves.toEqual([expect.objectContaining({ id: 'gpt-5.5' })]));
   });
 
+  it('a refresh the user asked for does not wait out the retry spacing', async () => {
+    h.fetch.routes.push([chatGptModelsUrl(APP_VERSION), () => json(503, {})]);
+    await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 2 * HOUR).toISOString() } });
+    const auth = h.build();
+    await auth.refreshModels();
+    await auth.refreshModels();
+    expect(modelsCalls()).toHaveLength(1);
+    await auth.refreshModels({ asked: true });
+    expect(modelsCalls()).toHaveLength(2);
+  });
+
   it('a 401/403 on the manifest is silent: the cached rows stand and the account is untouched', async () => {
     h.fetch.routes.push([chatGptModelsUrl(APP_VERSION), () => json(403, { error: { message: 'no' } })]);
     await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 2 * HOUR).toISOString() } });
@@ -1338,5 +1370,14 @@ describe('ChatGptAuth: models()', () => {
     expect(await auth.models()).toEqual(cachedRows);
     expect(auth.status()).toMatchObject({ state: 'signed-in' });
     expect(h.logs.some((l) => l.level === 'warn' && /manifest refused/.test(l.message))).toBe(true);
+  });
+});
+
+describe('ChatGptAuth: a 403 that carries no reason from OpenAI', () => {
+  it('an account already blocked by such a page reads signed in again', async () => {
+    await h.seedSignedIn();
+    const onDisk = JSON.parse(fs.readFileSync(h.file, 'utf8'));
+    fs.writeFileSync(h.file, JSON.stringify({ ...onDisk, blocked: { reason: "OpenAI refused this account's requests (HTTP 403).", at: new Date(T0).toISOString() } }));
+    expect(h.build({ pollUsage: false }).status().state).toBe('signed-in');
   });
 });

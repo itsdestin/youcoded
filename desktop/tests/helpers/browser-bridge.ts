@@ -52,6 +52,7 @@ export function installBrowserBridge(info: BrowserInfo = browserInfo()) {
     input: vi.fn(),
     viewSize: vi.fn(),
     selection: vi.fn(async (_sessionId: string) => ''),
+    capture: vi.fn(async (_sessionId: string, _picture: boolean) => ({ url: 'https://library.example.org/catalog', text: '' } as { url?: string; text?: string; path?: string })),
     onState: vi.fn((cb: (s: BrowserSessionState) => void) => { stateCbs.add(cb); return () => stateCbs.delete(cb); }),
     onFrame: vi.fn((cb: (f: any) => void) => { frameCbs.add(cb); return () => frameCbs.delete(cb); }),
     onInfoChanged: vi.fn((cb: () => void) => { infoCbs.add(cb); return () => infoCbs.delete(cb); }),
