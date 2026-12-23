@@ -19,6 +19,8 @@ describe('Add a project: folders you have worked in', () => {
       session: { browse: async () => [
         chat('/home/me/recipe-site', 5), chat('/home/me/recipe-site', 9), chat('/home/me/thesis', 7),
         chat('/home/me', 8), chat('/gone', 10, { missingProject: true }),
+        // The app's own empty folder behind "No folder" chats.
+        chat('/home/me/.config/youcoded/No folder', 11),
       ] },
     };
     const onAdded = vi.fn();
@@ -29,5 +31,18 @@ describe('Add a project: folders you have worked in', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add recipe-site' }));
     await waitFor(() => expect(onAdded).toHaveBeenCalledWith('/home/me/recipe-site'));
     expect(add).toHaveBeenCalledWith('/home/me/recipe-site');
+  });
+
+  it('does not read every past chat where the list is not offered', async () => {
+    const browse = vi.fn(async () => []);
+    (window as any).claude = {
+      capabilities: { ...DESKTOP_WINDOW_CAPABILITIES, pickHostFiles: false },
+      syncSpaces: { status: async () => ({ enabled: true }) },
+      folders: { list: async () => [] },
+      session: { browse },
+    };
+    render(<AddProjectModal onClose={() => {}} onAdded={() => {}} />);
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy());
+    expect(browse).not.toHaveBeenCalled();
   });
 });
