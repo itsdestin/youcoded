@@ -156,6 +156,26 @@ describe('ModelManager.resume', () => {
     expect(fs.readFileSync(path.join(folder, 'S-Q4_K_M.gguf'), 'utf8')).toBe('weights');
   });
 
+  // A phone can delete the model while Resume is still asking Hugging Face, before there is a download to cancel.
+  it('does not download a model deleted while the file list was being read', async () => {
+    const file = 'Gone-Q4_K_M.gguf';
+    fs.writeFileSync(path.join(cacheDir, `${file}.partial`), 'half');
+    fs.writeFileSync(path.join(cacheDir, `${file}.download.json`), JSON.stringify({
+      v: 1, repo: 'o/Gone-GGUF', quant: 'Q4_K_M', files: [file], totalSizeBytes: 8,
+      sha256ByFile: { [file]: 'a'.repeat(64) }, startedAt: 1,
+    }));
+    const asked: string[] = [];
+    const engine = new EngineManager(home, path.join(root, 'userData'), 9999);
+    const fetchImpl = (async (url: any) => {
+      asked.push(String(url));
+      if (String(url).includes('/tree/')) await engine.deleteModel('Gone-Q4_K_M');
+      return new Response('[]');
+    }) as typeof fetch;
+    const mm = new ModelManager(home, engine, path.join(root, 'userData'), { fetchImpl, totalVramBytes: null });
+    await expect(mm.resume('Gone-Q4_K_M')).rejects.toThrow(/deleted/);
+    expect(asked.filter((u) => u.includes('/resolve/'))).toEqual([]);
+  });
+
   it('names the real problem when there is no manifest', async () => {
     fs.writeFileSync(path.join(cacheDir, 'Old-Q4_K_M.gguf.partial'), Buffer.alloc(10));
     await expect(manager().resume('Old-Q4_K_M')).rejects.toThrow(/where it came from/i);

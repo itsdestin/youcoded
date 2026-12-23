@@ -498,9 +498,10 @@ export class ModelManager extends EventEmitter {
   async resume(modelId: string): Promise<{ downloadId: string }> {
     // The partial's folder, not necessarily the chosen one.
     const ext = this.engine.modelDirOf(modelId);
-    const manifest = ext
-      ? await readManifestAsync(ext.dir, `${modelId}.gguf`)
+    const readRecord = async () => ext
+      ? readManifestAsync(ext.dir, `${modelId}.gguf`)
       : readManifest(installedDirFor(this.cacheDir(), modelId), `${modelId}.gguf`);
+    const manifest = await readRecord();
     // `repo: null` is the same as no manifest.
     if (!manifest || manifest.repo === null) {
       // The UI never offers Resume here; this guards IPC and remote.
@@ -516,6 +517,8 @@ export class ModelManager extends EventEmitter {
     // Never while this model is already downloading: its part-file is in use.
     const running = [...this.jobs.values()].some((j) => j.modelId === modelId);
     const fresh = running ? null : await this.republished(manifest, ext ? ext.dir : installedDirFor(this.cacheDir(), modelId));
+    // Asking takes seconds and there is no job yet for a Delete to cancel, so look again.
+    if (!running && !await readRecord()) throw new Error('This model was deleted, so there is nothing to resume.');
     return this.download(manifest.repo, fresh ?? {
       quant: manifest.quant,
       description: '',

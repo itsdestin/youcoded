@@ -75,7 +75,7 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
 }
 
 /** What writing to a pulled, read-only or locked drive answers. */
-const WRITE_CODES = new Set(['EIO', 'ENOENT', 'ENODEV', 'ENXIO', 'EACCES', 'EPERM', 'EROFS']);
+const WRITE_CODES = new Set(['EIO', 'ENOENT', 'ENODEV', 'ENXIO', 'EACCES', 'EPERM', 'EROFS', 'UNKNOWN']);
 
 /** Claims the folder is gone only after looking. */
 async function cannotWrite(folder: string): Promise<string> {
