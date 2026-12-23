@@ -195,13 +195,14 @@ export async function gitFileReview(
   }
 
   const skip = opts?.logSkip ?? 0;
-  // One extra record tells whether a next page exists.
+  // One extra record tells whether a next page exists. Earlier pages are sliced off here, not with --skip:
+  // under --follow git counts skipped commits of ALL files, so a later page barely moves on.
   const log = await execGit(repoRoot, [
-    'log', '--follow', `--max-count=${LOG_PAGE + 1}`, `--skip=${skip}`,
+    'log', '--follow', `--max-count=${skip + LOG_PAGE + 1}`,
     `--pretty=format:${LOG_FORMAT}`, '--numstat', '-z', '--', rel,
   ]);
   // git log exits 0 with empty output for a path with no commits (e.g. untracked)
-  const rawEntries = log.code === 0 ? parseLogRecords(log.stdout) : [];
+  const rawEntries = log.code === 0 ? parseLogRecords(log.stdout).slice(skip) : [];
   // Git's paths are repo-relative; the renderer wants project-relative. Deliberately not filtered for
   // escaping the project root: gitCommitFileDiff checks at fetch time.
   const toProjectRel = (p: string) => path.relative(realProject, path.resolve(repoRoot, p)).split(path.sep).join('/');

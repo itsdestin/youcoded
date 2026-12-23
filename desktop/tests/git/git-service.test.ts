@@ -518,6 +518,21 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(r.mergeReady).toBe(false);
   });
 
+  it('fileReview: the next page of history carries on where the first ended, among other files\' commits', async () => {
+    for (let i = 1; i <= LOG_PAGE + 4; i++) {
+      await fs.promises.writeFile(path.join(root, 'a.txt'), `v${i}\n`);
+      sh(root, ['commit', '-am', `a${i}`]);
+      await fs.promises.writeFile(path.join(root, 'other.txt'), `o${i}\n`);
+      sh(root, ['add', 'other.txt']);
+      sh(root, ['commit', '-m', `other${i}`]);
+    }
+    const first = await gitFileReview(root, 'a.txt');
+    const second = await gitFileReview(root, 'a.txt', { logSkip: first.log.length });
+    expect(first.log.map((e) => e.subject)).toEqual(Array.from({ length: LOG_PAGE }, (_, i) => `a${LOG_PAGE + 4 - i}`));
+    expect(second.log.map((e) => e.subject)).toEqual(['a4', 'a3', 'a2', 'a1', 'initial']);
+    expect(second.hasMore).toBe(false);
+  });
+
   // Unmerged (`u`) porcelain lines must report as conflicted, never clean.
   it('fileStatus + fileReview: a mid-merge conflicted file reports conflicted, never clean', async () => {
     sh(root, ['checkout', '-b', 'side']);
