@@ -5,12 +5,17 @@ import path from 'node:path';
 import { getPagesService } from './pages-service';
 import { buildPageAssistantNote } from './page-assistant-note';
 import { log } from '../logger';
+import { isRealSessionName } from '../../shared/session-title';
 import type { CreateSessionOpts } from '../session-manager';
 import type { SessionInfo } from '../../shared/types';
 import type { TranscriptEvent } from '../../shared/transcript-event-types';
 
 /** `reopened`: a page's saved chat opened by another door (Welcome back, the Resume list). */
-export interface PageChatStart { id: string; note: string; reopened?: boolean }
+export interface PageChatStart {
+  id: string; note: string; reopened?: boolean;
+  /** The page's name, worn by a new chat until it is titled, so unused page chats can be told apart. */
+  standInName?: string;
+}
 
 /** Before the session is made. The note reaches each assistant its own way: Claude Code as a start-up flag (here),
  *  the built-in one as a prompt part (pageChatStarted), Antigravity as the new conversation's instructions
@@ -37,13 +42,19 @@ export async function preparePageChat(raw: CreateSessionOpts): Promise<{ opts: C
   }
   const cwd = opts.resumeSessionId ? opts.cwd : path.dirname(path.dirname(dir));
   const note = await buildPageAssistantNote(summary, dir, cwd);
-  return { opts: { ...opts, cwd, ...((opts.provider ?? 'claude') === 'claude' ? { appendSystemPrompt: note } : {}) }, page: { id: summary.id, note, ...(named ? {} : { reopened: true }) } };
+  const standInName = !opts.resumeSessionId && !isRealSessionName(opts.name) ? summary.name : undefined;
+  return {
+    opts: { ...opts, cwd, ...(standInName ? { name: standInName } : {}), ...((opts.provider ?? 'claude') === 'claude' ? { appendSystemPrompt: note } : {}) },
+    page: { id: summary.id, note, ...(standInName ? { standInName } : {}), ...(named ? {} : { reopened: true }) },
+  };
 }
 
 /** Right after the session is made, synchronously, before the nextTick that forwards session-created: every
  *  window sees `pageId` on the first announcement, so none switches to the chat. */
-export function pageChatStarted(info: SessionInfo, page: PageChatStart, resumeSessionId: string | undefined, setNativeNote: (id: string, note: string) => void): void {
+export function pageChatStarted(info: SessionInfo, page: PageChatStart, resumeSessionId: string | undefined, setNativeNote: (id: string, note: string) => void, markStandIn: (id: string, name: string) => void): void {
   if (info.provider === 'native') setNativeNote(info.id, page.note);
+  // WHY marked: an unmarked name reads as a title, and the chat would never be named for what it is about.
+  if (page.standInName) markStandIn(info.id, page.standInName);
   // WHY no pageId on a reopened one: a window that sees it does not switch to the chat, and the person asked for this one.
   if (page.reopened) {
     void getPagesService()?.assistantChats.reopened(info.id, resumeSessionId!)

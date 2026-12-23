@@ -411,7 +411,7 @@ export function registerIpcHandlers(
     const info = sessionManager.createSession(opts);
     if (resumeBoundary) pager.noteResumeBoundary(info.id, resumeBoundary);
     if (resumeBoundary) seedLastMessageTime(info.id, resumeBoundary.jsonlPath);
-    if (prepared.page) pageChatStarted(info, prepared.page, opts.resumeSessionId, (id, note) => nativeHost.setPageNote(id, note));
+    if (prepared.page) pageChatStarted(info, prepared.page, opts.resumeSessionId, (id, note) => nativeHost.setPageNote(id, note), (id, name) => provisionalResumeTitles.mark(id, name));
     // WHY: a holder takeover can arrive during the FIRST native await or before
     // CC emits SessionStart. Register the resumed identity synchronously now.
     if (opts.resumeSessionId) {
