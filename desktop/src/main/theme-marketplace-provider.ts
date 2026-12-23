@@ -13,7 +13,10 @@ import { THEMES_DIR, listUserThemes, userThemeManifest } from './theme-watcher';
 import { synthesizeLocalThemeEntries, type LocalThemeRecord } from './local-theme-synthesizer';
 import { generateThemePreview } from './theme-preview-generator';
 import { SkillConfigStore } from './skill-config-store';
-import { themeFingerprint } from '../shared/theme-fingerprint';
+import { themeFingerprint, themeFilesChanged } from '../shared/theme-fingerprint';
+import { isNewerVersion } from '../shared/version-compare';
+import type { ItemUpdate } from '../shared/update-available';
+import type { ThemeInstallResult, ThemeUpdateResult } from '../shared/skills-types';
 import { folderHash, marketplaceHome } from './plugin-files';
 import { formatBytes } from '../shared/format-bytes';
 
@@ -150,7 +153,7 @@ export class ThemeMarketplaceProvider {
   }
 
   // Download the manifest and assets, check and sanitize them, then write.
-  async installTheme(slug: string): Promise<{ status: 'installed' | 'failed'; error?: string }> {
+  async installTheme(slug: string): Promise<ThemeInstallResult & { keptCopy?: string }> {
     try {
       // Validate slug
       if (!SAFE_SLUG_RE.test(slug)) {
@@ -213,12 +216,14 @@ export class ThemeMarketplaceProvider {
       // An update replaces the folder's files: keep a copy of a theme that was edited here (or that has
       // no recorded fingerprint), and remove what the new version dropped. Only files an install itself
       // recorded are removed.
+      let keptCopy: string | undefined;
       const previous = this.configStore?.getPackage?.(`theme:${slug}`);
       if (previous && fs.existsSync(themeDir)) {
         if (!previous.filesHash || (await folderHash(themeDir)) !== previous.filesHash) {
           // A new name every time: a later update must not overwrite the copy holding the edits.
           const backup = path.join(marketplaceHome(), 'previous', `theme-${slug}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
           await fs.promises.cp(themeDir, backup, { recursive: true });
+          keptCopy = backup;
         }
         const written = new Set(downloads.map((d) => d.resolved));
         for (const relative of previous.themeFiles ?? []) {
@@ -264,14 +269,32 @@ export class ThemeMarketplaceProvider {
         }
       }
 
-      return { status: 'installed' };
+      return { status: 'installed', ...(keptCopy ? { keptCopy } : {}) };
     } catch (err: any) {
       return { status: 'failed', error: err?.message ?? 'Unknown error' };
     }
   }
 
+  /** Installed themes with a newer version or changed files in the store. */
+  async listUpdates(): Promise<ItemUpdate[]> {
+    const packages = this.configStore?.getPackages() ?? {};
+    if (!Object.keys(packages).some((k) => k.startsWith('theme:'))) return [];
+    const out: ItemUpdate[] = [];
+    for (const theme of (await this.fetchRegistry()).themes) {
+      const pkg = packages[`theme:${theme.slug}`];
+      if (!pkg || !(isNewerVersion(pkg.version, theme.version) || themeFilesChanged(pkg.themeFingerprint, themeFingerprint(theme)))) continue;
+      const changed = !!pkg.filesHash && (await folderHash(path.join(THEMES_DIR, theme.slug))) !== pkg.filesHash;
+      out.push({ id: theme.slug, name: theme.name, kind: 'theme', ...(changed ? { changed } : {}) });
+    }
+    return out;
+  }
+
   // Re-downloads over the same folder; the person's config is not touched.
-  async updateTheme(slug: string): Promise<{ ok: boolean; newVersion?: string; error?: string }> {
+  async updateTheme(slug: string, confirmed?: boolean): Promise<ThemeUpdateResult> {
+    const recorded = this.configStore?.getPackage?.(`theme:${slug}`)?.filesHash;
+    if (!confirmed && recorded && (await folderHash(path.join(THEMES_DIR, slug))) !== recorded) {
+      return { ok: false, needsOk: { id: slug, name: slug, kind: 'theme', changed: true } };
+    }
     // Re-install overwrites everything at the same path
     const result = await this.installTheme(slug);
     if (result.status === 'failed') {
@@ -281,7 +304,7 @@ export class ThemeMarketplaceProvider {
     // Read back the version from registry for the response.
     const index = await this.fetchRegistry();
     const entry = index.themes.find(t => t.slug === slug);
-    return { ok: true, newVersion: entry?.version };
+    return { ok: true, newVersion: entry?.version, ...(result.keptCopy ? { keptCopy: result.keptCopy } : {}) };
   }
 
   // Refuses to delete a theme the person made.

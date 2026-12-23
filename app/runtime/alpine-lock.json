@@ -19,12 +19,12 @@
    "sha256": "f802b9d5a329c216f02e73607cb8f662c434767e41686367ac0afcf6d0d45d64"
   },
   "busybox": {
-   "version": "1.37.0-r32",
-   "sha256": "eaeb4010d202044699cf0d58dcf4359bc05091d30cc32f1697daa984a7ec1d00"
+   "version": "1.37.0-r35",
+   "sha256": "98d432c13f7dfcfa0e8d2c5d7e10a4f7a8d82149fb29cf22ca717b94fd96c6c9"
   },
   "busybox-binsh": {
-   "version": "1.37.0-r32",
-   "sha256": "532756e34e7416f67a49a95823a37930657edb122b59c43f4c30488558ad52c5"
+   "version": "1.37.0-r35",
+   "sha256": "85d13cc9ae34f3d91be5faa35887691a8297cc88df1c0cafde5a9ee10850b238"
   },
   "c-ares": {
    "version": "1.34.9-r0",
@@ -69,6 +69,10 @@
   "jansson": {
    "version": "2.15.0-r0",
    "sha256": "a13822f5ca1772cced4bb7d3d178ec5dee770d8accba5b4816b2ddc413e6f055"
+  },
+  "jq": {
+   "version": "1.8.2-r0",
+   "sha256": "1c146410d19ea643e81414352bc259ef9d2bf75d8c7208334614cca124a13f43"
   },
   "libatomic": {
    "version": "15.2.0-r5",
@@ -146,6 +150,10 @@
    "version": "1.2.6-r3",
    "sha256": "45afe0a9f78de3402b6b5d11f5153ed955bf59d59b45344d9c3fed9f4bbf2f66"
   },
+  "nano": {
+   "version": "9.4-r0",
+   "sha256": "36c6d2925a6b795250e9165a11dfe0d37aaadd51ba67fdd22a52924c3c9440fa"
+  },
   "ncurses-terminfo-base": {
    "version": "6.6_p20260516-r0",
    "sha256": "e0c546b9461bdce206a90bc720cb69aa4628b5a5b8d908c3e5084e00f28f6a9d"
@@ -165,6 +173,10 @@
   "nodejs-libs": {
    "version": "24.24.0-r0",
    "sha256": "5e49cc56fd4dae22bc081657bb72cec54d0355917fc36190746193f35d7be632"
+  },
+  "oniguruma": {
+   "version": "6.9.10-r0",
+   "sha256": "df2b17f23b16edb362db6cc4750c4e51afe91573616c2c123365b94fdec29036"
   },
   "pcre2": {
    "version": "10.49-r0",
@@ -190,9 +202,13 @@
    "version": "9.0.0-r0",
    "sha256": "336f5dfe8b0f784462cbccb4b58f71c15d64388c784ebca8568c8615b6f3c6b2"
   },
+  "sqlite": {
+   "version": "3.54.1-r1",
+   "sha256": "5ebb88018bed6a1c6c7d176f0f968108cb8d79e3102f86c4b950fdca291c8489"
+  },
   "sqlite-libs": {
-   "version": "3.54.1-r0",
-   "sha256": "eca7a0df6fcb81a895c2700bc862ee24ba96610f894eee9ba1ca2601473e07e9"
+   "version": "3.54.1-r1",
+   "sha256": "16c0b81b2fc1ef923a95cdc483d938c6a0450c650b03f8c4d8ac313f2bf348d7"
   },
   "zlib": {
    "version": "1.4-r0",
