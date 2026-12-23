@@ -124,7 +124,7 @@ export class AutomationsService {
       // WHY: a step the app was closed during never got a result, and would draw as running forever.
       const answered = new Set(events.filter((e) => e.type === 'tool-result').map((e) => e.data.toolUseId));
       // While it is still going, only a step from before its last restart is certainly over.
-      const over = going ? events.map((e) => e.data.injected).lastIndexOf('automation-resume') : events.length;
+      const over = going ? events.map((e) => e.type === 'user-message' && e.data.injected === 'automation-resume').lastIndexOf(true) : events.length;
       const cut = events.slice(0, Math.max(0, over)).flatMap((e) => (e.type === 'tool-use' && e.data.toolUseId && !answered.has(e.data.toolUseId) ? [e.data.toolUseId] : []));
       return { ok: true, ...page, events, reconcileInterruptedToolIds: cut };
     }

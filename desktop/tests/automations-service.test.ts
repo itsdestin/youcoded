@@ -174,7 +174,7 @@ describe('a run’s saved conversation', () => {
     await svc.save(job());
     await svc.store.updateRun('one', { id: 'r5', startedAt: 1, outcome: 'running', summary: '', tokens: 0 });
     const page = await svc.transcript('one', 'r5');
-    expect(page.ok && page.events.map((e) => e.data.injected)).toEqual([undefined, undefined, 'automation-resume', undefined]);
+    expect(page.ok && page.events.map((e) => (e.data as { injected?: string }).injected)).toEqual([undefined, undefined, 'automation-resume', undefined]);
     expect(page.ok && page.reconcileInterruptedToolIds).toEqual(['cut']);
   });
 
