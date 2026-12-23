@@ -1259,6 +1259,8 @@ contextBridge.exposeInMainWorld('claude', {
     browse: () => ipcRenderer.invoke(IPC.PAGESHARE_BROWSE),
     updateApply: (pageId: string, choice: string, contentId?: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPDATE_APPLY, { pageId, choice, contentId }),
     keepChanges: (pageId: string, action: string) => ipcRenderer.invoke(IPC.PAGESHARE_KEEP_CHANGES, { pageId, action }),
+    notes: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_NOTES, { pageId }),
+    answerNotes: (pageId: string, allow: boolean, hash: string) => ipcRenderer.invoke(IPC.PAGESHARE_ANSWER_NOTES, { pageId, allow, hash }),
     onUpdateChanged: (cb: (list: any[]) => void) => {
       const handler = (_e: any, list: any[]) => cb(list);
       ipcRenderer.on(IPC.PAGESHARE_UPDATE_CHANGED, handler);

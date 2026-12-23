@@ -374,11 +374,6 @@ export class SessionManager extends EventEmitter {
       if (opts.model) {
         args.push('--model', opts.model);
       }
-      // The page's opening note (pages-finish step 3): instructions, not a message, so the chat starts empty.
-      // CC-coupled (docs/cc-dependencies.md): `--append-system-prompt <text>`.
-      if (opts.appendSystemPrompt) {
-        args.push('--append-system-prompt', opts.appendSystemPrompt);
-      }
       // Short name: socket paths cap near 108 chars. Not in the box, which cannot see the phone's temp folder.
       if (this.controlOptions.claudeMessagingSocketDir && !box) {
         args.push('--messaging-socket-path', path.join(this.controlOptions.claudeMessagingSocketDir, `ccmsg-${id.slice(0, 8)}.sock`));
@@ -391,8 +386,10 @@ export class SessionManager extends EventEmitter {
       if (mediaRelay) { mcpConfigPaths.push(mediaRelay.configPath); allowedToolNames.push(...mediaRelay.allowedTools); }
       // Not in the box: these helpers need this backend's Node and a local socket. The prompt goes only
       // with the tool it names.
-      // One flag for both: a repeated one replaces the earlier.
-      const appended = appendedSystemPrompt(box ? undefined : appendPrompt);
+      // The page's opening note (pages-finish step 3) travels in the SAME flag: Claude Code keeps only the LAST
+      // --append-system-prompt, so a second one silently dropped the note (measured on 2.1.356).
+      // CC-coupled (docs/cc-dependencies.md). Instructions, not a message, so the chat starts empty.
+      const appended = appendedSystemPrompt(opts.appendSystemPrompt, box ? undefined : appendPrompt);
       if (appended) args.push('--append-system-prompt', appended);
       if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);

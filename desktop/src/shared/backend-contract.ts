@@ -595,6 +595,8 @@ export const IPC = {
   PAGESHARE_STATE: 'pageshare:state', // read: is this page shared, with a link or in the marketplace, and has it changed since
   PAGESHARE_UPDATE_APPLY: 'pageshare:update-apply',
   PAGESHARE_KEEP_CHANGES: 'pageshare:keep-changes',
+  PAGESHARE_NOTES: 'pageshare:notes', // read: the notes for the assistant that came with someone else's page
+  PAGESHARE_ANSWER_NOTES: 'pageshare:answer-notes', // Allow / Don't use for exactly those notes
   PAGESHARE_UPDATE_CHANGED: 'pageshare:update-changed', // push: the list of pages with a newer version changed
   // ---- The walled-off address (pages sharing task 18) — shared/wall-types.ts WallBridge; main/ipc/wall.ts ----
   WALL_OPEN: 'wall:open',

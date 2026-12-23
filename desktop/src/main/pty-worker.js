@@ -371,6 +371,15 @@ async function handleInput(text) {
     return;
   }
 
+  // A \r inside the body is a raw terminal paste (chat sends join lines with \n): the program echoes it as
+  // separate lines, so the wait below would time out and drop the last Enter. Write it through.
+  if (body.includes('\r')) {
+    trace('RAW_PASTE', `len=${text.length}`);
+    if (process.platform === 'win32') await writeChunked(text); // ConPTY truncates long writes
+    else ptyProcess.write(text);
+    return;
+  }
+
   // Echo-driven submit: `\r` goes alone once the body's tail echoes back. On timeout NEVER write
   // a blind `\r`: a permission or question menu likely has focus and Enter would answer it.
   // The renderer's useSubmitConfirmation retry recovers a lost one.
@@ -391,6 +400,13 @@ async function handleInput(text) {
   trace('CR', 'after-echo');
 }
 
+// A worker with no PTY has nothing left to do, and main never kills one whose session ended by itself: it ends
+// itself, once the exit message has left.
+function reportFailedStart() {
+  try { process.send({ type: 'exit', exitCode: 1 }, (error) => process.exit(error ? 1 : 0)); }
+  catch { process.exit(1); }
+}
+
 process.on('message', (msg) => {
   switch (msg.type) {
     case 'queue-acquire': case 'queue-revoke': case 'queue-enter': case 'queue-release': case 'queue-abandon':
@@ -401,7 +417,7 @@ process.on('message', (msg) => {
         // WHY stderr: the parent drains this pipe into its log ("Worker stderr"), so a refused start leaves a reason there
         // instead of a bare exit code 1 that looks like the program crashed.
         try { process.stderr.write('pty-worker: refusing to start — the spawn message named no command\n'); } catch { /* stderr gone */ }
-        try { process.send({ type: 'exit', exitCode: 1 }); } catch { /* parent gone */ }
+        reportFailedStart();
         break;
       }
       const shell = resolveCommand(msg.command);
@@ -420,24 +436,35 @@ process.on('message', (msg) => {
           if (typeof msg.controlEnv[key] === 'string') childEnv[key] = msg.controlEnv[key];
         }
       }
-      ptyProcess = pty.spawn(shell, args, {
-        name: 'xterm-256color',
-        cols: msg.cols || 120,
-        rows: msg.rows || 30,
-        cwd: msg.cwd || require('os').homedir(),
-        env: {
-          ...childEnv,
-          // Claude Code subagents otherwise inherit the conversation's model, which can silently
-          // multiply the bill. An explicit launch-environment choice wins.
-          ...(msg.sessionId ? {
-            CLAUDE_CODE_SUBAGENT_MODEL: childEnv.CLAUDE_CODE_SUBAGENT_MODEL || 'sonnet',
-          } : {}),
-          // Pass our session ID so hook scripts can include it in payloads
-          CLAUDE_DESKTOP_SESSION_ID: msg.sessionId || '',
-          // Pass the unique pipe name so relay.js connects to the right instance
-          CLAUDE_DESKTOP_PIPE: msg.pipeName || '',
-        },
-      });
+      // A Mac app opened from the Dock inherits no language setting, so programs treat text as plain ASCII.
+      if (process.platform === 'darwin' && !childEnv.LANG && !childEnv.LC_ALL && !childEnv.LC_CTYPE) childEnv.LANG = 'en_US.UTF-8';
+      try {
+        ptyProcess = pty.spawn(shell, args, {
+          name: 'xterm-256color',
+          cols: msg.cols || 120,
+          rows: msg.rows || 30,
+          cwd: msg.cwd || require('os').homedir(),
+          env: {
+            ...childEnv,
+            // Claude Code subagents otherwise inherit the conversation's model, which can silently
+            // multiply the bill. An explicit launch-environment choice wins.
+            ...(msg.sessionId ? {
+              CLAUDE_CODE_SUBAGENT_MODEL: childEnv.CLAUDE_CODE_SUBAGENT_MODEL || 'sonnet',
+            } : {}),
+            // Pass our session ID so hook scripts can include it in payloads
+            CLAUDE_DESKTOP_SESSION_ID: msg.sessionId || '',
+            // Pass the unique pipe name so relay.js connects to the right instance
+            CLAUDE_DESKTOP_PIPE: msg.pipeName || '',
+          },
+        });
+      } catch (err) {
+        // Without this the throw kills the worker and nothing says why. The text goes to the terminal (which an ended chat keeps).
+        const why = `Couldn't start ${msg.command}: ${(err && err.message) || err}`;
+        try { process.stderr.write(`pty-worker: ${why}\n`); } catch { /* stderr gone */ }
+        try { process.send({ type: 'data', data: `${why}\r\n` }); } catch { /* parent gone */ }
+        reportFailedStart();
+        break;
+      }
       guardExitDrain(ptyProcess);
 
       ptyProcess.onData((data) => {
