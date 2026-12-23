@@ -1682,6 +1682,8 @@ export class MeshService {
     await this.#side?.placeHere(chat, stop);
   }
   /** A message with attached files went into a chat of this device: keep copies for the other devices. */
+  attachmentCopy(recorded: string): Promise<string | null> { return this.#side?.attachment(recorded) ?? Promise.resolve(null); }
+  attachedElsewhere(chat: string): Promise<Array<{ name: string; file: string }>> { return this.#side?.attachedElsewhere(chat) ?? Promise.resolve([]); }
   keepAttachments(chat: string, paths: string[]): Promise<void> { return this.#side?.attach(chat, paths) ?? Promise.resolve(); }
   /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only, never longer than `limitMs`, never throws. */
   async restoreBeforeStart(chat: string, limitMs = 2_000): Promise<void> {

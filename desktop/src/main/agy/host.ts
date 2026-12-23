@@ -503,7 +503,7 @@ export class AgyHost {
   }
 
   /** Idle: a new turn. Running: a mid-turn steer; only the last outstanding prompt ends the turn. Resolves once delivery is known. */
-  async send(text: string, attachments: AcpContentBlock[] = []): Promise<AgySendResult> {
+  async send(text: string, attachments: AcpContentBlock[] = [], files: string[] = []): Promise<AgySendResult> {
     // Refused like the built-in assistant; agy would steer it into the summary.
     if (this.compacting) return { status: 'not-sent', reason: 'Antigravity is compacting this conversation.', compacting: true };
     // The person just stopped that turn, so this starts the next.
@@ -525,10 +525,10 @@ export class AgyHost {
         return { status: 'not-sent', reason: revived.reason, ...(revived.needsReseed ? { needsReseed: true } : {}), ...(revived.refused ? this.refusedAs(revived.refused) : {}) };
       }
     }
-    return this.sendNow(text, attachments);
+    return this.sendNow(text, attachments, files);
   }
 
-  private sendNow(text: string, attachments: AcpContentBlock[]): Promise<AgySendResult> {
+  private sendNow(text: string, attachments: AcpContentBlock[], files: string[]): Promise<AgySendResult> {
     const client = this.client;
     if (this.destroyed || !client || !client.running || !this.acpSessionId || this.state === 'dead' || this.state === 'starting') {
       return Promise.resolve({ status: 'not-sent', reason: 'Antigravity is not running for this chat.' });
@@ -536,7 +536,7 @@ export class AgyHost {
     const sessionId = this.acpSessionId;
     const steer = this.inFlight > 0;
     return new Promise<AgySendResult>((resolve) => {
-      const line = this.userMessage(text);
+      const line = this.userMessage(text, files);
       const pending: PendingSend = { text, uuid: line.uuid, steer, done: false, settle: () => undefined };
       pending.settle = (result) => { if (pending.done) return; pending.done = true; this.awaiting.delete(pending); resolve(result); };
       this.awaiting.add(pending);
@@ -721,8 +721,9 @@ export class AgyHost {
     pending.settle({ status: 'delivered', steered: pending.steer });
   }
 
-  private userMessage(text: string): TranscriptEvent & { uuid: string } {
-    return { type: 'user-message', sessionId: this.options.sessionId, uuid: randomUUID(), timestamp: Date.now(), data: { text } } as TranscriptEvent & { uuid: string };
+  // WHY the paths are kept on the line: a saved chat then names its files, so they open again later and on the person's other devices
+  private userMessage(text: string, files: string[] = []): TranscriptEvent & { uuid: string } {
+    return { type: 'user-message', sessionId: this.options.sessionId, uuid: randomUUID(), timestamp: Date.now(), data: { text, ...(files.length ? { attachments: files } : {}) } } as TranscriptEvent & { uuid: string };
   }
 
   private turnEnded(client: Client, translate: () => ReturnType<AcpTranslator['update']>): void {

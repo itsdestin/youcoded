@@ -52,10 +52,12 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
 
   // Switch on `ev.type` itself: only property access narrows `ev.data`.
   switch (ev.type) {
-    case 'user-message':
+    case 'user-message': {
+      // Claude Code's queue names them `attachedFiles`; the other two kinds record what was attached as `attachments`.
+      const files = ev.data.attachedFiles?.length ? ev.data.attachedFiles : ev.data.attachments;
       // No text and no files would draw an empty bubble. A file sent with no words has text ''
       // and must pass, or the sender's bubble is never confirmed.
-      if (!ev.data.text && !ev.data.attachedFiles?.length) return [];
+      if (!ev.data.text && !files?.length) return [];
       return [{
         type: 'TRANSCRIPT_USER_MESSAGE',
         sessionId,
@@ -64,7 +66,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         timestamp,
         // A slash command starts no turn.
         slashCommand: ev.data.slashCommand,
-        ...(ev.data.attachedFiles?.length ? { attachedFiles: ev.data.attachedFiles } : {}),
+        ...(files?.length ? { attachedFiles: files } : {}),
         // Host-injected turn (a delivered specialist report).
         injected: ev.data.injected,
         injectedMeta: ev.data.injectedMeta,
@@ -72,7 +74,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         parentAgentToolUseId: ev.data.parentAgentToolUseId,
         agentId: ev.data.agentId,
       } as ChatAction];
-
+    }
     case 'user-interrupt':
       return [{
         type: 'TRANSCRIPT_INTERRUPT',

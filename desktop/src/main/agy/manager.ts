@@ -657,12 +657,12 @@ export class AgyManager {
   }
 
   /** Never throws. `attachments` are never part of the line shown. */
-  async send(sessionId: string, text: string, attachments: AcpContentBlock[] = []): Promise<AgySendResult> {
+  async send(sessionId: string, text: string, attachments: AcpContentBlock[] = [], files: string[] = []): Promise<AgySendResult> {
     const host = this.hosts.get(sessionId);
     if (!host) return { status: 'not-sent', reason: 'This Antigravity chat is not running.' };
     // agy refuses messages while a card waits, so refuse before a bubble flashes on every screen.
     if (host.currentState === 'running' && this.cardWaits(sessionId)) return { status: 'not-sent', reason: 'A card in this chat is waiting for an answer.', refused: true, cardWaiting: true };
-    const result = await host.send(text, attachments);
+    const result = await host.send(text, attachments, files);
     // The card opened while the message was on its way.
     return result.status === 'not-sent' && result.refused && !result.signedOut && this.cardWaits(sessionId) ? { ...result, cardWaiting: true } : result;
   }

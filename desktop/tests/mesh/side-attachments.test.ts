@@ -23,7 +23,8 @@ function world(chat: string) {
 }
 const made = (bytes: Buffer | string, name = '1798-shot.png'): string => { const f = path.join(tmp('uploads-'), name); fs.writeFileSync(f, bytes); return f; };
 
-describe.each([['Claude Code', CC_CHAT, claudeChat], ['native', NATIVE_CHAT, nativeChat]])('a file attached in a %s chat', (_name, chat, seed) => {
+const AGY_CHAT = 'antigravity:desk-1';
+describe.each([['Claude Code', CC_CHAT, claudeChat], ['native', NATIVE_CHAT, nativeChat], ['Antigravity', AGY_CHAT, (_h: Home) => undefined]])('a file attached in a %s chat', (_name, chat, seed) => {
   it('reaches the other device although the sender\'s temp folder is emptied right after sending', async () => {
     const w = world(chat); const a = home(); seed(a); const b = home();
     const A = w.device(A_HEX, a); const B = w.device(B_HEX, b);

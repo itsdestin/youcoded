@@ -32,10 +32,12 @@ const latestTapBySession = new Map<string, number>();
 const tapInFlightBySession = new Map<string, number>();
 let tapSerial = 0;
 
+// `copy`: this computer holds the file as it was attached to a message on one of the person's devices; `gone`: nothing is at the path itself.
+type MeshCopy = { copy?: string; gone?: boolean };
 type HostAnswer =
-  | { ok: true; artifact: ArtifactRecord }
+  | ({ ok: true; artifact: ArtifactRecord } & MeshCopy)
   // searchedNearby / elsewhere: the host also looked beside this chat's files for a short path.
-  | { ok: false; error: string; searchedNearby?: boolean; elsewhere?: string[] };
+  | ({ ok: false; error: string; searchedNearby?: boolean; elsewhere?: string[] } & MeshCopy);
 type HostLookup =
   | { kind: 'answer'; answer: HostAnswer }
   | { kind: 'no-channel' }            // this bridge cannot answer: use the older lookup
@@ -68,6 +70,7 @@ async function askHost(
     const elsewhere = Array.isArray(res.elsewhere) ? res.elsewhere.filter((p: unknown): p is string => typeof p === 'string' && p.length > 0) : [];
     return { kind: 'answer', answer: {
       ok: false, error: res.error,
+      ...(typeof res.copy === 'string' ? { copy: res.copy, gone: res.gone === true } : {}),
       ...(res.searchedNearby === true ? { searchedNearby: true } : {}),
       ...(elsewhere.length > 0 ? { elsewhere } : {}),
     } };
@@ -103,6 +106,19 @@ function describeRefusal(error: string, name: string): string {
   }
 }
 
+// WHY the system's own opener (which shows a program or script in its folder and never runs it): the copy sits in the app's own data folder, not in any project.
+async function openCopy(copy: string, failed: (message: string) => void, name: string): Promise<void> {
+  const err = await window.claude.shell.openPath(copy);
+  if (err) failed(`Couldn’t open ${name}: ${err}`);
+}
+/** Open the travelled copy of an attached file, if this computer holds one. WHY the empty folder: the lookup then reads nothing at `path` itself, which may be another device's. */
+async function openAttachedCopy(path: string): Promise<boolean> {
+  const resolvePath = (window.claude as any)?.artifacts?.resolvePath;
+  if (typeof resolvePath !== 'function') return false;
+  const res = await Promise.resolve(resolvePath('', path)).catch(() => null /* benign: no copy to offer: the screen says what it always says */);
+  return typeof res?.copy === 'string' && (await window.claude.shell.openPath(res.copy)) === '';
+}
+
 export async function openFilepath(
   ctx: OpenFilepathCtx,
   sessionId: string,
@@ -113,7 +129,11 @@ export async function openFilepath(
   const drawerOpensImmediately = options?.drawerOpensImmediately ?? true;
   // A chat another device runs: the path is THAT device's, so nothing here may look it up, record it or read it on this one (a same-named local file would be shown in its place).
   // A click still opens the files panel, which says plainly that this lives on the other device (SessionDrawer.tsx); an auto-open nobody clicked does nothing.
-  if (isWatchedChat(sessionId)) { if (drawerOpensImmediately) ctx.dispatch({ type: 'DRAWER_OPENED', sessionId }); return; }
+  // The one exception: a file attached to a message, whose copy this computer holds.
+  if (isWatchedChat(sessionId)) {
+    if (drawerOpensImmediately && !(await openAttachedCopy(path))) ctx.dispatch({ type: 'DRAWER_OPENED', sessionId });
+    return;
+  }
   const name = path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? path;
 
   let token: number;
@@ -174,7 +194,8 @@ export async function openFilepath(
     // Nothing matched: ARTIFACTIFY, the only path that persists a new record. It is a WRITE, not
     // bridged over remote access. `unrecordable` is what is known about a path that cannot be
     // recorded. Without a root there is nothing to resolve.
-    if (!cwd) { failed('YouCoded doesn’t know which folder this conversation is in.'); return; }
+    // (a saved chat being read has no folder, and its attached files may still be here)
+    if (!cwd) { if (!(drawerOpensImmediately && await openAttachedCopy(path))) failed('YouCoded doesn’t know which folder this conversation is in.'); else dispatch({ type: 'PILL_ERROR_CLEARED', sessionId }); return; }
     const folder: string = cwd;
 
     // `target` is the file to record when it is not the tapped text (the absolute location the
@@ -242,6 +263,11 @@ export async function openFilepath(
       }
       if (lookup.kind === 'answer') {
         const answer = lookup.answer;
+        if (answer.copy && answer.gone && drawerOpensImmediately) {
+          await openCopy(answer.copy, failWith, name);
+          dispatch({ type: 'PILL_ERROR_CLEARED', sessionId });
+          return;
+        }
         if (answer.ok) {
           // Deferred mode never selects a discovered (ephemeral) record; see step 3.
           if (drawerOpensImmediately || !answer.artifact.discovered) { show(answer.artifact); return; }

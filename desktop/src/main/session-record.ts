@@ -1136,7 +1136,7 @@ export class SessionRecords {
     switch (ev.type) {
       case 'user-message':
         // A picture sent with no words is text '' plus its files, and still starts a turn.
-        if ((!d.text && !(Array.isArray(d.attachedFiles) && d.attachedFiles.length)) || stamped || !this.firstTime(rec, ev.uuid)) return;
+        if ((!d.text && !(Array.isArray(d.attachedFiles) && d.attachedFiles.length) && !(Array.isArray(d.attachments) && d.attachments.length)) || stamped || !this.firstTime(rec, ev.uuid)) return;
         rec.userTick = ++orderTick;   // the line the input was waiting for is recorded
         rec.queueDelivered = 0; rec.queueDeliveredAt = 0;   // a queued message's line has arrived (the next snapshot recounts any other)
         f.hasHistory = true;

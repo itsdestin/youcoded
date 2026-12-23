@@ -577,3 +577,16 @@ describe('import-file', () => {
     expect(m.importFile).toHaveBeenCalledWith({ projectRoot: '/p', sourcePath: '/s', destDir: 'd', mode: 'copy', onCollision: 'replace', disclosedCollisions: ['a.md'] });
   });
 });
+
+describe('resolve-path and a file attached on another device', () => {
+  it('the computer\'s own window is offered the copy this computer holds; a phone never is', async () => {
+    const { activeMeshUi, setActiveMeshUi } = await import('../src/main/mesh/active');
+    const before = activeMeshUi(); setActiveMeshUi({ attachmentCopy: async () => '/mesh/copy/shot.png' } as never);
+    try {
+      const c = chan(IPC.ARTIFACTS_RESOLVE_PATH);
+      m.resolveArtifactPath.mockResolvedValue({ ok: false, error: 'outside-project' });
+      expect(await c.handler({ projectRoot: '/p', path: '/not/here/shot.png' }, desktopCtx())).toEqual({ ok: false, error: 'outside-project', copy: '/mesh/copy/shot.png', gone: true });
+      expect(await c.handler({ projectRoot: '/p', path: '/not/here/shot.png' }, remoteCtx())).toEqual({ ok: false, error: 'outside-project' });
+    } finally { setActiveMeshUi(before as never); }
+  });
+});

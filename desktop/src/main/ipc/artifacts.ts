@@ -3,6 +3,7 @@
 //
 // SECURITY: read roots and the write boundary are enforced inside read-service.ts and
 // write-authorization.ts; do not add a second copy here.
+import { activeMeshUi } from '../mesh/active';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -59,6 +60,16 @@ const toCanonicalAbs = (projectRoot: string, p: string): string => {
 // A crashed or closed renderer never sends unwatch; release its refs on destroy.
 const watchedSenders = new Set<number>();
 
+/** A file attached to a message on another device (or since swept from this one's temp folder) is named in the chat by its old path; the copy the Mesh holds is offered beside the
+ *  ordinary answer. Never to a phone or browser: it names files in this computer's own data folder. */
+async function withAttachedCopy<T extends object>(door: string, root: unknown, filePath: string, answer: T): Promise<T | (T & { copy: string; gone: boolean })> {
+  if (door === 'remote' || typeof filePath !== 'string') return answer;
+  const copy = await activeMeshUi()?.attachmentCopy(filePath);
+  if (!copy) return answer;
+  // no folder = the asker wants only the copy (a watched or saved chat): the path itself is not looked at
+  return { ...answer, copy, gone: !root || (await fs.promises.stat(filePath).then(() => false, () => true /* benign: not here: that is the point */)) };
+}
+
 export const artifactsChannels: MainChannelDef[] = [
   // ── Reads ────────────────────────────────────────────────────────────────────
 
@@ -113,15 +124,15 @@ export const artifactsChannels: MainChannelDef[] = [
     // Forced by the door, whatever the phone sent.
     remotePayload: async (p) => ({ ...p, trackedOnly: !(await isKnownRoot(p.projectRoot)) }),
     // Only the phone's door sets `trackedOnly`; the computer's ignores it.
-    handler: ({ projectRoot, path: filePath, trackedOnly, sessionId }, ctx) =>
-      resolveArtifactPath(projectRoot, filePath, ctx.door === 'remote'
+    handler: async ({ projectRoot, path: filePath, trackedOnly, sessionId }, ctx) =>
+      withAttachedCopy(ctx.door, projectRoot, filePath, await resolveArtifactPath(projectRoot, filePath, ctx.door === 'remote'
         // A phone's `sessionId` is dropped: looking beside a chat's files checks paths OUTSIDE the
         // folder, which a phone must never ask about.
         ? { ...(trackedOnly !== undefined ? { trackedOnly } : {}), refusePrivate: true }
         // A path relative to a folder the assistant `cd`d into is also tried beside this chat's files.
         : typeof sessionId === 'string' && sessionId
           ? { nearSession: { sessionId, conversationId: conversationIdFor(ctx, sessionId) } }
-          : undefined),
+          : undefined)),
   }),
 
   defineChannel({

@@ -59,12 +59,13 @@ describe('surfaces of a watched chat read nothing of this device', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
     expect(store.getState().drawerOpenBySession[W]).toBe(false);
   });
-  it('a click on a file in the chat opens the panel (with the notice) and looks nothing up', async () => {
+  it('a click on a file in the chat opens the panel (with the notice) and reads nothing at that path', async () => {
     watch();
     const dispatched: unknown[] = [];
     await openFilepath({ state: { ...initialArtifactState }, dispatch: (a: unknown) => dispatched.push(a) } as never, W, '/home/someone/project/notes.md');
     expect(dispatched).toEqual([{ type: 'DRAWER_OPENED', sessionId: W }]);
-    expect(reads).toEqual([]);
+    // the one question asked: whether this computer holds a copy of an attached file by that name (no folder, so nothing at the path is looked at)
+    expect(reads).toEqual(['artifacts.resolvePath']);
   });
   it('the terminal view shows the notice instead of a terminal, and the toolbar keys are switched off', () => {
     watch();

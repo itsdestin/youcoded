@@ -709,6 +709,13 @@ export class MeshDevicesUi {
   keepAttachments(kind: MeshChatKind, conversationId: string, paths: string[]): void {
     void this.#svc.keepAttachments(this.chatKeyFor(kind, conversationId), paths).catch((cause) => reportFailure({ what: 'keep a copy of an attached file for the other devices (it is missing there)', cause, where: 'mesh.attachments' }));
   }
+  attachmentCopy(recorded: string): Promise<string | null> { return this.#svc.attachmentCopy(recorded); }
+  /** Told to the assistant when a chat starts here with files that were attached on another device: the chat names them by that device's path. Undefined when there are none. */
+  async attachedNote(kind: MeshChatKind, conversationId: string): Promise<string | undefined> {
+    const files = await this.#svc.attachedElsewhere(this.chatKeyFor(kind, conversationId));
+    if (!files.length) return undefined;
+    return `Files attached to earlier messages in this chat on another device are on this computer at these paths (the paths in those messages do not exist here):\n${files.slice(-40).map((f) => `- ${f.name}: ${f.file}`).join('\n')}`;
+  }
   /** The app's own resume, before the program starts: a chat that runs here gets its file and the work beside it back. Time-limited, never throws. */
   restoreBeforeStart(kind: MeshChatKind, conversationId: string): Promise<void> { return this.#svc.restoreBeforeStart(this.chatKeyFor(kind, conversationId)); }
   /** The permission mode the chat had when it was taken over here, once (MeshService.carriedModeFor). */
