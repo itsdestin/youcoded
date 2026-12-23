@@ -37,3 +37,25 @@ describe('the Share button in the page band', () => {
     expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
   });
 });
+
+describe('sharing with no GitHub connected', () => {
+  it('offers Connect GitHub and Save as a file instead of a Try again that cannot work, and saves the file', async () => {
+    const saveFile = vi.fn(async () => ({ ok: true as const, fileName: 'money-v1.page', version: 1 }));
+    const { prepare } = setup({ ok: true, mode: 'none', unpublished: false, installs: null });
+    Object.assign((window as any).claude.pageShare, {
+      publish: async () => ({ ok: false, code: 'NO_GITHUB', message: 'GitHub is not connected, or its sign-in expired.' }),
+      saveFile,
+    });
+    prepare.mockImplementation(async () => ({ ok: true, prepId: 'p1', changes: [], notIncluded: [], entries: [{ key: 'gateCode', count: 1, single: true }, { key: 'kids', count: 2 }], size: 10, tooBig: false, largeFiles: [], scan: { blocked: 0, asked: 0 } }) as any);
+    render(<PageShareButton pageId="personal:money" name="Money" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
+    // A single saved value is named beside the lists, and the popup no longer promises an empty page.
+    expect(await screen.findByText(/^Your gate code and 2 kids\. Off: they are left out/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByText('Only people I send it to'));
+    expect(await screen.findByRole('button', { name: 'Connect GitHub…' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save as a file' }));
+    await waitFor(() => expect(saveFile).toHaveBeenCalledWith('p1', false));
+  });
+});
