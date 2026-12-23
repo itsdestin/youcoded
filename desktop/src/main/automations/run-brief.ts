@@ -46,8 +46,16 @@ const HOW = [
   'Tell them: <yes if there is something they should look at, otherwise no>',
 ].join('\n');
 
-export function runBrief(job: Pick<StoredAutomation, 'tools' | 'unlisted' | 'whenAsk'>, pages = ''): string {
-  return [HOW, describeRules(job), pages].filter(Boolean).join('\n\n');
+/** WHY told: a run has no tool that reads the clock, so "add today's date to the file" ended with nothing done. */
+function clockLine(now: Date): string {
+  const day = now.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  // Plain spaces: some systems put a narrow no-break space before AM and PM.
+  const time = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).replace(/\s/g, ' ');
+  return `It is now ${day} at ${time}, on the person’s computer.`;
+}
+
+export function runBrief(job: Pick<StoredAutomation, 'tools' | 'unlisted' | 'whenAsk'>, pages = '', now = new Date()): string {
+  return [HOW, clockLine(now), describeRules(job), pages].filter(Boolean).join('\n\n');
 }
 
 /** The first message of a run. WHY the page's information is fenced and labelled: a page can send anything

@@ -609,6 +609,7 @@ export const IPC = {
   AUTOMATIONS_SAVE: 'automations:save',
   AUTOMATIONS_SET_ENABLED: 'automations:set-enabled',
   AUTOMATIONS_RUN_NOW: 'automations:run-now',
+  AUTOMATIONS_STOP: 'automations:stop',
   AUTOMATIONS_ANSWER: 'automations:answer',
   AUTOMATIONS_REMOVE: 'automations:remove',
   AUTOMATIONS_TRANSCRIPT: 'automations:transcript',

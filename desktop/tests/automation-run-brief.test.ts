@@ -1,6 +1,6 @@
 // What a run is told about its rules, and how its ending is read back.
 import { describe, it, expect } from 'vitest';
-import { describeRules, firstMessage, readEnding } from '../src/main/automations/run-brief';
+import { describeRules, firstMessage, readEnding, runBrief } from '../src/main/automations/run-brief';
 import type { AutomationTool } from '../src/shared/automation-types';
 
 const tool = (over: Partial<AutomationTool>): AutomationTool => ({ id: 't', label: 'x', source: 's', mode: 'allow', ...over });
@@ -59,5 +59,13 @@ describe('what a run is told', () => {
     expect(readEnding('Summary: Nothing unusual.\nTell them: no')).toEqual({ summary: 'Nothing unusual.', news: false });
     expect(readEnding('I moved the   files.')).toEqual({ summary: 'I moved the files.', news: false });
     expect(readEnding('')).toEqual({ summary: 'Finished without saying what it did.', news: false });
+  });
+});
+
+describe('the clock', () => {
+  // WHY: a run has no tool that reads the time, so "add today's date to the file" did nothing.
+  it('says today’s date and the time the run started', () => {
+    const text = runBrief({ tools: [], unlisted: { sites: 'never', commands: 'never' }, whenAsk: 'wait' }, '', new Date(2026, 11, 22, 22, 5));
+    expect(text).toContain('It is now Tuesday, December 22, 2026 at 10:05 PM');
   });
 });
