@@ -1,7 +1,7 @@
 // Every file read a PHONE can reach refuses the phone deny list, judged on the resolved path, leaving
 // the computer's windows unchanged. fs:read-head is held to shown folders plus uploads; file:upload
 // has a size cap and a sweep. Real files and a real symlink, through both doors.
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -39,7 +39,7 @@ import { registerWithRuntime } from './helpers/register-ipc';
 import { RemoteServer } from '../src/main/remote-server';
 import { __resetProjectWatchersForTest } from '../src/main/artifacts/project-watcher';
 import { isPhoneDeniedPath, isCredentialPath } from '../src/main/harness/tools/credential-paths';
-import { normalizeTypedPath, isPhoneDeniedFile } from '../src/main/phone-read-deny';
+import { normalizeTypedPath, isPhoneDeniedFile, isSettingsFolder } from '../src/main/phone-read-deny';
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, UPLOAD_FOLDER_FULL_SENTENCE, MAX_UPLOAD_FOLDER_BYTES, sweepOldUploads, uploadDir } from '../src/main/upload-store';
 
 const canSymlink = (() => {
@@ -366,6 +366,20 @@ describe('a copy started with a stand-in home', () => {
     const real = os.userInfo().homedir;
     expect(await isPhoneDeniedFile(path.join(real, '.config', 'youcoded', 'Cookies'))).toBe(true);
     expect(await isPhoneDeniedFile(path.join(real, 'Pictures', 'cat.png'))).toBe(false);
+  });
+});
+
+describe('a settings folder', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  it("is judged from the nearest home, so a stand-in home inside the real one's AppData keeps its ordinary folders", async () => {
+    const base = path.resolve(path.sep, 'accounts', 'u');
+    const standIn = path.join(base, 'AppData', 'Local', 'Temp', 'h');
+    vi.spyOn(os, 'homedir').mockReturnValue(standIn);
+    vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), homedir: base });
+    expect(await isSettingsFolder(path.join(standIn, 'plain'))).toBe(false);
+    expect(await isSettingsFolder(path.join(standIn, 'AppData', 'x'))).toBe(true);
+    expect(await isSettingsFolder(path.join(base, 'AppData', 'Roaming'))).toBe(true);
+    expect(await isSettingsFolder(path.join(base, 'Projects'))).toBe(false);
   });
 });
 
