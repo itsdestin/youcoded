@@ -20,6 +20,7 @@ import {
   type FlappyState, type DeathCause,
 } from './flappy-engine';
 import RunOverCard from './RunOverCard';
+import { useRunReport } from './use-run-report';
 
 const CFG = FLAPPY_DEFAULTS;
 /** Fixed: the engine's world is fixed; the box is letterboxed into the pane. */
@@ -179,12 +180,10 @@ export default function FlappyGame({ onEnd, best, onExit, onlineBestUnknown }: S
   const [box, setBox] = useState({ w: 0, h: 0 });
   const scaleRef = useRef(0);
   const flapUntil = useRef(0);
-  const reported = useRef(false);
+  const run = useRunReport(onEnd, () => sim.current.score);
   // In a ref so changing it never restarts the loop.
   const reducedRef = useRef(reducedEffects);
   reducedRef.current = reducedEffects;
-  const onEndRef = useRef(onEnd);
-  onEndRef.current = onEnd;
 
   // Letterboxed, never stretched: a wider pane must not give more warning before each pipe.
   useLayoutEffect(() => {
@@ -283,12 +282,10 @@ export default function FlappyGame({ onEnd, best, onExit, onlineBestUnknown }: S
             ? 'flap'
             : 'idle';
       setPose((p) => (p === want ? p : want));
-      if (s.status === 'dead' && !reported.current) {
-        reported.current = true;
+      if (s.status === 'dead' && !diedAt.current) {
         // Starts the window in which a key-retry is ignored.
         diedAt.current = now;
-        // Exactly once per run.
-        onEndRef.current(s.score);
+        run.over();
       }
     };
 
@@ -308,7 +305,7 @@ export default function FlappyGame({ onEnd, best, onExit, onlineBestUnknown }: S
   const RETRY_LOCKOUT_MS = 450;
 
   const restart = useCallback(() => {
-    reported.current = false;
+    run.next();
     diedAt.current = 0;
     flapUntil.current = 0;
     sim.current = createFlappyState(newSeed());
@@ -316,7 +313,7 @@ export default function FlappyGame({ onEnd, best, onExit, onlineBestUnknown }: S
     setPhase('ready');
     setPose('idle');
     fieldRef.current?.focus({ preventScroll: true });
-  }, []);
+  }, [run]);
 
   // Bound to the playfield, never `window`, so typing in chat cannot flap. Held-key state is
   // ours: Electron on Linux does not reliably set `e.repeat`.

@@ -7,7 +7,6 @@ import { useToastClearance } from '../hooks/useToastClearance';
 import { useChipChoice } from './ChipChoiceStrip';
 import { createQueueDraft } from '../state/queue-draft';
 import { readQueueTransferDraft, saveQueueTransferDraft, updateQueueTransferDraft } from '../state/queue-transfer-storage';
-import { pendingQueueSend } from '../state/pending-queue-send';
 import TerminalToolbar, { consumeCtrlLetter } from './TerminalToolbar';
 import { Button } from './ui';
 import { AttachmentChip } from './AttachmentChip';
@@ -269,8 +268,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const prev = prevSessionRef.current;
     draftStorageSession.current=null;
     if (prev === sessionId) {
-      const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
-      const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
+      const recovered=readQueueTransferDraft(sessionId);
       if(recovered&&draftAuthority.current.snapshot().empty){setText(tokenizeComposeRefs(recovered.text));setAttachments(recovered.files.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));}
       draftStorageSession.current=sessionId;return;
     }
@@ -293,9 +291,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     voiceBaseRef.current = '';
     // WHY: this commit still holds the outgoing state. Do not journal it under the incoming id.
     skipDraftSaveRef.current = true;
-    const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
     const saved = readComposerDraft(`composer:${sessionId}`);
-    const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
+    const recovered=readQueueTransferDraft(sessionId);
     const restored = draftsRef.current.get(sessionId) ?? (saved ? {
       text: saved.text, attachments: (saved.attachments ?? []).map((path) =>
         ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })),
@@ -479,9 +476,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // preventDefault and send — otherwise the browser inserts a newline
   // into the newly-focused textarea instead of submitting the message.
   const popupOpen = usePopupOpen();
-  // The desktop terminal view keeps this box mounted but hidden: its keys belong to the terminal there.
+  // The desktop terminal view and a full-screen page keep this box mounted but hidden: its keys are not its own there,
+  // and Enter would send a draft nobody can see.
   const hiddenRef = useRef(false);
-  hiddenRef.current = view === 'terminal' && !minimal;
+  hiddenRef.current = offScreen;
   // Read by the once-installed handler below: a waiting card owns Left and Right.
   const cardWaitingRef = useRef<() => boolean>(() => false);
   cardWaitingRef.current = () => {
@@ -667,17 +665,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // No focus() on purpose: on a phone that would pop the keyboard up over a button press that was meant to get rid of something.
   useEffect(() => {
     const listener = (e: Event) => {
-      const d = (e as CustomEvent<{ sessionId?: string; text?: string; paths?: string[]; restored?: boolean }>).detail;
+      const d = (e as CustomEvent<{ sessionId?: string; text?: string; paths?: string[]; sendId?: string; restored?: boolean }>).detail;
       if ((!d?.text && !d?.paths?.length) || d.sessionId !== sessionId || d.sessionId !== draftAuthority.current.snapshot().sessionId || !draftAuthority.current.snapshot().empty) return;
       // Restored text carries sent-form reference markers; show them as chips again, not raw marker text.
       setText(tokenizeComposeRefs(d.text ?? ''));
       if(d.paths)setAttachments(d.paths.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));
       // Tells settleSavedQueueSends the words are back on screen, so it may forget its saved copy.
       d.restored = true;
+      // A bubble kept for these words comes down with that: never two copies.
+      if (d.sendId) dispatch({ type: 'SEND_DISCARD', sessionId, sendId: d.sendId });
     };
     window.addEventListener(RESTORE_UNSENT_EVENT, listener);
     return () => window.removeEventListener(RESTORE_UNSENT_EVENT, listener);
-  }, [sessionId]);
+  }, [sessionId, dispatch]);
 
   useEffect(() => {
     const listener = () => {
@@ -888,6 +888,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               // Wait for the pop-up to actually close before typing: text sent
               // while it is still closing would land in it.
               void waitForMessageBox(sessionId).then((cleared) => {
+                // WHY: send() takes whatever chat the box shows, with the check skipped; another chat's draft is not this press.
+                if (activeSessionRef.current !== sessionId) return;
                 if (cleared) sendRef.current(true);
                 else onToast?.("Claude Code didn't close it — switch to terminal view to answer it. Your message is still here.");
               });
@@ -1081,6 +1083,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // Read directly from the DOM element to avoid stale-closure races
     // where paste + immediate Enter outrun React's render cycle
     const currentText = inputRef.current?.value ?? text;
+    // Nothing to send, so no gate to meet: an empty Enter must not report a message the computer "couldn't take".
+    if (!currentText.trim() && attachments.length === 0) return;
     // Here, not in handleSubmit: Enter, global keys, comments and "Send anyway" all call send() directly.
     // A send puts this chat's strip notice away; a refused send raises a fresh one.
     if (sessionId) clearChatNotice(sessionId);
@@ -1171,9 +1175,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const paths = files
       .map((f) => (pathForFile ? pathForFile(f) : (f as any).path) as string)
       .filter(Boolean);
+    const upload = window.claude?.dialog?.uploadFile;
+    // WHY say it: the computer app cannot upload, so an item that is not a file on disk would just vanish.
+    const lost = upload ? [] : files.filter((f) => !pathForFile?.(f));
+    if (lost.length) announceFailed(lost.length === 1 ? `attach ${lost[0].name || 'the dropped item'}` : `attach ${lost.length} of the dropped items`);
     if (paths.length > 0) { addFiles(paths); return; }
     // A browser gives no path: upload instead. Each file goes to the chat it was dropped on, even if another is shown by then.
-    const upload = window.claude?.dialog?.uploadFile;
     if (!upload || files.length === 0) return;
     const done = uploads.start(sessionId);
     void (async () => {
@@ -1527,7 +1534,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             onBlur={() => { releaseSpaceHold(); fileMention.close(); }}
             onPaste={handlePaste}
             // Never names the model or provider (utils/assistant-name.ts).
-            placeholder={disabled ? disabledReason : voiceListening ? (voiceStyle.feedback === 'placeholder' ? '' : 'Listening…') : 'Message your assistant...'}
+            placeholder={disabled ? disabledReason : voiceListening ? (voiceStyle.feedback === 'placeholder' ? '' : 'Listening…') : provider === 'shell' ? 'Type a command...' : 'Message your assistant...'}
             disabled={disabled}
             // Text color is transparent so the mirror div behind it shows
             // through (with animated keyword spans). caret-color keeps the

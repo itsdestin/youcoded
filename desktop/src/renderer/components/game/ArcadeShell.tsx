@@ -19,6 +19,7 @@ import { GameConnection } from '../../state/game-types';
 import { GAMES, type GameDefinition } from './game-registry';
 import { readAllBests, recordRun } from './local-best';
 import { useMatchReport } from '../../hooks/useMatchReport';
+import { publishScore, sendUnsent } from './publish-score';
 import ArcadePicker from './ArcadePicker';
 import FriendsPanel from './FriendsPanel';
 import { socialState, SOCIAL_STATE_COPY } from './friends-data';
@@ -27,6 +28,7 @@ import Leaderboard, { type LeaderboardRow } from './Leaderboard';
 import { arcadeApi, buildStatuses, mergeBests, readFailure, serverBests, staleNote, toRows } from './arcade-api';
 import ChessBoard, { type PieceTreatment } from './ChessBoard';
 import GameLobby from './GameLobby';
+import ChallengeNotice from './ChallengeNotice';
 import ConnectFourBoard from './ConnectFourBoard';
 import GameChat from './GameChat';
 import GameOverlay from './GameOverlay';
@@ -51,7 +53,7 @@ interface Props {
  *  or a signed-in player reads a false "Play a round…" / "Sign in to rank it". */
 const failureOf = (e: unknown) => (e instanceof Error && e.message ? e.message : 'the scores server didn’t answer');
 
-function useArcadeData(game: GameDefinition | null, signedIn: boolean) {
+function useArcadeData(game: GameDefinition | null, signedIn: boolean, account: string | null) {
   /** Server bests keyed by game id. `null` while we have not answered yet,
    *  which is a DIFFERENT screen from "you have never played". */
   const [server, setServer] = useState<Record<string, number> | null>(null);
@@ -75,10 +77,12 @@ function useArcadeData(game: GameDefinition | null, signedIn: boolean) {
         if (!live) return;
         setServer(r.ok ? serverBests(r.value) : {});
         setServerError(signedIn ? readFailure(r) : null);
+        // The service answered: send what never reached it, then re-read so the boards include it.
+        if (r.ok && account) void sendUnsent(api, account).then((sent) => { if (sent && live) retry(); });
       })
       .catch((e) => { if (live) { setServer({}); setServerError(signedIn ? failureOf(e) : null); } });
     return () => { live = false; };
-  }, [signedIn, attempt]);
+  }, [signedIn, account, attempt, retry]);
 
   useEffect(() => {
     if (!game || game.kind !== 'solo') { setBoard(null); setBoardError(null); return; }
@@ -106,7 +110,8 @@ function useArcadeData(game: GameDefinition | null, signedIn: boolean) {
 export default function ArcadeShell({ connection, chessConnection, incognito, onToggleIncognito }: Props) {
   const state = useGameState();
   const dispatch = useGameDispatch();
-  const { signedIn, startSignIn } = useAccount();
+  const { signedIn, user, startSignIn } = useAccount();
+  const account = signedIn ? user?.id ?? null : null;
   const [openGame, setOpenGame] = useState<GameDefinition | null>(null);
   /** True while a solo run is actually on screen. Opening a game shows its
    *  board first — you land on "here is where you stand", not mid-run. */
@@ -128,7 +133,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
   );
   const { applyGameDefaultWidth } = useTheme();
 
-  const { server, board, serverError, boardError, retry } = useArcadeData(openGame?.kind === 'solo' ? openGame : null, !!signedIn);
+  const { server, board, serverError, boardError, retry } = useArcadeData(openGame?.kind === 'solo' ? openGame : null, !!signedIn, account);
 
   /** ONE best per game for every place in this file, so a run just finished cannot show on one and not another. */
   const bests = useMemo(() => mergeBests(server ?? {}, localBest), [server, localBest]);
@@ -144,22 +149,16 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
     // Written to disk too, so closing the panel does not forget it.
     const best = recordRun(openGame.id, score);
     setLocalBest((b) => ({ ...b, [openGame.id]: best }));
-    // Signed out, or the board unreachable, the run still counted locally —
-    // §4.2/§6.6: the leaderboard being down never costs you the game. Nothing
-    // downstream of this awaits it, and a rejection is swallowed on purpose:
-    // the end-of-run screen is already on the player's screen by now.
-    void arcadeApi()?.submitScore?.(openGame.id, score)
-      .then((r) => {
-        // The server may hold a HIGHER best than this computer — you played on
-        // your phone. Take it now rather than waiting for the next app start.
-        if (!r.ok || typeof r.value.best !== 'number') return;
-        const fromServer = r.value.best;
-        setLocalBest((b) => {
-          const mine = b[openGame.id];
-          return mine !== undefined && mine >= fromServer ? b : { ...b, [openGame.id]: fromServer };
-        });
-      })
-      .catch(() => { /* publishing a score is best-effort by design */ });
+    // Signed out or unreachable, the run still counted locally, and publishScore keeps it to send later.
+    // Nothing on the end-of-run screen waits for this.
+    void publishScore(arcadeApi(), openGame.id, score, account).then((fromServer) => {
+      // The server may hold a HIGHER best than this computer: you played on your phone.
+      if (fromServer === null) return;
+      setLocalBest((b) => {
+        const mine = b[openGame.id];
+        return mine !== undefined && mine >= fromServer ? b : { ...b, [openGame.id]: fromServer };
+      });
+    });
   };
 
   // §4.3: a game opens at ITS default width the first time — chess wants 520px
@@ -178,26 +177,35 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
     setPlaying(false);
   }, [openGame]);
 
-  // A challenge arriving while the picker is open lands on the game it is FOR (`challengeGame`). Routed once per
-  // challenge (keyed on the sender), or pressing Back with it unanswered reopens the game at once.
+  // A challenge lands on the game it is FOR (`challengeGame`). Routed once per challenge (keyed on the sender), or
+  // pressing Back with it unanswered reopens the game at once. It counts as routed only when a lobby can show it:
+  // during a solo game or a match it stays pending, so a match that ends into its lobby still gets there.
   const routedChallengeFrom = useRef<string | null>(null);
   useEffect(() => {
     const from = state.challengeFrom?.id ?? null;
     if (!from) { routedChallengeFrom.current = null; return; }
     if (routedChallengeFrom.current === from) return;
+    if (openGame && (openGame.kind !== 'versus' || state.screen !== 'lobby')) return;
     routedChallengeFrom.current = from;
-    if (!openGame) {
-      const g = GAMES.find((x) => x.id === state.challengeGame);
-      setOpenGame(g ?? GAMES.find((x) => x.id === 'connect-four') ?? null);
-    } else if (openGame.kind === 'versus' && state.screen === 'lobby') {
-      // A challenge for the OTHER versus game while one lobby is open: move to its lobby, or Accept joins the
-      // wrong game's room. Only from an idle lobby, and behind the once-per-challenge guard.
-      const g = GAMES.find((x) => x.id === state.challengeGame);
-      if (g && g.kind === 'versus' && g.id !== openGame.id) setOpenGame(g);
-    }
+    const g = challengedGame(state.challengeGame);
+    if (g.id !== openGame?.id) setOpenGame(g);
   }, [state.challengeFrom, state.challengeGame, state.screen, openGame]);
 
   const inPlay = state.screen === 'playing' || state.screen === 'game-over';
+
+  // Accept joins through the challenged game's own client, never the open screen's.
+  const answerChallenge = (accept: boolean) => {
+    if (!state.challengeFrom) return;
+    const g = challengedGame(state.challengeGame);
+    const room = g.id === 'chess' ? chessConnection : connection;
+    room.respondToChallenge(state.challengeFrom.id, accept);
+    if (accept) {
+      setOpenGame(g);
+      room.joinGame(state.challengeCode!, g.id);
+    }
+    dispatch({ type: 'CLEAR_CHALLENGE' });
+  };
+  const challengeNotice = state.challengeFrom && <ChallengeNotice from={state.challengeFrom} onAnswer={answerChallenge} />;
 
   // A finished versus match reports itself, once (§6.2). Sited here because
   // this is where the shell knows WHICH game just ended; the hook does nothing
@@ -238,6 +246,8 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
       activeConnection.leaveGame();
       dispatch({ type: 'RETURN_TO_LOBBY' });
     }
+    // Back goes to the Games list, which shows the challenge: it must not jump on to the challenged game.
+    routedChallengeFrom.current = state.challengeFrom?.id ?? null;
     setOpenGame(null);
     setPlaying(false);
   };
@@ -271,6 +281,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
         {!openGame && (
           // Friends first, games below; 16px between the two groups (design guide).
           <div className="flex flex-col gap-4 p-3">
+            {challengeNotice}
             <FriendsPanel incognito={incognito} onToggleIncognito={onToggleIncognito} social={social} onRetry={() => connection.reconnectLobby()} />
             {/* A failed online read is said out loud; the tiles still show this computer's saved bests. */}
             {serverError && (
@@ -284,6 +295,8 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
 
         {openGame?.kind === 'solo' && (
           <div className="flex flex-col flex-1 min-h-0">
+            {/* Also over a run in progress: a friend is waiting for an answer. */}
+            {challengeNotice && <div className="px-3 pt-3">{challengeNotice}</div>}
             {playing && openGame.Play ? (
               // The playfield takes the whole pane while a run is on. Suspense
               // is required because the game is lazily imported — without it
@@ -367,6 +380,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
               onToggleIncognito={onToggleIncognito}
               gameId={openGame.id}
               onAddFriend={leave}
+              challengeNotice={challengeNotice}
             />
           )
         )}
@@ -379,12 +393,18 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
               {state.screen === 'game-over' && <GameOverlay connection={connection} />}
             </div>
           ) : (
-            <GameLobby connection={connection} incognito={incognito} onToggleIncognito={onToggleIncognito} gameId={openGame.id} onAddFriend={leave} />
+            <GameLobby connection={connection} incognito={incognito} onToggleIncognito={onToggleIncognito} gameId={openGame.id} onAddFriend={leave} challengeNotice={challengeNotice} />
           )
         )}
       </div>
     </div>
   );
+}
+
+/** The game a challenge is for; Connect 4 when the sender named none this build knows. */
+function challengedGame(id: string | null): GameDefinition {
+  const g = GAMES.find((x) => x.id === id);
+  return g?.kind === 'versus' ? g : GAMES.find((x) => x.id === 'connect-four')!;
 }
 
 /** 'outline' is settled. `?chess=disc|fill` renders the rejected treatments for review: a workbench switch,

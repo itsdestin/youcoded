@@ -533,8 +533,7 @@
     "handler": 1
   },
   "main/ipc/appearance.ts": {
-    "settleThemeDefault": 1,
-    "handler": 1
+    "settleThemeDefault": 1
   },
   "main/ipc/artifacts.ts": {
     "handler": 3
@@ -1248,10 +1247,8 @@
     "useAttention": 3
   },
   "renderer/components/browser/BrowserPanel.tsx": {
-    "stop": 1,
-    "<top-level>": 1,
     "load": 1,
-    "BrowserPanel": 2
+    "ChatBrowserPanel": 2
   },
   "renderer/components/buddy/BuddyMascot.tsx": {
     "BuddyMascot": 2,
@@ -1280,9 +1277,6 @@
   },
   "renderer/components/first-time-warnings.ts": {
     "markAcknowledged": 1
-  },
-  "renderer/components/game/ArcadeShell.tsx": {
-    "endRun": 1
   },
   "renderer/components/game/local-best.ts": {
     "recordRun": 1
@@ -1371,9 +1365,6 @@
   "renderer/components/terminal-hidden-size.ts": {
     "saveTerminalBottomInset": 1,
     "saveProgramSize": 1
-  },
-  "renderer/components/terminal-key-handler.ts": {
-    "createTerminalKeyHandler": 1
   },
   "renderer/components/terminal-webgl.ts": {
     "releaseWebgl": 1,
@@ -1479,9 +1470,7 @@
     "startEarlyRequests": 2,
     "reconcileUnknownOutcomes": 1,
     "openPtyEarly": 1,
-    "fallBackToLocalRuntime": 1,
     "retireSocket": 1,
-    "connectToHost": 1,
     "uploadPastedImage": 1,
     "list": 1,
     "readFile": 1,

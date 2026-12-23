@@ -106,7 +106,7 @@ export class AcpStdioClient extends EventEmitter {
       // Own process group on POSIX: the agent's tool children outlive it, and kill(-pid) reaches them without hitting ours. Windows: taskkill /T.
       detached: process.platform !== 'win32', windowsHide: true,
     });
-    // If YouCoded crashes, the next launch sweeps recorded groups (orphan-groups.ts).
+    // If YouCoded crashes, the next launch sweeps recorded groups (agy/orphan-groups.ts, linked-orphans.ts).
     if (this.child.pid && process.platform !== 'win32') void this.groups?.record(this.child.pid);
     this.child.stdout.on('data', (chunk: Buffer) => {
       // Any output restarts the startup limit: replaying a long chat takes longer than the limit.

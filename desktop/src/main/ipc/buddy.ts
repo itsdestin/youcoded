@@ -32,7 +32,7 @@ interface BuddyDeps {
   getMainWindow(): BrowserWindow | null;
   /** The Linux/KDE helper: what the settings popup and the consent gate read and change. */
   helper: {
-    refresh(): Promise<{ needed: boolean; supported: boolean; installed: boolean; reason?: string }>;
+    refresh(): Promise<{ needed: boolean; supported: boolean; installed: boolean; reason?: string; unanswered?: boolean }>;
     showRefusal(status: { needed: boolean; supported: boolean; installed: boolean; reason?: string } | null): string | null;
     install(): Promise<{ ok: boolean; error?: string }>;
     remove(): Promise<{ ok: boolean; error?: string }>;
@@ -133,8 +133,10 @@ export const buddyChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.BUDDY_SHOW, kind: 'handle', desktopOnly: true,
     handler: async (request) => {
-      const refusal = helper().showRefusal(await helper().refresh());
-      if (refusal) return { ok: false, reason: refusal };
+      const status = await helper().refresh();
+      const refusal = helper().showRefusal(status);
+      // `unanswered`: not a "no", so the caller keeps the saved preference and may ask again.
+      if (refusal) return { ok: false, reason: refusal, ...(status.unanswered ? { unanswered: true } : {}) };
       // Renderer input: only known styles get through, else the current one stays.
       const style = request?.style;
       manager().show(style === 'tray' || style === 'floating' ? style : undefined);

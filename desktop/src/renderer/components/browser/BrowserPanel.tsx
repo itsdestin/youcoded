@@ -6,7 +6,7 @@
 // only while the app window is shown, and writes each straight to the <img> (no React state per frame),
 // then acknowledges it.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { BrowserInfo, BrowserInputEvent, BrowserSessionState } from '../../../shared/browser-types';
+import type { BrowserInfo, BrowserInputEvent, BrowserPicker, BrowserSessionState } from '../../../shared/browser-types';
 import { closeBrowserPane, toggleBrowserExpanded, useBrowserExpanded, useBrowserState } from '../../state/browser-store';
 import { Button, Callout, Dialog, DocumentTabs, EmptyState, ErrorState, FieldError, LoadingState, TextInput, ZoomPill } from '../ui';
 import { PanelIconButton } from '../panel-icon-button';
@@ -18,34 +18,49 @@ import { plainMessage } from '../../utils/ipc-error';
 import BrowserAskCard, { BrowserDownloadFailed, BrowserDownloadProgress } from './BrowserAskCard';
 import { MenuIcon } from '../context-menu/menu-icons';
 import { addPagePicture, askAboutPage } from './ask-about-page';
+import { shortcutLetter } from '../../utils/shortcut-letter';
 
 const dismissedDownloads = new Set<number>();
 
 /** The person's newest download: under way, saved (with where it is) or failed. */
-function DownloadNotice({ download: d }: { download: NonNullable<BrowserSessionState['download']> }) {
+function DownloadNotice({ sessionId, download: d }: { sessionId: string; download: NonNullable<BrowserSessionState['download']> }) {
   const [, redraw] = useState(0);
   if (dismissedDownloads.has(d.id)) return null;
   const file = d.status === 'done' ? d.path : undefined;
   return (
     <Callout tone={d.status === 'failed' ? 'danger' : 'info'} compact className="mx-3 my-2" role="status"
-      actions={file ? <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.showItemInFolder(file)}>Show in folder</Button> : undefined}
+      actions={file ? <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.showItemInFolder(file)}>Show in folder</Button>
+        : d.status === 'saving' ? <Button variant="secondary" size="sm" onClick={() => void bridge().open({ sessionId, cancelDownload: d.id }).catch((err) => announceFailed('cancel the download', err))}>Cancel</Button>
+        : undefined}
       onDismiss={d.status === 'saving' ? undefined : () => { dismissedDownloads.add(d.id); redraw((n) => n + 1); }}>
       <span className="break-all">{d.status === 'saving' ? `Downloading ${d.name}…` : d.status === 'done' ? `Downloaded ${d.name}` : `Couldn't download ${d.name}.`}</span>
     </Callout>
   );
 }
 
-/** A website's "are you sure?", raised by the person's own click. Closing it means Cancel. */
-function PageQuestion({ sessionId, question }: { sessionId: string; question: { id: number; message: string } }) {
-  const answer = (ok: boolean) => void bridge().open({ sessionId, dialog: { id: question.id, ok } })
+/** A website's pop-up, raised by the person's own click. Closing it means Cancel. */
+function PageQuestion({ sessionId, question }: { sessionId: string; question: NonNullable<BrowserSessionState['dialog']> }) {
+  const [text, setText] = useState(question.value ?? '');
+  const asks = question.kind === 'prompt';
+  const message = question.kind === 'alert';
+  const leaving = question.kind === 'beforeunload';
+  const answer = (ok: boolean) => void bridge().open({ sessionId, dialog: { id: question.id, ok, ...(asks && ok ? { text } : {}) } })
     .catch(() => undefined); // benign: unanswered, it is cancelled after a minute
   return (
-    <Dialog open onClose={() => answer(false)} title="This page asks" size="prompt"
+    <Dialog open onClose={() => answer(false)} title={leaving ? 'Leave this page?' : message ? 'This page says' : 'This page asks'} size="prompt"
       noScreen="a website's own question inside the Browser panel; pinned by BrowserPanel.test.tsx">
       <p className="text-sm text-fg-2 whitespace-pre-wrap break-words">{question.message}</p>
+      {asks && (
+        <TextInput className="w-full mt-3" aria-label="Your answer" autoFocus value={text} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); answer(true); } }} />
+      )}
       <div className="flex justify-end gap-2 mt-4">
-        <Button variant="secondary" onClick={() => answer(false)}>Cancel</Button>
-        <Button variant="primary" onClick={() => answer(true)}>OK</Button>
+        {question.repeated && (
+          <Button variant="secondary" className="mr-auto" onClick={() => void bridge().open({ sessionId, dialog: { id: question.id, ok: false, closeTab: true } })
+            .catch((err) => announceFailed('close the tab', err))}>Close tab</Button>
+        )}
+        {!message && <Button variant="secondary" onClick={() => answer(false)}>Cancel</Button>}
+        <Button variant="primary" onClick={() => answer(true)}>{leaving ? 'Leave' : 'OK'}</Button>
       </div>
     </Dialog>
   );
@@ -98,7 +113,7 @@ const SPECIAL_KEY = /^(F\d{1,2}|Enter|Backspace|Tab|Escape|Delete|Arrow(Left|Rig
  *  plain character, a named key (with modifiers) otherwise, 'paste' for
  *  Ctrl/Cmd+V (the page gets the clipboard's text), 'copy'/'cut' for Ctrl/Cmd+C/X
  *  (the page's highlight goes to the clipboard), null to ignore. */
-export function keyEventFor(e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?: (k: 'AltGraph') => boolean }, mac = /mac/i.test(navigator.platform)): BrowserInputEvent | 'paste' | 'copy' | 'cut' | { panel: PanelKey } | null {
+export function keyEventFor(e: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?: (k: 'AltGraph') => boolean }, mac = /mac/i.test(navigator.platform)): BrowserInputEvent | 'paste' | 'copy' | 'cut' | { panel: PanelKey } | null {
   const single = [...e.key].length === 1;
   // AltGr (Windows: Ctrl+Alt) and Option (Mac) are how many keyboards TYPE @ € {: send the character, not a shortcut.
   if (single && (e.getModifierState?.('AltGraph') || (e.ctrlKey && e.altKey && !/^[a-z0-9]$/i.test(e.key)) || (mac && e.altKey && !e.ctrlKey && !e.metaKey))) {
@@ -107,7 +122,7 @@ export function keyEventFor(e: { key: string; ctrlKey: boolean; metaKey: boolean
   const cmd = e.ctrlKey || e.metaKey;
   // The app does copy/cut/paste: a hidden browser's clipboard is its own, not the computer's.
   if (cmd && !e.altKey) {
-    const k = e.key.toLowerCase();
+    const k = shortcutLetter(e);
     if (k === 'v') return 'paste';
     if (k === 'c') return 'copy';
     if (k === 'x') return 'cut';
@@ -126,7 +141,8 @@ export function keyEventFor(e: { key: string; ctrlKey: boolean; metaKey: boolean
   if (single && !cmd && !e.altKey) return { type: 'text', text: e.key };
   if (!single && !SPECIAL_KEY.test(e.key)) return null; // Shift alone, Dead, Process…
   const mods = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.metaKey && 'Meta', e.shiftKey && !single && 'Shift'].filter(Boolean);
-  return { type: 'key', key: [...mods, e.key].join('+') };
+  // A shortcut goes by its letter: a page key is named in Latin (the computer refuses other names).
+  return { type: 'key', key: [...mods, single ? shortcutLetter(e) : e.key].join('+') };
 }
 
 /** Where a point on the drawn picture is on the page (CSS px), or null outside it.
@@ -165,9 +181,29 @@ function zoomStepIn(percent: number): number | null {
   return ZOOM_STEPS.find((z) => z > percent) ?? null;
 }
 
+const dismissedPickers = new Set<number>();
+
+/** The list of a drop-down pressed on the page: a hidden browser draws none of its own. */
+function PagePickerMenu({ sessionId, picker, at, onClose }: { sessionId: string; picker: BrowserPicker; at: { x: number; y: number }; onClose: () => void }) {
+  // Kept for one picker: every state push sends the same rows again, and a new array would scroll the list back.
+  const entries = useMemo(() => picker.options.map((o, i) => ({
+    type: 'item' as const,
+    id: `option-${i}`,
+    label: o.label || '\u00a0',
+    icon: o.selected ? 'check' as const : 'none' as const,
+    current: o.selected,
+    disabled: o.disabled,
+    run: () => void bridge().open({ sessionId, pick: { id: picker.id, index: o.index } })
+      .catch(() => undefined), // benign: the picture shows whether the choice landed
+  })), [picker.id, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <ContextMenu x={at.x} y={at.y} entries={entries} onClose={onClose} />;
+}
+
 /** The live picture of the chat's current tab — also the person's way to use it. */
-const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zoom, onZoom, onAsk }: {
+const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPanelKey, zoom, onZoom, onAsk }: {
   sessionId: string; title: string; onPanelKey: (k: PanelKey) => void;
+  /** A drop-down pressed on the page, whose list is drawn here. */
+  picker: BrowserPicker | null;
   /** "Ask about this"; absent on an empty tab, where there is nothing to ask about. */
   onAsk?: () => void;
   /** The page zoom to show in the pill; null hides it (pages can't be zoomed). */
@@ -187,6 +223,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
     const b = bridge();
     let watching = false;
     const start = () => { if (!watching && !document.hidden) { watching = true; void b.watch(sessionId).catch(() => { watching = false; }); } };
+    // benign: a stopped watch that fails leaves only pictures nobody draws
     const stop = () => { if (watching) { watching = false; void b.unwatch(sessionId).catch(() => {}); } };
     // A minimized/hidden app window stops the stream (hidden means idle).
     const onVis = () => (document.hidden ? stop() : start());
@@ -299,12 +336,25 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
   // Copy, cut and paste between the page and the computer's clipboard.
   const copy = useCallback(async (): Promise<string> => {
     const text = await bridge().selection(sessionId).catch(() => '');
-    if (text && !(await copyText(text))) announceFailed('copy');
+    // '' when nothing reached the clipboard, so Cut does not then delete the only copy.
+    if (text && !(await copyText(text))) { announceFailed('copy'); return ''; }
     return text;
   }, [sessionId]);
   const paste = useCallback(() => {
-    void navigator.clipboard?.readText().then((text) => { if (text) send({ type: 'text', text: text.slice(0, 10_000) }); }).catch(() => {});
+    // benign: a refused clipboard leaves nothing to paste
+    void navigator.clipboard?.readText().then((text) => { if (text) send({ type: 'text', text }); }).catch(() => {});
   }, [send]);
+
+  // Closing the list only hides it: the browser forgets it on the person's next click or a new page.
+  const [, redraw] = useState(0);
+  const openPicker = picker && !dismissedPickers.has(picker.id) ? picker : null;
+  /** Where a page point (CSS px) is on the screen: pagePoint backwards. */
+  const screenPoint = (p: { x: number; y: number }) => {
+    const r = img.current?.getBoundingClientRect();
+    if (!r) return { x: 0, y: 0 };
+    const scale = Math.min(r.width / frame.current.w, r.height / frame.current.h) || 1;
+    return { x: r.left + (r.width - frame.current.w * scale) / 2 + p.x * scale, y: r.top + p.y * scale };
+  };
 
   // Right-click opens the app's own small menu: a hidden browser shows no menu
   // of its own, and Copy/Paste are what a right-click is for on a page.
@@ -420,7 +470,8 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
     if (ev === 'copy') { void copy(); return; }
     if (ev === 'cut') {
       // The highlight is removed only once it is safely on the clipboard.
-      void copy().then((text) => { if (text) send({ type: 'key', key: 'Delete' }); });
+      // A highlight at the copy's size limit was shortened: deleting it would lose the rest.
+      void copy().then((text) => { if (text && text.length < 200_000) send({ type: 'key', key: 'Delete' }); });
       return;
     }
     send(ev);
@@ -447,12 +498,12 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
         onCompositionEnd={(e) => {
           const text = e.currentTarget.value || e.data;
           e.currentTarget.value = '';
-          if (text) send({ type: 'text', text: text.slice(0, 10_000) });
+          if (text) send({ type: 'text', text });
         }}
         // Text that arrives without keys (the system's emoji picker, dictation). Typed keys never get here.
         onInput={(e) => {
           if ((e.nativeEvent as InputEvent).isComposing || !e.currentTarget.value) return;
-          send({ type: 'text', text: e.currentTarget.value.slice(0, 10_000) });
+          send({ type: 'text', text: e.currentTarget.value });
           e.currentTarget.value = '';
         }}
       />
@@ -492,6 +543,10 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
     </div>
       {/* Outside the picture's box: React passes a portal's keys up its parents,
           and the box would send the menu's arrow keys on to the page. */}
+      {openPicker && (
+        <PagePickerMenu key={openPicker.id} sessionId={sessionId} picker={openPicker} at={screenPoint(openPicker)}
+          onClose={() => { dismissedPickers.add(openPicker.id); redraw((n) => n + 1); focusPage(); }} />
+      )}
       {menu && (
         <ContextMenu
           x={menu.x}
@@ -509,7 +564,13 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
   );
 });
 
-export default function BrowserPanel({ sessionId, chatHidden, canAsk = true }: {
+/** One panel per chat: the typed address, its error and the live picture are that chat's, and one shared
+ *  panel carried them into the next. */
+export default function BrowserPanel(props: Parameters<typeof ChatBrowserPanel>[0]) {
+  return <ChatBrowserPanel key={props.sessionId} {...props} />;
+}
+
+function ChatBrowserPanel({ sessionId, chatHidden, canAsk = true }: {
   sessionId: string;
   /** Terminal view: no chat beside the panel to carry the browser's question. */
   chatHidden?: boolean;
@@ -684,6 +745,8 @@ export default function BrowserPanel({ sessionId, chatHidden, canAsk = true }: {
     }
   }, [go, newTab]);
   const onAddressKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Enter and Escape that confirm Chinese or Japanese input belong to the input method.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && draft?.trim()) {
       e.preventDefault();
       void go({ address: draft });
@@ -735,7 +798,7 @@ export default function BrowserPanel({ sessionId, chatHidden, canAsk = true }: {
         <div className="relative flex-1 min-h-0 flex flex-col rounded-lg border border-edge bg-panel overflow-hidden shadow-sm">
           {active?.crashed
             ? <ErrorState className="m-3" message="This page crashed." onRetry={() => { void go({ nav: 'reload' }); }} />
-            : <LivePicture sessionId={sessionId} title={active?.title ?? ''} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} onAsk={blank || !canAsk ? undefined : ask} />}
+            : <LivePicture sessionId={sessionId} title={active?.title ?? ''} picker={state?.picker ?? null} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} onAsk={blank || !canAsk ? undefined : ask} />}
           {blank && !active?.loading && (
             <div className="absolute inset-0 flex items-center justify-center bg-panel pointer-events-none">
               <EmptyState message="Type an address or a search above." />
@@ -816,8 +879,8 @@ export default function BrowserPanel({ sessionId, chatHidden, canAsk = true }: {
         )}
       </div>
       {/* The short error line (FieldError), never grey text that reads as a hint. */}
-      {openError && openError !== state?.error && <div className="px-3 py-1.5"><FieldError as="p">{openError}</FieldError></div>}
-      {state?.download && <DownloadNotice download={state.download} />}
+      {(state?.blocked || (openError && openError !== state?.error)) && <div className="px-3 py-1.5"><FieldError as="p">{state?.blocked || openError}</FieldError></div>}
+      {state?.download && <DownloadNotice sessionId={sessionId} download={state.download} />}
       {info && !info.settings.explainerSeen && !explainerDismissed && (
         // The notice's button goes inside it through the shared box's actions.
         <Callout className="mx-3 my-2" title="The assistant's own browser" actionsPlacement="below"

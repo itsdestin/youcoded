@@ -42,7 +42,7 @@ describe('the iPhone app answers exactly what the page asks it', () => {
 
   it('pushes only the events the page listens for', () => {
     const pushed = new Set([...bridge.matchAll(/push\("([a-z]+:[a-z-]+)"/g)].map((m) => m[1]));
-    expect([...pushed].sort()).toEqual(['system:back', 'system:open-session', 'voice:event']);
+    expect([...pushed].sort()).toEqual(['speech:event', 'system:back', 'system:open-session', 'voice:event']);
   });
 });
 

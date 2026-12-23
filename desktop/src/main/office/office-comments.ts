@@ -19,7 +19,6 @@ export const OFFICE_COMMENTS_CHANGED = 'office:comments-changed';
 /** The assistant waits 8 s for the whole request. */
 const ANSWER_CAP_MS = 3_000;
 const RETRY_MS = 1_500;
-const KEEP_MAX = 50; // per file
 
 interface Session { token: string; path: string; senderId: number }
 interface Registry { latestByPath(p: string): Session | undefined; inUse(p: string): boolean; get(token: string): Session | undefined }
@@ -91,8 +90,8 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
   }
 
   function keep(path: string, item: Kept): void {
+    // No size or age limit: the assistant was told each of these will be made.
     const list = kept.get(path) ?? [];
-    if (list.length >= KEEP_MAX) { log('WARN', 'OfficeComments', 'too many comment changes waiting for one document; the oldest was dropped', { count: list.length }); list.shift(); }
     list.push(item);
     kept.set(path, list);
     arm();
@@ -110,7 +109,6 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
     draining.add(path);
     try {
       const list = kept.get(path) ?? [];
-      // No age limit: the assistant was told the change was made, so it waits for the editor or for the file.
       while (list.length > 0) {
         const item = list[0];
         const reg = deps.sessions();
