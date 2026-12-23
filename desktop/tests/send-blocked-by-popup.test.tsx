@@ -130,6 +130,7 @@ describe('InputBar while Claude Code shows a pop-up', () => {
     view.rerender(ui('sess-2'));
     fireEvent.change(box(), { target: { value: 'half written' } });
     screenText = BOX;
+    // settle: long enough for the message box to read as clear; nothing more may be sent.
     await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect(sendInput.mock.calls).toEqual([['sess-1', '\x1b']]);
     expect(box().value).toBe('half written');
