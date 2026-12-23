@@ -61,7 +61,8 @@ export type NativeSlashAction =
  *  gets it on the PTY) while naming an invoke-skill intent for a native session. */
 export type DispatcherResult =
   | { handled: false; rewritten?: string; nativeAction?: NativeSlashAction }
-  | { handled: true; alsoSendToPty?: string; nativeAction?: NativeSlashAction };
+  /** `keepsFiles`: the command took no attachments, so the caller leaves them attached. */
+  | { handled: true; alsoSendToPty?: string; nativeAction?: NativeSlashAction; keepsFiles?: boolean };
 
 /** Bare commands this screen does itself, so they work disconnected (checked by
  *  tests/compact-clear-offline.test.tsx). */
@@ -118,6 +119,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
   const ownLine = spaceIdx !== -1 && trimmed[spaceIdx] !== ' ';
   if (ownLine && BUILT_INS.has(cmd)) return { handled: false };
 
+  const keep = input.files.length > 0 ? { keepsFiles: true } : {};
+
   switch (cmd) {
     case '/compact': {
       // Show a spinner at once; completion comes from the transcript's compact summary.
@@ -140,14 +143,13 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
         ...(input.deferUiEffectsToRuntime ? { awaitsResult: true } : {}),
       });
       // Both the PTY text and the native action; the caller picks by provider.
-      return { handled: true, alsoSendToPty: `/compact${args ? ' ' + args : ''}\r`, nativeAction: { kind: 'compact', ...(args.trim() ? { focus: args.trim() } : {}) } };
+      return { handled: true, ...keep, alsoSendToPty: `/compact${args ? ' ' + args : ''}\r`, nativeAction: { kind: 'compact', ...(args.trim() ? { focus: args.trim() } : {}) } };
     }
 
     case '/clear':
     case '/reset':
     case '/new': {
-      // Clears the timeline at once, independent of the PTY write. Attachments are dropped
-      // with a warning.
+      // Clears the timeline at once, independent of the PTY write.
       if (!input.sessionId) return { handled: false };
       if (refusedWhileDisconnected()) return { handled: true }; // as /compact above
       if (input.files.length > 0 && input.callbacks.onToast) {
@@ -164,7 +166,7 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
         });
       }
       // Native `clear` is a context barrier: the log keeps every line.
-      return { handled: true, alsoSendToPty: '/clear\r', nativeAction: { kind: 'clear' } };
+      return { handled: true, ...keep, alsoSendToPty: '/clear\r', nativeAction: { kind: 'clear' } };
     }
 
     case '/model':
@@ -231,7 +233,7 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
 
       if (payload.mode === 'empty') {
         input.callbacks.onToast?.(NO_REPLY_TO_COPY);
-        return { handled: true };
+        return { handled: true, ...keep };
       }
       if (payload.mode === 'single') {
 
@@ -239,7 +241,7 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
         void copyText(payload.content).then((copied) => {
           input.callbacks.onToast?.(copied ? 'Copied to clipboard' : "Couldn't copy — please try again.");
         });
-        return { handled: true };
+        return { handled: true, ...keep };
       }
       input.dispatch({
         type: 'SHOW_COPY_PICKER',
@@ -247,7 +249,7 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
         id: `copy-${Date.now()}`,
         options: payload.options,
       });
-      return { handled: true };
+      return { handled: true, ...keep };
     }
 
     case '/resume':

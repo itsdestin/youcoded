@@ -359,7 +359,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Ref to always-current send function so the global keydown handler
   // (which only depends on [disabled]) can call it without stale closures
   const sendRef = useRef<(force?: boolean) => void>(() => {});
-  const sendMessageRef = useRef<((message: string, files?: Attachment[], force?: boolean) => boolean) | null>(null);
+  const sendMessageRef = useRef<((message: string, files?: Attachment[], force?: boolean) => unknown) | null>(null);
 
   /** The unsent draft of any chat: the box itself for the one on screen, else what was saved when it was left. */
   const draftOf = (id: string): { text: string; attachments: string[] } => {
@@ -851,8 +851,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   // Returns true when the message was consumed (input can clear), false when
   // the send was refused and the draft should stay in the input bar.
+  // 'keep-files': a command ran that takes no attachments, so only the words clear.
   const sendMessage = useCallback(
-    (message: string, files: Attachment[] = [], force = false): boolean => {
+    (message: string, files: Attachment[] = [], force = false): boolean | 'keep-files' => {
       // A past chat on the phone: nothing is running, so no gate or slash command applies. The bubble goes up
       // now, with a send id the restarted chat's real send reuses (submit-outgoing `sendId`); App starts the chat.
       if (onSendInstead) {
@@ -942,6 +943,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // Claude Code still forwards it to the PTY untouched — while carrying an
       // invoke-skill intent for native sessions (M3 item 1).
       const route = routeSlashResult(provider, dispatchResult);
+      const ran = dispatchResult.handled && dispatchResult.keepsFiles ? 'keep-files' as const : true;
       if (route.via === 'native') {
         const compactionOperationId = getSessionState?.(sessionId)?.compactionPending?.id; // WHY: capture before awaiting IPC.
         // A skill takes words only, so attached files go in them as paths, as an ordinary message carries them.
@@ -950,7 +952,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           ? { ...route.action, args: [route.action.args, ...paths].filter(Boolean).join(' ') } : route.action;
         const run = runNativeSlashAction(action, { sessionId, dispatch, getSession: getSessionState, compactionOperationId,
           onRetried: () => takeBackRef.current(sessionId, message, paths) });
-        if (route.action.kind !== 'invoke-skill') return true;
+        if (route.action.kind !== 'invoke-skill') return ran;
         // A skill that did not start (mistyped name, a reply still running) has explained itself; give the words back.
         void run.then((started) => { if (!started) returnToDraftRef.current(sessionId, message, paths); });
         return true;
@@ -958,16 +960,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (route.via === 'pty') {
         // Selected commands change Claude's own state through the mod; all other commands keep the existing PTY path.
         sendClaudeCommand(sessionId, route.text);
-        return true;
+        return ran;
       }
       if (route.via === 'none-native-no-pty') {
         // Native sessions have no PTY to forward to, and this command has no
         // harness equivalent yet. Tell the user rather than silently dropping.
         // WHY the strip (waiting-notice T2): it is about THIS chat, so it shows in this chat's own strip, not as a floating toast.
         raiseCommandNotHere(sessionId, route.command);
-        return true;
+        return ran;
       }
-      if (route.via === 'none') return true;
+      if (route.via === 'none') return ran;
       // Dispatcher may rewrite the message (e.g. strip escape-hatch backslash).
       // The `handled` test is what narrows the union for TS — reaching here means
       // routeSlashResult returned 'passthrough', which only the unhandled branch
@@ -1113,7 +1115,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     voiceBaseRef.current = '';
     if (voicePhaseRef.current !== 'idle') void voiceCancelRef.current();
     setText('');
-    setAttachments([]);
+    setAttachments(sent === 'keep-files' ? out.files : []);
     draftsRef.current.delete(sessionId); // Clear stored draft after sending
     clearRecoveryDraft(`composer:${sessionId}`);
     onCloseDrawer?.();
