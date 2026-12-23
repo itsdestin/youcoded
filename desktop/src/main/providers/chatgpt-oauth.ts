@@ -8,6 +8,7 @@
 import { createHash } from 'crypto';
 import type { CatalogModel } from '../../shared/provider-types';
 import { factsFromChatGpt } from '../harness/reasoning/facts';
+import type { ChatGptUsageExtras } from '../../shared/usage-types';
 import { CHATGPT_APP_LIMIT_MESSAGE, chatGptLimitMessage, type ChatGptRouteName, type ChatGptUsage } from '../../shared/chatgpt-types';
 
 /** The Codex CLI's public OAuth client id. No secret (PKCE), so safe to ship. */
@@ -261,6 +262,9 @@ export interface ParsedUsage {
   plan?: string;
   windows: ParsedUsageWindow[];
   limitReached?: boolean;
+  /** Extra credits and per-model limits. Set only by the usage body (headers carry neither), so a reply's
+   *  headers never blank what the last poll found. */
+  extras?: ChatGptUsageExtras;
 }
 
 /** Reset times arrive as seconds or milliseconds depending on the reply: decide by size (>1e11 = ms). */
@@ -318,6 +322,31 @@ export function parseUsageBody(json: unknown, now: number): ParsedUsage | null {
   const plan = asString(body.plan_type);
   if (plan) out.plan = plan;
   if (typeof rateLimit.limit_reached === 'boolean') out.limitReached = rateLimit.limit_reached;
+  out.extras = parseUsageExtras(body, now);
+  return out;
+}
+
+/** OpenAI documents neither field, so each is kept only when it has the shape its own Codex client reads
+ *  (`credits`, `additional_rate_limits`); anything else is simply not shown. */
+function parseUsageExtras(body: Record<string, unknown>, now: number): ChatGptUsageExtras {
+  const out: ChatGptUsageExtras = {};
+  const credits = asRecord(body.credits);
+  if (credits && (credits.has_credits === true || credits.unlimited === true)) {
+    const balance = finiteNumber(credits.balance);
+    if (credits.unlimited === true || balance !== null) out.credits = { balance: balance ?? 0, unlimited: credits.unlimited === true };
+  }
+  const limits = (Array.isArray(body.additional_rate_limits) ? body.additional_rate_limits : []).flatMap((raw) => {
+    const row = asRecord(raw);
+    const limit = asRecord(row?.rate_limit);
+    const model = asString(row?.limit_name);
+    if (!limit || !model) return [];
+    // The fuller window is the one that will stop a reply.
+    const fullest = [windowFromBody(limit.primary_window, now), windowFromBody(limit.secondary_window, now)]
+      .filter((w): w is ParsedUsageWindow => w !== null)
+      .sort((a, b) => b.usedPercent - a.usedPercent)[0];
+    return fullest ? [{ model, utilization: fullest.usedPercent, resets_at: fullest.resetsAt }] : [];
+  });
+  if (limits.length) out.modelLimits = limits;
   return out;
 }
 

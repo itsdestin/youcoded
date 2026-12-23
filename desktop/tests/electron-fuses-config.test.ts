@@ -21,7 +21,7 @@ describe('electron fuses', () => {
   it('keeps RunAsNode, which the app itself uses', () => {
     expect(flag('runAsNode')).toBe('true');
     // The callers named in electron-builder.yml must still exist, or the comment (and this exception) is stale.
-    for (const f of ['src/main/assistant-browser/browser-installer.ts', 'src/main/pages/page-program.ts', 'scripts/askpass/youcoded-askpass']) {
+    for (const f of ['src/main/assistant-browser/browser-installer.ts', 'src/main/pages/page-interpreter.ts', 'scripts/askpass/youcoded-askpass']) {
       expect(fs.readFileSync(path.resolve(__dirname, '..', f), 'utf8')).toContain('ELECTRON_RUN_AS_NODE');
     }
   });

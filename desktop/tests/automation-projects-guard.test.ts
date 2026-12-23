@@ -52,6 +52,7 @@ const NOT_LISTERS: Record<string, string> = {
   'conversations/slug-repair.ts': 'visits only the folders of the person\'s known project folders, by name, never every entry',
   'ipc-handlers.ts': 'its readdir lists ~/.claude itself (not projects); the transcript lookup goes through findTranscriptSlug, which filters',
   'project-context.ts': 'reads the memory folder of ONE named project, never lists the projects folder',
+  'usage-claude-scan.ts': 'adds up tokens for the Usage view and lists no chats; an automation run spends like any other, so leaving it out would under-count',
   'sync-spaces/import-project.ts': 'renames the folder of ONE project the person is moving, by its own slug',
 };
 

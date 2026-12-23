@@ -140,10 +140,20 @@ export function sanitizeAutoName(raw: string): string {
   return cutText(t.replace(/\s+/g, ' ').trim(), AUTO_NAME_MAX);
 }
 
-/** Reduce path tokens to basenames without Node APIs. URLs and paths ending in a separator stay. */
+// WHY: the patterns below take quadratic time on a long run with no spaces (30,000 characters: 10 s), on the
+// main thread. A title keeps a few dozen characters, so only the opening is read.
+const TITLE_SOURCE_MAX = 2000;
+/** The punctuation trims in basicNameFrom are quadratic too, so they get a shorter cut. */
+const TITLE_SENTENCE_MAX = 400;
+
+/** For titles: reduces path tokens to basenames without Node APIs, reading only the opening of a long text.
+ *  URLs and paths ending in a separator stay. */
 export function shortenPathTokens(text: string): string {
+  const raw = String(text ?? '');
+  // trimStart, so a long blank stretch does not use up the whole cut.
+  const source = raw.length > TITLE_SOURCE_MAX ? cutText(raw.trimStart(), TITLE_SOURCE_MAX) : raw;
   const protectedTokens: string[] = [];
-  const protectedText = String(text ?? '').replace(/(?:[A-Za-z][A-Za-z0-9+.-]+:)[^\s]*/gi, (token) => {
+  const protectedText = source.replace(/(?:[A-Za-z][A-Za-z0-9+.-]+:)[^\s]*/gi, (token) => {
     protectedTokens.push(token);
     return `\u0000${protectedTokens.length - 1}\u0000`;
   });
@@ -217,7 +227,8 @@ export function basicNameFrom(firstMessage: string): string {
   if (!collapsed) return '';
 
   // First sentence or line.
-  const firstSentence = collapsed.split(/(?<=[.!?])\s+/)[0] ?? collapsed;
+  const opening = cutText(collapsed, TITLE_SENTENCE_MAX);
+  const firstSentence = opening.split(/(?<=[.!?])\s+/)[0] ?? opening;
 
   // Trailing politeness first, or "please help me, thanks" ends up named "thanks".
   const dropTrailing = (text: string): string => {

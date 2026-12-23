@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+// The one window a proposal is shown to (automations are sent to every web contents, not through `window`).
+const everyWindow = vi.hoisted(() => ({ send: vi.fn() }));
 vi.mock('electron', () => {
   const BrowserWindow: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindow.getAllWindows = vi.fn(() => []);
@@ -14,7 +16,7 @@ vi.mock('electron', () => {
     ipcMain: { handle: vi.fn(), on: vi.fn() }, BrowserWindow, Menu: { setApplicationMenu: vi.fn() },
     protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() }, dialog: { showOpenDialog: vi.fn() },
     clipboard: { readImage: vi.fn(() => ({ isEmpty: () => true })) }, nativeImage: {}, shell: { openExternal: vi.fn() },
-    powerSaveBlocker: { start: vi.fn(() => 0), stop: vi.fn() }, webContents: { fromId: vi.fn(() => undefined) },
+    powerSaveBlocker: { start: vi.fn(() => 0), stop: vi.fn() }, webContents: { fromId: vi.fn(() => undefined), getAllWebContents: vi.fn(() => [everyWindow]) },
   };
 });
 // Storage of provider rows is not what this file is about (see ipc-handlers-create-ownership.test.ts).
@@ -30,6 +32,9 @@ import { flushSessionToSpace, getConversationStore, localJsonlPath, startConvers
 import { IPC } from '../src/shared/types';
 import { NEW_SESSION, RESUMING_NATIVE } from '../src/shared/session-title';
 import { bootPreload } from './helpers/preload-vm';
+import { PagesStore } from '../src/main/pages/pages-store';
+import { PageChatsStore } from '../src/main/pages/page-chats-store';
+import { PageVersions } from '../src/main/pages/page-versions';
 
 const CHAT = 'chat-under-test';
 let dir: string;
@@ -40,10 +45,10 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); stopConversationStore(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 
 /** Open one Antigravity chat through session:create. `renames` is every name a screen was told, in order. */
-async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']>>; resumeFails?: Error; agyNoticeAccepted?: true; welcomeBack?: unknown } = {}) {
+async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']>>; resumeFails?: Error; agyNoticeAccepted?: true; welcomeBack?: unknown; pageId?: string } = {}) {
   let publishers!: AgyPublishers;
   vi.spyOn(AgyManager.prototype, 'bindPublishers').mockImplementation((p) => { publishers = p; });
-  vi.spyOn(AgyManager.prototype, 'create').mockResolvedValue({ agySessionId: 'agy-own-conversation-id' });
+  const create = vi.spyOn(AgyManager.prototype, 'create').mockResolvedValue({ agySessionId: 'agy-own-conversation-id' });
   if (!opts.agyNoticeAccepted) vi.spyOn(AgyManager.prototype, 'requireNotice').mockResolvedValue(undefined); // accepted on this computer long ago
   if (opts.resume) vi.spyOn(AgyManager.prototype, 'resume').mockResolvedValue(opts.resume);
   if (opts.resumeFails) vi.spyOn(AgyManager.prototype, 'resume').mockRejectedValue(opts.resumeFails);
@@ -63,9 +68,9 @@ async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']
     await vi.waitFor(() => expect(statuses.at(-1)?.agyNotice?.needed).toBe(true));
   }
   let failed: unknown;
-  await call(IPC.SESSION_CREATE, { provider: 'antigravity', cwd: dir, name: info.name, skipPermissions: false, ...(resuming ? { resumeSessionId: CHAT } : {}), ...(opts.agyNoticeAccepted ? { agyNoticeAccepted: true } : {}) }).catch((e: unknown) => { failed = e; });
+  await call(IPC.SESSION_CREATE, { provider: 'antigravity', cwd: dir, name: info.name, skipPermissions: false, ...(resuming ? { resumeSessionId: CHAT } : {}), ...(opts.agyNoticeAccepted ? { agyNoticeAccepted: true } : {}), ...(opts.pageId ? { pageId: opts.pageId } : {}) }).catch((e: unknown) => { failed = e; });
   if (failed && !opts.resumeFails) throw failed;
-  return { publishers, renames, statuses, call, failed, sent };
+  return { publishers, renames, statuses, call, failed, sent, create };
 }
 
 describe('an Antigravity chat’s "What the assistant was given" record', () => {
@@ -236,5 +241,41 @@ describe('the name of a resumed Antigravity chat', () => {
     vi.spyOn(AgyManager.prototype, 'savedName').mockResolvedValue({});
     const { renames } = await openChat({ resume: resumed });
     await vi.waitFor(() => expect(renames).toEqual([NEW_SESSION]));
+  });
+});
+
+// A page's assistant works the same whichever assistant the person chose as their default.
+describe('an Antigravity chat started from a page', () => {
+  async function openPageChat() {
+    const pageDir = path.join(dir, 'project', 'Pages', 'money');
+    fs.mkdirSync(pageDir, { recursive: true });
+    vi.spyOn(PagesStore.prototype, 'pageDir').mockResolvedValue(pageDir);
+    vi.spyOn(PagesStore.prototype, 'list').mockResolvedValue([{ id: 'p-money', name: 'Money', description: '' } as never]);
+    const started = vi.spyOn(PageChatsStore.prototype, 'started').mockResolvedValue(undefined);
+    vi.spyOn(PageChatsStore.prototype, 'used').mockResolvedValue('p-money');
+    const checkpoint = vi.spyOn(PageVersions.prototype, 'checkpoint').mockResolvedValue(true as never);
+    return { ...(await openChat({ pageId: 'p-money' })), started, checkpoint };
+  }
+
+  it('is given the page’s opening note and is remembered as an Antigravity chat of that page', async () => {
+    const { create, started } = await openPageChat();
+    expect(create.mock.calls[0][1].instructions).toContain('the assistant for the YouCoded page "Money"');
+    expect(started).toHaveBeenCalledWith('p-money', CHAT, 'antigravity', expect.any(String), CHAT);
+  });
+
+  it('saves the page as it was before each request', async () => {
+    const { publishers, checkpoint } = await openPageChat();
+    publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u1', timestamp: Date.now(), data: { text: 'make it blue' } } as never);
+    await vi.waitFor(() => expect(checkpoint).toHaveBeenCalledWith('p-money', 'make it blue'));
+  });
+});
+
+describe('an automation proposed from an Antigravity chat', () => {
+  // The tool answers "the person is now being shown this automation", so it has to be true.
+  it('opens the Check this automation popup', async () => {
+    const { publishers } = await openChat();
+    everyWindow.send.mockClear();
+    publishers.transcript(CHAT, { type: 'tool-use', sessionId: CHAT, uuid: 'a1', timestamp: Date.now(), data: { toolUseId: 'prop-1', toolName: 'mcp__youcoded-pages__ProposeAutomation', toolInput: { name: 'Morning check', instruction: 'Check the bills.', start: { kind: 'schedule', every: 'day', at: '7:00' } } } } as never);
+    await vi.waitFor(() => expect(everyWindow.send.mock.calls.filter((c) => c[0] === IPC.AUTOMATIONS_PROPOSED).map((c) => c[1].name)).toEqual(['Morning check']));
   });
 });

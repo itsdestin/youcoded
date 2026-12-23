@@ -127,6 +127,21 @@ export class NoInternetError extends Error {
   constructor(readonly cause: unknown) { super('No internet connection.'); this.name = 'NoInternetError'; }
 }
 
+// "This model cannot take tools", in the words of Ollama, OpenRouter, vLLM and llama.cpp without --jinja. The bare
+// "tools are not supported" form must open its sentence: "Parallel tool calls ..." / "Built-in tools ..." refuse one
+// feature, and matching them would take every tool away from a model that has them.
+const TOOLS_REFUSED = /does not support tools|no endpoints found that support tool use|tool choice requires --enable-auto-tool-choice|tools param requires --jinja|(?:^|[.:;]\s+|function calling (?:and |or )?)tool(?:s| use| calling| calls?) (?:is|are) not supported/i;
+
+/** Did the provider refuse the request only because it offered tools? The session then asks again without them. */
+export function isToolsRefusal(error: unknown): boolean {
+  const e: any = (error as any)?.lastError ?? error;
+  if (!e || typeof e !== 'object') return false;
+  const status: number | undefined = e.statusCode ?? e.status;
+  if (status === 401 || status === 402 || status === 429) return false;
+  const body = parseBody(e);
+  return TOOLS_REFUSED.test(String(body?.error?.message ?? body?.error ?? body?.message ?? '')) || TOOLS_REFUSED.test(String(e.message ?? ''));
+}
+
 /** `providerType` settles "was that server on this computer?" for errors that carry no url. */
 export function classifyFailure(error: unknown, providerType?: string): ProviderFailure {
   const e: any = (error as any)?.lastError ?? error;
@@ -172,6 +187,10 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
     || isOverflowWording(message, status)) {
     return { kind: 'too-long', code: 'context-too-long' };
   }
+
+  // Before the account rules (OpenRouter says it as a 404) and the 5xx rule (llama.cpp says it as a 500): retrying
+  // the same request cannot help.
+  if (isToolsRefusal(e)) return { kind: 'unknown', code: 'tools-unsupported' };
 
   // ── Account ───────────────────────────────────────────────────────────
   // Spend caps and empty quota arrive as 429 or 400, so they are read before the rate-limit rules.

@@ -54,9 +54,14 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
     if (registry.find(sessionId)?.provider === 'antigravity') { cycleAgyMode(sessionId); return; }
     // Only Claude Code takes Shift+Tab through a PTY.
     if (!isClaudeCode(registry.find(sessionId)?.provider)) return;
-    // An unreported pop-up would take the key and the chip would show a mode never applied.
-    const block = sendBlock(chatStore.getState().get(sessionId), sessionId);
-    if (block?.kind === 'screen') { showBlockedSend(sessionId, block); return; }
+    // With a card or pop-up open, Claude Code's menu takes the key: Shift+Tab there approves the change
+    // ("Yes, and switch to accept edits"), so nothing is sent while anything is waiting.
+    const refused = () => {
+      const block = sendBlock(chatStore.getState().get(sessionId), sessionId);
+      if (block) showBlockedSend(sessionId, block);
+      return !!block;
+    };
+    if (refused()) return;
     // For the chat being cycled, which may not be the one in front.
     const canBypass = registry.find(sessionId)?.skipPermissions ?? false;
     const currentModel = registry.get().models.get(sessionId) ?? 'unknown';
@@ -73,7 +78,9 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
     const idx = cycle.indexOf(currentPermissionMode as PermissionMode);
     const next = cycle[(idx + 1) % cycle.length];
     const apply = () => {
-      if (cycleClaudeNow(sessionId, currentPermissionMode, next)) return;
+      // Again: a card can arrive while the Skip permissions warning is open.
+      if (refused()) return;
+      if (cycleClaudeNow(sessionId, currentPermissionMode, next, refused)) return;
       registry.dispatch({ type: 'permissionMode', id: sessionId, mode: next });
       window.claude.session.sendInput(sessionId, '\x1b[Z');
     };

@@ -250,6 +250,14 @@ describe('modes and defaults: same answer, same file, through either door', () =
     expect((await overRemote('modes:get')).answer).toEqual({ fast: true, effort: 'auto' });
     fs.rmSync(file, { force: true });
   });
+  it('a save that cannot be written fails at both doors, so the switch can be put back', async () => {
+    const file = path.join(os.homedir(), '.claude', 'youcoded-model-modes.json');
+    fs.rmSync(file, { force: true });
+    fs.mkdirSync(file, { recursive: true }); // a folder where the file goes: nothing can be written there
+    await expect(overIpc('modes:set', { fast: true })).rejects.toThrow();
+    expect((await overRemote('modes:set', { fast: true })).answer).toMatchObject({ ok: false });
+    fs.rmSync(file, { recursive: true, force: true });
+  });
   it('defaults: a non-object save writes nothing and both doors read the same record', async () => {
     const before = await overIpc('defaults:get');
     expect((await overRemote('defaults:set', 'junk')).answer).toEqual(before);

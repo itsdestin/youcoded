@@ -357,7 +357,6 @@
   "main/first-run.ts": {
     "stoppedForNoInternet": 1,
     "isFirstRun": 1,
-    "handleConnectLocalApp": 2,
     "handleSetupDownloadProgress": 1,
     "cancelAuth": 1
   },
@@ -773,7 +772,7 @@
     "stop": 2
   },
   "main/pages/pages-store.ts": {
-    "list": 3,
+    "list": 1,
     "inForce": 1,
     "codeMovedSince": 1,
     "setPinned": 1,
@@ -1085,7 +1084,6 @@
   "main/update-installer.ts": {
     "cleanupActive": 2,
     "startDownload": 1,
-    "cancelDownload": 1,
     "cleanupStaleDownloads": 1,
     "findCachedDownload": 1,
     "spawnDetached": 2
@@ -1242,7 +1240,7 @@
     "<top-level>": 1
   },
   "renderer/components/artifact-views/ActiveArtifactView.tsx": {
-    "<top-level>": 3
+    "<top-level>": 2
   },
   "renderer/components/artifact-views/CodeEditorView.tsx": {
     "CodeEditorView": 1
@@ -1332,7 +1330,7 @@
     "useAvailabilityData": 1
   },
   "renderer/components/office/EditorFrame.tsx": {
-    "<top-level>": 3,
+    "<top-level>": 2,
     "canSaveCopy": 1,
     "answerRecoverOffer": 1
   },

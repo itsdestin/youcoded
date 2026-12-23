@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync, existsSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { nativeEngine, toolNamesFor, wordAsk, type NativeEngineDeps } from '../src/main/automations/native-engine';
+import { nativeEngine, toolNamesFor, type NativeEngineDeps } from '../src/main/automations/native-engine';
+import { wordAsk } from '../src/main/automations/ask-words';
 import type { EngineRun } from '../src/main/automations/automation-runner';
 import type { StoredAutomation } from '../src/main/automations/automation-store';
 
@@ -114,8 +115,8 @@ describe('native engine', () => {
   });
 
   it('words a question for the person', () => {
-    expect(wordAsk({ sessionId: 's', toolName: 'Write', toolInput: { file_path: '/a/b.txt' }, denyListed: false })).toEqual({ action: 'Write a file', detail: '/a/b.txt' });
-    expect(wordAsk({ sessionId: 's', toolName: 'WebFetch', toolInput: { url: 'https://a.com/x' }, denyListed: false })).toEqual({ action: 'Visit a website', detail: 'https://a.com/x' });
+    expect(wordAsk('Write', { file_path: '/a/b.txt' })).toEqual({ action: 'Write a file', detail: '/a/b.txt' });
+    expect(wordAsk('WebFetch', { url: 'https://a.com/x' })).toEqual({ action: 'Visit a website', detail: 'https://a.com/x' });
   });
 
   /** A saved conversation: the instruction, one finished step, and one step the app closed in the middle of. */
@@ -144,6 +145,62 @@ describe('native engine', () => {
     expect(JSON.stringify(seen.seeded)).not.toContain('mail -s hi sam');
     expect(seen.sent).toContain('Do not repeat steps that already finished.');
     expect(seen.sent).toContain('(Run a command: mail -s hi sam) may or may not have finished. Do not run it again');
+  });
+
+  // WHY: a step still waiting for the person's OK when the app closed never ran; telling them it "may have
+  // already run" was false, and then asked them for the same step twice.
+  it('does not ask about a cut-off step that was never cleared to run', async () => {
+    saveCutOffRun();
+    writeFileSync(path.join(root, 'runs', 'one', 'r1.jsonl.ran'), '');
+    const asked: unknown[] = [];
+    const { deps, seen } = fakeDeps(async () => {});
+    await nativeEngine(deps)(runOf(job(), { resume: true, ask: async (q) => { asked.push(q); return { allow: true, note: '' }; } })).done;
+    expect(asked).toEqual([]);
+    expect(seen.sent).not.toContain('may or may not have finished');
+  });
+
+  it('asks about a cut-off step that was running, once', async () => {
+    saveCutOffRun();
+    const ran = path.join(root, 'runs', 'one', 'r1.jsonl.ran');
+    writeFileSync(ran, 't2\n');
+    const asked: unknown[] = [];
+    const ask = async (q: unknown) => { asked.push(q); return { allow: false, note: '' }; };
+    await nativeEngine(fakeDeps(async () => {}).deps)(runOf(job(), { resume: true, ask })).done;
+    expect(asked).toHaveLength(1);
+    // Settled: a second restart does not ask about the same step again.
+    await nativeEngine(fakeDeps(async () => {}).deps)(runOf(job(), { resume: true, ask })).done;
+    expect(asked).toHaveLength(1);
+  });
+
+  it('never asks about a cut-off step that only reads', async () => {
+    const dir = path.join(root, 'runs', 'one');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'r1.jsonl'), [
+      JSON.stringify({ type: 'user-message', sessionId: 'r1', uuid: 'u1', timestamp: 1, data: { text: 'do it' } }),
+      JSON.stringify({ type: 'tool-use', sessionId: 'r1', uuid: 'u2', timestamp: 2, data: { toolUseId: 't1', toolName: 'Read', toolInput: { file_path: '/a' } } }),
+    ].join('\n'));
+    const asked: unknown[] = [];
+    await nativeEngine(fakeDeps(async () => {}).deps)(runOf(job(), { resume: true, ask: async (q) => { asked.push(q); return { allow: true, note: '' }; } })).done;
+    expect(asked).toEqual([]);
+  });
+
+  // A record with one step missing would read as "that step never began".
+  it('drops the record when a step cannot be written into it', async () => {
+    const ran = path.join(root, 'runs', 'one', 'r1.jsonl.ran');
+    const { deps } = fakeDeps(async (built) => {
+      rmSync(ran); mkdirSync(ran);
+      await built.onToolRuns('t8');
+      rmSync(ran, { recursive: true, force: true });
+      await built.onToolRuns('t9');
+    });
+    await nativeEngine(deps)(runOf(job())).done;
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it('writes down each step it clears to run', async () => {
+    const { deps } = fakeDeps(async (built) => { await built.onToolRuns('t9'); });
+    await nativeEngine(deps)(runOf(job())).done;
+    expect(readFileSync(path.join(root, 'runs', 'one', 'r1.jsonl.ran'), 'utf8')).toBe('t9\n');
   });
 
   it('a picked-up run with nothing saved asks before starting over, and stays stopped on a no', async () => {

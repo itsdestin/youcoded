@@ -17,7 +17,7 @@ import type { readFileHead } from '../main/fs-read-head';
 import type { findFiles } from '../main/artifacts/find-files';
 import type { ChatsearchReadRequest } from './chatsearch-refs';
 import type { ContentSearchResponse } from './content-search-types';
-import type { AutomationRun, AutomationSummary } from './automation-types';
+import type { AutomationRun, AutomationSummary, AutomationTranscript } from './automation-types';
 import type { PageFetchRequest, PageFileEntry, PageFilesRequest, PageFilesResult, PageProgramResult, PlaidResult, PageSocketCall, PageSocketOpenResult, PageSocketCallResult, PageVideoStartRequest, PageVideoCall, PageVideoStartResult } from './pages-types';
 
 type Answer<F extends (...a: any[]) => any> = Awaited<ReturnType<F>>;
@@ -86,13 +86,13 @@ export interface FilesChannelTypes {
   'git:commit-file-diff': { request: { projectRoot: string; sha: string; relPath: string; prevPath?: string }; response: Answer<typeof GitService.gitCommitFileDiff> };
   'git:stage': { request: { projectRoot: string; relPath: string }; response: { ok: boolean; error?: string } };
   'git:unstage': { request: { projectRoot: string; relPath: string }; response: { ok: boolean; error?: string } };
-  'git:commit': { request: { projectRoot: string; message: string; relPath?: string }; response: { ok: boolean; error?: string } };
+  'git:commit': { request: { projectRoot: string; message: string; relPath?: string }; response: { ok: boolean; error?: string; timedOut?: true } };
   'git:discard': { request: { projectRoot: string; relPath: string }; response: { ok: boolean; error?: string } };
   'git:watch': { request: { projectRoot: string }; response: { ok: boolean } };
   'git:unwatch': { request: { projectRoot: string }; response: { ok: boolean } };
   // ── Pages ──
   'pages:list': { request: void; response: PagesAnswer<'listAndWatch'> };
-  'pages:get': { request: { id: string }; response: unknown };
+  'pages:get': { request: { id: string; dataOnly?: boolean }; response: unknown };
   'pages:set-pinned': { request: { id: string; pinned: boolean }; response: unknown };
   'pages:set-data': { request: { id: string; data: unknown; edit?: unknown }; response: unknown };
   'pages:approve': { request: { id: string; keys: Record<string, string>; addresses?: Record<string, string>; folders?: Record<string, string>; acknowledgedPrograms?: string[] }; response: PagesAnswer<'approve'> | { ok: false; message: string } };
@@ -118,6 +118,7 @@ export interface FilesChannelTypes {
   'automations:run-now': { request: { id: string }; response: AutomationSummary[] };
   'automations:answer': { request: { id: string; allow: boolean; note?: string; fromNowOn?: boolean }; response: AutomationSummary[] };
   'automations:remove': { request: { id: string }; response: AutomationSummary[] };
+  'automations:transcript': { request: { id: string; runId: string; before?: number }; response: AutomationTranscript };
   'automations:page-start': { request: { pageId: string; job?: string; event?: string; data?: string }; response: { ok: boolean; message?: string } };
   'pages:delete-saved-key': { request: { service: string; address: string }; response: PagesAnswer<'deleteSavedKey'> };
   'pages:fetch': { request: { id: string; request: PageFetchRequest }; response: PagesAnswer<'fetch'> | { ok: false; reason: 'network'; message: string } };

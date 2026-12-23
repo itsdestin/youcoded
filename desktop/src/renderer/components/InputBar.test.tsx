@@ -231,7 +231,7 @@ describe('InputBar — context-menu image paste', () => {
     const box = renderComposer();
     const file = new File([new Uint8Array([1])], 'image.png', { type: 'image/png' });
     fireEvent.paste(box, { clipboardData: { items: [{ type: 'image/png', kind: 'file', getAsFile: () => file }], getData: () => '' } });
-    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file));
+    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file, expect.any(Function)));
     expect(await screen.findByRole('button', { name: 'Remove phone.png' })).toBeInTheDocument();
   });
 
@@ -770,6 +770,12 @@ describe('InputBar — InputBarHandle hasDraft/fillDraft (Task 11)', () => {
     const ref = renderWithRef();
     const textarea = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'a draft in progress' } });
+    expect(ref.current!.hasDraft()).toBe(true);
+  });
+
+  it('hasDraft() counts an attached file with no words', () => {
+    const ref = renderWithRef();
+    act(() => { ref.current!.returnToDraft('sess-1', '', ['/home/u/report.pdf']); });
     expect(ref.current!.hasDraft()).toBe(true);
   });
 

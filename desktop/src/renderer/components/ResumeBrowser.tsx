@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
+import { announceFailed } from '../utils/announce';
 import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
 import { Scrim, OverlayPanel, CONTENT_Z } from './overlays/Overlay';
@@ -907,9 +908,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     };
     try {
       const res: any = await window.claude.session.setFlag(sessionId, flag, next);
-      if (res && res.ok === false) revert();
-    } catch {
+      if (res && res.ok === false) { revert(); announceFailed('save this change', res); }
+    } catch (e) {
       revert();
+      announceFailed('save this change', e);
     }
   };
 
@@ -924,8 +926,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     apply(next);
     try {
       const res: any = await window.claude.session.setTag(sessionId, tagId, next);
-      if (res && res.ok === false) apply(!next);
-    } catch (e) { apply(!next); console.error('resume: setTag failed', e); }
+      if (res && res.ok === false) { apply(!next); announceFailed('save this tag change', res); }
+    } catch (e) { apply(!next); announceFailed('save this tag change', e); }
   };
 
   const saveNote = async (sessionId: string, note: string) => {
@@ -935,8 +937,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     apply(note);
     try {
       const res: any = await window.claude.session.setNote(sessionId, note);
-      if (res && res.ok === false) apply(prev);
-    } catch (e) { apply(prev); console.error('resume: setNote failed', e); }
+      if (res && res.ok === false) { apply(prev); announceFailed('save the note', res); }
+    } catch (e) { apply(prev); announceFailed('save the note', e); }
   };
 
   // Listen for cross-tab / cross-device meta changes while the browser is open.
@@ -1494,6 +1496,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         <Dialog screen="chat/resume/organize" open onClose={() => { setOrganizeId(null); setCloneOrganizeId(null); }} title="Session details" size="panel">
           <SessionDetails
             name={organizeTarget.name || 'Untitled'}
+            chat={{ sessionId: organizeTarget.sessionId, provider: organizeTarget.provider, projectSlug: organizeTarget.projectSlug }}
             // A phone has no hover, so the exact date lives here.
             lastActive={organizeTarget.lastModified}
             onRename={() => setRenameSession(organizeTarget)}

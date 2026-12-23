@@ -13,7 +13,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'getIncognito', 'setIncognito', 'fireRemoteAttentionChanged',
   'off',
   'session.list', 'session.create', 'session.browse', 'session.destroy',
-  'session.setFlag', 'session.setTag', 'session.setNote', 'session.getMeta',
+  'session.setFlag', 'session.setTag', 'session.setNote', 'session.getMeta', 'session.exportDocument',
   'session.sendInput', 'session.respondToPermission', 'session.handoff', 'on.transcriptEvent', 'on.hookEvent',
   'native.send', 'native.setBinding', 'native.switchModel', 'native.setContextSize', 'native.setEffort', 'native.startupAction', 'on.sessionLive',
   'providers.list', 'providers.catalog', 'providers.test', 'providers.setKey', 'models.memoryCheck',
@@ -121,6 +121,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'integrations.list', 'integrations.status', 'integrations.install', 'integrations.connect', 'integrations.uninstall',
   // The workbench's own seeding (mock-only.ts lists it): no real bridge has it.
   'on.seedChat',
+  'usage.history', 'usage.accounts',
   // The status-bar scenarios need status:data and modes.get for the usage, cost and fast-mode chips.
   'on.statusData', 'modes.get', 'modes.set',
   // ?remote= / ?lease= switches.

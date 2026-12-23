@@ -42,7 +42,7 @@ export function SessionTagsChip({ sessionId, sessionName }: { sessionId: string 
         disabled={!sessionId || !meta.supported}
         aria-label={hasContent ? `Tags & note: ${[pinned ? 'pinned' : '', ...appliedTags.map((t) => t.label), meta.note ? 'a note' : ''].filter(Boolean).join(', ')}` : undefined}
         // `status-chip`: nested, so `.status-bar > button` does not reach it.
-        className="status-chip flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim enabled:hover:bg-inset transition-colors max-w-[220px] disabled:opacity-50 disabled:cursor-not-allowed"
+        className="status-chip flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim enabled:hover:bg-inset transition-colors max-w-55 disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {hasContent ? (
           <span className="flex items-center gap-1.5">
@@ -59,6 +59,7 @@ export function SessionTagsChip({ sessionId, sessionName }: { sessionId: string 
       <SessionDetailsDialog open={open} onClose={() => setOpen(false)}>
         <SessionDetails
           name={sessionName || 'Untitled session'}
+          chat={sessionId ? { sessionId } : undefined}
           onRename={sessionId ? () => setRenaming(true) : undefined}
           appliedIds={meta.tags}
           onToggleTag={meta.setTag}

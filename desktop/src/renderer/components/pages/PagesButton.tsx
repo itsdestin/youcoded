@@ -31,7 +31,7 @@ export function PagesButton({ active = false }: { active?: boolean } = {}) {
         data-guide-anchor="pages"
       >
         <PagesIcon />
-        {waiting && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500" role="img" aria-label="An automation is waiting for you" data-pages-waiting />}
+        {waiting && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-700" role="img" aria-label="An automation is waiting for you" data-pages-waiting />}
       </button>
     </Tooltip>
   );

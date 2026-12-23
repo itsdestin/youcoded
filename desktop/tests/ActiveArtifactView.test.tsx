@@ -500,6 +500,38 @@ describe('read lifecycle through useArtifactContent', () => {
     await act(async () => { fn(); });
   }
 
+  describe('a file removed outside the app', () => {
+    const remove = (id: string) => changedCb!({ projectRoot: '/proj', artifactId: id, kind: 'remove', by: 'external' });
+    const open = async (id: string) => {
+      const ref = React.createRef<ActiveArtifactHandle>();
+      const view = render(<Host artifact={{ ...mdArtifact, id }} viewerRef={ref} />);
+      await settle(() => pending[0].resolve({ ok: true, content: 'old words', sizeBytes: 9, mtimeMs: 1 }));
+      return { view, ref };
+    };
+    const wait = () => act(() => new Promise<void>((r) => setTimeout(r, 450)));
+
+    it('says it is no longer on disk', async () => {
+      const { view } = await open('gone');
+      await settle(() => remove('gone'));
+      await wait();
+      await settle(() => pending[1].resolve({ ok: true, orphan: true }));
+      await settle(() => pending[2].resolve({ ok: true, orphan: true }));
+      expect(view.getByText(MISSING_MSG)).toBeTruthy();
+      expect(view.queryByText('old words')).toBeNull();
+    });
+
+    it('keeps unsaved typing on screen', async () => {
+      const { view, ref } = await open('typing');
+      await settle(() => ref.current!.startEdit());
+      await settle(() => pending[1].resolve({ ok: true, content: 'old words', mtimeMs: 1 }));
+      fireEvent.change(view.container.querySelector('textarea')!, { target: { value: 'my draft' } });
+      await settle(() => remove('typing'));
+      await wait();
+      if (pending[2]) await settle(() => pending[2].resolve({ ok: true, orphan: true }));
+      expect(view.container.querySelector('textarea')!.value).toBe('my draft');
+    });
+  });
+
   describe('artifact pane read lifecycle', () => {
     it.each([['before event', false], ['while pending', false], ['while pending', true]] as const)('keeps typed edits and the original token when a watcher resolves after typing %s with truncated=%s', async (timing, truncated) => {
       const ref = React.createRef<ActiveArtifactHandle>();

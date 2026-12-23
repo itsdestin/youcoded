@@ -102,7 +102,7 @@ npmRebuild: false
 # Pinned by tests/after-pack-permissions.test.ts.
 afterPack: scripts/after-pack-permissions.cjs
 # Fuses stop other programs starting the app as a debuggable Node or swapping in a loose app folder.
-# runAsNode stays ON: the browser installer, page programs and the askpass helper start the app as
+# runAsNode stays ON: the browser installer, page scripts and the askpass helper start the app as
 # Node. Pinned by tests/electron-fuses-config.test.ts.
 electronFuses:
   runAsNode: true
@@ -135,7 +135,7 @@ files:
   # Build, CI and developer scripts: the installed app never reads them.
   - "!scripts/{diag,vendor}/**"
   - "!scripts/{after-pack-permissions.cjs,audit-theme-contrast.mjs,build-preload.mjs,chatgpt-cache-summary.mjs,check-mac-signing-keychain.mjs,fetch-office.mjs,first-draw-scroll-probe.mjs,generate-engine-pin.mjs,generate-release-manifest.mjs}"
-  - "!scripts/{hygiene-allowlist.json,hygiene-check.mjs,knip-ratchet.js,make-office-fixtures.py,notarize-mac-installers.mjs,office-packaged-smoke.mjs,office-workbench-server.mjs,patch-mac-signing-keychain.mjs,patch-node-pty.js,patch-xterm-webgl-mipmap.js}"
+  - "!scripts/{hygiene-allowlist.json,hygiene-check.mjs,knip-ratchet.js,make-office-fixtures.py,notarize-mac-installers.mjs,office-packaged-smoke.mjs,office-workbench-server.mjs,patch-mac-signing-keychain.mjs,patch-node-pty.js,patch-xterm-webgl-mipmap.js,patch-markdown-speed.js}"
   - "!scripts/{prune-renderer-tsc.mjs,refresh-bundled-plugin-pins.mjs,run-dev.js,silent-catch-baseline.json,silent-catch-check.mjs,smoke-test.js,stamp-official-build.mjs,verify-mac-signature.sh}"
   - hook-scripts/**/*
   - assets/**/*

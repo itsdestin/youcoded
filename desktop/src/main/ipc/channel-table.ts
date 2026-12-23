@@ -24,6 +24,7 @@ import { syncChannels } from './sync';
 import { syncSpacesChannels } from './sync-spaces';
 import { githubChannels } from './github';
 import { sessionChannels } from './session';
+import { chatExportChannels } from './chat-export';
 import { queueChannels } from './queue';
 import { nativeChannels } from './native';
 import { permissionsChannels } from './permissions';
@@ -69,6 +70,7 @@ import { voiceChannels } from './voice';
 import { socialChannels } from './social';
 import { officeChannels } from './office';
 import { networkChannels } from './network';
+import { usageChannels } from './usage';
 import { chatImportChannels } from './chat-import';
 
 export type { MainChannelCtx, MainChannelDef } from './channel-def';
@@ -92,6 +94,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...syncSpacesChannels,
   ...githubChannels,
   ...sessionChannels,
+  ...chatExportChannels,
   ...queueChannels,
   ...nativeChannels,
   ...permissionsChannels,
@@ -138,6 +141,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...officeChannels,
   ...chatImportChannels,
   ...networkChannels,
+  ...usageChannels,
 ];
 
 let indexed: { size: number; byName: Map<string, MainChannelDef> } | null = null;

@@ -21,14 +21,14 @@ let headerHeight = 48;
 let headerBottom = 48;
 // jsdom lays nothing out: every node has no client rects unless the test says it is on screen.
 let onScreen = true;
-function Harness({ sessionId = 's1', view = 'chat', replace = false }: { sessionId?: string; view?: string; replace?: boolean }) {
+function Harness({ sessionId = 's1', view = 'chat', replace = false, inert = false }: { sessionId?: string; view?: string; replace?: boolean; inert?: boolean }) {
   const headerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   useChromeMeasurements(headerRef, bottomRef, sessionId, view);
   return (
     <>
       <div ref={headerRef}><div key={replace ? 'new' : 'old'} className="header-bar" /></div>
-      <div key={replace ? 'new' : 'old'} ref={bottomRef} data-testid="bottom" />
+      <div key={replace ? 'new' : 'old'} ref={bottomRef} data-testid="bottom" {...(inert ? { inert: true } : {})} />
     </>
   );
 }
@@ -141,6 +141,27 @@ describe('useChromeMeasurements', () => {
     headerHeight = headerBottom = 48;
     rerender(<Harness view="terminal" />);
     expect(style.getPropertyValue('--bottom-chrome-height')).toBe('0px');
+    unmount();
+  });
+
+  // App's terminal view on a computer: the bar is inert and 0x0. A write there, and one back, restyled the whole page.
+  it('writes no page-wide height for a chat/terminal switch, and publishes a bar that comes back taller', () => {
+    bottomHeight = 80;
+    const { rerender, unmount } = render(<Harness />);
+    const style = document.documentElement.style;
+    const set = vi.spyOn(style, 'setProperty');
+    const fire = () => act(() => { for (const o of observers.filter(x => x.connected)) o.fire(); });
+    rerender(<Harness view="terminal" inert />);
+    bottomHeight = 0;
+    fire();
+    rerender(<Harness />);
+    bottomHeight = 80;
+    fire();
+    expect(set).not.toHaveBeenCalled();
+    expect(style.getPropertyValue('--bottom-chrome-height')).toBe('80px');
+    bottomHeight = 96;
+    fire();
+    expect(set.mock.calls).toEqual([['--bottom-chrome-height', '96px']]);
     unmount();
   });
 

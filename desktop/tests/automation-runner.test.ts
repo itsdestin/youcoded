@@ -52,7 +52,7 @@ describe('automation runner', () => {
     const r = runner(engine);
     expect(await r.start('one', 'manual')).toMatchObject({ started: true });
     expect(runs[0].run.instruction).toBe('do it');
-    expect((await r.summaries())[0]).toMatchObject({ runsToday: 1, lastRun: { outcome: 'running', when: 'Today at 12:00' } });
+    expect((await r.summaries())[0]).toMatchObject({ runsToday: 1, going: true, lastRun: { outcome: 'running', when: 'Today at 12:00' } });
     clock += 14_000;
     runs[0].end({ summary: 'Sorted 3 emails.', news: true });
     await settle();
