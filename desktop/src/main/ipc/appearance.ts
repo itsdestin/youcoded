@@ -21,7 +21,7 @@ const INVALID_SLUG = 'Invalid theme slug';
 function announceFavorites(): void {
   try {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.APPEARANCE_SYNC, { themeFavoritesChanged: Date.now() });
-  } catch { /* best-effort broadcast */ }
+  } catch { /* benign: a window closing mid-send; it reads the stars again when next opened */ }
 }
 
 // A theme built here has no other way into Appearance, which lists starred themes: a download is starred by
