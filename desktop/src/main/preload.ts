@@ -1092,6 +1092,7 @@ contextBridge.exposeInMainWorld('claude', {
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CLAUDE_CODE_CANCEL_SIGN_IN)),
   },
   network: shared.network,
+  mcp: shared.mcp,
   search: shared.search,
   // Security: main clamps maxBytes (shared/read-head.ts) and refuses sensitive paths.
   fs: shared.fs,
@@ -1099,6 +1100,7 @@ contextBridge.exposeInMainWorld('claude', {
   arcade: shared.arcade,
   // "Always allow" rules, keyed by PROJECT SLUG (the cwd cannot be recovered from it).
   permissions: shared.permissions,
+  assistants: shared.assistants,
   linkedAgents: shared.linkedAgents,
   specialists: {
     ...shared.specialists,

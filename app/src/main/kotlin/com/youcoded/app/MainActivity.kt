@@ -40,6 +40,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -61,6 +63,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.youcoded.app.bridge.HostJsBridge
+import com.youcoded.app.runtime.BackendLog
 import com.youcoded.app.runtime.BackendService
 import com.youcoded.app.runtime.RuntimeInstaller
 import com.youcoded.app.ui.AppWebView
@@ -80,6 +83,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     private var loadedToken: String? = null
     /** The page has drawn something real (see Page). Until then the brand loading screen covers it. */
     private val pageReady = mutableStateOf(false)
+    /** Raised when the page's process dies: Compose then builds a new WebView and loads it again. */
+    private val pageGeneration = mutableIntStateOf(0)
     private lateinit var host: HostJsBridge
     private val showQr = mutableStateOf<((String?) -> Unit)?>(null)
     private var pendingMic: ((Boolean?) -> Unit)? = null
@@ -122,9 +127,9 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                     val covered = !pageReady.value && s0 !is BackendService.State.Failed
                     if (!(s0 is BackendService.State.Starting && loadedToken == null)) Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                         when (val s = state) {
-                            is BackendService.State.Ready -> Page(s)
-                            is BackendService.State.Starting -> Page(null)
-                            is BackendService.State.Failed -> Failed(s.message)
+                            is BackendService.State.Ready -> key(pageGeneration.intValue) { Page(s) }
+                            is BackendService.State.Starting -> key(pageGeneration.intValue) { Page(null) }
+                            is BackendService.State.Failed -> Failed(s.message, s.outOfSpace)
                         }
                         showQr.value?.let { done ->
                             QrScannerOverlay(
@@ -147,6 +152,12 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         super.onNewIntent(intent)
         setIntent(intent)
         openSessionFrom(intent)
+        nudgeShared()
+    }
+
+    /** ShareActivity brought the app forward with something waiting: tell an already-loaded page. */
+    private fun nudgeShared() {
+        if (com.youcoded.app.bridge.ShareInbox.hasPending()) host.shareArrived()
     }
 
     private fun openSessionFrom(intent: android.content.Intent?) {
@@ -161,11 +172,11 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     @Composable
     private fun Page(ready: BackendService.State.Ready?) {
         AndroidView(modifier = Modifier.fillMaxSize(), factory = {
-            webView ?: AppWebView.create(this, host, RuntimeInstaller(applicationContext).home) { cb ->
+            webView ?: AppWebView.create(this, host, RuntimeInstaller(applicationContext).home, { cb ->
                 pendingFiles?.onReceiveValue(null)
                 pendingFiles = cb
                 filePicker.launch("*/*")
-            }.also { webView = it }
+            }, ::replaceDeadPage).also { webView = it }
         })
         // No imePadding: resizing the WebView on every keyboard frame is very slow. The page keeps its size
         // and is told the keyboard height (hooks/useVisualViewport.ts), measured above the navigation bar.
@@ -232,6 +243,22 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         }
     }
 
+    /** The page's process was killed (low memory) or crashed. The assistant runs on; only the page is rebuilt. */
+    private fun replaceDeadPage(dead: WebView): Boolean {
+        // Unhandled means Android closes the app, which beats rebuilding a page that dies on every load.
+        if (!pageRebuilds.allow(android.os.SystemClock.elapsedRealtime())) return false
+        (dead.parent as? android.view.ViewGroup)?.removeView(dead)
+        dead.destroy()
+        if (webView !== dead) return true
+        webView = null
+        loadedToken = null
+        pageReady.value = false
+        pageGeneration.intValue++
+        return true
+    }
+
+    private val pageRebuilds = com.youcoded.app.runtime.RebuildLimit()
+
     /** The brand loading screen (ui/BrandLoading.kt). Dark status-bar icons while it shows, so they read on the lavender;
      *  the page sets its own once it loads, so the previous setting is put back when this screen goes. */
     @Composable
@@ -249,7 +276,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
 
     /** Start failure: a plain sentence claiming no cause, details folded, Try again and Report bug. */
     @Composable
-    private fun Failed(detail: String) {
+    private fun Failed(detail: String, outOfSpace: Boolean) {
         val retrying = remember { mutableStateOf(false) }
         val showDetails = remember { mutableStateOf(false) }
         // Report bug shows what the report holds, with the log lines optional, before anything public opens.
@@ -263,7 +290,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             Text("YouCoded couldn’t start its assistant", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
             Spacer(Modifier.height(12.dp))
             Text(
-                "Something went wrong while starting up. Your chats and files are safe. Trying again often fixes it; if it keeps happening, send us a report.",
+                if (outOfSpace) "Your phone is out of storage space. Free some space, then try again. Your chats and files are safe."
+                else "Something went wrong while starting up. Your chats and files are safe. Trying again often fixes it; if it keeps happening, send us a report.",
                 style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(16.dp))
@@ -300,9 +328,9 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
 
     /** The end of the backend's log, cut to what fits in a link (GitHub rejects very long ones): what a report would carry. */
     private fun startupLogLines(detail: String): List<String> {
-        var lines = runCatching {
-            java.io.File(RuntimeInstaller(applicationContext).userData, "backend.log").readLines().takeLast(40)
-        }.getOrElse { listOf(detail) }.ifEmpty { listOf(detail) }.map { it.take(400) }
+        val dir = RuntimeInstaller(applicationContext).userData
+        fun tail(name: String) = runCatching { java.io.File(dir, name).readLines() }.getOrDefault(emptyList())
+        var lines = BackendLog.report(tail(BackendLog.PREVIOUS), tail(BackendLog.CURRENT)).ifEmpty { listOf(detail) }.map { it.take(400) }
         while (Uri.encode(lines.joinToString("\n")).length > 5500 && lines.size > 1) lines = lines.drop(1)
         return lines
     }
@@ -351,7 +379,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             private set
     }
 
-    override fun onStart() { super.onStart(); visible = true }
+    override fun onStart() { super.onStart(); visible = true; nudgeShared() }
     override fun onStop() { visible = false; super.onStop() }
 
     override fun onDestroy() {

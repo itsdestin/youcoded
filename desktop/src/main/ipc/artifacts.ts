@@ -16,7 +16,7 @@ import { listProjects, removeProject } from '../artifacts/central-index';
 import { listProjectsIndex } from '../artifacts/projects-index';
 import { invalidateDiscoveryCache } from '../artifacts/project-file-discovery';
 import { ensureProject, ensureProjectCoalesced, applyGitTreatmentCoalesced } from '../artifacts/project-manager';
-import { sweepStaleTmp } from '../artifacts/cas-write';
+import { sweepStaleTmp, renameReplacing } from '../artifacts/cas-write';
 import { watchProject, unwatchProject, dropSubscriber, noteOwnWrite, invalidateSidecarIdCache } from '../artifacts/project-watcher';
 import { authorizeArtifactWrite } from '../artifacts/write-authorization';
 import { importFile } from '../artifacts/import-file';
@@ -351,11 +351,14 @@ export const artifactsChannels: MainChannelDef[] = [
       const before = await recordFile(projectRoot, artifactId);
       const result = await renameArtifact(projectRoot, artifactId, newName);
       invalidateSidecarIdCache(projectRoot); // watcher path-to-id map is stale
-      // Its earlier versions are kept by path, so they move with it.
-      if (result.ok && result.newPath && before.ok) {
-        await getFileVersions()?.move(before.fullPath, path.join(path.dirname(before.fullPath), path.basename(result.newPath)));
+      if (result.ok) {
+        invalidateDiscoveryCache(projectRoot); // or the project's file list keeps the old name
+        // Its earlier versions are kept by path, so they move with it.
+        if (result.newPath && before.ok) {
+          await getFileVersions()?.move(before.fullPath, path.join(path.dirname(before.fullPath), path.basename(result.newPath)));
+        }
+        sendChanged(ctx, { projectRoot, artifactId, kind: 'rename', by: 'user' });
       }
-      if (result.ok) sendChanged(ctx, { projectRoot, artifactId, kind: 'rename', by: 'user' });
       return result;
     },
   }),
@@ -401,7 +404,7 @@ export const artifactsChannels: MainChannelDef[] = [
         const origMode = await fs.promises.stat(realPath).then((s) => s.mode & 0o7777).catch(() => null); // benign: no original file yet, keep default mode
         await fs.promises.writeFile(tmpPath, newContent, 'utf8');
         if (origMode !== null) await fs.promises.chmod(tmpPath, origMode);
-        await fs.promises.rename(tmpPath, realPath);
+        await renameReplacing(tmpPath, realPath);
       } catch (e) {
         try { await fs.promises.unlink(tmpPath); } catch { /* already gone */ }
         throw e;
@@ -410,14 +413,20 @@ export const artifactsChannels: MainChannelDef[] = [
 
       if (artifact) {
         invalidateSidecarIdCache(projectRoot);
-        await appendVersion(projectRoot, projectId, projectName, {
-          path: artifact.path,
-          kind: artifact.kind,
-          absolutePath: artifact.absolutePath,
-          sessionId,
-          type: 'edit',
-          author: 'user',
-        });
+        // The file is already written: a history that cannot be updated must not report the save as
+        // failed, or the next Save is refused as a conflict with the user's own text.
+        try {
+          await appendVersion(projectRoot, projectId, projectName, {
+            path: artifact.path,
+            kind: artifact.kind,
+            absolutePath: artifact.absolutePath,
+            sessionId,
+            type: 'edit',
+            author: 'user',
+          });
+        } catch (e) {
+          console.warn('[artifacts] saved, but the file history could not be updated:', e);
+        }
       } else {
         // No sidecar write for discovered files: editing must not create a .youcoded/ folder.
         invalidateDiscoveryCache(projectRoot);

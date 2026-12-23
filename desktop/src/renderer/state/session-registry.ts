@@ -23,7 +23,8 @@ export function matchPermissionMode(mode?: string | null): PermissionMode | 'unk
   return PERMISSION_MODES.includes(mode as PermissionMode) ? (mode as PermissionMode) : 'unknown';
 }
 
-export const NATIVE_MODES: NativePermissionMode[] = ['ask', 'auto-edit', 'full-auto'];
+// In the chip's cycling order. Plan sits before Full auto, so reaching it never passes Full auto's warning.
+export const NATIVE_MODES: NativePermissionMode[] = ['ask', 'auto-edit', 'plan', 'full-auto'];
 
 export interface SessionRegistryState {
   sessions: any[];

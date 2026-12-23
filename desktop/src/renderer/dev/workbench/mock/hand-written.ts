@@ -45,9 +45,13 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // So the context panel has file text without a filesystem.
   'native.sessionContextText', 'native.onSessionContext',
   'fs.readHead', 'fs.findFiles', 'fs.savePastedText',
+  // Your assistants, held in memory.
+  'assistants.list', 'assistants.save', 'assistants.remove',
   // Specialists, served as fixtures.
   'specialists.list', 'specialists.getDelegatedModels', 'specialists.setDelegatedModel',
   'specialists.steer', 'specialists.interrupt', 'on.specialistEvent',
+  'mcp.list', 'mcp.check', 'mcp.save', 'mcp.setEnabled', 'mcp.remove', 'mcp.signIn', 'mcp.cancelSignIn',
+  'mcp.signOut', 'mcp.signInStatus',
   'linkedAgents.list', 'linkedAgents.setEnabled', 'linkedAgents.add', 'linkedAgents.remove',
   'specialists.read', 'specialists.save', 'specialists.delete',
   // Voice prompting.
@@ -111,7 +115,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'appearance.set', 'appearance.broadcast', 'appearance.onSync',
   // The slash-command list the "/" drawer shows (the real lists, so a native chat's missing Claude Code commands can be photographed).
   'commands.list',
-  'skills.listMarketplace', 'skills.list', 'skills.getFavorites', 'skills.setFavorite', 'skills.getFeatured',
+  'skills.listMarketplace', 'skills.list', 'skills.getFavorites', 'skills.setFavorite', 'skills.getFeatured', 'skills.updates', 'skills.getLists', 'skills.setList', 'skills.createOwn',
   'marketplace.getPackages', 'theme.marketplace',
   // Marketplace integrations (fixtures/marketplace/integrations.ts).
   'integrations.list', 'integrations.status', 'integrations.install', 'integrations.connect', 'integrations.uninstall',

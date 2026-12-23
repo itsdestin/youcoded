@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { CommentCard } from './CommentCard';
 import { CommentsPaneFrame } from './CommentsPaneFrame';
-import { EmptyState } from '../ui/states';
+import { EmptyState, ErrorState } from '../ui/states';
 import { useDocComments, type DocComment } from '../../state/doc-comments-store';
 import { dispatchRefHover, jumpToRef, type ComposeRef } from '../context-menu/compose-ref';
 // A card's lines come from the live anchoring pass, not the comment's creation-time line numbers.
@@ -27,7 +27,7 @@ function linesRef(c: DocComment, path: string, resolved: Map<string, ResolvedLin
 export function CodeCommentsRail({ path, projectRoot }: Props) {
   const {
     comments, focusId, showResolved, setCommentText, commitDraft, addReply, resolveComment, reopenComment, removeComment,
-    editComment, editReply, deleteComment, deleteReply,
+    editComment, editReply, deleteComment, deleteReply, loadError, reload,
   } = useDocComments(path, projectRoot);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Must stay memoized: it feeds `useCodeCommentAnchors`'s effect deps, and a new array every
@@ -51,7 +51,8 @@ export function CodeCommentsRail({ path, projectRoot }: Props) {
       {/* pb-28: room to scroll the last card up past the floating Ask Your
           Assistant button. */}
       <div data-comments-list className="flex flex-col gap-2 p-2 pb-28">
-        {ordered.length === 0 && (
+        {loadError && <ErrorState message={loadError} onRetry={reload} />}
+        {ordered.length === 0 && !loadError && (
           <EmptyState message="No comments on this file yet." variant="inline" />
         )}
         {ordered.map((c) => {

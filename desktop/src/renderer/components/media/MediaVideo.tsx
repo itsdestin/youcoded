@@ -12,6 +12,7 @@ import { BugReportPopup } from '../development/BugReportPopup';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { useMediaJob } from '../../state/media-jobs-store';
 import { useMediaFile } from './media-file';
+import { LoadFailed } from './MediaFileBox';
 import { SERVICE_NAMES } from './media-result';
 import { formatUsd } from './media-copy';
 import { shortMakerName } from '../../../shared/media-names';
@@ -91,6 +92,7 @@ function Finished({ sessionId, mediaId }: { sessionId: string; mediaId: string }
   const narrow = useNarrowViewport();
   const open = useOpenButtons(sessionId, mediaId);
   if (load.state === 'loading') return <div role="status" aria-label="Loading the video" className={`${BOX} h-20 animate-pulse`} />;
+  if (load.state === 'failed') return <LoadFailed what="video" onRetry={load.retry} />;
   if (load.state === 'gone') return <div className={`${BOX} px-3 py-2 text-xs text-fg-muted`}>This video isn’t on this computer</div>;
   const { info, src } = load.media;
   if (info.jobState === 'making') return <Making sessionId={sessionId} mediaId={mediaId} />;

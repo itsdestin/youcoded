@@ -97,7 +97,20 @@
     {"file": "plugin-installer.ts", "fn": "sweepStaleUpgradeDirs", "call": "fs.existsSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
     {"file": "plugin-installer.ts", "fn": "sweepStaleUpgradeDirs", "call": "fs.renameSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
     {"file": "plugin-installer.ts", "fn": "installPlugin", "call": "fs.renameSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
-    {"file": "theme-marketplace-provider.ts", "fn": "ThemeMarketplaceProvider.installTheme", "call": "fs.existsSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"}
+    {"file": "theme-marketplace-provider.ts", "fn": "ThemeMarketplaceProvider.installTheme", "call": "fs.existsSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-installer.ts", "fn": "trimStaging", "call": "fs.rmSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-own.ts", "fn": "copyAsOwnPlugin", "call": "fs.existsSync", "count": 3, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-own.ts", "fn": "copyAsOwnPlugin", "call": "fs.rmSync", "count": 4, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-own.ts", "fn": "copyAsOwnPlugin", "call": "fs.readFileSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-own.ts", "fn": "copyAsOwnPlugin", "call": "fs.mkdirSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-own.ts", "fn": "copyAsOwnPlugin", "call": "fs.writeFileSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-own.ts", "fn": "copyAsOwnPlugin", "call": "fs.renameSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-parts.ts", "fn": "keepOnlyParts", "call": "fs.existsSync", "count": 3, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-parts.ts", "fn": "keepOnlyParts", "call": "fs.readdirSync", "count": 2, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-parts.ts", "fn": "keepOnlyParts", "call": "fs.rmSync", "count": 2, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-parts.ts", "fn": "keepOnlyParts", "call": "fs.readFileSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "plugin-parts.ts", "fn": "keepOnlyParts", "call": "fs.writeFileSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
+    {"file": "skill-provider.ts", "fn": "LocalSkillProvider.uninstall", "call": "fs.existsSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"}
   ],
   "unreviewed-hot-path-candidate": [
     {"file": "analytics-service.ts", "fn": "readState", "call": "fs.readFileSync", "count": 1},

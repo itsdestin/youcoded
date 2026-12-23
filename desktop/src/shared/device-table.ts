@@ -73,6 +73,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'openrouter-sign-in', name: 'Sign in with OpenRouter', group: 'Accounts and sign-in',
     channels: ['openrouter:'], apis: [], capability: 'openExternal', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: true,
     note: 'Same reason as ChatGPT: the sign-in opens the device\'s own browser.' },
+  { id: 'connection-sign-in', name: 'Sign in to a tool connection', group: 'Accounts and sign-in',
+    channels: ['mcp:sign-in'], apis: [], capability: 'openExternal', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
+    note: 'The sign-in page opens on the computer running YouCoded. The phone app shows only that connections are added on a computer.' },
   { id: 'antigravity-sign-in', name: 'Sign in to Antigravity, or sign it out', group: 'Accounts and sign-in',
     channels: ['antigravity:'], apis: ['antigravity'], capability: 'openExternal', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'The Google page opens on the computer running YouCoded. Antigravity does not run on the phone app yet, so that cell is a judgement.' },
@@ -133,6 +136,12 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'pages-folder', name: 'Choose the folder a page may use', group: 'Chat, files and projects',
     channels: ['pages:choose-folder', 'pages:set-folder'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'Uses the computer\'s own folder chooser, and the folder is on the computer. The phone-app cell is a guess: not tried on a phone.' },
+
+  // ── Your own assistants ────────────────────────────────────────────────────────────────────────────────────────────
+  { id: 'own-assistants', name: 'Make, change and delete your own assistants', group: 'Setup and settings',
+    channels: ['assistants:save', 'assistants:remove'], apis: [], capability: 'projectWrites',
+    doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'The files live on the computer or phone that made them; a paired phone or browser lists and picks them only. Not tried on a phone.' },
 
   // ── Voice ─────────────────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'edit-specialists', name: 'Create, change or delete your own specialists (helpers)', group: 'Setup and settings',
@@ -225,7 +234,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['network:check'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell has not been tried on a phone.' },
   { id: 'skills-install', name: 'Install or remove skills', group: 'Setup and settings',
-    channels: ['skills:install', 'skills:uninstall', 'skills:update'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
+    channels: ['skills:install', 'skills:uninstall', 'skills:update', 'skills:updates', 'skills:get-lists', 'skills:set-list', 'skills:create-own'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
     note: 'Today a paired browser CAN do this. Whether it should is open (review item R-5, question D-3); this row records what is true now.' },
   { id: 'marketplace-refresh', name: 'Refresh the skill store and read a skill\'s files', group: 'Setup and settings',
     channels: ['marketplace:read-component'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,

@@ -6,6 +6,7 @@ import type { HarnessSessionOpts } from './harness-session';
 import type { NativeTool } from './tools/types';
 import { syncBrowserTools } from './tools/browser';
 import { syncMediaTools } from './tools/media';
+import { syncPlanTool } from './tools/exit-plan';
 import { syncDocumentTool } from './tools/make-document';
 import { syncNotifyTool } from './tools/notify-user';
 import { syncLinkedAgentTool } from './tools/linked-agent';
@@ -30,7 +31,7 @@ export class SessionTools {
 
   // `opts` is the session's own object (setMcpServers replaces a field); `profile` is read live.
   constructor(private opts: HarnessSessionOpts, private profile: () => CapabilityProfile) {
-    this.byName = new Map((opts.tools ?? []).map((t) => [t.name, t]));
+    this.byName = new Map((opts.tools ?? []).filter((t) => !opts.blockedTools?.has(t.name)).map((t) => [t.name, t]));
   }
 
   // Re-sync on next build.
@@ -73,7 +74,7 @@ export class SessionTools {
 
   // Whole servers in registry order, stopping at the first over budget.
   private syncMcpTools(): void {
-    const rawServers = this.opts.mcpServers;
+    const rawServers = this.opts.noConnectedServices ? undefined : this.opts.mcpServers;
     const budget = this.profile().mcpToolBudgetTokens;
     // Compare rawServers: a fresh `[]` default never equals itself.
     if (this.mcpSyncedFor && this.mcpSyncedFor.budget === budget && this.mcpSyncedFor.servers === rawServers) return;
@@ -115,6 +116,9 @@ export class SessionTools {
     // An assistant that may not write files may not make documents either.
     syncDocumentTool(this.byName, !!this.opts.toolServices?.documents && fullSession && this.byName.has('Write'));
     this.syncMcpTools();
+    syncPlanTool(this.byName, !this.opts.isSpecialistChild && !!this.opts.plan?.active());
+    // Last, so nothing added above survives being switched off. A tool that is not here cannot be called either.
+    for (const name of this.opts.blockedTools ?? []) this.byName.delete(name);
     // Small models get shorter wording.
     const simplified = this.profile().maxToolPresentation === 'simplified';
     const out: Record<string, any> = {};

@@ -178,6 +178,14 @@ describe('VoiceButton card — a download that failed (R3-6, R12)', () => {
     expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
   });
 
+  it('says a full disk in the card itself, not only under Details', () => {
+    const full = 'There is not enough free space on this computer for the voice. About 1.2 GB is needed.';
+    renderCard({ readiness: NEEDS, error: full });
+    expect(screen.getByText(full)).toBeInTheDocument();
+    expect(screen.queryByText("The voice download didn't finish.")).toBeNull();
+    expect(screen.queryByRole('button', { name: /Details/ })).toBeNull();
+  });
+
   it('is NOT the "Voice stopped" card — that one is for a mic that was open and died', () => {
     renderCard({ readiness: NEEDS, error: REASON });
     expect(screen.queryByText('Voice stopped')).not.toBeInTheDocument();

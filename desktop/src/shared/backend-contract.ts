@@ -4,6 +4,7 @@
 // are type-only, so nothing crosses the process boundary.
 
 import type { VoiceBridge, VoiceVocabularyBridge } from './voice-types';
+import type { McpBridge, McpChannelTypes } from './mcp-types';
 import type { ClaudeControlRequest, ClaudeControlResult } from './claude-control-types';
 import type { PagesBridge } from './pages-types';
 import type { AutomationsBridge } from './automation-types';
@@ -79,6 +80,10 @@ export const IPC = {
   SKILLS_PUBLISH: 'skills:publish',
   SKILLS_GET_CURATED_DEFAULTS: 'skills:get-curated-defaults',
   SKILLS_GET_FEATURED: 'skills:get-featured',
+  SKILLS_UPDATES: 'skills:updates',
+  SKILLS_GET_LISTS: 'skills:get-lists',
+  SKILLS_SET_LIST: 'skills:set-list',
+  SKILLS_CREATE_OWN: 'skills:create-own',
   INTEGRATIONS_LIST: 'integrations:list',
   INTEGRATIONS_INSTALL: 'integrations:install',
   INTEGRATIONS_UNINSTALL: 'integrations:uninstall',
@@ -160,6 +165,7 @@ export const IPC = {
   SESSION_NAMING_TITLE: 'session-naming:title',   // (sessionId, fallback) -> { title, manual }
   SESSION_NAMING_RENAME: 'session-naming:rename', // (sessionId, title)
   SESSION_WORKFLOW_STOP: 'session:workflow-stop', // { sessionId, name? } -> WorkflowStopResult | { ok:false, reason:'busy'|'unreachable' }
+  SESSION_LIMIT_RESUME: 'session:limit-resume', // { sessionId, action: 'arm'|'cancel'|'continue' } -> { ok }
   SESSION_PEER_TITLES: 'session:peer-titles',     // () -> { [Claude Code's session code or uds address]: your title }
   SESSION_GET_META: 'session:get-meta', // (sessionId) → { tags, note, supported }
   // The per-install "open at last shutdown" list. Desktop-only: Android always answers []/{ok:true}.
@@ -488,6 +494,16 @@ export const IPC = {
   CHATGPT_CANCEL_SIGN_IN: 'chatgpt:cancel-sign-in',
   CHATGPT_SIGN_OUT: 'chatgpt:sign-out',
   // Sign in with OpenRouter: status → OpenRouterSignInStatus; sign-in / cancel → boolean or a THROWN sentence.
+  // Tool connections (main/ipc/mcp.ts). Saved keys are never answered back.
+  MCP_LIST: 'mcp:list',
+  MCP_CHECK: 'mcp:check',
+  MCP_SAVE: 'mcp:save',
+  MCP_SET_ENABLED: 'mcp:set-enabled',
+  MCP_REMOVE: 'mcp:remove',
+  MCP_SIGN_IN: 'mcp:sign-in',
+  MCP_CANCEL_SIGN_IN: 'mcp:cancel-sign-in',
+  MCP_SIGN_OUT: 'mcp:sign-out',
+  MCP_SIGN_IN_STATUS: 'mcp:sign-in-status',
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
@@ -612,6 +628,10 @@ export const IPC = {
   SPECIALISTS_SAVE: 'specialists:save',
   SPECIALISTS_DELETE: 'specialists:delete',
   SPECIALISTS_EVENT: 'specialists:event',
+  // The person's own assistants (main/harness/preset-store.ts). Phones may list them; save and remove are desktopOnly.
+  ASSISTANTS_LIST: 'assistants:list',
+  ASSISTANTS_SAVE: 'assistants:save',
+  ASSISTANTS_REMOVE: 'assistants:remove',
   // Outside agents (Settings → Specialists → Other agents). The computer's own window only.
   LINKED_AGENTS_LIST: 'linked-agents:list',
   LINKED_AGENTS_SET_ENABLED: 'linked-agents:set-enabled',
@@ -895,7 +915,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
  *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
  *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
  *  when it moves into the table. */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes, McpChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -984,6 +1004,8 @@ interface SessionBridge {
   peerTitles(): Promise<Record<string, string>>;
   /** Stops one running workflow by driving Claude Code's /workflows screen on the computer. */
   stopWorkflow(sessionId: string, name?: string): Promise<import('./workflow-stop-driver').WorkflowStopResult>;
+  /** "Continue when my limit resets": press, cancel, or send now once the reset was missed (main/limit-resume.ts). */
+  limitResume(sessionId: string, action: import('./session-live-types').LimitResumeAction): Promise<{ ok: boolean }>;
   /** Hand an open's pushes (`before` / `after`) to the same listeners a live push reaches. */
   play(pushes: Array<{ type: string; payload: unknown }>): void;
   /** The computer asks this screen to fill a conversation again (its first fill never completed). */
@@ -1086,6 +1108,7 @@ type Ask<N extends keyof ChannelTypes> = ChannelTypes[N]['request'];
 type Push<T> = (cb: (payload: T) => void) => () => void;
 
 interface ClaudeApi {
+  assistants: Shared['assistants'];
   commands: Shared['commands'];
   integrations: Shared['integrations'];
   model: Shared['model'];
@@ -1116,6 +1139,7 @@ interface ClaudeApi {
   antigravity: Shared['antigravity'] & { signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean>; signOut: () => Promise<boolean> };
   claudeCode: Shared['claudeCode'] & { signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean> };
   chatgpt: { supported: boolean; status: () => Promise<import('./chatgpt-types').ChatGptAccountStatus>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean>; signOut: () => Promise<boolean> };
+  mcp: McpBridge;
   openrouter: { supported: boolean; status: () => Promise<any>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean> };
   zoom: { zoomIn: () => Promise<number>; zoomOut: () => Promise<number>; reset: () => Promise<number>; get: () => Promise<number> };
   getPlatform: () => Promise<'darwin' | 'win32' | 'linux' | 'android'>;
@@ -1399,7 +1423,7 @@ interface ClaudeApi {
     setContextSize: (sessionId: string, mode: import('./context-preferences').ContextMode, summarize?: boolean) => Promise<import('./types').NativeContextSizeResult>;
     setEffort: (sessionId: string, effort: import('./reasoning-types').ChatEffort) => Promise<import('./types').NativeEffortResult>;
     // Per-session permission mode. The returned (applied) mode is authoritative.
-    setPermissionMode: (sessionId: string, mode: 'ask' | 'auto-edit' | 'full-auto') => Promise<'ask' | 'auto-edit' | 'full-auto'>;
+    setPermissionMode: (sessionId: string, mode: 'ask' | 'auto-edit' | 'plan' | 'full-auto') => Promise<'ask' | 'auto-edit' | 'plan' | 'full-auto'>;
     // Push: a session's mode was seeded or changed anywhere. Returns unsubscribe.
     onPermissionMode?: (cb: (e: { sessionId: string; mode: string }) => void) => () => void;
     getContextPreferences: () => Promise<import('./context-preferences').ContextPreferences>;
