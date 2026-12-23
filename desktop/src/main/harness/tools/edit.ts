@@ -98,6 +98,13 @@ export function preserveFormat(original: string, edited: string): string {
   return out;
 }
 
+/** Keeps what is about to be replaced, so the person can put it back. A failure never stops the write. */
+export async function keepBefore(ctx: ToolContext, abs: string, before: Buffer, after: string): Promise<void> {
+  if (!ctx.services?.fileVersions || before.equals(Buffer.from(after, 'utf8'))) return;
+  await ctx.services.fileVersions.keep(abs, before, ctx.sessionId)
+    .catch((e) => log('WARN', 'FileVersions', 'keeping a copy failed', { error: String(e) }));
+}
+
 // ── Normalised fallback for "old_string not found" ────────────────────────
 // Small models loop on "not found" over curly quotes, Unicode dashes, NBSPs or
 // trailing spaces. Both sides are folded the same way; a match counts only if it
@@ -256,6 +263,7 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
       const edited = lfBody.slice(0, span.start) + args.new_string + lfBody.slice(span.end);
       if (edited === lfBody) return nothingChanged(args.file_path);
       const final = preserveFormat(original, edited);
+      await keepBefore(ctx, abs, originalBuf, final);
       await fs.promises.writeFile(abs, final);
       ctx.readRegistry.set(canonical, fingerprintOf(final)); // our own write stays "read"
       return { text: `Edited ${args.file_path}. ${NORMALISED_MATCH_NOTE}`, structuredPatch: await diffHunks(lfBody, edited, args.file_path) };
@@ -274,6 +282,7 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
     // A no-op edit (identical output) says so in the text and skips the write.
     if (edited === lfBody) return nothingChanged(args.file_path);
     const final = preserveFormat(original, edited);
+    await keepBefore(ctx, abs, originalBuf, final);
     await fs.promises.writeFile(abs, final);
     ctx.readRegistry.set(canonical, fingerprintOf(final)); // our own write stays "read"
     // WHY compared after the write: it can take seconds, and nothing may change the file between the check and the write.
