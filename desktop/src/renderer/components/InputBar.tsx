@@ -1530,6 +1530,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             // picked slightly different break points — every subsequent line's
             // offset compounded, so the caret drift got worse the longer the
             // message. Both layers now use overflow-wrap: break-word.
+            data-chat={sessionId}
             className="input-bar-textarea scroll-mask-source scrollbar-none relative block w-full bg-transparent text-sm text-transparent placeholder-fg-muted outline-none disabled:opacity-50 resize-none leading-snug p-0 m-0 align-middle break-words"
           />
           </div>

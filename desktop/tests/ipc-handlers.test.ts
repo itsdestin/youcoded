@@ -1491,6 +1491,25 @@ describe('Welcome back tracking hooks', () => {
     expect(store.untrack).toHaveBeenCalledWith('desktop-c1');
   });
 
+  it('closing a crashed chat removes it from every screen, and a phone is told how to resume it', async () => {
+    const ipc = { handle: vi.fn(), on: vi.fn() };
+    const manager: any = {
+      createSession: vi.fn(), getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []),
+      destroySession: vi.fn(() => false), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+    };
+    const remote: any = new Proxy({} as Record<string, any>, {
+      get: (made, key: string) => (key === 'then' ? undefined : (made[key] ??= vi.fn())),
+    });
+    const window = mainWindow();
+    registerWithRuntime(registerIpcHandlers, ipc as any, manager, window, skillProvider(),
+      undefined as any, undefined, undefined, remote);
+    for (const [event, listener] of manager.on.mock.calls) if (event === 'session-exit') listener('desktop-c9', 1);
+    window.webContents.send.mockClear();
+    await findChannel('session:destroy')!.handler({ sessionId: 'desktop-c9' }, { door: 'remote', runtime: null, broadcast: () => {} } as any);
+    expect(window.webContents.send).toHaveBeenCalledWith('session:destroyed', 'desktop-c9', 0);
+    expect(remote.announceClosed).toHaveBeenCalledWith('desktop-c9');
+  });
+
   it('the first user-message transcript event tracks a brand-new session, once', async () => {
     const { TranscriptWatcher } = await import('../src/main/transcript-watcher');
     const listeners: Record<string, Array<(...args: any[]) => void>> = {};
