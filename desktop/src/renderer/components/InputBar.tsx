@@ -88,7 +88,7 @@ export interface InputBarHandle {
   /** Empties a "/" search after its command was picked from the list. Anything else in the box, and attached files, stay. */
   clearSlashSearch: () => void;
   // Queue edits check the live draft before taking ownership; initialInput is one-shot.
-  /** True when the composer currently holds a non-empty (trimmed) draft. */
+  /** True when the composer holds typed words or attached files. */
   hasDraft: () => boolean;
   /** Take focus after the user switched session — only when that is safe (see the method). */
   focusAfterSwitch: () => void;
@@ -381,7 +381,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     },
     clearSlashSearch: () => { if (textValue.current.startsWith('/')) setText(''); },
     // Read the LIVE DOM value, not the `text` closure (as send()'s currentText does): stale closure.
-    hasDraft: () => (inputRef.current?.value ?? text).trim().length > 0,
+    hasDraft: () => (inputRef.current?.value ?? text).trim().length > 0 || filesValue.current.length > 0,
     // See hooks/use-focus-composer-after-switch.ts. Each refusal below is a case where taking focus would
     // surprise: touch (raises the keyboard), narrow screen, a dialog on top, an unusable box, or focus in
     // another field or editor. Focus on the pill just clicked, or on nothing, is replaced. No layout read.

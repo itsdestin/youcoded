@@ -27,6 +27,7 @@ export const commandRefused = (command: string): string => didntGoThrough(comman
 
 /** A queued message action the computer did not confirm. */
 export const QUEUE_ACTION_UNSURE = cantTell('that change to your queued message went through', 'Check the chat before trying again.');
+export const CANCEL_TOO_LATE = 'Already sending — too late to cancel.';
 
 // ---- Stop ----
 const STOP_AGAIN = 'If Claude is still working, press Stop again.';

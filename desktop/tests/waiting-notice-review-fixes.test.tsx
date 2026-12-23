@@ -40,21 +40,30 @@ describe('F1 — Try again on a skill notice clears the notice once the skill ru
 describe('F4 — a native chat\'s queue actions that are not confirmed use the shared sentence and the strip', () => {
   afterEach(() => { clearChatNotice('s2'); delete (window as any).claude; vi.restoreAllMocks(); });
   const make = (toast = vi.fn()) => ({ toast, actions: createConversationQueueActions({ provider: () => 'native', composer: () => null, session: () => ({ queuedMessages: [] } as never), dispatch: vi.fn(), toast }) });
-  it('Cancel after the message already started sending', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('Cancel after the message already started sending says so, in the strip', async () => {
     (window as any).claude = { native: { queueRemove: vi.fn(async () => false) } };
     const { toast, actions } = make();
     await actions.cancel('s2', 'q1');
     expect(toast).not.toHaveBeenCalled();
-    expect(getChatNotice('s2')?.text).toBe(QUEUE_ACTION_UNSURE);
+    expect(getChatNotice('s2')?.text).toBe('Already sending — too late to cancel.');
   });
-  it('Send now that is not confirmed', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('Send now on a message already going out says nothing', async () => {
     (window as any).claude = { native: { queueSendNow: vi.fn(async () => false) } };
     const { toast, actions } = make();
     await actions.sendNow('s2', 'q1');
     expect(toast).not.toHaveBeenCalled();
-    expect(getChatNotice('s2')?.text).toBe(QUEUE_ACTION_UNSURE);
+    expect(getChatNotice('s2')).toBeUndefined();
+  });
+  it('a call that fails says the change is not confirmed, for Cancel and Send now', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const lost = vi.fn(async () => { throw new Error('timed out'); });
+    (window as any).claude = { native: { queueRemove: lost, queueSendNow: lost } };
+    for (const press of ['cancel', 'sendNow'] as const) {
+      const { actions } = make();
+      await actions[press]('s2', 'q1');
+      expect(getChatNotice('s2')?.text).toBe(QUEUE_ACTION_UNSURE);
+      clearChatNotice('s2');
+    }
   });
 });
 
