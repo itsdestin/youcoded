@@ -77,9 +77,6 @@ export interface InputBarHandle {
   fillQueuedDraftIfCurrent: (before: import('../state/queued-edit-actions').QueueDraftSnapshot, text: string, files: string[]) => boolean;
   /** Empties a "/" search after its command was picked from the list. Anything else in the box, and attached files, stay. */
   clearSlashSearch: () => void;
-  // Queue edits check the live draft before taking ownership; initialInput is one-shot.
-  /** True when the composer currently holds a non-empty (trimmed) draft. */
-  hasDraft: () => boolean;
   /** Take focus after the user switched session — only when that is safe (see the method). */
   focusAfterSwitch: () => void;
   /** Read the unsent draft before a pending tab is rebound to an admitted writer. */
@@ -91,7 +88,7 @@ export interface InputBarHandle {
   returnToDraft: (sessionId: string, text: string, files: string[]) => void;
   /** Add what another app shared, after anything already typed there. No focus: a phone would raise its keyboard. */
   addShared: (sessionId: string, text: string, files: string[]) => void;
-  /** Replace and focus; caller must check hasDraft() first. `files` (sent-form text then) come back as chips. */
+  /** Replace and focus; caller must check queueDraftSnapshot() first. `files` (sent-form text then) come back as chips. */
   fillDraft: (text: string, files?: string[]) => void;
 }
 
@@ -392,8 +389,6 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       return true;
     },
     clearSlashSearch: () => { if (textValue.current.startsWith('/')) setText(''); },
-    // Read the LIVE DOM value, not the `text` closure (as send()'s currentText does): stale closure.
-    hasDraft: () => (inputRef.current?.value ?? text).trim().length > 0,
     // See hooks/use-focus-composer-after-switch.ts. Each refusal below is a case where taking focus would
     // surprise: touch (raises the keyboard), narrow screen, a dialog on top, an unusable box, or focus in
     // another field or editor. Focus on the pill just clicked, or on nothing, is replaced. No layout read.

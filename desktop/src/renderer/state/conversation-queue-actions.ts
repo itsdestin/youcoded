@@ -53,10 +53,15 @@ export function createConversationQueueActions(o: Options) {
   edit: async (sid: string,id: string,text: string) => {
    if(refusedWhileDisconnected())return;
    if(o.provider(sid)==='native'){
-    if(o.composer()?.hasDraft()){o.toast('Finish or clear your current draft first.');return;}
+    // Words or files, in this chat's box: the queued ones must not join a half-written message.
+    const before=o.composer()?.queueDraftSnapshot();
+    if(before&&(before.sessionId!==sid||!before.empty)){o.toast('Finish or clear your current draft first.');return;}
     // The strip's text has file paths joined in front: split them so files return as chips.
     const draft=nativeQueuedDraft(text,o.session(sid)?.queuedMessages.find(q=>q.queueId===id)?.attachments);
     const ok=await removeNative(sid,id);if(ok===null)return;if(!ok){o.toast('Already sending — too late to edit.');return;}
+    // The answer can be slow: another chat shown or new typing by now means merging into this chat's own draft.
+    const now=o.composer()?.queueDraftSnapshot();
+    if(now&&(now.sessionId!==sid||!now.empty)){o.composer()?.returnToDraft(sid,draft.paths.length?draft.text:text,draft.paths);return;}
     if(draft.paths.length)o.composer()?.fillDraft(draft.text,draft.paths);else o.composer()?.fillDraft(text);return;
    }
    const item=o.session(sid)?.queuedMessages.find(q=>q.queueId===id);
