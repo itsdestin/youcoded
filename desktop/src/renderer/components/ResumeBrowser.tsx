@@ -1520,7 +1520,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           // max-sm: a phone may use the screen minus a scrim margin. Preview mode needs a DEFINITE height: with
           // only max-height a flex-1 child does not grow in Chromium, and the transcript column must scroll inside.
           className={`w-full pointer-events-auto flex flex-col ${previewOn
-            ? 'max-w-[1000px] h-[76vh]'
+            ? 'max-w-250 h-[76vh]'
             : 'max-w-md max-h-[70vh] max-sm:max-h-[calc(100dvh-3rem)]'}`}
           style={{ position: 'relative', zIndex: 'auto' }}
           onClick={(e) => e.stopPropagation()}
