@@ -475,8 +475,8 @@ export class ProviderRegistry {
 
   /** The cheapest real call per type. NEVER throws: the panel relies on { ok, message }. */
   async testConnection(id: string, candidateKey?: string): Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked';
-    /** Custom endpoints only, when it answered: how many models it lists (null = not a model list). */
-    models?: number | null }> {
+    /** Custom endpoints only, when it answered: how many models it lists (null = not a model list), or the HTTP status. */
+    models?: number | null; status?: number }> {
     // Everything, including the file read and injected engine calls, stays inside the try
     // so nothing throws past the contract.
     let p: ProviderConfig | undefined;
@@ -578,14 +578,15 @@ export class ProviderRegistry {
       }
       // Google answers a wrong key with 400, not 401.
       const badGoogleKey = p.type === 'google' && res.status === 400 && (await res.text().catch(() => '')).includes('API_KEY_INVALID'); // benign: an unreadable body falls through to the status line
+      const answered = p.type === 'openai-compatible' ? { status: res.status } : {};
       if (res.status === 401 || res.status === 403 || badGoogleKey) {
-        return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}) };
+        return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}), ...answered };
       }
       // Rate limit or outage: says nothing about the key, so setup keeps it (as for no answer at all). Not recorded.
       if ((usedKey || typed) && (res.status === 408 || res.status === 429 || res.status >= 500)) {
         return { ok: false, message: 'The service did not answer properly. Try again in a moment.', verdict: 'unchecked' };
       }
-      return { ok: false, message: `The provider responded with HTTP ${res.status}.` };
+      return { ok: false, message: `The provider responded with HTTP ${res.status}.`, ...answered };
     } catch (e: any) {
       // Never throw. Only a check that sent a saved key counts as "unchecked"; recordCheck never
       // lets that overwrite a real answer.

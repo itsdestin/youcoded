@@ -49,7 +49,7 @@ export interface FirstRunNativeDeps {
     upsert(input: { type: any; label: string; baseUrl?: string; enabled: boolean }): Promise<string>;
     setKey(id: string, key: string): Promise<void>;
     remove(id: string): Promise<void>;
-    testConnection(id: string, candidateKey?: string): Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked'; models?: number | null }>;
+    testConnection(id: string, candidateKey?: string): Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked'; models?: number | null; status?: number }>;
   };
   engine: { installed(): boolean; install(): Promise<unknown> };
   models: {
@@ -163,6 +163,11 @@ export async function setupIsUsable(io: {
   return (await io.detectAuth()).installed;
 }
 
+
+/** An address with no path of its own, like http://localhost:11434. */
+function isBareAddress(url: string): boolean {
+  try { return new URL(url).pathname === '/'; } catch { return false; } // benign: not an address, tried as typed
+}
 
 export class FirstRunManager extends EventEmitter {
   private state: FirstRunState;
@@ -653,37 +658,53 @@ export class FirstRunManager extends EventEmitter {
     }
   }
 
-  /** Add the app as an OpenAI-compatible provider and check it answers. A provider that never
-   *  answered is removed again, so a typo leaves no dead entry in Settings. */
+  /** Add the app as an OpenAI-compatible provider and check it lists a model. A provider that did not
+   *  pass is removed again, so a typo leaves no dead entry in Settings. */
   async handleConnectLocalApp(baseUrl: string, name: string, deps: FirstRunNativeDeps): Promise<{ ok: boolean; message?: string }> {
-    const url = String(baseUrl ?? '').trim();
+    const url = String(baseUrl ?? '').trim().replace(/\/+$/, '');
     const label = /^https?:\/\//i.test(name) ? 'Local endpoint' : name;
     let id: string | null = null;
     let created = false;
+    const drop = async () => { if (id && created) await deps.providers.remove(id).catch(() => { /* best effort */ }); };
     this.startWay();
     this.noteSetupChoice('local');
     try {
-      const existing = (await deps.providers.list()).find((p) => p.type === 'openai-compatible' && p.baseUrl === url);
-      if (existing) id = existing.id;
-      else { id = await deps.providers.upsert({ type: 'openai-compatible', label, baseUrl: url, enabled: true }); created = true; }
-      const check = await deps.providers.testConnection(id);
-      if (!check.ok) {
-        if (created) await deps.providers.remove(id).catch(() => { /* best effort */ });
-        this.noteSetupFailure('localnoanswer');
-        return { ok: false, message: `Couldn't connect to ${label}: ${check.message}` };
+      const saved = await deps.providers.list();
+      // Why it failed, across both addresses: an app with no models says more than a wrong page beside it.
+      let noModels = false;
+      let notAModelService = false;
+      let refused = '';
+      let unanswered = '';
+      // Ollama prints its address without /v1, which is where its models are: a bare address is tried both ways.
+      for (const address of isBareAddress(url) ? [url, `${url}/v1`] : [url]) {
+        const existing = saved.find((p) => p.type === 'openai-compatible' && p.baseUrl === address);
+        created = !existing;
+        id = existing?.id ?? await deps.providers.upsert({ type: 'openai-compatible', label, baseUrl: address, enabled: true });
+        const check = await deps.providers.testConnection(id);
+        // An app with nothing downloaded still answers, and finishing there leaves setup with nothing to talk to.
+        if (check.ok && check.models !== 0 && check.models !== null) {
+          log('INFO', 'first-run', 'Connected to a local model app', { label });
+          this.finishNativeSetup({ authMode: 'local', setupProvider: id });
+          return { ok: true };
+        }
+        await drop();
+        if (check.ok && check.models === 0) noModels = true;
+        else if (check.status === 401 || check.status === 403) refused = check.message;
+        else if (check.ok || check.status) notAModelService = true;
+        else { unanswered = check.message; break; } // nothing there: the other path is the same place
       }
-      // An app with nothing downloaded still answers; finishing there leaves setup with nothing to talk to.
-      if (check.models === 0 || check.models === null) {
-        if (created) await deps.providers.remove(id).catch(() => { /* best effort */ });
-        this.noteSetupFailure('localnomodels');
-        const app = label === 'Local endpoint' ? null : label;
-        return { ok: false, message: `${app ?? 'The app at that address'} is running but has no models. Download one in ${app ?? 'it'}, then connect again.` };
-      }
-      log('INFO', 'first-run', 'Connected to a local model app', { label });
-      this.finishNativeSetup({ authMode: 'local', setupProvider: id });
-      return { ok: true };
+      this.noteSetupFailure(noModels ? 'localnomodels' : 'localnoanswer');
+      const app = label === 'Local endpoint' ? null : label;
+      return {
+        ok: false,
+        message: noModels
+          ? `${app ?? 'The app at that address'} is running but has no models. Download one in ${app ?? 'it'}, then connect again.`
+          : !refused && notAModelService
+            ? `Something answered at ${url}, but it is not a model service. Check the address.`
+            : `Couldn't connect to ${label}: ${refused || unanswered}`,
+      };
     } catch (err) {
-      if (id && created) await deps.providers.remove(id).catch(() => { /* best effort */ });
+      await drop();
       const detail = err instanceof Error ? err.message : String(err);
       this.noteSetupFailure('localerror');
       return { ok: false, message: `Couldn't connect to ${label}: ${detail}` };

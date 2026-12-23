@@ -47,6 +47,7 @@ function serve(pages: Record<string, unknown>) {
 }
 const connect = (url: string, name = url) => fr.handleConnectLocalApp(url, name, { providers } as any);
 const saved = async () => (await providers.list()).filter((p) => p.type === 'openai-compatible').map((p) => p.baseUrl);
+const ONE = { object: 'list', data: [{ id: 'llama3' }] };
 
 describe('a local model app with no models', () => {
   it.each([[{ object: 'list', data: null }], [{ object: 'list', data: [] }]])('does not finish setup (%j)', async (body) => {
@@ -65,3 +66,38 @@ describe('a local model app with no models', () => {
   });
 });
 
+describe('an address typed without /v1', () => {
+  it('is saved with it, when that is where the models are (Ollama)', async () => {
+    serve({ 'http://localhost:11434/v1/models': ONE });
+    expect(await connect('http://localhost:11434/')).toEqual({ ok: true });
+    expect(await saved()).toEqual(['http://localhost:11434/v1']);
+    expect(fr.getState().currentStep).toBe('COMPLETE');
+  });
+
+  it('is not accepted just because an unknown path answered 200', async () => {
+    serve({ 'http://localhost:1234/models': { error: 'Unexpected endpoint' }, 'http://localhost:1234/v1/models': ONE });
+    expect(await connect('http://localhost:1234')).toEqual({ ok: true });
+    expect(await saved()).toEqual(['http://localhost:1234/v1']);
+  });
+
+  it('is kept as typed when the models are there', async () => {
+    serve({ 'http://localhost:9000/models': [{ id: 'm' }] });
+    expect(await connect('http://localhost:9000')).toEqual({ ok: true });
+    expect(await saved()).toEqual(['http://localhost:9000']);
+  });
+
+  it('says it is not a model service when something else answers', async () => {
+    serve({});
+    expect(await connect('http://localhost:3000')).toEqual({
+      ok: false, message: 'Something answered at http://localhost:3000, but it is not a model service. Check the address.',
+    });
+    expect(await saved()).toEqual([]);
+  });
+
+  it('says nothing answered when nothing does', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
+    expect((await connect('http://localhost:5555')).message)
+      .toBe("Couldn't connect to Local endpoint: Could not reach Local endpoint: nothing answered.");
+    expect(await saved()).toEqual([]);
+  });
+});
