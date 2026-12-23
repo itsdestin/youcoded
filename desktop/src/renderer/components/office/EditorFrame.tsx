@@ -25,6 +25,13 @@ export type OfficeCommand = 'undo' | 'redo' | 'bold' | 'italic' | 'underline' | 
 export type OfficeCommandState = Partial<Record<OfficeCommand, { on: boolean; enabled: boolean }>>;
 /** Text formatting at the caret, as a phone's editor page reports it (office-phone-door.ts). */
 export interface OfficeFormat {
+  kind?: 'word' | 'cell' | 'slide';
+  /** Sheets: shown names by index, and the open one. */
+  sheets?: { i: number; name: string }[]; sheet?: number;
+  /** Excel's own number-format category (0 General, 1 Number, 4 Currency, 5 Date, 8 Percent). */
+  number?: number; fill?: string | null; wrap?: boolean; merged?: boolean;
+  /** Slides, counted from 0. */
+  slides?: number; slide?: number;
   size?: number; font?: string; style?: string; strike?: boolean;
   /** 1 superscript, 2 subscript. */
   baseline?: number;
@@ -120,6 +127,10 @@ function officeBridge(): OfficeBridge | undefined {
 // at 100% UI scale. Explicit size because an iframe does not stretch between inset edges.
 const SLIM_OVERSCAN: React.CSSProperties = { top: '-1.125rem', left: 0, width: 'calc(100% + 0.875rem)', height: 'calc(100% + 2rem)' };
 /** Paper: also crops most of the strip the editor keeps beside the page, so text gets that width. */
+/** A phone's sheet: nothing cropped at the top, where the formula line is. */
+const SHEET_OVERSCAN: React.CSSProperties = { ...SLIM_OVERSCAN, top: 0, height: 'calc(100% + 0.875rem)' };
+/** A phone's slide: the editor's own side margins cropped, so the slide nearly fills the width. */
+const SLIDE_OVERSCAN: React.CSSProperties = { ...SLIM_OVERSCAN, left: '-0.75rem', width: 'calc(100% + 2.375rem)' };
 const PAPER_OVERSCAN: React.CSSProperties = { ...SLIM_OVERSCAN, left: '-1.25rem', width: 'calc(100% + 3.375rem)' };
 
 export function stripExt(name: string): string {
@@ -133,8 +144,8 @@ interface EditorFrameProps {
   /** Slim mode: which commands are on / available, for the host's bar. */
   onCommandState?: (s: OfficeCommandState) => void;
   onFormat?: (f: OfficeFormat) => void;
-  /** The page fills the pane edge to edge, with no paper outline (a phone's Word file). */
-  paper?: boolean;
+  /** A phone. A Word page fills the pane edge to edge with no paper outline; a sheet shows its formula line. */
+  phone?: boolean;
   /** Photo-only mark once the document is drawn. */
   screen?: string;
   /** The tab was closed: save what is unsaved, then call onClosed (at most 5 s later). */
@@ -161,9 +172,10 @@ const isSaveCmd = (cmd: string) => cmd === 'save_file';
 const isSaveAsCmd = (cmd: string) => cmd === 'save_dialog' || cmd === 'save_file_as';
 
 export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(function EditorFrame(
-  { file, hidden = false, slim = false, onCommandState, onFormat, paper = false, screen, closing = false, onClosed, onCloseFailed, onSwitchTo }, handleRef,
+  { file, hidden = false, slim = false, onCommandState, onFormat, phone = false, screen, closing = false, onClosed, onCloseFailed, onSwitchTo }, handleRef,
 ) {
   const ref = useRef<HTMLIFrameElement>(null);
+  const paper = phone && file.kind === 'document';
   // 'unavailable': this host refuses Office outright (remote, phone) — a fact, not a failure.
   const [phase, setPhase] = useState<'starting' | 'open' | 'failed' | 'unavailable'>('starting');
   const phaseRef = useRef(phase);
@@ -886,14 +898,15 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals"
       // select-none: a select-all on the app page would tint the whole editor box blue.
       className={`absolute border-0 select-none ${slim ? '' : 'inset-0 w-full h-full'} ${phase === 'open' ? '' : 'invisible'}`}
-      style={slim ? (paper ? PAPER_OVERSCAN : SLIM_OVERSCAN) : undefined}
+      style={slim ? (paper ? PAPER_OVERSCAN : !phone ? SLIM_OVERSCAN : file.kind === 'spreadsheet' ? SHEET_OVERSCAN : SLIDE_OVERSCAN) : undefined}
       // Inert while a copy is written: the overlay alone left the frame reachable by Tab.
       inert={copying}
     />
   );
 
   return (
-    <div className="absolute inset-0 overflow-hidden" hidden={hidden}>
+    // clip, not hidden: focusing the typing box scrolls a hidden-overflow frame and cuts off the editor's top.
+    <div className="absolute inset-0 overflow-clip" hidden={hidden}>
       {phase === 'open' && !hidden && screen && (!wantsPanel || panelShown) && <ScreenMark name={screen} />}
       {slim ? editorIframe : (
         // The Office page draws the editor as one rounded card. The border only once the document

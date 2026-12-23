@@ -86,7 +86,7 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
           ))}
         </span>, slots.head)}
       {slots?.bar && createPortal(
-        <PhoneFormatBar state={state} format={file.kind === 'document' ? format : null} groups={groups.slice(1)}
+        <PhoneFormatBar state={state} format={format} groups={groups.slice(1)}
           command={(c) => frame.current?.command(c)} send={(op, v) => frame.current?.format(op, v)} focusEditor={() => frame.current?.focus()} />, slots.bar)}
       {!slots && <div className="h-10 shrink-0 flex border-b border-edge-dim bg-panel">
       <div role="toolbar" aria-label="Formatting" className="scroll-mask scroll-mask--chips flex-1 min-w-0 flex items-center gap-1 px-2 select-none overflow-x-auto">
@@ -143,7 +143,7 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
           slim
           onCommandState={setState}
           onFormat={setFormat}
-          paper={!!slots && file.kind === 'document'}
+          phone={!!slots}
           screen={artifactId ? `chat/files/edit/${artifactId}` : undefined}
           onSwitchTo={(p, folder) => { setCopyPath(p); markCopied(p, folder); }}
         />

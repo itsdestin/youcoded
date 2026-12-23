@@ -33,6 +33,7 @@ import { downloadFile } from '../../artifact-views/download-file';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 import { usePhoneLayout } from '../../../hooks/use-phone-layout';
 import { PhoneFilePage } from '../PhoneFilePage';
+import { officeFileFor } from '../../office/office-files';
 import { Button } from '../../ui';
 
 // Internal files are relative to the project.
@@ -1096,6 +1097,15 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     setSaving(true);
     try { return (await viewRef.current?.saveEdit()) ?? true; } finally { setSaving(false); }
   };
+  // Slides have no reading view here, so on a phone the file IS the editor: opening it edits, saving leaves it.
+  const slides = phone && editState.isEditable && !!editState.autosaves && officeFileFor(absPath).kind === 'presentation';
+  const slidesStarted = useRef<string | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (!slides || editState.editing || slidesStarted.current === artifact.id) return;
+    slidesStarted.current = artifact.id;
+    viewRef.current?.startEdit();
+  }, [slides, editState.editing, artifact.id]);
   const viewer = (
     <ActiveArtifactView
       ref={viewRef}
@@ -1120,25 +1130,25 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     const { editing } = editState;
     // An Office file saves on the way out and stays if that fails; other files ask, as everywhere.
     const back = () => {
-      if (editing && editState.autosaves) { if (!saving) void save().then((ok) => { if (ok) handleClose(); }); return; }
+      if (editing && editState.autosaves) { if (!saving) { setLeaving(true); void save().then((ok) => { if (ok) handleClose(); else setLeaving(false); }); } return; }
       handleClose();
     };
     return (
       <PhoneFilePage
         title={filename}
-        editing={editing}
+        editing={editing || leaving}
         onBack={back}
         onClose={() => guardUnsaved(() => dispatch({ type: 'PROJECT_VIEW_CLOSED' }))}
-        tools={editing ? (
-          <Button variant="primary" size="sm" className="solid-accent text-xs gap-1.5" disabled={saving} onClick={() => { void save(); }}>
+        tools={editing || leaving ? (
+          <Button variant="primary" size="sm" className="solid-accent text-xs gap-1.5" disabled={saving || leaving} onClick={() => { if (slides) back(); else void save(); }}>
             <SaveIcon size={13} />
-            {saving ? 'Saving…' : 'Save'}
+            {saving || leaving ? 'Saving…' : 'Save'}
           </Button>
         ) : isRemoteMode() ? (
           <Button variant="ghost" size="icon" aria-label="Download" onClick={handleDownload}><DownloadIcon size={16} /></Button>
         ) : null}
-        floating={!editing && (
-          <div className="absolute right-3.5 bottom-3.5 z-20 flex items-center gap-2 pointer-events-none">
+        floating={!editing && !leaving && (
+          <div className={`absolute right-3.5 z-20 ${/\.(xlsx?|ods|csv)$/i.test(filename) ? 'bottom-12' : 'bottom-3.5'} flex items-center gap-2 pointer-events-none`}>
             {commentsState?.available && (
               <Button variant="raised" size="lg" className="gap-2 shadow-lg pointer-events-auto" aria-pressed={commentsState.active} onClick={() => viewRef.current?.toggleComments()}>
                 <ChatIcon className="w-4 h-4" />
@@ -1156,7 +1166,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
         )}
       >
         {unsavedDialog}
-        <div className="h-full min-h-0">{viewer}</div>
+        <div className={`h-full min-h-0 ${leaving && !editing ? 'invisible' : ''}`}>{viewer}</div>
       </PhoneFilePage>
     );
   }
