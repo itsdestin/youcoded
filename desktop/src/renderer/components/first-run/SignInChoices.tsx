@@ -28,11 +28,11 @@ interface Group {
 
 /** Unknown counts as "not signed in": pressing finds out. */
 function antigravityWay(state: AgyAccountStatus['state'], installHere: boolean): Group['ways'][number] {
-  if (state === 'signed-in') return { id: 'antigravity', label: 'Use Antigravity', note: 'Signed in with your Google account' };
+  if (state === 'signed-in') return { id: 'antigravity', label: 'Use Antigravity', note: 'Signed in with your Google account. Uses your Gemini plan.' };
   // Same "Log in with" words when not installed: the press installs first. A link to Google
   // only where YouCoded has no installer.
-  if (state === 'not-installed') return installHere ? { id: 'antigravity', label: 'Log in with Google Antigravity' } : { id: 'antigravity', label: 'Install Antigravity', note: "Antigravity isn't installed, or can't be run. Install it from Google, then log in here." };
-  return { id: 'antigravity', label: 'Log in with Google Antigravity' };
+  if (state === 'not-installed') return installHere ? { id: 'antigravity', label: 'Log in with Google Antigravity', note: 'Uses your Gemini plan.' } : { id: 'antigravity', label: 'Install Antigravity', note: "Antigravity isn't installed, or can't be run. Install it from Google, then log in here. Uses your Gemini plan." };
+  return { id: 'antigravity', label: 'Log in with Google Antigravity', note: 'Uses your Gemini plan.' };
 }
 
 // Every fact must be checkable by the user; promise nothing about what a company does with

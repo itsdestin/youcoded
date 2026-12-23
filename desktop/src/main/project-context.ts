@@ -104,7 +104,10 @@ async function discoverContextGroups(projectPath: string): Promise<ContextGroup[
 export async function listContext(projectPath: string, opts?: { refusePrivate?: boolean }): Promise<ContextGroup[]> {
   const groups = await discoverContextGroups(projectPath);
   await Promise.all(groups.flatMap((g) => g.files).map((f) => enrichContextFile(f, opts)));
-  for (const g of groups) if (g.scope === 'global' && g.files.length === 0) g.createPath = everyProjectInstructionsPath();
+  const everyChat = canonicalize(everyProjectInstructionsPath(), null);
+  for (const g of groups) {
+    if (g.scope === 'global' && !g.files.some((f) => canonicalize(f.absolutePath, null) === everyChat)) g.createPath = everyProjectInstructionsPath();
+  }
   return groups;
 }
 
