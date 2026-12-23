@@ -34,6 +34,40 @@ function DispatchCapture() {
   return null;
 }
 
+describe('InputBar — something shared in from another phone app', () => {
+  beforeEach(() => {
+    (global as any).ResizeObserver = NoopResizeObserver;
+    (window as any).claude = {
+      native: { supported: true, send: vi.fn() },
+      session: { sendInput: vi.fn() },
+      skills: {
+        list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]),
+        getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]),
+      },
+    };
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it('lands after what was typed, with its file attached, and is not sent', () => {
+    const ref = React.createRef<InputBarHandle>();
+    render(<ChatProvider><SkillProvider><InputBar ref={ref} sessionId="sess-share" provider="native" /></SkillProvider></ChatProvider>);
+    const box = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'what is this' } });
+    act(() => ref.current!.addShared('sess-share', 'https://example.com/a', ['/data/x/photo.jpg']));
+    expect(box.value).toBe('what is this\n\nhttps://example.com/a');
+    expect(ref.current!.readDraftPayload().attachments).toEqual(['/data/x/photo.jpg']);
+    expect((window as any).claude.native.send).not.toHaveBeenCalled();
+  });
+
+  it("goes to a chat that is not on screen without touching this one's box", () => {
+    const ref = React.createRef<InputBarHandle>();
+    render(<ChatProvider><SkillProvider><InputBar ref={ref} sessionId="sess-share" provider="native" /></SkillProvider></ChatProvider>);
+    act(() => ref.current!.addShared('sess-other', 'words', []));
+    expect((screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement).value).toBe('');
+    expect(ref.current!.readDraftPayload('sess-other').text).toBe('words');
+  });
+});
+
 describe('InputBar — context-menu image paste', () => {
   const saveClipboardImage = vi.fn<() => Promise<string | null>>();
 
@@ -97,6 +131,21 @@ describe('InputBar — context-menu image paste', () => {
     fireEvent.drop(container, { dataTransfer: { types: ['Files'], files: [file] } });
     expect(pathForFile).toHaveBeenCalledWith(file);
     expect(await screen.findByRole('button', { name: 'Remove report.pdf' })).toBeInTheDocument();
+  });
+
+  // WHY: in a browser a picture dragged from the conversation also reports "Files"; letting it go must not attach it again.
+  it('ignores something dragged from within the app itself, and takes outside files again afterwards', () => {
+    const box = renderComposer();
+    const container = box.closest('.input-bar-container') as HTMLElement;
+    const picture = document.body.appendChild(document.createElement('img'));
+    const file = Object.assign(new File(['x'], 'shown.png'), { path: '/tmp/shown.png' });
+    fireEvent.dragStart(picture);
+    fireEvent.drop(container, { dataTransfer: { types: ['Files'], files: [file] } });
+    expect(screen.queryByRole('button', { name: 'Remove shown.png' })).toBeNull();
+    fireEvent.dragEnd(picture);
+    fireEvent.drop(container, { dataTransfer: { types: ['Files'], files: [file] } });
+    expect(screen.getByRole('button', { name: 'Remove shown.png' })).toBeInTheDocument();
+    picture.remove();
   });
 
   it('still reads File.path when there is no preload bridge (remote/Android)', async () => {
@@ -724,6 +773,12 @@ describe('InputBar — InputBarHandle hasDraft/fillDraft (Task 11)', () => {
     expect(ref.current!.hasDraft()).toBe(true);
   });
 
+  it('hasDraft() counts an attached file with no words', () => {
+    const ref = renderWithRef();
+    act(() => { ref.current!.returnToDraft('sess-1', '', ['/home/u/report.pdf']); });
+    expect(ref.current!.hasDraft()).toBe(true);
+  });
+
   it('fillDraft() replaces the composer content and focuses it', () => {
     const ref = renderWithRef();
     const textarea = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
@@ -886,6 +941,28 @@ describe('InputBar — voice prompting (T9)', () => {
 
     emit({ type: 'partial', committed: 'tell him yes.', tail: '' });
     expect(textarea.value).toBe('Reply to Sam: tell him yes.');
+  });
+
+  it('switching chats ends dictation: the other chat keeps its own words and this one keeps what was heard', async () => {
+    const box = (id: string) => <ChatProvider><SkillProvider><InputBar sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+    const view = render(box('voice-b'));
+    const textarea = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "B's unsent words" } });
+    view.rerender(box('voice-a'));
+    fireEvent.change(textarea, { target: { value: 'Draft A' } });
+    await waitFor(() => screen.getByRole('button', { name: 'Speak your message' }));
+    await startListening();
+    emit({ type: 'partial', committed: 'spoken', tail: 'words' });
+    expect(textarea.value).toBe('Draft A spoken words');
+
+    view.rerender(box('voice-b'));
+    expect(voiceBridge.cancel).toHaveBeenCalledTimes(1);
+    emit({ type: 'partial', committed: 'spoken words and more', tail: '' });
+    emit({ type: 'final', text: 'spoken words and more' });
+    expect(textarea.value).toBe("B's unsent words");
+
+    view.rerender(box('voice-a'));
+    expect(textarea.value).toBe('Draft A spoken words');
   });
 
   it('typing while the mic is open ends dictation and keeps every word already in the box', async () => {

@@ -7,7 +7,7 @@ import { isContextOverflow, ContextCannotFitError } from '../providers/context-o
 import { capResultAndSave } from './tool-result-room';
 import { imageTooLarge, manyImageEdgeLimit } from '../providers/image-too-large';
 import { attemptWasCostly } from './retry-cost';
-import { classifyFailure, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, longWaitLine, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
+import { classifyFailure, isToolsRefusal, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, longWaitLine, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
 import { checkInternet as realCheckInternet } from '../network-check';
 import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress, retryWithoutThinkingOptions, THOUGHT_BUT_NO_ANSWER_TEXT, type StepOptions } from './truncation-recovery';
 import { judgeToolCall } from './tool-loop-guard';
@@ -44,6 +44,7 @@ import { bashGrantOptions, type GrantScope } from '../../shared/bash-grant-shape
 import { folderRulesFor, isFileEditTool, permissionToolName } from '../../shared/edit-grants';
 import { getShell } from './tools/bash';
 import type { NativeTool, ServedRead, ToolContext, ToolResultPayload, ToolServices } from './tools/types';
+import { EXIT_PLAN_TOOL, PLAN_ALREADY_OFF, planOutcome } from './tools/exit-plan';
 import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards';
 import { outsideCommentsVerdict } from './tools/doc-comments-tools';
 import { judgeCommand } from './tools/command-judgement';
@@ -57,7 +58,7 @@ import { collapseOversizedImageParts, collapseLargestImageParts, fitHistoryToIma
 
 // Tools whose permission subject is not a path (a command, skill id or consent key), so the path guard and path rules
 // must not read it as one.
-const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task',
+const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task', 'AskAgent',
   // A query or URL is not a path: canonicalized, a URL ending in a credential-like name was hard-denied.
   'WebSearch', 'WebFetch']);
 
@@ -130,7 +131,7 @@ import { parseToolArgs } from './tool-args';
 import { PermissionCallbackFailure, permissionCallback, finalizeRemainingCalls, unexpectedToolThrowResult } from './tool-group-finalization';
 import { appendUserHistory, claimBusyMessage, supersedeToolGroup, userMessageData, type UserPart, type ModelAttachment } from './busy-message-boundary';
 import type { AskRequest, AskDecision } from './permission-broker';
-import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits } from './capability-profile';
+import { rememberNoTools, CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits, toolOutputScale } from './capability-profile';
 import { adaptForWire, encodeImagesForWire } from './wire-adapter';
 import { LocalPrewarm } from './local-prewarm';
 import { StepStreams, STALL_RETRY, validParallelToolCall } from './step-stream';
@@ -177,11 +178,17 @@ export interface HarnessSessionOpts {
   spendPause?: () => number | null;
   /** Absent = plain chat with no tool plumbing. */
   tools?: NativeTool[];
+  /** Tool names a person's own assistant switched off: never offered and never runnable. */
+  blockedTools?: ReadonlySet<string>;
+  /** Attach no tools from connected (MCP) services. */
+  noConnectedServices?: boolean;
   /** Synchronous claim; `restore` returns it if the append fails. No await between. */
   takeReadyBusyMessage?: () => ({ id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore?: () => void } | undefined);
   /** Pure permission decision for (tool, subject) — the configured layers
    *  (preset/mode/deny-list/remembered). Absent → every gated tool asks. */
   decide?: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => Promise<PermissionDecision>;
+  /** Plan mode, for a root chat: whether it is on, and leaving it when the person approves the plan. */
+  plan?: { active: () => boolean; approve: () => void };
   /** Set ONLY for an automation's run (main/automations): its `decide` compares every file's real location
    *  against the folders that automation was given, so a change outside the work folder is NOT turned
    *  into a forced question first. Credential and secret paths are still refused above that point, and
@@ -219,6 +226,8 @@ export interface HarnessSessionOpts {
   /** Path-indexed project rules; absent = no injection. */
   triggers?: TriggerIndex;
   mcpServers?: ReadyServer[];
+  /** A page's own chat (pages-finish step 3): it keeps the page tools even on a small model. */
+  pageChat?: boolean;
   /** Second gate against helpers hiring helpers: createChild also leaves Task out of their tools. */
   isSpecialistChild?: boolean;
   /** A helper reads the sites its parent chat already approved. */
@@ -263,7 +272,7 @@ interface StepResult {
   measuredUsage?: StepUsage;
   /** Both totals are known. */
   completeMeasuredUsage?: boolean;
-  finishReason: string | undefined; interrupted: boolean;
+  finishReason: string | undefined; rawFinishReason?: string; interrupted: boolean;
   /** So the turn loop can tell the capture what became of the attempt. */
   attempt: AttemptId;
   /** The SDK's assistant messages (Responses models only). */
@@ -286,12 +295,17 @@ interface StepResult {
   reasoningSigned?: boolean;
 }
 
-function mapStopReason(finishReason: string | undefined): string {
+const NO_TOOLS_NOTE = 'This model has no tools here: you cannot read or change files, run commands or search. Answer in text, and say so if asked to do one of those.';
+
+function mapStopReason(finishReason: string | undefined, raw: string | undefined): string {
   switch (finishReason) {
     case 'stop': return 'end_turn';
     case 'length': return 'max_tokens';
     case 'content-filter': return 'refusal';
-    default: return finishReason ?? 'unknown';
+    // Some servers end a complete answer with their own word (an empty step is caught before this). With NO word at
+    // all the stream closed before the provider said it was done (OpenAI and Anthropic raise no error): half an answer.
+    case 'other': case 'unknown': case undefined: return raw ? 'end_turn' : 'error';
+    default: return finishReason;
   }
 }
 
@@ -756,7 +770,11 @@ export class HarnessSession extends EventEmitter {
     this.emitEvent('subagent-usage', data);
   }
 
-  private get systemText(): string { return this.opts.systemPrompt ?? this.opts.harness.systemPrompt; }
+  private get systemText(): string {
+    const text = this.opts.systemPrompt ?? this.opts.harness.systemPrompt;
+    // The prompt is never reassembled, so one written for tools needs telling; else the model pretends to use them.
+    return this.profile.supportsTools ? text : `${text}\n\n${NO_TOOLS_NOTE}`;
+  }
 
   private requestSizingIdentity(): string {
     // Never mix a measured count with another model's or tool set's.
@@ -875,14 +893,15 @@ export class HarnessSession extends EventEmitter {
 
   /** What the context panel shows. buildAiTools() is called for its sync, or a fresh session reports stale tools. No
    *  skill bodies. */
-  contextInventory(): { toolNames: string[]; droppedMcpServers: string[]; skills: Array<{ id: string; description: string; scope?: 'global' | 'project' }>; skillsOffered: boolean; promptParts: Array<{ id: string; label: string; text: string }>; systemPrompt: string; presetName: string; injectionBudgetTokens: number } {
+  contextInventory(): { ruleFiles: ReadonlyArray<{ path: string; globs: string[] }>; toolNames: string[]; droppedMcpServers: string[]; skills: Array<{ id: string; description: string; scope?: 'global' | 'project' }>; skillsOffered: boolean; promptParts: Array<{ id: string; label: string; text: string }>; systemPrompt: string; presetName: string; injectionBudgetTokens: number } {
     this.buildAiTools();
     return {
+      ruleFiles: this.opts.triggers?.rules ?? [],
       promptParts: this.opts.promptParts ?? [],
       systemPrompt: this.systemText,
       presetName: this.opts.harness.name,
       injectionBudgetTokens: this.profile.injectionBudgetTokens,
-      toolNames: [...this.toolByName.keys()],
+      toolNames: this.profile.supportsTools ? [...this.toolByName.keys()] : [],
       droppedMcpServers: [...this.tools.dropped],
       skills: ((c) => c.list().map((sk) => ({ ...sk, scope: c.scopeOf?.(sk.id) })))(this.tools.scopedSkills()), // scope: the panel's Global/Project tabs sort on it
       // Small models get no Skill tool, though /name still works.
@@ -1380,6 +1399,8 @@ export class HarnessSession extends EventEmitter {
     else if (this.history.at(-1)?.role === 'assistant') { this.modelHistory.append(markAppGenerated({ role: 'user', content: CONTINUE_TURN_TEXT }), null); this.capture.mutated(); }
     this.abort = new AbortController();
     this.stream.startTurn();
+    // A continued turn has no user-message: without this the old error card sits there until the model's first output.
+    if (text === null) this.emitEvent('assistant-thinking', { turnStarted: true });
 
     const startedAt = Date.now();
     // These belong to one turn only.
@@ -1387,6 +1408,7 @@ export class HarnessSession extends EventEmitter {
     // Price and model fixed at turn start, so a mid-stream swap cannot re-price tokens already produced.
     const turnFree = this.opts.free;
     const turnModelId = this.binding.modelId;
+    const turnProviderType = this.profile.providerType;
     const turnContextLength = this.opts.contextLength;   // same reason: the gauge is for the window this turn ran in
     const meter = this.meter = new TurnUsageMeter(this.opts.pricing, turnFree);
     const turnPricing = this.opts.pricing; // WHY: per-step automation cost uses the same price the meter fixed for this turn
@@ -1442,7 +1464,8 @@ export class HarnessSession extends EventEmitter {
         this.continuationBinding = modelContinuationBinding;
       }
       this.dropForeignThinking(modelContinuationBinding, openAIContinuationBinding(model) !== undefined);
-      const aiTools = this.buildAiTools();       // {} when no tools → v0 chat path
+      let aiTools = this.buildAiTools();         // {} when no tools → v0 chat path
+      let toolsPlanning = !!this.opts.plan?.active();
 
       // Real input tokens drive the next compaction check.
       let lastInputTokens = 0;
@@ -1465,6 +1488,12 @@ export class HarnessSession extends EventEmitter {
             this.modelHistory.append({ role: 'user', content: `<steer>\n${s}\n</steer>` }, null);
             this.capture.mutated();   // history-only, exactly like an injection
           }
+        }
+        // Plan mode switched mid-reply: the plan tool comes or goes with the next request.
+        if (!!this.opts.plan?.active() !== toolsPlanning) {
+          toolsPlanning = !toolsPlanning;
+          aiTools = this.buildAiTools();
+          this.prefixMoved = true;
         }
         await this.maybeCompact(model, aiTools);
         // This request pays for any prefix move.
@@ -1514,6 +1543,16 @@ export class HarnessSession extends EventEmitter {
               capRetried = true;
               this.turnCapOverride = capFix.cap;
               log('INFO', 'HarnessSession', 'reply cap lowered after a provider refusal, retrying once', { sessionId: this.opts.sessionId, reason: capFix.reason, cap: capFix.cap });
+              continue;
+            }
+            // A model that cannot take tools (an Ollama or LM Studio model) refuses every request that offers them:
+            // ask again without, and stay that way. Self-limiting: the retry offers none.
+            if (replayable && Object.keys(aiTools).length > 0 && isToolsRefusal(err)) {
+              rememberNoTools(this.binding);
+              this.profile = { ...this.profile, supportsTools: false };
+              aiTools = this.buildAiTools();
+              this.prefixMoved = true;
+              this.emit('tools-refused');
               continue;
             }
             // Refused replayed thinking: drop it, remember the route, retry once.
@@ -1660,7 +1699,7 @@ export class HarnessSession extends EventEmitter {
             }
           }
           if (background) continue turnLoop;
-          stopReason = mapStopReason(step.finishReason);
+          stopReason = mapStopReason(step.finishReason, step.rawFinishReason);
           break;
         }
 
@@ -1857,7 +1896,9 @@ export class HarnessSession extends EventEmitter {
         const errorCode = sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
         const words = describeProviderError(failure);
         const text = sorted.code === 'long-wait' ? `${longWaitLine(sorted.retryAfterSec!)}\n${words}` : words;
-        this.emitEvent('session-error', { text, ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...meter.abandoned() });
+        // Who failed: the card must still name it after the person switches model.
+        this.emitEvent('session-error', { text, ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind,
+          model: turnModelId, ...(turnProviderType ? { providerType: turnProviderType } : {}), ...meter.abandoned() });
       }
     } finally {
       this._currentUsageProgress = null;
@@ -1984,6 +2025,7 @@ export class HarnessSession extends EventEmitter {
     const providerCostUsd = providerCostFromMetadata(providerMetadata);
     const servedBy = servedByFromMetadata(providerMetadata);
     const finishReason = await result.finishReason;
+    const rawFinishReason = await result.rawFinishReason;
     const reasoningTokens = usage?.outputTokenDetails?.reasoningTokens;
     // If the account changed mid-stream, its ids, ciphertext and calls are not reused.
     const acceptanceBinding = this.continuationKey(model);
@@ -2036,6 +2078,7 @@ export class HarnessSession extends EventEmitter {
       } } : {}),
       completeMeasuredUsage: usage?.inputTokens != null && usage?.outputTokens != null,
       finishReason,
+      rawFinishReason,
       interrupted: false,
       // Absent, not undefined: reporting steps are counted.
       ...(providerCostUsd === undefined ? {} : { providerCostUsd }),
@@ -2125,8 +2168,15 @@ export class HarnessSession extends EventEmitter {
     //     three times IS a doom loop and should still trip.
     if (tool.interactive) {
       if (!this.opts.askUser) return { text: `No user-interaction handler is wired for this session; ${call.toolName} cannot run. This is a configuration error.`, isError: true };
+      const isPlan = call.toolName === EXIT_PLAN_TOOL;
+      // Switched off by hand since the tool was offered: nothing left to approve.
+      if (isPlan && !this.opts.plan?.active()) return { text: PLAN_ALREADY_OFF };
       const d = await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: call.toolName, toolInput: call.input as any, denyListed: false }));
       if (d.behavior === 'canceled') return 'interrupted';
+      if (isPlan) {
+        const out = planOutcome(d, () => this.opts.plan?.approve());
+        return out.endTurn ? { kind: 'end-turn', payload: out.payload } : out.payload;
+      }
       // A HUMAN dismissal ENDS THE TURN: closing the card is the user taking the
       // turn back, not permission to guess. Still a real tool result so
       // call/result pairing holds — the loop stops right after recording it.
@@ -2204,9 +2254,12 @@ export class HarnessSession extends EventEmitter {
     }
     const isAdmin = adminVerdict?.kind === 'admin';
     // 4. Re-read configured rules (including mode-scoped admin consent) on every call.
-    const decidedBase: PermissionDecision = externalAsk
+    // A path outside the folder is always asked about, so rules are not read for it, except while
+    // planning: there the answer is a refusal, not a question.
+    const ruled: PermissionDecision = externalAsk && !this.opts.plan?.active()
       ? { action: 'ask', denyListed: false }
       : await permissionCallback(() => this.opts.decide?.(call.toolName, subject, { shellCwd: this.shellCwd ?? undefined, envChanged: this.shellEnv !== null && Object.keys(this.shellEnv).length > 0, work: judged?.work }) ?? Promise.resolve<PermissionDecision>({ action: 'ask', denyListed: false }));
+    const decidedBase: PermissionDecision = externalAsk && ruled.action !== 'deny' ? { action: 'ask', denyListed: false } : ruled;
     // Ask first, websites: a site already approved in this chat (here, or by the parent
     // chat for a helper) turns the first-visit ask into an allow. Only an ASK is
     // softened: a deny rule the person set for the site still denies.
@@ -2221,10 +2274,12 @@ export class HarnessSession extends EventEmitter {
     // deny-list-copy.ts) like any deny-list stop, instead of silently running.
     const decision: PermissionDecision = floorStop && configured.action !== 'deny'
       ? { action: 'ask', denyListed: true }
+      // A tool that always asks (handing work to an outside agent): no mode or saved rule allows it silently.
+      : tool.alwaysAsk && configured.action !== 'deny' ? { action: 'ask', denyListed: false }
       : configured;
     // A forced ask never consults stored rules, so "Always allow" could never
     // be honoured for it — the card hides the button and nothing is remembered.
-    const forcedAsk = externalAsk || floorStop !== undefined;
+    const forcedAsk = externalAsk || floorStop !== undefined || tool.alwaysAsk === true;
     // A deny may carry its own model-facing reason (PermissionDecision.message):
     // the specialist caps (child-permissions.ts) refuse with "not available to
     // this specialist" / "read-only charter", which tells the model what to do
@@ -2351,6 +2406,8 @@ export class HarnessSession extends EventEmitter {
       ...(this.opts.adminPasswordService ? { adminPasswordService: this.opts.adminPasswordService } : {}),
       todos: this.todos,
       supportsVision: this.profile.supportsVision,
+      ...(this.profile.providerType === 'local-engine' ? { localEngine: true } : {}),
+      outputScale: toolOutputScale(this.opts.contextLength ?? this.profile.assumedContextWindow),
       // WHY: Read prepares an over-limit picture against the SAME limits the
       // driver gates with, so its derivative is never refused downstream.
       imageLimits: this.imageLimits,
@@ -2375,15 +2432,16 @@ export class HarnessSession extends EventEmitter {
         // A refused thinking level: learn the accepted ones and re-run once.
         if (!this.abort?.signal.aborted && this.reasoningPolicy.noteRejection(err)) { retractAttempt?.(); continue; }
         const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays);
-        if (waitMs === null) throw err;
-        if (lastChance) throw err;
-        if (spent && !this.opts.free && attemptWasCostly(costForUsage({ ...spent, cacheReadTokens: 0, cacheCreationTokens: 0 }, this.opts.pricing))) lastChance = true;
-        // On a first network failure, ask whether the computer is offline before the retry ladder (not for local
-        // servers).
-        if (attempt === 0 && classifyFailure(err, this.profile.providerType).code === 'network'
+        const givingUp = waitMs === null || lastChance;
+        // On the first network failure, and again when giving up (the connection may have dropped since), ask whether
+        // the computer is offline: the card may not blame a provider for that, nor the connection for a provider (not
+        // for local servers).
+        if ((attempt === 0 || givingUp) && !this.abort?.signal.aborted && classifyFailure(err, this.profile.providerType).code === 'network'
           && !(await (this.opts.checkInternet ?? realCheckInternet)().catch(() => true))) {
           throw new NoInternetError(err);
         }
+        if (waitMs === null || lastChance) throw err;
+        if (spent && !this.opts.free && attemptWasCostly(costForUsage({ ...spent, cacheReadTokens: 0, cacheCreationTokens: 0 }, this.opts.pricing))) lastChance = true;
         // Erase the failed attempt first.
         retractAttempt?.();
         if (!this.opts.isSpecialistChild && waitMs >= 1000) this.emitEvent('assistant-thinking', { stallWarning: { retryInMs: waitMs, willRetry: true, reason: classifyFailure(err, this.profile.providerType).code } });

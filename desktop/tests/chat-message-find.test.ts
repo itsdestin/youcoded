@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { render, cleanup } from '@testing-library/react';
+import { render, renderHook, cleanup } from '@testing-library/react';
+import { useChatMessageFind } from '../src/renderer/hooks/use-chat-message-find';
 import MarkdownContent from '../src/renderer/components/MarkdownContent';
 import UserMessage from '../src/renderer/components/UserMessage';
 import AssistantTurnBubble from '../src/renderer/components/AssistantTurnBubble';
@@ -288,5 +289,31 @@ describe('chat message Find corpus', () => {
     expect(index.search('foo').map((hit) => hit.id)).toEqual(['second', 'second']);
     index.clear();
     expect(index.search('foo')).toEqual([]);
+  });
+  // The source index splits these differently from the drawn page; one such reply used to blank the whole search.
+  it.each([
+    ['nested list', '- needle one\n  - needle two'],
+    ['numbered list with sub-bullets', '1. needle one\n   - needle two\n2. three'],
+    ['loose list', '- needle one\n\n- needle two'],
+    ['two-paragraph item', '- needle one\n\n  needle two\n\n- three'],
+    ['code in an item', '- needle one\n\n  ```\n  needle two\n  ```'],
+    ['two-paragraph quote', '> needle one\n>\n> needle two'],
+    ['task list', '- [ ] needle one\n- [x] needle two'],
+    ['footnote', 'needle one[^1]\n\n[^1]: needle two'],
+    ['empty cell and image', '| needle | |\n|---|---|\n| ![x](y.png) | needle |'],
+    ['empty code block', 'needle one\n\n```\n```\n\nneedle two'],
+  ])('Find counts and reaches every match in a reply with a %s', async (_name, content) => {
+    const view = render(React.createElement('div', null, React.createElement('div', { 'data-entry-key': 'a' },
+      React.createElement('span', { 'data-message-find-body': 0 }, React.createElement(MarkdownContent, { content, sessionId: 'test', incremental: true })))));
+    const contentRef = { current: view.container as HTMLElement };
+    const state = { timeline: [{ kind: 'assistant-turn', turnId: 'a' }], assistantTurns: new Map([['a', { id: 'a', model: null, usage: null, stopReason: null, anthropicRequestId: null, segments: [{ type: 'text', content, messageId: 'm' }] }]]) } as any;
+    const row = view.container.querySelector<HTMLElement>('[data-entry-key]')!;
+    const { result } = renderHook(() => useChatMessageFind(state, true, contentRef, () => row, () => () => {}, () => {}, () => {}));
+    const signal = new AbortController().signal;
+    const found = await result.current.search('needle', signal);
+    expect(found?.pending).toBe(false);
+    expect(found?.hits).toHaveLength(resolveBodyRanges(row.querySelector<HTMLElement>('[data-message-find-body]')!, 'needle').length);
+    expect(found?.hits.length).toBeGreaterThanOrEqual(2);
+    for (const hit of found!.hits) expect((await result.current.resolve(hit as any, 'needle', signal))?.toString()).toBe('needle');
   });
 });

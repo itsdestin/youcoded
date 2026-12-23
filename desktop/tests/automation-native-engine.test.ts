@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync, existsSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { nativeEngine, toolNamesFor, wordAsk, type NativeEngineDeps } from '../src/main/automations/native-engine';
+import { nativeEngine, toolNamesFor, type NativeEngineDeps } from '../src/main/automations/native-engine';
+import { wordAsk } from '../src/main/automations/ask-words';
 import type { EngineRun } from '../src/main/automations/automation-runner';
 import type { StoredAutomation } from '../src/main/automations/automation-store';
 
@@ -114,8 +115,8 @@ describe('native engine', () => {
   });
 
   it('words a question for the person', () => {
-    expect(wordAsk({ sessionId: 's', toolName: 'Write', toolInput: { file_path: '/a/b.txt' }, denyListed: false })).toEqual({ action: 'Write a file', detail: '/a/b.txt' });
-    expect(wordAsk({ sessionId: 's', toolName: 'WebFetch', toolInput: { url: 'https://a.com/x' }, denyListed: false })).toEqual({ action: 'Visit a website', detail: 'https://a.com/x' });
+    expect(wordAsk('Write', { file_path: '/a/b.txt' })).toEqual({ action: 'Write a file', detail: '/a/b.txt' });
+    expect(wordAsk('WebFetch', { url: 'https://a.com/x' })).toEqual({ action: 'Visit a website', detail: 'https://a.com/x' });
   });
 
   /** A saved conversation: the instruction, one finished step, and one step the app closed in the middle of. */

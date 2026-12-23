@@ -8,7 +8,7 @@ import { ScreenMark, useScreenOpen } from '../shoot-mode';
 
 
 // The same rule main's catalog uses, so form and picker agree.
-import { sameEndpoint } from '../../shared/endpoint-address';
+import { sameEndpoint, completeAddress } from '../../shared/endpoint-address';
 import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
 
 function afterWrite<T>(value: T): T {
@@ -72,7 +72,7 @@ function stateWord(p: ProviderStatus): string {
 }
 
 // 'cloud' = API-key providers and remote custom endpoints; 'local' = endpoints on this computer.
-export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'local' }) {
+export default function ProvidersSection({ embedded, reloadKey }: { embedded: 'cloud' | 'local'; reloadKey?: number }) {
   const supported = window.claude?.native?.supported === true;
 
   const [rows, setRows] = useState<ProviderStatus[] | null>(null);
@@ -97,7 +97,7 @@ export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'lo
   useEffect(() => {
     if (!supported) return;
     void refresh();
-  }, [supported, refresh]);
+  }, [supported, refresh, reloadKey]);
 
   if (!supported) return null;
 
@@ -165,6 +165,15 @@ function modelsWord(p: ProviderStatus): string | null {
 
 function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return url; }
+}
+
+/** Main's rule (provider-registry `upsert`): a saved key follows only the same service at the same host. */
+function keepsSavedKey(saved: ProviderStatus | undefined, choice: Choice, typedAddress: string): boolean {
+  if (!saved?.hasKey) return false;
+  if (choice.kind === 'direct') return saved.type === choice.type;
+  const origin = (u: string) => { try { return new URL(u).origin.toLowerCase(); } catch { return u.trim().toLowerCase(); } };
+  const address = choice.kind === 'service' ? choice.service.baseUrl : typedAddress;
+  return saved.type === 'openai-compatible' && origin(address) === origin(saved.baseUrl ?? '');
 }
 
 function ProviderCard({ title, status, actions, children, screen }: {
@@ -268,6 +277,7 @@ function ProviderRow({ provider, onChanged, initialNote }: {
       status={<>{status}{models ? ` · ${models}` : ''}</>}
       actions={isLocal ? null : (
         <>
+          {/* A failed check moves Edit and Test into the red box; Remove stays put. */}
           {!confirmingRemove && !failed && (
             <>
               <Button variant="secondary" size="sm" onClick={() => { setEditing(true); setNote(null); }}>
@@ -276,12 +286,12 @@ function ProviderRow({ provider, onChanged, initialNote }: {
               <Button variant="secondary" size="sm" onClick={() => void runTest()} disabled={busy}>
                 {busy ? 'Testing…' : 'Test'}
               </Button>
-              {!provider.builtIn && (
-                <Button variant="danger-outline" size="sm" onClick={() => { setConfirmingRemove(true); setNote(null); }}>
-                  Remove
-                </Button>
-              )}
             </>
+          )}
+          {!confirmingRemove && !provider.builtIn && (
+            <Button variant="danger-outline" size="sm" onClick={() => { setConfirmingRemove(true); setNote(null); }}>
+              Remove
+            </Button>
           )}
           <Toggle
             checked={provider.enabled}
@@ -419,7 +429,8 @@ function ProviderForm({ initial, onDone, onCancel }: {
   const [error, setError] = useState<string | null>(null);
 
   // A typed address needs no key; an empty box keeps a saved one.
-  const keyRequired = choice !== null && choice.kind !== 'other' && !(editing && initial?.hasKey);
+  const keepsKey = choice !== null && keepsSavedKey(initial, choice, completeAddress(baseUrl) ?? baseUrl);
+  const keyRequired = choice !== null && choice.kind !== 'other' && !keepsKey;
 
   // Scroll to the button only after a pick; opening a saved provider moves nothing.
   const lastRowRef = useRef<HTMLDivElement>(null);
@@ -440,8 +451,9 @@ function ProviderForm({ initial, onDone, onCancel }: {
 
   const submit = async () => {
     if (!choice) { setError('Choose a provider.'); return; }
-    const address = choice.kind === 'service' ? choice.service.baseUrl : choice.kind === 'other' ? baseUrl.trim() : undefined;
-    if (choice.kind === 'other' && !address) { setError('Type the service’s address.'); return; }
+    if (choice.kind === 'other' && !baseUrl.trim()) { setError('Type the service’s address.'); return; }
+    const address = choice.kind === 'service' ? choice.service.baseUrl : choice.kind === 'other' ? completeAddress(baseUrl) : undefined;
+    if (address === null) { setError('That is not a web address. It looks like https://api.example.com/v1.'); return; }
     const name = label.trim() || (choice.kind === 'other' && address ? hostOf(address) : '');
     if (!name) { setError('Give the provider a name.'); return; }
     const key = apiKey.trim();
@@ -456,7 +468,13 @@ function ProviderForm({ initial, onDone, onCancel }: {
         ...(address ? { baseUrl: address } : {}),
         enabled: initial?.enabled ?? true,
       });
-      if (key) await safeProviders.setKey(id, key);
+      try {
+        if (key) await safeProviders.setKey(id, key);
+      } catch (e) {
+        // A new row without its key is half-made, and pressing Add again would make a second one.
+        if (!initial) await safeProviders.remove(id).catch(() => { /* benign: the key error below is the one to show */ });
+        throw e;
+      }
       // A failed check never unsaves what was typed.
       const res = await safeProviders.test(id);
       await onDone({ tone: res.ok ? 'ok' : 'bad', text: res.message }, { id, label: name, baseUrl: address });
@@ -470,7 +488,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
     <ProviderCard
       screen={editing ? undefined : 'settings/assistant/cloud/add-provider'}
       title={editing ? `Edit ${initial!.label}` : 'Add provider'}
-      actions={<CloseButton size="icon-sm" label={editing ? 'Stop editing' : 'Close Add provider'} onClick={onCancel} />}
+      actions={<CloseButton size="icon-sm" label={editing ? 'Stop editing' : 'Close Add provider'} onClick={onCancel} disabled={busy} />}
     >
       <div className="space-y-1">
         <p className="text-2xs text-fg-muted">Provider</p>
@@ -523,7 +541,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit(); }}
-              placeholder={editing && initial?.hasKey ? 'Leave empty to keep the saved key' : 'Paste API key'}
+              placeholder={keepsKey ? 'Leave empty to keep the saved key' : 'Paste API key'}
               className="w-full"
             />
           </div>
@@ -531,7 +549,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
           {error && <FieldError as="p">{error}</FieldError>}
 
           <div ref={lastRowRef} className="flex justify-end gap-2 pt-1 scroll-mb-6">
-            <Button variant="secondary" size="sm" onClick={onCancel}>Cancel</Button>
+            <Button variant="secondary" size="sm" onClick={onCancel} disabled={busy}>Cancel</Button>
             <Button size="sm" onClick={() => void submit()} disabled={busy}>
               {busy ? 'Checking…' : editing ? 'Save' : 'Add provider'}
             </Button>

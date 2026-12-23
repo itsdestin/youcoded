@@ -127,6 +127,21 @@ export class NoInternetError extends Error {
   constructor(readonly cause: unknown) { super('No internet connection.'); this.name = 'NoInternetError'; }
 }
 
+// "This model cannot take tools", in the words of Ollama, OpenRouter, vLLM and llama.cpp without --jinja. The bare
+// "tools are not supported" form must open its sentence: "Parallel tool calls ..." / "Built-in tools ..." refuse one
+// feature, and matching them would take every tool away from a model that has them.
+const TOOLS_REFUSED = /does not support tools|no endpoints found that support tool use|tool choice requires --enable-auto-tool-choice|tools param requires --jinja|(?:^|[.:;]\s+|function calling (?:and |or )?)tool(?:s| use| calling| calls?) (?:is|are) not supported/i;
+
+/** Did the provider refuse the request only because it offered tools? The session then asks again without them. */
+export function isToolsRefusal(error: unknown): boolean {
+  const e: any = (error as any)?.lastError ?? error;
+  if (!e || typeof e !== 'object') return false;
+  const status: number | undefined = e.statusCode ?? e.status;
+  if (status === 401 || status === 402 || status === 429) return false;
+  const body = parseBody(e);
+  return TOOLS_REFUSED.test(String(body?.error?.message ?? body?.error ?? body?.message ?? '')) || TOOLS_REFUSED.test(String(e.message ?? ''));
+}
+
 /** `providerType` settles "was that server on this computer?" for errors that carry no url. */
 export function classifyFailure(error: unknown, providerType?: string): ProviderFailure {
   const e: any = (error as any)?.lastError ?? error;
@@ -173,12 +188,20 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
     return { kind: 'too-long', code: 'context-too-long' };
   }
 
+  // Before the account rules (OpenRouter says it as a 404) and the 5xx rule (llama.cpp says it as a 500): retrying
+  // the same request cannot help.
+  if (isToolsRefusal(e)) return { kind: 'unknown', code: 'tools-unsupported' };
+
   // ── Account ───────────────────────────────────────────────────────────
   // Spend caps and empty quota arrive as 429 or 400, so they are read before the rate-limit rules.
   if (err?.details?.error_code === 'enforced_spend_limit_reached') return { kind: 'account', code: 'spend-limit' };
   if (/^You have reached your specified (workspace )?API usage limits/.test(message)) return { kind: 'account', code: 'spend-limit' };
   if (codeField === 'insufficient_quota' || type === 'insufficient_quota') return { kind: 'account', code: 'quota-exhausted' };
   if (status === 402 || type === 'billing_error') return { kind: 'account', code: 'out-of-credits' };
+  // The raw body: the AI SDK's parsed `data` drops Google's details.
+  if (status === 400 && typeof e.responseBody === 'string' && e.responseBody.includes('API_KEY_INVALID')) {
+    try { if (isGoogleBadKey(JSON.parse(e.responseBody))) return { kind: 'account', code: 'key-rejected' }; } catch { /* benign: not JSON, so not Google's shape */ }
+  }
   if (status === 401 || type === 'authentication_error' || codeField === 'invalid_api_key') return { kind: 'account', code: 'key-rejected' };
   // OpenRouter 403 is also its moderation block — told apart by metadata.reasons.
   if (status === 403 && Array.isArray(err?.metadata?.reasons)) return { kind: 'blocked', code: 'moderation' };
@@ -211,6 +234,12 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
   if (e.message === 'Response stream ended without a finish reason.') return temporary('unfinished');
 
   return { kind: 'unknown', code: 'unknown' };
+}
+
+/** Google answers a mistyped key with 400, not 401; only this reason code tells it apart. */
+export function isGoogleBadKey(body: unknown): boolean {
+  const details = (body as any)?.error?.details;
+  return Array.isArray(details) && details.some((d) => d?.reason === 'API_KEY_INVALID');
 }
 
 /** Sorts a turn-ending failure and logs one line: kind, code and status only, never the message (it can quote

@@ -192,7 +192,7 @@ export class Delegations {
           delivered: false, background: !!opts.background,
           // The row is shared with the last run, so clear per-run fields with explicit
           // `undefined`: a leftover `injectionAttempted` would block this report forever.
-          injectionAttempted: undefined, reportPath: undefined, rawReport: undefined,
+          injectionAttempted: undefined, reportPath: undefined, rawReport: undefined, cutOff: undefined,
           steps: undefined, stale: undefined, claimedBy: undefined, claimedAt: undefined,
           // parentToolCallId stays (the original card); live activity goes to the resume call's card.
           runNumber: (record.runNumber ?? 1) + 1,

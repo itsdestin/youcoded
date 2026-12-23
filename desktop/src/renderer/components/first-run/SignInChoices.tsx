@@ -123,20 +123,21 @@ function Facts({ facts }: { facts: Group['facts'] }) {
 
 // `brand-way` (brand.css) is the white sign-in button.
 function Ways({ ways, onPick, offline, lastWay }: { ways: Group['ways']; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
-  // Offline, the notice replaces the buttons. Try again repeats the pressed sign-in.
-  if (offline) {
-    const again = ways.find((w) => w.id === lastWay)?.id ?? ways[0].id;
-    return <ErrorState message="No internet connection. Connect, then try again." onRetry={() => onPick(again)} />;
-  }
+  // Offline, the notice replaces the login buttons only: a local model app and a key both work from here.
+  const logins = offline ? ways.filter((w) => w.id !== 'local' && w.id !== 'apikey') : [];
+  const shown = ways.filter((w) => !logins.includes(w));
+  // Try again repeats the pressed sign-in.
+  const again = logins.find((w) => w.id === lastWay)?.id ?? logins[0]?.id;
   return (
     <div className="flex flex-col gap-2 max-sm:gap-1.5">
-      {ways.map((w) => (
+      {again && <ErrorState message="No internet connection. Connect, then try again." onRetry={() => onPick(again)} />}
+      {shown.map((w) => (
         <Button key={w.id} variant="secondary" size="lg" className="brand-way w-full" onClick={() => onPick(w.id)}>
           <WayIcon id={w.id} />
           <span className="flex-1 text-left">{w.label}</span>
         </Button>
       ))}
-      {ways.map((w) => w.note && <p key={w.id} className="text-sm text-fg-dim">{w.note}</p>)}
+      {shown.map((w) => w.note && <p key={w.id} className="text-sm text-fg-dim">{w.note}</p>)}
     </div>
   );
 }
@@ -166,7 +167,8 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
         <button type="button" onClick={() => setOpen(null)} className="self-start text-sm text-fg-dim hover:text-fg transition-colors">‹ All options</button>
         <Head g={g} big />
         <Facts facts={g.facts} />
-        <Ways ways={g.ways} onPick={onPick} offline={offline} lastWay={lastWay} />
+        {/* The local model needs no sign-in, so the offline notice does not stand in for it. */}
+        <Ways ways={g.ways} onPick={onPick} offline={offline && g.id !== 'local'} lastWay={lastWay} />
         {g.note && <p className="text-sm text-fg-dim leading-snug">{g.note}</p>}
       </section>
     );
@@ -215,5 +217,8 @@ export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = f
       ? { ...g, title: 'Free on this phone', badge: 'Coming soon', summary: 'Local models not yet available on mobile', unavailable: true }
       : g))
     .filter((g) => g.unavailable || g.ways.length > 0);
-  return <Guided list={list} onPick={onPick} initial={pick} offline={offline} lastWay={lastWay} />;
+  // This list is unmounted while a browser sign-in opens. Come back to that sign-in's page, or an
+  // offline press, Cancel or failure lands on the three choices with the reason out of sight.
+  const from = lastWay && lastWay !== 'apikey' && lastWay !== 'local' ? list.find((g) => g.ways.some((w) => w.id === lastWay))?.id : undefined;
+  return <Guided list={list} onPick={onPick} initial={pick ?? from ?? null} offline={offline} lastWay={lastWay} />;
 }

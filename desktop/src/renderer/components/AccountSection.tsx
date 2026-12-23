@@ -6,6 +6,7 @@ import type { MarketplaceUser } from '../../main/marketplace-auth-store';
 import type { BlockRow } from '../state/marketplace-api-client';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, ErrorState, FieldError, InputGroup, SectionLabel, SettingRow, Callout } from './ui';
 import { plainMessage } from '../utils/ipc-error';
+import { featureWorks } from '../feature-gate';
 import { ConnectedAccountsBody } from './ConnectedAccounts';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 
@@ -148,7 +149,9 @@ function AccountPopup({ onClose }: { onClose: () => void }) {
               />
             ) : (
               <div className="space-y-4">
-                {signedIn && user ? (
+                {!featureWorks('account') ? (
+                  <ReadOnlyBody user={signedIn ? user : null} />
+                ) : signedIn && user ? (
                   // Keyed on the handle so drafts re-seed if HandlePrompt saves one while this is open.
                   <SignedInBody
                     key={user.handle ?? ''}
@@ -192,6 +195,36 @@ function AccountPopup({ onClose }: { onClose: () => void }) {
   );
 }
 
+// ── From a browser or paired phone ──────────────────────────────────────────
+
+// Every change is refused there (account: channels), so only who is signed in is shown.
+function ReadOnlyBody({ user }: { user: MarketplaceUser | null }) {
+  return (
+    <section>
+      <SectionLabel className="mb-2">Your profile</SectionLabel>
+      <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+        {user ? <div className="flex items-center gap-3"><ProfileNames user={user} /></div>
+          : <p className="text-xs text-fg-2">Not signed in.</p>}
+        <p className="text-xs text-fg-2">Change your account on the computer itself.</p>
+      </div>
+    </section>
+  );
+}
+
+function ProfileNames({ user }: { user: MarketplaceUser }) {
+  return (
+    <>
+      <AccountAvatar url={user.avatar_url} size="large" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm text-fg font-medium truncate">{user.display_name ?? user.login}</p>
+        <p className="text-2xs text-fg-muted truncate">
+          {user.handle ? `@${user.handle}` : 'No handle yet'}
+        </p>
+      </div>
+    </>
+  );
+}
+
 // ── Signed-out ──────────────────────────────────────────────────────────────
 
 function SignedOutBody({
@@ -201,27 +234,19 @@ function SignedOutBody({
   signInPending: boolean;
   startSignIn: () => Promise<void>;
 }) {
-  // Sign-in failures (poll timeout, network) show inline.
-  const [signInError, setSignInError] = useState<string | null>(null);
+  // From the context: startSignIn never rejects, so a local catch would never hear of a failure.
+  const { signInError, cancelSignIn } = useAccount();
   return (
     <div className={`${CARD_LEVEL_1} p-3 space-y-2.5`}>
       <p className="text-xs text-fg-2">
         One account, using your GitHub profile — for the marketplace, games, and syncing with friends.
       </p>
       {/* "Sign in to YouCoded": the account is YouCoded's; GitHub is only the login method. */}
-      <Button
-        onClick={() => {
-          setSignInError(null);
-          startSignIn().catch((e) =>
-            setSignInError(e instanceof Error ? e.message : 'sign-in failed'),
-          );
-        }}
-        disabled={signInPending}
-        className="w-full"
-      >
+      <Button onClick={() => { void startSignIn(); }} disabled={signInPending} className="w-full">
         {signInPending ? 'Signing in…' : 'Sign in to YouCoded'}
       </Button>
-      {signInError && <FieldError as="p">{signInError}</FieldError>}
+      {signInPending && <Button variant="secondary" className="w-full" onClick={cancelSignIn}>Cancel</Button>}
+      {signInError && !signInPending && <FieldError as="p">{signInError} Try again.</FieldError>}
     </div>
   );
 }
@@ -333,13 +358,7 @@ function SignedInBody({
         <SectionLabel className="mb-2">Your profile</SectionLabel>
         <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
           <div className="flex items-center gap-3">
-            <AccountAvatar url={user.avatar_url} size="large" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm text-fg font-medium truncate">{user.display_name ?? user.login}</p>
-              <p className="text-2xs text-fg-muted truncate">
-                {user.handle ? `@${user.handle}` : 'No handle yet'}
-              </p>
-            </div>
+            <ProfileNames user={user} />
             <Button variant="secondary" size="sm" onClick={() => setMode('edit')} className="shrink-0">
               <PencilIcon />
               Edit account

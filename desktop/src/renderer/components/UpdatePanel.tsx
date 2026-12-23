@@ -5,16 +5,19 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { UpdateInstallProgressEvent, UpdateLaunchResult } from '../../shared/update-install-types';
 import { createPortal } from 'react-dom';
 import MarkdownContent from './MarkdownContent';
-import { Button, Callout, CARD_LEVEL_1, Dialog, ErrorState, FieldError, LoadingState, ProgressBar, SectionLabel } from './ui';
+import { Button, CARD_LEVEL_1, Dialog, ErrorState, FieldError, LoadingState, ProgressBar, SectionLabel } from './ui';
 import BrailleSpinner from './BrailleSpinner';
 import { BugReportPopup } from './development/BugReportPopup';
 import { BetaChannelRow, useAutoInstall } from './BetaChannelToggle';
 import { plainMessage, stripInvokeWrapper } from '../utils/ipc-error';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
+import { featureWorks } from '../feature-gate';
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 // Error codes where a fresh download may succeed; for the rest the browser link is the way out.
 // verify-failed: main deleted the bad file. install-cancelled: retry raises the password prompt.
-const RETRIABLE_ERROR_CODES = new Set(['network-failed', 'disk-full', 'file-missing', 'verify-failed', 'install-cancelled']);
+const RETRIABLE_ERROR_CODES = new Set(['network-failed', 'disk-full', 'file-missing', 'verify-failed', 'install-cancelled', 'unconfirmed']);
 function isRetriableErrorCode(code: string): boolean {
   return RETRIABLE_ERROR_CODES.has(code);
 }
@@ -38,9 +41,16 @@ function updateErrorMessage(code: string): string {
   // Not "damaged": a real signed release, just older than one already run here.
   if (code === 'older-than-installed') return "This update is older than a version you've already run on this computer, so it wasn't installed.";
   if (code === 'disk-full') return "There isn't enough free space on this computer for the update.";
+  // Usually offline, but the release's signed file can also answer with an error: say the cause only as an "if".
+  if (code === 'unconfirmed') return "Couldn't check the update, so it wasn't installed. If you're offline, reconnect and try again.";
   // Linux packages need an administrator password.
   if (code === 'install-cancelled') return 'The password prompt was closed, so nothing was installed.';
   if (code === 'install-failed') return "Your package manager wouldn't install the update.";
+  if (code === 'appimage-not-writable') return "YouCoded is in a folder it can't change, so the update couldn't be installed.";
+  // Only that it did not open is known, not that the file is corrupt.
+  if (code === 'dmg-corrupt') return "macOS couldn't open the installer.";
+  if (code === 'file-missing') return 'The downloaded update is no longer on this computer.';
+  if (code === 'unsupported-platform') return "This copy of YouCoded can't install updates itself.";
   return 'Launch failed';
 }
 
@@ -96,6 +106,10 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
   // The subtitle follows the auto-install switch.
   const [autoInstall] = useAutoInstall();
 
+  // A browser or paired phone is refused the notes, the download and the restart.
+  const here = featureWorks('app-update') || featureWorks('whats-new');
+  const [attempt, setAttempt] = useState(0);
+
   // Escape to close.
   useEffect(() => {
     if (!open) return;
@@ -106,14 +120,14 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
 
   // Force a refresh only when an update is waiting; else the cache self-invalidates by version.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !here) return;
     setLoading(true);
     window.claude.update
       .changelog({ forceRefresh: updateStatus.update_available })
       .then((res: ChangelogData) => setData(res))
       .catch(() => setData({ markdown: null, entries: [], fromCache: false, error: true }))
       .finally(() => setLoading(false));
-  }, [open, updateStatus.update_available]);
+  }, [open, here, updateStatus.update_available, attempt]);
 
   // ── Install state machine ────────────────────────────────────────────────
   type InstallState =
@@ -179,11 +193,9 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
     : undefined;
 
   const copyFinishCommand = useCallback(async (command: string) => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopiedCommand(true);
-      setTimeout(() => setCopiedCommand(false), 1500);
-    } catch { /* clipboard blocked — the command is on screen and selectable */ }
+    if (!(await copyText(command))) { announceFailed('copy'); return; }
+    setCopiedCommand(true);
+    setTimeout(() => setCopiedCommand(false), 1500);
   }, []);
 
   const runFinishCommand = useCallback(async (command: string) => {
@@ -224,7 +236,7 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
   // On open, show a cached finished download or a running job. Only from `idle`, so a
   // user-started download is not overwritten.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !here) return;
     if (!updateStatus.update_available) return;
     let cancelled = false;
     (async () => {
@@ -248,7 +260,7 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
         : prev);
     })();
     return () => { cancelled = true; };
-  }, [open, updateStatus.update_available, updateStatus.latest]);
+  }, [open, here, updateStatus.update_available, updateStatus.latest]);
 
   // A download nobody here was waiting on arrives as `downloaded` in the status.
   useEffect(() => {
@@ -316,7 +328,8 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
       const code = downloadErrorCode(e);
       const known = updateErrorMessage(code) !== 'Launch failed' || code === 'busy';
       setInstallState(known
-        ? { kind: 'error', code, stage: 'launch' }
+        // 'unconfirmed' keeps the step, so Try again restarts.
+        ? { kind: 'error', code, stage: code === 'unconfirmed' ? 'restart' : 'launch' }
         : { kind: 'error', code: 'restart-failed', stage: 'restart', output: plainMessage(e) });
     }
   }, [onClose]);
@@ -361,14 +374,30 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
 
   // Body: update waiting → newer entries (newest one if the changelog lags); else everything.
   let body: React.ReactNode;
-  if (data?.error || (!loading && data !== null && !data.markdown && !data.entries?.length)) {
-    // A problem is the one tinted box with its button inside.
+  // Offline, a waiting update gets the saved notes back: if they stop at the installed version they
+  // are not the update's notes.
+  const stale = updateStatus.update_available && data?.fromCache
+    && data.entries.findIndex(e => e.version === updateStatus.current) <= 0;
+  if (!here) {
     body = (
-      <Callout tone="danger" actions={<Button size="sm" variant="secondary" onClick={handleOpenOnGithub}>Open on GitHub</Button>}>
-        Couldn't load the release notes.
-      </Callout>
+      <div className={`${CARD_LEVEL_1} p-3 space-y-2 text-sm text-fg`}>
+        {updateStatus.update_available ? <p>Update YouCoded on the computer itself.</p> : (
+          <>
+            <p>Release notes are on GitHub.</p>
+            <Button size="sm" variant="secondary" onClick={handleOpenOnGithub}>Open on GitHub</Button>
+          </>
+        )}
+      </div>
     );
-  } else if (loading || !data) {
+  } else if (loading) {
+    body = <LoadingState what="changelog" />;
+  } else if (data?.error || stale || (data !== null && !data.markdown && !data.entries?.length)) {
+    body = (
+      <ErrorState mode="recoverable" message="Couldn't load the release notes."
+        onRetry={() => setAttempt(n => n + 1)}
+        moreActions={[{ label: 'Open on GitHub', onClick: handleOpenOnGithub }]} />
+    );
+  } else if (!data) {
     body = <LoadingState what="changelog" />;
   } else if (updateStatus.update_available || data.entries.length > 0) {
     // Parsed entries (the raw file is only a fallback: no version headings). Filter by POSITION,
@@ -428,7 +457,7 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
               : 'Downloaded. Restart when you are ready.')
           : undefined}
         // Footer slot keeps Update in view while notes fade under it.
-        footer={updateStatus.update_available && updateStatus.managed_by_other_package ? (
+        footer={!here ? undefined : updateStatus.update_available && updateStatus.managed_by_other_package ? (
           // Packaged elsewhere: the official download would conflict, so no button. Not an error.
           <div className={`${CARD_LEVEL_1} p-3 text-sm text-fg`} role="status">
             This copy of YouCoded was installed from another package, so it can't update itself. Update it with your package manager.
@@ -463,6 +492,11 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
                   </span>
                 </Button>
               </div>
+            ) : installState.kind === 'error' && installState.code === 'unconfirmed' ? (
+              // No bug report: there is nothing to report about being offline.
+              <ErrorState mode="recoverable" message={updateErrorMessage('unconfirmed')}
+                onRetry={installState.stage === 'restart' ? handleRestart : handleUpdate}
+                moreActions={[{ label: 'Open in browser instead', onClick: handleFallbackBrowser }]} />
             ) : installState.kind === 'error' && installState.stage === 'restart' ? (
               <ErrorState
                 title="Couldn't restart to update."

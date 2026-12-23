@@ -14,8 +14,8 @@ interface CloseAnswer {
 export interface CloseRequestPush {
   requestId: string;
   sessions: number;
-  /** 'update' = Restart to update asked (the prompt words it as an update, not a window close). */
-  reason?: 'update';
+  /** 'update' = Restart to update asked, 'restart' = Settings' Restart now: the prompt words it so, not as a close. */
+  reason?: 'update' | 'restart';
 }
 
 export interface CloseRequestManagerDeps {
@@ -34,16 +34,16 @@ interface PendingRequest {
 /** A whole-app-quit settle: close, but keep sessions tracked, as after a crash. */
 const KEEP_TRACKED: CloseAnswer = { close: true, reopen: true };
 
-/** A quit must settle an open Restart-to-update prompt as Cancel: "close" would read as Yes. */
+/** A quit must settle an open restart prompt as Cancel: "close" would read as Yes. */
 const CANCEL: CloseAnswer = { close: false };
 
-/** Restart to update's key: webContents ids are positive, so it never shares a window's slot. */
+/** The restart prompts' key (update or Restart now): webContents ids are positive, so it never shares a window's slot. */
 export const UPDATE_REQUEST_KEY = -1;
 
 export interface CloseRequestManager {
   /** Ask windowId's renderer to confirm. While one is outstanding, another call for the same
    *  window reuses it (`send` is not called again) and both promises resolve together. */
-  request(windowId: number, sessions: number, send: (push: CloseRequestPush) => void, opts?: { reason?: 'update' }): Promise<CloseAnswer>;
+  request(windowId: number, sessions: number, send: (push: CloseRequestPush) => void, opts?: { reason?: 'update' | 'restart' }): Promise<CloseAnswer>;
   /** The renderer answered. A no-op if the request already settled. */
   answer(requestId: string, answer: CloseAnswer): void;
   /** The window reloaded or crashed with its prompt open: settle as Cancel, or every later
@@ -98,7 +98,7 @@ export function createCloseRequestManager(deps: CloseRequestManagerDeps): CloseR
         return new Promise((resolve) => existing.resolvers.push(resolve));
       }
       const requestId = deps.genId();
-      const entry: PendingRequest = { requestId, resolvers: [], onQuit: opts?.reason === 'update' ? CANCEL : KEEP_TRACKED };
+      const entry: PendingRequest = { requestId, resolvers: [], onQuit: opts?.reason ? CANCEL : KEEP_TRACKED };
       pending.set(windowId, entry);
       const promise = new Promise<CloseAnswer>((resolve) => entry.resolvers.push(resolve));
       send(opts?.reason ? { requestId, sessions, reason: opts.reason } : { requestId, sessions });

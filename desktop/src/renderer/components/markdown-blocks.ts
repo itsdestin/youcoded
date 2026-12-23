@@ -21,10 +21,11 @@
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
+import { remarkMathSpans } from './math/math-syntax';
 
-// The parser react-markdown builds internally (remark-parse + remark-gfm), so
-// block boundaries match what it will see.
-const parser = unified().use(remarkParse).use(remarkGfm).freeze();
+// The parser react-markdown builds internally (remark-parse + our remark plugins),
+// so block boundaries match what it will see.
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMathSpans).freeze();
 
 // The raw-HTML shapes rehypeSafeDisclosures pairs into a <details>. It imports
 // them so `planStream` predicts its pairing from the same copy.

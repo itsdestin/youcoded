@@ -1,12 +1,10 @@
-import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react';
 import { pagesOffered } from '../components/pages/pages-offered';
+import { PAGES_PLUGIN_ID } from '../../shared/bundled-plugins';
 
 import type { SkillEntry, ChipConfig, CommandEntry } from '../../shared/types';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { plainMessage } from '../utils/ipc-error';
-
-/** The bundled plugin behind /page-builder (shared/bundled-plugins.ts). */
-const PAGES_PLUGIN_ID = 'wecoded-pages-plugin';
 
 interface SkillState {
   installed: SkillEntry[];
@@ -20,6 +18,8 @@ interface SkillState {
 
 interface SkillActions {
   refreshInstalled: () => Promise<void>;
+  /** For a screen that is opening: read the installed skills again, quietly. */
+  rereadInstalled: () => void;
   /** What Retry behind `loadError` calls. */
   retryLoad: () => void;
   setFavorite: (id: string, favorited: boolean) => Promise<void>;
@@ -32,7 +32,7 @@ interface SkillContextValue extends SkillState, SkillActions {
   drawerSkills: SkillEntry[];
   /** Slash commands for the CommandDrawer — shown only in search mode. */
   drawerCommands: CommandEntry[];
-  /** Re-ask the backend for the slash-command list (project/user commands change). */
+  /** For an opening drawer: re-ask for the slash commands (project/user commands change) and the installed skills. */
   refreshCommands: () => void;
 }
 
@@ -59,6 +59,9 @@ export function SkillProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => { loadCommands(); }, [loadCommands]);
 
+  // True once a load has succeeded: a quiet re-read must not stand in for one that is running or failed.
+  const loadedOk = useRef(false);
+
   // Load initial state.
   // The failure is kept, or one failed call reads as "No skills installed yet".
   const load = useCallback(() => {
@@ -68,6 +71,7 @@ export function SkillProvider({ children }: { children: ReactNode }) {
       window.claude.skills.getChips(),
       window.claude.skills.getCuratedDefaults(),
     ]).then(async ([inst, favs, ch, defaults]) => {
+      loadedOk.current = true;
       setInstalled(inst ?? []);
       setChipsState(ch ?? []);
       setLoadError(null);
@@ -95,6 +99,7 @@ export function SkillProvider({ children }: { children: ReactNode }) {
         setFavorites(currentFavs);
       }
     }).catch((err) => {
+      loadedOk.current = false;
       console.error('[SkillContext] Failed to load:', err);
       setLoadError(plainMessage(err));
     }).finally(() => setLoading(false));
@@ -134,12 +139,21 @@ export function SkillProvider({ children }: { children: ReactNode }) {
   // Stable references for pass-through IPC methods (no state dependencies)
   const publish = useCallback((id: string) => window.claude.skills.publish(id), []);
 
+  // The built-in skills are fetched after the window has read the list (after first setup above all), and nothing
+  // tells the window, so an opening drawer or Library reads it again.
+  const rereadInstalled = useCallback(() => {
+    if (!loadedOk.current) return;
+    // benign: the list on screen stays, and the next open asks again
+    void refreshInstalled().catch(() => {});
+  }, [refreshInstalled]);
+  const refreshForDrawer = useCallback(() => { loadCommands(); rereadInstalled(); }, [loadCommands, rereadInstalled]);
+
   const value = useMemo<SkillContextValue>(() => ({
-    installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands, refreshCommands: loadCommands,
-    refreshInstalled, retryLoad, setFavorite: setFavoriteAction, setChips: setChipsAction,
+    installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands, refreshCommands: refreshForDrawer,
+    refreshInstalled, rereadInstalled, retryLoad, setFavorite: setFavoriteAction, setChips: setChipsAction,
     publish,
-  }), [installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands, loadCommands,
-       refreshInstalled, retryLoad, setFavoriteAction, setChipsAction,
+  }), [installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands, refreshForDrawer,
+       refreshInstalled, rereadInstalled, retryLoad, setFavoriteAction, setChipsAction,
        publish]);
 
   return <SkillContext.Provider value={value}>{children}</SkillContext.Provider>;

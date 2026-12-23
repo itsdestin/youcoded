@@ -57,6 +57,9 @@ export interface EngineStatus {
   deviceName?: string | null;
   /** Σ `sizeBytes` of **`loaded`** rows only: a `sleeping` model's memory is freed. `undefined` = not asked yet. */
   loadedModelsBytes?: number;
+  /** An install, update or build switch is running, whoever started it, and how far it has got. */
+  installing?: boolean;
+  installProgress?: EngineInstallProgress | null;
   /** Speed of the latest reply. Absent until measured, never a zero for "unknown". */
   lastReply?: ReplyTimings | null;
   /** Faster builds this machine could switch to. Empty = nothing to offer. */
@@ -79,6 +82,8 @@ export type EngineInstallProgress =
   | { kind: 'download'; receivedBytes: number; totalBytes: number | null }
   | { kind: 'verify' }
   | { kind: 'unpack' }
+  /** Downloaded; the swap waits for the reply now streaming, which stopping the engine would cut off. */
+  | { kind: 'waiting' }
   | { kind: 'done'; version: string; backend: EngineBackend }
   | { kind: 'error'; message: string };
 

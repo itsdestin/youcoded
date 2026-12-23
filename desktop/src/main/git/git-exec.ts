@@ -4,6 +4,7 @@
 // plain `git` with cwd only — the repo is whatever the user's project is.
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { gitWouldOpenInstallWindow, noGitError } from './mac-git-stub';
 
 const execFileP = promisify(execFile);
 
@@ -14,6 +15,8 @@ export interface GitExecResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** The output did not fit in MAX_BUFFER, so there is none. */
+  tooLarge?: boolean;
 }
 
 export async function execGit(cwd: string, args: string[]): Promise<GitExecResult> {
@@ -21,10 +24,15 @@ export async function execGit(cwd: string, args: string[]): Promise<GitExecResul
     // Strip inherited GIT_DIR etc.: they silently retarget every call away from `cwd`.
     // GIT_LITERAL_PATHSPECS: a name like `[id]` would otherwise match as a pattern, and
     // Discard/Stage would hit (and lose edits in) another file.
-    const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1' };
+    // GIT_OPTIONAL_LOCKS=0: `git status` would otherwise take .git/index.lock just to refresh the index. Our own
+    // watcher sees that and asks again, forever, and a commit running at the same moment fails on the lock.
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1', GIT_OPTIONAL_LOCKS: '0',
+    };
     delete env.GIT_DIR;
     delete env.GIT_WORK_TREE;
     delete env.GIT_INDEX_FILE;
+    if (await gitWouldOpenInstallWindow()) throw noGitError();
     const { stdout, stderr } = await execFileP('git', [
       // Git otherwise C-quotes non-ASCII names, which then match no path we compare.
       '-c', 'core.quotepath=false',
@@ -44,7 +52,10 @@ export async function execGit(cwd: string, args: string[]): Promise<GitExecResul
       return { code: e.code, stdout: e.stdout ?? '', stderr: e.stderr ?? '' };
     }
     // spawn failure (git not installed, ENOENT) or timeout kill
-    return { code: -1, stdout: '', stderr: e.stderr || e.message || String(err) };
+    return {
+      code: -1, stdout: '', stderr: e.stderr || e.message || String(err),
+      ...(e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? { tooLarge: true } : {}),
+    };
   }
 }
 

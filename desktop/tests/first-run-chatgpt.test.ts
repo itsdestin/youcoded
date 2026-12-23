@@ -351,8 +351,11 @@ describe('FirstRunManager — setup problems are reported by a fixed word only',
     expect(sent()).toEqual(['setup_failed_antigravitystart', 'setup_failed_antigravitytimeout', 'setup_failed_antigravityerror']);
   });
   it('too little free space → disk', async () => {
-    const { checkDiskSpace } = await import('../src/main/prerequisite-installer');
+    const { checkDiskSpace, detectNode, detectGit, detectClaude, detectAuth } = await import('../src/main/prerequisite-installer');
     vi.mocked(checkDiskSpace).mockReturnValueOnce({ sufficient: false, availableMB: 120 } as any);
+    // Space is only asked about when something is about to be downloaded: here, Git.
+    for (const detect of [detectNode, detectClaude, detectAuth]) vi.mocked(detect).mockResolvedValueOnce({ installed: true });
+    vi.mocked(detectGit).mockResolvedValue({ installed: false });
     await new FirstRunManager().run();
     expect(sent()).toEqual(['setup_failed_disk']);
   });
@@ -1088,6 +1091,23 @@ describe('FirstRunManager.handleNativeApiKey — OpenRouter', () => {
     await m.handleNativeApiKey('sk-or-v1-good', 'openrouter', d);
     expect(setKey).toHaveBeenCalledWith('openrouter', 'sk-or-v1-good');
     expect(m.getState().currentStep).toBe('COMPLETE');
+  });
+
+  it("a direct service's refused key leaves no provider behind, unless the row was already there", async () => {
+    const m = managerAtAuth();
+    const remove = vi.fn(async () => {});
+    const providers = {
+      list: vi.fn(async () => [] as any[]), upsert: vi.fn(async () => 'new'), setKey: vi.fn(async () => {}), remove,
+      testConnection: vi.fn(async () => ({ ok: false, message: 'The provider rejected the API key.' })),
+    };
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledWith('new');
+    providers.setKey.mockRejectedValueOnce(new Error('no keychain'));
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledTimes(2);
+    providers.list.mockResolvedValue([{ id: 'mine', type: 'anthropic' }]);
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledTimes(2);
   });
 
   it('offline (unchecked) still saves the key and finishes — an offline first run is not stranded', async () => {

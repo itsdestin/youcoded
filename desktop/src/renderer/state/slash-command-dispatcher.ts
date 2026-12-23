@@ -13,6 +13,7 @@ import { getCapabilities } from '../platform';
 import { reportFailure } from '../utils/report-failure';
 import { refusedWhileDisconnected } from './not-connected';
 import { attachmentsLeftOut, NO_REPLY_TO_COPY } from '../utils/notice-words';
+import { MODES_SAVED_EVENT } from './modes-saved';
 
 /** A host with a record draws the shared lines itself; this screen must not too. */
 const hostDraws = (): boolean => getCapabilities().sessionRecord;
@@ -71,6 +72,8 @@ export const runsWithoutConnection = (raw: string, hasFigures: () => boolean = (
   return SCREEN_ONLY.has(command) && (!USAGE_CARD.has(command) || hasFigures());
 };
 const USAGE_CARD: ReadonlySet<string> = new Set(['/cost', '/usage']);
+/** The commands the switch below carries out itself. */
+const BUILT_INS: ReadonlySet<string> = new Set([...SCREEN_ONLY, '/compact', '/clear', '/reset', '/new']);
 
 /** Route a slash command. */
 export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
@@ -85,8 +88,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
     return { handled: false };
   }
 
-  // Command lowercased; args keep their case.
-  const spaceIdx = trimmed.indexOf(' ');
+  // Command lowercased; args keep their case. Any space ends the word: a new line after it starts the args.
+  const spaceIdx = trimmed.search(/\s/);
   const cmd = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
   const args = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1);
 
@@ -96,6 +99,11 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
   if (cmd.includes('/', 1)) {
     return { handled: false };
   }
+
+  // A built-in command is one only when a space, or nothing, follows it: "/clear" on its own line above more text is a
+  // message, and running it would throw the rest away. A skill takes the following lines as its arguments (default).
+  const ownLine = spaceIdx !== -1 && trimmed[spaceIdx] !== ' ';
+  if (ownLine && BUILT_INS.has(cmd)) return { handled: false };
 
   switch (cmd) {
     case '/compact': {
@@ -174,20 +182,20 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
         }
       }
 
-      // Saved so chips update.
+      // Saved so chips update; the event makes them read it now (hooks/useModelModes.ts).
       const modesApi = window.claude?.modes;
-      if (cmd === '/fast' && modesApi) {
-        // Exact match: "/fast only" must not turn Fast mode on.
-        const on = /^(on|true|1)$/i.test(args.trim());
+      const save = (mode: { fast: boolean } | { effort: string }, what: string, where: string) => {
         // The chip follows the saved value, so a failed save must be told.
-        Promise.resolve(modesApi.set({ fast: on })).catch((cause: unknown) =>
-          reportFailure({ what: 'save Fast mode', cause, where: 'slash-command-dispatcher./fast', show: 'toast' }));
-      } else if (cmd === '/effort' && modesApi) {
-        const lvl = args.trim().toLowerCase();
-        if (['low', 'medium', 'high', 'max', 'auto'].includes(lvl)) {
-          Promise.resolve(modesApi.set({ effort: lvl })).catch((cause: unknown) =>
-            reportFailure({ what: 'save the effort level', cause, where: 'slash-command-dispatcher./effort', show: 'toast' }));
-        }
+        Promise.resolve(modesApi!.set(mode))
+          .then(() => window.dispatchEvent(new Event(MODES_SAVED_EVENT)))
+          .catch((cause: unknown) => reportFailure({ what, cause, where, show: 'toast' }));
+      };
+      const value = args.trim().toLowerCase();
+      // Exact match: "/fast only" changes nothing that can be known here, so it saves nothing.
+      if (cmd === '/fast' && modesApi && ['on', 'true', '1', 'off', 'false', '0'].includes(value)) {
+        save({ fast: ['on', 'true', '1'].includes(value) }, 'save Fast mode', 'slash-command-dispatcher./fast');
+      } else if (cmd === '/effort' && modesApi && ['low', 'medium', 'high', 'max', 'auto'].includes(value)) {
+        save({ effort: value }, 'save the effort level', 'slash-command-dispatcher./effort');
       }
       if (cmd === '/fast' || cmd === '/effort') {
         // Straight to the PTY, as for /model.
@@ -266,7 +274,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
       // so an installed skill can never shadow a built-in.
       const skill = cmd.slice(1);
       if (!skill) return { handled: false };
-      return { handled: false, nativeAction: { kind: 'invoke-skill', skill, ...(args ? { args } : {}) } };
+      // trimStart: a name followed by a blank line would otherwise start the arguments with empty lines.
+      return { handled: false, nativeAction: { kind: 'invoke-skill', skill, ...(args ? { args: args.trimStart() } : {}) } };
     }
   }
 }

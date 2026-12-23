@@ -4,8 +4,10 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act, cleanup, fireEvent, waitFor } from "@testing-library/react";
-import { AccountProvider } from "../src/renderer/state/account-context";
+import { AccountProvider, useAccount } from "../src/renderer/state/account-context";
+import { setConnectionMode } from "../src/renderer/platform";
 import AccountSection from "../src/renderer/components/AccountSection";
+import HandlePrompt from "../src/renderer/components/HandlePrompt";
 
 // ApiResult helpers matching the { ok, value } / { ok, status, message } union.
 const ok = <T,>(value: T) => ({ ok: true as const, value });
@@ -118,6 +120,20 @@ describe("AccountSection", () => {
 
     // "Sign in to YouCoded", never "with GitHub"; the small print names GitHub. Pinned copy.
     expect(utils.getByText("Sign in to YouCoded")).toBeTruthy();
+  });
+
+  it("signed out: a sign-in that fails says so under the button", async () => {
+    const claude = signedOutMock();
+    claude.account.start.mockResolvedValue({ ok: false, status: 0, message: "offline" });
+    (globalThis as any).window.claude = claude;
+    const utils = renderSection();
+    await flush();
+    await openPopup(utils);
+
+    fireEvent.click(utils.getByRole("button", { name: "Sign in to YouCoded" }));
+    await flush();
+
+    expect(utils.getByRole("alert").textContent).toMatch(/Sign-in failed: .*offline\. Try again\./);
   });
 
   it("signed in: view mode is read-only — avatar, name, handle, provider row, sign out, Edit account", async () => {
@@ -508,5 +524,58 @@ describe("AccountSection", () => {
     expect(utils.queryByText(/Saved to/)).toBeNull();
     // No red error line either.
     expect(utils.container.querySelector(".text-red-500")).toBeNull();
+  });
+});
+
+// A browser or paired phone may only SEE who is signed in; every change is refused there.
+describe("AccountSection from a browser or paired phone", () => {
+  beforeEach(() => setConnectionMode("remote"));
+  afterEach(() => { setConnectionMode("local"); cleanup(); vi.restoreAllMocks(); });
+
+  const refused = (ch: string) => vi.fn().mockRejectedValue(new Error(`remote-unsupported: ${ch}`));
+
+  it("shows who is signed in, read-only, and says where to change it", async () => {
+    const claude: any = signedInMock("octo", { account: { refresh: refused("account:refresh") } });
+    (window as any).claude = claude;
+    const utils = renderSection();
+    await flush();
+    await openPopup(utils);
+    await flush();
+    expect(utils.getByText("Octo Cat")).toBeTruthy();
+    expect(utils.getByText("Change your account on the computer itself.")).toBeTruthy();
+    for (const name of ["Edit account", "Sign out", "Download my data"]) {
+      expect(utils.queryByRole("button", { name })).toBeNull();
+    }
+    expect(claude.social.listBlocks).not.toHaveBeenCalled();
+    // A focus refresh there would only raise a "not available" notice.
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(claude.account.refresh).not.toHaveBeenCalled();
+  });
+
+  it("signed out: offers no sign-in button", async () => {
+    (window as any).claude = signedOutMock();
+    const utils = renderSection();
+    await flush();
+    await openPopup(utils);
+    expect(utils.getByText("Change your account on the computer itself.")).toBeTruthy();
+    expect(utils.queryByRole("button", { name: "Sign in to YouCoded" })).toBeNull();
+  });
+
+  it("does not ask for a handle it could not save", async () => {
+    (window as any).claude = signedInMock(null);
+    const utils = render(<AccountProvider pollIntervalMs={10}><HandlePrompt /></AccountProvider>);
+    await flush();
+    expect(utils.queryByText("Pick a handle")).toBeNull();
+  });
+
+  it("a refused sign-in from another screen reads as a sentence, not an internal code", async () => {
+    const claude = signedOutMock();
+    claude.account.start = refused("account:start");
+    (window as any).claude = claude;
+    let ctx!: ReturnType<typeof useAccount>;
+    function Probe() { ctx = useAccount(); return null; }
+    render(<AccountProvider pollIntervalMs={10}><Probe /></AccountProvider>);
+    await act(async () => { await ctx.startSignIn(); });
+    expect(ctx.signInError).toBe("Sign-in failed: Changing your account isn't available via remote access yet.");
   });
 });

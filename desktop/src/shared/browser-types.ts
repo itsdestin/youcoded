@@ -22,9 +22,14 @@ interface BrowserTabInfo {
   index: number; title: string; url: string; active: boolean;
   /** The page is still loading (the panel's Reload becomes Stop). */
   loading: boolean;
+  /** The page's process died twice here: the panel says so in place of the picture. */
+  crashed?: boolean;
   /** Whether Back / Forward have anywhere to go in this tab. */
   canGoBack: boolean; canGoForward: boolean;
 }
+
+/** A file the person downloaded from the panel; the newest one only. */
+export interface BrowserDownload { id: number; name: string; status: 'saving' | 'done' | 'failed'; path?: string }
 
 /** Everything a screen needs to draw one conversation's Browser panel and card. */
 export interface BrowserSessionState {
@@ -45,6 +50,13 @@ export interface BrowserSessionState {
   busy: boolean;
   /** Browser download progress 0–100 while a download runs, else null. */
   downloadPercent: number | null;
+  /** The browser download failed: the installer's own words. */
+  installError?: string | null;
+  /** With run 'error': there is no browser to start, so the screens offer the download. */
+  errorCode?: 'no-browser' | null;
+  /** A website's "are you sure?" raised by the person's own use of a hidden page. */
+  dialog?: { id: number; message: string } | null;
+  download?: BrowserDownload | null;
   /** The page zoom the panel's − / + shows (the person and the assistant share
    *  it); `auto` = the default, which follows the panel's width. null when the
    *  pages can't be zoomed (a shown window or My Chrome). */
@@ -111,7 +123,9 @@ type BrowserOpenRequest =
   | { sessionId: string; nav: 'back' | 'forward' | 'reload' | 'stop' }
   | { sessionId: string; tab: 'new' | 'select' | 'close'; index?: number }
   /** The panel's − / + (a percent), or its % button ('auto' = the default). */
-  | { sessionId: string; zoom: number | 'auto' };
+  | { sessionId: string; zoom: number | 'auto' }
+  /** OK or Cancel to the website's question (BrowserSessionState.dialog). */
+  | { sessionId: string; dialog: { id: number; ok: boolean } };
 
 /** The person using the page through the panel's picture. Coordinates are page
  *  (CSS) pixels of the live picture's frame. */
@@ -138,6 +152,9 @@ export function browserToolOf(toolName: string): typeof BROWSER_TOOL_LABEL_NAMES
 }
 
 /** Request/answer shapes of the browser:* channels (main/ipc/browser.ts). */
+/** "Ask about this": the page's address and highlighted text, or the path of a picture of it. */
+export interface BrowserCapture { url?: string; text?: string; path?: string }
+
 export interface BrowserChannelTypes {
   'browser:state': { request: { sessionId: string }; response: BrowserSessionState | null };
   'browser:info': { request: void; response: BrowserInfo };
@@ -159,6 +176,7 @@ export interface BrowserChannelTypes {
   'browser:input': { request: { sessionId: string; event: BrowserInputEvent }; response: void };
   'browser:view-size': { request: { sessionId: string; width: number; height: number }; response: void };
   'browser:selection': { request: { sessionId: string }; response: string };
+  'browser:capture': { request: { sessionId: string; picture: boolean }; response: BrowserCapture };
 }
 
 /** window.claude.browser — the computer's own window only (capabilities.assistantBrowser); remote-shim's methods reject. */
@@ -187,6 +205,8 @@ export interface BrowserBridge {
   viewSize: (sessionId: string, width: number, height: number) => void;
   /** The text highlighted on the page right now ('' for none), for Copy. */
   selection: (sessionId: string) => Promise<string>;
+  /** Read-only: what is highlighted (never a password box), or a picture of what the page shows. */
+  capture: (sessionId: string, picture: boolean) => Promise<BrowserCapture>;
   onState: (cb: (state: BrowserSessionState) => void) => () => void;
   onFrame: (cb: (frame: BrowserFrame) => void) => () => void;
   onInfoChanged: (cb: () => void) => () => void;

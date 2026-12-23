@@ -5,6 +5,7 @@ import { unavailableReason, useAvailabilityData } from '../model/availability';
 import { RECOMMENDED_MODELS_HIDDEN_KEY } from '../../../shared/recommended-models';
 import PermissionsSection from '../PermissionsSection';
 import SpecialistsSection, { SPECIALISTS_EXPLAINER_INTRO, SPECIALISTS_EXPLAINER_SECTIONS } from '../SpecialistsSection';
+import LinkedAgentsSection from '../LinkedAgentsSection';
 import { PERMISSIONS_EXPLAINER_INTRO, PERMISSIONS_EXPLAINER_SECTIONS } from '../permissions/permissions-explainer';
 import type { ExplainerSection } from '../SettingsExplainer';
 import {
@@ -12,9 +13,11 @@ import {
   LOCAL_MODELS_INFO,
 } from '../ModelProviderBlocks';
 import { AntigravityBlock } from '../AntigravityBlock';
+import { CloudUsageSection } from '../usage/CloudUsageSection';
 import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
 import SessionMessagesSection from './SessionMessagesSection';
+import AssistantStylesSection from '../AssistantStylesSection';
 import FolderSwitcher from '../FolderSwitcher';
 import ReadAloudVoice from './ReadAloudVoice';
 import SessionNaming from './SessionNaming';
@@ -24,11 +27,12 @@ import { useSavedNumber } from './useSavedNumber';
 import { ErrorState, FieldError, FieldRow, SettingRow, Toggle, TypeableSelect } from '../ui';
 import BrowserSettings, { BROWSER_INFO } from '../browser/BrowserSettings';
 import { GlobeIcon } from '../Icons';
+import ConnectionsSection, { CONNECTIONS_INFO } from '../ConnectionsSection';
 import { defaultRuntime, loadLastBinding } from '../RuntimeBinding';
 
 // The pages of Assistant settings, one flat list.
 
-export type PageId = 'general' | 'cloud' | 'local' | 'permissions' | 'specialists' | 'browser';
+export type PageId = 'general' | 'cloud' | 'local' | 'assistants' | 'permissions' | 'specialists' | 'connections' | 'browser';
 
 export interface AssistantDefaults {
   skipPermissions: boolean;
@@ -271,6 +275,7 @@ export const PAGES: PageDef[] = [
         <ChatGptBlock />
         <AntigravityBlock />
         <OpenRouterBlock />
+        <CloudUsageSection />
       </div>
     ),
   },
@@ -282,6 +287,13 @@ export const PAGES: PageDef[] = [
     info: LOCAL_MODELS_INFO,
     icon: <Icon><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></Icon>,
     render: () => <LocalModelsBlock />,
+  },
+  {
+    id: 'assistants',
+    label: 'Your assistants',
+    needsNative: true,
+    icon: <Icon><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3z" /><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15z" /></Icon>,
+    render: () => <AssistantStylesSection />,
   },
   {
     id: 'permissions',
@@ -303,7 +315,15 @@ export const PAGES: PageDef[] = [
     label: 'Specialists',
     explainer: { intro: SPECIALISTS_EXPLAINER_INTRO, sections: SPECIALISTS_EXPLAINER_SECTIONS },
     icon: <Icon><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5" /><path d="M16 5.5a3 3 0 0 1 0 5.6" /><path d="M17.5 14.5c2 .6 3.5 2.4 3.5 4.5" /></Icon>,
-    render: (ctx) => <SpecialistsSection cwd={ctx.cwd} />,
+    render: (ctx) => <div className="space-y-4"><SpecialistsSection cwd={ctx.cwd} /><LinkedAgentsSection /></div>,
+  },
+  {
+    id: 'connections',
+    label: 'Connections',
+    needsNative: true,
+    info: CONNECTIONS_INFO,
+    icon: <Icon><path d="M9 3v5M15 3v5" /><path d="M6 8h12v3a6 6 0 0 1-12 0V8z" /><path d="M12 17v4" /></Icon>,
+    render: () => <ConnectionsSection />,
   },
   {
     id: 'browser',

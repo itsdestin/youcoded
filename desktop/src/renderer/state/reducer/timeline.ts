@@ -8,7 +8,7 @@ import {
   matchingCompaction,
   replaceTrailingModelMarker,
 } from '../timeline-boundaries';
-import { reconcilePageSources } from '../page-source-anchors';
+import { reconcilePageSources, sealFoldedSources } from '../page-source-anchors';
 import { addTurnUsage, mergeTotals } from '../session-totals';
 import { stopRunningBackground, stopRunningCommands } from '../cc-background';
 import { isCompactCommandEcho, markSeen, endTurn } from './shared';
@@ -85,7 +85,7 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       // Keep the cursor: the sentinel retries on scroll.
       const session = next.get(action.sessionId);
       if (!session) return state;
-      next.set(action.sessionId, { ...session, history: { ...session.history, loading: false } });
+      next.set(action.sessionId, { ...session, history: { ...session.history, loading: false, ...(action.lost ? { failed: true } : {}) } });
       return next;
     }
 
@@ -133,6 +133,7 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       }
       // Reap on scratch before merging: live tool ids must survive.
       const replayed = scratch.get(action.sessionId)!;
+      sealFoldedSources(replayed, sources.folded);
       const interrupted = action.reconcileInterrupted ? replayed.activeTurnToolIds : new Set(action.reconcileInterruptedToolIds ?? []);
       const endedSess = interrupted.size
         ? { ...replayed, ...endTurn({ ...replayed, activeTurnToolIds: interrupted }, 'Session was interrupted while this was running') }
@@ -180,6 +181,10 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
           && session.attentionState === 'ok' && !session.isThinking
           ? { attentionState: 'error' as const, errorMessage: viewOnly.errorMessage,
               errorCode: viewOnly.errorCode, errorKind: viewOnly.errorKind }
+          : {}),
+        // Carried like the error above: from the newest page of a freshly reopened chat.
+        ...(viewOnly.unfinishedReply && session.timeline.length === 0 && !session.isThinking
+          ? { unfinishedReply: viewOnly.unfinishedReply }
           : {}),
         history: { cursor: action.cursor, hasMore: action.hasMore, loading: false },
       });

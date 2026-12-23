@@ -45,6 +45,7 @@ describe('SettingsPanel — remote access panel', () => {
     expect(screen.getByRole('switch', { name: 'Remote access server enabled' })).toBeTruthy();
     const password = screen.getByLabelText('Remote access password');
     fireEvent.change(password, { target: { value: 'preview-secret' } });
+    fireEvent.change(screen.getByLabelText('Confirm remote access password'), { target: { value: 'preview-secret' } });
     fireEvent.click(screen.getByRole('button', { name: 'Set' }));
     expect(fns.onSetPassword).toHaveBeenCalled();
     for (const name of ['Off', '1h', '4h', '8h', '24h']) expect(screen.getByRole('tab', { name })).toBeTruthy();
@@ -72,6 +73,33 @@ describe('SettingsPanel — remote access panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm unpair' }));
     expect(fns.onUnpairDevice).toHaveBeenCalledWith('tablet');
     expect(screen.queryByText('Skip password on Tailscale')).toBeNull();
+  });
+
+  it('says when an unpair did not happen, instead of the device quietly staying', async () => {
+    const fns = await mount();
+    fns.onUnpairDevice.mockRejectedValueOnce(new Error('the computer did not answer'));
+    fireEvent.click(screen.getByRole('button', { name: 'Unpair My tablet' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm unpair' }));
+    expect(await screen.findByText("Couldn't unpair that device.")).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(screen.queryByText('My tablet')).toBeNull());
+    expect(screen.queryByText("Couldn't unpair that device.")).toBeNull();
+  });
+
+  it('a slow failed unpair still says so after another device unpaired fine', async () => {
+    const fns = await mount();
+    let fail!: (e: Error) => void;
+    fns.onUnpairDevice.mockImplementationOnce(() => new Promise<boolean>((_ok, reject) => { fail = reject; }));
+    const unpair = (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: `Unpair ${name}` }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm unpair' }));
+    };
+    unpair('My phone');
+    unpair('My tablet');
+    await vi.waitFor(() => expect(screen.queryByText('My tablet')).toBeNull());
+    fail(new Error('the computer did not answer'));
+    expect(await screen.findByText("Couldn't unpair that device.")).toBeTruthy();
+    expect(screen.getByText('My phone')).toBeTruthy();
   });
 
   it('keeps a phone signed out after 90 unused days as a muted row that Remove clears with no confirm', async () => {
@@ -210,6 +238,7 @@ describe('SettingsPanel — the Android app\'s saved computers', () => {
     render(<ConnectToDesktopButton />);
     fireEvent.click(await screen.findByText('1 saved device'));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove computer' }));
     expect(await screen.findByText("Couldn't remove Desk: The phone did not answer.")).toBeTruthy();
     expect(screen.getByText('Desk')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));

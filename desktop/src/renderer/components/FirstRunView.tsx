@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { guideOffHere } from './guide/guide-state';
 import type { FirstRunState } from '../../shared/first-run-types';
 import BrailleSpinner from './BrailleSpinner';
 import { describeStep, isStopped, stoppedSentence } from './first-run/describe-step';
@@ -17,6 +18,7 @@ import { AGY_INSTALL_FAILED, AGY_INSTALL_PAGE, useAgyInstall } from '../hooks/us
 import { AgyNoticeDialog } from './AgyNoticeDialog';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 import { useEasedProgress } from '../hooks/use-eased-progress';
+import { WindowStrip } from './WindowStrip';
 
 // Hidden when main reports ChatGPT unsupported (YOUCODED_CHATGPT=0; missing = unsupported).
 // openExternal: only the host's own screen can finish the browser callback.
@@ -56,7 +58,7 @@ function ProgressBar({ percent, eased = false }: { percent: number; eased?: bool
 }
 
 /** Its own component because the bar's easing is a hook. */
-function ClaudeInstallCard({ install }: { install: NonNullable<FirstRunState['claudeInstall']> }) {
+function ClaudeInstallCard({ install, onCancel }: { install: NonNullable<FirstRunState['claudeInstall']>; onCancel: () => void }) {
   const { stage, ratio, mb, toolsDone, toolsTotal } = install;
   const toolsRatio = toolsTotal ? Math.min(1, (toolsDone ?? 0) / toolsTotal) : 0;
   const reported = stage === 'download' ? 30 + 70 * Math.min(1, Math.max(0, ratio ?? 0)) : stage === 'tools' ? 3 + 27 * toolsRatio : 3;
@@ -72,6 +74,8 @@ function ClaudeInstallCard({ install }: { install: NonNullable<FirstRunState['cl
       <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{title}</p>
       <ProgressBar percent={pct} eased />
       <p className="text-xs text-fg-muted">{detail}You will be asked to sign in shortly.</p>
+      {/* A stalled download must not hold the person here: the other ways in are behind this. */}
+      <Button variant="ghost" className="self-center" onClick={onCancel}>Cancel</Button>
     </div>
   );
 }
@@ -96,7 +100,7 @@ function AuthScreen({
   onChatGpt: () => void;
   onOpenRouter: () => void;
   onAntigravity: () => void;
-  onApiKey: (key: string, service: KeyService) => void;
+  onApiKey: (key: string, service: KeyService) => void | Promise<void>;
   // Claude Code installs after "Log in with Claude", not before this screen.
   claudeInstalling: boolean;
   /** iPhone only: first-start stage and download share. */
@@ -116,7 +120,7 @@ function AuthScreen({
   const card = 'brand-card w-full p-6 flex flex-col items-center gap-4';
 
   if (authMode === 'oauth' && claudeInstalling && claudeInstall) {
-    return <ClaudeInstallCard install={claudeInstall} />;
+    return <ClaudeInstallCard install={claudeInstall} onCancel={onCancel} />;
   }
   if (authMode === 'oauth' && claudeInstalling) {
     return (
@@ -124,6 +128,7 @@ function AuthScreen({
         <StatusStrip tone="busy" className="w-full" detail="Your browser opens to sign in as soon as it finishes.">
           Installing Claude Code…
         </StatusStrip>
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
     );
   }
@@ -149,7 +154,7 @@ function AuthScreen({
   if (keyOpen) {
     return (
       <div className={card}>
-        <ApiKeySetup onBack={() => setKeyOpen(false)} onSubmit={onApiKey} />
+        <ApiKeySetup onBack={() => { setKeyOpen(false); onCancel(); }} onSubmit={onApiKey} />
       </div>
     );
   }
@@ -194,7 +199,7 @@ function AuthScreen({
 
 /** A failed step: a plain sentence and Retry; the raw message (URLs, tool names) is folded
  *  under "Show details", never the headline. */
-function SetupStopped({ sentence, detail, busy, onRetry }: { sentence: string; detail: string; busy: boolean; onRetry: () => void }) {
+function SetupStopped({ sentence, detail, busy, onRetry, onWithoutGit }: { sentence: string; detail: string; busy: boolean; onRetry: () => void; onWithoutGit?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <section className="brand-card w-full p-6 flex flex-col gap-5" role="alert">
@@ -210,6 +215,7 @@ function SetupStopped({ sentence, detail, busy, onRetry }: { sentence: string; d
       <Button variant="primary" size="lg" className="brand-primary w-full" onClick={onRetry} disabled={busy}>
         {busy ? 'Trying again…' : 'Try again'}
       </Button>
+      {onWithoutGit && <Button variant="secondary" size="lg" className="w-full -mt-2" onClick={onWithoutGit} disabled={busy}>Continue without Git</Button>}
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="self-center text-sm text-fg-muted hover:text-fg transition-colors">
         {open ? 'Hide details' : 'Show details'}
       </button>
@@ -219,11 +225,12 @@ function SetupStopped({ sentence, detail, busy, onRetry }: { sentence: string; d
 }
 
 
-function CompletionCard() {
+function CompletionCard({ reopened }: { reopened: boolean }) {
   return (
     <div className="flex flex-col items-center gap-2 text-center">
       <h2 className="brand-heading text-2xl text-fg">You're all set</h2>
-      <p className="text-sm text-fg-dim">Your assistant will show you around once the app opens.</p>
+      {/* The tour is armed for a new install only, and never in the phone app (App.tsx, guide-state.ts). */}
+      {!reopened && !guideOffHere() && <p className="text-sm text-fg-dim">Your assistant will show you around once the app opens.</p>}
       <div className="flex items-center justify-center gap-2 text-xs text-fg-muted pt-1">
         <BrailleSpinner size="sm" />
         <span>Opening YouCoded…</span>
@@ -234,7 +241,8 @@ function CompletionCard() {
 
 
 interface FirstRunViewProps {
-  onComplete: () => void;
+  /** `reopened`: an existing install signing in again, not a new one. */
+  onComplete: (reopened?: boolean) => void;
 }
 
 export default function FirstRunView({ onComplete }: FirstRunViewProps) {
@@ -270,7 +278,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
   useEffect(() => {
     if (!state) return;
     if (state.currentStep === 'LAUNCH_WIZARD' || state.currentStep === 'COMPLETE') {
-      const timer = setTimeout(onComplete, 1500);
+      const timer = setTimeout(() => onComplete(!!state.reopened), 1500);
       return () => clearTimeout(timer);
     }
   }, [state?.currentStep]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -315,9 +323,8 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     window.claude.firstRun.startAuth('antigravity');
   }, []);
 
-  const handleApiKey = useCallback((key: string, service: KeyService) => {
-    window.claude.firstRun.submitApiKey(key, service);
-  }, []);
+  // Returned so the key page can show it is checking.
+  const handleApiKey = useCallback((key: string, service: KeyService) => window.claude.firstRun.submitApiKey(key, service), []);
 
   const launching =
     state?.currentStep === 'LAUNCH_WIZARD' || state?.currentStep === 'COMPLETE';
@@ -339,7 +346,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
         <BrandWordmark size="clamp(44px, min(9.5vh, 17vw), 88px)" tagline="stack" />
 
         {launching ? (
-          <CompletionCard />
+          <CompletionCard reopened={!!state?.reopened} />
         ) : (
           <div className="flex flex-col items-center gap-4 w-full max-w-md">
             {state && (
@@ -378,6 +385,8 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
               detail={state.lastError}
               busy={busy}
               onRetry={handleRetry}
+              onWithoutGit={state.prerequisites.some((p) => p.name === 'git' && p.status === 'failed')
+                ? () => { void window.claude.firstRun.continueWithoutGit(); } : undefined}
             />}
             {/* An offline sign-in shows its notice in SignInChoices instead. */}
             {state?.lastError && !stopped && !state.lastErrorOffline && (
@@ -393,6 +402,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
       <AgyNoticeDialog className="brand-tokens" />
 
     </div>
+    <WindowStrip />
     </div>
   );
 }

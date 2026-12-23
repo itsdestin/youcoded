@@ -541,7 +541,7 @@ describe('NativeSessionHost', () => {
 
   it('an unreadable history makes the page read throw (the caller answers unresolved), never an empty page', async () => {
     await host.create({ sessionId: 's-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
-    const spy = vi.spyOn((host as any).store, 'readEventsAsync').mockRejectedValue(Object.assign(new Error('EBUSY'), { code: 'EBUSY' }));
+    const spy = vi.spyOn((host as any).store, 'readPageAsync').mockRejectedValue(Object.assign(new Error('EBUSY'), { code: 'EBUSY' }));
     await expect(host.getHistoryPageAsync('s-1', null)).rejects.toThrow('EBUSY');
     spy.mockRestore();
     expect(await host.getHistoryPageAsync('s-1', null)).not.toBeNull();
@@ -739,9 +739,9 @@ describe('NativeSessionHost', () => {
     await new Promise((r) => setTimeout(r, 120));
     expect(appends.length).toBe(afterResume); // the orphan wrote nothing more
 
-    // And the file is a coherent single-writer transcript, not an interleave.
+    // And the file is a coherent single-writer transcript, not an interleave. The cut-off reply is saved as ended.
     const events = store.readEvents('s-orphan', root);
-    expect(events.map((e) => e.type)).toEqual(['user-message', 'assistant-text']);
+    expect(events.map((e) => e.type)).toEqual(['user-message', 'assistant-text', 'session-error']);
     await orphanHost.destroyAll();
   });
 
@@ -1476,10 +1476,10 @@ describe('NativeSessionHost', () => {
     });
 
     // OpenRouter has no vision default, so only the closure's `true` can make this pass.
-    it('a discovered supportsVision:true from visionSupportFor reaches the resolved profile', async () => {
+    it('a discovered supportsVision:true from catalogSupportFor reaches the resolved profile', async () => {
       const h = new NativeSessionHost(
         new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
-        async () => true,
+        async () => ({ vision: true }),
       );
       await h.create({ sessionId: 'v', cwd: root, binding: { providerId: 'openrouter', modelId: 'vision-model' } });
       expect(profileOf(h, 'v').supportsVision).toBe(true);
@@ -1490,7 +1490,7 @@ describe('NativeSessionHost', () => {
     it('a discovered supportsVision:true reaches the profile of a LOCAL-ENGINE binding too', async () => {
       const h = new NativeSessionHost(
         new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
-        async () => true,
+        async () => ({ vision: true }),
       );
       await h.create({ sessionId: 'lv', cwd: root, binding: { providerId: 'local', modelId: 'mystery-3b' } });
       expect(profileOf(h, 'lv').supportsVision).toBe(true);
@@ -1503,15 +1503,83 @@ describe('NativeSessionHost', () => {
     it('a discovered supportsVision:false keeps a LOCAL-ENGINE profile text-only', async () => {
       const h = new NativeSessionHost(
         new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
-        async () => false,
+        async () => ({ vision: false }),
       );
       await h.create({ sessionId: 'lt', cwd: root, binding: { providerId: 'local', modelId: 'mystery-3b' } });
       expect(profileOf(h, 'lt').supportsVision).toBe(false);
       await h.destroyAll();
     });
 
+    // The tools fact travels the same way, and the chat's record says so for the one-line notice.
+    it('a catalog that says no tools gives a chat-only profile and marks the session record', async () => {
+      const h = new NativeSessionHost(
+        new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
+        async (b) => (b.modelId === 'chat-only' ? { tools: false } : null),
+      );
+      const contexts: any[] = [];
+      h.on('session-context', (e: any) => contexts.push(e.context));
+      await h.create({ sessionId: 'nt', cwd: root, binding: { providerId: 'openrouter', modelId: 'chat-only' } });
+      expect(profileOf(h, 'nt').supportsTools).toBe(false);
+      expect(contexts.at(-1).noTools).toBe(true);
+      expect(contexts.at(-1).tools).toEqual([]);
+      await h.setBinding('nt', { providerId: 'openrouter', modelId: 'gpt-4o' });
+      expect(contexts.at(-1).noTools).toBeUndefined();
+      await h.destroyAll();
+    });
+
+    it('a chat that cannot be written to disk says so once, with the system words', async () => {
+      const store = new SessionStore(new NativeHome(root));
+      store.retryDelaysMs = [];
+      const h = new NativeSessionHost(store, factory, contextAndSlotsFor as any, providerTypeFor as any, async () => null);
+      const contexts: any[] = [];
+      h.on('session-context', (e: any) => contexts.push(e.context));
+      await h.create({ sessionId: 'full', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+      const home = (store as any).home;
+      home.appendSessionLine = async () => { throw new Error('ENOSPC: no space left on device'); };
+      await h.send('full', 'hello');
+      await vi.waitFor(() => expect(contexts.at(-1).notSaved).toBe('ENOSPC: no space left on device'));
+      await h.send('full', 'again');
+      expect(contexts.filter((c) => c.notSaved)).toHaveLength(1);
+      await h.destroyAll().catch(() => {});
+    });
+
+    it('a reply cut off by quitting is saved as ended when reopened, once; a finished one is left alone', async () => {
+      const store = new SessionStore(new NativeHome(root));
+      const endings = () => store.readEvents('cut', root).filter((e) => e.type === 'session-error');
+      let hang = true;
+      const model = async () => new MockLanguageModelV4({
+        doStream: async () => (hang
+          ? { stream: new ReadableStream<any>({ start() { /* never answers */ } }) }
+          : { stream: simulateReadableStream({ chunks: stream(...textChunks('t', 'done'), finishChunk('stop')) }) }),
+      });
+      const make = () => new NativeSessionHost(store, model as any, contextAndSlotsFor as any, providerTypeFor as any, async () => null);
+      const first = make();
+      await first.create({ sessionId: 'cut', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+      first.send('cut', 'hello');
+      await vi.waitFor(() => expect(store.readEvents('cut', root).some((e) => e.type === 'user-message')).toBe(true));
+      await first.destroyAll();
+      expect(endings()).toHaveLength(0);
+
+      hang = false;
+      const second = make();
+      expect(await second.resume('cut', root)).toBe(true);
+      expect(endings()).toMatchObject([{ data: { text: "This reply didn't finish.", errorCode: 'cut-off', errorKind: 'temporary' } }]);
+      await second.destroyAll();
+      const third = make();
+      await third.resume('cut', root);
+      expect(endings()).toHaveLength(1);
+      second.send('cut', 'ignored after destroy');
+      third.send('cut', 'again');
+      await vi.waitFor(() => expect(store.readEvents('cut', root).some((e) => e.type === 'turn-complete')).toBe(true));
+      await third.destroyAll();
+      const fourth = make();
+      await fourth.resume('cut', root);
+      expect(endings()).toHaveLength(1);
+      await fourth.destroyAll();
+    });
+
     // null ("no source could answer") leaves the profile as resolved: supportsVision false.
-    it('visionSupportFor returning null leaves the profile exactly as it was before this task', async () => {
+    it('catalogSupportFor returning null leaves the profile exactly as it was before this task', async () => {
       const h = new NativeSessionHost(
         new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
         async () => null,
@@ -2140,6 +2208,58 @@ describe('NativeSessionHost', () => {
     });
     afterEach(async () => { await host.destroyAll(); });
 
+    it('after a failed reply the waiting messages stay, then go behind Try again or ahead of the next message', async () => {
+      let failing = true;
+      const flaky = async () => new MockLanguageModelV4({ doStream: async () => {
+        await new Promise((r) => setTimeout(r, 15));
+        if (failing) throw new Error('boom');
+        return { stream: simulateReadableStream({ chunks: CHUNKS }) };
+      } }) as any;
+      for (const release of ['continue', 'new message'] as const) {
+        failing = true;
+        const h = new NativeSessionHost(new SessionStore(new NativeHome(root)), flaky, NO_CONTEXT, async () => null, async () => null);
+        const sid = `held-${release.length}`;
+        await h.create({ sessionId: sid, cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+        const sent: string[] = [];
+        let failed = 0;
+        h.on('transcript-event', (e: any) => {
+          if (e.type === 'user-message') sent.push(e.data.text);
+          if (e.type === 'session-error') failed++;
+        });
+        h.send(sid, 'first');
+        h.send(sid, 'waiting');
+        await vi.waitFor(() => expect(failed).toBe(1));
+        // settle: nothing more may be sent.
+        await new Promise((r) => setTimeout(r, 40));
+        expect(sent).toEqual(['first']);
+        expect(h.queuedMessagesFor(sid).map((q) => q.content)).toEqual(['waiting']);
+        expect(h.isIdle(sid)).toBe(true);
+        failing = false;
+        if (release === 'continue') expect(h.continueTurn(sid)).toBe(true);
+        else expect(h.send(sid, 'newer').status).toBe('queued');
+        const expected = release === 'continue' ? ['first', 'waiting'] : ['first', 'waiting', 'newer'];
+        await vi.waitFor(() => expect(sent).toEqual(expected));
+        await vi.waitFor(() => expect(h.isIdle(sid)).toBe(true));
+        expect(h.queuedMessagesFor(sid)).toEqual([]);
+        await h.destroyAll();
+      }
+    });
+
+    it.each(['close', 'quit'] as const)('messages held after a failed reply are saved in the chat on %s, not dropped', async (how) => {
+      const failing = async () => new MockLanguageModelV4({ doStream: async () => { await new Promise((r) => setTimeout(r, 15)); throw new Error('boom'); } }) as any;
+      const store = new SessionStore(new NativeHome(root));
+      const h = new NativeSessionHost(store, failing, NO_CONTEXT, async () => null, async () => null);
+      await h.create({ sessionId: 'kept', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+      let failed = 0;
+      h.on('transcript-event', (e: any) => { if (e.type === 'session-error') failed++; });
+      h.send('kept', 'first');
+      h.send('kept', 'waiting');
+      await vi.waitFor(() => expect(failed).toBe(1));
+      if (how === 'close') await h.destroy('kept'); else await h.destroyAll();
+      expect(store.readEvents('kept', root).filter((e) => e.type === 'user-message').map((e) => e.data.text)).toEqual(['first', 'waiting']);
+      await h.destroyAll();
+    });
+
     it('send to an unknown session returns failed/not-live', () => {
       expect(host.send('ghost', 'x')).toEqual({ status: 'failed', reason: 'not-live' });
     });
@@ -2652,9 +2772,12 @@ describe('NativeSessionHost', () => {
       const r2 = errHost.send('e-1', 'after-error');
       expect(r1).toEqual({ status: 'sent' });
       expect(r2.status).toBe('queued'); // queueId is a fresh randomUUID — not asserted verbatim here
-      await waitForTurnComplete(errHost, 1); // 'after-error' produced a turn-complete despite turn 1 erroring
-      expect(types).toContain('session-error'); // turn 1 (doomed) errored, not stranded the queue
-      expect(types).toContain('turn-complete');  // turn 2 (after-error) still ran and completed
+      await vi.waitFor(() => expect(types).toContain('session-error'));
+      await vi.waitFor(() => expect(errHost.isIdle('e-1')).toBe(true));
+      expect(errHost.queuedMessagesFor('e-1')).toHaveLength(1); // held, not thrown at the same failure
+      errHost.send('e-1', 'and this');
+      await waitForTurnComplete(errHost, 1); // the pass was not stranded: the held message still runs
+      await vi.waitFor(() => expect(errHost.queuedMessagesFor('e-1')).toEqual([]));
       await errHost.destroyAll();
     });
 
@@ -2753,7 +2876,7 @@ describe('NativeSessionHost', () => {
       const started = new Promise<void>((r) => { entered = r; });
       const hold = async () => { entered(); await gate; };
       if (kind === 'a skill turn') {
-        vi.spyOn(qHost as any, 'prepareSkillCatalog').mockResolvedValue({ load: () => ({ id: 's', displayName: 's', body: 'b', file: '/s' }) });
+        vi.spyOn(qHost as any, 'prepareSkillCatalog').mockResolvedValue({ list: () => [{ id: 's' }], load: () => ({ id: 's', displayName: 's', body: 'b', file: '/s' }) });
         vi.spyOn(entry.session, 'runSkill').mockImplementation(hold);
         expect(await qHost.invokeSkill('qz5', 's')).toEqual({ ok: true });
       } else {
@@ -5450,6 +5573,47 @@ describe('NativeSessionHost', () => {
       await h2.destroyAll();
     });
 
+    it('a helper cut off by quitting is told to the assistant once, with the next message and no model call of its own', async () => {
+      const home = new NativeHome(root);
+      const store = new SessionStore(home);
+      const h = bootHost(home, store);
+      await h.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+      await (h as any).ledger.recordStart(root, 'root-1', {
+        childId: 'child-cut', parentToolCallId: 'tc-1', agentType: 'explorer', title: 'Nadia',
+        workDir: root, description: 'find the config loader', background: true,
+        // What a clean quit leaves behind.
+        status: 'interrupted', cutOff: true, startedAt: Date.now() - 60_000, endedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [],
+      });
+      // Stopped on purpose (or recorded before cut-offs were marked): never reported.
+      await (h as any).ledger.recordStart(root, 'root-1', {
+        childId: 'child-stopped', parentToolCallId: 'tc-2', agentType: 'explorer', title: 'Omar',
+        workDir: root, description: 'find the config loader', background: true,
+        status: 'interrupted', startedAt: Date.now() - 60_000, endedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [],
+      });
+      await h.destroy('root-1');
+
+      const notes = (events: any[]) => events.filter((e) => e.data?.injected === 'specialist-report');
+      const reopen = async () => {
+        const host = bootHost(home, store);
+        const events: any[] = [];
+        host.on('transcript-event', (e) => events.push(e));
+        await host.resume('root-1', root);
+        await new Promise((r) => setTimeout(r, 50));
+        expect(events.filter((e) => e.type === 'assistant-text')).toHaveLength(0);
+        host.send('root-1', 'continue');
+        await vi.waitFor(() => expect(events.some((e) => e.type === 'turn-complete')).toBe(true));
+        await new Promise((r) => setTimeout(r, 30));
+        await host.destroy('root-1');
+        return events;
+      };
+
+      const first = notes(await reopen());
+      expect(first).toHaveLength(1);
+      expect(first[0].data.text).toContain('"Nadia" (explorer), id child-cut, run 1');
+      expect(first[0].data.text).not.toContain('Omar');
+      expect(notes(await reopen())).toHaveLength(0);
+    });
+
     it('getHistory splices stamped child events immediately after the parent Task tool-use', async () => {
       const home = new NativeHome(root);
       const store = new SessionStore(home);
@@ -6221,5 +6385,27 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
     expect(await host.killShell('s3', runs[0].shellId)).toEqual({ ok: true });
     expect(() => process.kill(pid, 0)).toThrow();
     await oldHost.destroyAll();
+  });
+});
+
+// Usage view (card #231): a helper's replies are paid for too, and nothing else sees them.
+describe('usage is announced for every session, helpers included', () => {
+  it('a helper\u2019s reply reaches usage-spent with who pays for it', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nsh-usage-'));
+    const host = new NativeSessionHost(new SessionStore(new NativeHome(root)), factory, NO_CONTEXT, async () => null, async () => null);
+    const spent: unknown[][] = [];
+    host.on('usage-spent', (event, who) => spent.push([event.uuid, who]));
+    await host.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+    const child = new EventEmitter() as any;
+    child.binding = { providerId: 'openrouter', modelId: 'helper-model' };
+    child.profileSnapshot = { providerType: 'openrouter', runsHere: false };
+    child.interrupt = vi.fn(); child.destroy = () => child.removeAllListeners();
+    (host as any).wireChildLive('root-1', 'child-1', root, child, child.binding, 'tc-1');
+    const usage = { inputTokens: 10, outputTokens: 2, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0.01 };
+    child.emit('transcript-event', { sessionId: 'child-1', type: 'assistant-text', uuid: 'e0', timestamp: Date.now(), data: { text: 'hi' } });
+    child.emit('transcript-event', { sessionId: 'child-1', type: 'turn-complete', uuid: 'e1', timestamp: Date.now(), data: { usage } });
+    expect(spent).toEqual([['e1', { modelId: 'helper-model', providerType: 'openrouter', runsHere: false }]]);
+    await host.destroy('root-1');
+    fs.rmSync(root, { recursive: true, force: true });
   });
 });

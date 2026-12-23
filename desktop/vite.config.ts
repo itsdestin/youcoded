@@ -57,6 +57,16 @@ const shareMascotPictures = {
   },
 };
 
+// WHY: KaTeX's stylesheet names every formula font three times (woff2, woff, ttf). Every browser we run in reads woff2,
+// so the other two only made the installer and the Android app ~900 KB bigger.
+const katexWoff2Only = {
+  name: 'youcoded-katex-woff2-only',
+  enforce: 'pre' as const,
+  transform(code: string, id: string) {
+    return /katex[\\/]dist[\\/]katex(\.min)?\.css/.test(id) ? code.replace(/,\s*url\([^)]*\)\s*format\(["'](?:woff|truetype)["']\)/g, '') : null;
+  },
+};
+
 // WHY one startup file (2026-10-22 phone speed): once the big screens loaded on demand (App.tsx deferredScreen), the
 // bundler split the code they share with startup into ~20 small files, all fetched before anything shows. A browser asks
 // a computer for about six files at a time, and every round of asking costs a phone a round trip (~470 ms); the connection
@@ -97,7 +107,7 @@ const appContentSecurityPolicy = {
 };
 
 export default defineConfig({
-  plugins: [shareMascotPictures, react(), preloadConnectionCode, appContentSecurityPolicy],
+  plugins: [shareMascotPictures, katexWoff2Only, react(), preloadConnectionCode, appContentSecurityPolicy],
   // WHY: Vite resolves --outDir from this root, not the shell directory. build:site
   // therefore needs ../../../docs/site; ../docs/site silently left the public embed stale.
   root: 'src/renderer',
@@ -121,6 +131,9 @@ export default defineConfig({
   base: './',
   build: {
     outDir: '../../dist/renderer',
+    // WHY: the screen's libraries are devDependencies (compiled in here, not packed as raw packages), so their licence texts
+    // travel as this file. It lists what the build actually bundled.
+    license: { fileName: 'third-party-licenses.md' },
     rolldownOptions: {
       output: {
         codeSplitting: {

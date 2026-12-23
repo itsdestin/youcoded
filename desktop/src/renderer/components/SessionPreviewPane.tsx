@@ -8,6 +8,7 @@ import { chatReducer } from '../state/chat-reducer';
 import { useEntryFolding } from '../hooks/use-entry-folding';
 import type { ChatAction, ChatState } from '../state/chat-types';
 import { COPY, previewSessionKey, type ChatsearchProvider } from '../../shared/chatsearch-refs';
+import { useJumpToMatch } from './resume-browser/use-jump-to-match';
 import type { TranscriptPageResult } from '../../shared/types';
 
 // `title` comes from the host; '' falls back to COPY.untitled.
@@ -18,7 +19,7 @@ function previewReducer(state: ChatState, action: ChatAction | typeof RESET): Ch
   return action.type === RESET.type ? new Map() : chatReducer(state, action as ChatAction);
 }
 
-export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, backdrop = true, topInset = 0, onTopReserved, active = true, readPage, subtitle }: {
+export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, backdrop = true, topInset = 0, onTopReserved, active = true, readPage, subtitle, matchAnchor, matchWords }: {
   provider: ChatsearchProvider;
   id: string;
   title: string;
@@ -38,6 +39,9 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
   readPage?: (before?: number) => Promise<{ ok: boolean; error?: string } & Partial<TranscriptPageResult>>;
   /** Replaces the "<assistant> · read-only" line. */
   subtitle?: string;
+  /** A search hit: open at the message holding this text, with these words highlighted. */
+  matchAnchor?: string;
+  matchWords?: string;
 }) {
   const key = previewSessionKey(id);
   const [chat, dispatch] = useReducer(previewReducer, undefined, () => new Map() as ChatState);
@@ -187,6 +191,9 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
       keepFromBottom.current = null;
     }
   }, [chat, phase, topInset, active, fitTopInset]);
+
+  // After the effect above, so it wins over the jump to the newest message.
+  useJumpToMatch({ anchor: matchAnchor, words: matchWords, active: active && phase.kind === 'ready', session, scrollRef, hasMore: hasMore && !olderError, loadingOlder, loadOlder });
 
   return (
     <div className={`relative flex h-full min-h-0 w-full min-w-0 flex-col${backdrop ? ' preview-backdrop' : ''}`}>

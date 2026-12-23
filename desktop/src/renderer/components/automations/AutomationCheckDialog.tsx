@@ -57,8 +57,8 @@ export const AutomationCheckDialog = React.memo(function AutomationCheckDialog({
     <Dialog screen="chat/automation-check" open={draft !== null} onClose={close} size="panel" title="Check this automation"
       footer={draft && (
         <div className="flex flex-col gap-2">
-          <Button variant="primary" className="w-full py-2.5" onClick={() => void turnOn()}>Turn on</Button>
-          <Button variant="secondary" className="w-full py-2.5" onClick={() => { onOpenBuilder?.(draft); close(); }}>Edit all settings</Button>
+          <Button variant="primary" size="footer" className="w-full" onClick={() => void turnOn()}>Turn on</Button>
+          <Button variant="secondary" size="footer" className="w-full" onClick={() => { onOpenBuilder?.(draft); close(); }}>Edit all settings</Button>
         </div>
       )}>
       {draft && <CheckBody draft={draft} onChange={setDraft} />}

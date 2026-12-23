@@ -34,7 +34,7 @@ export default function SkillInvocationCard({
           </Tooltip>
         </div>
         {args && (
-          <div className="mt-1 text-xs text-fg-dim break-words">{args}</div>
+          <div className="mt-1 text-xs text-fg-dim break-words whitespace-pre-wrap">{args}</div>
         )}
       </div>
     </div>

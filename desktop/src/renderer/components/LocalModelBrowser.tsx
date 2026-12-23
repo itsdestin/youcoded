@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DownloadFolderNotice, onModelFoldersChanged } from './ModelFoldersCard';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, FieldError, InputGroup, ErrorState, SectionLabel } from './ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, InputGroup, ErrorState, SectionLabel } from './ui';
 import type { CuratedModel, DownloadProgress, InstalledLocalModel, HFSearchHit } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
 import { matchesQuery } from '../../shared/text-match';
@@ -34,7 +34,12 @@ export function LocalModelBrowser() {
   const [curatedError, setCuratedError] = useState<string | null>(null);
 
   const refreshInstalled = useCallback(async () => {
-    try { setInstalled(await window.claude.models.installed() as InstalledLocalModel[]); setInstalledError(null); }
+    try {
+      const rows = await window.claude.models.installed() as InstalledLocalModel[];
+      setInstalled(rows); setInstalledError(null);
+      // A download that was already running when this opened. A pushed event is newer, so it wins.
+      setDownloads((prev) => rows.reduce((all, { download: d }) => (d && !all[d.downloadId] ? { ...all, [d.downloadId]: d } : all), prev));
+    }
     catch (e) { setInstalled((prev) => prev ?? []); setInstalledError(plainMessage(e, 'The list did not come back.')); }
   }, []);
 
@@ -96,6 +101,7 @@ function ModelBrowser({
   // null = this query not searched yet.
   const [hfHits, setHfHits] = useState<HFSearchHit[] | null>(null);
   const [hfState, setHfState] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [searchTry, setSearchTry] = useState(0); // Try again re-asks the same words
   const [expandedRepo, setExpandedRepo] = useState<string | null>(null);
 
   useEffect(() => {
@@ -112,7 +118,7 @@ function ModelBrowser({
       }
     }, 400);
     return () => { alive = false; clearTimeout(t); };
-  }, [query]);
+  }, [query, searchTry]);
 
   const q = query.trim().toLowerCase();
   // Word-by-word, punctuation-insensitive: "qwen 30b" finds "qwen3-30b".
@@ -206,7 +212,7 @@ function ModelBrowser({
             <div className="space-y-2">
               <SectionLabel>More on Hugging Face</SectionLabel>
               {hfState === 'loading' && <p className="text-2xs text-fg-muted px-1">Searching Hugging Face…</p>}
-              {hfState === 'error' && <FieldError as="p" size="2xs" className="px-1">Couldn't reach Hugging Face.</FieldError>}
+              {hfState === 'error' && <ErrorState variant="inline" message="Couldn't search Hugging Face." onRetry={() => setSearchTry((n) => n + 1)} />}
               {hfState === 'idle' && hfFiltered.length === 0 && (
                 <p className="text-2xs text-fg-muted px-1">No other models found.</p>
               )}
@@ -250,7 +256,8 @@ export function RepoCard({
   const [quants, setQuants] = useState<QuantWithFit[] | null>(null);
   const [loadState, setLoadState] = useState<'idle' | 'loading' | 'error'>('idle');
   const [showAll, setShowAll] = useState(false);
-  // download() throws (disk guard, already downloading): show it, or the click is silent.
+  // download() throws (disk guard, already downloading): show it, or the click is silent. A download that
+  // fails later has an Installed row, which carries the reason.
   const [dlError, setDlError] = useState<string | null>(null);
 
   const loadQuants = useCallback(async () => {
@@ -317,7 +324,7 @@ export function RepoCard({
               <SizeAndFit q={chosen} testId="repo-size-line" />
             )}
             {loadState === 'error' && quants === null && (
-              <p className="text-3xs text-fg-muted mt-0.5">Couldn't reach Hugging Face — expand to retry</p>
+              <p className="text-3xs text-fg-muted mt-0.5">Couldn't load from Hugging Face — expand to retry</p>
             )}
           </div>
           <svg className={`w-4 h-4 mt-0.5 text-fg-muted transition-transform shrink-0 ${expanded ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
@@ -341,9 +348,12 @@ export function RepoCard({
           {loadState === 'error' && (
             <ErrorState
               variant="inline"
-              message="Couldn't reach Hugging Face."
+              message="Couldn't load this model's versions from Hugging Face."
               onRetry={() => void loadQuants()}
             />
+          )}
+          {quants?.length === 0 && loadState !== 'loading' && (
+            <p className="text-3xs text-fg-muted px-1">YouCoded can't download any file on this page.</p>
           )}
           {quants !== null && loadState !== 'loading' && (
             <div className="space-y-1.5">

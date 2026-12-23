@@ -15,7 +15,7 @@ export function createRemotePagesBridge(invoke: Invoke, addListener: Listen, rem
 
   const bridge: PagesBridge = {
     list: () => invoke('pages:list'),
-    get: (id: string) => invoke('pages:get', { id }),
+    get: (id: string, opts?: { dataOnly?: boolean }) => invoke('pages:get', { id, ...(opts?.dataOnly ? { dataOnly: true } : {}) }),
     setPinned: (id: string, pinned: boolean) => invoke('pages:set-pinned', { id, pinned }),
     setData: (id: string, data: unknown, edit?: unknown) => invoke('pages:set-data', { id, data, edit }, SAVE_TIMEOUT),
     onChanged: (cb: (pages: any[]) => void) => {

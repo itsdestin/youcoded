@@ -14,15 +14,19 @@ import type { MarketplaceUser } from "../../main/marketplace-auth-store";
 import { useOnRemoteReconnect } from "../hooks/useOnRemoteReconnect";
 import { getCapabilities, deviceNoun } from "../platform";
 import { announceSessionLost } from "../utils/session-lost-notice";
+import { plainMessage } from "../utils/ipc-error";
+import { featureWorks } from "../feature-gate";
 
 interface AccountCtx {
   signedIn: boolean;
   user: MarketplaceUser | null;
   signInPending: boolean;
-  /** Why the last sign-in attempt failed, else null; cleared when a new one starts. */
+  /** Why the last sign-in attempt failed, as a whole sentence (screens add what to do), else null. */
   signInError: string | null;
   /** Device-code sign-in. On failure sets `signInError` (never rejects). */
   startSignIn(): Promise<void>;
+  /** Stops waiting for the browser, so sign-in can be started again. */
+  cancelSignIn(): void;
   /** Forced /auth/me round-trip; a null result (session cleared server-side) signs the UI out. */
   refresh(): Promise<void>;
   signOut(): Promise<void>;
@@ -31,6 +35,12 @@ interface AccountCtx {
   /** Throws with the server's message on 400/409. */
   setHandle(handle: string): Promise<void>;
   deleteAccount(): Promise<void>;
+}
+
+/** "Sign-in failed: <what the server said>." with no doubled full stop. */
+function failedSentence(said?: string): string {
+  const detail = plainMessage(said, "").replace(/[\s.]+$/, "");
+  return detail ? `Sign-in failed: ${detail}.` : "Sign-in failed.";
 }
 
 const AccountContext = createContext<AccountCtx | null>(null);
@@ -65,6 +75,9 @@ export function AccountProvider({
   // of flipping the UI back to signed-in.
   const signInEpoch = useRef(0);
 
+  // Which sign-in attempt owns `signInPending`: a cancelled one must not end its successor's.
+  const signInAttempt = useRef(0);
+
   // Reads the main process's local store (no network). refresh() does the /auth/me round-trip.
   const reloadFromStore = useCallback(async () => {
     const isIn = await window.claude.account.signedIn();
@@ -78,13 +91,15 @@ export function AccountProvider({
   // A transient offline failure returns the cached profile (main swallows non-401
   // errors), so a network blip can't blank a signed-in UI.
   const refresh = useCallback(async () => {
+    // A browser or paired phone may only read what the computer has stored; asking it to check again is refused.
+    if (!featureWorks("account")) return reloadFromStore();
     // A signOut can land while /auth/me is in flight.
     const epoch = signInEpoch.current;
     const profile = await window.claude.account.refresh();
     if (cancelledRef.current || signInEpoch.current !== epoch) return;
     setSignedIn(!!profile);
     setUser(profile);
-  }, []);
+  }, [reloadFromStore]);
 
   useEffect(() => {
     void reloadFromStore();
@@ -111,11 +126,12 @@ export function AccountProvider({
     setSignInPending(true);
     setSignInError(null);
     const epoch = signInEpoch.current;
+    const attempt = ++signInAttempt.current;
     try {
       const startRes = await window.claude.account.start();
       if (cancelledRef.current || signInEpoch.current !== epoch) return;
       if (!startRes.ok) {
-        throw new Error(`sign-in start failed: ${startRes.message ?? "unknown error"}`);
+        throw new Error(failedSentence(startRes.message));
       }
       const { device_code } = startRes.value;
 
@@ -124,14 +140,14 @@ export function AccountProvider({
       while (true) {
         if (cancelledRef.current || signInEpoch.current !== epoch) return;
         if (Date.now() > deadline) {
-          throw new Error(`Sign-in didn't finish. Finish signing in with your web browser on this ${deviceNoun()}, then try again.`);
+          throw new Error(`Sign-in didn't finish. Finish signing in with your web browser on this ${deviceNoun()}.`);
         }
 
         const pollRes = await window.claude.account.poll(device_code);
         if (cancelledRef.current || signInEpoch.current !== epoch) return;
 
         if (!pollRes.ok) {
-          throw new Error(`sign-in poll failed: ${pollRes.message ?? "unknown error"}`);
+          throw new Error(failedSentence(pollRes.message));
         }
         const pollData = pollRes.value;
 
@@ -146,12 +162,20 @@ export function AccountProvider({
     } catch (err) {
       // Callers `void startSignIn()`, so surface the failure through context.
       if (!cancelledRef.current && signInEpoch.current === epoch) {
-        setSignInError(err instanceof Error ? err.message : "sign-in failed");
+        const text = err instanceof Error ? err.message : "";
+        setSignInError(text.startsWith("Sign-in ") ? text : failedSentence(text));
       }
     } finally {
-      setSignInPending(false);
+      if (signInAttempt.current === attempt) setSignInPending(false);
     }
   }, [signInPending, pollIntervalMs, reloadFromStore]);
+
+  // Nothing to tell the main process: the next start closes the previous listener.
+  const cancelSignIn = useCallback(() => {
+    signInEpoch.current += 1;
+    signInAttempt.current += 1;
+    setSignInPending(false);
+  }, []);
 
   // Optimistic on purpose: local state clears even if the IPC call rejects, and the
   // rejection is swallowed (the button voids this). Stuck "signed in" is the worse outcome.
@@ -222,8 +246,8 @@ export function AccountProvider({
   startSignInRef.current = startSignIn;
 
   const value = useMemo<AccountCtx>(
-    () => ({ signedIn, user, signInPending, signInError, startSignIn, refresh, signOut, updateProfile, setHandle, deleteAccount }),
-    [signedIn, user, signInPending, signInError, startSignIn, refresh, signOut, updateProfile, setHandle, deleteAccount],
+    () => ({ signedIn, user, signInPending, signInError, startSignIn, cancelSignIn, refresh, signOut, updateProfile, setHandle, deleteAccount }),
+    [signedIn, user, signInPending, signInError, startSignIn, cancelSignIn, refresh, signOut, updateProfile, setHandle, deleteAccount],
   );
 
   return (

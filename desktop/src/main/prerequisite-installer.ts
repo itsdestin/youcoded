@@ -8,6 +8,9 @@ import https from 'https';
 import { log } from './logger';
 import { withoutInheritedSession } from './inherited-session-env';
 import { sha256Hex } from './file-digest';
+import { gitWouldOpenInstallWindow, noGitError } from './git/mac-git-stub';
+import { findAdminProgram, PKEXEC } from './admin-program';
+import { checkInternet } from './network-check';
 
 // Strips ANSI escapes so the login URL regex survives the CLI's styled PTY output.
 function stripAnsi(s: string): string {
@@ -29,14 +32,20 @@ export function shouldUseShell(cmd: string, platform: NodeJS.Platform): boolean 
   return platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
 }
 
-function runCommand(
+/** cmd.exe splits an unquoted path at its spaces, so a shelled command is quoted. */
+export function commandForExec(cmd: string, platform: NodeJS.Platform): { file: string; shell: boolean } {
+  const shell = shouldUseShell(cmd, platform);
+  return { file: shell ? `"${cmd}"` : cmd, shell };
+}
+
+export function runCommand(
   cmd: string,
   args: string[] = [],
   opts: ExecFileOptions = {},
 ): Promise<{ stdout: string; stderr: string }> {
-  const needsShell = shouldUseShell(cmd, process.platform);
+  const { file, shell } = commandForExec(cmd, process.platform);
   // We never pass `encoding: 'buffer'`, so stdout/stderr are strings.
-  return execFileAsync(cmd, args, { ...opts, shell: needsShell }) as Promise<{
+  return execFileAsync(file, args, { ...opts, shell }) as Promise<{
     stdout: string;
     stderr: string;
   }>;
@@ -77,6 +86,15 @@ export const GH_ARCHIVE_SHA256: Record<string, string> = {
   'gh_2.103.3_linux_arm64.tar.gz': 'ee32df2323c8847f5fac6cb6b4b69ca75828e9329a8f22f677021f7b3306ce63',
   'gh_2.103.3_macOS_amd64.zip': 'a2f86418f4350ae6e9ec60d5000bdf7665728436946a97fc27fe50e6ae752682',
   'gh_2.103.3_macOS_arm64.zip': 'd700207eae9ae98fe2b89535c2c087c07823d4628c56364695a5a07ef311c062',
+};
+// rclone (Google Drive backup) on Mac and Linux. Checked before unpacking; bump both together, from the
+// release's SHA256SUMS. scripts/security-watch.mjs reads RCLONE_VERSION.
+export const RCLONE_VERSION = '1.76.1';
+export const RCLONE_ARCHIVE_SHA256: Record<string, string> = {
+  'rclone-v1.76.1-linux-amd64.zip': '76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31',
+  'rclone-v1.76.1-linux-arm64.zip': '3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698',
+  'rclone-v1.76.1-osx-amd64.zip': 'e87e6578a46f1f4fc6c47f06cc998b738c6ef4499ead8409f1a85fef63386213',
+  'rclone-v1.76.1-osx-arm64.zip': 'f8a11796fca19cf93e8f2ea9975c63ce976b48975af3f3ccf734441479eac292',
 };
 const PATH_MARKER = '# Added by YouCoded first-run installer';
 
@@ -176,9 +194,10 @@ async function installPortableGit(): Promise<void> {
   applyWindowsUserToolsToEnv();
 }
 
-/** First match wins; `test` is the binary whose presence picks the row. */
+/** First match wins; `test` is the program that picks the row, run by that full path (admin-program.ts). */
 const LINUX_GIT_INSTALLERS: ReadonlyArray<{ test: string; args: string[]; manual: string }> = [
-  { test: '/usr/bin/apt-get', args: ['apt-get', 'install', '-y', 'git'], manual: 'sudo apt install git' },
+  // WHY the lock timeout: a new Ubuntu runs its own updates at first boot and would fail this at once.
+  { test: '/usr/bin/apt-get', args: ['apt-get', 'install', '-y', '-o', 'DPkg::Lock::Timeout=120', 'git'], manual: 'sudo apt install git' },
   { test: '/usr/bin/dnf', args: ['dnf', 'install', '-y', 'git'], manual: 'sudo dnf install git' },
   { test: '/usr/bin/pacman', args: ['pacman', '-S', '--noconfirm', '--needed', 'git'], manual: 'sudo pacman -S git' },
   { test: '/usr/bin/zypper', args: ['zypper', '--non-interactive', 'install', 'git'], manual: 'sudo zypper install git' },
@@ -193,14 +212,15 @@ async function installGitLinux(): Promise<string | null> {
     '  Fedora / RHEL:    sudo dnf install git\n' +
     '  Arch:             sudo pacman -S git';
   let spec: (typeof LINUX_GIT_INSTALLERS)[number] | undefined;
+  let program: string | null = null;
   for (const s of LINUX_GIT_INSTALLERS) {
-    if (await pathExists(s.test)) { spec = s; break; }
+    program = await findAdminProgram([s.test]);
+    if (program) { spec = s; break; }
   }
-  const pkexec = '/usr/bin/pkexec';
-  if (!spec || !(await pathExists(pkexec))) return manualAll;
+  if (!spec || !program || !(await pathExists(PKEXEC))) return manualAll;
   try {
     // Ten minutes: a person has to answer the password dialog.
-    await runCommand(pkexec, spec.args, { timeout: 600_000 });
+    await runCommand(PKEXEC, [program, ...spec.args.slice(1)], { timeout: 600_000 });
     return null;
   } catch (err) {
     // 126 = dialog dismissed or refused; anything else = the install failed.
@@ -217,12 +237,13 @@ function userLocalNodeBinDir(): string {
   return path.join(userLocalNodeDir(), 'bin');
 }
 
+/** Puts `dir` FIRST, moving it if it is already listed: a PATH rebuilt from the registry can leave an older
+ *  system Node ahead of the one just installed. */
 function prependToProcessPath(dir: string): void {
   const sep = process.platform === 'win32' ? ';' : ':';
   const current = process.env.PATH ?? '';
-  if (!current.split(sep).includes(dir)) {
-    process.env.PATH = `${dir}${sep}${current}`;
-  }
+  const rest = current.split(sep).filter((entry) => entry !== dir);
+  process.env.PATH = [dir, ...rest].join(sep);
 }
 
 /** Idempotently appends a PATH line to shell profiles for future shells. Best-effort per file. */
@@ -302,6 +323,21 @@ function resolveClaudeCommand(): string {
   return fs.existsSync(installed) ? installed : onPath;
 }
 
+/** A look at PATH and the install folder only, cheap enough for every chat start. With nothing to search PATH with,
+ *  it cannot say "missing". */
+function claudeCommandPresent(): boolean {
+  return !!claudeBox() || !whichSync || resolveClaudeCommand() !== 'claude';
+}
+
+/** For a chat about to start: installs Claude Code if it is missing. null, else the sentence to show. */
+export async function claudeRefusal(present: () => boolean = claudeCommandPresent, install: typeof installClaude = installClaude, online: () => Promise<boolean> = checkInternet): Promise<string | null> {
+  if (present()) return null;
+  // Said first: offline, the reason is not something Settings would explain any better.
+  if (!(await online())) return "Claude Code isn't installed and there's no internet connection. Connect, then try again.";
+  if ((await install()).success) return null;
+  return "Claude Code couldn't be installed. Install it from Settings to see why.";
+}
+
 /** Where the bootstrap downloads the binary before installing. */
 function claudeDownloadsDir(): string {
   return path.join(os.homedir(), '.claude', 'downloads');
@@ -368,7 +404,7 @@ export function buildRefreshedPath(
 
 /** Windows only: rebuild PATH from the registry so fresh installs are visible without a restart.
  *  execSync is safe here: fixed query strings, no user input. */
-function refreshPath(): void {
+export function refreshPath(): void {
   if (process.platform !== 'win32') return;
 
   try {
@@ -413,8 +449,22 @@ export function resolveCommand(cmd: string): string {
   return cmd;
 }
 
-// Follows redirects. Exported so tests can drive it with a fake connection.
-export function downloadFile(url: string, dest: string): Promise<void> {
+/** A dropped or stalled connection, or a server's passing 5xx, is tried again; a refusal or a full disk is not. */
+export async function downloadFile(url: string, dest: string, retryDelaysMs: readonly number[] = [1000, 3000]): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await downloadOnce(url, dest); }
+    catch (err) {
+      const e = err as NodeJS.ErrnoException;
+      const final = /^HTTP [1-4]|Too many redirects/.test(e.message) || ['ENOSPC', 'EACCES', 'EPERM', 'EROFS'].includes(e.code ?? '');
+      if (final || attempt >= retryDelaysMs.length) throw err;
+      log('WARN', 'prereq', 'Download failed, trying again', { url, attempt: attempt + 1, error: e.message });
+      await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+    }
+  }
+}
+
+// Follows redirects.
+function downloadOnce(url: string, dest: string): Promise<void> {
   // Give up if the connection goes quiet this long.
   const STALL_MS = 60_000;
   const MAX_REDIRECTS = 5;
@@ -515,6 +565,7 @@ export async function detectNode(): Promise<DetectionResult> {
 
 export async function detectGit(): Promise<DetectionResult> {
   try {
+    if (await gitWouldOpenInstallWindow()) throw noGitError();
     const gitPath = resolveCommand('git');
     const { stdout } = await runCommand(gitPath, ['--version']);
     const version = stdout.trim();
@@ -766,7 +817,15 @@ export async function nodeRefusal(purpose: string): Promise<string | null> {
   return node.success ? null : `Node.js is needed ${purpose} and couldn't be installed: ${node.error}`;
 }
 
-export async function installGit(): Promise<{ success: boolean; error?: string }> {
+let gitInstall: Promise<{ success: boolean; error?: string }> | null = null;
+
+// One at a time: setup and an Install press share a running install instead of opening a second window.
+export function installGit(): Promise<{ success: boolean; error?: string }> {
+  gitInstall ??= installGitNow().finally(() => { gitInstall = null; });
+  return gitInstall;
+}
+
+async function installGitNow(): Promise<{ success: boolean; error?: string }> {
   try {
     log('INFO', 'prereq', 'Installing Git...');
 
@@ -814,6 +873,45 @@ export async function installGit(): Promise<{ success: boolean; error?: string }
     const msg = String(err);
     log('ERROR', 'prereq', 'Git install failed', { error: msg });
     return { success: false, error: msg };
+  }
+}
+
+/** macOS + Linux only (Windows uses winget): the app's own copy, so no sudo and no Homebrew. */
+export async function installRcloneUserLocal(): Promise<{ success: boolean; error?: string; details?: string }> {
+  const failed = "Couldn't install the Google Drive tool.";
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'amd64' : process.arch;
+  const stem = `rclone-v${RCLONE_VERSION}-${process.platform === 'darwin' ? 'osx' : 'linux'}-${arch}`;
+  const expected = RCLONE_ARCHIVE_SHA256[`${stem}.zip`];
+  if (!expected) return { success: false, error: failed, details: `No download for this computer (${process.platform} ${process.arch}).` };
+  let scratch: string | null = null;
+  try {
+    scratch = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'youcoded-rclone-'));
+    const archive = path.join(scratch, `${stem}.zip`);
+    await downloadFile(`https://downloads.rclone.org/v${RCLONE_VERSION}/${stem}.zip`, archive);
+    if ((await sha256Hex(archive)) !== expected) {
+      return { success: false, error: "The download didn't match the expected file, so nothing was installed." };
+    }
+    // jszip, not `unzip`: not every Linux has it.
+    const JSZip = (await import('jszip')).default;
+    const entry = (await JSZip.loadAsync(await fs.promises.readFile(archive))).file(`${stem}/rclone`);
+    if (!entry) return { success: false, error: failed, details: `The download had no ${stem}/rclone.` };
+
+    const binDir = userLocalToolsBinDir();
+    await fs.promises.mkdir(binDir, { recursive: true });
+    // Run it under a temporary name first, so a half-written or unrunnable file is never left as `rclone`.
+    const partial = path.join(binDir, 'rclone.partial');
+    await fs.promises.writeFile(partial, await entry.async('nodebuffer'));
+    await fs.promises.chmod(partial, 0o755);
+    await runCommand(partial, ['version']);
+    await fs.promises.rename(partial, path.join(binDir, 'rclone'));
+    prependToProcessPath(binDir);
+    log('INFO', 'prereq', `rclone ${RCLONE_VERSION} installed`);
+    return { success: true };
+  } catch (err) {
+    log('ERROR', 'prereq', 'rclone install failed', { error: String(err) });
+    return { success: false, error: failed, details: String(err) };
+  } finally {
+    if (scratch) await fs.promises.rm(scratch, { recursive: true, force: true });
   }
 }
 
@@ -987,11 +1085,15 @@ async function runClaudeInstall(): Promise<{ success: boolean; error?: string }>
     refreshPath();
     const check = await detectClaude();
     if (!check.installed) {
-      // The binary is not at the native path either; a restart picks up whatever PATH it wrote.
+      // detectClaude already tried the installer's full path, so this is never a PATH problem: the file is missing,
+      // or it is there and fails to run (blocked, or built for another processor).
+      log('ERROR', 'prereq', 'Claude Code installed but did not run', { error: check.error });
+      const there = await fs.promises.access(claudeInstallPath()).then(() => true, () => false);
       return {
         success: false,
-        error:
-          'Claude Code installed but is not on this app\'s PATH yet. Quit and reopen YouCoded — the new PATH entry will be picked up on next launch.',
+        error: there
+          ? `Claude Code was installed but would not start: ${check.error}`
+          : 'The installer finished, but Claude Code is not there. Click Try again.',
       };
     }
 
@@ -1128,10 +1230,10 @@ export function startOAuthLogin(): OAuthLogin {
   };
 }
 
-/** Polls `claude auth status`; true once authenticated, false on timeout. */
-export async function pollAuthStatus(timeoutMs = 120000, intervalMs = 2000): Promise<boolean> {
+/** Polls `claude auth status`; true once authenticated, false on timeout or once `stopped` says so. */
+export async function pollAuthStatus(timeoutMs = 120000, intervalMs = 2000, stopped: () => boolean = () => false): Promise<boolean> {
   const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
+  while (Date.now() - start < timeoutMs && !stopped()) {
     const result = await detectAuth();
     if (result.installed) return true;
     await new Promise(r => setTimeout(r, intervalMs));

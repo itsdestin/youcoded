@@ -63,6 +63,31 @@ linux:
   extraFiles:
     - from: linux/ai.youcoded.YouCoded.metainfo.xml
       to: usr/share/metainfo/ai.youcoded.YouCoded.metainfo.xml
+# Git is needed by built-in plugins, syncing and the Git panel, so the packages bring it. Setting `depends`
+# replaces electron-builder's defaults, so deb and rpm repeat them (tests/installer-linux-depends.test.ts).
+deb:
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - git
+rpm:
+  depends:
+    - gtk3
+    - libnotify
+    - nss
+    - libXScrnSaver
+    - (libXtst or libXtst6)
+    - xdg-utils
+    - at-spi2-core
+    - (libuuid or libuuid1)
+    - git
 pacman:
   # The default pacman dependencies include an AUR-only package, so pin real Arch ones.
   depends:
@@ -71,12 +96,13 @@ pacman:
     - libxss
     - libnotify
     - alsa-lib
+    - git
 npmRebuild: false
 # Takes away other users' write bit before fuses and signing (see the script).
 # Pinned by tests/after-pack-permissions.test.ts.
 afterPack: scripts/after-pack-permissions.cjs
 # Fuses stop other programs starting the app as a debuggable Node or swapping in a loose app folder.
-# runAsNode stays ON: the browser installer, page programs and the askpass helper start the app as
+# runAsNode stays ON: the browser installer, page scripts and the askpass helper start the app as
 # Node. Pinned by tests/electron-fuses-config.test.ts.
 electronFuses:
   runAsNode: true

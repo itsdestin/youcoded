@@ -28,6 +28,8 @@ import { queueChannels } from './queue';
 import { nativeChannels } from './native';
 import { permissionsChannels } from './permissions';
 import { specialistsChannels } from './specialists';
+import { assistantsChannels } from './assistants';
+import { linkedAgentsChannels } from './linked-agents';
 import { modelChannels } from './model';
 import { handoffChannels } from './handoff';
 import { providerChannels } from './provider';
@@ -36,6 +38,7 @@ import { openrouterChannels } from './openrouter';
 import { antigravityChannels } from './antigravity';
 import { claudeCodeChannels } from './claude-code';
 import { searchChannels } from './search';
+import { mcpChannels } from './mcp';
 import { engineChannels } from './engine';
 import { modelsChannels } from './models';
 import { artifactsChannels } from './artifacts';
@@ -66,6 +69,8 @@ import { voiceChannels } from './voice';
 import { socialChannels } from './social';
 import { officeChannels } from './office';
 import { networkChannels } from './network';
+import { usageChannels } from './usage';
+import { chatImportChannels } from './chat-import';
 
 export type { MainChannelCtx, MainChannelDef } from './channel-def';
 
@@ -92,6 +97,8 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...nativeChannels,
   ...permissionsChannels,
   ...specialistsChannels,
+  ...assistantsChannels,
+  ...linkedAgentsChannels,
   ...modelChannels,
   ...handoffChannels,
   ...providerChannels,
@@ -100,6 +107,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...antigravityChannels,
   ...claudeCodeChannels,
   ...searchChannels,
+  ...mcpChannels,
   ...engineChannels,
   ...modelsChannels,
   ...artifactsChannels,
@@ -129,7 +137,9 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...voiceChannels,
   ...socialChannels,
   ...officeChannels,
+  ...chatImportChannels,
   ...networkChannels,
+  ...usageChannels,
 ];
 
 let indexed: { size: number; byName: Map<string, MainChannelDef> } | null = null;

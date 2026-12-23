@@ -431,7 +431,7 @@ describe('EngineManager — on a temp home', () => {
       const mgr = new EngineManager(home, userData, 9999);
       const hook = mgr.registryHook();
       expect(hook.installed()).toBe(false);
-      await expect(hook.ensureRunning()).rejects.toThrow(/Settings/);
+      await expect(hook.ensureRunning()).rejects.toThrow(/Assistant settings → Local models/);
     });
 
     it('catalogModels(): cache-scan models become providerId "local" CatalogModel rows carrying the CONFIGURED context size', async () => {
@@ -961,6 +961,47 @@ describe('EngineManager — on a temp home', () => {
       }) as unknown as typeof fetch;
       return { calls, fetchImpl };
     }
+
+    it('switching graphics support waits for the reply that is streaming before stopping the engine', async () => {
+      plantInstall('vulkan');
+      const mgr = new EngineManager(home, userData, 9999, { configApplyPollMs: 5 });
+      stubDownload(mgr, { devices: [ROCM_DEVICE] });
+      stubBoots(mgr);
+      let streaming = true;
+      (mgr as any).supervisor = { busy: () => streaming, stop: async () => {}, status: () => 'running' };
+      (mgr as any).supervisorBinary = 'the-old-build';
+      const seen: string[] = [];
+      mgr.on('install-progress', (p: { kind: string }) => seen.push(p.kind));
+      const boot = vi.mocked((mgr as any).verifyBoot);
+      const done = mgr.setBackend('rocm').catch(() => {});
+      await vi.waitFor(() => expect(seen).toContain('waiting'));
+      expect(boot).not.toHaveBeenCalled();
+      streaming = false;
+      await vi.waitFor(() => expect(boot).toHaveBeenCalled());
+      await done;
+    });
+
+    it('while an update waits for a reply, the model list and local requests keep the running engine', async () => {
+      // The revealed build is already what currentInstall() names, so any ordinary caller used to stop the busy one.
+      plantInstall('vulkan');
+      const mgr = new EngineManager(home, userData, 9999, { configApplyPollMs: 5 });
+      stubDownload(mgr, { devices: [ROCM_DEVICE] });
+      stubBoots(mgr);
+      let streaming = true;
+      const stop = vi.fn(async () => {});
+      (mgr as any).supervisor = { busy: () => streaming, stop, status: () => 'running', listModels: async () => [], ensureRunning: async () => 'url' };
+      (mgr as any).supervisorBinary = 'the-old-build';
+      const seen: string[] = [];
+      mgr.on('install-progress', (p: { kind: string }) => seen.push(p.kind));
+      const done = mgr.install().catch(() => {});
+      await vi.waitFor(() => expect(seen).toContain('waiting'));
+      await mgr.liveModels();
+      await mgr.catalogModels();
+      await mgr.registryHook().ensureRunning();
+      expect(stop).not.toHaveBeenCalled();
+      streaming = false;
+      await done;
+    });
 
     it('a build that lists no matching device is thrown away, and the sentence names what it DID report', async () => {
       plantInstall('vulkan');
@@ -1963,6 +2004,49 @@ describe('launch auto-update', () => {
       });
       await mgr.install();
       expect(acqInstall.mock.calls.map(([a]) => a.backend)).toEqual(['vulkan', 'cpu']);
+    });
+
+    // A dropped download is not a build that will not start: falling back would save the slow build as the choice.
+    it.skipIf(process.platform === 'darwin')('a graphics download that fails makes no CPU attempt and saves no backend', async () => {
+      const mgr = new EngineManager(home, userData, 9999);
+      const acqInstall = vi.spyOn((mgr as unknown as Internals).acquisition, 'install').mockRejectedValue(new Error('terminated'));
+      await expect(mgr.install()).rejects.toThrow('terminated');
+      expect(acqInstall.mock.calls.map(([a]) => a.backend)).toEqual(['vulkan']);
+      expect(readEngineConfig(home).backend).toBeNull();
+    });
+
+    it('a running install is visible in status(), and a second press joins it', async () => {
+      const mgr = new EngineManager(home, userData, 9999);
+      let fail!: (e: Error) => void;
+      const acqInstall = vi.spyOn((mgr as unknown as Internals).acquisition, 'install').mockImplementation(async (_a, onP) => {
+        onP({ kind: 'download', receivedBytes: 5, totalBytes: 10 });
+        return new Promise((_r, reject) => { fail = reject; });
+      });
+      const seen: Array<boolean | undefined> = [];
+      mgr.on('status-changed', () => seen.push(mgr.status().installing));
+      const first = mgr.install();
+      await vi.waitFor(() => expect(acqInstall).toHaveBeenCalled());
+      expect(mgr.status()).toMatchObject({ installing: true, installProgress: { kind: 'download', receivedBytes: 5 } });
+      const second = mgr.install();
+      fail(new Error('terminated'));
+      await expect(first).rejects.toThrow('terminated');
+      await expect(second).rejects.toThrow('terminated');
+      expect(acqInstall).toHaveBeenCalledTimes(1);
+      expect(mgr.status().installing).toBe(false);
+      expect(seen[0]).toBe(true);
+      expect(seen.at(-1)).toBe(false);
+    });
+
+    // The "would not start" mark must not survive into the next press.
+    it.skipIf(process.platform === 'darwin')('after a build that would not start, a later failed download still makes no CPU attempt', async () => {
+      const mgr = new EngineManager(home, userData, 9999);
+      const acqInstall = fakeAcquisitionInstall(mgr);
+      vi.spyOn(mgr as unknown as Internals, 'verifyBoot').mockRejectedValue(new Error('will not start'));
+      await expect(mgr.install()).rejects.toThrow();
+      acqInstall.mockReset();
+      acqInstall.mockRejectedValue(new Error('terminated'));
+      await expect(mgr.install()).rejects.toThrow('terminated');
+      expect(acqInstall).toHaveBeenCalledTimes(1);
     });
 
     it('a chat started during the download postpones the swap to the next launch', async () => {

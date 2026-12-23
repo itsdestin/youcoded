@@ -18,6 +18,8 @@ export interface PathTrigger {
 export interface TriggerIndex {
   /** Triggers the path activates, LEAST specific first, so the most specific is read last. */
   match(touchedPath: string): PathTrigger[];
+  /** The `.claude/rules` files this chat can actually load, for the context pop-up. */
+  rules?: ReadonlyArray<{ path: string; globs: string[] }>;
 }
 
 const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md'];
@@ -200,6 +202,33 @@ function pathMatchesOne(relPosix: string, glob: string): boolean {
   return visit(0, 0);
 }
 
+/** One YAML scalar as a glob (a trailing comment is not part of it), or null when it cannot be read. */
+function readScalar(rawValue: string): string | null {
+  let value: string;
+  if (rawValue.startsWith('"')) {
+    const quoted = rawValue.match(/^("(?:[^"\\]|\\.)*")(?:\s+#.*)?$/);
+    if (!quoted) return null;
+    try { value = JSON.parse(quoted[1]); } catch { return null; }
+  } else if (rawValue.startsWith("'")) {
+    const quoted = rawValue.match(/^'((?:[^']|'')*)'(?:\s+#.*)?$/);
+    if (!quoted) return null;
+    value = quoted[1].replace(/''/g, "'");
+  } else {
+    value = rawValue.replace(/\s+#.*$/, '').trim();
+    // Only a LEADING [ or { is YAML flow syntax; inside a value they are glob characters.
+    if (/^[\[{]/.test(value) || /["']/.test(value) || /:\s*$/.test(value)) return null;
+  }
+  return value.includes('\\') ? null : value;
+}
+
+/** The entries of a `paths:` written on one line: a single value or a `[a, "b"]` list. */
+function inlineItems(text: string): string[] {
+  const list = text.match(/^\[(.*)\]\s*(?:#.*)?$/);
+  if (!list) return [text];
+  const items = list[1].match(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,"'\s][^,]*/g) ?? [];
+  return items.map((item) => item.trim());
+}
+
 /** A rule with no `paths:` is SKIPPED, not global: an eager rule rides every turn. */
 async function readRule(file: string): Promise<{ globs: string[]; body: string } | null> {
   let raw: string;
@@ -218,8 +247,15 @@ async function readRule(file: string): Promise<{ globs: string[]; body: string }
   const skipped: string[] = [];
   let inPaths = false;
   let itemIndent: number | undefined;
+  const add = (rawValue: string): void => {
+    const value = readScalar(rawValue);
+    if (value === null) skipped.push(rawValue);
+    else if (value) globs.push(value);
+  };
   for (const line of front.split('\n')) {
     if (/^paths:\s*(?:#.*)?$/.test(line)) { inPaths = true; itemIndent = undefined; continue; }
+    const inline = line.match(/^paths:[ \t]+(.+?)\s*$/);
+    if (inline) { inPaths = false; inlineItems(inline[1]).forEach(add); continue; }
     if (!inPaths) continue;
     if (/^\S/.test(line)) { inPaths = false; continue; }
     if (!line.trim() || /^\s*#/.test(line)) continue;
@@ -230,30 +266,14 @@ async function readRule(file: string): Promise<{ globs: string[]; body: string }
       continue;
     }
     if (itemIndent === undefined) itemIndent = item[1].length;
-    const rawValue = item[2].trim();
-    let value: string;
-    if (rawValue.startsWith('"')) {
-      const quoted = rawValue.match(/^("(?:[^"\\]|\\.)*")(?:\s+#.*)?$/);
-      if (!quoted) { skipped.push(rawValue); continue; }
-      try { value = JSON.parse(quoted[1]); } catch { continue; }
-    } else if (rawValue.startsWith("'")) {
-      const quoted = rawValue.match(/^'((?:[^']|'')*)'(?:\s+#.*)?$/);
-      if (!quoted) continue;
-      value = quoted[1].replace(/''/g, "'");
-    } else {
-      value = rawValue.replace(/\s+#.*$/, '').trim();
-      // Only a LEADING [ or { is YAML flow syntax; inside a value they are glob characters.
-      if (/^[\[{]/.test(value) || /["']/.test(value) || /:\s*$/.test(value)) { skipped.push(rawValue); continue; }
-    }
-    if (value.includes('\\')) { skipped.push(value); continue; }
-    if (value) globs.push(value);
+    add(item[2].trim());
   }
   // Log unreadable patterns, or the author wonders why the rule is ignored.
-  if (skipped.length) log('WARN', 'PathTriggers', 'rule path pattern not understood; it will not match', { file, patterns: skipped });
+  if (skipped.length || (!globs.length && /^paths:/m.test(front))) log('WARN', 'PathTriggers', 'rule path pattern not understood; it will not match', { file, patterns: skipped });
   return globs.length ? { globs, body } : null;
 }
 
-interface OwnedRule { owner: string; globs: string[]; trigger: PathTrigger }
+interface OwnedRule { owner: string; file: string; globs: string[]; trigger: PathTrigger }
 
 async function findRules(cwd: string): Promise<OwnedRule[]> {
   // Rules belong only to the nearest Git project; .git can be a file (linked worktree).
@@ -285,7 +305,7 @@ async function findRules(cwd: string): Promise<OwnedRule[]> {
       } catch { identity = file; }
       if (seen.has(identity)) continue;
       seen.add(identity);
-      out.push({ owner, globs: parsed.globs,
+      out.push({ owner, file, globs: parsed.globs,
         trigger: { id: `rule:${file}`, source: path.relative(cwd, file), body: parsed.body } });
     }
   }
@@ -302,6 +322,7 @@ export async function buildTriggerIndex(cwd: string): Promise<TriggerIndex> {
   const rules = await findRules(cwd);
 
   return {
+    rules: rules.map((r) => ({ path: r.file, globs: r.globs })),
     match(touchedPath: string): PathTrigger[] {
       const abs = path.resolve(cwd, touchedPath);
       const nested = scoped

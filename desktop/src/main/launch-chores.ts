@@ -30,7 +30,7 @@ import { createRequesterTakeover } from './conversations/takeover';
 import { ChatGptAuth } from './providers/chatgpt-auth';
 import { SecretsStore } from './providers/secrets-store';
 import type { Platform } from './platform';
-import { FirstRunManager, markSetupCompleted, setupIsUsable } from './first-run';
+import { FirstRunManager, markSetupCompleted, setupDownloadPending, setupIsUsable } from './first-run';
 import { SyncService } from './sync-service';
 import { setSyncService, getSyncConfig } from './sync-state';
 import { startSyncSpaces, setSyncSpacesRemoteBroadcaster, setSyncSpacesAuthStore, hubLeaseRequest, setSyncSpacesLeaseEventListener, getManagedRoots, syncSpacesSyncNowAwaited } from './sync-spaces/service';
@@ -41,6 +41,7 @@ import { startConversationStore, materializeOne, resumeSweeps, HANDOFF_SYNC_TIME
 import { runSlugRepair } from './conversations/slug-repair';
 import { startTagRegistry } from './conversations/tag-registry-service';
 import { startChatsearchIndex } from './chatsearch-index/index-service';
+import { probeOwnScope } from './own-scope';
 import { startOutboxDrain } from './chatsearch-index/outbox-drain';
 
 export type BootSide = 'Main' | 'Headless';
@@ -53,6 +54,7 @@ export function startCoreServices(sessionManager: SessionManager, hookRelay: Hoo
   sessionManager.setReloadPluginsGate((sessionId) => hookRelay.hasPendingPermission(sessionId));
   // An ask for a session this app does not own goes back to Claude Code's own prompt (hook-relay.ts).
   hookRelay.setSessionGate((sessionId) => sessionManager.hasSession(sessionId));
+  void probeOwnScope(); // chats and commands start outside a scope until this answers
   skillProvider.ensureMigrated();
   // First: everything below reads or writes plugin folders.
   try { moveToAppHome(); } catch (e) { log('ERROR', 'plugin-home', 'could not move plugins to the app folder', { error: String(e) }); }
@@ -71,6 +73,15 @@ export function startCoreServices(sessionManager: SessionManager, hookRelay: Hoo
   // at once more (page-update flags only; nothing is added or deleted).
   skillProvider.addCacheInvalidationListener(() => { commandProvider.invalidateCache(); void getPageSharingService()?.pluginsChanged(); });
   return commandProvider;
+}
+
+/** A new computer has no Git (or no internet) when the app starts, so the built-in skills cannot be fetched then.
+ *  Fetched again when setup ends, or the whole first session is without them. */
+export function installBuiltInsWhenSetupEnds(
+  manager: { on(event: 'launch-wizard', listener: () => void): unknown },
+  skillProvider: Pick<LocalSkillProvider, 'ensureBundledPluginsInstalled'>,
+): void {
+  manager.on('launch-wizard', () => { void skillProvider.ensureBundledPluginsInstalled(); });
 }
 
 export interface LaunchChoreOptions {
@@ -233,7 +244,7 @@ export function createLateFirstRun(o: {
   hasUsableProvider: () => Promise<boolean>;
   antigravitySignedInLastTime: () => Promise<boolean>;
   /** The app's one Claude sign-in reader: its cache saves the screens a second `claude auth status`. */
-  claudeAccount: Pick<ClaudeAccount, 'status'>;
+  claudeAccount: Pick<ClaudeAccount, 'status' | 'invalidate'>;
   /** Start now, so the check runs while the window loads instead of after it asks. */
   askNow?: boolean;
   /** Wires a reopened wizard's events to this side's screens. */
@@ -251,9 +262,15 @@ export function createLateFirstRun(o: {
         const usable = await setupIsUsable({
           isSignedIn: () => o.chatgptAuth.isSignedIn(),
           hasUsableProvider: o.hasUsableProvider,
+          setupDownloadPending,
           antigravitySignedInLastTime: o.antigravitySignedInLastTime,
-          // Only a clear "signed in" is taken from the shared reader; anything else asks the longer way.
-          detectAuth: async () => (await o.claudeAccount.status()).state === 'signed-in' ? { installed: true } : detectAuth(),
+          // Only a clear "signed in" is taken from the shared reader; anything else is forgotten and asked the longer
+          // way, or a reopened wizard's sign-in would still read "signed out" in the model picker for a minute.
+          detectAuth: async () => {
+            if ((await o.claudeAccount.status()).state === 'signed-in') return { installed: true };
+            o.claudeAccount.invalidate();
+            return detectAuth();
+          },
         });
         if (usable) return { currentStep: 'COMPLETE' };
         log('WARN', o.side, 'Setup complete but auth missing — showing auth screen');
@@ -261,7 +278,7 @@ export function createLateFirstRun(o: {
         // makes the next launch treat a months-old install as new and re-run the installers.
         await markSetupCompleted();
         manager = new FirstRunManager();
-        manager.forceStep('AUTHENTICATE');
+        manager.forceStep('AUTHENTICATE', { reopened: true });
         o.onReopened(manager);
         return manager.getState();
       } catch {

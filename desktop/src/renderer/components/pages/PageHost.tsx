@@ -19,7 +19,7 @@ import { usePageAssistant } from './use-page-assistant';
 import { Button, Callout, LoadingState, ErrorState, SectionLabel, Tooltip } from '../ui';
 import { ON_INSET_CONTROL } from '../header/control-states';
 import { ScreenBand } from '../ScreenBand';
-import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PagesBridge, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
+import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
 import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
 import { OfficeView } from '../office/OfficeView';
 import { AutomationsView, openAutomationsAt, type AutomationsPhoto } from '../automations/AutomationsView';
@@ -35,11 +35,12 @@ import { copyText } from '../context-menu/clipboard';
 import { PagesEmptyCard } from './PagesEmptyCard';
 import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages';
+import { pageChangeNotices } from './page-change-notices';
 import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
 import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
-import { getCapabilities } from '../../platform';
+import { getCapabilities, isAndroid } from '../../platform';
 import { usePageSockets } from './use-page-sockets';
-import { useWallFrame, foreignPageNeedsWall, WALL_FAILED_MESSAGE } from '../wall/use-wall-frame';
+import { useWallFrame, foreignPageNeedsWall, WALL_FAILED_MESSAGE, OPENS_ON_COMPUTER_MESSAGE } from '../wall/use-wall-frame';
 import { PAGE_EDGES_MESSAGE, PAGE_KIT_CSS } from './page-kit';
 import { PageApproval, needsApproval } from './page-connections';
 import { answerPageChats } from './page-chats';
@@ -50,6 +51,7 @@ import { PageShareButton } from './sharing/PageSharing';
 import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, useKeepPending } from './sharing/PageUpdates';
 // WHY: lets a design drawing (photo-only build) fill the strip above the chat's message box; null in the real app.
 import { useDrawnTray } from './sharing/share-drawing-tray';
+import { PageNotesStrip, usePageNotes } from './sharing/PageNotes';
 import { writeComposerDraft } from '../composer-draft-recovery';
 import { AddPageButton } from './sharing/PageAdd';
 import { PageSettingsDialog } from './PageSettings';
@@ -64,10 +66,7 @@ import {
   PAGE_OPEN_MESSAGE, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
-
-function pagesBridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
+import { pagesBridge } from './pages-bridge';
 
 /** A page's script wrote these: forward only a flat object of strings. */
 function isSocketPlan(v: unknown): v is NonNullable<PageFetchRequest['socket']> {
@@ -335,6 +334,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // Office gets the same frost, so no !isOffice.
   const seeThrough = glass;
 
+  const supersededSaves = usePageSaveSuperseded();
+  // The read the loaded document came from, so the effect below does not read the same page again at once.
+  const freshReadRef = useRef<{ page: PageDocument; notices: number; superseded: number } | null>(null);
   // The document is built once per open or rewrite; later theme changes go by postMessage.
   useEffect(() => {
     if (!open) return;
@@ -347,9 +349,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       setLoad({ state: 'failed', failure: { kind: 'unreadable', message: 'Pages are not available in this window.' } });
       return;
     }
+    const notices = pageChangeNotices();
     bridge.get(pageId).then((r) => {
       if (cancelled) return;
       if (r.ok) {
+        freshReadRef.current = { page: r.page, notices, superseded: supersededSaves };
         const unsaved = unsavedPageData(pageId);
         const data = unsaved ? unsaved.data : r.page.data;
         try { frameDataRef.current = JSON.stringify(data ?? null); } catch { frameDataRef.current = 'null'; }
@@ -553,17 +557,24 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     return () => { window.removeEventListener('message', onMessage); flushPageSave(pageId); };
   }, [load.state, pageId, dismissTop]);
 
-  const supersededSaves = usePageSaveSuperseded();
   // The data can change under the page (another window, sync). Post it in ONLY when it differs
   // from what the frame holds, so the page's own save never loops.
   useEffect(() => {
     if (load.state !== 'ready' || pageId === null) return;
+    // The first run after a load would re-read what was just read. It still does if a change was announced (or a save
+    // was replaced) since that read was asked for.
+    const fresh = freshReadRef.current;
+    if (fresh?.page === load.page) {
+      freshReadRef.current = null;
+      if (fresh.notices === pageChangeNotices() && fresh.superseded === supersededSaves) return;
+    }
     // An unsaved edit means disk is older than the frame: posting it would undo the screen.
     if (unsavedPageData(pageId)) return;
     const bridge = pagesBridge();
     if (!bridge) return;
     let cancelled = false;
-    bridge.get(pageId).then((r) => {
+    // WHY dataOnly: this runs on every list change, and a large page was read and sent again each time.
+    bridge.get(pageId, { dataOnly: true }).then((r) => {
       if (cancelled || !r.ok || unsavedPageData(pageId)) return;
       let json = '';
       try { json = JSON.stringify(r.page.data ?? null); } catch { return; }
@@ -613,6 +624,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [keepBump, setKeepBump] = useState(0);
   const [keepPending, setKeepPending] = useKeepPending(open && summary ? summary.id : null, keepBump);
   const drawnTray = useDrawnTray();
+  // The notes that came with someone else's page, asked about above the message box (PageNotes.tsx).
+  const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
   const [keepMessage, setKeepMessage] = useState<string | null>(null);
   const [draftTick, setDraftTick] = useState(0);
   const onKeepChanges = (message: string) => { setKeepMessage(message); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
@@ -730,7 +743,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           </div>
         ) : undefined}
         icon={summary ? <PageGlyph icon={summary.icon} customIcon={summary.customIcon} className="w-4 h-4" /> : <PagesIcon className="w-4 h-4" />}
-        title={<>
+        // One row of its own: the phone's top bar puts this inside a heading, where each part would start a new line.
+        title={<span className="flex items-center gap-2 min-w-0">
           <span className="truncate">{title || 'Pages'}</span>
           {/* Freshness is the app's, not the page's: the app made the request. */}
           {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
@@ -747,7 +761,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               </Button>
             </Tooltip>
           )}
-        </>}
+        </span>}
       />}
 
       {/* paddingTop: overflow-hidden would clip the panes' top outline on a phone. Inline because
@@ -851,7 +865,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && ownPages.length > 0 && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 select-none">
               <div className="text-sm font-medium text-fg-2">No page selected</div>
-              <div className="text-xs text-fg-muted">Pick one from the list, or create a page.</div>
+              <div className="text-xs text-fg-muted">Pick one from the list, or add a page.</div>
             </div>
           )}
           {load.state === 'loading' && <LoadingState what={title} verb="Opening" />}
@@ -871,10 +885,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               <ErrorState message={wallFrame.message} onRetry={wallFrame.retry} />
             </div>
           )}
-          {/* WHY (task 20 fallback): someone else's page is never drawn without the wall; the standard notice says so, with Try again (capabilities can arrive after the first draw). */}
+          {/* WHY (task 20 fallback): someone else's page is never drawn without the wall. The Android app says where it opens instead; elsewhere the standard notice has Try again (capabilities can arrive after the first draw). */}
           {load.state === 'ready' && !awaitingApproval && wallFrame.mode === 'srcdoc' && foreignPageNeedsWall(summary?.foreign) && (
             <div className="p-6 max-w-xl mx-auto">
-              <ErrorState message={WALL_FAILED_MESSAGE} onRetry={() => { if (pageId !== null) dispatch({ type: 'PAGE_OPENED', pageId }); }} />
+              {isAndroid() ? <Callout tone="info">{OPENS_ON_COMPUTER_MESSAGE}</Callout>
+                : <ErrorState message={WALL_FAILED_MESSAGE} onRetry={() => { if (pageId !== null) dispatch({ type: 'PAGE_OPENED', pageId }); }} />}
             </div>
           )}
           {load.state === 'ready' && !awaitingApproval && ((wallFrame.mode === 'srcdoc' && !foreignPageNeedsWall(summary?.foreign)) || wallFrame.mode === 'ready') && (
@@ -905,7 +920,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
               onHide={() => setChatOpen(false)}
-              tray={keepPending ? <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} /> : drawnTray ?? undefined}
+              notice={<>
+                <PageNotesStrip control={pageNotes} sessionId={chatSessionId} onNewChat={() => { void assistant.startNew(); }} />
+                {keepPending && <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} />}
+              </>}
+              tray={keepPending ? undefined : drawnTray ?? undefined}
               beforePutBack={beforePutBack} afterPutBack={afterPutBack}
               permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
               className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}
@@ -1004,7 +1023,7 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
     >
       <PageGlyph icon={page.icon} customIcon={page.customIcon} className="w-4 h-4 shrink-0" />
       <span className="flex-1 min-w-0 truncate">{page.name}</span>
-      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-500" role="img" aria-label="Waiting for you" data-rail-waiting />}
+      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-700" role="img" aria-label="Waiting for you" data-rail-waiting />}
       {/* WHY: an update for this page is seen without opening it (stays after "Later"). */}
       <RailUpdateDot pageId={page.id} />
       <Tooltip text={cannotPin ? `Up to ${MAX_PINNED_PAGES} pinned pages` : page.pinned ? 'Unpin from the top bar' : 'Pin to the top bar'} placement="bottom">

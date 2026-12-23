@@ -1,10 +1,12 @@
 import type { NativePermissionMode } from '../../../../shared/permission-types';
 import { nativeStartupBlocked, type NativeStartupState } from '../../../../shared/native-startup';
 import type { SessionLive } from '../../../../shared/session-live-types';
-import type { TranscriptEvent, DelegatedModelsView } from '../../../../shared/types';
+import type { TranscriptEvent, DelegatedModelsView, SpecialistSaveRequest, SpecialistSaveResult } from '../../../../shared/types';
 import { RUNS } from '../specialist-runs';
 import { buildHydratePayload } from '../seed-chat';
 import { specialistRoster, delegatedModels as seedDelegatedModels } from '../fixtures/specialists';
+import { builtinAssistantViews, seedAssistants } from '../fixtures/assistants';
+import type { AssistantDraft } from '../../../../shared/assistant-types';
 import type { Ns, MockContext } from './context';
 import { createSyncMocks } from './sync';
 import { createSessionMocks } from './sessions';
@@ -230,10 +232,42 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
   let tiers = seedDelegatedModels();
   const specialistSubs = new Set<(e: any) => void>();
   const shellSubs = new Set<(e: any) => void>();   // background command run records
+  // The editor's writes change this list, so a saved or deleted specialist shows at once.
+  let roster = specialistRoster();
   const specialists = {
+    read: async (id: string) => {
+      const d = roster.find((x) => x.id === id);
+      if (!d) return { ok: false as const, error: 'That specialist’s file is no longer there.' };
+      return { ok: true as const, draft: {
+        name: d.displayName, description: d.description, instructions: `You are ${d.displayName}. Report what you found, with file paths.`,
+        access: d.charter === 'read-write' ? 'can-edit' as const : 'read-only' as const, model: d.modelPreference ?? 'budget' as const,
+      } };
+    },
+    save: async (req: SpecialistSaveRequest): Promise<SpecialistSaveResult> => {
+      const name = req.name.trim();
+      if (!name) return { ok: false, field: 'name', error: 'Give it a name.' };
+      if (roster.some((d) => d.id !== req.id && d.displayName.toLowerCase() === name.toLowerCase())) {
+        return { ok: false, field: 'name', error: `A specialist called “${name}” already exists. Choose another name.` };
+      }
+      if (!(await write(() => {})).ok) return { ok: false, error: 'The specialist could not be saved.' };
+      const id = req.id ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const row = {
+        id, displayName: name, description: req.description, source: 'personal' as const, grantScope: 'user' as const,
+        charter: req.access === 'can-edit' ? 'read-write' as const : 'read-only' as const,
+        allowedTools: req.access === 'can-edit' ? ['Read', 'Write', 'Edit', 'Glob', 'Grep'] : ['Read', 'Glob', 'Grep'],
+        path: `/home/destin/.youcoded/specialists/${id}.md`, warnings: [], offered: true,
+        ...(req.model === 'budget' ? {} : { modelPreference: req.model }),
+      };
+      roster = req.id ? roster.map((d) => (d.id === id ? row : d)) : [...roster, row];
+      return { ok: true, id };
+    },
+    delete: async (id: string) => {
+      const res = await write(() => { roster = roster.filter((d) => d.id !== id); });
+      return res.ok ? { ok: true as const } : { ok: false as const, error: 'The specialist could not be deleted.' };
+    },
     // Real shape is { definitions, skipped, folders }; definedBy() needs `folders.project`.
     list: async (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => ({
-      definitions: specialistRoster(),
+      definitions: roster,
       skipped: [],
       folders: {
         personal: '/home/destin/.youcoded/specialists',
@@ -268,6 +302,32 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
       }
       return { ok: true };
     },
+  };
+  // Your assistants: the two built-ins and two of the person's own, kept for the page's life.
+  let ownAssistants = seedAssistants();
+  const assistants = {
+    list: async () => ({ assistants: [...builtinAssistantViews(), ...ownAssistants], skipped: [] }),
+    save: async (draft: AssistantDraft) => {
+      if (!draft.name.trim()) return { ok: false as const, field: 'name' as const, error: 'Give it a name.' };
+      if (!draft.instructions.trim()) return { ok: false as const, field: 'instructions' as const, error: 'Write what it should do.' };
+      const id = draft.id ?? `own-${ownAssistants.length + 1}`;
+      ownAssistants = [...ownAssistants.filter((a) => a.id !== id), { ...draft, id, builtin: false }];
+      return { ok: true as const, id };
+    },
+    remove: async (id: string) => { ownAssistants = ownAssistants.filter((a) => a.id !== id); return { ok: true as const }; },
+  };
+  // Outside agents. `?linked=none`: nothing on this computer.
+  let linked = typeof location !== 'undefined' && new URLSearchParams(location.search).get('linked') === 'none' ? [] : [
+    { id: 'opencode', name: 'OpenCode', command: 'opencode acp', enabled: true, custom: false, found: true },
+    { id: 'gemini', name: 'Gemini CLI', command: 'gemini --acp', enabled: false, custom: false, found: true },
+    { id: 'Night runner', name: 'Night runner', command: 'night-runner acp', enabled: false, custom: true, found: false },
+  ];
+  const linkedOk = () => ({ ok: true as const, agents: linked });
+  const linkedAgents: Ns<'linkedAgents'> = {
+    list: async () => linked,
+    setEnabled: async (id, enabled) => { linked = linked.map((a) => (a.id === id ? { ...a, enabled } : a)); return linkedOk(); },
+    add: async (name, command) => { linked = [...linked, { id: name, name, command, enabled: false, custom: true, found: true }]; return linkedOk(); },
+    remove: async (id) => { linked = linked.filter((a) => a.id !== id); return linkedOk(); },
   };
   // `?lights=notify`: one conversation for each word the assistant or the app can put on a light.
   const light = (s: Record<string, unknown>) => ({ working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: false, ...s });
@@ -360,5 +420,5 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
   (on as any).specialistEvent = (cb: (e: any) => void) => { specialistSubs.add(cb); return () => { specialistSubs.delete(cb); }; };
   (on as any).agySideUpdate = (_cb: (e: any) => void) => () => {}; // no Antigravity chat exists in the workbench
   (on as any).shellEvent = (cb: (e: any) => void) => { shellSubs.add(cb); return () => { shellSubs.delete(cb); }; };
-  return { native, on, specialists, summarySubs, modes };
+  return { native, on, specialists, assistants, linkedAgents, summarySubs, modes };
 }

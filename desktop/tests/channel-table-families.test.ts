@@ -250,6 +250,14 @@ describe('modes and defaults: same answer, same file, through either door', () =
     expect((await overRemote('modes:get')).answer).toEqual({ fast: true, effort: 'auto' });
     fs.rmSync(file, { force: true });
   });
+  it('a save that cannot be written fails at both doors, so the switch can be put back', async () => {
+    const file = path.join(os.homedir(), '.claude', 'youcoded-model-modes.json');
+    fs.rmSync(file, { force: true });
+    fs.mkdirSync(file, { recursive: true }); // a folder where the file goes: nothing can be written there
+    await expect(overIpc('modes:set', { fast: true })).rejects.toThrow();
+    expect((await overRemote('modes:set', { fast: true })).answer).toMatchObject({ ok: false });
+    fs.rmSync(file, { recursive: true, force: true });
+  });
   it('defaults: a non-object save writes nothing and both doors read the same record', async () => {
     const before = await overIpc('defaults:get');
     expect((await overRemote('defaults:set', 'junk')).answer).toEqual(before);
@@ -331,7 +339,7 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
   it('every name in the contract has a table entry', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
-    expect(names.length).toBe(40); // 13 skills + 8 marketplace + 9 theme-marketplace + 10 first-run; a new one must be decided here
+    expect(names.length).toBe(45); // 17 skills + 8 marketplace + 9 theme-marketplace + 11 first-run; a new one must be decided here
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
   it('exactly these are open to a phone (what a phone could do before, plus the abilities opened on request); everything else is refused', () => {
@@ -343,7 +351,7 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
       // the install-count report and the Report button
       'marketplace:install', 'marketplace:report-item',
       'skills:get-chips', 'skills:get-curated-defaults',
-      'skills:get-favorites', 'skills:get-featured',
+      'skills:get-favorites', 'skills:get-featured', 'skills:updates', 'skills:get-lists', 'skills:set-list', 'skills:create-own',
       'skills:install', 'skills:list', 'skills:list-marketplace', 'skills:publish',
       'skills:search', 'skills:set-chips', 'skills:set-favorite', 'skills:uninstall',
       // the Update button

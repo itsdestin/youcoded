@@ -19,6 +19,9 @@ type DocTarget = { path: string; projectRoot?: string };
 type Nothing = void;
 
 export interface AppChannelTypes {
+  // ── Usage view (computer only) ──
+  'usage:history': { request: void; response: import('./usage-types').UsageHistory | null };
+  'usage:accounts': { request: void; response: import('./usage-types').UsageAccounts | null };
   // ── Document comments ──
   'docComments:list': { request: DocTarget; response: DocAnswer };
   'docComments:add': { request: DocTarget & { selector: CommentSelector; text: string; author?: CommentAuthor; id?: string }; response: DocAnswer };
@@ -126,7 +129,7 @@ export interface AppChannelTypes {
   'buddy:mascot-hit': { request: { over: boolean }; response: Nothing };
   'buddy:dismiss': { request: void; response: Nothing };
   'buddy:get-status': { request: void; response: { dismissed: boolean; visible: boolean } };
-  'buddy:open-main': { request: { resume?: string } | undefined; response: Nothing };
+  'buddy:open-main': { request: import('./types').BuddyOpenMainRequest | undefined; response: Nothing };
   'buddy:capture-desktop': { request: void; response: string | null };
   'buddy:helper-status': { request: void; response: BuddyHelperStatus };
   'buddy:install-helper': { request: void; response: { ok: boolean; error?: string } };
