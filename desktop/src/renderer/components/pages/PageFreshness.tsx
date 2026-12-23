@@ -27,8 +27,9 @@ export function PageFreshness({ page, onRefresh }: { page: PageSummary; onRefres
   const now = useClock();
   const [busy, setBusy] = useState(false);
   const r = page.refresh;
-  // A page that shows a folder has nothing to say about age, but new files still need a way in.
-  const folder = !!page.connections?.some((c) => c.kind === 'files' && c.approved);
+  // A page that shows a folder has nothing to say about age, but new files still need a way in. One that only
+  // opens files you pick has nothing to re-read.
+  const folder = !!page.connections?.some((c) => c.kind === 'files' && c.approved && (c.level === 'folder' || c.level === 'all'));
   if (!r && !folder) return null;
 
   const refresh = async () => {
@@ -50,8 +51,8 @@ export function PageFreshness({ page, onRefresh }: { page: PageSummary; onRefres
   return (
     // In a narrow header the words are cut short; Try again never is.
     <span className="flex items-center gap-1 min-w-11 overflow-hidden text-xs font-normal text-fg-muted" data-page-freshness={r?.failed ? 'failed' : 'ok'} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-      <span aria-hidden="true" className="shrink-0 text-fg-faint">·</span>
-      <span className="min-w-0 truncate">{words}</span>
+      {words && <span aria-hidden="true" className="shrink-0 text-fg-faint">·</span>}
+      {words && <span className="min-w-0 truncate">{words}</span>}
       {/* A half-width window has no room for the age too. A phone wraps instead. */}
       {r?.failed && r.at && !busy && <span className="shrink-0 text-fg-faint in-data-[page-band-notes]:max-md:hidden">· {age(r.at, now)}</span>}
       <Tooltip text={r?.failed ? 'Try again' : 'Update now'} placement="bottom">
