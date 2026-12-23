@@ -760,7 +760,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   ? <>No files match “{searchQuery.trim()}”.</>
                   : types.size > 0 && hiddenCount > 0
                     ? <>No files of the selected type{types.size === 1 ? '' : 's'} — {hiddenCount} hidden by the filter.</>
-                    : <>Nothing here yet. Files Claude writes or edits in this chat will appear here.</>
+                    : <>Nothing here yet. Files the assistant writes or edits in this chat will appear here.</>
               }
               action={
                 searchQuery.trim()
