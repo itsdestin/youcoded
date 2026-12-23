@@ -93,8 +93,10 @@ export function PageSharingPage({ page, share, onShare }: { page: PageSummary; s
 }
 
 /** "Your 14 bills and 3 accounts": what the "Your entries" switch would carry, named from the page's real contents. */
-function entriesWords(entries: Array<{ key: string; count: number }>): string | null {
-  const parts = entries.filter((e) => e.count > 0).map((e) => `${e.count} ${e.key}`);
+function entriesWords(entries: Prepared['entries']): string | null {
+  // "gateCode" / "gate_code" → "gate code". A single saved value has no count, only its name.
+  const words = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase().trim() || key;
+  const parts = entries.filter((e) => e.single || e.count > 0).map((e) => (e.single ? words(e.key) : `${e.count} ${words(e.key)}`));
   if (parts.length === 0) return null;
   return `Your ${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`}`;
 }

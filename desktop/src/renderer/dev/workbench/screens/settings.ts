@@ -205,6 +205,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/sync/remove-backend', 'dialog'),
   settings('settings/remote', 'dialog'),
   { ...settings('settings/remote#save-failed', 'dialog', 'error-state'), params: { fail: 'remote.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Remote access on' } }], mark: 'settings/remote' },
+  { ...settings('settings/remote#off', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remote: 'off' } },
+  { ...settings('settings/remote#turned-on', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remote: 'off' }, open: [{ do: 'click', target: { role: 'button', label: 'Turn on and show QR code' } }] },
   { ...settings('settings/remote#devices', 'dialog'), params: { remoteDevices: 'paired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   { ...settings('settings/remote#devices-expired', 'dialog'), params: { remoteDevices: 'expired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   { ...settings('settings/remote#password-mismatch', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remoteDevices: 'paired' }, open: [

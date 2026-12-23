@@ -89,7 +89,7 @@ export function PublishPopupR2({ name, step, layer, onBack, onClose, screen, sum
             <section>
               <SectionLabel className="mb-2">Include with the page</SectionLabel>
               <div className={`${CARD_LEVEL_1} p-3`}>
-                <SettingRow variant="item" title="Your entries" description={`${summary.entriesLine}. Off: the page arrives empty.`}
+                <SettingRow variant="item" title="Your entries" description={`${summary.entriesLine}. Off: they are left out. Anything written on the page itself is still included.`}
                   control={<Toggle checked={summary.includeEntries} onChange={summary.onIncludeEntries} aria-label="Include your entries" />} />
               </div>
             </section>

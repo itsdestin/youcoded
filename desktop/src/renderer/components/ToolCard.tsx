@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ToolCallState } from '../../shared/types';
 import { useChatDispatch, useChatStore } from '../state/chat-context';
 import { answerPermission } from '../state/phone-actions';
@@ -22,6 +22,7 @@ import { AdminRunStrip } from './permissions/AdminRunStrip';
 // Same parser ToolBody uses to pick the card body, so header and body agree.
 import { describeChatsearchCall } from '../../shared/chatsearch-refs';
 import { AgyAskDetails, isAgyAsk, isAgyHelperAsk } from './tool-views/AgyAskDetails';
+import { CommandAsk } from './tool-card/CommandAsk';
 import { endedTag } from '../utils/tool-outcome';
 import { appToolDisplay } from '../utils/app-tool-words';
 import { PlanApprovalCard, NativePlanCard } from './PlanApprovalCard';
@@ -118,6 +119,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // Opens once per ask; the user can still collapse it afterwards.
   const nestedAsk = hasNestedAsk(tool);
   useEffect(() => { if (nestedAsk || opensForAsk) setExpanded(true); }, [nestedAsk, opensForAsk, setExpanded]);
+  const [confirmingAlways, setConfirmingAlways] = useState(false);
   const dispatch = useChatDispatch();
   const chatStore = useChatStore();
   // Optional: the workbench tool gallery renders ToolCard outside the ArtifactProvider.
@@ -262,6 +264,9 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
 
       {(isAgyAsk(tool) || expanded) && <AgyAskDetails tool={tool} opened={expanded} />}
 
+      {/* The "Always allow?" step repeats the command itself. */}
+      {!confirmingAlways && <CommandAsk tool={tool} opened={expanded} />}
+
       {/* Specialists 1c: the consent envelope for a hire / note / resume /
           stop — what Yes allows, in plain words, ABOVE the buttons and visible
           without expanding the card. Spec §5: approving the launch IS the grant. */}
@@ -370,6 +375,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
           />
         ) : (
           <PermissionButtons
+            onConfirmingChange={setConfirmingAlways}
             requestId={tool.requestId}
             custom={ask && { question: ask.question, note: ask.note, body: ask.body, money: ask.money, answer: ask.answer }}
             // A helper's request is click-only — see PermissionButtons.noKeyboard.
