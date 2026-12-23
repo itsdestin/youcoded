@@ -1071,6 +1071,7 @@ function AppInner() {
   }, []);
 
   const handleCloseDrawer = useCallback(() => {
+    inputBarRef.current?.clearLoneSlash();
     setDrawerOpen(false);
     setDrawerFilter(undefined);
   }, []);
@@ -2657,7 +2658,7 @@ function AppInner() {
         request={pageCreate}
         onCancel={() => setPageCreate(null)}
         // Adopts the new chat and leaves Pages and Projects, so it is what shows.
-        onCreated={(info) => { if (pageCreate?.closeSettingsOnCreate) setSettingsOpen(false); setPageCreate(null); adoptCreatedSession(info); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' })); }}
+        onCreated={(info) => { if (pageCreate?.closeSettingsOnCreate) setSettingsOpen(false); if (pageCreate?.leaveScreen) setActiveView('chat'); setPageCreate(null); adoptCreatedSession(info); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' })); }}
         onManageProjects={() => { setPageCreate(null); dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }); }}
       />
       {/* The game panel now renders inside the active session's framed-shell
@@ -2851,6 +2852,7 @@ function AppInner() {
             initialTypeChip={marketplaceInitialType}
             initialDetailId={marketplaceInitialDetailId}
             onDetailConsumed={clearMarketplaceInitialDetail}
+            onAskAssistant={(request) => setPageCreate({ ...request, leaveScreen: true })}
           />
         ) : (
           <LibraryScreen

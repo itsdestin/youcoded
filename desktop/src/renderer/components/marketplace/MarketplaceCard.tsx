@@ -11,6 +11,7 @@ import InstallFavoriteCorner, { OFFLINE_INSTALL } from "./InstallFavoriteCorner"
 import { useNetworkOnline } from "../../hooks/useNetworkOnline";
 import UpdateButton from "./UpdateButton";
 import { ScanBadge, AuthorBadge } from "./TrustBadges";
+import { useUnsupportedOn } from './unsupported-plugins';
 import { capabilityLine } from "./CapabilityList";
 import { ChipRow, CountChip, ThumbsChip } from "./FactChips";
 import { Button, Callout, Chip, Pill } from "../ui";
@@ -122,7 +123,8 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
   // `!isInstalled` is load-bearing: an ALREADY-installed item is described by the
   // locally scanned entry, which carries no sourceType at all, and this must not
   // strip its favorite star (the corner's installed state) on that account.
-  const notInstallable = kind === "skill" && !isInstalled && !isInstallableSource(item.entry);
+  const unsupportedOn = useUnsupportedOn(item.kind === 'skill' ? item.entry : null);
+  const notInstallable = kind === "skill" && !isInstalled && (!isInstallableSource(item.entry) || !!unsupportedOn);
   const corner = suppressCorner || notInstallable ? null : kind === "skill" ? (
     <InstallFavoriteCorner inline installed={isInstalled} installing={isInstalling} favorited={isFavorited} onInstall={install} onToggleFavorite={toggleFavorite} />
   ) : isInstalled ? (
@@ -141,13 +143,14 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
       {catalog && <ScanBadge scan={catalog.scan} responsiveLabel />}
       {author && <AuthorBadge author={author} />}
       {typeLabel && <Chip>{typeLabel}</Chip>}
+      {unsupportedOn && !isInstalled && <Chip>{unsupportedOn} only</Chip>}
       {peekChip && <Chip>{peekChip}</Chip>}
       {pluginStats && <ThumbsChip up={pluginStats.thumbs_up} down={pluginStats.thumbs_down} />}
       {installs > 0 && <CountChip n={installs} word="install" />}
       {likes > 0 && <CountChip n={likes} word="like" />}
     </>
   );
-  const hasFactChips = !!(catalog || author || typeLabel || peekChip || pluginStats || installs > 0 || likes > 0);
+  const hasFactChips = !!(catalog || author || typeLabel || unsupportedOn || peekChip || pluginStats || installs > 0 || likes > 0);
 
   const title = item.kind === "skill" ? item.entry.displayName : item.entry.name;
   // The notice sits inside the card. Its click must not also open details.

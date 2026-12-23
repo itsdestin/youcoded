@@ -43,6 +43,15 @@ describe('the whole row opens the panel', () => {
     expect(screen.queryByText(/were left out/)).toBeNull();
   });
 
+  it('calls a window small only when its size is known', () => {
+    const cut: SessionContext = { ...fits, skillsOffered: false, contextWindowTokens: 8000 };
+    const { rerender } = render(<SessionContextBanner context={cut} onOpen={vi.fn()} />);
+    expect(screen.getByText(/context window is small/)).toBeInTheDocument();
+    rerender(<SessionContextBanner context={{ ...cut, contextWindowTokens: null }} onOpen={vi.fn()} />);
+    expect(screen.queryByText(/small/)).toBeNull();
+    expect(screen.getByText(/doesn’t know this model’s context window, so some rules and skills were left out/)).toBeInTheDocument();
+  });
+
   it('goes amber and says so when something was left out', () => {
     const cut: SessionContext = { ...fits, skillsOffered: false, skills: [{ id: 'a', label: 'a' }] };
     render(<SessionContextBanner context={cut} onOpen={vi.fn()} />);

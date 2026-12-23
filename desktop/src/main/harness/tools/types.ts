@@ -288,13 +288,13 @@ export interface NativeTool<A = any> {
   /** How to widen this tool's output. Static because the pipeline cap in defineTool
    *  can cut a result the tool itself did not bound. */
   moreHint?: string;
+  /** Why this call is certain to be refused, or null. Asked only just before a permission card, so the person is
+   *  never asked to approve something that then does nothing. `execute` still refuses for itself. */
+  refuseBeforeAsking?(args: A, ctx: Pick<ToolContext, 'cwd' | 'readRegistry'>): Promise<string | null>;
   /** Capability-dependent description; undefined → `description`. A vision model
    *  not told it can read images never tries. */
   descriptionFor?(caps: { supportsVision: boolean }): string | undefined;
   /** Same, for the simplified presentation; undefined → `shortDescription`. */
   shortDescriptionFor?(caps: { supportsVision: boolean }): string | undefined;
-  /** A refusal already certain before running, so the person is never asked to approve a call that cannot happen.
-   *  execute() still checks for itself. */
-  precheck?(args: A, ctx: Pick<ToolContext, 'cwd' | 'readRegistry'>): Promise<ToolResultPayload | null>;
   execute(args: A, ctx: ToolContext): Promise<ToolResultPayload>;
 }

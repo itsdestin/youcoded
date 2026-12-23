@@ -194,6 +194,19 @@ describe('a chat with your own assistant', () => {
     expect(host.getHarnessName('s1')).toBe('Careful helper');
   });
 
+  // Every copy of the opening card: a later one (tools ready) once dropped the name the first one carried.
+  it('names itself on the opening card, on the last copy sent too', async () => {
+    await assistants.save(draft());
+    const host = makeHost(watchedModel(fresh(), []));
+    const names: (string | undefined)[] = [];
+    host.on('session-context', (e: any) => names.push(e.context.assistantName));
+    await host.create({ sessionId: 's1', cwd, binding, presetId: 'careful-helper' });
+    await host.send('s1', 'hi');
+    await host.drain('s1');
+    expect(names.length).toBeGreaterThan(0);
+    expect(names.every((n) => n === 'Careful helper')).toBe(true);
+  });
+
   it('a helper it hires gets nothing that is switched off', async () => {
     await assistants.save(draft());
     const host = makeHost(watchedModel(fresh(), []));

@@ -24,6 +24,12 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
     expect(retryWaitLine('local-unreachable', 'openai-compatible', 8)).toBe("The local model server isn't answering — trying again in 8s…");
   });
 
+  it('a closed local model app is named in one line, with no empty Details and no claimed minute', () => {
+    const line = "Ollama isn't running. Open it, then Try again.";
+    expect(errorCardCopy('temporary', 'local-app-closed', line, 'openai-compatible'))
+      .toEqual({ line, details: null, actions: ['switch-model', 'try-again'] });
+  });
+
   it('a silent provider gets one plain line, Switch model and Try again, no bug report', () => {
     const c = errorCardCopy('unknown', 'no-answer', "The model didn't begin responding within 255 seconds.", 'openrouter')!;
     expect(c.line).toBe("OpenRouter didn't answer. The app tried twice.");

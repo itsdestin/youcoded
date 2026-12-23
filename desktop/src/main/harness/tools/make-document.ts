@@ -42,7 +42,7 @@ type Input = z.infer<typeof INPUT>;
 // The documents each chat made, path → contents. Not the Read gate's registry: that one also holds files the chat only
 // read (PDFs), which must never be replaced. Keyed by that registry so it lives and dies with the chat.
 const madeByChat = new WeakMap<ToolContext['readRegistry'], Map<string, string>>();
-function madeIn(ctx: ToolContext): Map<string, string> {
+function madeIn(ctx: Pick<ToolContext, 'readRegistry'>): Map<string, string> {
   let made = madeByChat.get(ctx.readRegistry);
   if (!made) madeByChat.set(ctx.readRegistry, (made = new Map()));
   return made;
@@ -125,8 +125,9 @@ async function removeQuietly(file: string): Promise<void> {
   }
 }
 
-async function make(args: Input, ctx: ToolContext): Promise<ToolResultPayload> {
-  const fail = (text: string): ToolResultPayload => ({ text, isError: true });
+/** Where the call saves and what is there now, or why it cannot: everything known before anything is written. */
+async function target(args: Input, ctx: Pick<ToolContext, 'cwd' | 'readRegistry'>) {
+  const fail = (text: string) => ({ fail: text });
   const ext = path.extname(args.file_path).toLowerCase();
   if (ext !== '.xlsx' && ext !== '.docx' && ext !== '.pdf') return fail('file_path must end in .xlsx, .docx or .pdf.');
   if (args.file_path.startsWith('~')) return fail('"~" is not expanded here; use an absolute path or a plain file name.');
@@ -148,7 +149,14 @@ async function make(args: Input, ctx: ToolContext): Promise<ToolResultPayload> {
     return fail(`MakeDocument rejected: ${args.file_path} already exists and was not made in this chat, or has been `
       + 'changed since. It was left as it is. Use a different file name (for example add "-2"), and tell the user.');
   }
+  return { ext, abs, canonical, name, old, made, before };
+}
 
+async function make(args: Input, ctx: ToolContext): Promise<ToolResultPayload> {
+  const fail = (text: string): ToolResultPayload => ({ text, isError: true });
+  const at = await target(args, ctx);
+  if ('fail' in at) return fail(at.fail!);
+  const { ext, abs, canonical, name, old, made, before } = at;
   let data: Buffer;
   try {
     data = await render(args, ext, ctx);
@@ -183,6 +191,10 @@ const MakeDocument = defineTool({
   inputSchema: INPUT,
   permissionSubject: (a) => a.file_path,
   moreHint: 'the result is a one-line confirmation',
+  refuseBeforeAsking: async (args, ctx) => {
+    const at = await target(args, ctx);
+    return 'fail' in at ? at.fail! : null;
+  },
   async execute(args, ctx) {
     return withPathLock(canonicalize(args.file_path, ctx.cwd), () => make(args, ctx));
   },

@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { BuddyWelcome } from '../src/renderer/components/buddy/BuddyWelcome';
+import { BuddyNewSessionForm } from '../src/renderer/components/buddy/BuddyNewSessionForm';
 
 const create = vi.fn();
 const browse = vi.fn();
@@ -171,5 +172,19 @@ describe('the buddy floater empty screen', () => {
     fireEvent.click(createButton);
     expect(await screen.findByText('The folder is gone.')).toBeInTheDocument();
     expect(screen.queryByText(/invoking remote method/)).toBeNull();
+  });
+});
+
+describe('the new-session form with no default project folder', () => {
+  it('keeps the folder the list picked when the saved defaults arrive after it', async () => {
+    let answer!: (v: unknown) => void;
+    defaultsGet.mockReturnValue(new Promise((r) => { answer = r; }));
+    render(<BuddyNewSessionForm onCreated={vi.fn()} onCancel={vi.fn()} />);
+    await screen.findByText('p');
+    answer({ projectFolder: '', skipPermissions: false });
+    await new Promise<void>((r) => setTimeout(r, 0));
+    fireEvent.click(screen.getByRole('button', { name: /Create session/i }));
+    expect(screen.queryByText('Pick a project folder first.')).not.toBeInTheDocument();
+    expect(screen.getByText('p')).toBeInTheDocument();
   });
 });

@@ -677,6 +677,8 @@ export type ChatAction =
       chainsHonoured?: boolean;
       /** See ToolCallState.automaticModels. */
       automaticModels?: { budget?: string; frontier?: string };
+      /** See ToolCallState.blockedTools. */
+      blockedTools?: string[];
     }
   | {
       type: 'PERMISSION_EXPIRED';

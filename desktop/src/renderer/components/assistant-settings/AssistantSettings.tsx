@@ -183,7 +183,7 @@ export default function AssistantSettingsRow({
         }
         title="Assistant settings"
         // A fixed line: the row describes the panel, not the current model.
-        description="Models, permissions, defaults"
+        description="Models, permissions, connections"
         accessory={attention.size > 0 ? <AttentionDot label="A provider needs attention" /> : undefined}
         onClick={() => setOpen(true)}
       />

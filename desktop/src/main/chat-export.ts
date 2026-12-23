@@ -167,5 +167,6 @@ export function chatMarkdown(events: TranscriptEvent[], title: string): string |
 export function documentFileName(title: string): string {
   // eslint-disable-next-line no-control-regex -- control characters are exactly what is being removed
   const name = title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '');
-  return `${Array.from(name).slice(0, 80).join('').trim() || 'Chat'}.md`;
+  // A shortened chat title ends in "…".
+  return `${Array.from(name).slice(0, 80).join('').replace(/[\s…]+$/, '').trim() || 'Chat'}.md`;
 }

@@ -15,6 +15,14 @@ export function endedTag(bg: CcBackgroundRun | undefined): string {
   }
 }
 
+/** The answers that mean the call never ran: no such tool here (switched off, or made up), a rule or a
+*  person said no. Anything else that failed DID run, or tried to. */
+const NEVER_RAN = /^(Unknown tool |The user declined this action|The \S+ call was blocked by a permission rule|The \S+ tool is not available to this specialist|The user doesn't want to proceed)/;
+
+export function didNotRun(t: Pick<ToolCallState, 'status' | 'error'>): boolean {
+  return t.status === 'failed' && NEVER_RAN.test(t.error ?? '');
+}
+
 /**
 * The ONE rule for running / completed / failed / stopped (group header, headline, Subagents chip). A background helper's or
 * command's tool result is only a launch receipt, so its own record (run / ccBackground / shellRun) wins.

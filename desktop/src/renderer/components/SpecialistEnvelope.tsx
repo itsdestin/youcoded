@@ -25,6 +25,7 @@ export function TaskConsentBlock({ tool, sessionId }: { tool: ToolCallState; ses
         targetRunning={target ? target.status === 'running' : undefined}
         cwd={cwd}
         automaticModels={tool.automaticModels}
+        blockedTools={tool.blockedTools}
       />
     </div>
   );
@@ -40,7 +41,7 @@ function fileName(path: string): string {
  * rendered from the definition the child will get, never the model's prose. A `task_id` call
  * (note, resume, stop) grants nothing new.
  */
-export function SpecialistEnvelope({ input, definition, targetTitle, targetRunning, cwd, automaticModels }: {
+export function SpecialistEnvelope({ input, definition, targetTitle, targetRunning, cwd, automaticModels, blockedTools }: {
   input: Record<string, unknown>;
   definition?: SpecialistDefinitionView;
   targetTitle?: string;
@@ -49,6 +50,8 @@ export function SpecialistEnvelope({ input, definition, targetTitle, targetRunni
   cwd?: string;
   /** See ToolCallState.automaticModels; absent = not said (an older computer). */
   automaticModels?: ToolCallState['automaticModels'];
+  /** Tools this chat's assistant has switched off. */
+  blockedTools?: string[];
 }) {
   const folder = cwd ? cwd.split(/[\\/]/).filter(Boolean).pop() : undefined;
   const workDir = asString(input.work_dir);
@@ -73,14 +76,17 @@ export function SpecialistEnvelope({ input, definition, targetTitle, targetRunni
   const agent = asString(input.agent) || 'specialist';
   const name = definition?.displayName ?? agent;
   const charter = definition?.charter;
-  const tools = definition?.allowedTools ?? [];
+  // The helper never gets what this chat's assistant has switched off, so the card must not promise it.
+  const tools = (definition?.allowedTools ?? []).filter((t) => !blockedTools?.includes(t));
   const canShell = tools.includes('Bash');
+  const canEdit = !blockedTools?.includes('Write');
+  const looksOnly = charter === 'read-only' || (!canEdit && !canShell);
   const file = definition?.path ? fileName(definition.path) : undefined;
 
   // No Bash grant: never claim it can run commands.
-  const scope = charter === 'read-only'
+  const scope = looksOnly
     ? <>is being hired with <span className="text-fg-2">read-only</span> access to {where}.</>
-    : <>is being hired to <span className="text-fg-2">edit files{canShell ? ' and run commands' : ''}</span> in {where}.</>;
+    : <>is being hired to <span className="text-fg-2">{canEdit ? `edit files${canShell ? ' and run commands' : ''}` : 'run commands'}</span> in {where}.</>;
 
   // Origin, charter and folder in one sentence; unknown promises nothing.
   const lead = !definition
@@ -94,11 +100,11 @@ export function SpecialistEnvelope({ input, definition, targetTitle, targetRunni
           : <><span className="text-fg-2">{name}</span> comes from your ~/.claude/agents/{file} and {scope}</>;
 
   // What it may do, then the one thing it can't, with exact tools.
-  const capability = charter === 'read-only'
+  const capability = looksOnly && charter
     ? <>Cannot edit files or run commands.{tools.length > 0 ? <> It reads and searches using {tools.join(', ')}.</> : null}</>
     : charter === 'read-write'
       ? (canShell
-          ? <>Can edit files and run commands without asking again{tools.length > 0 ? <>, using {tools.join(', ')}</> : null}.</>
+          ? <>Can {canEdit ? 'edit files and run commands' : 'run commands'} without asking again{tools.length > 0 ? <>, using {tools.join(', ')}</> : null}.</>
           : <>Can edit files without asking again{tools.length > 0 ? <>, using {tools.join(', ')}</> : null}. Cannot run commands.</>)
       : null;
 
@@ -117,7 +123,7 @@ export function SpecialistEnvelope({ input, definition, targetTitle, targetRunni
       : "Its instructions come from a file on your device, not from YouCoded. Open the file if you're not sure what it does.";
 
   // A read-only helper can't delete, so don't list it.
-  const footer = charter === 'read-only'
+  const footer = looksOnly
     ? `Secrets and anything outside ${where} still come to you.`
     : `Deleting things, secrets, and anything outside ${where} still come to you.`;
 

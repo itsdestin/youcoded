@@ -103,3 +103,9 @@ describe('fact chips share the badge box', () => {
     expect(cls(<AuthorBadge author="someone" />).startsWith(meta)).toBe(true);
   });
 });
+
+it('inside "What this can do" no scan result sends the person to "What this can do"', () => {
+  for (const status of ['checked', 'caution', 'unreviewed']) {
+    expect(scanExplainer({ status, findings: ['x'] } as never, true)).not.toContain('What this can do');
+  }
+});

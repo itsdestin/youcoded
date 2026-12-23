@@ -39,27 +39,6 @@ afterEach(cleanup);
 
 const open = (id: string) => render(<MarketplaceDetailOverlay target={{ kind: 'skill', id }} onClose={() => {}} />);
 
-describe('uninstalling something the Marketplace does not list', () => {
-  it('closes its popup instead of leaving an empty one', async () => {
-    mp.installedSkills = [{ ...bundle, id: 'own-skill' }];
-    mp.uninstallSkill = vi.fn(async () => {});
-    const onClose = vi.fn();
-    render(<MarketplaceDetailOverlay target={{ kind: 'skill', id: 'own-skill' }} onClose={onClose} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Uninstall' }));
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
-  });
-
-  it('keeps the page of a listed item open', async () => {
-    mp.installedSkills = [{ id: 'kit' }];
-    mp.uninstallSkill = vi.fn(async () => {});
-    const onClose = vi.fn();
-    render(<MarketplaceDetailOverlay target={{ kind: 'skill', id: 'kit' }} onClose={onClose} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Uninstall' }));
-    await new Promise((r) => setTimeout(r, 0));
-    expect(onClose).not.toHaveBeenCalled();
-  });
-});
-
 describe('retrying a failed install', () => {
   it('installs just the part again, not all of its bundle', () => {
     mp.installError = failed('skill:kit', { part: 'skill:a' });

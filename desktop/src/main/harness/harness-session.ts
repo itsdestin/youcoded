@@ -8,7 +8,7 @@ import { isContextOverflow, ContextCannotFitError } from '../providers/context-o
 import { capResultAndSave } from './tool-result-room';
 import { imageTooLarge, manyImageEdgeLimit } from '../providers/image-too-large';
 import { attemptWasCostly } from './retry-cost';
-import { classifyFailure, isToolsRefusal, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, longWaitLine, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
+import { classifyFailure, isToolsRefusal, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, longWaitLine, closedLocalAppLine, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
 import { checkInternet as realCheckInternet } from '../network-check';
 import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress, retryWithoutThinkingOptions, THOUGHT_BUT_NO_ANSWER_TEXT, type StepOptions } from './truncation-recovery';
 import { judgeToolCall } from './tool-loop-guard';
@@ -390,7 +390,8 @@ export function describeProviderError(err: any): string {
     return status && errObj?.type !== 'model_load_failed' ? `${detail.trim()} (provider error ${status})` : detail.trim();
   }
   const sdkMessage = api?.message ?? err?.message;
-  return isUsableMessage(sdkMessage) ? sdkMessage.trim() : 'The model request failed.';
+  // The SDK writes "Cannot connect to API: " and then an empty reason for a refused connection.
+  return isUsableMessage(sdkMessage) ? sdkMessage.trim().replace(/:$/, '') : 'The model request failed.';
 }
 // Every tool call needs a result, or the saved history is rejected by providers.
 const CANCELED_TOOL_TEXT = 'Canceled: the user interrupted this action.';
@@ -1913,8 +1914,9 @@ export class HarnessSession extends EventEmitter {
         const sorted = logTurnFailure(this.opts.sessionId, failure, this.profile.providerType);
         // Model-load is sorted first: classifyProviderError names the engine's bare 500 by its HTTP status.
         // A load failure keeps its own code for the card.
-        const errorCode = sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
-        const words = describeProviderError(failure);
+        const closedApp = closedLocalAppLine(failure, this.profile.providerType);
+        const errorCode = closedApp ? 'local-app-closed' : sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
+        const words = closedApp ?? describeProviderError(failure);
         const text = sorted.code === 'long-wait' ? `${longWaitLine(sorted.retryAfterSec!)}\n${words}` : words;
         // Who failed: the card must still name it after the person switches model.
         this.emitEvent('session-error', { text, ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind,
@@ -1967,8 +1969,14 @@ export class HarnessSession extends EventEmitter {
       // The reply cap uses the same occupancy as the pre-request gate.
       estimatedInput });
     // Typed, so it shows the same 'too-long' card as the engine's refusal.
-    if (requestPlan.replyCap <= 0)
-      throw new ContextCannotFitError();
+    if (requestPlan.replyCap <= 0) {
+      // Summarising only helps with an earlier exchange to shorten, and never when the app's own instructions and tools
+      // alone fill the window.
+      const nothingOlder = !this.history.some((m) => m.role === 'assistant');
+      const fixed = requestPlan.fixedCost;
+      const tooSmall = fixed + requestPlan.margin >= requestPlan.contextLength || (nothingOlder && fixed * 2 > requestPlan.contextLength);
+      throw new ContextCannotFitError(tooSmall ? 'model-too-small' : nothingOlder ? 'message-too-long' : undefined);
+    }
     const streamArgs: any = {
       model,
       system: this.systemText,
@@ -2314,9 +2322,9 @@ export class HarnessSession extends EventEmitter {
     // Set below when the person's Always allow saves a one-website download rule (see 4b).
     let ask_savedDownloadHost: string | undefined;
     if (decision.action === 'ask' && !editsPreApproved) {
-      // Not for a path outside the project: nothing there is looked at before the person says so.
-      const doomed = externalAsk ? null : await tool.precheck?.(args, { cwd: this.opts.cwd, readRegistry: this.readRegistry });
-      if (doomed) return doomed;
+      // Not outside the folder: what is there may not be told to the model before the person agrees.
+      const certain = externalAsk ? null : await tool.refuseBeforeAsking?.(args, { cwd: this.opts.cwd, readRegistry: this.readRegistry });
+      if (certain) return { text: certain, isError: true };
       // An ABSENT handler is a WIRING gap, not a user cancel — surface it as a
       // decline RESULT (the model can't proceed) instead of the 'interrupted'
       // sentinel, so a misconfiguration never masquerades as an ESC/interrupt.
@@ -2456,7 +2464,7 @@ export class HarnessSession extends EventEmitter {
         if (spent) this.meter?.addFailedAttempt(spent);
         // A refused thinking level: learn the accepted ones and re-run once.
         if (!this.abort?.signal.aborted && this.reasoningPolicy.noteRejection(err)) { retractAttempt?.(); continue; }
-        const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays);
+        const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays, this.profile.providerType);
         const givingUp = waitMs === null || lastChance;
         // On the first network failure, and again when giving up (the connection may have dropped since), ask whether
         // the computer is offline: the card may not blame a provider for that, nor the connection for a provider (not

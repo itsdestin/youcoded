@@ -19,9 +19,11 @@ function fullSummary(ctx: SessionContext): string {
   if (ctx.skills?.length) parts.push(`${ctx.skills.length} skill${ctx.skills.length === 1 ? '' : 's'}`);
   if (ctx.tools?.length) parts.push(`${ctx.tools.length} tool${ctx.tools.length === 1 ? '' : 's'}`);
   // Shown even with nothing extra: absence would be ambiguous.
-  if (parts.length === 0) return 'Started with no extra instructions';
+  // Their own assistant is named: with tools switched off, "which one is this chat?" is the question.
+  const started = ctx.assistantName ? `${ctx.assistantName} started` : 'Started';
+  if (parts.length === 0) return `${started} with no extra instructions`;
   const last = parts.pop();
-  return parts.length ? `Started with ${parts.join(', ')} and ${last}` : `Started with ${last}`;
+  return parts.length ? `${started} with ${parts.join(', ')} and ${last}` : `${started} with ${last}`;
 }
 
 export function SessionContextBanner({ context, onOpen }: Props) {
@@ -41,9 +43,10 @@ export function SessionContextBanner({ context, onOpen }: Props) {
     >
       <span className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${trimmed ? 'bg-amber-700' : 'bg-green-400'}`} aria-hidden />
       <span className="text-xs leading-snug min-w-0 flex-1">
-        {trimmed
-          ? 'This model’s context window is small, so some rules and skills were left out'
-          : fullSummary(context)}
+        {!trimmed ? fullSummary(context)
+          // A local app's model list often sends no size: not knowing is not the same as small.
+          : context.contextWindowTokens ? 'This model’s context window is small, so some rules and skills were left out'
+          : 'YouCoded doesn’t know this model’s context window, so some rules and skills were left out'}
       </span>
       {/* aria-hidden so the row reads as one thing. */}
       <span aria-hidden className="shrink-0 px-2 text-2xs font-medium text-fg-2 transition-colors group-hover:text-fg">

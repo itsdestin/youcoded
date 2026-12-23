@@ -197,7 +197,8 @@ export const EditTool = defineTool({
   shortDescription: 'Replace an exact string in a file with new text.',
   inputSchema: EDIT_INPUT,
   permissionSubject: (a) => a.file_path,
-  precheck: async (args, ctx) => (ctx.readRegistry.has(canonicalize(args.file_path, ctx.cwd)) ? null : unreadEdit(args.file_path)),
+  refuseBeforeAsking: async (a, ctx) => (await officeRefusal(a.file_path, ctx.cwd))
+    ?? (ctx.readRegistry.has(canonicalize(a.file_path, ctx.cwd)) ? null : unreadEdit(a.file_path)),
   async execute(args, ctx) {
     // Serialised per file: the async read-check-write would race (path-lock.ts).
     return withPathLock(canonicalize(args.file_path, ctx.cwd), () => editLocked(args, ctx));
@@ -205,27 +206,29 @@ export const EditTool = defineTool({
 });
 
 /** The read-before-edit refusal. */
-function unreadEdit(filePath: string): ToolResultPayload {
+function unreadEdit(filePath: string): string {
   // Name the tools that satisfy the gate, and that it resets on resume, or a
   // model that did Read the file argues instead of re-reading.
-  return {
-    text: `Edit rejected: ${filePath} has not been Read or Written by you in this session `
-      + '(this also happens after a session resume — earlier reads are forgotten). '
-      + 'Read it first (a cat/grep does not count — the Read tool records the file\'s contents, '
-      + 'which is what detects a later change), then retry.',
-    isError: true,
-  };
+  return `Edit rejected: ${filePath} has not been Read or Written by you in this session `
+    + '(this also happens after a session resume — earlier reads are forgotten). '
+    + 'Read it first (a cat/grep does not count — the Read tool records the file\'s contents, '
+    + 'which is what detects a later change), then retry.';
+}
+
+async function officeRefusal(filePath: string, cwd: string): Promise<string | null> {
+  const office = await officeOverwriteRefusal(resolveP(filePath, cwd));
+  return office ? `Edit rejected: ${filePath} ${office}` : null;
 }
 
 /** The Edit tool's body, run under the per-path lock. */
 async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): Promise<ToolResultPayload> {
     const abs = resolveP(args.file_path, ctx.cwd);
     const canonical = canonicalize(args.file_path, ctx.cwd);
-    const office = await officeOverwriteRefusal(abs);
-    if (office) return { text: `Edit rejected: ${args.file_path} ${office}`, isError: true };
+    const office = await officeRefusal(args.file_path, ctx.cwd);
+    if (office) return { text: office, isError: true };
     // Read-before-edit gate: the single rule that prevents blind overwrites.
     const readFingerprint = ctx.readRegistry.get(canonical);
-    if (readFingerprint === undefined) return unreadEdit(args.file_path);
+    if (readFingerprint === undefined) return { text: unreadEdit(args.file_path), isError: true };
     // Fingerprint the raw bytes before decoding, as Read does (file-fingerprint.ts).
     const originalBuf = await fs.promises.readFile(abs); // off the main thread (C4)
     if (fingerprintOf(originalBuf) !== readFingerprint) {

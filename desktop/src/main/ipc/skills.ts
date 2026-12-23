@@ -1,5 +1,6 @@
 // Browsing, installing and organising skills, one body for both doors. The provider and session manager arrive
 // through bindSkillsDeps.
+import { shell } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import { isBundledPlugin } from '../../shared/bundled-plugins';
 import type { LocalSkillProvider } from '../skill-provider';
@@ -58,7 +59,7 @@ export const skillsChannels: MainChannelDef[] = [
       // A skill id ("plugin:skill") removes its parent plugin, so judge the resolved plugin too.
       const owner = await skillProvider.resolveUninstallTarget(id);
       if (owner && isBundledPlugin(owner)) return refusal;
-      const result = await skillProvider.uninstall(id);
+      const result = await skillProvider.uninstall(id, (folder) => shell.trashItem(folder));
       if (result.failed) {
         // Half-removed: Claude Code already let go of it, so reload anyway.
         if (result.reload) sessionManager.broadcastReloadPlugins();
