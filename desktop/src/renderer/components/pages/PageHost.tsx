@@ -114,7 +114,7 @@ interface PageHostProps {
   /** Page settings' Edit in chat, the same as the library's (step 1 review). */
   onEditPage?: (page: PageSummary) => void;
   /** The app's open chats (id and name), for the page assistant's title, and to notice its chat was closed. */
-  sessions?: ReadonlyArray<{ id: string; name: string }>;
+  sessions?: ReadonlyArray<{ id: string; name: string } & NonNullable<React.ComponentProps<typeof PageChatPane>['session']>>;
   /** A chat's permission mode and its cycle, from App (which owns every session's mode), for the page chat's chip. */
   chatPermission?: (sessionId: string) => { mode: PermissionMode | NativePermissionMode | 'unknown'; cycle: () => void } | null;
 }
@@ -900,7 +900,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* WHY (pages sharing, approved update banner): the notice for a page that has a newer version; the frame above gives up its room. */}
           {load.state === 'ready' && !awaitingApproval && summary && <PageUpdateBanner pageId={summary.id} name={summary.name} onKeepChanges={onKeepChanges} />}
           {showChat && summary && (
-            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} sessionName={chatSessionName}
+            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} sessionName={chatSessionName} session={sessions?.find((s) => s.id === chatSessionId)}
               status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
