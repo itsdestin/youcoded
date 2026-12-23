@@ -1,4 +1,5 @@
 // Clipboard keys for the terminal view. tests/terminal-key-handler.test.ts.
+import { isRemoteMode } from '../platform';
 
 // The slice of xterm's Terminal used here, so tests can fake it.
 export interface ClipboardTerminal {
@@ -31,9 +32,11 @@ export function createTerminalKeyHandler(terminal: ClipboardTerminal): (e: Keybo
       e.preventDefault();
       navigator.clipboard.readText().then(async (text) => {
         if (text) { terminal.paste(text); return; }
-        // Only a picture: pass the real Ctrl+V on, so Claude Code reads the clipboard itself.
+        // Only a picture: press Claude Code's own paste-image key, so it reads the clipboard itself. That is Alt+V on
+        // Windows, Ctrl+V elsewhere. Not from a remote browser: it would read the computer's clipboard, not this one.
+        if (isRemoteMode()) return;
         const items = await navigator.clipboard.read();
-        if (items.some((i) => i.types.some((t) => t.startsWith('image/')))) terminal.input('\x16');
+        if (items.some((i) => i.types.some((t) => t.startsWith('image/')))) terminal.input(navigator.platform?.startsWith('Win') ? '\x1bv' : '\x16');
       }).catch(() => {});
       return false;
     }

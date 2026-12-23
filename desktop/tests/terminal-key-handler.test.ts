@@ -102,6 +102,15 @@ describe('createTerminalKeyHandler', () => {
     expect(term.paste).not.toHaveBeenCalled();
   });
 
+  it('on Windows the picture key is Alt+V, the one Claude Code listens for there', async () => {
+    vi.stubGlobal('navigator', { clipboard, platform: 'Win32' });
+    clipboard.readText.mockResolvedValue('');
+    clipboard.read.mockResolvedValue([{ types: ['image/png'] }]);
+    const term = fakeTerminal();
+    createTerminalKeyHandler(term)(keyEvent('v'));
+    await vi.waitFor(() => expect(term.input).toHaveBeenCalledWith('\x1bv'));
+  });
+
   it('Ctrl+V sends nothing when there is neither text nor a picture', async () => {
     clipboard.readText.mockResolvedValue('');
     const term = fakeTerminal();
