@@ -19,3 +19,11 @@ describe('opening the app from the phone itself', () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe('downloading on Android 9', () => {
+  // setDestinationInExternalPublicDir throws on API 28 without it, so every download failed there.
+  it('declares the storage permission, for API 28 and below only', () => {
+    expect(fs.readFileSync(path.join(app, 'AndroidManifest.xml'), 'utf8'))
+      .toContain('<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />');
+  });
+});

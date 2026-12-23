@@ -98,6 +98,11 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         pendingMic?.invoke(granted); pendingMic = null
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var pendingDownload: (() -> Unit)? = null
+    private val storagePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        // Refused: the download then fails and says so.
+        pendingDownload?.invoke(); pendingDownload = null
+    }
     private var pendingHostPick: ((List<Uri>) -> Unit)? = null
     // The paperclip's picker (HostJsBridge "android:pick-files"): separate from the WebView's own file chooser below.
     private val hostFilePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
@@ -180,7 +185,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 pendingFiles?.onReceiveValue(null)
                 pendingFiles = cb
                 filePicker.launch("*/*")
-            }, ::replaceDeadPage).also { webView = it }
+            }, ::withStorageAccess, ::replaceDeadPage).also { webView = it }
         })
         // No imePadding: resizing the WebView on every keyboard frame is very slow. The page keeps its size
         // and is told the keyboard height (hooks/useVisualViewport.ts), measured above the navigation bar.
@@ -246,6 +251,13 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 }
             }
         }
+    }
+
+    /** Android 9 (API 28) needs the storage permission to save into Downloads; later versions need none. */
+    private fun withStorageAccess(then: () -> Unit) {
+        if (Build.VERSION.SDK_INT > 28 || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) { then(); return }
+        pendingDownload = then
+        storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
 
     /** The page's process was killed (low memory) or crashed. The assistant runs on; only the page is rebuilt. */
