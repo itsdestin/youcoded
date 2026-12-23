@@ -18,6 +18,7 @@ import ToolCard from './ToolCard';
 import type { PromptCardButton } from './PromptCard';
 import ChatTimelineRow, { type TimelineRowActions } from './ChatTimelineRow';
 import { answerPrompt } from '../state/prompt-input';
+import { forgetExitChoice, noteExitChoice } from '../state/declined-exit';
 import { findArchiveBoundary } from '../state/archive-boundary';
 import { projectTimeline } from '../state/timeline-presentation';
 import ThinkingIndicator from './ThinkingIndicator';
@@ -678,7 +679,10 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       }
       // Pick this option in the live Ink menu (a digit, or verified navigation),
       // then mark the card answered — only once Claude Code took it (answerPrompt).
-      return answerPrompt(sessionId, button, () => dispatch({ type: 'COMPLETE_PROMPT', sessionId, promptId, selection: label }));
+      noteExitChoice(sessionId, label);
+      const sent = answerPrompt(sessionId, button, () => dispatch({ type: 'COMPLETE_PROMPT', sessionId, promptId, selection: label }));
+      void sent?.then((r) => { if (!r.ok) forgetExitChoice(sessionId); });
+      return sent;
     },
     [sessionId, dispatch],
   );

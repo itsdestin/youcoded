@@ -134,6 +134,7 @@ import { MarketplaceProvider } from './state/marketplace-context';
 import ThemeShareSheet from './components/ThemeShareSheet';
 import ShareSheet from './components/ShareSheet';
 import { PageCreateDialog, usePageCreate, THEME_NEW_CHAT } from './components/pages/PageCreateDialog';
+import { takeExitChoice } from './state/declined-exit';
 import { setGlobalShortcutsBlocked } from './utils/shortcut-gate';
 
 import type { SkillEntry, PermissionMode, CommandEntry, SessionProvider, PastSession } from '../shared/types';
@@ -751,7 +752,9 @@ function AppInner() {
       forgetAgySide(id); // WHY: a resumed Antigravity chat reuses this id and must not show this one's commands/mode/usage
       // A chat that crashed or could not start stays, to say so and offer a way back. A shell tab's code is only its last
       // command's, and a chat the person is closing just goes. A refused reopening goes too: its past chat takes over.
-      const crashed = exitCode !== 0 && !refused ? registry.get().sessions.find((s) => s.id === id) : undefined;
+      // So does one whose person chose "No, exit".
+      const declined = takeExitChoice(id);
+      const crashed = exitCode !== 0 && !refused && !declined ? registry.get().sessions.find((s) => s.id === id) : undefined;
       if (crashed && crashed.provider !== 'shell' && !isPending(`close:${id}`)) {
         const messages = chatStore.getState().get(id)?.timeline ?? [];
         const talked = !!crashed.resumeSessionId || messages.some((e) => e.kind === 'user');
