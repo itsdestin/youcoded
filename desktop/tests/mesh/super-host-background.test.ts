@@ -1,8 +1,9 @@
 // The super-host's background life: plugged-in keep-awake, keep running on close with a tray, the login entry, hidden start, and the quiet night update.
 import fs from 'node:fs';
 import path from 'node:path';
+import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PluggedInAwake, linuxOnBattery } from '../../src/main/mesh/super-host-awake';
+import { PluggedInAwake, inhibitBlocker, linuxOnBattery } from '../../src/main/mesh/super-host-awake';
 import { SuperHostBackground, autostartText, clearQuietRestart, desktopExecQuote, linuxLoginItem, markQuietRestart, startsHidden, AUTOSTART_FILE, NOTICE_WORDS, type BackgroundDeps } from '../../src/main/super-host-background';
 import { QuietUpdate, nightOf, quietRestartAnswer, TRIES_PER_NIGHT, type NightState, type Plan, type QuietUpdateDeps } from '../../src/main/super-host-update';
 import { meshMoveInProgress, onSuperHostRole, setMoveProbe, setSuperHostRole, superHostRoleOn } from '../../src/main/mesh/super-host-role';
@@ -207,5 +208,28 @@ describe('the quiet night update', () => {
       const fall = new Date(2030, 10, 3, 3, 30).getTime();                    // the clocks repeated 1:00 to 2:00 that morning
       expect(nightOf(fall)).toBe('2030-11-03');
     } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
+  });
+});
+
+describe('the windowless super-host holding the computer awake', () => {
+  const rig = () => {
+    const asked: string[] = []; const logged: string[] = []; const kids: EventEmitter[] = [];
+    const blocker = inhibitBlocker((w) => logged.push(w), ((_cmd: string, args: string[]) => { asked.push(args[0]); const c = new EventEmitter(); kids.push(c); return c; }) as never);
+    return { asked, logged, kids, blocker };
+  };
+  it('asks for the idle hold when the sleep hold is refused (nobody logged in), and says so', () => {
+    const r = rig();
+    r.blocker.start('prevent-app-suspension');
+    r.kids[0].emit('exit', 1);
+    expect(r.asked).toEqual(['--what=sleep', '--what=idle']);
+    r.kids[1].emit('exit', 1);
+    expect(r.asked).toHaveLength(2);
+    expect(r.logged.at(-1)).toContain('may still sleep');
+  });
+  it('asks nothing more after it let go', () => {
+    const r = rig();
+    r.blocker.stop(r.blocker.start('prevent-app-suspension'));
+    r.kids[0].emit('exit', 1);
+    expect(r.asked).toEqual(['--what=sleep']);
   });
 });

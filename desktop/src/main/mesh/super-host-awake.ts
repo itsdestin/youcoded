@@ -68,17 +68,22 @@ export async function linuxOnBattery(root = '/sys/class/power_supply'): Promise<
   return !(mains || charging);
 }
 
-/** Blocks system sleep through systemd for as long as it is held. The helper ends by itself if this process dies, so a crash never leaves the computer awake. */
-export function inhibitBlocker(log?: (what: string) => void): AwakeBlocker {
+/** Blocks system sleep through systemd for as long as it is held. The helper ends by itself if this process dies, so a crash never leaves the computer awake.
+ *  WHY the second try: with nobody logged in (the usual super-host) systemd's own rules refuse a 'sleep' block but allow an 'idle' one, which stops the computer dozing off by itself; a refusal is silent otherwise. */
+export function inhibitBlocker(log?: (what: string) => void, start_ = spawn): AwakeBlocker {
   const kids = new Map<number, ReturnType<typeof spawn>>(); let next = 0;
+  const hold = (id: number, what: 'sleep' | 'idle'): void => {
+    const c = start_('systemd-inhibit', [`--what=${what}`, '--who=YouCoded', '--why=This computer is the super-host and is plugged in', '--mode=block', 'sh', '-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 5; done`], { stdio: 'ignore', detached: true /* WHY: its own process group, so stop() ends the whole helper (inhibit, sh and the sleep), not only the first program */ });
+    kids.set(id, c);
+    c.on('error', () => log?.('systemd-inhibit is not available, so this computer may still sleep'));
+    c.on('exit', (code) => {
+      if (kids.get(id) !== c || !code) return; // let go by stop(), or ended by a signal
+      if (what === 'sleep') { log?.('sleep hold refused with nobody logged in; holding off idle sleep only'); hold(id, 'idle'); }
+      else log?.('this computer refused to be held awake, so it may still sleep');
+    });
+  };
   return {
-    start() {
-      const id = ++next;
-      const c = spawn('systemd-inhibit', ['--what=sleep', '--who=YouCoded', '--why=This computer is the super-host and is plugged in', '--mode=block', 'sh', '-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 5; done`], { stdio: 'ignore', detached: true /* WHY: its own process group, so stop() ends the whole helper (inhibit, sh and the sleep), not only the first program */ });
-      c.on('error', () => log?.('systemd-inhibit is not available, so this computer may still sleep'));
-      kids.set(id, c);
-      return id;
-    },
+    start() { const id = ++next; hold(id, 'sleep'); return id; },
     stop(id) { const c = kids.get(id); kids.delete(id); if (c?.pid) { try { process.kill(-c.pid); } catch { try { process.kill(c.pid); } catch { /* benign: it already ended */ } } } },
   };
 }
