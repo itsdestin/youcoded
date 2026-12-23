@@ -161,7 +161,7 @@ function nativeChipStyle(modelId: string, providerType?: string | null): {
 // between 'auto-accept' (theme accent, mostly safe) and 'bypass' (salmon, no
 // safety checks) — increasing autonomy = warmer color.
 // Keyed by both CC's PermissionMode and the native runtime's NativePermissionMode.
-// The two unions share no string values, so one map serves both; App decides
+// The one value both have, 'plan', reads the same for either, so one map serves both; App decides
 // which value (and which cycle handler) to pass based on the session's provider.
 // Native labels are plain words (no glyphs — standing user preference) and reuse
 // the same "increasing autonomy = warmer color" convention: ask ≈ normal (muted),
