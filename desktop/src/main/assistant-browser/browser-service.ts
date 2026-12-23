@@ -1505,6 +1505,7 @@ class LiveView {
   private latest: { data: string; w: number; h: number; sx: number; sy: number } | null = null;
   /** Until this time, frames are acked with no gap (the person is using the page). */
   private fastUntil = 0;
+  private askedSize = '';
 
   constructor(
     private readonly sessionId: string,
@@ -1525,6 +1526,7 @@ class LiveView {
         // WHY: CDP can deliver a queued event after unwatch/retarget detached this view.
         if (gen !== this.generation || this.cdp !== cdp) return;
         this.pendingAck = f.sessionId;
+        this.fitWindow(cdp, page, f.metadata.deviceWidth, f.metadata.deviceHeight);
         const l = { data: f.data, w: f.metadata.deviceWidth, h: f.metadata.deviceHeight, sx: f.metadata.scrollOffsetX ?? 0, sy: f.metadata.scrollOffsetY ?? 0 };
         if (this.screenReady) this.flush(l);
         else this.latest = l;
@@ -1534,6 +1536,20 @@ class LiveView {
       this.warn('Browser: the live picture could not start', err);
       if (gen === this.generation) await this.detach(); // or the next attach takes this one for a working picture
     }
+  }
+
+  /** A hidden Chrome's picture is its window's content area, not the page: on macOS 87 px of the window go
+   *  to a toolbar, so the page's bottom is missing. Only ever grows: every tab shares one window, and two
+   *  watched chats sizing it to themselves would resize each other forever. A larger picture has a blank edge. */
+  private fitWindow(cdp: CDPSession, page: Page, width: number, height: number): void {
+    const want = page.viewportSize?.(); // null for a shown window or My Chrome, which keep their own size
+    if (!want || (width >= want.width && height >= want.height)) { this.askedSize = ''; return; }
+    const key = `${want.width}x${want.height} ${width}x${height}`;
+    if (key === this.askedSize) return;
+    this.askedSize = key;
+    void cdp.send('Browser.getWindowForTarget')
+      .then(({ windowId }) => cdp.send('Browser.setContentsSize', { windowId, width: Math.max(width, want.width), height: Math.max(height, want.height) }))
+      .catch((err) => this.warn('Browser: the window could not be sized to the page', err));
   }
 
   private flush(l: { data: string; w: number; h: number; sx: number; sy: number }): void {
