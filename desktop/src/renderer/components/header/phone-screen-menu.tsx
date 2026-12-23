@@ -1,7 +1,7 @@
 // The phone layout's session menu (hooks/use-phone-layout.ts): a full screen with Active and Previous
 // sessions. SessionStrip only places these pieces (the top, the past chats, the search filter).
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, CloseButton, SearchFilterPill, SectionLabel, Select, Toggle } from '../ui';
+import { Button, CloseButton, ErrorState, SearchFilterPill, SectionLabel, Select, Toggle } from '../ui';
 import type { TagRecord } from '../../../shared/tags';
 import type { PortableModelRef } from '../../../shared/types';
 import { useTagRegistry } from '../../hooks/useTagRegistry';
@@ -421,16 +421,22 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
   const f = useMenuFilters();
   const q = useScreenMenuQuery();
   const registry = useTagRegistry();
+  // A failed read is its own state: an empty list would claim there are no past chats.
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     void window.claude.session.browse().then((all: PastRow[]) => {
       if (!live) return;
       setRows(all.filter((r) => !openIds.has(r.sessionId)).sort((a, b) => b.lastModified - a.lastModified));
-    }).catch(() => { if (live) setRows([]); });
+    }).catch((e) => {
+      console.warn('[phone-menu] past chats could not be read:', e);
+      if (live) setFailed(true);
+    });
     return () => { live = false; };
-    // Once per opening: the menu remounts this on every open.
+    // Once per opening (the menu remounts this on every open), and again on Try again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [attempt]);
   // The panel offers only projects and tags these chats actually have.
   useEffect(() => {
     if (!rows) return;
@@ -462,6 +468,14 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
   // The list's last ACTIONS_H px sit under the floating search + New session; this spacer lets the
   // last row scroll clear of them.
   const spacer = <div aria-hidden style={{ height: ACTIONS_H }} />;
+  if (failed) {
+    return (
+      <div className="pt-1">
+        <ErrorState className="mx-3 my-2" variant="inline" message={'Couldn\u2019t load your conversations.'} onRetry={() => { setFailed(false); setAttempt((n) => n + 1); }} />
+        {spacer}
+      </div>
+    );
+  }
   if (!rows) return spacer;
   return (
     <div className="pt-1">

@@ -35,6 +35,17 @@ describe('Previous sessions in the phone menu', () => {
     (await screen.findByText('Chat 1')).closest('button')!.click();
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'c-1', projectSlug: 'p' }));
   });
+
+  // Card #134: a failed read used to say "No past chats yet.".
+  it('says it could not load, not that there are none, and tries again', async () => {
+    const browse = vi.fn().mockRejectedValueOnce(new Error('timed out')).mockResolvedValue(past(2));
+    (window as any).claude = { session: { browse } };
+    render(<ScreenMenuPrevious openIds={new Set()} onOpen={vi.fn()} />);
+    expect(await screen.findByText('Couldn’t load your conversations.')).toBeInTheDocument();
+    expect(screen.queryByText('No past chats yet.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Chat 1')).toBeInTheDocument();
+  });
 });
 
 describe('words typed in the past-chat reader', () => {
