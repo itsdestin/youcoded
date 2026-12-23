@@ -9,8 +9,8 @@ import { deviceIdFor, verifySig } from './crypto/identity';
 import { rosterStatementMessage } from './crypto/relay-auth';
 import { toHex } from './crypto/bytes';
 
-/** A set holds at most MAX_KNOWN_KEYS (24) keys over its life, each added once and removed at most once, so its whole history is under 50 statements: a longer chain is not an honest one. */
-export const MAX_CHAIN = 64;
+/** A set holds at most MAX_KNOWN_KEYS (60) keys over its life, each added once and removed at most once, so its whole history is under 120 statements: a longer chain is not an honest one. */
+export const MAX_CHAIN = 128;
 export type ChainVerdict = { ok: true; by: string } | { ok: false; why: 'too-long' | 'does-not-check-out' };
 
 const isHex = (x: unknown, n: number): x is string => typeof x === 'string' && x.length === n && /^[0-9a-f]+$/.test(x);

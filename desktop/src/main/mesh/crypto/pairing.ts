@@ -481,7 +481,11 @@ export class Existing {
       c.pending = { ...n, deadline: this.#now() + PROMPT_LIFETIME_MS, ...(merge ? { merge } : {}) };
       c.stage = 'await-reveal';
       // E reveals only now that it holds N's commitment (so neither side can pick its nonce after seeing the other's).
-      return [msg('reveal', { ct: seal(c.k.kEN, c.sid, 'E2N', 0, { n: this.#o.testHooks?.revealNonce ?? c.nonceE }) })];
+      // WHY the name rides here: sealed under the key only a holder of the code has, so the relay cannot read it, and the new
+      // device has it by the time it shows the matching number.
+      let name: string | undefined;
+      try { name = verifyRosterLog(this.#state.roster).devices.get(toHex(this.#id.deviceId))?.name; } catch { /* benign: without it the other screen simply shows no name */ }
+      return [msg('reveal', { ct: seal(c.k.kEN, c.sid, 'E2N', 0, { n: this.#o.testHooks?.revealNonce ?? c.nonceE, ...(name ? { name } : {}) }) })];
     }
 
     if (t === 'reveal' && c.stage === 'await-reveal' && c.commitN && c.pending) {
@@ -506,6 +510,15 @@ export class Existing {
         // WHY said to the host's person: a device of THIS set that the joining set has removed will be removed here too by this join
         const willRemove = summarize(verifyRosterLog(this.#state.roster), (d) => theirs.removed.has(toHex(d.deviceId)));
         joining = { setId: toHex(theirs.setId), joiner: toHex(deviceIdFor(n.signKey)), devices: summarize(theirs), counts: n.merge.counts, willRemove };
+      } else {
+        // WHY refused before anyone is asked: a set can only ever know MAX_KNOWN_KEYS devices, removed ones included, and saying yes to a new one past that used to end in an unexplained closed code
+        let full: { have: number } | null = null;
+        try { const x = verifyRosterLog(this.#state.roster); if (x.knownDeviceIds().length >= MAX_KNOWN_KEYS && !x.devices.has(toHex(deviceIdFor(n.signKey)))) full = { have: x.active().length }; } catch { /* benign: a fault in this device's own list is found when the welcome is built */ }
+        if (full) {
+          this.#conns.delete(conn);
+          this.events.push('refused:too-many-keys');
+          return [msg('refused', { why: 'too-many-keys', have: full.have, joining: 1, max: MAX_SET_DEVICES })];
+        }
       }
       this.events.push('prompt'); // the only place "Add this device?" can be raised
       const answer = this.#o.onAddPrompt({ name: n.name, platform: n.platform, fingerprint: toBuf(fingerprintFor(n.signKey, n.agreeKey)).toString('hex').slice(0, 8), sas: c.sas, ...(joining ? { joining } : {}) }, conn);
@@ -773,7 +786,10 @@ export class NewDevice {
     }
     if (t === 'reveal' && this.stage === 'await-reveal' && this.#k && this.#commitE) {
       onlyKeys(m, ['t', 'ct'], 'reveal');
-      const nonceE = readReveal(open(this.#k.kEN, this.#sid, 'E2N', 0, asBytes(m.ct, 'ct')));
+      const body = asMap(open(this.#k.kEN, this.#sid, 'E2N', 0, asBytes(m.ct, 'ct')), 'reveal');
+      onlyKeys(body, ['n', 'name'], 'reveal');
+      const nonceE = asBytes(body.n, 'nonce', SAS_NONCE_BYTES);
+      if (body.name !== undefined) this.#peerName = sanitizeDeviceName(asText(body.name, 'name', 200));
       // WHY: E's nonce must hash to the commitment E sent BEFORE it saw ours; otherwise the number is not trustworthy.
       if (!ctEqual(sasCommit('E', nonceE), this.#commitE)) return this.failWith('matching number commitment broken');
       this.#sas = shortAuthString({ transcript: this.#tr.digest(), nonceN: this.#nonceN, nonceE });
@@ -841,6 +857,11 @@ export class NewDevice {
     this.stage = 'done';
     this.result = new PairingSuccess({ setId, secrets, stmts, roster: entries, devices: verified.devices, existing: { ...e, deviceId: eId }, sas: this.#sas as string });
     return [];
+  }
+  #peerName?: string;
+  /** The host's name, only alongside the matching number the person compares: it is what the host calls itself, nothing more. */
+  get peerName(): string | undefined {
+    return this.#sas ? this.#peerName : undefined;
   }
   /** The matching number, available once E's nonce has been revealed and checked against its commitment. */
   get sas(): string | undefined {

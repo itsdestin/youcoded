@@ -19,7 +19,7 @@ import { MeshCryptoError } from './crypto/errors';
 import { deviceIdFor } from './crypto/identity';
 import { rosterView } from './control/roster-view';
 import type { DecideRoster } from './control/decide';
-import { RosterVerifier, verifyRosterLog, encodeEntry, parseEntry, rosterHeads, type SignedEntry, type VerifiedRoster, type RosterDevice } from './crypto/roster';
+import { RosterVerifier, verifyRosterLog, encodeEntry, parseEntry, rosterHeads, MAX_ROSTER_ENTRIES, type SignedEntry, type VerifiedRoster, type RosterDevice } from './crypto/roster';
 import { ensureDir, readFileIfExists, syncDir } from './fs-durable';
 
 export class MeshRosterCorrupt extends Error {
@@ -154,7 +154,7 @@ export class RosterStore {
   }
   /** Entries that may still be added before the log is full (the screen can warn when this gets small). */
   get headroom(): number {
-    return this.#v ? this.#v.headroom : 8192;
+    return this.#v ? this.#v.headroom : MAX_ROSTER_ENTRIES;
   }
   countOf(deviceHex: string): number {
     return this.#v?.countOf(deviceHex) ?? 0;

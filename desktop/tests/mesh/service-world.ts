@@ -92,7 +92,8 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
 
   const pending = (): number => process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout').length + fsInFlight.size + hub.inflight + runsInFlightForTests();   // git runs outside this process's sight (proc-runner)
   /** Wait (real time) until no file-system request or live frame is in flight on two looks, so a virtual step is never taken over work that has not run. */
-  async function quiet(maxMs = 60_000): Promise<void> {
+  // WHY three minutes: one minute was passed by honest disk work on a machine busy with other builds; only a real hang ever gets this far
+  async function quiet(maxMs = 180_000): Promise<void> {
     const t0 = performance.now(); let calm = 0;
     while (performance.now() - t0 < maxMs) {
       await turn(); await turn();

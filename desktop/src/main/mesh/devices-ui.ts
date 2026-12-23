@@ -48,7 +48,12 @@ export function failureFromJoin(failed: string, refusal?: { have: number; joinin
   if (failed === 'closed') return { reason: 'code-closed' };
   if (failed === 'busy') return { reason: 'busy' };
   if (failed === 'meeting-ended') return { reason: 'meeting-ended' };
-  if (failed.startsWith('refused:')) { const reason = refusalReason(failed.slice(8)); return reason === 'too-many-devices' && refusal ? { reason, detail: refusal.have + refusal.joining } : { reason }; }
+  if (failed.startsWith('refused:')) {
+    const why = failed.slice(8); const reason = refusalReason(why);
+    // WHY `forGood`: the same words ("remove some first") are untrue for the lifetime limit, where removing frees nothing; the screen needs to tell the two apart
+    if (why === 'too-many-keys') return { reason, forGood: true };
+    return reason === 'too-many-devices' && refusal ? { reason, detail: refusal.have + refusal.joining } : { reason };
+  }
   if (failed.startsWith('join-refused:')) return { reason: refusalReason(failed.slice(13)) };
   return { reason: 'error' };
 }
@@ -222,15 +227,17 @@ export class MeshDevicesUi {
     const j = this.#svc.joinStatus();
     if (j.failed) return { stage: 'failed', failure: failureFromJoin(j.failed, j.refusal) };
     if (j.done) return { stage: 'done' };
-    if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...(j.sas ? { number: j.sas } : {}) };
+    // the other device's name is only ever sent with the number the person compares
+    const shown = (sas: string | undefined) => (sas ? { number: sas, ...(j.hostName ? { hostName: j.hostName } : {}) } : {});
+    if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...shown(j.sas) };
     const p = this.#svc.joinPrompt();
     if (p) {
       // `confirm`: only the number is compared (this device has no others, or neither side holds anything to talk about). `combine`: the lists are shown too.
       const none = (c: MeshHoldings | null): boolean => !!c && !c.chats && !c.projects;
       const stage = p.mine.devices.length <= 1 || (none(p.mine.counts) && none(p.host.counts)) ? 'confirm' : 'combine';
-      return { stage, ...(p.sas ? { number: p.sas } : {}), combine: this.combineView(p.host, p.mine.counts), network: this.network(p.host.devices, p.mine.devices) };
+      return { stage, ...shown(p.sas), combine: this.combineView(p.host, p.mine.counts), network: this.network(p.host.devices, p.mine.devices) };
     }
-    if (j.sas) return { stage: 'number', number: j.sas };
+    if (j.sas) return { stage: 'number', ...shown(j.sas) };
     return { stage: 'connecting' };
   }
 
@@ -304,7 +311,7 @@ export class MeshDevicesUi {
    */
   /** Lines [from, to) of one stored copy, for that preview. */
   readonly copyLines = (version: string, from: number, to: number): Promise<Buffer[]> => this.#svc.chatLines(version, from, to);
-  async previewSource(kind: MeshChatKind, conversationId: string, hasFile: boolean, copy?: string): Promise<{ version: string; lines: number; project: string | null } | { waiting: 'arriving' | 'away' } | null> {
+  async previewSource(kind: MeshChatKind, conversationId: string, hasFile: boolean, copy?: string, olderPage = false): Promise<{ version: string; lines: number; project: string | null } | { waiting: 'arriving' | 'away' } | null> {
     const svc = this.#svc;
     if (!svc.inSet()) return null;
     const chat = this.chatKeyFor(kind, conversationId);
@@ -314,7 +321,10 @@ export class MeshDevicesUi {
     if (copy === undefined && hasFile && row.hostDevice === self) return null;
     const version = copy !== undefined ? row.versions.find((v) => v.version === copy)
       : row.versions.find((v) => v.version === row.mainVersion) ?? row.versions.find((v) => v.writer === row.hostDevice) ?? row.versions[0];
-    const fact = chatFacts([{ ...row, deleted: false }], { self, online: new Set(await svc.devicesOnline()), names: new Map() })[0];
+    const online = new Set(await svc.devicesOnline());
+    const fact = chatFacts([{ ...row, deleted: false }], { self, online, names: new Map() })[0];
+    // a named copy that is still filling must not open as if it were whole (an older page continues one already shown)
+    if (copy !== undefined && !olderPage && version && version.behindBy > 0 && (version.state === 'pulling' || version.state === 'refilling')) return { waiting: version.heldBy.some((d) => online.has(d)) ? 'arriving' : 'away' };
     if (copy === undefined && fact && fact.contents !== 'here') return { waiting: fact.contents };
     // no lines of it here: nothing to read from the Mesh (a file, if there is one, is what there is)
     if (!version || version.state === 'not-copied-yet' || version.lines === 0) return null;

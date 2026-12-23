@@ -371,8 +371,6 @@ export class MeshProject {
     if (this.loaded) return;
     const b = await readFileIfExists(path.join(this.meshDir, 'state.json'));
     this.state = b ? { ...emptyState(), ...(JSON.parse(b.toString('utf8')) as Partial<State>) } : emptyState();
-    // WHY (review): an older state file may still carry the removed hold's `held` / `approved` keys; they mean nothing now and are not carried forward
-    delete (this.state as unknown as Record<string, unknown>).held; delete (this.state as unknown as Record<string, unknown>).approved;
     this.loaded = true;
     // WHY again here: the list is memory only, but the waiting is saved; after a restart the person must still be told why local work is not being sent
     if (this.state.rejoin && !this.state.rejoined) this.noteAttention('history-rebuilt');

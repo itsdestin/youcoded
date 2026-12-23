@@ -140,6 +140,8 @@ const MAX_WAITING_BYTES = 8 * 1024 * 1024;
 const MAX_WAITING_PER_SENDER = 16;
 const MAX_WAITING_BYTES_PER_SENDER = 1024 * 1024;
 const WAIT_EXPIRY_MS = 24 * 3_600_000;
+/** How long a message that cannot be opened yet may keep a group from counting as read to the end. Its key normally arrives within seconds. */
+export const CAUGHT_UP_GRACE_MS = 5 * 60_000;
 const MAX_HANDLER_TRIES = 3;
 const RECENT_REJECTIONS = 50;
 
@@ -534,8 +536,14 @@ export class Link {
    *  later removal before it follows a note into another group. Only as honest as the relay, which can always hold frames back. */
   async caughtUp(group: string): Promise<boolean> {
     await this.sync(group);
-    return this.#atEnd.has(group) && !this.#waiting.some((w) => w.group === group) && ![...this.#failedOpen.keys()].some((k) => k.startsWith(`${group}:`));
+    if (!this.#atEnd.has(group)) return false;
+    if (!this.#waiting.some((w) => w.group === group) && ![...this.#failedOpen.keys()].some((k) => k.startsWith(`${group}:`))) { this.#heldSince.delete(group); return true; }
+    // WHY timed from when the group was FIRST held back, not per message: one device could otherwise keep others from following for ever by sending a fresh unreadable message now and then. Reading past one is safe: what is missed is passed on by the next device to follow, or ends in "pair again".
+    const since = this.#heldSince.get(group) ?? this.now();
+    this.#heldSince.set(group, since);
+    return this.now() - since >= CAUGHT_UP_GRACE_MS;
   }
+  readonly #heldSince = new Map<string, number>();
   /** Groups whose last read reached the relay's end. */
   readonly #atEnd = new Set<string>();
   /** Resolves when this group is caught up (or offline). Overlapping calls are coalesced and re-run once. */
@@ -547,7 +555,8 @@ export class Link {
         this.#again.delete(group);
         try { await this.syncOnce(group); } catch { this.log('sync-error', { group }); }
       } while (this.#again.has(group) && !this.#stopped);
-    })().finally(() => this.#syncing.delete(group));
+    // WHY looked at once more: a call that lands after the last pass ended, but before this one is forgotten, was promised a fresh read
+    })().finally(() => { this.#syncing.delete(group); return this.#again.has(group) && !this.#stopped ? this.sync(group) : undefined; });
     this.#syncing.set(group, p);
     return p;
   }

@@ -275,6 +275,8 @@ export interface MeshStatus {
   leftInOldSet: { by: string; toSet: string } | null;
   /** Notes whose writer has since been removed, and the devices named in each that may have followed before they heard (data only). */
   removedInviters: Array<{ by: string; listed: string[] }>;
+  /** This device was the super-host and stopped because another device is: that device's id, until this one is made super-host again. */
+  superHostStoodDown: string | null;
   /** When this device last heard any other device, if longer ago than the relay keeps things: it may have to be paired again. */
   othersSilentSince: number | null;
   /** A removal statement the relay handed this device was refused: 'too-long' (more statements than any real history has) or 'does-not-check-out' (forged, cut down, reordered, or from a device not trusted at that point). Null when none. */
@@ -364,6 +366,8 @@ export class MeshService {
   #hostMeeting: { client: MeetingClient; gen: number; timer: NodeJS.Timeout } | null = null;
   #joinMeeting: MeetingClient | null = null;
   #joinState: { stage: string; sas?: string; done: boolean; failed?: string; offer?: MergeOffer; refusal?: { why: string; have: number; joining: number } } = { stage: 'none', done: false };
+  /** What the device being joined calls itself (the pairing exchange); shown beside the matching number. */
+  #joinHostName: string | undefined;
   /** Joining two sets (join-flow.ts). */
   readonly #join: JoinFlow;
   /** What this device holds, as last counted (the combine-or-cancel screen reads it). */
@@ -503,6 +507,7 @@ export class MeshService {
   #pathCarrier: PathCarrier | null = null;
   /** The owner's own switch: relay fallback OFF (never hold). Saved in <mesh>/relay-fallback.json. */
   #fallbackOff = false;
+  #stoodDown: string | null = null;
   #holdPolicy: HoldingPolicy | null = null;
   #holdWake: { cancel(): void } | null = null;
   readonly o: MeshServiceOptions;
@@ -528,8 +533,7 @@ export class MeshService {
       // WHY not optional and not wide: the news must reach the companions (a frame that is dropped when no secret is usable yet would lose it) and a removed device must not read it
       publish: async (entries) => {
         const l = this.#link; if (!l) throw new Error('not connected');
-        // WHY the relay's holding is switched on first: a set with a super-host has it off, and the devices that are off right now must find this waiting
-        await this.#base?.setHolding?.(true);
+        // (device-list frames are kept by the relay even with its holding switched off, and never take the super-host path: path-carrier.ts)
         await l.sendDurable({ group: GROUP_ROSTER, kind: KIND_ROSTER, body: rosterBody(entries), wide: false, optional: false });
       },
       caughtUp: async () => (await this.#link?.caughtUp(GROUP_ROSTER)) === true,
@@ -574,6 +578,8 @@ export class MeshService {
     // the owner's relay-fallback switch (absent file: not switched off); a damaged file is reported and treated as "not switched off"
     const fb = await readFileIfExists(path.join(this.dir, 'relay-fallback.json'));
     if (fb) { try { this.#fallbackOff = (JSON.parse(fb.toString('utf8')) as { off?: unknown }).off === true; } catch (cause) { reportFailure({ what: 'read the relay fallback setting (treated as not switched off)', cause, where: 'mesh.service' }); } }
+    const sd = await readFileIfExists(path.join(this.dir, 'stood-down.json'));
+    if (sd) { try { const to = (JSON.parse(sd.toString('utf8')) as { to?: unknown }).to; this.#stoodDown = typeof to === 'string' ? to : null; } catch (cause) { reportFailure({ what: 'read why this device stopped being the super-host (it is not said)', cause, where: 'mesh.service' }); } }
     // WHY inside the existing fences: a set of one makes keys, a roster entry and (through activate) the chat store; none of that may exist for a user who has not switched the mesh on AND the replicator, so the
     // option is honoured only with test mode and the replicator flag, exactly like the store itself
     if (!this.inSet() && this.o.setOfOne === true && this.o.replicator) await this.createSet();
@@ -913,6 +919,7 @@ export class MeshService {
     if (!(this.superHostId() === self && this.#keeperOn)) {
       if (this.roster.superHostEntry()?.to !== self) await this.writeRoleStatement(this.id.deviceId);
       this.#keeperOn = true;
+      await this.#setStoodDown(null);
       await this.o.onSuperHostChange?.(true);
       this.o.log('super-host-on', {});
     }
@@ -948,7 +955,14 @@ export class MeshService {
     if (!e || e.to === toHex(this.id.deviceId)) return;
     this.#keeperOn = false;
     this.o.log('super-host-moved-away', {});
+    // WHY remembered on disk: the computer that stood down may be nobody's desk (two groups joined, or it was off), so the sentence must still be there when someone looks
+    if (e.to) this.bg('remember which device took over as super-host', this.#setStoodDown(e.to));
     this.bg('remember that this device is no longer the super-host', Promise.resolve(this.o.onSuperHostChange?.(false)));
+  }
+  async #setStoodDown(to: string | null): Promise<void> {
+    if (this.#stoodDown === to) return;
+    this.#stoodDown = to;
+    await writeFileDurable(path.join(this.dir, 'stood-down.json'), Buffer.from(JSON.stringify({ to })));
   }
   /** Rename THIS device. Names are cleaned like every other (control and look-alike characters removed); an empty name or one over 120 characters is refused by name, nothing written. */
   async renameThisDevice(name: string): Promise<{ ok: true; name: string } | { ok: false; reason: 'empty' | 'too-long' | 'not-in-set' }> {
@@ -2980,6 +2994,7 @@ export class MeshService {
     if (!jn) return { out: [], stage: 'none', done: false };
     const out = jn.j.onMessage(bytes);
     const res = jn.j.result;
+    this.#joinHostName = jn.j.hostName;
     if (res && res.ok) {
       if (this.#merging) {
         // TWO SETS JOINING: nothing is adopted the ordinary way. The merge is made durable (prepared) here; delivering the news to the companions and committing follow in the background.
@@ -3048,6 +3063,7 @@ export class MeshService {
     await this.refreshHoldings();
     this.#joinMeeting?.close();
     this.#joinState = { stage: 'connecting', done: false };
+    this.#joinHostName = undefined;
     const first = this.joinStart({ room: utf8(meetingPart), code: secret });
     const client = new MeetingClient({ url: this.o.relayUrl, id: meetingIdFor(utf8(meetingPart)).toString('hex'), role: 'guest', log: this.o.log });
     this.#joinMeeting = client;
@@ -3084,8 +3100,8 @@ export class MeshService {
     if (await readFileIfExists(marker)) this.#k = await this.keys.update((k) => { k.identity = generateIdentity(); });
     await writeFileDurable(marker, Buffer.alloc(0));
   }
-  joinStatus(): { stage: string; sas?: string; done: boolean; failed?: string; offer?: MergeOffer; refusal?: { why: string; have: number; joining: number } } {
-    return { ...this.#joinState };
+  joinStatus(): { stage: string; sas?: string; hostName?: string; done: boolean; failed?: string; offer?: MergeOffer; refusal?: { why: string; have: number; joining: number } } {
+    return { ...this.#joinState, ...(this.#joinState.sas && this.#joinHostName ? { hostName: this.#joinHostName } : {}) };
   }
 
   private async publishRoster(entries: SignedEntry[]): Promise<void> {
@@ -3398,6 +3414,7 @@ export class MeshService {
       fallbackOff: this.#fallbackOff,
       leftInOldSet: this.#join.leftBehind(),
       removedInviters: this.#join.removedInviters(),
+      superHostStoodDown: this.#stoodDown,
       othersSilentSince: this.othersSilentSince(),
       removalNotBelieved: this.#removalRefused,
     };
