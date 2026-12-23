@@ -198,7 +198,7 @@ describe('LocalModelRow', () => {
 // The exact sentence the contract signs off (R8). It is written ONCE, in
 // fit-estimator.ts; the renderer only passes it through. Hard-coded here so a
 // reworded estimator has to come past this test.
-const ADVICE = "Lower this model's context length in its Settings to shrink this.";
+const ADVICE = "To use less memory, lower Context length (how much of a chat it remembers) in this model's Settings.";
 
 // A 4B-class model at the engine's 32k default: 2.4 GB of weights, 1.6 GB of
 // context memory.
