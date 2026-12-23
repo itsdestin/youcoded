@@ -17,7 +17,7 @@ export function useNoticeHeight(onHeight: (px: number) => void) {
   return boxRef;
 }
 
-export type PageBlockedKind = 'alert' | 'confirm' | 'prompt' | 'download';
+type PageBlockedKind = 'alert' | 'confirm' | 'prompt' | 'download';
 
 /** The words for one report, or null when it is not one. The page wrote `text`: one line, cut short, quoted. */
 export function blockedWords(kind: unknown, text: unknown): string | null {
