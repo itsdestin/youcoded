@@ -43,6 +43,21 @@ const PAGES: Record<string, string> = {
     <input id="card" autocomplete="cc-number" value="4111111111111111"><input id="mask" style="-webkit-text-security:disc" value="s3cret"><input id="name" value="Sam Reader">`,
   '/tabs': `<!doctype html><title>Tabs</title><a id="n" href="/results" target="_blank" rel="noopener" style="position:absolute;left:20px;top:20px">Open results in a new tab</a>
     <a id="s" href="/person" style="position:absolute;left:20px;top:80px">Go to person</a>`,
+  '/person-select': `<!doctype html><title>Pick</title><body style="margin:0">
+    <select id="s" aria-label="State" style="position:absolute;left:20px;top:20px;width:200px;height:30px"
+      onchange="document.title='chose ' + this.value">
+      <option value="AL">Alabama</option><option value="AZ">Arizona</option><optgroup label="More"><option value="TX">Texas</option><option disabled value="XX">Gone</option></optgroup></select>
+    <select id="m" multiple size="3" style="position:absolute;left:20px;top:80px;width:200px"><option>one</option><option>two</option></select>
+    <iframe src="/frame-select" style="position:absolute;left:300px;top:100px;width:300px;height:200px;border:5px solid;padding:10px"></iframe></body>`,
+  '/frame-select': `<!doctype html><body style="margin:0"><select id="f" style="position:absolute;left:10px;top:10px;width:150px;height:30px"><option>red</option><option>blue</option></select></body>`,
+  '/home-link': `<!doctype html><title>Links</title><body style="margin:0"><a href="http://127.0.0.1:9/" style="display:block;width:300px;height:60px">Router</a></body>`,
+  '/framed-text': `<!doctype html><title>Framed</title><iframe src="/framed-inner"></iframe>`,
+  '/framed-inner': `<!doctype html><p id="p">words inside the frame</p>`,
+  '/half-filled': `<!doctype html><title>Form</title><body style="margin:0"><input id="t" style="display:block;width:200px;height:30px"><a href="/keys" style="display:block;width:300px;height:60px">Away</a><script>onbeforeunload=(e)=>{e.preventDefault()}</script></body>`,
+  '/keys': `<!doctype html><title>Keys</title><input type="checkbox" id="c" autofocus><input id="t" aria-label="Note">
+    <script>window.keys=[];addEventListener('keydown',(e)=>keys.push(e.key))</script>`,
+  '/framed-then-box': `<!doctype html><title>Framed</title><body style="margin:0"><input id="t" value="hello" style="display:block;width:200px;height:30px"><iframe src="/framed-inner"></iframe></body>`,
+  '/nag': `<!doctype html><title>Nag</title><body style="margin:0"><button style="width:200px;height:60px" onclick="for(;;)alert('again')">Go</button></body>`,
   '/slow': `<!doctype html><title>Slow</title><p id="x">waiting</p><script>setTimeout(()=>{document.getElementById('x').textContent='READY NOW'},800)</script>`,
 };
 
@@ -83,6 +98,11 @@ beforeAll(async () => {
     if (u.pathname === '/file.txt') {
       res.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="report.txt"' });
       res.end('downloaded content');
+      return;
+    }
+    if (u.pathname === '/stuck.bin') { // a download that never finishes
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="stuck.bin"', 'content-length': '1000000' });
+      res.write('some of it');
       return;
     }
     const body = PAGES[u.pathname]?.replace('LOCALHOST_FRAME', `http://localhost:${(server.address() as { port: number }).port}/form`);
@@ -537,6 +557,161 @@ describe('Browser, live', () => {
       expect(r.isError).toBe(true);
       expect(r.text).toMatch(/No tab is open/);
     } finally { await idle.dispose(); }
+  }, 60_000);
+
+  live()('a drop-down the person presses is listed for the panel to show, and the pick reaches the page', async () => {
+    // A hidden browser draws a <select>'s list nowhere, so without this the press did nothing at all.
+    await openForPerson(env, 's-pick', `${base}/person-select`);
+    const page = (await service.activePage('s-pick', false))!;
+    await page.waitForLoadState('load');
+    service.personInput('s-pick', { type: 'mouse', action: 'down', x: 60, y: 35, clickCount: 1 });
+    service.personInput('s-pick', { type: 'mouse', action: 'up', x: 60, y: 35, clickCount: 1 });
+    const picker = await vi.waitFor(() => { const p = service.state('s-pick').picker; expect(p).toBeTruthy(); return p!; });
+    expect(picker.options.map((o) => [o.label, o.index, !!o.selected, !!o.disabled])).toEqual([
+      ['Alabama', 0, true, false], ['Arizona', 1, false, false], ['More', -1, false, true], ['Texas', 2, false, false], ['Gone', 3, false, true],
+    ]);
+    expect([picker.x, picker.y]).toEqual([20, 50]);
+    await service.pickOption('s-pick', picker.id, 2);
+    expect(await page.evaluate(() => (document.getElementById('s') as HTMLSelectElement).value)).toBe('TX');
+    expect(await page.title()).toBe('chose TX');
+    expect(service.state('s-pick').picker).toBeNull();
+    // Inside a frame too, with the frame's border and padding counted.
+    service.personInput('s-pick', { type: 'click', x: 300 + 15 + 40, y: 100 + 15 + 25, clickCount: 1, button: 'left' });
+    const framed = await vi.waitFor(() => { const p = service.state('s-pick').picker; expect(p).toBeTruthy(); return p!; });
+    expect(framed.options.map((o) => o.label)).toEqual(['red', 'blue']);
+    await service.pickOption('s-pick', framed.id, 1);
+    expect(await page.frames()[1].evaluate(() => (document.getElementById('f') as HTMLSelectElement).value)).toBe('blue');
+    // A list the page draws itself (more than one row) is pressed as before.
+    service.personInput('s-pick', { type: 'click', x: 40, y: 90, clickCount: 1, button: 'left' });
+    await vi.waitFor(async () => expect(await page.evaluate(() => (document.getElementById('m') as HTMLSelectElement).selectedIndex)).toBe(0));
+    expect(service.state('s-pick').picker).toBeNull();
+  }, 60_000);
+
+  live()('a single typed character is a real key press, so Space and a site\'s own shortcuts work', async () => {
+    await openForPerson(env, 's-keys', `${base}/keys`);
+    const page = (await service.activePage('s-keys', false))!;
+    await page.waitForLoadState('load');
+    await page.focus('#c');
+    service.personInput('s-keys', { type: 'text', text: ' ' });
+    service.personInput('s-keys', { type: 'text', text: 'k' });
+    await vi.waitFor(async () => expect(await page.evaluate(() => (window as any).keys)).toEqual([' ', 'k']));
+    expect(await page.evaluate(() => (document.getElementById('c') as HTMLInputElement).checked)).toBe(true);
+    await page.focus('#t');
+    for (const text of ['A', '€', '漢', 'pasted words']) service.personInput('s-keys', { type: 'text', text });
+    await vi.waitFor(async () => expect(await page.inputValue('#t')).toBe('A€漢pasted words'));
+  }, 60_000);
+
+  live()('a person who follows a link to a home address is told why it was stopped', async () => {
+    await openForPerson(env, 's-home', `${base}/home-link`);
+    const page = (await service.activePage('s-home', false))!;
+    await page.waitForLoadState('load');
+    service.personInput('s-home', { type: 'click', x: 40, y: 30, clickCount: 1, button: 'left' });
+    await vi.waitFor(() => expect(service.state('s-home').blocked).toBe('That link goes to 127.0.0.1:9, an address on this computer or your home network. Type it in the address box to open it.'));
+    await openForPerson(env, 's-home', `${base}/home-link`);
+    await vi.waitFor(() => expect(service.state('s-home').blocked).toBeNull());
+  }, 60_000);
+
+  live()('Copy reads a highlight inside an embedded frame', async () => {
+    await openForPerson(env, 's-framed', `${base}/framed-text`);
+    const page = (await service.activePage('s-framed', false))!;
+    await page.waitForLoadState('load');
+    // A real drag, as the person makes one: it gives the frame the keyboard.
+    const box = (await page.frames()[1].locator('#p').boundingBox())!;
+    const at = (action: 'down' | 'move' | 'up', x: number) => service.personInput('s-framed', { type: 'mouse', action, x, y: box.y + box.height / 2, clickCount: 1 });
+    at('down', box.x + 1); at('move', box.x + box.width - 1); at('up', box.x + box.width - 1);
+    expect(await service.personSelection('s-framed')).toBe('words inside the frame');
+  }, 60_000);
+
+  live()('a person leaving a half-filled form is asked, and staying keeps what they typed', async () => {
+    await openForPerson(env, 's-leave', `${base}/half-filled`);
+    const page = (await service.activePage('s-leave', false))!;
+    await page.waitForLoadState('load');
+    service.watch('s-leave');
+    const click = (y: number) => service.personInput('s-leave', { type: 'click', x: 40, y, clickCount: 1, button: 'left' });
+    click(15);
+    service.personInput('s-leave', { type: 'text', text: 'half' });
+    await vi.waitFor(async () => expect(await page.inputValue('#t')).toBe('half'));
+    click(60);
+    const asked = await vi.waitFor(() => { const q = service.state('s-leave').dialog; expect(q).toBeTruthy(); return q!; });
+    expect(asked.kind).toBe('beforeunload');
+    service.answerDialog('s-leave', asked.id, false);
+    await vi.waitFor(() => expect(service.state('s-leave').dialog).toBeNull());
+    expect([page.url().endsWith('/half-filled'), await page.inputValue('#t')]).toEqual([true, 'half']);
+    click(60);
+    const again = await vi.waitFor(() => { const q = service.state('s-leave').dialog; expect(q).toBeTruthy(); return q!; });
+    service.answerDialog('s-leave', again.id, true);
+    await vi.waitFor(() => expect(page.url().endsWith('/keys')).toBe(true));
+    service.unwatch('s-leave');
+  }, 60_000);
+
+  live()('a typed address refused by "Leave this page?" ends the spinner', async () => {
+    await openForPerson(env, 's-stay', `${base}/half-filled`);
+    const page = (await service.activePage('s-stay', false))!;
+    await page.waitForLoadState('load');
+    service.watch('s-stay');
+    service.personInput('s-stay', { type: 'click', x: 40, y: 15, clickCount: 1, button: 'left' });
+    service.personInput('s-stay', { type: 'text', text: 'half' });
+    await vi.waitFor(async () => expect(await page.inputValue('#t')).toBe('half'));
+    const opened = openForPerson(env, 's-stay', `${base}/keys`);
+    const asked = await vi.waitFor(() => { const q = service.state('s-stay').dialog; expect(q).toBeTruthy(); return q!; });
+    expect(service.state('s-stay').tabs[0].loading).toBe(true);
+    service.answerDialog('s-stay', asked.id, false);
+    expect(await opened).toEqual({ ok: true });
+    expect([page.url().endsWith('/half-filled'), service.state('s-stay').tabs[0].loading]).toEqual([true, false]);
+    service.unwatch('s-stay');
+  }, 60_000);
+
+  live()('Copy takes nothing from a frame the person has left, so Cut deletes nothing', async () => {
+    await openForPerson(env, 's-left', `${base}/framed-then-box`);
+    const page = (await service.activePage('s-left', false))!;
+    await page.waitForLoadState('load');
+    await page.frames()[1].evaluate(() => { window.focus(); getSelection()!.selectAllChildren(document.getElementById('p')!); });
+    service.personInput('s-left', { type: 'click', x: 40, y: 15, clickCount: 1, button: 'left' });
+    service.personInput('s-left', { type: 'key', key: 'Home' });
+    expect(await service.personSelection('s-left')).toBe('');
+  }, 60_000);
+
+  live()('a typed address that fails is not explained by the last blocked link', async () => {
+    await openForPerson(env, 's-stale', `${base}/home-link`);
+    const page = (await service.activePage('s-stale', false))!;
+    await page.waitForLoadState('load');
+    service.personInput('s-stale', { type: 'click', x: 40, y: 30, clickCount: 1, button: 'left' });
+    await vi.waitFor(() => expect(service.state('s-stale').blocked).toBeTruthy());
+    const r = await openForPerson(env, 's-stale', 'https://no-such-host.invalid/');
+    expect(r.ok).toBe(false);
+    expect(service.state('s-stale').blocked).toBeNull();
+  }, 60_000);
+
+  live()('a page that keeps asking can be closed from its own box', async () => {
+    await openForPerson(env, 's-nag', `${base}/nag`);
+    const page = (await service.activePage('s-nag', false))!;
+    await page.waitForLoadState('load');
+    service.watch('s-nag');
+    service.personInput('s-nag', { type: 'click', x: 40, y: 30, clickCount: 1, button: 'left' });
+    let last = 0;
+    const next = () => vi.waitFor(() => { const q = service.state('s-nag').dialog; expect(q && q.id > last).toBeTruthy(); last = q!.id; return q!; });
+    expect((await next()).repeated).toBeFalsy();
+    service.answerDialog('s-nag', last, true);
+    expect((await next()).repeated).toBeFalsy();
+    service.answerDialog('s-nag', last, true);
+    expect((await next()).repeated).toBe(true);
+    await service.closeAskingTab('s-nag', last);
+    await vi.waitFor(() => expect(service.state('s-nag').tabs).toHaveLength(0));
+    expect(service.state('s-nag').dialog).toBeNull();
+    service.unwatch('s-nag');
+  }, 60_000);
+
+  live()('a stuck download can be cancelled', async () => {
+    await openForPerson(env, 's-stuck', `${base}/keys`);
+    const page = (await service.activePage('s-stuck', false))!;
+    await page.waitForLoadState('load');
+    (service as any).opts.downloadsDir = path.join(root, 'mine'); // the person's own Downloads folder
+    await openForPerson(env, 's-stuck', `${base}/stuck.bin`);
+    const d = await vi.waitFor(() => { const x = service.state('s-stuck').download; expect(x?.status).toBe('saving'); return x!; });
+    await service.cancelDownload('s-stuck', d.id);
+    const notes: string[] = [];
+    await vi.waitFor(() => { notes.push(...service.takeNotes('s-stuck')); expect(notes).toContain('The person cancelled a download.'); });
+    expect(service.state('s-stuck').download).toBeNull();
   }, 60_000);
 
   live()('invalid input is a clear error, never a crash', async () => {
