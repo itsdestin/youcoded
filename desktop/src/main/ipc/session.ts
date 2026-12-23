@@ -135,6 +135,8 @@ export async function sessionProviderFor(resolved: string): Promise<SessionProvi
 /** `<audience key>:<session id>` for each phone just sent a session's terminal alone, so its ordinary open leaves it out (session:open). */
 const ptyCutServed = new Set<string>();
 const SAVE_REFUSED = 'Could not save — conversation storage is not available on this device.';
+/** A failed write keeps its own reason; "not available" is only for no store at all. */
+const notSaved = (res: { error?: string }) => ({ ok: false as const, error: res.error ? `Could not save: ${res.error}` : SAVE_REFUSED });
 
 /** After a meta write: tell the owning window and every phone, and refresh the search index. */
 function announceMeta(resolved: string, change: Record<string, unknown>): void {
@@ -446,7 +448,7 @@ const sessionEntries: MainChannelDef[] = [
         // flag-only record keyed by the desktop UUID — synced to every device and never pruned.
         if (ops().canWriteStoreRecord(sessionId)) {
           const res = await noteFlagChanged(resolved, flag, !!value, nativeHost.isNativeSessionId(resolved));
-          if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
+          if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { flag, value: !!value });
         return { ok: true as const };
@@ -466,7 +468,7 @@ const sessionEntries: MainChannelDef[] = [
         // not hardcoded, so the write lands in the bucket get-meta / browse read it back from.
         if (ops().canWriteStoreRecord(sessionId)) {
           const res = await noteFlagChanged(resolved, key, !!value, nativeHost.isNativeSessionId(resolved));
-          if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
+          if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { flag: key, value: !!value });
         return { ok: true as const };
@@ -484,7 +486,7 @@ const sessionEntries: MainChannelDef[] = [
       try {
         if (ops().canWriteStoreRecord(sessionId)) {
           const res = await noteSessionNote(resolved, text, nativeHost.isNativeSessionId(resolved));
-          if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
+          if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { note: text });
         return { ok: true as const };
