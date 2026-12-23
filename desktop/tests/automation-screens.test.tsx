@@ -30,6 +30,8 @@ let propose: (j: AutomationSummary) => void;
 let runs: AutomationRun[];
 beforeEach(() => {
   saved = []; runs = [run('a'), run('b')];
+  // Drafts are kept by id between popups; every test here proposes the same id.
+  window.localStorage?.clear();
   (window as any).claude = {
     automations: {
       list: async () => [], onChanged: () => () => {}, onProposed: (cb: typeof propose) => { propose = cb; return () => {}; },
