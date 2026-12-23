@@ -48,14 +48,14 @@ describe('useDropEndedSessionsOnReconnect', () => {
     const sessionsRef = { current: ids.map((id) => ({ id })) };
     const remove = vi.fn();
     const movedMap = new Map(moved.map((m) => [m, 1]));
-    renderHook(() => useDropEndedSessionsOnReconnect({ get: () => ({ sessions: sessionsRef.current, moved: movedMap, ended: new Set(ended) }) }, remove));
+    renderHook(() => useDropEndedSessionsOnReconnect({ get: () => ({ sessions: sessionsRef.current, moved: movedMap, ended: new Map(ended.map((e) => [e, 1])) }) }, remove));
     return { sessionsRef, remove };
   };
   const reconnect = async () => { await act(async () => { window.dispatchEvent(new Event(REMOTE_RECONNECTED_EVENT)); await Promise.resolve(); await Promise.resolve(); }); };
 
   it('drops the pills the computer no longer lists, and keeps hand-off tabs, moved-gate pills and crashed chats', async () => {
     list.mockResolvedValue([{ id: 'a' }]);
-    const { remove } = mount(['a', 'b', 'pending-handoff:x', 'm', 'died'], ['m'], ['died']);
+    const { remove } = mount(['a', 'b', 'pending-handoff:x', 'm', 'crashed'], ['m'], ['crashed']);
     await reconnect();
     expect(remove.mock.calls).toEqual([['b']]);
   });

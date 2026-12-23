@@ -497,10 +497,10 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.SESSION_CREATED, handler);
       return handler;
     },
-    // focusSessionId only comes from the remote shim.
-    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null) => void) => {
+    // focusSessionId only comes from the remote shim; `resume` (a crashed chat's ids) only from this app.
+    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => void) => {
       // exitCode tells a clean exit from 'session-died'.
-      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0) => cb(id, exitCode);
+      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => cb(id, exitCode, undefined, resume);
       ipcRenderer.on(IPC.SESSION_DESTROYED, handler);
       return handler;
     },
@@ -1100,6 +1100,7 @@ contextBridge.exposeInMainWorld('claude', {
   arcade: shared.arcade,
   // "Always allow" rules, keyed by PROJECT SLUG (the cwd cannot be recovered from it).
   permissions: shared.permissions,
+  assistants: shared.assistants,
   linkedAgents: shared.linkedAgents,
   specialists: {
     ...shared.specialists,
@@ -1249,6 +1250,7 @@ contextBridge.exposeInMainWorld('claude', {
     updates: () => ipcRenderer.invoke(IPC.PAGESHARE_UPDATES),
     state: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_STATE, { pageId }),
     listing: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_LISTING, { pageId }),
+    browse: () => ipcRenderer.invoke(IPC.PAGESHARE_BROWSE),
     updateApply: (pageId: string, choice: string, contentId?: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPDATE_APPLY, { pageId, choice, contentId }),
     keepChanges: (pageId: string, action: string) => ipcRenderer.invoke(IPC.PAGESHARE_KEEP_CHANGES, { pageId, action }),
     onUpdateChanged: (cb: (list: any[]) => void) => {

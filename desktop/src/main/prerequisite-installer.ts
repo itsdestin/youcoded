@@ -8,6 +8,7 @@ import https from 'https';
 import { log } from './logger';
 import { withoutInheritedSession } from './inherited-session-env';
 import { sha256Hex } from './file-digest';
+import { checkInternet } from './network-check';
 
 // Strips ANSI escapes so the login URL regex survives the CLI's styled PTY output.
 function stripAnsi(s: string): string {
@@ -29,14 +30,20 @@ export function shouldUseShell(cmd: string, platform: NodeJS.Platform): boolean 
   return platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
 }
 
-function runCommand(
+/** cmd.exe splits an unquoted path at its spaces, so a shelled command is quoted. */
+export function commandForExec(cmd: string, platform: NodeJS.Platform): { file: string; shell: boolean } {
+  const shell = shouldUseShell(cmd, platform);
+  return { file: shell ? `"${cmd}"` : cmd, shell };
+}
+
+export function runCommand(
   cmd: string,
   args: string[] = [],
   opts: ExecFileOptions = {},
 ): Promise<{ stdout: string; stderr: string }> {
-  const needsShell = shouldUseShell(cmd, process.platform);
+  const { file, shell } = commandForExec(cmd, process.platform);
   // We never pass `encoding: 'buffer'`, so stdout/stderr are strings.
-  return execFileAsync(cmd, args, { ...opts, shell: needsShell }) as Promise<{
+  return execFileAsync(file, args, { ...opts, shell }) as Promise<{
     stdout: string;
     stderr: string;
   }>;
@@ -310,6 +317,21 @@ function resolveClaudeCommand(): string {
   if (onPath !== 'claude') return onPath;
   const installed = claudeInstallPath();
   return fs.existsSync(installed) ? installed : onPath;
+}
+
+/** A look at PATH and the install folder only, cheap enough for every chat start. With nothing to search PATH with,
+ *  it cannot say "missing". */
+function claudeCommandPresent(): boolean {
+  return !!claudeBox() || !whichSync || resolveClaudeCommand() !== 'claude';
+}
+
+/** For a chat about to start: installs Claude Code if it is missing. null, else the sentence to show. */
+export async function claudeRefusal(present: () => boolean = claudeCommandPresent, install: typeof installClaude = installClaude, online: () => Promise<boolean> = checkInternet): Promise<string | null> {
+  if (present()) return null;
+  // Said first: offline, the reason is not something Settings would explain any better.
+  if (!(await online())) return "Claude Code isn't installed and there's no internet connection. Connect, then try again.";
+  if ((await install()).success) return null;
+  return "Claude Code couldn't be installed. Install it from Settings to see why.";
 }
 
 /** Where the bootstrap downloads the binary before installing. */

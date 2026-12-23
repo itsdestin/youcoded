@@ -50,14 +50,14 @@ export function useUnreadableStartupDialog(sessionId: string | null): Unreadable
  * a startup dialog. Touch terminal view: that box IS the terminal's keyboard, so it must work
  * before the session starts. Desktop terminal types into xterm and is never gated.
  */
-export function composerDisabled(s: { moved: boolean; ended?: boolean; started: boolean; terminalTouch: boolean }): boolean {
-  return s.moved || !!s.ended || (!s.started && !s.terminalTouch);
+export function composerDisabled(s: { moved: boolean; started: boolean; terminalTouch: boolean }): boolean {
+  return s.moved || (!s.started && !s.terminalTouch);
 }
 
 /** What the switched-off box says instead of its usual hint. */
-export function composerDisabledReason(s: { moved: boolean; ended?: boolean; started: boolean; promptWaiting: boolean }): string {
-  if (s.moved) return 'This chat moved to another device';
+export function composerDisabledReason(s: { ended?: boolean; moved: boolean; started: boolean; promptWaiting: boolean }): string {
   if (s.ended) return 'This chat has ended';
+  if (s.moved) return 'This chat moved to another device';
   return !s.started && !s.promptWaiting ? 'Starting…' : 'Waiting for approval...';
 }
 

@@ -90,14 +90,17 @@ export function artifactReducer(s: ArtifactState, a: ArtifactAction): ArtifactSt
       };
     }
     case 'SESSION_ARTIFACT_UPSERTED': {
-      const existing = s.sessionArtifacts[a.sessionId] ?? [];
+      const existing = (s.sessionArtifacts[a.sessionId] ?? []).filter((x) => x.id !== a.replaces);
+      const followed = a.replaces !== undefined && s.activeArtifactBySession[a.sessionId] === a.replaces
+        ? { activeArtifactBySession: { ...s.activeArtifactBySession, [a.sessionId]: a.artifact.id } } : {};
       const i = existing.findIndex((x) => x.id === a.artifact.id);
       const next = i >= 0
         ? existing.map((x, j) => (j === i ? a.artifact : x))
         : [...existing, a.artifact];
-      const local = s.localArtifactIdsBySession?.[a.sessionId] ?? [];
+      const local = (s.localArtifactIdsBySession?.[a.sessionId] ?? []).filter((id) => id !== a.replaces);
       return {
         ...s,
+        ...followed,
         sessionArtifacts: { ...s.sessionArtifacts, [a.sessionId]: next },
         ...(i < 0 ? { localArtifactIdsBySession: { ...s.localArtifactIdsBySession, [a.sessionId]: [...local, a.artifact.id] } } : {}),
       };

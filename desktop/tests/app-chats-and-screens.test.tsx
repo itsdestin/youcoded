@@ -18,6 +18,7 @@ vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
+import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { ReplyAttention } from '../src/main/reply-attention';
 
 // The screens App loads on demand are warmed too: a first open would otherwise wait on real file reads the fake clock cannot advance.
@@ -70,6 +71,7 @@ afterEach(() => {
   finally {
     cleanup();
     setConnectionMode('local');
+    resetFloatingNotices(); // module-level: a notice left waiting would sit in front of the next test's
     vi.useRealTimers();
   }
 });
@@ -451,17 +453,19 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await go(a);
     expect(values()).toEqual(want[a]);
 
-    // The one on screen crashes: it stays put, says so, and takes no more typing.
+    // The one on screen crashes: it stays, says so, and takes no more messages.
     await app.emit('sessionDestroyed', a, 1);
     expect(await openIds()).toContain(a);
     expect(active()).toBe(a);
     expect(document.body.textContent).toContain('Session ended unexpectedly.');
     expect(composer().disabled).toBe(true);
-    expect(composer().placeholder).toContain('This chat has ended');
-    // Its Close button is the way out: no prompt, and nothing is asked of the computer, which no longer has it.
-    await click(button('Close', $('.attention-bubble')!), 'Close on the ended chat');
+    // It has messages, so they stay readable and the way back is on the notice, not on a cover over them.
+    expect(button('Resume')!.closest('.attention-bubble')).not.toBeNull();
+    // Closing it asks nothing.
+    await openStrip();
+    await click(button('Close session', row(a)), 'close ended');
+    expect(dialogs()).toEqual([]);
     expect(await openIds()).not.toContain(a);
-    expect(active()).toBe('phone-1');
     await go(c);
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
   });
@@ -478,6 +482,8 @@ describe('App: chats that arrive from outside, leave, or end', () => {
       (window as any).claude = new Proxy(claude, { get: (t, k) => (k === 'on' ? on : t[k]) });
     });
     const [a] = app.sessionIds;
+    // Already has a message, so the ended state is the notice under the messages, not the cover.
+    await app.emit('transcriptEvent', { type: 'user-message', sessionId: a, uuid: 'first', timestamp: Date.now(), data: { text: 'hello' } });
     await act(async () => {
       for (const cb of heard.transcriptEvent) cb({ type: 'assistant-text', sessionId: a, uuid: 'last', timestamp: Date.now(), data: { text: 'last words' } });
       for (const cb of heard.sessionDestroyed) cb(a, 1);
@@ -487,23 +493,70 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     expect(document.body.textContent).toContain('Session ended unexpectedly.');
   });
 
-  it('a chat that dies before it ever starts stays on screen; a clean exit still closes its tab', async () => {
-    await mount();
-    const info = (id: string) => ({ id, name: id, cwd: '/w', provider: 'claude', permissionMode: 'normal', awaitingStart: true });
-    await app.emit('sessionCreated', info('no-launch'));
-    await go('no-launch');
-    await app.emit('sessionDestroyed', 'no-launch', 1);
-    expect(active()).toBe('no-launch');
-    expect(document.body.textContent).toContain('Session ended unexpectedly.');
-    expect(document.body.textContent).not.toContain('Initializing session...');
-    // Closing from the tab list removes it too.
-    await openStrip();
-    await click(row('no-launch').querySelector('path[d="M6 18L18 6M6 6l12 12"]')?.closest('button'), 'the row\'s close button');
-    expect(await openIds()).not.toContain('no-launch');
+  it('a crashed chat offers to resume its conversation, or to try again when it never had one', async () => {
+    const created: any[] = [];
+    await mount(3, (claude) => {
+      const { session } = claude;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'create' ? (o: any) => { created.push(o); return session.create(o); } : session[k]),
+      });
+    });
+    const [a, , c] = app.sessionIds;
 
-    await app.emit('sessionCreated', info('quit-cleanly'));
-    await app.emit('sessionDestroyed', 'quit-cleanly', 0);
-    expect(await openIds()).not.toContain('quit-cleanly');
+    // Never talked in: nothing to resume, so the same start runs again.
+    await app.emit('sessionDestroyed', c, 1);
+    await go(c);
+    expect(button('Resume')).toBeUndefined();
+    created.length = 0;
+    await click(button('Try again'), 'try again');
+    expect(created).toHaveLength(1);
+    expect(created[0].resumeSessionId).toBeUndefined();
+    expect(await openIds()).not.toContain(c);
+
+    // Talked in: Resume reopens that conversation.
+    await go(a);
+    const reply = await app.beginReply(a);
+    await reply.words(1);
+    await app.emit('sessionDestroyed', a, 1, undefined, { claudeSessionId: 'conv-a', projectSlug: 'p', projectPath: '/home/destin/p' });
+    created.length = 0;
+    await click(button('Resume'), 'resume');
+    expect(created.map((o) => o.resumeSessionId)).toEqual(['conv-a']);
+    expect(await openIds()).not.toContain(a);
+  });
+
+  it('a new chat that fails to start beside open ones says so, and Try again runs the same start', async () => {
+    const tries: any[] = [];
+    let failNext = false;
+    await mount(3, (claude) => {
+      const { session } = claude;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'create'
+          ? (o: any) => {
+            tries.push(o);
+            if (!failNext) return session.create(o);
+            failNext = false;
+            return Promise.reject(new Error('the folder is gone'));
+          }
+          : session[k]),
+      });
+    });
+    tries.length = 0;
+    failNext = true;
+    await openStrip();
+    await click(button('+New session'), 'New session');
+    await click(button('Create session'), 'Create session');
+    expect(document.body.textContent).toContain("Couldn't start the session: the folder is gone");
+    await click(button('Try again'), 'try again');
+    expect(tries).toHaveLength(2);
+    expect(tries[1]).toEqual(tries[0]);
+    expect(document.body.textContent).not.toContain("Couldn't start the session");
+  });
+
+  it('a shell tab that ends with an error code just closes', async () => {
+    await mount();
+    await announce('shell-1', { provider: 'shell', shellName: 'fish' });
+    await app.emit('sessionDestroyed', 'shell-1', 1);
+    expect(await openIds()).not.toContain('shell-1');
   });
 });
 
