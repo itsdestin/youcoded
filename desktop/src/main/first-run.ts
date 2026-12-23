@@ -452,6 +452,8 @@ export class FirstRunManager extends EventEmitter {
       }
       const nodeNow = await detectNode();
       this.updatePrereq('node', { status: 'installed', version: nodeNow.version });
+      // Cancelled while Node installed: keep it, and do not start the Claude Code download the person backed out of.
+      if (round !== this.authRound) return this.abandonInstall();
     }
 
     // Claude Code installs here, after the click; the card shows it while the 'claude' row is installing.

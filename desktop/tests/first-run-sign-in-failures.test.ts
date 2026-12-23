@@ -259,6 +259,21 @@ describe('the stopped card says what is wrong', () => {
     expect(fr.getState().lastError).toBeUndefined();
     expect(row(fr, 'claude').status).toBe('skipped');
   });
+
+  it('cancelling while Node.js installs does not go on to install Claude Code', async () => {
+    m.detectNode.mockResolvedValue({ installed: false });
+    m.detectClaude.mockResolvedValue({ installed: false });
+    let finish!: (r: { success: boolean }) => void;
+    m.ensureNode.mockImplementation(() => new Promise((r) => { finish = r; }));
+    const fr = await atSignIn();
+    const run = fr.handleOAuthLogin();
+    await vi.waitFor(() => expect(m.ensureNode).toHaveBeenCalled());
+    await fr.cancelAuth();
+    finish({ success: true });
+    await run;
+    expect(m.installClaude).not.toHaveBeenCalled();
+    expect(row(fr, 'claude').status).not.toBe('installing');
+  });
 });
 
 it('a reopened setup says so, and keeps saying so after a relaunch', async () => {
