@@ -157,6 +157,11 @@ async function make(args: Input, ctx: ToolContext): Promise<ToolResultPayload> {
     throw err;   // defineTool words it
   }
   if (ctx.signal.aborted) return fail('Canceled: the user interrupted this operation.');
+  // As Write and Edit do (edit.ts keepBefore): the version being replaced can be put back.
+  if (old) {
+    await ctx.services?.fileVersions?.keep(abs, old, ctx.sessionId)
+      .catch((e) => log('WARN', 'FileVersions', 'keeping a copy failed', { error: String(e) }));
+  }
   try {
     await save(abs, data, before);
   } catch (err) {
