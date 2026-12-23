@@ -50,6 +50,8 @@ const PAGES: Record<string, string> = {
     <select id="m" multiple size="3" style="position:absolute;left:20px;top:80px;width:200px"><option>one</option><option>two</option></select>
     <iframe src="/frame-select" style="position:absolute;left:300px;top:100px;width:300px;height:200px;border:5px solid;padding:10px"></iframe></body>`,
   '/frame-select': `<!doctype html><body style="margin:0"><select id="f" style="position:absolute;left:10px;top:10px;width:150px;height:30px"><option>red</option><option>blue</option></select></body>`,
+  '/keys': `<!doctype html><title>Keys</title><input type="checkbox" id="c" autofocus><input id="t" aria-label="Note">
+    <script>window.keys=[];addEventListener('keydown',(e)=>keys.push(e.key))</script>`,
   '/slow': `<!doctype html><title>Slow</title><p id="x">waiting</p><script>setTimeout(()=>{document.getElementById('x').textContent='READY NOW'},800)</script>`,
 };
 
@@ -572,6 +574,20 @@ describe('Browser, live', () => {
     service.personInput('s-pick', { type: 'click', x: 40, y: 90, clickCount: 1, button: 'left' });
     await vi.waitFor(async () => expect(await page.evaluate(() => (document.getElementById('m') as HTMLSelectElement).selectedIndex)).toBe(0));
     expect(service.state('s-pick').picker).toBeNull();
+  }, 60_000);
+
+  live()('a single typed character is a real key press, so Space and a site\'s own shortcuts work', async () => {
+    await openForPerson(env, 's-keys', `${base}/keys`);
+    const page = (await service.activePage('s-keys', false))!;
+    await page.waitForLoadState('load');
+    await page.focus('#c');
+    service.personInput('s-keys', { type: 'text', text: ' ' });
+    service.personInput('s-keys', { type: 'text', text: 'k' });
+    await vi.waitFor(async () => expect(await page.evaluate(() => (window as any).keys)).toEqual([' ', 'k']));
+    expect(await page.evaluate(() => (document.getElementById('c') as HTMLInputElement).checked)).toBe(true);
+    await page.focus('#t');
+    for (const text of ['A', '€', '漢', 'pasted words']) service.personInput('s-keys', { type: 'text', text });
+    await vi.waitFor(async () => expect(await page.inputValue('#t')).toBe('A€漢pasted words'));
   }, 60_000);
 
   live()('invalid input is a clear error, never a crash', async () => {

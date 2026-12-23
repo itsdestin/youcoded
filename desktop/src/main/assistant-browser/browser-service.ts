@@ -1513,7 +1513,13 @@ async function runPersonInput(page: Page, ev: BrowserInputEvent): Promise<void> 
       else if (ev.action === 'up') await page.mouse.up({ clickCount: ev.clickCount });
       return;
     case 'key': await page.keyboard.press(ev.key); return;
-    case 'text': await page.keyboard.insertText(ev.text); return;
+    case 'text':
+      // One character is a key press: inserted text fires no keydown, so Space would not scroll or tick a box
+      // and sites' one-letter shortcuts did nothing. (A character no US key makes is still inserted.)
+      // eslint-disable-next-line no-control-regex
+      if ([...ev.text].length === 1 && !/[\x00-\x1f]/.test(ev.text)) await page.keyboard.type(ev.text);
+      else await page.keyboard.insertText(ev.text);
+      return;
   }
 }
 
