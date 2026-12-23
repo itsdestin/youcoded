@@ -1,7 +1,9 @@
 // Where short `agy ...` commands are started (`agy plugin`, `agy usage`).
 import { spawn } from 'node:child_process';
-import { shouldUseShell } from '../prerequisite-installer';
+import { planSpawn } from '../windows-spawn';
 import { killTree } from './kill-tree';
+
+export { planSpawn };
 
 export interface RunOutcome { code: number | null; stdout: string; stderr: string }
 /** What went wrong, in the command's own first line. */
@@ -12,18 +14,6 @@ export class AgyCommandError extends Error {
   constructor(readonly command: string, done: RunOutcome) { super(`agy ${command}: ${firstLine(done)}`); this.name = 'AgyCommandError'; this.exitCode = done.code; }
 }
 export type AgyRunner = (program: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, timeoutMs: number, stop?: AbortSignal) => Promise<RunOutcome>;
-
-/** cmd.exe quoting for one word (our args are paths and fixed words). */
-const quoteForCmd = (word: string): string => `"${word.replace(/"/g, '""')}"`;
-
-/** Also keeps `%` literal: cmd expands %NAME% even inside quotes, so each is written outside them as ^%. */
-const quoteArgForCmd = (word: string): string => quoteForCmd(word).replace(/%/g, '"^%"');
-
-/** Quote only when a shell runs a `.cmd`/`.bat`: Node then joins args with spaces. */
-export function planSpawn(program: string, args: string[], platform: NodeJS.Platform): { file: string; args: string[]; shell: boolean } {
-  if (!shouldUseShell(program, platform)) return { file: program, args, shell: false };
-  return { file: quoteForCmd(program), args: args.map((a) => (/[\s"&|<>^%()]/.test(a) ? quoteArgForCmd(a) : a)), shell: true };
-}
 
 const MAX_OUTPUT = 1024 * 1024;
 const KILL_GRACE_MS = 3000;

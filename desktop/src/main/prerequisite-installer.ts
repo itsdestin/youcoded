@@ -8,6 +8,7 @@ import https from 'https';
 import { log } from './logger';
 import { withoutInheritedSession } from './inherited-session-env';
 import { sha256Hex } from './file-digest';
+import { planSpawn, shouldUseShell } from './windows-spawn';
 import { gitWouldOpenInstallWindow, noGitError } from './git/mac-git-stub';
 
 // Strips ANSI escapes so the login URL regex survives the CLI's styled PTY output.
@@ -24,20 +25,16 @@ const execFileAsync = promisify(execFile);
 let whichSync: ((cmd: string) => string) | null = null;
 try { const w = require('which'); whichSync = w.sync; } catch { /* noop */ }
 
-/** WHY: Windows refuses to spawn `.cmd`/`.bat` without `shell: true` ("spawn EINVAL"). Shell only for those;
- * everything else keeps the no-injection guarantee. Args must hold no cmd.exe metacharacters (& | > < ^ %). */
-export function shouldUseShell(cmd: string, platform: NodeJS.Platform): boolean {
-  return platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
-}
+export { shouldUseShell };
 
-function runCommand(
+export function runCommand(
   cmd: string,
   args: string[] = [],
   opts: ExecFileOptions = {},
 ): Promise<{ stdout: string; stderr: string }> {
-  const needsShell = shouldUseShell(cmd, process.platform);
+  const plan = planSpawn(cmd, args, process.platform);
   // We never pass `encoding: 'buffer'`, so stdout/stderr are strings.
-  return execFileAsync(cmd, args, { ...opts, shell: needsShell }) as Promise<{
+  return execFileAsync(plan.file, plan.args, { ...opts, shell: plan.shell }) as Promise<{
     stdout: string;
     stderr: string;
   }>;

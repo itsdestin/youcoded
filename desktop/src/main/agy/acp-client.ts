@@ -3,7 +3,8 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
-import { resolveCommand as resolveOnPath, shouldUseShell } from '../prerequisite-installer';
+import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
+import { planSpawn } from '../windows-spawn';
 import { isInheritedSessionVar } from '../inherited-session-env';
 import { agyFolderMissing } from '../../shared/agy-errors';
 import { killTree } from './kill-tree';
@@ -113,10 +114,11 @@ export class AgyAcpClient extends EventEmitter {
     // A bare 'agy' fails on Windows when it is a .cmd shim.
     const requested = options.binaryPath ?? 'agy';
     const program = path.isAbsolute(requested) ? requested : (options.resolveCommand ?? resolveOnPath)(requested);
-    this.child = spawn(program, options.args ?? ['acp'], {
+    const plan = planSpawn(program, options.args ?? ['acp'], process.platform);
+    this.child = spawn(plan.file, plan.args, {
       cwd: options.cwd, env: buildAgyEnv(options.parentEnv ?? process.env, options.env), stdio: ['pipe', 'pipe', 'pipe'],
       // Node refuses .cmd/.bat without a shell (spawn EINVAL); args are fixed words, never user text.
-      shell: shouldUseShell(program, process.platform),
+      shell: plan.shell,
       // Own process group on POSIX: agy's tool children outlive it, and kill(-pid) reaches them without hitting ours. Windows: taskkill /T.
       detached: process.platform !== 'win32', windowsHide: true,
     });
