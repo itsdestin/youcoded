@@ -3,7 +3,7 @@
 // that sharing would always refuse (one that came from someone else) or while the share state is unknown.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
 import { PageShareButton } from '../src/renderer/components/pages/sharing/PageSharing';
 
 afterEach(() => { cleanup(); delete (window as { claude?: unknown }).claude; });
@@ -61,12 +61,20 @@ describe('the Share popup without GitHub, and with nothing changed', () => {
     const claude = (window as unknown as { claude: { pageShare: Record<string, unknown>; github?: unknown } }).claude;
     const publish = vi.fn(async () => ({ ok: false, code: 'NO_GITHUB', message: 'GitHub is not connected, or its sign-in expired.' }));
     claude.pageShare.publish = publish;
-    claude.github = { status: async () => ({ authed: true, login: 'sam' }), connectCancel: () => {} };
+    // An expired sign-in is still stored, so status says connected: the window must ask for a new one anyway.
+    let finish: (p: { ok: boolean; login?: string }) => void = () => {};
+    claude.github = {
+      status: async () => ({ authed: true, login: 'old' }), connectCancel: () => {},
+      connectStart: async () => ({ userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device', expiresAt: Date.now() + 60_000 }),
+      onConnectDone: (cb: typeof finish) => { finish = cb; return () => {}; },
+    };
     render(<PageShareButton pageId="personal:money" name="Money" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
     fireEvent.click(await screen.findByText('Only people I send it to'));
     fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub\u2026' }));
+    expect(await screen.findByText('ABCD-1234')).toBeInTheDocument();
+    act(() => finish({ ok: true, login: 'sam' }));
     expect(await screen.findByText('sam')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Connect GitHub\u2026' })).toBeNull());
     // Connecting never publishes by itself: the person picks a row again.

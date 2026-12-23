@@ -34,6 +34,8 @@ interface Props {
   onConnected?: (login?: string) => void;
   /** Raise it when it opens over a popup that is itself raised. */
   layer?: 2 | 3;
+  /** A request was just refused: sign in again even if a (stale) sign-in is stored. */
+  signInAgain?: boolean;
 }
 
 interface ConnectCode {
@@ -49,7 +51,7 @@ interface InstallResult {
   manual?: string;
 }
 
-export default function ConnectGithubModal({ onClose, onConnected, layer }: Props) {
+export default function ConnectGithubModal({ onClose, onConnected, layer, signInAgain }: Props) {
   const gh = (window as any).claude?.github;
   const canOpenBrowser = getCapabilities().openExternal;
 
@@ -98,7 +100,7 @@ export default function ConnectGithubModal({ onClose, onConnected, layer }: Prop
     try {
       const s = await gh.status();
       if (cancelledRef.current) return;
-      if (s?.authed) { succeed(s.login); return; }
+      if (s?.authed && !signInAgain) { succeed(s.login); return; }
       // The app stores its own token, so a missing gh CLI does not gate connecting. The gh-missing
       // stage is kept for an optional "Install GitHub CLI" offer.
       void startCode();
@@ -108,7 +110,7 @@ export default function ConnectGithubModal({ onClose, onConnected, layer }: Prop
       setErrorReason('unknown');
       setStage('error');
     }
-  }, [gh, succeed, startCode]);
+  }, [gh, succeed, startCode, signInAgain]);
 
   // The connect-done push can land on any stage, so subscribe for the whole lifetime.
   useEffect(() => {

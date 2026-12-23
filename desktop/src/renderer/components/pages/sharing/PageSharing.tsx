@@ -199,7 +199,7 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
       onPick={(who) => { void publish(who); }}
       done={done} />
     {/* Connecting only clears the notice: nothing is published until the person picks a row again. */}
-    {connecting && <ConnectGithubModal layer={layer} onClose={() => setConnecting(false)} onConnected={() => setError(null)} />}
+    {connecting && <ConnectGithubModal signInAgain layer={layer} onClose={() => setConnecting(false)} onConnected={() => setError(null)} />}
     </>
   );
 }
