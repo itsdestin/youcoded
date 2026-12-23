@@ -153,6 +153,9 @@ export interface TtsSpeakRequest {
   sample?: { makerId: string; voice: string };
 }
 
+/** What would fix a failed reading, when something would: the card offers it as a button. */
+export type TtsHelp = 'providers' | { billingUrl: string };
+
 export type TtsSpeakResult =
   /** Basic voice: audio will arrive as `tts:chunk` pushes. */
   | { ok: true; via: 'builtin' }
@@ -160,11 +163,11 @@ export type TtsSpeakResult =
   | { ok: true; via: 'cloud'; audio: { mime: string; base64: string }; from: number; to: number; done: boolean; voiceLabel: string }
   /** The basic voice is not on this computer yet: show the one-time card. */
   | { ok: false; needs: 'download'; sizeMb: number }
-  | { ok: false; error: string; kind?: 'no-account' | 'limit' | 'stopped' | 'failed' };
+  | { ok: false; error: string; kind?: 'no-account' | 'limit' | 'stopped' | 'failed'; help?: TtsHelp };
 
 export interface TtsChannelTypes {
   'tts:status': { request: void; response: TtsStatus };
-  'tts:download': { request: { lang?: BasicLang } | void; response: { ok: boolean; error?: string } };
+  'tts:download': { request: { lang?: BasicLang; cancel?: boolean } | void; response: { ok: boolean; error?: string } };
   'tts:speak': { request: TtsSpeakRequest; response: TtsSpeakResult };
   'tts:stop': { request: { readId: string }; response: { ok: true } };
   /** The page has finished playing this sentence's sound; the voice may make another (a bounded queue). */
@@ -175,6 +178,8 @@ export interface TtsBridge {
   status: () => Promise<TtsStatus>;
   /** Which language's voice to fetch; absent = English. */
   download: (lang?: BasicLang) => Promise<{ ok: boolean; error?: string }>;
+  /** Stop that download; what arrived is kept. */
+  cancelDownload: (lang?: BasicLang) => Promise<{ ok: boolean }>;
   speak: (req: TtsSpeakRequest) => Promise<TtsSpeakResult>;
   stop: (readId: string) => Promise<{ ok: true }>;
   ack: (readId: string, seq: number) => void;

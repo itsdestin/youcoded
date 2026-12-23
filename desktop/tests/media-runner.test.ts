@@ -1,4 +1,5 @@
 // The media runner (card 267 task 4): reserve, card, paid call, save, settle — with fake providers and no network.
+import { localDay } from '../src/main/media/format';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import * as os from 'os';
@@ -6,7 +7,7 @@ import * as path from 'path';
 import { MediaLedger } from '../src/main/media/ledger';
 import { MediaAsks } from '../src/main/media/ask';
 import { MediaRunner, FULL_AUTO_BOUNCE, isMediaFullAuto, type MediaRunnerDeps, type FullAutoInput } from '../src/main/media/runner';
-import { MediaAbortError, MediaProviderError } from '../src/main/media/errors';
+import { MediaAbortError, MediaProviderError, MediaKeyError } from '../src/main/media/errors';
 import type { MediaAskFact } from '../src/shared/media-types';
 import type { ProviderConfig } from '../src/shared/provider-types';
 import { pngBytes } from './media-image-fixtures';
@@ -578,6 +579,15 @@ describe('G4: every result ends with one machine line', () => {
     const p = call(); await answer('approve');
     expect(lineOf((await p).text)).toMatchObject({ kind: 'not-set-up', charged: 'none', verify: 'openai' });
   });
+  it('a rejected key leads to Cloud providers: no verification page, no "not set up for this maker" wording', async () => {
+    rows.google = []; rows.openai = [row('o1', 'openai')]; runner = makeRunner();
+    providers.openai.makePicture.mockRejectedValue(new MediaKeyError('OpenAI', 'HTTP 401: bad key'));
+    const p = call(); await answer('approve'); const r = await p;
+    expect(r.text).toMatch(/^OpenAI didn't accept your key\. Nothing was charged\./);
+    expect(lineOf(r.text)).toMatchObject({ kind: 'not-set-up', charged: 'none' });
+    expect(lineOf(r.text)).not.toHaveProperty('verify');
+    expect(spent().charges).toEqual([]);
+  });
   it('an unknown 5xx: kind unknown, may have been charged, with the charge id; a 4xx: unknown but nothing charged', async () => {
     providers.google.makePicture.mockRejectedValueOnce(new MediaProviderError('unknown', 'The service returned an error (HTTP 502).', 'HTTP 502: bad'));
     let p = call(); await answer('approve'); let r = await p;
@@ -910,4 +920,9 @@ describe('the spending limit holds across closing and reopening the app', () => 
     await answer('decline'); await again;
     expect(providers.google.makePicture).not.toHaveBeenCalled();
   });
+});
+
+it('a made file is dated by this computer\'s day, not the day in London', () => {
+  expect(localDay(new Date(2026, 11, 13, 23, 30))).toBe('2026-12-13');
+  expect(localDay(new Date(2026, 0, 3, 0, 30))).toBe('2026-01-03');
 });

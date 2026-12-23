@@ -860,6 +860,13 @@ html[data-term-layout="phone"] {
   white-space: nowrap;
 }
 
+/* Reduce visual effects holds the status dot still: its endless pulse redraws the header even on an idle window.
+   !important beats SessionDot's inline animation. Keep the attribute and media bodies identical. */
+[data-reduced-effects] .session-dot { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .session-dot { animation: none !important; }
+}
+
 /* A dot near the dragged pill is not drawn (SessionStrip). !important beats the inline transition. */
 .session-pill--veiled { opacity: 0 !important; transition-duration: 0s !important; }
 
