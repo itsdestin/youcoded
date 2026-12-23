@@ -153,7 +153,8 @@ const listingPageUrl = (id: string) => `https://github.com/${REGISTRY_REPO}/tree
 
 /** A page submitted earlier, looked at again: live, still waiting, or null when it was rejected (send it again). */
 export async function lookAtSubmitted(deps: RegistryDeps, input: { id: string; prUrl: string; version: number; contentId: string }): Promise<PublicPublishResult | null> {
-  const s = await checkPr(deps, extractPRNumber(input.prUrl));
+  // WHY caught: as in waitForMerge, a lost connection leaves it "submitted", which is what was last known.
+  const s = await checkPr(deps, extractPRNumber(input.prUrl)).catch((): PrState => ({ state: 'open' }));
   if (s.state === 'rejected') return null;
   const { prUrl, version, contentId } = input;
   if (s.state === 'merged' && await listingIsLive(deps, input.id, contentId, s.mergeSha)) return { status: 'live', prUrl, listingUrl: listingPageUrl(input.id), version, contentId };

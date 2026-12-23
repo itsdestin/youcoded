@@ -83,15 +83,14 @@ export class AutomationsService {
   runs(id: string): Promise<AutomationRun[]> { return this.runner.runs(id); }
 
   async save(job: AutomationSummary): Promise<AutomationSummary[]> {
-    await this.store.save(stored(job));
-    await this.runner.refresh(job.id);
-    this.changed();
+    try { await this.store.save(stored(job)); } finally { await this.runner.refresh(job.id); this.changed(); }
     return this.list();
   }
 
   async setEnabled(id: string, enabled: boolean): Promise<AutomationSummary[]> {
     const job = await this.store.get(id);
-    if (job) { await this.store.save({ ...job, enabled }); await this.runner.refresh(id); this.changed(); }
+    // WHY finally: a failed write still changed the list in memory, which runs follow and screens must show.
+    if (job) { try { await this.store.save({ ...job, enabled }); } finally { await this.runner.refresh(id); this.changed(); } }
     return this.list();
   }
 
@@ -155,8 +154,7 @@ export class AutomationsService {
     if (!job) return { started: false, why: 'missing', message: 'This page has no automation by that name.' };
     // WHY one at a time from a page, whatever the automation's own "still running" setting: a page's code
     // can press its button in a loop, and nothing else bounds how many runs that starts.
-    if (this.runner.isRunning(job.id)) return { started: false, why: 'running', message: 'Its last run is still going.' };
-    return this.runner.start(job.id, how.kind, how.kind === 'event' && how.data !== undefined ? { eventData: how.data } : {});
+    return this.runner.start(job.id, how.kind, { oneAtATime: true, ...(how.kind === 'event' && how.data !== undefined ? { eventData: how.data } : {}) });
   }
 
   /** Every enabled automation started by this page's event of that name. */
@@ -165,8 +163,7 @@ export class AutomationsService {
     for (const job of await this.store.list()) {
       if (job.start.kind !== 'event' || job.start.event !== event) continue;
       if (!job.links.some((l) => l.kind === 'page' && l.id === pageId)) continue;
-      if (this.runner.isRunning(job.id)) { out.push({ started: false, why: 'running', message: 'Its last run is still going.' }); continue; }
-      out.push(await this.runner.start(job.id, 'event', data !== undefined ? { eventData: data } : {}));
+      out.push(await this.runner.start(job.id, 'event', { oneAtATime: true, ...(data !== undefined ? { eventData: data } : {}) }));
     }
     return out;
   }

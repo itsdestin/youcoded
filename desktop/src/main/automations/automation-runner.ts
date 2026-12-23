@@ -138,7 +138,17 @@ export class AutomationRunner {
 
   // ---- starting ----------------------------------------------------------------------------------------------
 
-  async start(jobId: string, reason: StartReason, extra: { instruction?: string; eventData?: string } = {}): Promise<StartResult> {
+  /** `oneAtATime`: nothing starts while a run is going, whatever the automation's own setting. */
+  start(jobId: string, reason: StartReason, extra: { instruction?: string; eventData?: string; oneAtATime?: boolean } = {}): Promise<StartResult> {
+    // WHY in turn: the limits and "still going?" are read before the run is recorded, so two starts at once (a
+    // page's button pressed in a loop) both passed them.
+    const next = (this.starting.get(jobId) ?? Promise.resolve()).then(() => this.startNow(jobId, reason, extra));
+    this.starting.set(jobId, next.catch(() => {})); // benign: the caller gets the failure from `next`
+    return next;
+  }
+  private readonly starting = new Map<string, Promise<unknown>>();
+
+  private async startNow(jobId: string, reason: StartReason, extra: { instruction?: string; eventData?: string; oneAtATime?: boolean }): Promise<StartResult> {
     const { store } = this.opts;
     const job = await store.get(jobId);
     if (!job) return { started: false, why: 'missing', message: 'This automation no longer exists.' };
@@ -159,6 +169,7 @@ export class AutomationRunner {
     }
 
     const going = this.liveFor(jobId);
+    if (going.length > 0 && extra.oneAtATime) return { started: false, why: 'running', message: 'Its last run is still going.' };
     if (going.length > 0) {
       if (job.overlap === 'skip-new') {
         if (reason === 'schedule' || reason === 'missed') await this.note(jobId, 'skipped', 'Skipped: its last run was still going.');
@@ -316,7 +327,8 @@ export class AutomationRunner {
     if (allow && fromNowOn && w.toolId) {
       const job = await this.opts.store.get(jobId);
       if (job) {
-        await this.opts.store.save({ ...job, tools: job.tools.map((t) => (t.id === w.toolId ? { ...t, mode: 'allow' as const } : t)) });
+        // benign: the store reports a failed write; the change holds in memory and the step must still be answered.
+        await this.opts.store.save({ ...job, tools: job.tools.map((t) => (t.id === w.toolId ? { ...t, mode: 'allow' as const } : t)) }).catch(() => {});
         await this.refresh(jobId);
       }
     }

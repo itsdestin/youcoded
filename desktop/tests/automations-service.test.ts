@@ -37,6 +37,18 @@ const job = (over: Partial<AutomationSummary> = {}): AutomationSummary => ({
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); await svc.store.whenSaved(); };
 
 describe('automations service', () => {
+  it('shows screens the switch as runs now see it when saving it fails', async () => {
+    await svc.save(job());
+    await settle();
+    const dir = path.join(root, 'automations');
+    rmSync(dir, { recursive: true, force: true });
+    writeFileSync(dir, 'a file where the folder should be');
+    sent.length = 0;
+    await expect(svc.setEnabled('one', false)).rejects.toThrow();
+    await expect.poll(() => sent.at(-1)?.[0].enabled).toBe(false);
+    rmSync(dir);
+  });
+
   it('starts a scheduled automation when its time comes, once', async () => {
     await svc.save(job());
     await svc.tick();

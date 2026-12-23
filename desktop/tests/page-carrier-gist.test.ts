@@ -101,11 +101,26 @@ describe('gist carrier: publish', () => {
     expect(Object.keys([...gists.values()][0].files).sort()).toEqual(['manifest.json', `package.${revisionMarker('sha256:b')}.000`]);
   });
 
-  it('makes no request at all when the content is the same', async () => {
+  it('writes nothing when the content is the same', async () => {
     const { deps, calls } = fakeGithub();
-    const r = await publishGist(deps, { name: 'Money', bytes: Buffer.from('x'), contentId: 'sha256:a', existing: { gistId: 'b'.repeat(32), lastContentId: 'sha256:a', owner: 'sam' } });
-    expect(r.updated).toBe(false);
-    expect(calls).toEqual([]);
+    const first = await publishGist(deps, { name: 'Money', bytes: Buffer.from('x'), contentId: 'sha256:a' });
+    calls.length = 0;
+    const r = await publishGist(deps, { name: 'Money', bytes: Buffer.from('x'), contentId: 'sha256:a', existing: { gistId: first.gistId, lastContentId: 'sha256:a', owner: 'sam' } });
+    expect(r).toMatchObject({ updated: false, gistId: first.gistId });
+    expect(calls).toEqual([`GET /gists/${first.gistId}`]);
+  });
+
+  it('the same content again gets a new link if the old one was deleted on GitHub, and keeps it if GitHub cannot be asked', async () => {
+    const { deps, gists, calls } = fakeGithub();
+    const existing = { gistId: 'b'.repeat(32), lastContentId: 'sha256:a', owner: 'sam' };
+    const input = { name: 'Money', bytes: Buffer.from('x'), contentId: 'sha256:a', existing };
+    const offline = { ...deps, client: { api: async () => { throw new Error('offline'); } } as any };
+    expect((await publishGist(offline, input)).gistId).toBe(existing.gistId);
+    const r = await publishGist(deps, input);
+    expect(r.updated).toBe(true);
+    expect(r.gistId).not.toBe(existing.gistId);
+    expect(gists.size).toBe(1);
+    expect(calls).toContain('POST /gists');
   });
 
   it('deletes the new gist when a later chunk fails to upload', async () => {

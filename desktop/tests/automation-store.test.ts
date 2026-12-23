@@ -1,7 +1,7 @@
 // Automations on disk (finishing Pages, step 4): settings, run history, and the counts behind the daily
 // limit and the monthly use.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AutomationStore, MAX_RUNS_KEPT, type StoredAutomation, type StoredRun } from '../src/main/automations/automation-store';
@@ -131,5 +131,33 @@ describe('automation store', () => {
     await s.whenSaved();
     expect(existsSync(path.join(dir(), 'runs', 'one'))).toBe(false);
     expect(await s.counts('one', noon)).toMatchObject({ dollars: 0, tokens: 0 });
+  });
+});
+
+describe('automation store when the disk lets it down', () => {
+  it('keeps a damaged list aside instead of saving over it', async () => {
+    mkdirSync(dir(), { recursive: true });
+    writeFileSync(path.join(dir(), 'jobs.json'), '{"v":1,"jobs":[{"id":"one"');
+    const a = new AutomationStore(dir);
+    await a.save(job('two'));
+    await a.whenSaved();
+    const aside = readdirSync(dir()).find((n) => n.startsWith('jobs.json.damaged-'));
+    expect(aside && readFileSync(path.join(dir(), aside), 'utf8')).toContain('"id":"one"');
+  });
+
+  it('does not take a list it could not read for an empty one', async () => {
+    mkdirSync(path.join(dir(), 'jobs.json'), { recursive: true }); // reading a folder fails, and not with "missing"
+    const a = new AutomationStore(dir);
+    await expect(a.list()).rejects.toThrow();
+    rmSync(path.join(dir(), 'jobs.json'), { recursive: true });
+    writeFileSync(path.join(dir(), 'jobs.json'), JSON.stringify({ v: 1, jobs: [job('one')] }));
+    expect((await a.list()).map((j) => j.id)).toEqual(['one']);
+  });
+
+  it('says so when a save did not reach the disk', async () => {
+    const a = new AutomationStore(dir);
+    await a.list();
+    writeFileSync(dir(), 'a file where the folder should be');
+    await expect(a.save(job('one'))).rejects.toThrow();
   });
 });
