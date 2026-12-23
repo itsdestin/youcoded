@@ -18,7 +18,7 @@ export interface UnitInput {
   userDataDir: string;
   /** The super-host's own AppImage copy (superhost-appimage.ts). When given, the unit runs the EXTRACTED copy, re-extracts before every start, tells the update code where the
    *  AppImage lives (APPIMAGE) and restarts after ANY exit, because an update replaces the file and then exits so the new one starts. */
-  appImage?: { file: string; exec: string; launcher: string; preStart: string; appDir: string };
+  appImage?: { file: string; exec: string; launcher: string; preStart: string; appDir: string; /** the file is the desktop app's own (mesh/boot-service.ts): the app updates it, so this run never updates or rolls it back */ appOwned?: boolean };
 }
 
 /** systemd splits ExecStart on spaces and expands % (and $ in ExecStart): quote the word, double the %, escape the quote characters. Control characters and relative paths are refused (a newline could add a line to the file). */
@@ -52,15 +52,15 @@ export function unitText(i: UnitInput): string {
     ...(i.appImage ? [
       `Environment=${quote(`APPIMAGE=${i.appImage.file}`, false)}`,
       // WHY: switches on the super-host's own update service (update-service.ts updatesPackaged); nothing else reads it
-      'Environment=YOUCODED_SUPERHOST_UPDATES=1',
+      ...(i.appImage.appOwned ? [] : ['Environment=YOUCODED_SUPERHOST_UPDATES=1']),
       `ExecStartPre=/bin/sh ${absWord(i.appImage.preStart)} ${absWord(i.appImage.file)} ${absWord(i.appImage.appDir)}`,
       `ExecStart=${absWord(i.appImage.exec)} ${absWord(i.appImage.launcher)} start`,
       // WHY: only systemd knows HOW it ended (a crash or a deliberate stop); the start script counts real failures from this. The leading '-' keeps a problem here from marking the unit failed.
-      `ExecStopPost=-/bin/sh ${absWord(i.appImage.preStart)} ${absWord(i.appImage.file)} ${absWord(i.appImage.appDir)} stopped`,
+      ...(i.appImage.appOwned ? [] : [`ExecStopPost=-/bin/sh ${absWord(i.appImage.preStart)} ${absWord(i.appImage.file)} ${absWord(i.appImage.appDir)} stopped`]),
     ] : [`ExecStart=${absWord(i.nodePath)} ${absWord(i.launcherPath)} start`]),
     // WHY always (with an AppImage) and on-failure otherwise: the night update replaces the AppImage and then exits cleanly so the new version starts; a crash comes back by itself too.
     // A refusal (a lost key, a damaged key file) exits with a named code and is NOT retried in a tight loop (RestartPreventExitStatus), and `systemctl stop` is a stop, not an exit.
-    i.appImage ? 'Restart=always' : 'Restart=on-failure',
+    i.appImage && !i.appImage.appOwned ? 'Restart=always' : 'Restart=on-failure',
     'RestartSec=15',
     'RestartPreventExitStatus=3',
     '',
@@ -72,11 +72,11 @@ export function unitText(i: UnitInput): string {
 
 export interface UnitPlan { file: string; text: string; wrote: boolean; /** Commands for the person to run; this code never runs them. */ nextSteps: string[] }
 
-const unitFile = (configDir: string): string => path.join(configDir, 'systemd', 'user', UNIT_NAME);
+const unitFile = (configDir: string, name = UNIT_NAME): string => path.join(configDir, 'systemd', 'user', name);
 
-export async function installUnit(configDir: string, i: UnitInput, o: { dryRun?: boolean } = {}): Promise<UnitPlan> {
+export async function installUnit(configDir: string, i: UnitInput, o: { dryRun?: boolean; name?: string } = {}): Promise<UnitPlan> {
   if (!path.isAbsolute(configDir)) throw new Error('unit-config-dir-must-be-absolute');
-  const file = unitFile(configDir); const text = unitText(i);
+  const file = unitFile(configDir, o.name); const text = unitText(i);
   const nextSteps = ['systemctl --user daemon-reload', `systemctl --user enable --now ${UNIT_NAME}`, 'loginctl enable-linger "$USER"   # only if it must run while nobody is logged in'];
   if (o.dryRun) return { file, text, wrote: false, nextSteps };
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
@@ -87,9 +87,9 @@ export async function installUnit(configDir: string, i: UnitInput, o: { dryRun?:
   return { file, text, wrote: true, nextSteps };
 }
 
-export async function uninstallUnit(configDir: string, o: { dryRun?: boolean } = {}): Promise<{ file: string; removed: boolean; nextSteps: string[] }> {
+export async function uninstallUnit(configDir: string, o: { dryRun?: boolean; name?: string } = {}): Promise<{ file: string; removed: boolean; nextSteps: string[] }> {
   if (!path.isAbsolute(configDir)) throw new Error('unit-config-dir-must-be-absolute');
-  const file = unitFile(configDir);
+  const file = unitFile(configDir, o.name);
   const nextSteps = [`systemctl --user disable --now ${UNIT_NAME}   # run this FIRST`, 'systemctl --user daemon-reload'];
   const exists = await fs.promises.lstat(file).then((s) => s.isFile(), () => false);
   if (o.dryRun || !exists) return { file, removed: false, nextSteps };

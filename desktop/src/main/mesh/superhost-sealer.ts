@@ -88,10 +88,15 @@ function keyFileSealer(key: Buffer): SecretSealer {
   };
 }
 
-export interface ChosenSealer { sealer: SecretSealer; store: 'keeper' | 'file'; moved: 'to-keeper' | null }
+export interface ChosenSealer { sealer: SecretSealer; store: 'keeper' | 'file'; moved: 'to-keeper' | 'to-file' | null }
+
+/** The key file's sealer, making the file when there is none. */
+export async function superHostFileSealer(userData: string): Promise<SecretSealer> {
+  return keyFileSealer((await readOrMakeKey(path.join(userData, 'mesh', SUPER_HOST_KEY_FILE), true)) as Buffer);
+}
 
 /** Pick the super-host's sealer (see the header for the order). `openKeeper` throws MeshKeyStoreRefused when the keeper is missing or locked. */
-export async function chooseSuperHostSealer(i: { userData: string; openKeeper: () => SecretSealer }): Promise<ChosenSealer> {
+export async function chooseSuperHostSealer(i: { userData: string; openKeeper: () => SecretSealer; /** must start after a restart with nobody signed in (mesh/boot-service.ts), when no keeper is open: the file, not the keeper */ preferFile?: boolean }): Promise<ChosenSealer> {
   const meshDir = path.join(i.userData, 'mesh');
   const keyFile = path.join(meshDir, SUPER_HOST_KEY_FILE);
   let keeper: SecretSealer | null = null;
@@ -103,18 +108,24 @@ export async function chooseSuperHostSealer(i: { userData: string; openKeeper: (
   const stored = await storedKeyKind(meshDir);
   if (stored === 'os-secret-store') {
     if (!keeper) throw new MeshKeyStoreRefused('unavailable');
+    if (i.preferFile) {
+      const keys = await new MeshKeyStore(meshDir, keeper).load();
+      const file = await superHostFileSealer(i.userData);
+      if (keys) await new MeshKeyStore(meshDir, file).adopt(keys);
+      return { sealer: file, store: 'file', moved: 'to-file' };
+    }
     return { sealer: keeper, store: 'keeper', moved: null };
   }
   if (stored === 'insecure-test-file') throw new MeshKeyStoreRefused('wrong-kind');
   if (stored === null) {
-    if (keeper) return { sealer: keeper, store: 'keeper', moved: null };
+    if (keeper && !i.preferFile) return { sealer: keeper, store: 'keeper', moved: null };
     return { sealer: keyFileSealer((await readOrMakeKey(keyFile, true)) as Buffer), store: 'file', moved: null };
   }
   // sealed by the key file
   const key = await readOrMakeKey(keyFile, false);
   if (!key) throw new MeshKeyStoreRefused('corrupt'); // keys sealed by a file that is gone: they can never open; never a silent new identity
   const file = keyFileSealer(key);
-  if (!keeper) return { sealer: file, store: 'file', moved: null };
+  if (!keeper || i.preferFile) return { sealer: file, store: 'file', moved: null };
   const keys = await new MeshKeyStore(meshDir, file).load();
   if (keys) await new MeshKeyStore(meshDir, keeper).adopt(keys);
   // only after the keeper holds the keys is the file removed

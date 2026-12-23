@@ -902,6 +902,8 @@ export class MeshService {
   // ---------------------------------------------------------------- super-host role, path and relay-holding automation (design 2.5, 5.10)
   /** Who holds the super-host role, as a hex device id, or null: the set's newest `super-host` statement (crypto/roster.ts `makeSuperHostEntry`; only a device's own
    *  statement takes the role, and a removed device never counts). A statement naming THIS device counts only while it acts as one. */
+  /** Write the keys again under what protects them now (boot-hook.ts moves them when the role is turned on). */
+  async resealKeys(): Promise<void> { await this.keys.update(() => undefined); }
   superHostId(): string | null {
     const to = this.roster.superHostEntry()?.to ?? null;
     return to === toHex(this.id.deviceId) && !this.#keeperOn ? null : to;
