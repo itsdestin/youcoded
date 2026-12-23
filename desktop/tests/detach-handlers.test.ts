@@ -190,6 +190,7 @@ describe('an unsent message goes with the chat, whichever way it is moved', () =
     pending.claim(2);
     registry.assignSession('s1', 1);
     await call(channel, payload, from);
+    await vi.waitFor(() => expect(registry.getOwner('s1')).not.toBe(1)); // tear-off answers before the move lands
     const owner = registry.getOwner('s1')!;
     const handoff = owner === 2 ? acquired(tgt)[0].payload : call(IPC.DETACH_CLAIM_PENDING, undefined, owner)[0];
     expect(handoff.sessionInfo).toMatchObject({ initialInput: 'half typed', initialAttachments: ['/a.png'] });
@@ -289,11 +290,23 @@ describe('drop-resolve: which window did the drop land on', () => {
 });
 
 describe('live tear-off: the new window follows the cursor until release', () => {
+  // A release that beats the reply counts as a plain drop and opens a second window.
+  it('answers with the new window before the source has answered about its unsent message', () => {
+    const src = fakeWindow(1); fakeWindow(2);
+    src.js = () => new Promise(() => {});
+    registry.assignSession('s1', 1);
+    vi.useFakeTimers();
+    try {
+      expect(call(IPC.SESSION_DETACH_LIVE, { sessionId: 's1' }, 1)).toEqual({ windowId: created[0].win.id });
+    } finally { vi.useRealTimers(); }
+  });
+
   it('detach-live opens a click-through window, defers closing the source, and drag-ended finishes the job', async () => {
     const src = fakeWindow(1); fakeWindow(2);
     registry.assignSession('s1', 1);
     const { windowId } = await call(IPC.SESSION_DETACH_LIVE, { sessionId: 's1', offsetX: 10, offsetY: 5 }, 1);
     const fresh = created[0].win;
+    await vi.waitFor(() => expect(registry.getOwner('s1')).toBe(fresh.id));
     expect(windowId).toBe(fresh.id);
     expect(created[0].opts.inactive).toBe(true);
     expect(fresh.ignoreMouse).toEqual([true]);

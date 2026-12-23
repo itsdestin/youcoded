@@ -150,7 +150,7 @@ function makeOps(deps: DetachDeps) {
     maybeAutoCloseEmpty(evt.sender.id);
   };
 
-  const detachLive = async (evt: Evt, payload: { sessionId: string; offsetX?: number; offsetY?: number }): Promise<{ windowId: number }> => {
+  const detachLive = (evt: Evt, payload: { sessionId: string; offsetX?: number; offsetY?: number }): { windowId: number } => {
     if (ended(payload.sessionId)) return { windowId: -1 };
     // Cursor from main (DIPs): renderer screenX/Y can be physical pixels on scaled Windows.
     const cursor = screen.getCursorScreenPoint();
@@ -160,15 +160,17 @@ function makeOps(deps: DetachDeps) {
     const newWin = createAppWindow({ x: pos.x, y: pos.y, width: 900, height: 700, inactive: true });
     // Click-through so the source keeps getting pointermove; SESSION_DRAG_ENDED undoes it.
     try { newWin.setIgnoreMouseEvents(true, { forward: true }); } catch { /* older electron */ }
-    liveDragWindowId = newWin.webContents.id;
+    const newId = newWin.webContents.id;
+    liveDragWindowId = newId;
     liveDragSourceId = evt.sender.id;
-    const moved = await transferOwnership(payload.sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true);
-    if (!moved) {
+    // WHY not awaited: the move waits for the source's unsent message, and a release that beat this reply counted
+    // as a plain drop and opened a second window.
+    void transferOwnership(payload.sessionId, evt.sender.id, newId, /*freshWindow*/ true).then((moved) => {
+      if (moved) return;
       // Nothing moved, so there is no drag to follow: drop the empty window and its drag bookkeeping.
-      liveDragWindowId = null; liveDragSourceId = null;
+      if (liveDragWindowId === newId) { liveDragWindowId = null; liveDragSourceId = null; }
       closeIfRefused(moved, newWin);
-      return { windowId: newWin.webContents.id };
-    }
+    }).catch((e) => log('ERROR', 'Detach', 'Could not move the chat', { error: String(e) }));
     // maybeAutoCloseEmpty(source) waits for SESSION_DRAG_ENDED: closing it now means no pointerup.
 
     // Once mounted, measure the real first pill and re-anchor the window under the cursor
