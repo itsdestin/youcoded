@@ -177,6 +177,9 @@ automations.save#2 | automations:save {"job":{"sessionId":"s","id":"i","toEnd":t
 automations.setEnabled#0 | automations:set-enabled {} wait 30000 | = | = | reject unsupported
 automations.setEnabled#1 | automations:set-enabled {"id":"s0","enabled":"s1"} wait 30000 | = | = | reject unsupported
 automations.setEnabled#2 | automations:set-enabled {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"enabled":{"raw":true}} wait 30000 | = | = | reject unsupported
+automations.transcript#0 | automations:transcript {} wait 30000 | = | = | reject unsupported
+automations.transcript#1 | automations:transcript {"id":"s0","runId":"s1","before":"s2"} wait 30000 | = | = | reject unsupported
+automations.transcript#2 | automations:transcript {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"runId":{"raw":true},"before":3} wait 30000 | = | = | reject unsupported
 browser.ackFrame |  | "<undefined>" | "<undefined>" | "<undefined>"
 browser.answer#0 | browser:answer {} wait 30000 | = | = | reject unsupported
 browser.answer#1 | browser:answer {"sessionId":"s0","promptId":"s1","answer":"s2"} wait 30000 | = | = | reject unsupported
@@ -1303,6 +1306,9 @@ theme.writeFile#0 | theme:write-file {} wait 30000 | = | = | "<undefined>"
 theme.writeFile#1 | theme:write-file {"slug":"s0","content":"s1"} wait 30000 | = | = | "<undefined>"
 theme.writeFile#2 | theme:write-file {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"content":{"raw":true}} wait 30000 | = | = | "<undefined>"
 tts.ack |  | "<undefined>" | "<undefined>" | "<undefined>"
+tts.cancelDownload#0 | tts:download {"cancel":true} wait 30000 | = | = | reject unsupported
+tts.cancelDownload#1 | tts:download {"lang":"s0","cancel":true} wait 30000 | = | = | reject unsupported
+tts.cancelDownload#2 | tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cancel":true} wait 30000 | = | = | reject unsupported
 tts.download#0 | tts:download {} wait 30000 | = | = | reject unsupported
 tts.download#1 | tts:download {"lang":"s0"} wait 30000 | = | = | reject unsupported
 tts.download#2 | tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported

@@ -68,6 +68,19 @@ describe('TtsService as the YouCoded basic voice', () => {
   });
 });
 
+describe('TtsService download cancel', () => {
+  it('stops the download and offers it again', async () => {
+    const t = build({ installed: false });
+    let signal: AbortSignal | undefined;
+    (t.svc as any).d.assets.installFileSet = (_x: any, _on: any, s: AbortSignal) => new Promise<void>((_res, rej) => { signal = s; s.addEventListener('abort', () => rej(s.reason)); });
+    const running = t.svc.download(1);
+    t.svc.cancelDownload('en');
+    expect(await running).toEqual({ ok: true });
+    expect(signal!.aborted).toBe(true);
+    expect(t.svc.voiceState()).toEqual({ state: 'needs-download', sizeMb: 64 });
+  });
+});
+
 describe('TtsService in other languages', () => {
   it('sends the language and that voice\'s own speaker number', async () => {
     const t = build();

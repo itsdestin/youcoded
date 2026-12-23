@@ -1212,6 +1212,7 @@ export class NativeSessionHost extends EventEmitter {
     decide: (tool: string, subject: string | undefined) => Promise<PermissionDecision>;
     askUser: (req: AskRequest) => Promise<AskDecision>;
     onStepUsage: (u: { tokens: number; costUsd: number | null }) => Promise<void>;
+    onToolRuns: (toolCallId: string) => Promise<void>;
     mcpServers?: ReadyServer[];
   }): Promise<{ session: HarnessSession; dispose: () => Promise<void> }> {
     const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(opts.binding);
@@ -1241,6 +1242,7 @@ export class NativeSessionHost extends EventEmitter {
         decideJudgesOutsidePaths: true,
         askUser: opts.askUser,
         onStepUsage: opts.onStepUsage,
+        onToolRuns: opts.onToolRuns,
         ...(this.toolServices ? { toolServices: this.toolServices } : {}),
         // Borrowed for two effects a run needs: it can never start helpers of its own, and it never
         // "parks" on a slow model (a parked run would wait forever with nobody watching).

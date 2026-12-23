@@ -4,7 +4,7 @@ import { rename, rm } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { MediaAbortError, MediaProviderError } from '../errors';
-import { describeFailure, redact, tryJson } from './common';
+import { describeFailure, isTransientStatus, redact, tryJson } from './common';
 
 const MAX_HOPS = 3;
 
@@ -47,7 +47,8 @@ export async function downloadToFile(
   const r = res!;
   if (r.status < 200 || r.status >= 300 || !r.body) {
     let text = ''; try { text = await r.text(); } catch { /* benign: the status is what matters */ }
-    throw new MediaProviderError('unknown', `The video could not be downloaded (HTTP ${r.status}).`, describeFailure(r.status, text, tryJson(text), key));
+    const refused = r.status >= 400 && !isTransientStatus(r.status);
+    throw new MediaProviderError('unknown', `The video could not be downloaded (HTTP ${r.status}).`, describeFailure(r.status, text, tryJson(text), key), undefined, refused);
   }
   const type = (r.headers.get('content-type') ?? '').toLowerCase();
   if (!type.startsWith('video/')) {

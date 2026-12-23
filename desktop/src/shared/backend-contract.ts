@@ -611,6 +611,7 @@ export const IPC = {
   AUTOMATIONS_RUN_NOW: 'automations:run-now',
   AUTOMATIONS_ANSWER: 'automations:answer',
   AUTOMATIONS_REMOVE: 'automations:remove',
+  AUTOMATIONS_TRANSCRIPT: 'automations:transcript',
   AUTOMATIONS_CHANGED: 'automations:changed',
   AUTOMATIONS_PROPOSED: 'automations:proposed', // push: a draft the assistant proposed, for the check popup
   AUTOMATIONS_PAGE_START: 'automations:page-start', // a page's own button or event
