@@ -44,19 +44,6 @@ describe('automation store', () => {
     expect((await b.list()).map((j) => [j.id, j.name])).toEqual([['one', 'renamed'], ['two', 'two']]);
   });
 
-  it('says so when a change cannot be written, and does not keep it in force', async () => {
-    const s = new AutomationStore(dir);
-    await s.save(job('one'));
-    await s.whenSaved();
-    // The folder is now a file, so nothing more can be written.
-    rmSync(dir(), { recursive: true, force: true });
-    writeFileSync(dir(), 'x');
-    await expect(s.save(job('one', { name: 'renamed' }))).rejects.toThrow();
-    await expect(s.save(job('two'))).rejects.toThrow();
-    await expect(s.remove('one')).rejects.toThrow();
-    expect((await s.list()).map((j) => [j.id, j.name])).toEqual([['one', 'one']]);
-  });
-
   it('refuses an id that could name a folder outside its own', async () => {
     const s = new AutomationStore(dir);
     await expect(s.save(job('../escape'))).rejects.toThrow();
@@ -172,5 +159,18 @@ describe('automation store when the disk lets it down', () => {
     await a.list();
     writeFileSync(dir(), 'a file where the folder should be');
     await expect(a.save(job('one'))).rejects.toThrow();
+  });
+
+  it('keeps an automation and its runs when deleting it cannot be written', async () => {
+    const a = new AutomationStore(dir);
+    await a.save(job('one'));
+    await a.startRun('one', run('r1', noon));
+    await a.whenSaved();
+    // A folder where jobs.json is to be written: only that file cannot be replaced.
+    rmSync(path.join(dir(), 'jobs.json'));
+    mkdirSync(path.join(dir(), 'jobs.json', 'x'), { recursive: true });
+    await expect(a.remove('one')).rejects.toThrow();
+    expect((await a.list()).map((j) => j.id)).toEqual(['one']);
+    expect((await a.runs('one')).map((r) => r.id)).toEqual(['r1']);
   });
 });

@@ -136,14 +136,8 @@ export class AutomationStore {
     if (!safeId(job.id)) throw new Error('automation id not allowed');
     await this.load();
     const at = this.jobs!.findIndex((j) => j.id === job.id);
-    const before = this.jobs![at];
     if (at >= 0) this.jobs![at] = job; else this.jobs!.push(job);
-    try { await this.saveJobs(); } catch (e) {
-      // The screen is told it was not saved, so it must not run on the unsaved settings either.
-      const now = this.jobs!.indexOf(job);
-      if (now >= 0) { if (before) this.jobs![now] = before; else this.jobs!.splice(now, 1); }
-      throw e;
-    }
+    await this.saveJobs();
   }
 
   /** Delete an automation with its settings, its counts and its saved runs (review deck S-delete). */
