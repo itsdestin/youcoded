@@ -679,6 +679,7 @@ export class MeshProject {
     return scanTree(parseLsTree(out), { ...this.scanOptions(), setAside: new Set(this.state.aside) });
   }
   private async ownScanOf(commit: string): Promise<Scan> {
+    await this.loadState();   // WHY: which of two same names is set aside is remembered there
     let s = this.ownScan.get(commit);
     if (!s) { s = await this.scanOf(commit, this.sgit); this.ownScan.set(commit, s); }
     return s;

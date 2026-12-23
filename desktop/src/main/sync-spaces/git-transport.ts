@@ -517,6 +517,8 @@ export class GitTransport implements SyncTransport {
     const steps: (typeof staged)[] = [[]];
     let bytes = 0; let chars = 0;
     for (let i = 0; i < staged.length; i++) {
+      // WHY removals wait for the last commit: a renamed file must not leave the other devices before its new name has reached them
+      if (/^0+$/.test(staged[i].oid)) continue;
       // (names are passed on the command line, which Windows limits to about 32,000 characters)
       if (steps[steps.length - 1].length && (bytes + sizes[i] > limit || chars + staged[i].rel.length > 16_000)) { steps.push([]); bytes = 0; chars = 0; }
       steps[steps.length - 1].push(staged[i]); bytes += sizes[i]; chars += staged[i].rel.length + 80;
@@ -534,10 +536,8 @@ export class GitTransport implements SyncTransport {
       let parent = head.code === 0 ? head.stdout.trim() : '';
       await run(['read-tree', parent || '--empty']);
       for (const step of steps.slice(0, -1)) {
-        const gone = step.filter((f) => /^0+$/.test(f.oid)).map((f) => f.rel);
-        const put = step.filter((f) => !/^0+$/.test(f.oid)).flatMap((f) => ['--cacheinfo', `${f.mode},${f.oid},${f.rel}`]);
-        if (gone.length) await run(['update-index', '--force-remove', '--', ...gone]);
-        if (put.length) await run(['update-index', '--add', ...put]);
+        // (--replace: a name that was a file and is now a folder, or the reverse)
+        await run(['update-index', '--add', '--replace', ...step.flatMap((f) => ['--cacheinfo', `${f.mode},${f.oid},${f.rel}`])]);
         const tree = await run(['write-tree']);
         parent = await run(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', message]);
         await run(['update-ref', 'HEAD', parent]);

@@ -37,4 +37,25 @@ describe('more new files than one transfer can carry', () => {
     for (let i = 0; i < 6; i++) expect(w.read('B', `z${i}.bin`)).toBe(w.read('A', `z${i}.bin`));
     expect([null, 'small\n']).toContain(w.read('B', 'grow.bin'));
   }, 600_000);
+
+  it('lose nothing when either device restarts half way, renames included', async () => {
+    const w = new FilesWorld(['A', 'B'], { extra: { maxBundleBytes: MB } }); await w.all();
+    w.write('A', 'old', 'was a file\n'); w.write('A', 'z-last.txt', 'renamed later\n'); await w.quiesce();
+    w.rm('A', 'old'); w.rm('A', 'z-last.txt');
+    w.write('A', 'old/inside.txt', 'now a folder\n'); w.write('A', 'zz-new-name.txt', 'renamed later\n');
+    const names = Array.from({ length: 10 }, (_, i) => `p${i}.bin`);
+    for (const n of names) w.write('A', n, randomBytes(200 * 1024).toString('base64'));
+    const have = (): number => names.filter((n) => w.read('B', n) !== null).length;
+    for (let i = 0; i < 200 && !have(); i++) {
+      await w.step();
+      // the old name never leaves before the new one is there
+      expect(w.read('B', 'z-last.txt') ?? w.read('B', 'zz-new-name.txt')).toBe('renamed later\n');
+    }
+    expect(have()).toBeGreaterThan(0);
+    expect(have()).toBeLessThan(names.length);
+    await w.device('B'); await w.quiesce({ cap: 3 }); await w.device('A'); await w.quiesce(); await w.quiesce();
+    expect(w.files('A')).toEqual([...names, 'old/inside.txt', 'zz-new-name.txt'].sort());
+    expect(w.files('B')).toEqual(w.files('A'));
+    for (const n of names) expect(w.read('B', n)).toBe(w.read('A', n));
+  }, 600_000);
 });

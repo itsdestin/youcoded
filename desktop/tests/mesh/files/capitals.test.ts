@@ -11,6 +11,11 @@ describe('names that differ only in capitals', () => {
     w.write('A', 'Report.txt', 'capital\n'); w.write('A', 'other.txt', 'o\n'); await w.quiesce();
     expect(w.files('B')).toEqual(['other.txt', 'report.txt']);
     expect(w.read('B', 'report.txt')).toBe('small\n');
+    // a restart forgets nothing: the one set aside is still not a deletion for the other device
+    await w.device('B', { foldsNames: true }); w.write('B', 'after.txt', 'r\n'); await w.quiesce();
+    expect(w.read('A', 'Report.txt')).toBe('capital\n');
+    expect(w.read('A', 'report.txt')).toBe('small\n');
+    w.rm('B', 'after.txt'); await w.quiesce();
     w.write('A', 'Report.txt', 'capital, edited\n'); w.write('B', 'mine.txt', 'm\n'); await w.quiesce();
     expect(w.files('B')).toEqual(['mine.txt', 'other.txt', 'report.txt']);
     expect(w.read('B', 'report.txt')).toBe('small\n');
