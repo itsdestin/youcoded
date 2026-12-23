@@ -26,6 +26,13 @@ describe('the copy an entry names', () => {
     const old = copy(words('old', 9), { generation: 1 });
     expect((await copyFor(store, 'c', 't', takeoverOf(child), [child, old]))?.id).toBe(child.id);
   });
+  it.each([['claude-code', 'assistant'], ['native', 'assistant-text'], ['antigravity', 'user-message']])('the longer, later copy is chosen for a %s chat by its own row types', async (kind, type) => {
+    const row = Buffer.from(`${JSON.stringify({ type, uuid: 'said-1', data: { text: 'last' } })}\n`);
+    const child = copy(['q'], { token: 'host:t' }); data.get(child.local.toString('hex'))!.push(row);
+    const named = { ...child, lines: 2, hash: chain(data.get(child.local.toString('hex'))!) };
+    const later = copy(['q edited'], { generation: 1 }); data.get(later.local.toString('hex'))!.push(row, line('more'));
+    expect((await copyFor(store, `${kind}:c`, 't', takeoverOf(named), [named, { ...later, lines: 3 }]))?.id).toBe(later.id);
+  });
   it('a longer rewrite made from a file that had the line does', async () => {
     const child = copy(['q', 'a', 'last'], { token: 'host:t' });
     const later = copy(['q edited', 'a', 'last', 'more'], { generation: 1 });

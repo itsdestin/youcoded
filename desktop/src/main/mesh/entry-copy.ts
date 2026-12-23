@@ -4,6 +4,7 @@
 import { countsForCombine, scanCombine, scanPrefix, type LineSource } from './control/combine-chain';
 import type { ParsedEntry } from './control/fold';
 import type { ChatStore } from './store';
+import { kindOfChatId, writtenByYouCoded } from '../../shared/mesh-chat-kind';
 
 export interface StoredCopy {
   /** Version id, hex. */
@@ -126,28 +127,31 @@ export async function copyFor(store: Store, chatId: string, entryId: string, ent
   // the device's own file is read into one rewrite after another, so a higher number is later
   if (found.writer === host && found.token === null && rewrite.generation > found.generation) return rewrite;
   // otherwise: it was made from a file that already had the line, so it has the line's last row
-  return (await hasLastRow(store, rewrite, found, point.lines)) ? rewrite : found;
+  return (await hasLastRow(store, chatId, rewrite, found, point.lines)) ? rewrite : found;
 }
 
+/** The row types that carry what was said, for the lines the app writes itself and for Claude Code's. */
+const SAID = { ours: ['user-message', 'assistant-text'], claude: ['user', 'assistant'] };
 const rows = new WeakMap<object, Map<string, boolean>>();
 /** Something a person or the assistant said, under its own id. WHY so strict: bookkeeping rows (mode, title, agent name) have none and an old file holds identical ones. */
-function saidRow(line: Buffer): boolean {
+function saidRow(types: readonly string[], line: Buffer): boolean {
   if (!countsForCombine(line)) return false;
-  try { const o = JSON.parse(line.toString('utf8')) as { type?: unknown; uuid?: unknown }; return (o.type === 'user' || o.type === 'assistant') && typeof o.uuid === 'string'; }
+  try { const o = JSON.parse(line.toString('utf8')) as { type?: unknown; uuid?: unknown }; return types.includes(o.type as string) && typeof o.uuid === 'string'; }
   catch { return false; }
 }
 /** Is the last conversation row of `from`'s first `lines` lines anywhere in `copy`? Searched from the end, where it usually is. */
-async function hasLastRow(store: Store, copy: StoredCopy, from: StoredCopy, lines: number): Promise<boolean> {
+async function hasLastRow(store: Store, chatId: string, copy: StoredCopy, from: StoredCopy, lines: number): Promise<boolean> {
   if (lines === 0) return true;
   const m = rows.get(store) ?? (rows.set(store, new Map()), rows.get(store) as Map<string, boolean>);
   const key = `${copy.local.toString('hex')}|${copy.hash}|${from.local.toString('hex')}|${from.hash}|${lines}`;
   const have = m.get(key);
   if (have !== undefined) return have;
   let want: Buffer | undefined;
+  const types = writtenByYouCoded(kindOfChatId(chatId)) ? SAID.ours : SAID.claude;
   for (let end = lines; end > 0 && !want; end -= 32) {
     const batch = await store.read(from.local, 0, Math.max(0, end - 32), end);
     if (batch === 'evicted') return false;
-    want = [...batch].reverse().find(saidRow);
+    want = [...batch].reverse().find((l) => saidRow(types, l));
   }
   if (!want) return false;
   const row = want;
