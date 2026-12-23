@@ -2412,6 +2412,15 @@ function AppInner() {
                 and --top-chrome-height is published. */}
             <div className="chrome-glass chrome-glass--bare" />
             <div aria-hidden className="chrome-outline chrome-outline--bare" />
+            {/* A page's chat never takes the screen, so it can be the only chat open. Its cards (folder trust) are
+                answered against its terminal, so those are mounted here too, unseen. */}
+            <div aria-hidden className="absolute inset-0 invisible pointer-events-none">
+              {sessions.map((s) => (
+                <ErrorBoundary key={s.id} name="Terminal">
+                  <SessionTerminal sessionId={s.id} provider={s.provider} visible={false} />
+                </ErrorBoundary>
+              ))}
+            </div>
             <div ref={headerRef} className="chrome-wrapper bg-canvas">
               <BareHeaderBar
                 settingsOpen={settingsOpen}

@@ -3,6 +3,7 @@
 // per-chat value follows its own chat, commands give one result wherever started, and screens take Escape
 // one at a time. Values are compared between chats and across time, never with fixed wording.
 import { noteExitChoice } from '../src/renderer/state/declined-exit';
+import { getVisibleScreenText } from '../src/renderer/hooks/terminal-registry';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, fireEvent } from '@testing-library/react';
 
@@ -535,6 +536,16 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     expect(await openIds()).not.toContain(a);
     await go(c);
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
+  });
+
+  // A page's chat never takes the screen, so it can be the only chat open; its cards are answered against its terminal.
+  it('a page\'s chat with no other chat open still has its terminal', async () => {
+    await mount(1);
+    await app.emit('sessionDestroyed', 'busy-1', 0);
+    await app.emit('sessionCreated', { id: 'page-1', name: 'New Session', cwd: '/tmp/p', provider: 'claude', permissionMode: 'normal', skipPermissions: false, status: 'active', createdAt: 1, pageId: 'personal:songs' });
+    expect(document.body.textContent).toContain('No active session');
+    expect(getVisibleScreenText('page-1')).not.toBeNull();
+    expect(app.crashes()).toEqual([]);
   });
 
   it('a chat whose person chose "No, exit" just closes: no crash notice', async () => {
