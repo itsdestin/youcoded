@@ -167,7 +167,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
           <section>
             <SectionLabel className="mb-2">Privacy</SectionLabel>
             <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
-              <p className="text-2xs text-fg-dim leading-relaxed">Your Claude Pro/Max sign-in is stored locally on your device. It is never transmitted to or collected by YouCoded. All Claude Code interactions happen directly between the on-device CLI and Anthropic's servers. YouCoded does not collect any personal data or message content.</p>
+              <p className="text-2xs text-fg-dim leading-relaxed">Your Claude Pro/Max sign-in is stored locally on your device. It is never transmitted to or collected by YouCoded. All Claude Code interactions happen directly between the Claude Code program on your device and Anthropic's servers. YouCoded does not collect any personal data or message content.</p>
               <FoldRow title="Your account (optional)">
                 <p className="text-2xs text-fg-dim leading-relaxed">Signing in with GitHub creates a YouCoded account. We store: your GitHub username, display name, avatar, and handle; your theme likes, plugin reviews, and install records. We never see your GitHub password or private repos — sign-in uses read-only access to your public profile. Delete your account any time in Settings → Account; deletion removes everything above immediately. Analytics stays separate: your account is never linked to the anonymous device statistics described below.</p>
               </FoldRow>
@@ -202,8 +202,8 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
               {platform === 'desktop' ? (
                 <FoldRow title="Remote access and games">
                   <div className="space-y-1.5">
-                    <p className="text-2xs text-fg-dim leading-relaxed">Remote access (when enabled) serves the UI over your local network or Tailscale. Remote connections are NOT TLS-encrypted — use Tailscale for sensitive conversations since it provides WireGuard encryption end-to-end.</p>
-                    <p className="text-2xs text-fg-dim leading-relaxed">Multiplayer game moves are relayed through the YouCoded server (hosted by Cloudflare) only while a game is open; challenges and the friends lobby go through the YouCoded server. No game traffic is retained server-side beyond the active room.</p>
+                    <p className="text-2xs text-fg-dim leading-relaxed">Remote access (when enabled) shows the app to your other devices over your home network or Tailscale. YouCoded does NOT encrypt these connections itself — use Tailscale for sensitive conversations, since it encrypts them from one device to the other.</p>
+                    <p className="text-2xs text-fg-dim leading-relaxed">Multiplayer game moves are relayed through the YouCoded server (hosted by Cloudflare) only while a game is open; challenges and the friends lobby go through the YouCoded server. The server keeps no game data once the game room closes.</p>
                   </div>
                 </FoldRow>
               ) : ios ? null : (

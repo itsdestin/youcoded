@@ -198,7 +198,7 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
             {/* The name is the link to the card (dotted underline says out-link); no separate Show-in-chat button. */}
             {/* A helper whose card is not loaded has nowhere to jump to, so its name is plain text, not a dead link. */}
             {h.parked ? <span className="text-sm font-semibold text-fg">{run.title}</span> : (
-            <Tooltip text="Show this helper's card in the conversation">
+            <Tooltip text="Show this specialist's card in the conversation">
             <button
               type="button"
               onClick={jump}

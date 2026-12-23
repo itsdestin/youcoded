@@ -312,7 +312,7 @@ export default function LibraryScreen({
             <div className="flex flex-col gap-2 px-1">
               {ownVersions.map(([id, pkg]) => (
                 <SettingRow key={id} variant="item" title={pkg.name ?? id}
-                  description={`Originally forked from: ${pkg.basedOn!.name}`}
+                  description={`Copied from: ${pkg.basedOn!.name}`}
                   onClick={mp.skillEntries.some((s) => s.id === pkg.basedOn!.id) ? () => openLibraryEntry(pkg.basedOn!.id) : undefined}
                   control={<Button variant="secondary" size="sm" onClick={(e) => { e.stopPropagation(); if (removing === `own:${id}`) { setRemoving(null); mp.uninstallSkill(id).catch((err) => announceFailed(`remove ${pkg.name ?? id}`, err)); } else setRemoving(`own:${id}`); }}>{removing === `own:${id}` ? 'Really remove?' : 'Remove'}</Button>}
                 />

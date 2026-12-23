@@ -6,6 +6,7 @@ import { useChatDispatch, useChatStore } from '../state/chat-context';
 import { installTranscriptBatcher, flushTranscriptActions } from '../state/transcript-batch';
 import { attachTranscriptFeed, attachSessionLiveFeed } from '../state/screen-feed';
 import { applyHookEvent } from '../state/hook-dispatcher';
+import { noteDraftConversation } from '../components/composer-draft-recovery';
 import { type FirstPageLoader } from '../state/first-page-loader';
 import { isRemoteMode } from '../platform';
 import { handleAgySideUpdate } from '../state/agy-side-feed';
@@ -45,6 +46,7 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
         // A desktop must clear the card silently (a phone's answer can get lost), never say "Answered on the computer".
         if (a.type === 'PERMISSION_RESOLVED_ELSEWHERE' && !isRemoteMode()) a.silent = true;
       });
+      noteDraftConversation(event.sessionId, event.payload?.session_id as string | undefined);
       // First hook event = Claude is initialized.
       if (event.sessionId && !registry.get().started.has(event.sessionId)) {
         registry.dispatch({ type: 'started', ids: [event.sessionId] });

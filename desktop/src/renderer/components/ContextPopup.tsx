@@ -34,7 +34,7 @@ const CONTEXT_INFO_SECTIONS: ExplainerSection[] = [
   {
     heading: 'What to do when it gets low',
     bullets: [
-      { term: 'Compact', text: 'Your assistant summarizes the conversation so far and keeps going in the same session. The thread stays alive. Use optional instructions to tell it what to prioritize keeping (e.g. code decisions vs. debugging output).' },
+      { term: 'Summarize', text: 'Your assistant summarizes the conversation so far and keeps going in the same session. The thread stays alive. Use optional instructions to tell it what to prioritize keeping (e.g. code decisions vs. debugging output).' },
       { term: 'Clear', text: "Wipes the conversation and starts fresh in the same session. No summary is kept. Good when you’re switching to an unrelated task." },
       { term: 'New session', text: 'Opens a separate conversation from scratch and leaves this one intact. Good when you want to preserve this conversation’s state while working on something else. Use the + button in the session strip at the top of the window.' },
     ],
@@ -44,7 +44,7 @@ const CONTEXT_INFO_SECTIONS: ExplainerSection[] = [
 const CONTEXT_INFO_SIZE: ExplainerSection = {
   heading: 'Size',
   paragraphs: [
-    'Each chat has its own size: how much it can hold before your assistant summarizes it to keep going. A bigger size means fewer summaries, but each message can cost more on a paid account. New chats start at the size set in Assistant settings → Context. In a Claude Code chat, the size is Claude Code’s own auto-compact setting: changing it here also changes new chats with the same model. Local-model chats use the size set in Local models.',
+    'Each chat has its own size: how much it can hold before your assistant summarizes it to keep going. A bigger size means fewer summaries, but each message can cost more on a paid account. New chats start at the size set in Assistant settings → Context. In a Claude Code chat, the size is Claude Code’s own automatic-summary setting: changing it here also changes new chats with the same model. Local-model chats use the size set in Local models.',
   ],
 };
 
@@ -240,7 +240,7 @@ export default function ContextPopup({
       <SegmentedTabs
         variant="nested"
         tall
-        aria-label="Auto-compact at"
+        aria-label="Summarize automatically at"
         tabs={autoSizes.map((n) => ({ id: String(n), label: shortTokens(n) }))}
         value={String(autoPending ?? autoChosen ?? autoCompact!.size)}
         onChange={(id) => {
@@ -276,7 +276,7 @@ export default function ContextPopup({
     />
   ) : (
     <FixedSize window={windowTokens} note={provider === 'antigravity' ? 'Set by Antigravity' : provider !== 'claude' ? 'Set by this model'
-      : autoCompact && !autoCompact.enabled ? 'Auto-compact is off in Claude Code'
+      : autoCompact && !autoCompact.enabled ? 'Automatic summarizing is off in Claude Code'
         : autoCompact?.fixed ? 'Set on this computer, outside the app' : 'Set by Claude Code'} />
   );
 
@@ -332,7 +332,7 @@ export default function ContextPopup({
                     actionsPlacement="below"
                     actions={<>
                       <Button variant="secondary" size="sm" onClick={() => setPending(null)}>Cancel</Button>
-                      <Button size="sm" onClick={() => void changeSize(pending, true)}>Summarize</Button>
+                      <Button size="sm" onClick={() => void changeSize(pending, true)}>Summarize to fit</Button>
                     </>}
                   >
                     This chat holds {usedTokens != null ? shortTokens(usedTokens) : 'more'}, more than {SIZE_LABEL[pending]}. Summarize it to fit?
@@ -375,7 +375,7 @@ export default function ContextPopup({
                         disabled={!sessionId || instructions.trim().length === 0}
                         className="flex-1"
                       >
-                        Compact with instructions
+                        Summarize with instructions
                       </Button>
                     </div>
                   </div>
@@ -398,12 +398,12 @@ export default function ContextPopup({
                         disabled={!sessionId}
                         className="flex-1 h-8 px-3 text-xs font-medium bg-accent text-on-accent hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        Compact
+                        Summarize
                       </button>
                       <button
                         onClick={() => setCustomizing(true)}
                         disabled={!sessionId}
-                        aria-label="Customize compact instructions"
+                        aria-label="Choose what the summary keeps"
                         className="w-8 h-8 bg-accent text-on-accent border-l border-on-accent/30 hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
                       >
                         <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>

@@ -38,7 +38,7 @@ export default function FileViewerOverlay({ target, onClose }: Props) {
     let cancelled = false;
     const api = window.claude?.marketplace;
     if (!api?.readComponent) {
-      setState({ status: "error", error: "File viewer not available on this platform", retryable: false });
+      setState({ status: "error", error: "Files can’t be viewed on this device.", retryable: false });
       return;
     }
     setState({ status: "loading" });
@@ -47,7 +47,7 @@ export default function FileViewerOverlay({ target, onClose }: Props) {
         if (cancelled) return;
         if (res?.error) setState({ status: "error", error: res.error, retryable: true });
         else if (res?.content != null) setState({ status: "ok", content: res.content, source: res.source });
-        else setState({ status: "error", error: "Empty response", retryable: true });
+        else setState({ status: "error", error: "The file came back empty.", retryable: true });
       })
       .catch((err: any) => {
         if (cancelled) return;
@@ -89,7 +89,7 @@ export default function FileViewerOverlay({ target, onClose }: Props) {
             <article className="max-w-3xl mx-auto">
               <MarkdownContent content={state.content} />
               <p className="text-xs text-fg-muted mt-6 pt-4 border-t border-edge-dim">
-                {state.source === "local" ? "Loaded from local install" : "Loaded from source repo"}
+                {state.source === "local" ? "From the copy installed on this computer" : "From the maker’s online copy"}
               </p>
             </article>
           )}

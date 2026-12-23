@@ -63,14 +63,14 @@ export function FullAutoStops({ kind, confirmingExternal, toolName, command, flo
   const isEdit = toolName === 'Edit';
   const stop = kind === 'danger' ? (adminOutsideFullAuto ? adminStopCopy() : fullAutoStopCopy(command, floorStop)) : null;
   const header = stop?.header ?? (kind === 'budget'
-    ? toolName === 'doom_loop' ? 'Stopped before repeating a tool call' : 'Stopped at the tool-call limit'
+    ? toolName === 'doom_loop' ? 'Stopped before repeating the same action' : 'Stopped at the step limit'
     : `Stopped before ${isEdit ? 'editing' : 'writing'} outside this project`);
   const subline = stop
     ? specialistName
       ? `Full auto still stops here — ${specialistName === 'the specialist' ? specialistName : `specialist ${specialistName}`} requested this command.${stop.subline === 'Full auto still stops here.' ? '' : ` ${stop.subline.replace(/^Full auto still stops here — this /, 'This ')}`}`
       : stop.subline
     : kind === 'budget'
-      ? `Full auto still stops here — ${specialistName ? (specialistName === 'the specialist' ? specialistName : `specialist ${specialistName}`) : 'the assistant'} ${toolName === 'doom_loop' ? 'is repeating the same call' : 'has reached the tool-call limit'}.`
+      ? `Full auto still stops here — ${specialistName ? (specialistName === 'the specialist' ? specialistName : `specialist ${specialistName}`) : 'the assistant'} ${toolName === 'doom_loop' ? 'is repeating the same action' : 'has reached the step limit'}.`
       : 'Full auto still stops here — this file is outside the session’s working folder.';
   const action = kind === 'external' ? 'Approve' : kind === 'budget' ? 'Continue' : 'Run it';
   // Green one-time, red Deny, blue broader.

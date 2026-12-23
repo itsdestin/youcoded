@@ -43,7 +43,7 @@ const CHANNELS = [
 const SCHEME = 'office';
 
 const MSG = {
-  unavailable: "Office isn't included in this build.",
+  unavailable: "This copy of YouCoded doesn't include Office.",
   missing: 'This file no longer exists.',
   unsupported: "Office can't open this kind of file yet.",
   tooLarge: "This file is larger than 200 MB, which Office can't open.",

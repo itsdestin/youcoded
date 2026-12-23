@@ -173,7 +173,7 @@ export class McpManager {
         } else {
           // Log the server's real reason (a typo'd command is otherwise invisible), but
           // redacted: the error can echo a credential.
-          const error = redactSecrets(entry.conn.lastError, entry.server) || 'MCP server is not ready.';
+          const error = redactSecrets(entry.conn.lastError, entry.server) || 'This connection is not ready.';
           unavailable.push({ id: entry.server.id,
             label: servers.find(s => s.id === entry.server.id)?.label ?? entry.server.label, error });
           log('WARN', 'McpManager', 'MCP server excluded from this session — not ready', {
@@ -225,7 +225,7 @@ export class McpManager {
         headers: server.headers ? { ...server.headers } : undefined,
         missingSecrets: [...server.missingSecrets] };
       const credentialFailure = server.credentialError || (server.missingSecrets.length > 0
-        ? `${server.label} needs setup — missing secret(s): ${server.missingSecrets.join(', ')}.` : null);
+        ? `${server.label} needs setup — missing: ${server.missingSecrets.join(', ')}.` : null);
       const conn: McpConnectionLike = credentialFailure
         ? {
             state: server.credentialError ? 'error' : 'needs-setup',

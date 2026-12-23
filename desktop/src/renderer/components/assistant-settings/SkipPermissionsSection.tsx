@@ -28,7 +28,7 @@ export default function SkipPermissionsSection({ defaults, onDefaultsChange }: {
       <SettingRow
         variant="item"
         title="Enable skip permissions mode?"
-        description="Allows you to toggle claude code's --dangerously-skip-permissions flag when creating a session. Claude won't ask before taking action"
+        description="Lets you turn on Skip permissions when you start a Claude Code session. Claude won't ask before taking action"
         control={
           <Toggle
             checked={defaults.skipPermissions}
@@ -60,7 +60,7 @@ export default function SkipPermissionsSection({ defaults, onDefaultsChange }: {
             <p>
               When you begin a session in skip permissions mode, Claude Code will not ask before taking
               actions or running commands. You should be cautious when attempting to use this mode with
-              Haiku- or Sonnet-class models.
+              smaller Claude models such as Haiku or Sonnet.
             </p>
           </OneJobText>
           <ConsentRow checked={accepted} onChange={setAccepted}>

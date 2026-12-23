@@ -252,10 +252,10 @@ export async function importProjectFolder(opts: ImportOpts): Promise<ImportResul
   catch { warnings.push('The saved-folders list could not be updated — remove the old entry from the picker manually.'); }
 
   try { await remapProjectPath(claudeDir, canonicalize(opts.sourcePath, null), canonicalize(dest, null), opts.name); }
-  catch { warnings.push('The artifact index could not be updated — artifact history may restart for this project.'); }
+  catch { warnings.push('The list of files could not be updated — file history may start over for this project.'); }
 
   try { await remapSidecarManualPaths(dest, opts.sourcePath); }
-  catch { warnings.push('Manually added files in the artifact drawer may need re-adding.'); }
+  catch { warnings.push('Files you added to the files panel by hand may need adding again.'); }
 
   try { await remapTranscriptDir(opts.sourcePath, dest, claudeDir, resolvedSource); }
   catch { warnings.push('Past conversations could not be re-linked to the new location.'); }

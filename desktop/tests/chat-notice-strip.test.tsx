@@ -258,7 +258,7 @@ describe('"still working" notices leave when the reply ends', () => {
     (window as any).claude = { native: { compact: vi.fn().mockResolvedValue({ ok: false, reason: 'turn-in-flight' }), interrupt: vi.fn() } };
     mount();
     await act(async () => { await runNativeSlashAction({ kind: 'compact' } as any, { sessionId: SID, dispatch: vi.fn(), getSession: () => session }); });
-    expect(screen.getByText(busyWith('compact'))).toBeInTheDocument();
+    expect(screen.getByText(busyWith('summarize'))).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     expect((window as any).claude.native.interrupt).toHaveBeenCalledWith(SID);
     session = { isThinking: false, attentionState: 'ok' };            // the reply ended

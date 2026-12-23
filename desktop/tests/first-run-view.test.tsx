@@ -185,7 +185,7 @@ describe('Enter submits setup’s two text fields', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use a local model' }));
     fireEvent.click(screen.getByRole('button', { name: 'Use an app on this computer' }));
     await act(async () => {});
-    const box = screen.getByLabelText('Enter the address for your local endpoint');
+    const box = screen.getByLabelText('Enter the app’s address');
     fireEvent.change(box, { target: { value: 'http://localhost:11434' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:11434', 'http://localhost:11434');
@@ -203,8 +203,8 @@ describe('a sign-in that failed', () => {
   });
 
   it('keeps a failed status read\'s raw text folded', async () => {
-    await view({ ...failed, lastError: 'Login check failed: spawn claude ENOENT' });
-    expect(screen.queryByText('Login check failed: spawn claude ENOENT')).toBeNull();
+    await view({ ...failed, lastError: 'Couldn’t check the sign-in: spawn claude ENOENT' });
+    expect(screen.queryByText('Couldn’t check the sign-in: spawn claude ENOENT')).toBeNull();
     expect(screen.getByRole('button', { name: 'Show details' })).toBeTruthy();
   });
 

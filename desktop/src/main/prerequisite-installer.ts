@@ -171,7 +171,7 @@ async function installPortableGit(): Promise<void> {
     // We are about to RUN this file: refuse a swapped or corrupted download.
     const actual = await sha256Hex(tmp);
     if (actual !== PORTABLE_GIT.sha256[arch]) {
-      throw new Error('The Git download did not match its expected fingerprint. Check your connection and try again.');
+      throw new Error('The Git download arrived damaged or changed, so it was not used. Check your connection and try again.');
     }
     const dir = portableGitDir();
     const parent = path.dirname(dir);
@@ -677,7 +677,7 @@ export async function installNode(): Promise<{ success: boolean; error?: string 
       await downloadFile(`https://nodejs.org/dist/${NODE_VERSION}/${zipName}`, tmpZip);
       try {
         if ((await sha256Hex(tmpZip)) !== NODE_WIN_SHA256[arch]) {
-          throw new Error('The Node.js download did not match its expected fingerprint. Check your connection and try again.');
+          throw new Error('The Node.js download arrived damaged or changed, so it was not used. Check your connection and try again.');
         }
         const installDir = userLocalNodeDir();
         await fs.promises.mkdir(installDir, { recursive: true });
@@ -696,7 +696,7 @@ export async function installNode(): Promise<{ success: boolean; error?: string 
         return {
           success: false,
           error:
-            'This looks like a musl-libc Linux distro (e.g. Alpine), which the ' +
+            'This looks like a type of Linux (such as Alpine) that the ' +
             'bundled Node.js installer does not support. Install Node with your ' +
             'package manager, then click Try again:\n' +
             '  Alpine:  sudo apk add nodejs npm',
@@ -714,7 +714,7 @@ export async function installNode(): Promise<{ success: boolean; error?: string 
       );
       if ((await sha256Hex(tmpTar)) !== NODE_TARBALL_SHA256[`${process.platform}-${arch}`]) {
         fs.unlink(tmpTar, () => {});
-        return { success: false, error: 'The Node.js download did not match its expected fingerprint. Check your connection and try again.' };
+        return { success: false, error: 'The Node.js download arrived damaged or changed, so it was not used. Check your connection and try again.' };
       }
 
       const installDir = userLocalNodeDir();
@@ -737,7 +737,7 @@ export async function installNode(): Promise<{ success: boolean; error?: string 
     refreshPath();
     const check = await detectNode();
     if (!check.installed) {
-      return { success: false, error: check.error ?? 'Node.js not found after install' };
+      return { success: false, error: check.error ?? 'Node.js installed, but YouCoded can’t find it.' };
     }
 
     log('INFO', 'prereq', `Node.js installed: ${check.version}`);
@@ -864,7 +864,7 @@ async function installGitNow(): Promise<{ success: boolean; error?: string }> {
     refreshPath();
     const check = await detectGit();
     if (!check.installed) {
-      return { success: false, error: check.error ?? 'Git not found after install' };
+      return { success: false, error: check.error ?? 'Git installed, but YouCoded can’t find it.' };
     }
 
     log('INFO', 'prereq', `Git installed: ${check.version}`);
@@ -941,7 +941,7 @@ export async function installGhUserLocal(): Promise<{ success: boolean; error?: 
         fs.unlink(archivePath, () => {});
         return {
           success: false,
-          error: 'The GitHub CLI download did not match its expected fingerprint. Check your connection and try again.',
+          error: 'The GitHub download arrived damaged or changed, so it was not used. Check your connection and try again.',
         };
       }
 
