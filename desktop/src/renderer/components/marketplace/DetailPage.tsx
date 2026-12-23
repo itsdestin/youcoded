@@ -1,5 +1,6 @@
 // The one shell for every Marketplace detail page: the shared popup, a top card about the item,
 // then labelled cards. Two columns (reading left, short facts right), one at phone width.
+import { NO_INTERNET_MESSAGE } from '../../../shared/no-internet';
 import React from 'react';
 import { Button, Callout, CARD_LEVEL_1, Dialog, SectionLabel } from '../ui';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
@@ -196,10 +197,12 @@ export function DetailActions({ children }: { children: React.ReactNode }) {
  * sentence, "Try again", the operation's own words under Details.
  */
 export function InstallFailed({ name, message, onRetry }: { name: string; message: string; onRetry(): void }) {
+  // Offline is the whole reason, so it is said up front rather than folded under Details.
+  const offline = message === NO_INTERNET_MESSAGE;
   return (
     <div className="space-y-2">
-      <Callout tone="danger" details={message} actions={<Button size="sm" onClick={onRetry}>Try again</Button>}>
-        {name} couldn&rsquo;t be installed.
+      <Callout tone="danger" details={offline ? undefined : message} actions={<Button size="sm" onClick={onRetry}>Try again</Button>}>
+        {name} couldn&rsquo;t be installed.{offline ? ` ${NO_INTERNET_MESSAGE}` : ''}
       </Callout>
     </div>
   );
