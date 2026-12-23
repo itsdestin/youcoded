@@ -19,6 +19,7 @@ import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useUsageAccounts } from './usage/usage-live';
 import { ChatGptExtras, UsageLine } from './usage/ChatGptExtras';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 
 // The provider cards of Settings → Assistant settings; assistant-settings/ gives each its own page.
 
@@ -964,6 +965,7 @@ export function SearchProvidersBlock() {
   const [editing, setEditing] = useState<SearchBackendId | null>(null);
   // In-flight key text: cleared on save/cancel, never logged, persisted only via search.setKey.
   const [draft, setDraft] = useState('');
+  useUnsavedText(editing !== null && !!draft.trim());
   const [testMsg, setTestMsg] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [busy, setBusy] = useState(false);
 

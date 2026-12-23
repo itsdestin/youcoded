@@ -14,6 +14,7 @@ import { plainMessage } from '../utils/ipc-error';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { getCapabilities } from '../platform';
 import { useScreenOpen } from '../shoot-mode';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 
 const BLANK: AssistantDraft = { name: '', description: '', instructions: '', toolGroups: ALL_TOOL_GROUPS, permissionMode: 'ask' };
 
@@ -115,8 +116,10 @@ function AssistantForm({ start, askDelete, onClose, onChanged }: { start: Assist
 
   const set = (patch: Partial<AssistantDraft>) => { setDraft((d) => ({ ...d, ...patch })); setSaveError(null); };
 
-  // Typed instructions are easy to lose to a stray click outside.
-  const close = () => { if (JSON.stringify(draft) === JSON.stringify(start)) onClose(); else setConfirm('discard'); };
+  // Typed instructions are easy to lose to a stray click outside, or to a link that leaves the page.
+  const changed = JSON.stringify(draft) !== JSON.stringify(start);
+  useUnsavedText(changed);
+  const close = () => { if (changed) setConfirm('discard'); else onClose(); };
 
   const save = async () => {
     setBusy(true);
