@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // A previewed conversation opened from a search reads older pages until it holds the matched message.
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, renderHook, screen, cleanup, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import { useJumpToMatch } from '../src/renderer/components/resume-browser/use-jump-to-match';
 import SessionPreviewPane from '../src/renderer/components/SessionPreviewPane';
 import { previewPage } from './helpers/preview-page';
 
@@ -42,5 +43,22 @@ describe('opening a preview at a search match', () => {
     pane({ matchAnchor: undefined, matchWords: undefined });
     await screen.findByText('newest message');
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('a second search in the same preview', () => {
+  it('gets its own allowance of older pages after the first one used all of them up', () => {
+    const loadOlder = vi.fn();
+    const scrollRef = { current: null };
+    const session = () => ({ timeline: [], assistantTurns: new Map() }) as any;
+    const view = renderHook(
+      ({ anchor, s }) => useJumpToMatch({ anchor, active: true, session: s, scrollRef, hasMore: true, loadingOlder: false, loadOlder }),
+      { initialProps: { anchor: 'first', s: session() } },
+    );
+    // Each older page arriving is a new session object.
+    for (let i = 0; i < 12; i++) view.rerender({ anchor: 'first', s: session() });
+    const used = loadOlder.mock.calls.length;
+    view.rerender({ anchor: 'second', s: session() });
+    expect(loadOlder.mock.calls.length).toBe(used + 1);
   });
 });
