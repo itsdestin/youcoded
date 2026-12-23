@@ -187,7 +187,7 @@ export const artifactsChannels: MainChannelDef[] = [
     // A recording is readable by a phone only for a chat it can see.
     remoteGuard: async (p, ctx) => (await refuseUnseenRecording(p?.absolutePath, ctx, (k) => getMediaSupport()?.chatKeys.sessionsOf(k) ?? [])) ?? undefined,
     // `raw` (bytes, not base64) for computer windows and phones that accept binary frames.
-    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true) }),
+    handler: ({ absolutePath, maxBytes, raw, attachment }, ctx) => readArtifactBytes(absolutePath, { ...(attachment === true ? { attachment: true } : {}), maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true) }),
   }),
 
   defineChannel({

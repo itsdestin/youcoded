@@ -169,6 +169,14 @@ describe('what each door forces on a read', () => {
     expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: true, raw: false });
   });
 
+  it('read-binary: the attached-picture read is asked for only by an exact true', async () => {
+    const c = chan(IPC.ARTIFACTS_READ_BINARY);
+    await c.handler({ absolutePath: '/x', attachment: 'yes' }, remoteCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: true, raw: false });
+    await c.handler({ absolutePath: '/x', attachment: true }, remoteCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { attachment: true, maxBytes: undefined, refusePrivate: true, raw: false });
+  });
+
   it('list-folder and search-content: refusePrivate only for a phone', async () => {
     await chan(IPC.ARTIFACTS_LIST_FOLDER).handler({ projectId: 'p', relDir: 'd', opts: { limit: 2 } }, remoteCtx());
     expect(m.listFolder).toHaveBeenLastCalledWith('p', 'd', { limit: 2, refusePrivate: true });

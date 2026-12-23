@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import com.youcoded.app.bridge.attachmentRoot
 import com.youcoded.app.BuildConfig
 import com.youcoded.app.MainActivity
 import java.io.File
@@ -168,6 +169,8 @@ class BackendService : Service() {
             // The same phone ID as 1.3.0, so a reinstall is not counted twice. headless-boot.ts removes it from
             // the environment after reading.
             "YOUCODED_ANDROID_ID" to androidId(),
+            // Where picked files are copied, so their cards can show the picture (attachment-read.ts).
+            "YOUCODED_ATTACHMENTS_DIR" to attachmentRoot(this).path,
         ))
         val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up
         // Before the process starts: this can throw, and must not leave a backend waiting on stdin.

@@ -1168,8 +1168,9 @@ contextBridge.exposeInMainWorld('claude', {
     listProjectsIndex: (opts?: { withCounts?: boolean }) =>
       ipcRenderer.invoke('artifacts:list-projects-index', opts),
     // For binary viewers: base64, or a Uint8Array with `{ raw: true }`.
-    readBinary: (absolutePath: string, opts?: { raw?: boolean }) =>
-      ipcRenderer.invoke('artifacts:read-binary', opts?.raw === true ? { absolutePath, raw: true } : { absolutePath }),
+    readBinary: (absolutePath: string, opts?: { raw?: boolean; attachment?: boolean }) =>
+      ipcRenderer.invoke('artifacts:read-binary', opts?.attachment === true ? { absolutePath, raw: opts.raw === true, attachment: true }
+        : opts?.raw === true ? { absolutePath, raw: true } : { absolutePath }),
     // Remote only; the desktop answers 'not-remote'.
     download: (absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }) =>
       ipcRenderer.invoke('artifacts:download', { absolutePath, ...opts }),
