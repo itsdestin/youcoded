@@ -147,6 +147,9 @@ interface State {
   rejoined?: boolean;
   /** The last version this device got from GitHub before the Mesh took over: the other device that synced with the same repository has it, or a newer one. */
   sharedBase?: string;
+  /** Names set aside because this device's file system takes them for another name (keepOneName), now and before the last apply. */
+  aside?: string[];
+  asideWas?: string[];
 }
 type Why = 'blocked' | 'unwritable' | 'unreadable';
 type Held = Record<string, { base: string; why: Why }>;
@@ -657,7 +660,7 @@ export class MeshProject {
 
   private async scanOf(commit: string, git: CarrierGit): Promise<Scan> {
     const out = (await git.run(['ls-tree', '-r', '-l', '-z', commit])).out;
-    return scanTree(parseLsTree(out), this.scanOptions());
+    return scanTree(parseLsTree(out), { ...this.scanOptions(), setAside: new Set(this.state.aside) });
   }
   private async ownScanOf(commit: string): Promise<Scan> {
     let s = this.ownScan.get(commit);
@@ -685,7 +688,9 @@ export class MeshProject {
     // matches neither the new bytes nor "unchanged", so comparing with the new blob alone left a stale file that no later check could see (the file is
     // skip-worktree, so `status` is silent): heads equal, status clean, folders different (seed 4002)
     for (const p of hiddenCur) { if (!(await this.removeIfUnchanged(p, curEntries.get(p)!)) && prevEntries.has(p)) await this.removeIfUnchanged(p, prevEntries.get(p)!); }
-    for (const p of hiddenPrev) {
+    // (a name set aside until now and no longer so is written like a copy that stopped being a duplicate)
+    const backAgain = (this.state.asideWas ?? []).filter((p) => !(this.state.aside ?? []).includes(p));
+    for (const p of [...hiddenPrev, ...backAgain]) {
       if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p) || this.neverHere(p)) continue;
       if (!(await this.lstatOrNull(path.join(this.root, p)).catch(() => null /* benign: put looks again */))) {
         const done = await this.put(p, (await this.hist.treeEntries(cur)).get(p)!, '', false, []);
@@ -695,7 +700,7 @@ export class MeshProject {
     const skip = [...new Set([...hiddenCur, ...scan.dropped, ...scan.unwritable])].filter((p) => curEntries.has(p));
     // clear the mark first for paths that are visible again, so a stale mark never hides a real edit
     if (skip.length) await this.sgit.run(['update-index', '--skip-worktree', '-z', '--stdin'], { input: skip.join('\0') + '\0' });
-    const unmark = [...hiddenPrev, ...(prev ? (await this.ownScanOf(prev)).dropped : [])].filter((p) => !skip.includes(p) && curEntries.has(p));
+    const unmark = [...hiddenPrev, ...backAgain, ...(prev ? (await this.ownScanOf(prev)).dropped : [])].filter((p) => !skip.includes(p) && curEntries.has(p));
     if (unmark.length) await this.sgit.run(['update-index', '--no-skip-worktree', '-z', '--stdin'], { input: unmark.join('\0') + '\0' });
   }
 
@@ -762,9 +767,27 @@ export class MeshProject {
       this.emit({ type: 'blocked', project: this.o.projectId, why: `the combined project holds files this app will not write (${scan.issues[0].detail}: ${scan.issues[0].path})` });
       throw new Error('blocked: unsafe entries in the combined project');
     }
+    await this.keepOneName(from, to);
     await this.rootOurs(); await this.gone(() => writeFileDurable(this.journalFile(), Buffer.from(JSON.stringify({ from, to })), 0o600, true));   // the full look once per apply
     this.o.crash?.('apply:after-journal');
     return this.finishApply(from, to);
+  }
+
+  /**
+   * Choose, of names this device takes for one ("report.txt" and "Report.txt"), which is written: the one it already has, and then the
+   * same one for as long as both exist. Saved before the folder is touched, so a finished-after-a-crash apply chooses the same.
+   */
+  private async keepOneName(from: string | null, to: string): Promise<void> {
+    const list = async (c: string): Promise<TreeEntry[]> => parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', c])).out);
+    const was = this.state.aside ?? [];
+    // (what is in `from` and was not set aside is what the folder holds: it is preferred over anything that only now arrives)
+    const had = new Set(from ? (await list(from)).map((e) => e.path) : []);
+    for (const p of was) had.delete(p);
+    const next = await list(to);
+    const arriving = next.map((e) => e.path).filter((p) => !had.has(p));
+    const aside = scanTree(next, { ...this.scanOptions(), setAside: new Set(had.size ? [...was, ...arriving] : was) }).aside;
+    this.state.asideWas = was; this.state.aside = aside;
+    if (was.length || aside.length) { this.ownScan.clear(); await this.saveState(); }
   }
 
   // WHY all the files TOGETHER against the room left: each file is under the size cap, but their sum was never looked at, and git keeps identical content
@@ -801,8 +824,10 @@ export class MeshProject {
     const held = { ...this.state.held };
     const copies: string[] = []; const keptLocal: string[] = [];
     // deletions first: a file that the merge turns into a folder (or the reverse) must be gone before the new path can be written
+    // WHY: on such a file system the path of a set-aside name reaches the file of the kept one, which its deletion must not take
+    const notMine = new Set(this.state.asideWas);
     for (const c of changes) {
-      if (skip.has(c.path) || this.neverHere(c.path) || c.next !== null) continue;
+      if (skip.has(c.path) || notMine.has(c.path) || this.neverHere(c.path) || c.next !== null) continue;
       const was = held[c.path]?.base || c.base; delete held[c.path];
       const full = path.join(this.root, c.path);
       try {
@@ -1017,7 +1042,9 @@ export class MeshProject {
         this.out.delete(sender); await fs.promises.rm(t.file, { force: true });
         this.stats.bundlesSent++; this.stats.bundleBytes += t.total;
         this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, false), to: Buffer.from(sender, 'hex') });
-        return false;
+        if (!t.step) { this.stepped.delete(sender); return false; }
+        this.stepped.set(sender, t.head); this.sentHead.delete(sender); this.sentBase.delete(sender);
+        return true;   // a round now cuts the next step
       }
       // WHY an empty answer is a refusal (review, S2): the receiver threw the transfer away (a damaged piece, or no room) and holds nothing. The old test also required nothing in flight, which was never true (the piece that
       // caused it is still counted), so the sender sent it again at wire speed for ever and never said so. Now each such answer counts as one start-over, the next try waits for the quiet-transfer timer (20 s) instead of
@@ -1031,9 +1058,7 @@ export class MeshProject {
           if (!this.stopReported.has(sender)) { this.stopReported.add(sender); reportFailure({ what: 'send this project\'s changes to another device (it keeps refusing the update)', where: 'mesh.files', scope: this.o.projectId }); }   // once per device until one of our updates is taken in
           this.log(`${sender.slice(0, 8)} keeps refusing the update (${t.restarts - 1} starts over): stopped; a fresh cut is tried later`);
         }
-        if (!t.step) { this.stepped.delete(sender); return false; }
-        this.stepped.set(sender, t.head); this.sentHead.delete(sender); this.sentBase.delete(sender);
-        return true;   // a round now cuts the next step
+        return false;
       }
       const was = t.have.size;
       t.have.clear(); for (let i = 0; i < t.of; i++) if ((i >> 3) < h.have.length && (h.have[i >> 3] & (1 << (i & 7)))) t.have.add(i);
@@ -1448,6 +1473,8 @@ export class MeshProject {
     await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
     this.cutting.add(file);
     try {
+      const to = await this.stepToward(head, base);
+      if (to !== head) { await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, to]); count = await this.hist.count(to); }
       await this.sgit.run(['bundle', 'create', '--quiet', file, `refs/tips/${this.o.selfId}`, ...(base ? [`^${base}`] : [])]);
       const total = (await fs.promises.stat(file)).size;
       if (total > (this.o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES)) throw new Error('the update is bigger than the limit for one transfer');
@@ -1459,33 +1486,6 @@ export class MeshProject {
     } catch (e) { this.cutting.delete(file); await this.dropTransfer(peer); await fs.promises.rm(file, { force: true }); throw e; }
   }
 
-  /** Stop sending the bundle in flight to `peer` (replaced, or the peer already has our head) and delete its file. */
-  private async dropTransfer(peer: string): Promise<void> {
-    const t = this.out.get(peer); if (!t) return;
-    this.out.delete(peer); await fs.promises.rm(t.file, { force: true }); this.syncStoppedAttention();
-  }
-
-  /** Send the pieces the receiver does not hold yet, up to SEND_WINDOW in flight. A live send that the link could not make (offline) stops the round; the transfer waits for the next hello or round. */
-  private readonly emptyPeers = new Set<string>();
-  /** peer -> when it last said (in a tip) that it is rebuilding. */
-  private readonly rejoiningPeers = new Map<string, number>();
-  /** Peers that said they are rebuilding, are still paired, are connected and said so within the last 10 minutes. WHY (review): the flag is only memory; a peer that rebuilt and then went away for good (or was unpaired) must not keep this device's own rebuild wait on, because while it is on every unrelated tip is joined against an empty base. */
-  private activeRejoiningPeers(): string[] {
-    const t = this.now(); const members = new Set(this.o.peers()); const out: string[] = [];
-    for (const [p, at] of [...this.rejoiningPeers]) {
-      const to = await this.stepToward(head, base);
-      if (to !== head) { await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, to]); count = await this.hist.count(to); }
-      if (!members.has(p) || t - at > REJOIN_FLAG_MS || (this.o.online && !this.o.online(p))) { if (!members.has(p) || t - at > REJOIN_FLAG_MS) this.rejoiningPeers.delete(p); continue; }
-      out.push(p);
-    }
-    return out;
-  }
-  private readonly unrelatedSince = new Map<string, { last: number; waited: number }>();
-  /** An unrelated tip that is not (yet) a divergence: the device has a newer tip (this one is stale), or the device says it is rebuilding right now (waited for at most 10 minutes, then it is a divergence, said loudly). WHY the bound (review): a quiet skip for ever is a result nobody sees. A placeholder (all zeros) or no entry says nothing about a newer tip, so it never makes a tip look stale. */
-  private waitsForRebuild(sender: string, tip: string): boolean {
-    const cur = this.state.peerHeads[sender];
-    const stale = !!cur && !/^0+$/.test(cur) && cur !== tip;
-    if (stale) return true;   // superseded by a newer tip of that device: it is never the divergence (marking it would shut out the newer, related tips for good)
   /** How far towards `head` one transfer can go from `base`: `head` itself when everything fits, else the furthest commit on the way that does (the rest follows once that one is taken in). */
   private async stepToward(head: string, base: string | null): Promise<string> {
     // WHY three quarters: the sizes on disk are a close guess at the bundle's, not the same number
@@ -1504,6 +1504,31 @@ export class MeshProject {
   /** Per device: the last step it took in (memory only; after a restart its own reported head says where it is). */
   private readonly stepped = new Map<string, string>();
 
+  /** Stop sending the bundle in flight to `peer` (replaced, or the peer already has our head) and delete its file. */
+  private async dropTransfer(peer: string): Promise<void> {
+    const t = this.out.get(peer); if (!t) return;
+    this.out.delete(peer); await fs.promises.rm(t.file, { force: true }); this.syncStoppedAttention();
+  }
+
+  /** Send the pieces the receiver does not hold yet, up to SEND_WINDOW in flight. A live send that the link could not make (offline) stops the round; the transfer waits for the next hello or round. */
+  private readonly emptyPeers = new Set<string>();
+  /** peer -> when it last said (in a tip) that it is rebuilding. */
+  private readonly rejoiningPeers = new Map<string, number>();
+  /** Peers that said they are rebuilding, are still paired, are connected and said so within the last 10 minutes. WHY (review): the flag is only memory; a peer that rebuilt and then went away for good (or was unpaired) must not keep this device's own rebuild wait on, because while it is on every unrelated tip is joined against an empty base. */
+  private activeRejoiningPeers(): string[] {
+    const t = this.now(); const members = new Set(this.o.peers()); const out: string[] = [];
+    for (const [p, at] of [...this.rejoiningPeers]) {
+      if (!members.has(p) || t - at > REJOIN_FLAG_MS || (this.o.online && !this.o.online(p))) { if (!members.has(p) || t - at > REJOIN_FLAG_MS) this.rejoiningPeers.delete(p); continue; }
+      out.push(p);
+    }
+    return out;
+  }
+  private readonly unrelatedSince = new Map<string, { last: number; waited: number }>();
+  /** An unrelated tip that is not (yet) a divergence: the device has a newer tip (this one is stale), or the device says it is rebuilding right now (waited for at most 10 minutes, then it is a divergence, said loudly). WHY the bound (review): a quiet skip for ever is a result nobody sees. A placeholder (all zeros) or no entry says nothing about a newer tip, so it never makes a tip look stale. */
+  private waitsForRebuild(sender: string, tip: string): boolean {
+    const cur = this.state.peerHeads[sender];
+    const stale = !!cur && !/^0+$/.test(cur) && cur !== tip;
+    if (stale) return true;   // superseded by a newer tip of that device: it is never the divergence (marking it would shut out the newer, related tips for good)
     // no current tip known (nothing reported yet, or only the all-zero placeholder an ask leaves) or a rebuilding device: waited for, but only for a bounded time
     const unknown = !cur || /^0+$/.test(cur);
     if (!unknown && !this.activeRejoiningPeers().includes(sender)) { this.unrelatedSince.delete(`${sender}:${tip}`); return false; }

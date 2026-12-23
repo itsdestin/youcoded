@@ -12,12 +12,11 @@
 //   link              a symlink (mode 120000) or a gitlink / submodule (160000): never materialised.
 //   too-big           a file over the 50 MiB sync cap (the cap applies on IMPORT, not only on staging).
 //   too-many/too-deep the tree has more entries or deeper folders than a project this app would ever send.
-//   collision         two entries that the user's file system would treat as one name (only when the platform folds names).
 //   (kept, not refused) never-sync paths are DROPPED (stay in history, never written), and so are, on Windows only, names Windows cannot write. "executes" paths are only
 //                     listed: since 2026-12-11 files from a paired device are applied without asking.
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, isNeverSyncPath } from '../../sync-spaces/guards';
 
-type IssueCode = 'unsafe-name' | 'link' | 'too-big' | 'too-many' | 'too-deep' | 'collision';
+type IssueCode = 'unsafe-name' | 'link' | 'too-big' | 'too-many' | 'too-deep';
 export interface Issue { code: IssueCode; path: string; detail: string }
 
 /** One entry of `git ls-tree -r -l`. */
@@ -182,6 +181,8 @@ export interface Scan {
   dropped: string[];
   /** Paths this device cannot write under their names (Windows); kept in history like `dropped`, listed apart so a screen can say which. */
   unwritable: string[];
+  /** Of `unwritable`: names another entry already takes on a file system that folds names. */
+  aside: string[];
 }
 
 export interface ScanOptions {
@@ -192,6 +193,8 @@ export interface ScanOptions {
   windowsNames?: boolean;
   /** More paths this device never writes, beside the never-sync list (the app's own folders in the Personal share). */
   keepOut?: (p: string) => boolean;
+  /** Names this device set aside before: of two names it takes for one, the other is written (project.ts keepOneName). */
+  setAside?: ReadonlySet<string>;
 }
 
 /** Check a whole candidate tree. `issues` non-empty means the tip is refused (nothing from it is merged or written). */
@@ -199,11 +202,15 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
   const max = o.maxFileBytes ?? MAX_SYNC_FILE_BYTES;
   const folds = o.foldsNames ?? (process.platform === 'win32' || process.platform === 'darwin');
   const windows = o.windowsNames ?? process.platform === 'win32';
-  const issues: Issue[] = []; const dropped: string[] = []; const unwritable: string[] = [];
+  const issues: Issue[] = []; const dropped: string[] = []; const unwritable: string[] = []; const aside: string[] = [];
+  // the name set aside is never written here (it stays in the history, so devices that tell the two apart keep both); everything else syncs
+  const setAside = (p: string): void => { aside.push(p); unwritable.push(p); };
   if (entries.length > MAX_TREE_ENTRIES) issues.push({ code: 'too-many', path: '', detail: `${entries.length} entries` });
   const seen = new Map<string, string>();
   const seenDirs = new Map<string, string>();
-  for (const e of entries) {
+  // WHY the ones already set aside go last: the name a device has keeps being the one it has
+  const ordered = o.setAside?.size ? [...entries].sort((a, b) => Number(o.setAside!.has(a.path)) - Number(o.setAside!.has(b.path))) : entries;
+  for (const e of ordered) {
     const bad = unsafeNameReason(e.path);
     if (bad) { issues.push({ code: 'unsafe-name', path: e.path, detail: bad }); continue; }
     if (e.mode === '120000' || e.mode === '160000' || e.type === 'commit') { issues.push({ code: 'link', path: e.path, detail: e.mode === '120000' ? 'symbolic link' : 'submodule' }); continue; }
@@ -214,21 +221,16 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
     if (windows && windowsCannotWrite(e.path)) { (neverSyncRule(e.path) || o.keepOut?.(e.path) ? dropped : unwritable).push(e.path); continue; }
     if (folds) {
       const key = e.path.split('/').map(foldComponent).join('/');
-      const prior = seen.get(key);
-      if (prior !== undefined && prior !== e.path) issues.push({ code: 'collision', path: e.path, detail: `same name as ${prior} on this kind of file system` });
-      else seen.set(key, e.path);
-      // a file "a" and a folder "A/b" collide too
       const parts = key.split('/');
-      for (let i = 1; i < parts.length; i++) {
-        const dir = parts.slice(0, i).join('/');
-        const f = seen.get(dir);
-        if (f !== undefined) issues.push({ code: 'collision', path: e.path, detail: `folder has the name of the file ${f}` });
-        if (!seenDirs.has(dir)) seenDirs.set(dir, e.path);
-      }
-      const d = seenDirs.get(key);
-      if (d !== undefined && d !== e.path) issues.push({ code: 'collision', path: e.path, detail: `file has the name of a folder holding ${d}` });
+      const prior = seen.get(key);
+      if (prior !== undefined && prior !== e.path) { setAside(e.path); continue; }
+      // a file "a" and a folder "A/b" collide too
+      const dirs = parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join('/'));
+      if (dirs.some((dir) => seen.has(dir)) || (seenDirs.get(key) ?? e.path) !== e.path) { setAside(e.path); continue; }
+      seen.set(key, e.path);
+      for (const dir of dirs) if (!seenDirs.has(dir)) seenDirs.set(dir, e.path);
     }
     if (neverSyncRule(e.path) || o.keepOut?.(e.path)) dropped.push(e.path);
   }
-  return { issues, dropped, unwritable };
+  return { issues, dropped, unwritable, aside };
 }
