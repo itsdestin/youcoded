@@ -57,6 +57,7 @@ function saveErrorMessage(res: any): string {
   }
   // A `../` record refused at save time says the same as when it is opened.
   if (err === 'outside-projects' || err === 'not-in-home-project' || err === 'record-unreadable') return describeReadError(err, res?.code);
+  if (err === 'not-writable') return 'Not saved: this file can’t be changed. It may be locked as read-only. Copy your text before closing.';
   if (err === 'artifact-not-found') {
     return res.folderMissing
       ? 'Not saved: the folder this file was in was moved or deleted. Copy your text before closing.'

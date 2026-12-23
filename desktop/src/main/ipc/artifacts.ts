@@ -398,6 +398,11 @@ export const artifactsChannels: MainChannelDef[] = [
       if (!auth.ok) return auth;
       const realPath = auth.realPath;
 
+      // A rename would replace a read-only file, and the person locked it on purpose (Restore checks the same).
+      // A file that is not there yet is fine: saving recreates it.
+      const locked = await fs.promises.access(realPath, fs.constants.W_OK).then(() => false, (e) => e.code !== 'ENOENT');
+      if (locked) return { ok: false as const, error: 'not-writable' as const };
+
       // Atomic write with a pid+time temp name (dev and built app must not share one). It lands in
       // the user's tree and is never overwritten, so sweep orphans and unlink on failure.
       noteOwnWrite(realPath);

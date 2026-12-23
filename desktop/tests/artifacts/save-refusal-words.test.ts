@@ -33,3 +33,9 @@ describe('saving a file whose folder is gone', () => {
     expect(await shown(res)).toBe('Not saved: YouCoded couldn’t find where this file belongs. Copy your text before closing.');
   });
 });
+
+describe('saving a locked file', () => {
+  it('says it cannot be changed', async () => {
+    expect(await shown({ ok: false, error: 'not-writable' })).toBe('Not saved: this file can’t be changed. It may be locked as read-only. Copy your text before closing.');
+  });
+});
