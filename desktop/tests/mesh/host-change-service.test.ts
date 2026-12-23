@@ -43,10 +43,10 @@ const seesRemovedHost = async (devs: Dev[], removed: string, words: string[]): P
 };
 
 /** A, B and C in one set; A hosts a chat with two finished exchanges and an unfinished reply, and B and C hold it. */
-async function three(history: Buffer[], opts: { noSessionOnB?: boolean; noSessions?: boolean } = {}) {
+async function three(history: Buffer[], opts: { noSessionOnB?: boolean; noSessions?: boolean; projectIsHere?: boolean } = {}) {
   W = serviceWorld(['A', 'B', 'C']);
   // (the test world has no app attached, and without one the service assumes a session may be open and will not replace a chat file: noSessionOnB says none is)
-  const off = { chatInUse: () => false };
+  const off = { chatInUse: () => false, ...(opts.projectIsHere ? { projectIsHere: async () => true } : {}) };
   const A = await W.boot('A', opts.noSessions ? off : {}); const B = await W.boot('B', opts.noSessions || opts.noSessionOnB ? off : {}); const C = await W.boot('C', opts.noSessions ? off : {});
   await A.svc.createSet(); await W.pair('A', 'B'); await W.pair('A', 'C');
   await W.until(() => [A, B, C].every((d) => d.svc.status().rosterCount >= 4), 'everyone knows everyone', 90_000);
@@ -77,6 +77,33 @@ describe('host changes, through real services', () => {
     await expect(B.svc.takeOver(CHAT)).rejects.toThrow('already-host');
   }, 300_000);
 
+  it('Resume conversation makes the other version a chat of its own, once, with its name, settings, lines and helper files; the original stops listing it', async () => {
+    const { A, B, C } = await three([...done(1), ...done(2), ...unfinished(3)], { noSessions: true, projectIsHere: true });
+    const helpers = path.join(path.dirname(fileOf(A)), SESSION, 'subagents'); fs.mkdirSync(helpers, { recursive: true });
+    fs.writeFileSync(path.join(helpers, 'agent-1.jsonl'), `${JSON.stringify({ sessionId: SESSION, text: 'the helper did this' })}\n`);
+    await A.svc.renameChat(CHAT, 'Garden plan'); await A.svc.flagChat(CHAT, 'priority', true); await A.svc.setSetting(CHAT, 'permissionMode', 'plan');
+    A.carrier.setOnline(false);
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    A.carrier.setOnline(true);
+    await W.until(async () => (await rowOf(A))?.hostDevice === hexOf(B), 'A learns B took over', 30_000);
+    await sameEverywhere([A, B, C]);
+    const other = async (d: Dev) => (await new MeshDevicesUi(d.svc).chatFacts())?.find((f) => f.chatId === CHAT)?.secondVersions?.[0]?.version;
+    for (const d of [A, B, C]) await W.until(async () => !!(await other(d)), 'listed', 60_000, 250);
+    const version = (await other(A))!;
+    const made = await A.svc.resumeVersion(CHAT, version);
+    expect(made).toMatchObject({ ok: true, runtime: 'claude-code' });
+    const chat = (made as { chat: string }).chat; const id = chat.split(':')[1];
+    const file = fs.readdirSync(A.claudeDir, { recursive: true }).map(String).find((f) => f.endsWith(`${id}.jsonl`))!;
+    const written = fs.readFileSync(path.join(A.claudeDir, file), 'utf8');
+    expect(written).toContain('half 3'); expect(written).not.toContain(SESSION);
+    expect(fs.readFileSync(path.join(A.claudeDir, path.dirname(file), id, 'subagents', 'agent-1.jsonl'), 'utf8')).toContain('the helper did this');
+    for (const d of [A, B, C]) await W.until(async () => { const r = (await d.svc.chats()).find((x) => x.chatId === chat); return r?.title === 'Garden plan (version 2)' && r.lines >= 3; }, 'every device has the new chat', 90_000, 500);
+    expect((await C.svc.chats()).find((x) => x.chatId === chat)?.flags.priority).toBe(true);
+    expect((await C.svc.settingsOf(chat)).permissionMode).toBe('plan');
+    for (const d of [A, B, C]) await W.until(async () => !(await other(d)), 'no longer listed', 60_000, 250);
+    // the same press from a card on another device that is a moment behind opens the same chat, not a second one
+    expect(await B.svc.resumeVersion(CHAT, version)).toMatchObject({ ok: true, chat });
+  }, 300_000);
   it('two devices take over at once: pending, then one host plus a second version, identical on every device', async () => {
     const hist = [...done(1), ...done(2)];
     const { A, B, C } = await three(hist);

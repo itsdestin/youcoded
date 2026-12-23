@@ -534,6 +534,7 @@ export const IPC = {
   MESH_OPEN_CHAT: 'mesh:open-chat',
   MESH_CONTINUE_HERE: 'mesh:continue-here',
   MESH_UNSENT: 'mesh:unsent',
+  MESH_RESUME_SECOND_VERSION: 'mesh:resume-second-version',
   MESH_MOVE_FACTS: 'mesh:move-facts',
   MESH_MOVE_CHAT: 'mesh:move-chat',
   MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
