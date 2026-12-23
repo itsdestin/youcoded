@@ -77,8 +77,9 @@ export function onWillQuit(relaunch: () => void): void {
 }
 
 interface GatedQuitDeps {
-  /** The quit gate: false while a window has unsaved files (it is shown their list). */
-  gate(): boolean | Promise<boolean>;
+  /** The quit gate: false while a window has unsaved files (it is shown their list). `goOn` is what to do once
+   *  they are saved or discarded; absent for a plain quit. */
+  gate(goOn?: () => void): boolean | Promise<boolean>;
   /** Tear everything down (shutdownApp). */
   shutdown(): Promise<void>;
   // Electron by default (main.ts passes only the two above); tests pass fakes.
@@ -125,7 +126,12 @@ export async function gatedQuit(deps: GatedQuitDeps): Promise<void> {
   const installsAtExit = installRestartInstalls;
   const internal = takeInternalQuit();
   restartRequested = false; installRestartRequested = false; untrackAfterGate = null;
-  if (!(await d.gate())) return; // held: every request above is forgotten, sessions stay tracked
+  // WHY: a held restart must still be a restart once the files are dealt with; a bare quit closed the app for good.
+  const goOn = restart || installRestart ? () => {
+    restartRequested = restart; installRestartRequested = installRestart; installRestartInstalls = installsAtExit; untrackAfterGate = untrack;
+    internalAppQuit(d.quit);
+  } : undefined;
+  if (!(await d.gate(goOn))) return; // held: every request above is forgotten until then, sessions stay tracked
   if (installRestart) { exitAction = installsAtExit ? 'install-relaunch' : 'none'; untrackForTeardown = untrack ?? []; }
   else if (restart) { exitAction = 'relaunch'; untrackForTeardown = untrack ?? []; }
   // Decided AFTER the gate: the person may have spent a while on the unsaved list. SIGTERM/SIGINT never
