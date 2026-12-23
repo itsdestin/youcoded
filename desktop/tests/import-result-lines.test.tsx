@@ -57,6 +57,42 @@ async function runImport() {
   fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
 }
 
+describe('dragging files onto the Files view', () => {
+  it('asks Move or Copy for the dropped files, then imports them', async () => {
+    setup([], async () => ({ ok: true }));
+    (window as any).claude.dialog.pathForFile = (f: File) => `/home/u/${f.name}`;
+    render(<Harness />);
+    const add = await screen.findByRole('button', { name: '+ Add file' });
+    const area = document.querySelector('[data-file-drop]')!;
+    const data = { types: ['Files'], files: [new File(['x'], 'a.pdf')] };
+    expect(fireEvent.dragOver(area, { dataTransfer: data })).toBe(false); // accepted
+    fireEvent.drop(area, { dataTransfer: data });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
+    await vi.waitFor(() => expect((window as any).claude.artifacts.importFile).toHaveBeenCalledWith('/proj', '/home/u/a.pdf', '/proj', expect.anything()));
+    expect(add).toBeTruthy();
+  });
+});
+
+describe('drops the Files view leaves alone', () => {
+  const data = () => ({ types: ['Files'], files: [new File(['x'], 'a.png')] });
+  const area = async () => { render(<Harness />); await screen.findByRole('button', { name: '+ Add file' }); return document.querySelector('[data-file-drop]')!; };
+
+  it('a browser page, which has no paths, is not offered the drop', async () => {
+    setup([], async () => ({ ok: true }));
+    delete (window as any).claude.dialog.pathForFile;
+    expect(fireEvent.dragOver(await area(), { dataTransfer: data() })).toBe(true);
+  });
+
+  it('a picture dragged from the view itself is not an import', async () => {
+    setup([], async () => ({ ok: true }));
+    (window as any).claude.dialog.pathForFile = () => '';
+    const el = await area();
+    fireEvent.dragStart(el.firstElementChild ?? el, { dataTransfer: data() });
+    expect(fireEvent.dragOver(el, { dataTransfer: data() })).toBe(true);
+    expect(fireEvent.drop(el, { dataTransfer: data() })).toBe(true);
+  });
+});
+
 describe('Add file: result dialog', () => {
   it('a rejected file is its own line, and the other files still show their outcome', async () => {
     setup(['/home/u/a.txt', '/home/u/b.txt', '/home/u/c.txt'], async (_root, src) => {

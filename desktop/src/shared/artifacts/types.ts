@@ -19,6 +19,8 @@ export interface VersionEvent {
   // reopening a conversation replays its whole transcript. sessionId is the DESKTOP id: native sessions keep it on resume, but a
   // resumed Claude Code session gets a fresh one and is re-recorded once per resume.
   toolUseId?: string;
+  // The change only added or answered comments inside a Word or Excel file; its text is as it was.
+  comment?: boolean;
   // The CONVERSATION id when it differs from the desktop session (Claude Code's `--resume` keeps it). LIST_SESSION matches it
   // too, so a resumed conversation still lists the files touched before.
   conversationId?: string;

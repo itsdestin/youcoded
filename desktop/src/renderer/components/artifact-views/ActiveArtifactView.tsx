@@ -129,6 +129,8 @@ export interface ActiveArtifactHandle {
   toggleComments(): void;
   /** The "Earlier versions" list; offered only when onEditStateChange says `versions`. */
   openVersions(): void;
+  /** Leave Comments and shrink an expanded panel, so a message just sent is in view. */
+  showChat(): void;
 }
 
 /** What the host header needs to draw the Comments button. */
@@ -623,6 +625,8 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       }, (e: unknown) => { if (scope.active) announceFailed('load the whole file', e); });
   }, [projectRoot, artifact.id, onDiskRead, fileKey]);
 
+  const dispatch = useArtifactDispatchOptional();
+  const drawerExpanded = useArtifactSelectorOptional((s) => s.drawerExpanded);
   // Expose edit control to the host header (SessionDrawer).
   useImperativeHandle(ref, () => ({
     isEditable,
@@ -644,7 +648,13 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     },
     toggleComments: () => setCommentsMode((m) => (m === 'comments' ? 'reading' : 'comments')),
     openVersions: () => setVersionsOpen(true),
-  }), [isEditable, editing, dirty, office, handleStartEdit, handleSave, handleCancel]);
+    showChat: () => {
+      // Cleared first, or the Comments effect below toggles the panel back open.
+      autoExpandedRef.current = false;
+      setCommentsMode('reading');
+      if (drawerExpanded) dispatch?.({ type: 'DRAWER_EXPAND_TOGGLED' });
+    },
+  }), [isEditable, editing, dirty, office, handleStartEdit, handleSave, handleCancel, dispatch, drawerExpanded]);
 
   // Guard app quit / window close while dirty. Also held in unsaved-editors, so a quit refuses
   // BEFORE teardown instead of after every session has stopped.
@@ -756,8 +766,6 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // Comments mode needs more than the drawer's default width, so entering it in a narrow pane
   // turns on the drawer's own Expand, and leaving restores it. The flag is global: under a
   // 640px window, leaving may also un-expand the chat behind (accepted).
-  const dispatch = useArtifactDispatchOptional();
-  const drawerExpanded = useArtifactSelectorOptional((s) => s.drawerExpanded);
   const autoExpandedRef = useRef(false);
   const previousExpandedRef = useRef(drawerExpanded);
   // narrowPane settles frames after the mode flips, so the effect also depends on it;
