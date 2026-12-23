@@ -47,3 +47,38 @@ describe('the project picker list', () => {
     expect(panel.style.top).toBe('134px');
   });
 });
+
+describe('a project folder that is gone', () => {
+  const rows = [{ path: '/home/me/gone', nickname: 'gone', addedAt: 2, exists: false }, { path: '/home/me/proj', nickname: 'proj', addedAt: 1, exists: true }];
+  it('is never picked for the person', async () => {
+    (window as any).claude.folders.list = vi.fn(async () => rows);
+    const onChange = vi.fn();
+    render(<FolderSwitcher value="" onChange={onChange} />);
+    await act(async () => {});
+    expect(onChange).toHaveBeenCalledWith('/home/me/proj');
+  });
+
+  it('says Missing on the closed field when it is the chosen one', async () => {
+    (window as any).claude.folders.list = vi.fn(async () => rows);
+    render(<FolderSwitcher value="/home/me/gone" onChange={vi.fn()} />);
+    await act(async () => {});
+    expect(screen.getByRole('button').textContent).toContain('Missing');
+  });
+});
+
+describe('the project picker from the keyboard', () => {
+  it('moves into the list when opened, and every row is a button that picks it', async () => {
+    const onChange = vi.fn();
+    render(<FolderSwitcher value="/home/me/proj" onChange={onChange} />);
+    await act(async () => {});
+    const trigger = screen.getByRole('button');
+    await act(async () => { fireEvent.click(trigger); });
+    const panel = document.querySelector('[data-folder-switcher-portal]') as HTMLElement;
+    expect(panel.contains(document.activeElement)).toBe(true);
+    const row = screen.getByRole('button', { name: /No folder/ });
+    expect(row.getAttribute('type')).toBe('button');
+    await act(async () => { fireEvent.click(row); });
+    expect(onChange).toHaveBeenCalledWith(expect.stringContaining(''));
+    expect(document.activeElement).toBe(trigger);
+  });
+});

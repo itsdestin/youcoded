@@ -45,7 +45,8 @@ export const pagesChannels: MainChannelDef[] = [
     remoteOnError: (e) => ({ ok: false, failure: { kind: 'unreadable', message: msg(e) } }),
     handler: async (p) => {
       const svc = getPagesService();
-      return svc ? svc.store.get(str(p?.id)) : { ok: false, failure: { kind: 'unreadable', message: NOT_AVAILABLE } };
+      if (!svc) return { ok: false, failure: { kind: 'unreadable', message: NOT_AVAILABLE } };
+      return p?.dataOnly === true ? svc.store.getData(str(p?.id)) : svc.store.get(str(p?.id));
     },
   }),
   defineChannel({
