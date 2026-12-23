@@ -41,3 +41,21 @@ describe('the permission card for the connections file says what a Yes does', ()
     expect(isConnectionsFileWrite({ toolName: 'Write', input: { file_path: '/home/a/project/mcp.json' } })).toBe(false);
   });
 });
+
+describe('nothing in a pasted setup is lost without a word', () => {
+  it('names the headers the form cannot hold', () => {
+    const found = parsePastedConnection('{"url":"https://x.test/mcp","headers":{"X-API-Key":"k","Authorization":"Bearer t"}}');
+    expect(found).toMatchObject({ key: 't', leftOut: ['X-API-Key'] });
+  });
+  it('keeps a comma before a bracket inside a value', () => {
+    expect(parsePastedConnection('{"command":"npx","args":["a,}"]}')?.args).toEqual(['a,}']);
+  });
+});
+
+describe('a change to the connections file', () => {
+  it('does not read as only an addition when others are kept and may change', () => {
+    const next = JSON.stringify({ servers: [{ id: 'a', label: 'GitHub' }, { id: 'b', label: 'Weather' }] });
+    expect(connectionChange([{ id: 'a', label: 'GitHub' }], next)).toBe('Adds Weather. The settings of the others may change.');
+    expect(connectionChange([], next)).toBe('Adds GitHub, Weather.');
+  });
+});

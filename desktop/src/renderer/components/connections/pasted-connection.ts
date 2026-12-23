@@ -10,6 +10,8 @@ export interface PastedConnection {
   /** A web connection. */
   address?: string;
   key?: string;
+  /** Headers the form has no box for, so the person can be told. */
+  leftOut?: string[];
   /** How many further connections the pasted text held. */
   more: number;
 }
@@ -24,7 +26,8 @@ function fromEntry(entry: Obj, label: string | undefined, more: number): PastedC
   if (typeof entry.url === 'string') {
     const headers = isObj(entry.headers) ? entry.headers : {};
     const auth = Object.entries(headers).find(([name]) => name.toLowerCase() === 'authorization')?.[1];
-    return { label, address: entry.url, ...(typeof auth === 'string' ? { key: auth.replace(/^Bearer\s+/i, '') } : {}), more };
+    const leftOut = Object.keys(headers).filter((name) => name.toLowerCase() !== 'authorization');
+    return { label, address: entry.url, ...(typeof auth === 'string' ? { key: auth.replace(/^Bearer\s+/i, '') } : {}), ...(leftOut.length ? { leftOut } : {}), more };
   }
   return {
     label,
@@ -39,7 +42,8 @@ function fromJson(text: string): PastedConnection | null {
   // Snippets are often shown without the outer braces, or with a trailing comma.
   const tidy = text.replace(/,(\s*[}\]])/g, '$1').replace(/,\s*$/, '');
   let data: unknown;
-  for (const candidate of [tidy, `{${tidy}}`]) {
+  // As written first: the tidying would also touch a comma inside a value.
+  for (const candidate of [text, `{${text}}`, tidy, `{${tidy}}`]) {
     try { data = JSON.parse(candidate); break; } catch { /* benign: not JSON in this shape; try the next */ }
   }
   if (!isObj(data)) return null;
