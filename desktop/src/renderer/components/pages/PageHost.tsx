@@ -3,6 +3,7 @@
 // a page's links and window.open come to the host, which opens an allowed site or asks first. Its
 // document is fixed at load; theme and data changes are posted in, so a page keeps its state. A
 // pinned button opens a page "focused": same band, no list.
+import type { SessionInfo } from '../../../shared/types';
 import { openTab } from '../../utils/open-tab';
 import WallpaperBackdrop from '../WallpaperBackdrop';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -117,7 +118,7 @@ interface PageHostProps {
   /** Page settings' Edit in chat, the same as the library's (step 1 review). */
   onEditPage?: (page: PageSummary) => void;
   /** The app's open chats (id and name), for the page assistant's title, and to notice its chat was closed. */
-  sessions?: ReadonlyArray<{ id: string; name: string }>;
+  sessions?: ReadonlyArray<Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'provider' | 'cwd' | 'model' | 'providerType'>>>;
   /** A chat's permission mode and its cycle, from App (which owns every session's mode), for the page chat's chip. */
   chatPermission?: (sessionId: string) => { mode: PermissionMode | NativePermissionMode | 'unknown'; cycle: () => void } | null;
 }
@@ -618,7 +619,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const assistantPage = open && summary && summary.home.kind !== 'builtin' ? summary : null;
   const assistant = usePageAssistant(assistantPage);
   const chatSessionId = isWorkbenchMode() ? WORKBENCH_PAGE_CHAT : assistant.sessionId;
-  const chatSessionName = sessions?.find((s) => s.id === chatSessionId)?.name ?? 'New chat';
+  const chatSession = sessions?.find((s) => s.id === chatSessionId);
+  const chatSessionName = chatSession?.name ?? 'New chat';
+  // A chat another window holds is not in this window's list; the page's own list of chats still knows its engine.
+  const chatInfo = chatSession ?? assistant.chats.find((c) => c.sessionId === chatSessionId);
   // Edit in chat (Page settings, the library): the page opens with its assistant open.
   const pageChatAsk = useArtifactSelector((s) => s.pageChatAsk);
   useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk]);
@@ -924,7 +928,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* WHY (pages sharing, approved update banner): the notice for a page that has a newer version; the frame above gives up its room. */}
           {load.state === 'ready' && !awaitingApproval && summary && <PageUpdateBanner pageId={summary.id} name={summary.name} onKeepChanges={onKeepChanges} />}
           {showChat && summary && (
-            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} sessionName={chatSessionName}
+            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} chat={chatInfo} sessionName={chatSessionName}
               status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
