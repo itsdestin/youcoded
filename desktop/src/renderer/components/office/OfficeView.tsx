@@ -156,7 +156,8 @@ export function OfficeView({ projectRoot = null, visible = true, onAsked }: {
             {/* Edits kept for a file that changed since: the person chooses. */}
             {/* Keyed: a confirm opened for one document must not carry to the next tab. */}
             <OfficeRecoverOffer key={front.file.path} path={front.file.path} frame={frontFrame} visible={visible} className="max-w-xl" />
-            <OfficeNote path={front.file.path} state={saveState} className="max-w-xs" />
+            {/* A failure has buttons beside its words: the narrow width stacks them three rows high. */}
+            <OfficeNote path={front.file.path} state={saveState} className={saveState.noteFailed ? 'max-w-xl' : 'max-w-xs'} />
             {/* Saving is automatic, so this only confirms it — or gives main's reason with Retry. */}
             {saveState.phase === 'failed'
               ? <OfficeSaveFailed

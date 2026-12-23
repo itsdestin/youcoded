@@ -49,6 +49,7 @@ import { useActiveProject } from '../hooks/useActiveProject';
 import { assistantName } from '../utils/assistant-name';
 import { ChatFindBar } from './ChatFindBar';
 import { isTypingTarget } from '../utils/is-typing-target';
+import { usePopupOpen } from '../hooks/use-esc-close';
 import { CardKeysLiveContext } from '../state/card-keys-context';
 import { OnScreenContext } from '../state/on-screen-context';
 import { useStickToBottom } from '../hooks/use-stick-to-bottom';
@@ -57,6 +58,16 @@ import { useStickToBottom } from '../hooks/use-stick-to-bottom';
 const JUMP_FADE_MS = 180;
 /** Keys the browser scrolls the chat with by itself (ChatView only listens to note them). */
 const NATIVE_SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', ' ']);
+
+/** Is a question waiting where the person can see it? Its card moves its highlight with Up and Down. */
+function askCardInView(container: HTMLElement): boolean {
+  const view = container.getBoundingClientRect();
+  return Array.from(container.querySelectorAll('[data-ask-card]')).some((card) => {
+    if (!card.querySelector('[data-ask-option]:not(:disabled)')) return false;
+    const r = card.getBoundingClientRect();
+    return r.top < view.bottom && r.bottom > view.top;
+  });
+}
 import { useSessionPreviewListener } from '../hooks/useSessionPreviewListener';
 import { helperAsksOf } from '../utils/specialist-cards';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
@@ -498,6 +509,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
 
   // Arrow key scrolling with acceleration when not typing
   const scrollSpeed = useRef(0);
+  const popupOpen = usePopupOpen();
   useEffect(() => {
     // Gated on `visible`: every open session keeps its ChatView mounted and this listener is on `window`, so
     // ungated one ArrowUp scrolls and un-pins every hidden chat. Same rule as Ctrl+F below.
@@ -511,6 +523,11 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       // its own side — the yield has to happen here.
       if (document.activeElement?.closest('[data-game-keys]')) return;
       if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      // This pane stays mounted and visible behind Settings, the Marketplace, pages and popups: keys pressed there
+      // are not the chat's, and taking them would scroll it unseen and stop it following new replies.
+      // A page's own chat pane sits on that page's screen: only what is over the screen covers it.
+      const inPagePane = !!scrollContainerRef.current?.closest('[data-page-chat]');
+      if (popupOpen({ coveringOnly: true, aboveScreen: inPagePane }) || scrollContainerRef.current?.closest('[data-screen-open="true"]')) return;
       // PageUp/PageDown/Home/End/Space scroll natively (no wheel, touch or arrow),
       // so say so: they lift a quote-chip / Find hold, so reaching the bottom with
       // End re-arms following. The upward ones also un-pin, like ArrowUp.
@@ -520,9 +537,13 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         return;
       }
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      // A list or menu keeps the arrows aimed at it. Not every control: a button keeps focus after a click.
+      if ((e.target as Element | null)?.closest?.('select, [role="listbox"], [role="menu"]')) return;
+      const container = scrollContainerRef.current;
+      // This listener runs first (capture), so it has to stand aside or a question card never hears the arrows.
+      if (container && askCardInView(container)) return;
 
       e.preventDefault();
-      const container = scrollContainerRef.current;
       if (!container) return;
 
       // Accelerate: start at 40px, increase by 20px per repeat, cap at 300px
@@ -556,7 +577,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       // visit at the accelerated speed.
       scrollSpeed.current = 0;
     };
-  }, [visible, releaseStick, noteUserScroll]);
+  }, [visible, releaseStick, noteUserScroll, popupOpen]);
 
   // Ctrl/Cmd+F opens the chat-history find bar. Only the visible ChatView
   // responds (one per session is mounted). Defers to the artifact drawer's own
@@ -836,7 +857,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               className="empty-chat-hint absolute inset-x-0 flex items-center justify-center text-fg-muted text-sm pointer-events-none select-none"
               style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}
             >
-              Start a conversation with {assistantName(provider)}
+              {state.history?.retrying ? 'Loading conversation…' : `Start a conversation with ${assistantName(provider)}`}
             </div>
           )}
           {/* Chat-history find bar: a sibling of the scroll container so its own text isn't matched, in its own ROW
@@ -1027,7 +1048,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                         ? () => whenConnected(() => window.claude.native.continueTurn(sessionId))
                         : undefined}
                     onSummarise={ownEngine ? () => { void summariseAndContinue({ sessionId, dispatch, getSession: getSessionForRows }); } : undefined}
-                    onRestartEngine={ownEngine ? () => { void restartEngineAndContinue(sessionId); } : undefined}
+                    onRestartEngine={ownEngine ? () => restartEngineAndContinue(sessionId) : undefined}
                     // Stop is ESC: the existing interrupt path, which already
                     // ends the turn cleanly and flushes the partial text to disk.
                     onStop={state.attentionState === 'stalled'
