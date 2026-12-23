@@ -13,9 +13,11 @@ import {
   LOCAL_MODELS_INFO,
 } from '../ModelProviderBlocks';
 import { AntigravityBlock } from '../AntigravityBlock';
+import { CloudUsageSection } from '../usage/CloudUsageSection';
 import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
 import SessionMessagesSection from './SessionMessagesSection';
+import AssistantStylesSection from '../AssistantStylesSection';
 import FolderSwitcher from '../FolderSwitcher';
 import ReadAloudVoice from './ReadAloudVoice';
 import SessionNaming from './SessionNaming';
@@ -30,7 +32,7 @@ import { defaultRuntime, loadLastBinding } from '../RuntimeBinding';
 
 // The pages of Assistant settings, one flat list.
 
-export type PageId = 'general' | 'cloud' | 'local' | 'permissions' | 'specialists' | 'connections' | 'browser';
+export type PageId = 'general' | 'cloud' | 'local' | 'assistants' | 'permissions' | 'specialists' | 'connections' | 'browser';
 
 export interface AssistantDefaults {
   skipPermissions: boolean;
@@ -273,6 +275,7 @@ export const PAGES: PageDef[] = [
         <ChatGptBlock />
         <AntigravityBlock />
         <OpenRouterBlock />
+        <CloudUsageSection />
       </div>
     ),
   },
@@ -284,6 +287,13 @@ export const PAGES: PageDef[] = [
     info: LOCAL_MODELS_INFO,
     icon: <Icon><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></Icon>,
     render: () => <LocalModelsBlock />,
+  },
+  {
+    id: 'assistants',
+    label: 'Your assistants',
+    needsNative: true,
+    icon: <Icon><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3z" /><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15z" /></Icon>,
+    render: () => <AssistantStylesSection />,
   },
   {
     id: 'permissions',

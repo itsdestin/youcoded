@@ -103,6 +103,13 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
   // Never resume native with no model binding.
   const nativeNeedsPick = s.provider === 'native' && !options.bindingFor(s);
   const busy = options.resumingId === s.sessionId;
+  // The session whose last model turned out not to be set up here. Said only once the picker has looked, so the
+  // line never flashes while the model is still being filled in.
+  const [modelMissingFor, setModelMissingFor] = useState<string | null>(null);
+  const greyedReason = !nativeNeedsPick ? null
+    : !s.lastUsedModel ? 'Pick a model to resume.'
+    : modelMissingFor === s.sessionId ? 'Its last model isn’t set up here. Pick one to resume.'
+    : null;
   return (
     <div className={flush ? '' : 'border-t border-edge-dim'}>
       <div className="p-3 flex flex-col gap-2">
@@ -119,6 +126,7 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
             includeNative={s.provider === 'native'}
           runsOn="host" // resume runs on the computer, which has the engine
             prefill={s.lastUsedModel}
+            onPrefillMissed={() => setModelMissingFor(s.sessionId)}
             onManageModels={() => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))}
           />
         </div>}
@@ -146,6 +154,8 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
             <Toggle checked={options.newWindow} onChange={options.setNewWindow} aria-label="Launch in new window" />
           </div>
         )}
+
+        {greyedReason && <p className="text-2xs text-fg-muted">{greyedReason}</p>}
 
         {/* Filled danger when skipping permissions. */}
         <Button

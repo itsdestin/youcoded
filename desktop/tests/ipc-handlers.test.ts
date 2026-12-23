@@ -281,6 +281,44 @@ describe('session:create resumed admission', () => {
     } finally { finish(); destroy.mockRestore(); }
   });
 
+  it.each([1, 0])('a Claude chat ending with code %i tells the screen what Resume needs only when it crashed', async (code) => {
+    const ipc = { handle: vi.fn(), on: vi.fn() };
+    const info = { id: 'desk-1', provider: 'claude', cwd: '/tmp/my.project', status: 'active' };
+    const manager = {
+      createSession: vi.fn(() => info), getSession: vi.fn(() => undefined),
+      destroySession: vi.fn(() => true), listSessions: vi.fn(() => []),
+      on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+    };
+    const send = vi.fn();
+    registerWithRuntime(registerIpcHandlers, ipc as any, manager as any,
+      { webContents: { send }, isDestroyed: () => false } as any,
+      { configStore: { getPackages: vi.fn(() => ({})) } } as any);
+    const heard = (name: string, ...args: unknown[]) => { for (const [, cb] of manager.on.mock.calls.filter((c: any) => c[0] === name)) cb(...args); };
+    const open = (ipc.handle as any).mock.calls.find((c: any) => c[0] === 'session:create')[1];
+    await open({ sender: { id: 1 } }, { name: 'Resume', cwd: info.cwd, skipPermissions: false, resumeSessionId: 'c1' });
+    heard('session-created', info);
+    heard('session-exit', info.id, code, 'claude');
+    expect(send.mock.calls.find((c) => c[0] === 'session:destroyed')!.slice(1)).toEqual(code === 0 ? [info.id, 0]
+      : [info.id, 1, { claudeSessionId: 'c1', projectSlug: '-tmp-my-project', projectPath: '/tmp/my.project' }]);
+  });
+
+  it('starts no Claude chat without Claude Code, and asks only for Claude chats', async () => {
+    const ipc = { handle: vi.fn(), on: vi.fn() };
+    const manager = {
+      createSession: vi.fn(() => ({ id: 'sh1', provider: 'shell', cwd: '/tmp', status: 'active' })), getSession: vi.fn(() => undefined),
+      destroySession: vi.fn(() => true), listSessions: vi.fn(() => []), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+      ensureClaudeCode: vi.fn(async () => { throw new Error('not installed'); }),
+    };
+    registerWithRuntime(registerIpcHandlers, ipc as any, manager as any,
+      { webContents: { send: vi.fn() }, isDestroyed: () => false } as any,
+      { configStore: { getPackages: vi.fn(() => ({})) } } as any);
+    const open = (ipc.handle as any).mock.calls.find((c: any) => c[0] === 'session:create')[1];
+    await expect(open({ sender: { id: 1 } }, { name: 'Resume', cwd: '/tmp', skipPermissions: false, resumeSessionId: 'c-missing' })).rejects.toThrow('not installed');
+    expect(manager.createSession).not.toHaveBeenCalled();
+    await open({ sender: { id: 1 } }, { name: 'n', cwd: '/tmp', skipPermissions: false, provider: 'shell' });
+    expect(manager.ensureClaudeCode).toHaveBeenCalledTimes(1);
+  });
+
   // A window close destroys the chat without SESSION_DESTROY, and the chat is gone before session-exit is heard.
   it('releases a closed native chat\'s handoff pin once its writer has stopped', async () => {
     const { NativeSessionHost } = await import('../src/main/harness/native-session-host');
@@ -1101,6 +1139,39 @@ describe('session:create Claude Code resume names the pill', () => {
     await resume(handler);
     await vi.waitFor(() => expect(renamedTo(mockWindow.webContents.send)).toEqual(['what did we decide about the scroll bug']));
   });
+
+  // A crashed chat keeps its tab, so its tags and note can still be set: they belong to the conversation, never to the tab's id.
+  const crash = async (opts: Record<string, unknown>) => {
+    let live: any;
+    const on = vi.fn();
+    const { handler } = setup({
+      on,
+      createSession: vi.fn(() => (live = { id: 'desktop-cc-1', name: 'x', cwd: tmpHome, status: 'active', provider: 'claude' })),
+      getSession: vi.fn(() => live),
+    });
+    await handler('session:create')({ sender: { id: 1 } }, { provider: 'claude', cwd: tmpHome, name: 'x', skipPermissions: false, ...opts });
+    live = undefined;
+    for (const [, exit] of on.mock.calls.filter((c: any) => c[0] === 'session-exit')) exit('desktop-cc-1', 1, 'claude');
+    return (channel: string, payload: object) => handler(channel)({ sender: { id: 1 } }, { sessionId: 'desktop-cc-1', ...payload });
+  };
+  const record = (id: string) => path.join(tmpConvRoot, 'claude', `${id}.json`);
+
+  it('saves a crashed chat\'s note on its conversation', async () => {
+    const ask = await crash({ resumeSessionId: CONV });
+    expect(await ask('session:set-note', { note: 'why it died' })).toEqual({ ok: true });
+    expect((await ask('session:get-meta', {})).note).toBe('why it died');
+    expect(fs.existsSync(record(CONV))).toBe(true);
+    expect(fs.existsSync(record('desktop-cc-1'))).toBe(false);
+  });
+
+  it('refuses to save for a chat that crashed before it had a conversation', async () => {
+    const ask = await crash({});
+    expect((await ask('session:set-note', { note: 'n' })).ok).toBe(false);
+    expect((await ask('session:set-tag', { tagId: 'tag_x', value: true })).ok).toBe(false);
+    expect((await ask('session:set-flag', { flag: 'priority', value: true })).ok).toBe(false);
+    expect((await ask('session:get-meta', {})).supported).toBe(false);
+    expect(fs.existsSync(record('desktop-cc-1'))).toBe(false);
+  });
 });
 
 // Native sessions are real Conversation Store records. Tests do a full round trip (write, then read through get-meta
@@ -1375,6 +1446,21 @@ describe('Welcome back tracking hooks', () => {
     manager.destroySession.mockReturnValueOnce(false);
     expect(await destroy('desktop-p2')).toBe(false);
     expect(store.untrack).not.toHaveBeenCalled();
+  });
+
+  it('closing a chat that already crashed drops it from Welcome back', async () => {
+    const ipc = { handle: vi.fn(), on: vi.fn() };
+    const manager: any = {
+      createSession: vi.fn(), getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []),
+      destroySession: vi.fn(() => false), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+    };
+    const store = makeFakeStore();
+    registerWithRuntime(registerIpcHandlers, ipc as any, manager, mainWindow(), skillProvider(),
+      undefined as any, undefined, undefined, undefined, undefined, undefined, undefined, store as any);
+    for (const [event, listener] of manager.on.mock.calls) if (event === 'session-exit') listener('desktop-c1', 1);
+    expect(store.untrack).not.toHaveBeenCalled(); // the crash itself keeps it: a restart still offers it
+    await findChannel('session:destroy')!.handler({ sessionId: 'desktop-c1' }, { door: 'remote', runtime: null, broadcast: () => {} } as any);
+    expect(store.untrack).toHaveBeenCalledWith('desktop-c1');
   });
 
   it('the first user-message transcript event tracks a brand-new session, once', async () => {

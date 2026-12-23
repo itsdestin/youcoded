@@ -1,7 +1,7 @@
 // The store behind window.claude.pages: ids match across devices, conflict copies fold (data by
 // savedAt, html remote-wins), main enforces the pin and data caps, a folder without a document is
 // not a page.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -35,7 +35,82 @@ beforeEach(() => {
 });
 afterEach(() => { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); });
 
+// Opening a page used to list the whole library (every page's files) to build one summary.
+describe('the cost of a page', () => {
+  it('opening one page reads no other page', async () => {
+    await writePage(personal, 'one');
+    await writePage(personal, 'two');
+    await writePage(project, 'three');
+    await store.list();
+    const read = vi.spyOn(fs, 'readFile');
+    const loaded = await store.get('personal:one');
+    const touched = read.mock.calls.map((c) => String(c[0])).filter((f) => /[\\/]Pages[\\/](two|three)[\\/]/.test(f));
+    read.mockRestore();
+    expect(loaded.ok && loaded.page.name).toBe('one');
+    expect(touched).toEqual([]);
+  });
+
+  it('reading only the saved data does not read the page itself', async () => {
+    await writePage(personal, 'one', { html: '<p>a large page</p>' });
+    await store.list();
+    await store.setData('personal:one', { n: 1 });
+    const read = vi.spyOn(fs, 'readFile');
+    const answer = await store.getData('personal:one');
+    const touched = read.mock.calls.map((c) => String(c[0])).filter((f) => f.endsWith('page.html') || f.endsWith('page.json'));
+    read.mockRestore();
+    expect(answer).toEqual({ ok: true, page: { data: { n: 1 } } });
+    expect(touched).toEqual([]);
+    expect(await store.getData('personal:gone')).toMatchObject({ ok: false, failure: { kind: 'missing' } });
+  });
+});
+
 describe('listing', () => {
+  // A half-swapped page (an update cut short) must not be listed while its repair is still running, by anyone.
+  it('a second listing waits for a page’s repair instead of reading it half-done', async () => {
+    await writePage(personal, 'mid', { name: 'Half swapped' });
+    let finish!: () => void;
+    const repaired = new Promise<void>((resolve) => { finish = resolve; });
+    const started = vi.fn();
+    const slow = new PagesStore({
+      personalRoot: () => personal, listProjects: async () => [], deviceId: () => 'dev-1', localFallbackDir: () => path.join(root, 'local'),
+      recoverSwap: async (_id, dir) => {
+        started();
+        await repaired;
+        await fs.writeFile(path.join(dir, 'page.json'), JSON.stringify({ name: 'Repaired' }));
+      },
+    });
+    const first = slow.list();
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    const second = slow.list();
+    setTimeout(finish, 100);
+    expect((await second).map((p) => p.name)).toEqual(['Repaired']);
+    expect((await first).map((p) => p.name)).toEqual(['Repaired']);
+    expect(started).toHaveBeenCalledTimes(1);
+  });
+
+  it('opening a page during its repair gets the repaired page, not the half-swapped one', async () => {
+    await writePage(personal, 'mid', { html: '<p>half</p>' });
+    let finish!: () => void;
+    const repaired = new Promise<void>((resolve) => { finish = resolve; });
+    let repairing = false;
+    const slow: PagesStore = new PagesStore({
+      personalRoot: () => personal, listProjects: async () => [], deviceId: () => 'dev-1', localFallbackDir: () => path.join(root, 'local'),
+      recoverSwap: async (id, dir) => {
+        repairing = true;
+        expect(await slow.pageDir(id)).toBe(dir); // the repair finds its own page without waiting on itself
+        await repaired;
+        await fs.writeFile(path.join(dir, 'page.html'), '<p>repaired</p>');
+      },
+    });
+    const listing = slow.list();
+    await vi.waitFor(() => expect(repairing).toBe(true));
+    const opening = slow.get('personal:mid');
+    setTimeout(finish, 100);
+    const opened = await opening;
+    expect(opened.ok && opened.page.html).toBe('<p>repaired</p>');
+    await listing;
+  });
+
   it('carries only validated custom icon geometry through summaries and documents', async () => {
     const customIcon = { version: 1, paths: ['M2 2 L10 10 Z'], color: 'red', title: 'authored' };
     await writePage(personal, 'custom', { icon: 'timer', customIcon });

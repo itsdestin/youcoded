@@ -11,10 +11,11 @@ import InputBar from '../InputBar';
 import { Button, ErrorState, LoadingState, SectionLabel, Tooltip } from '../ui';
 import { PermissionChip } from '../StatusBar';
 import { CompactSurfaceContext, type CompactSurface } from '../../state/compact-surface-context';
-import type { PageAssistantChat, PageSummary, PagesBridge, PageVersion } from '../../../shared/pages-types';
+import type { PageAssistantChat, PageSummary, PageVersion } from '../../../shared/pages-types';
 import { workbenchPageVersionsOpen } from '../../workbench-mode';
 import { useEscClose } from '../../hooks/use-esc-close';
 import type { PageAssistantStatus } from './use-page-assistant';
+import { pagesBridge } from './pages-bridge';
 
 // WHY 'slim' (Destin, 2026-11-05: "i don't like '1 Step/2 Steps' for the tool cards"): each step as its own one-line
 // card that says what it did ("Read a file and edited a file"), not the buddy's single counted line.
@@ -47,6 +48,8 @@ interface PageChatPaneProps {
   permission?: { mode: React.ComponentProps<typeof PermissionChip>['mode']; cycle: () => void } | null;
   /** Cards held above the message box (sharing design B, workbench only). */
   tray?: React.ReactNode;
+  /** A standing notice just above the message box. Part of the bottom strip, so messages end above it. */
+  notice?: React.ReactNode;
   className?: string;
   /** Size and place, from the host. */
   style?: React.CSSProperties;
@@ -54,7 +57,7 @@ interface PageChatPaneProps {
 
 type Popover = 'chats' | 'versions' | null;
 
-export function PageChatPane({ page, sessionId, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, className = '', style }: PageChatPaneProps) {
+export function PageChatPane({ page, sessionId, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, notice, className = '', style }: PageChatPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [popover, setPopover] = useState<Popover>(() => (workbenchPageVersionsOpen() ? 'versions' : null));
@@ -126,6 +129,7 @@ export function PageChatPane({ page, sessionId, sessionName, status, error, chat
           <>
             <ChatView sessionId={sessionId} visible sessionActive compact />
             <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float page-chat-bottom">
+              <div className="flex flex-col gap-1.5 pb-1.5 empty:hidden">{notice}</div>
               <InputBar sessionId={sessionId} compact />
             </div>
             {/* WHY: sharing design B draws its cards in the chat, above the message box; null in the real app. */}
@@ -171,10 +175,6 @@ const CHANGE_WORDS: Record<NonNullable<PageVersion['change']>, string> = {
   data: 'Its information changed',
   both: 'The page and its information changed',
 };
-
-function pagesBridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
 
 /** The page as it was before each request, each with Put back. WHY under the header and the chat's own width: it is
  *  about this page, like the chat; a menu off the button would cover the button row. WHY any version and nothing lost

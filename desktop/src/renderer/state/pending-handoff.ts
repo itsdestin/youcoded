@@ -1,4 +1,5 @@
 import type { HandoffAttemptResult, HandoffCreateParams, SessionInfo } from '../../shared/types';
+import { newId } from '../utils/new-id';
 
 type Api = Pick<typeof window.claude.session.handoff, 'begin' | 'status' | 'wait' | 'retry' | 'savedCopy' | 'force' | 'cancel'>;
 export type PendingTab = {
@@ -41,7 +42,7 @@ export class PendingHandoff {
     projectSlug = '', savedName?: string, launchInNewWindow = false): Promise<string> {
     // The saved name is display only; the RESUMING_* placeholder keeps auto-naming working.
     const tab: PendingTab & { attemptId?: string; generation: number; create: HandoffCreateParams } = {
-      tabId: `pending-handoff:${crypto.randomUUID()}`, conversationId, provider, projectSlug,
+      tabId: `pending-handoff:${newId()}`, conversationId, provider, projectSlug,
       name: savedName || 'Conversation', cwd: create.cwd, phase: 'waiting',
       launchInNewWindow, create, generation: ++this.generation,
     };

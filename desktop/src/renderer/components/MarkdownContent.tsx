@@ -22,6 +22,8 @@ import {
   fenceOverHighlightLimit, canDrawInSlices, sliceCuts, nextSliceEnd, PROGRESSIVE_FIRST_CHARS, PROGRESSIVE_BATCH_CHARS,
 } from './markdown-blocks';
 import { Tooltip } from './ui';
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 /**
  * Tags every <code> inside a <pre> with data-block: the parent chain is the only reliable block/inline
@@ -206,8 +208,9 @@ function CopyButton({ text }: { text: string }) {
   const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => { if (resetTimer.current) clearTimeout(resetTimer.current); }, []);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(text);
+  const handleCopy = async () => {
+    // copyText, not navigator.clipboard: that does not exist in a phone browser over plain http.
+    if (!(await copyText(text))) { announceFailed('copy'); return; }
     setCopied(true);
     if (resetTimer.current) clearTimeout(resetTimer.current);
     resetTimer.current = setTimeout(() => setCopied(false), 2000);

@@ -96,12 +96,16 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
     if (n !== settings.contextLength) void save({ contextLength: n });
   };
 
+  const commitFlags = () => { if (settings && flagsDraft !== settings.extraFlags) void save({ extraFlags: flagsDraft }); };
+  // Escape unmounts the focused box without a blur, so what was typed is saved on the way out.
+  const close = () => { commitContext(); commitFlags(); onClose(); };
+
   const gpuValue = settings ? (settings.gpuLayers === 'auto' ? 'auto' : String(settings.gpuLayers)) : 'auto';
 
   // Layer 3: above Model Providers. `panel` width fits title, hint and Select.
   return (
     // The screen mark waits for the first load.
-    <Dialog open={open} onClose={onClose} title="Model settings" subtitle={name} size="panel" layer={3} screen={settings ? 'settings/assistant/local/model-settings' : undefined}>
+    <Dialog open={open} onClose={close} title="Model settings" subtitle={name} size="panel" layer={3} screen={settings ? 'settings/assistant/local/model-settings' : undefined}>
       {readError && !settings && <FieldError as="p">{readError}</FieldError>}
       {!settings && !readError && <p className="text-3xs text-fg-muted">Loading settings…</p>}
       {settings && (
@@ -189,7 +193,8 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
               placeholder="e.g. --temp 0.6 --repeat-penalty 1.1"
               value={flagsDraft}
               onChange={(e) => setFlagsDraft(e.target.value)}
-              onBlur={() => { if (flagsDraft !== settings.extraFlags) void save({ extraFlags: flagsDraft }); }}
+              onBlur={commitFlags}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitFlags(); }}
               className="w-full mt-1.5 font-mono"
             />
           </div>

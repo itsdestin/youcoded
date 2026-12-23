@@ -49,6 +49,11 @@ export function takeUntrackForTeardown(): string[] {
   return ids;
 }
 
+/** A second launch arrived while this copy was closing. An install at exit is left alone: it must not be raced. */
+export function reopenAfterExit(): void {
+  if (exitAction === 'none') exitAction = 'relaunch';
+}
+
 /** What this quit will do on exit; the prepare step reads it. */
 export function currentExitAction(): ExitAction { return exitAction; }
 

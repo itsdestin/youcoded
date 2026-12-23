@@ -52,6 +52,15 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
     process.env.YOUCODED_BUNDLED_UPGRADE = '1';
     expect((await p.reconcileBundledPlugins()).some((r) => r.action === 'upgraded')).toBe(true);
   });
+  it('never installs the page builder on an iPhone, where Pages are not offered', async () => {
+    inst.isPluginInstalled.mockReturnValue(false);
+    process.env.YOUCODED_HOST_OS = 'ios';
+    try {
+      const ids = (await p.reconcileBundledPlugins()).map((r) => r.id);
+      expect(ids).not.toContain('wecoded-pages-plugin');
+      expect(ids).toContain('youcoded-chatsearch');
+    } finally { delete process.env.YOUCODED_HOST_OS; }
+  });
   it('upgrades when the cache copy is newer and records the plugin.json version', async () => {
     const r = await p.reconcileBundledPlugins();
     expect(r.find((x) => x.id === 'youcoded-chatsearch')).toMatchObject({ action: 'upgraded', from: '0.1.0', to: '0.2.0' });
@@ -334,7 +343,7 @@ describe('LocalSkillProvider.update', () => {
     inst.installPlugin.mockResolvedValue({ status: 'already_installed', via: 'YouCoded' });
     inst.upgradePluginFromLocal.mockResolvedValue({ status: 'installed' });
     const r = await p.update('local-plugin');
-    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('local-plugin', 'local-plugin', 'youcoded', undefined, undefined); // 4th: the catalog's scanned commit (none for our own repo)
+    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('local-plugin', 'local-plugin', 'youcoded', undefined, undefined, undefined); // 4th: the catalog's scanned commit (none for our own repo)
     expect(r).toMatchObject({ ok: true, newVersion: '2.0.0' });
     expect(versions['local-plugin']).toBe('2.0.0');
   });

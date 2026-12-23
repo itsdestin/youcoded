@@ -5,7 +5,7 @@ import { useVoiceInput } from '../../hooks/useVoiceInput';
 /** Dictation into the draft, and the hold-Space walkie-talkie that drives it. The draft stays the one source of truth. */
 export function useComposerVoice({ setText, textRef, inputRef, recordingRef }: {
   setText: (update: React.SetStateAction<string>) => void;
-  textRef: React.RefObject<string>;
+  textRef: React.MutableRefObject<string>;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   /** True while a recording holds the microphone. A ref: the recorder is set up after this hook. */
   recordingRef?: React.RefObject<boolean>;
@@ -35,7 +35,20 @@ export function useComposerVoice({ setText, textRef, inputRef, recordingRef }: {
       });
     },
   });
+  // Dictation that ends without a `final` (an error, the give-up clock, a failed stop) leaves grey words behind:
+  // they become ordinary text, or each keystroke would add another copy of them to the draft.
+  useEffect(() => {
+    if (voice.phase !== 'idle' || !voiceTail) return;
+    setText((prev) => prev + voiceTail);
+    setVoiceTail('');
+  }, [voice.phase, voiceTail, setText]);
+  // Also read by `send`, which cannot depend on the phase without rebuilding on every partial.
+  const voicePhaseRef = useRef(voice.phase);
+  voicePhaseRef.current = voice.phase;
   const startVoice = useCallback(() => {
+    // While the last words are still on their way, the box (grey words included) must not become the new base:
+    // the final result would be added on top of them.
+    if (voicePhaseRef.current !== 'idle') return;
     // The textarea is the truth here, not React state: a keystroke from a
     // fraction of a second ago may not have reached state yet. (There is no
     // space to take back — a space bar held for the walkie-talkie never types
@@ -79,12 +92,30 @@ export function useComposerVoice({ setText, textRef, inputRef, recordingRef }: {
   voiceListeningRef.current = voiceListening;
   const voiceStopRef = useRef(voice.stop);
   voiceStopRef.current = voice.stop;
-  // Read by `send`, which cannot depend on them without rebuilding on every
-  // partial — the same reason voiceListeningRef exists.
-  const voicePhaseRef = useRef(voice.phase);
-  voicePhaseRef.current = voice.phase;
+  // Read by `send`, for the same reason voiceListeningRef exists.
   const voiceCancelRef = useRef(voice.cancel);
   voiceCancelRef.current = voice.cancel;
+
+  // Writes held back while the last words are on their way.
+  const afterWords = useRef<Array<() => void>>([]);
+  useEffect(() => { if (voice.phase === 'idle' && !voiceTail) afterWords.current.splice(0).forEach((write) => write()); }, [voice.phase, voiceTail]);
+  /** Another chat: a held write belongs to the one left behind. */
+  const dropHeldWrites = useCallback(() => { afterWords.current = []; }, []);
+
+  /** Everything else that writes to the box goes through here: dictation replaces whatever follows where it began.
+   *  While listening it ends, keeping the words shown (grey ones too), as typing does. Once the mic has stopped, the
+   *  write waits instead: cancelling then would throw away the last pass, which can be everything said. */
+  const endDictation = useCallback((write: () => void) => {
+    if (voicePhaseRef.current === 'finishing') { afterWords.current.push(write); return; }
+    if (voicePhaseRef.current !== 'idle') {
+      void voiceCancelRef.current();
+      const shown = inputRef.current?.value ?? textRef.current;
+      setVoiceTail('');
+      setText(shown);
+      textRef.current = shown; // the write appends to it in this same tick
+    }
+    write();
+  }, [setText, inputRef, textRef]);
 
   // Let go of the walkie-talkie, whatever the reason.
   //
@@ -153,6 +184,6 @@ export function useComposerVoice({ setText, textRef, inputRef, recordingRef }: {
 
   return {
     voice, voiceTail, setVoiceTail, voiceBaseRef, startVoice, voiceListening, voiceListeningRef, voiceStopRef, voicePhaseRef, voiceCancelRef,
-    releaseSpaceHold, holdingSpace, onSpaceKeyDown, onOtherKeyDown, onSpaceKeyUp,
+    releaseSpaceHold, holdingSpace, onSpaceKeyDown, onOtherKeyDown, onSpaceKeyUp, endDictation, dropHeldWrites,
   };
 }

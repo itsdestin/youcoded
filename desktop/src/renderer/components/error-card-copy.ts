@@ -3,6 +3,8 @@
 // sentence names only what main KNOWS (provider-failure.ts); an 'unknown' error
 // keeps the provider's own words.
 
+import { splitEngineOutput } from '../../shared/engine-output';
+
 /** What the card offers, in display order (Try again last, at the right). */
 export type ErrorCardAction = 'open-settings' | 'add-credit' | 'billing' | 'switch-model' | 'summarise' | 'report-bug' | 'restart-engine' | 'try-again';
 
@@ -46,7 +48,14 @@ export function billingUrl(providerType: string | null | undefined): string | nu
  * The card for a native error with a known kind. Null when there is no kind (an
  * older host) or the card already handles the code itself.
  */
-export function errorCardCopy(kind: string | null | undefined, code: string | null | undefined, message: string, providerType: string | null | undefined): ErrorCardCopy | null {
+export function errorCardCopy(kind: string | null | undefined, code: string | null | undefined, message: string, providerType: string | null | undefined, modelChanged = false): ErrorCardCopy | null {
+  const card = cardFor(kind, code, message, providerType);
+  // Cards with no Try again omit it because the same request would fail again; a different model is not that request.
+  if (card && modelChanged && !card.actions.includes('try-again')) return { ...card, actions: [...card.actions, 'try-again'] };
+  return card;
+}
+
+function cardFor(kind: string | null | undefined, code: string | null | undefined, message: string, providerType: string | null | undefined): ErrorCardCopy | null {
   if (!kind) return null;
   // These have their own cards.
   if (code && (code.startsWith('openrouter-') || code.startsWith('chatgpt-'))) return null;
@@ -73,7 +82,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
       const line = code === 'local-unreachable' ? `${localDown(providerType)}.`
         : code === 'overloaded' ? `${who} is overloaded right now.`
         : code === 'rate-limited' ? `${who} is limiting how fast requests can be sent right now.`
-        : code === 'network' ? `Couldn't reach ${whoMid}. Check your internet connection.`
+        // No "check your internet": the app just did, and an offline computer gets its own card.
+        : code === 'network' ? `Couldn't reach ${whoMid}.`
         : code === 'provider-timeout' || code === 'upstream-error' ? `${who} didn't finish answering.`
         : code === 'garbled-response' ? `${who} sent back a reply the app couldn't read.`
         : `${who} had a problem on its side.`;
@@ -101,7 +111,7 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
         : code === 'not-gguf' ? "This file isn't a valid model file."
         : code === 'damaged' ? 'This model file looks damaged or incomplete.'
         : code === 'unsupported' ? "The local engine can't load this model."
-        : code === 'out-of-memory' ? "There isn't enough memory to load this model."
+        : code === 'out-of-memory' ? "There isn't enough memory to load this model. A shorter context length in its settings (Assistant settings → Local models) often helps."
         : "The model couldn't be loaded.";
       if (code === 'unknown-load-failure') return { line: words || line, details: null, actions: ['switch-model', 'report-bug', 'try-again'] };
       return plain(line, code === 'out-of-memory' || code === 'drive-away' ? ['switch-model', 'try-again'] : ['switch-model']);
@@ -116,7 +126,10 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
       return plain(`${who} refused this request under its content rules. Rewording it may help.`, ['switch-model']);
     default:
       // Unknown: the provider's words ARE the line, never a guessed cause.
-      return { line: words || 'The model request failed.', details: null, actions: ['report-bug', 'try-again'] };
+    {
+      const engine = splitEngineOutput(words);
+      return { line: engine.line || 'The model request failed.', details: engine.output, actions: ['report-bug', 'try-again'] };
+    }
   }
 }
 

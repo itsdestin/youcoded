@@ -134,8 +134,6 @@ export function createUpdatePromptTracker(manager: Pick<CloseRequestManager, 'dr
   let shownIn: number | null = null;
   return {
     shownIn(windowId: number): void { shownIn = windowId; },
-    /** The window showing the prompt, so a quit takes it down there. */
-    where(): number | null { return shownIn; },
     forget(windowId: number): void {
       if (shownIn !== windowId) return;
       shownIn = null;

@@ -9,6 +9,10 @@ export const MARKETPLACE: readonly ScreenEntry[] = [
   { ...mp('marketplace/refresh-failed', 'view', 'error-state'), params: { mpRefresh: 'fail' }, mark: 'marketplace/skills', waitMs: 2500 },
   { ...mp('marketplace/skills#counts-failed', 'view', 'error-state'), params: { statsFail: '1' } },
   mp('marketplace/search', 'view'),
+  mp('marketplace/pages', 'view'),
+  { ...mp('marketplace/pages#none', 'view'), params: { pagesMarket: 'none' }, mark: 'marketplace' },
+  { ...mp('marketplace/pages#phone', 'view', 'narrow'), viewport: { width: 390, height: 844 } },
+  mp('marketplace/pages/detail', 'dialog'),
   mp('marketplace/detail', 'dialog'),
   { ...mp('marketplace/skills#account-menu', 'view'), params: { signedIn: '1' }, open: ['Signed in as @you'] },
   // One screen per kind of detail page.
