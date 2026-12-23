@@ -514,7 +514,7 @@ export default function MarketplaceScreen({
       )}
 
       <div className="px-3 sm:px-4 mt-2">
-        <MarketplaceFilterBar value={filter} onChange={setFilter} pagesTab={withPages ? {
+        <MarketplaceFilterBar value={filter} onChange={setFilter} countsUnknown={!!registryState} pagesTab={withPages ? {
           active: onPages, icon: <PagesIcon className="w-4 h-4" />, onPick: () => setOnPages(true), onLeave: () => setOnPages(false),
           count: pages.browse.kind === 'ready' && pages.browse.pages ? pages.browse.pages.length : null,
         } : undefined} />

@@ -268,6 +268,7 @@ function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
           {posting ? 'Posting…' : 'Post'}
         </Button>
       </InputGroup>
+      <p className="text-2xs text-fg-muted">Comments are public under your name and can’t be removed one by one.</p>
       {commentNote && (
         commentNote.kind === 'error'
           ? <FieldError as="p">{commentNote.text}</FieldError>

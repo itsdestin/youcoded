@@ -62,7 +62,7 @@ export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketpla
           onSendInput={onSendInput}
           onRunCommand={onRunCommand}
           onOpenMarketplace={onOpenMarketplace}
-          onPublishTheme={(slug) => { setOpen(false); onPublishTheme?.(slug); }}
+          onPublishTheme={onPublishTheme}
           showInfo={showInfo}
         />
       </Dialog>

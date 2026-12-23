@@ -838,6 +838,25 @@ describe('App: screens open, close and take Escape one at a time', () => {
     expect(settingsOpen()).toBe(false);
   });
 
+  it('publishing a theme opens over Appearance, and closing it goes back there', async () => {
+    await mount(1, (claude) => {
+      const list = claude.theme.list;
+      claude.theme = new Proxy(claude.theme, { get: (t: any, k: string) => (k === 'list' ? list : t[k]) });
+    });
+    const settingsOpen = () => !!$('.settings-drawer')?.parentElement?.classList.contains('translate-x-0');
+    await click(button('Settings'), 'settings');
+    await click(button(/^Appearance/), 'appearance row');
+    const share = $$('button, [role="button"]').find((b) => /publish|share/i.test(b.getAttribute('aria-label') ?? b.getAttribute('title') ?? ''));
+    await click(share, 'share theme');
+    await app.wait(500);
+    const titles = () => dialogs().map((d) => d.getAttribute('aria-label'));
+    expect(titles().some((t) => t?.startsWith('Publish:'))).toBe(true);
+    expect(settingsOpen()).toBe(true);
+    await escape();
+    expect(titles()).toEqual(['Appearance']);
+    expect(settingsOpen()).toBe(true);
+  });
+
   it('update, marketplace, settings and a popup over settings; Escape never reaches the assistant while one is open', async () => {
     await mount(2);
     const [a] = app.sessionIds;

@@ -2719,7 +2719,8 @@ function AppInner() {
         // Settings → Specialists needs the chat's folder to list that project's own specialists.
         activeSessionCwd={sessionId ? artifactState.sessionCwd[sessionId] : undefined}
         onOpenThemeMarketplace={() => { setSettingsOpen(false); openMarketplace('themes'); }}
-        onPublishTheme={(slug) => { setSettingsOpen(false); setPublishThemeSlug(slug); }}
+        // Opens on top: closing the publish window returns to Appearance.
+        onPublishTheme={(slug) => setPublishThemeSlug(slug)}
         // Assistant settings → Claude Code → opens the /config prefs popup.
         onOpenClaudePreferences={() => { setSettingsOpen(false); setPreferencesOpen(true); }}
         syncAutoOpen={syncAutoOpen}
