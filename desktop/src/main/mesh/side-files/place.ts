@@ -273,6 +273,15 @@ export async function markNotKept(c: ChatPlace, recorded: string, device: string
   if ((await newestOwn(c, recorded, device))?.endsWith(`-${NOT_KEPT}`)) return;
   await marker(c, `${attachmentFolder(recorded)}/${Date.now().toString(36)}-${device.slice(0, 8)}-${NOT_KEPT}/${attachmentName(recorded)}`);
 }
+/** Remove every kept copy of one attached path from this chat, leaving markers. For files that should never have been kept. */
+export async function dropAll(c: ChatPlace, folder: string): Promise<void> {
+  for (const v of await entries(path.join(c.mirror, folder))) {
+    const [when, by, content] = v.name.split('-'); if (content === NOT_KEPT) continue;
+    for (const f of await entries(path.join(c.mirror, folder, v.name))) await marker(c, `${folder}/${when}-${by}-${NOT_KEPT}/${f.name}`);
+    // DESTRUCTIVE-OK(private-copy): a copy of a file that holds keys or sign-ins, which the app never keeps; the person's own file is not touched
+    await fsp.rm(path.join(c.mirror, folder, v.name), { recursive: true, force: true });
+  }
+}
 /** Give up one kept copy whose original still holds the same content, leaving its marker at the same moment in the version order. Answers the bytes freed. */
 export async function dropCopy(c: ChatPlace, key: string, original: string): Promise<number> {
   const copy = path.join(c.mirror, key);

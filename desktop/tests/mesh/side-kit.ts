@@ -62,3 +62,9 @@ export async function stateOf(s: { noted(chat: string): Promise<{ owes?: string[
   const lacks = !!n && (!!n.owes?.length || n.missing.files > 0 || !!n.unread);
   return { state: lacks ? 'missing' : 'here', from: lacks ? n.owes?.[0] ?? n.from : null, diskLow: !!n?.diskLow };
 }
+
+/** Let the clock move on by `ms`: two versions of a file are told apart by when they were kept. */
+export async function clockPasses(ms = 1): Promise<void> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) await new Promise<void>((r) => setImmediate(r));
+}

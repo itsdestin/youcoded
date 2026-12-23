@@ -518,6 +518,12 @@ describe('SessionManager', () => {
     expect(args).not.toContain('--add-dir');
   });
 
+  it('a folder whose path means something in a rule gets none: Claude Code then asks', () => {
+    manager.createSession({ name: 'att', cwd: tmpDir, skipPermissions: false, readDirs: ['/home/u/(x)/att', '/home/u/[x]/att', '/home/u/a*/att', "/home/u/it's/att"] });
+    const args: string[] = mockWorker.send.mock.calls[0][0].args;
+    expect(args.filter((a) => a.startsWith('Read('))).toEqual([]);
+  });
+
   it('attaches the SendUserLink MCP server to every Claude Code session', () => {
     manager.createSession({ name: 'mcp', cwd: tmpDir, skipPermissions: false });
     const args: string[] = mockWorker.send.mock.calls[0][0].args;

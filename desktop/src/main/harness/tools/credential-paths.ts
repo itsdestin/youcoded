@@ -200,6 +200,9 @@ const COPY_ENDING = /(?:[.](?:bak|backup|old|orig|save|swp|tmp|copy|\d+)|~)$/i;
 
 /** True when a phone must be refused this file; same arguments as isPrivatePath. */
 export function isPhoneDeniedPath(canonical: string, home: string): boolean {
+  // WHY: a kept copy of an attached file cannot start with a dot (mesh side-files/list.ts), so `.env` is kept as `_env`
+  const kept = /\/mesh\/side\/files\/[0-9a-f]{40}\/att\/(?:[^/]+\/){2}_([^/]*)$/.exec(canonical);
+  if (kept && isPhoneDeniedPath(`${home.replace(/\/$/, '')}/.${kept[1]}`, home)) return true;
   const original = canonical.split('/').map((seg) => seg.replace(COPY_ENDING, '') || seg).join('/');
   if (original !== canonical && isPhoneDeniedPath(original, home)) return true;
   if (isPrivatePath(canonical, home)) return true;

@@ -18,11 +18,11 @@ import { splitChatId } from '../transcript-place';
 import { writeFileDurable } from '../fs-durable';
 import type { ChatRoot } from '../chat-feed';
 import { realClock, type Clock } from '../replicator/ctx';
-import { listSide, entries, isRewritable, validKey, exists, attachmentFolder, attachmentName, safeFolder, NOT_KEPT, keepsAttachmentsIn, type SideList } from './list';
+import { listSide, entries, isRewritable, validKey, exists, attachmentFolder, attachmentName, safeFolder, NOT_KEPT, keepsAttachmentsIn, isPrivateAttachment, isPrivateCopyName, isLastingFile, type SideList } from './list';
 import { MAX_UPLOAD_BYTES } from '../../../shared/upload-limits';
 import { packBundle, readListing, unpackEach, type Listed } from './bundle';
 import { fetchBundle, DISK_MARGIN, type BundleFailure } from './transfer';
-import { arrive, capture, place, keepCopy, alreadyKept, markNotKept, dropCopy, mirrorList, shaOf, statOrNull, type ChatPlace, type Guard, type Recs, type Where, type Winner } from './place';
+import { arrive, capture, place, keepCopy, alreadyKept, markNotKept, dropCopy, dropAll, mirrorList, shaOf, statOrNull, type ChatPlace, type Guard, type Recs, type Where, type Winner } from './place';
 import { claudeRunsOutside } from './running';
 import { Lineage, versionOfFile } from './lineage';
 
@@ -34,7 +34,8 @@ const SOON_MS = 2_000;
 const STARTING_MS = 60_000;
 /** Copies of this device's own files stop while less than this is free (a tenth of a small disk). */
 const KEEP_FREE = 20 * 1024 * 1024 * 1024;
-/** Most one chat's attached files may take here when sent from here. Past it, the oldest copies whose original is still where it was are given up first. */
+/** What one chat's attached files aim to take here. Past it (or past the share below) the oldest copies whose original is still in a lasting place are given up; a copy that is
+ *  the only lasting one stays, and a new file is still kept while the disk has its usual free room. */
 const ATTACHMENTS_PER_CHAT = 500 * 1024 * 1024;
 /** All chats' attached files together: a tenth of the room there would be without them. */
 const ATTACHMENT_SHARE = 10;
@@ -61,6 +62,10 @@ export interface SideFilesOptions {
   log?: (event: string, fields?: Record<string, string | number>) => void;
   /** Test seams. */
   clock?: Clock; pauseMs?: number; client?: Partial<ClientOptions>; freeBytes?: (near: string) => Promise<number>; beforeWrite?: (dest: string) => unknown;
+  /** test seam: what counts as a lasting place (made-up homes are in the temporary folder) */
+  lasting?: (file: string) => Promise<boolean>;
+  /** test seam: the two aims for attached files, in bytes (made-up files cannot fill a disk's share) */
+  aims?: { chat: number; all: number };
   /** test seam: a disk that can neither share blocks nor link */
   copiesOnly?: boolean;
 }
@@ -140,6 +145,7 @@ export class SideFiles {
 
   /** Begin looking by itself: now, every few minutes, and shortly after a chat changes (`changed`). */
   async start(): Promise<void> {
+    await this.#dropPrivate().catch((e) => this.#failed('side-private-cleanup-failed', e));
     // bundles this device prepared before it stopped are made again if asked; half downloads older than a week are not coming back
     await fsp.rm(path.join(this.#o.dir, 'out'), { recursive: true, force: true });
     const incoming = path.join(this.#o.dir, 'in');
@@ -197,38 +203,75 @@ export class SideFiles {
   starting(chat: string): void { this.#starting.set(chat, this.#now() + STARTING_MS); }
   /** A message with attached files was sent in this chat: copy them into the Mesh's folder now, before the temp folder is swept. They travel like the chat's other side files. */
   async attach(chat: string, paths: string[]): Promise<void> {
-    await this.#withChat(chat, async () => {
-      await fsp.mkdir(this.#o.dir, { recursive: true, mode: 0o700 });
-      if (await this.#lowDisk()) { this.#o.log?.('side-disk-low'); return; }
-      let not = 0;
-      const here = this.#chat(chat); const note = await this.#note(chat) ?? this.#fresh(chat);
-      const inChat = await this.#attachedBytes([this.#mirror(chat)]);
-      const root = path.join(this.#o.dir, 'files');
-      let inAll = await this.#attachedBytes((await entries(root)).map((e) => path.join(root, e.name)));
-      let ofChat = inChat;
-      const free = await (this.#o.freeBytes ?? freeBytesNear)(this.#o.dir).catch(() => Number.POSITIVE_INFINITY /* benign: unreadable: the per-chat limit still holds */);
-      const all = (free + inAll) / ATTACHMENT_SHARE;
-      for (const p of paths) {
-        const size = await fsp.stat(p).then((st) => st.size, () => -1 /* benign: gone: nothing to keep */);
-        if (size < 0) { not++; continue; }
-        // WHY only against this device's newest version: content attached again after something else is a new version, or that message would open the other one
-        if (await alreadyKept(here, p, this.#o.self).catch(() => false /* benign: unreadable: tried as new */)) continue;
-        const fits = (): boolean => ofChat + size <= ATTACHMENTS_PER_CHAT && inAll + size <= all;
-        // oldest first; only copies of files that are still where they were
-        for (const [key, original] of Object.entries(note.attached ?? {}).sort((a, b) => parseInt(a[0].split('/')[2], 36) - parseInt(b[0].split('/')[2], 36))) {
-          if (fits() || size > MAX_UPLOAD_BYTES) break;
-          if (original === p) continue;
-          const freed = await dropCopy(here, key, original).catch(() => 0 /* benign: not readable: it stays */);
-          if (freed) { delete note.attached![key]; delete note.seen[key]; ofChat -= freed; inAll -= freed; }
-        }
-        const key = fits() ? await keepCopy(here, p, this.#o.self, MAX_UPLOAD_BYTES).catch(() => null /* benign: counted and logged below; the send went on */) : null;
-        if (key === null) { not++; await markNotKept(here, p, this.#o.self).catch(() => undefined /* benign: then an older version may be offered */); }
-        else { (note.attached ??= {})[key] = p; ofChat += size; inAll += size; }
-      }
-      await this.#save(note);
-      if (not) this.#o.log?.('side-attachment-not-kept', { files: not });
-    });
+    await fsp.mkdir(this.#o.dir, { recursive: true, mode: 0o700 });
+    let not = 0;
+    const here = this.#chat(chat);
+    for (const p of paths) {
+      const size = await fsp.stat(p).then((st) => st.size, () => -1 /* benign: gone: nothing to keep */);
+      if (size < 0) { not++; continue; }
+      const refused = await isPrivateAttachment(p);
+      // WHY only against this device's newest version: content attached again after something else is a new version, or that message would open the other one
+      if (!refused && await this.#withChat(chat, () => alreadyKept(here, p, this.#o.self).catch(() => false /* benign: unreadable: tried as new */))) continue;
+      // WHY outside this chat's turn: room may be taken from other chats, each in its own turn
+      const room = !refused && size <= MAX_UPLOAD_BYTES && await this.#makeRoom(chat, p, size);
+      await this.#withChat(chat, async () => {
+        const key = room ? await keepCopy(here, p, this.#o.self, MAX_UPLOAD_BYTES).catch(() => null /* benign: counted and logged below; the send went on */) : null;
+        if (key === null) { if (refused) await dropAll(here, attachmentFolder(p)); else not++; await markNotKept(here, p, this.#o.self).catch(() => undefined /* benign: then an older version may be offered */); return; }
+        const note = await this.#note(chat) ?? this.#fresh(chat);
+        (note.attached ??= {})[key] = p;
+        await this.#save(note);
+      });
+    }
+    if (not) this.#o.log?.('side-attachment-not-kept', { files: not });
     this.changed(chat);
+  }
+  /** Give up old copies that are not needed until `size` more fits this chat's and all chats' aims. True when the disk has room for it either way. */
+  async #makeRoom(chat: string, incoming: string, size: number): Promise<boolean> {
+    const root = path.join(this.#o.dir, 'files');
+    const free = await (this.#o.freeBytes ?? freeBytesNear)(this.#o.dir).catch(() => Number.POSITIVE_INFINITY /* benign: unreadable: a full disk still fails the write */);
+    let ofChat = await this.#attachedBytes([this.#mirror(chat)]);
+    let inAll = await this.#attachedBytes((await entries(root)).map((e) => path.join(root, e.name)));
+    const all = this.#o.aims?.all ?? (free + inAll) / ATTACHMENT_SHARE;
+    const perChat = this.#o.aims?.chat ?? ATTACHMENTS_PER_CHAT;
+    let freed = 0;
+    // this chat's own first for its aim, then any chat's for the share of the disk; oldest first
+    for (const [over, chats] of [[() => ofChat + size > perChat, async () => [chat]], [() => inAll + size > all, () => this.#notedChats()]] as const) {
+      if (!over()) continue;
+      const kept: Array<{ chat: string; key: string; original: string }> = [];
+      for (const c of await chats()) for (const [key, original] of Object.entries((await this.#note(c))?.attached ?? {})) kept.push({ chat: c, key, original });
+      const when = (k: string): number => parseInt(k.split('/')[2], 36);
+      for (const k of kept.sort((a, b) => when(a.key) - when(b.key))) {
+        if (!over()) break;
+        if (k.original === incoming || !(await (this.#o.lasting ?? isLastingFile)(k.original))) continue;
+        await this.#withChat(k.chat, async () => {
+          const bytes = await dropCopy(this.#chat(k.chat), k.key, k.original).catch(() => 0 /* benign: not readable: it stays */);
+          const note = bytes ? await this.#note(k.chat) : null; if (!note) return;
+          delete note.attached?.[k.key]; delete note.seen[k.key]; await this.#save(note);
+          freed += bytes; inAll -= bytes; if (k.chat === chat) ofChat -= bytes;
+        });
+      }
+    }
+    return free + freed - size >= await this.#keepFree();
+  }
+  async #notedChats(): Promise<string[]> {
+    const dir = path.join(this.#o.dir, 'notes'); const out: string[] = [];
+    for (const e of await entries(dir)) {
+      const chat = await fsp.readFile(path.join(dir, e.name), 'utf8').then((s) => (JSON.parse(s) as Note).chat).catch(() => null /* benign: unreadable */);
+      if (typeof chat === 'string') out.push(chat);
+    }
+    return out;
+  }
+  /** Copies of private files kept before they were refused: judged by name, and by where the original was when that is noted. */
+  async #dropPrivate(): Promise<void> {
+    const root = path.join(this.#o.dir, 'files');
+    for (const chat of await this.#notedChats()) await this.#withChat(chat, async () => {
+      const originals = Object.values((await this.#note(chat))?.attached ?? {});
+      for (const p of originals) if (await isPrivateAttachment(p)) await dropAll(this.#chat(chat), attachmentFolder(p));
+    });
+    for (const c of await entries(root)) for (const a of await entries(path.join(root, c.name, 'att'))) for (const v of await entries(path.join(root, c.name, 'att', a.name))) {
+      // DESTRUCTIVE-OK(private-copy): the Mesh's own copy under a private file's name; never the person's file
+      if (!v.name.endsWith(`-${NOT_KEPT}`) && (await entries(path.join(root, c.name, 'att', a.name, v.name))).some((f) => isPrivateCopyName(f.name))) await fsp.rm(path.join(root, c.name, 'att', a.name, v.name), { recursive: true, force: true });
+    }
   }
   async #attachedBytes(mirrors: string[]): Promise<number> {
     let total = 0;
@@ -241,6 +284,8 @@ export class SideFiles {
    *  `at`: the message's time: the version attached then. Null when there is none here, or that version was not kept.
    *  `waitMs`: while the chat's files are being fetched, wait this long for that version; `'arriving'` when they still are. */
   async attachment(recorded: string, o: { chats?: string[]; at?: number; waitMs?: number } = {}): Promise<string | null> {
+    // judged again on the recorded name: the copy may come from a device that did not judge it
+    if (await isPrivateAttachment(recorded)) return null;
     const coming = o.waitMs === undefined ? [] : (o.chats ?? []).flatMap((c) => this.#arriving.get(c) ?? []);
     if (coming.length) {
       const now = await this.#pick(recorded, o);
@@ -265,9 +310,11 @@ export class SideFiles {
     }
     // a marker sorts before a real copy of the same moment
     found.sort((a, b) => a.at - b.at || Number(a.kept) - Number(b.kept));
-    // the last one attached before the message was recorded (a few seconds later is still that message's), else the first after it
-    const before = o.at === undefined ? found : found.filter((v) => v.at <= o.at! + 10_000);
-    return before.at(-1) ?? found[0];
+    if (o.at === undefined) return found.at(-1);
+    // of those attached before the message was recorded (a few seconds later is still that message's), the nearest to it: the same path sent twice in a moment has two
+    const near = (v: { at: number }): number => Math.abs(v.at - o.at!);
+    const before = found.filter((v) => v.at <= o.at! + 10_000);
+    return before.length ? before.reduce((best, v) => (near(v) <= near(best) ? v : best)) : found[0];
   }
   /** Where the files attached to this chat are kept: the one folder the assistant may read without asking. */
   attachmentDir(chat: string): string { return path.join(this.#mirror(chat), 'att'); }
@@ -293,7 +340,7 @@ export class SideFiles {
     const listing = await readListing(listed.file); await fsp.rm(listed.file, { force: true });
     const local = await mirrorList(here.mirror, id.runtime);
     // an attached file never changes under its key, so one that is here at its size is the same
-    const needed = listing.items.filter((i) => i.key.startsWith('att/') && validKey(id.runtime, i.key) && i.size <= FILE_MAX && local.get(i.key)?.size !== i.size);
+    const needed = listing.items.filter((i) => i.key.startsWith('att/') && validKey(id.runtime, i.key) && !isPrivateCopyName(i.key.split('/')[3]) && i.size <= FILE_MAX && local.get(i.key)?.size !== i.size);
     for (let at = 0; at < needed.length && !signal.aborted; at += MAX_SIDE_WANTS) {
       // (one attached file is at most 25 MB; a batch is kept to a few so it stays near the usual size)
       const batch = needed.slice(at, at + MAX_SIDE_WANTS); let size = 0; let n = 0;
@@ -505,7 +552,7 @@ export class SideFiles {
       const listed = await ask();
       if (!listed.ok) return fail(listed.reason);
       const listing = await readListing(listed.file); await fsp.rm(listed.file, { force: true });
-      const items = listing.items.filter((i) => validKey(id.runtime, i.key));
+      const items = listing.items.filter((i) => validKey(id.runtime, i.key) && !(i.key.startsWith('att/') && isPrivateCopyName(i.key.split('/')[3])));
       const local: SideList = await mirrorList(here.mirror, id.runtime);
       // up to date: taken before, unchanged there since, and still here
       const has = (i: Listed): boolean => { const s = note.seen[i.key]; return !!s && s[0] === i.size && s[1] === i.mtimeMs && local.has(i.key); };
