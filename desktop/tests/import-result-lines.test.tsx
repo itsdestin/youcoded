@@ -73,6 +73,20 @@ describe('dragging files onto the Files view', () => {
   });
 });
 
+describe('a folder dragged onto the Files view', () => {
+  it('is turned down in plain words, not with an error code', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setup([], async () => ({ ok: false, error: 'ENOTFILE', detail: '/home/u/photos' }));
+    (window as any).claude.dialog.pathForFile = (f: File) => `/home/u/${f.name}`;
+    render(<Harness />);
+    await screen.findByRole('button', { name: '+ Add file' });
+    fireEvent.drop(document.querySelector('[data-file-drop]')!, { dataTransfer: { types: ['Files'], files: [new File([], 'photos')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
+    expect(await screen.findByText('photos wasn’t added. Only files can be added here, not folders.')).toBeTruthy();
+    expect(screen.queryByText(/ENOTFILE/)).toBeNull();
+  });
+});
+
 describe('drops the Files view leaves alone', () => {
   const data = () => ({ types: ['Files'], files: [new File(['x'], 'a.png')] });
   const area = async () => { render(<Harness />); await screen.findByRole('button', { name: '+ Add file' }); return document.querySelector('[data-file-drop]')!; };
