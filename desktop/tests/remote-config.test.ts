@@ -252,6 +252,22 @@ describe('RemoteConfig', () => {
       expect(spawnMock.mock.calls[1]).toEqual(['/usr/bin/pkexec', ['/usr/bin/snap', 'run', 'tailscale', 'up']]);
     });
 
+    it('a password box nobody answers is not a sign-in', async () => {
+      platform('linux');
+      const waiting: any = new EventEmitter();
+      waiting.stdout = new EventEmitter();
+      waiting.stderr = new EventEmitter();
+      spawnMock.mockImplementationOnce(() => run(1, DENIED)).mockImplementationOnce(() => waiting);
+      const { RemoteConfig } = await import('../src/main/remote-config');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const answer = RemoteConfig.startTailscaleAuth();
+        await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(await answer).toEqual({ url: null, error: "Tailscale couldn't sign in.", details: '' });
+      } finally { vi.useRealTimers(); }
+    });
+
     it('a refused password reads as one sentence, never an exit code', async () => {
       platform('linux');
       spawnMock
