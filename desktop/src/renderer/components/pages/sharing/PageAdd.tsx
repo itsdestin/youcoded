@@ -15,6 +15,7 @@ import type { InspectAnswer, InspectRequestSource } from '../../../../shared/pag
 import { AddConfirm, AddPaste, AddPopupD1 } from './ShareDesignsR2';
 import { pageShareBridge } from './use-page-share';
 import { refreshPages } from '../use-pages';
+import { askForPagesTab } from '../../marketplace/MarketplacePages';
 
 type Inspected = Extract<InspectAnswer, { ok: true }>;
 type Step = 'menu' | 'paste' | 'confirm' | 'listing';
@@ -61,7 +62,7 @@ function pickFile(): Promise<File | null> {
  *  marketplace; the third is Import. */
 /** `start`: open straight on a marketplace listing (the listing page's Install / Create your own) instead of the three-row menu.
  *  It looks the listing up, then shows the same "Add <name>" popup Import shows; `own` adds it as the person's own copy. */
-export function AddFlow({ onClose, onCreate, screens, start, layer }: { onClose: () => void; onCreate: () => void; screens: { menu: string; paste: string; confirm: string }; start?: { listingId: string; own?: boolean }; layer?: 2 | 3 }) {
+export function AddFlow({ onClose, onCreate, onAdded, screens, start, layer }: { onAdded?: (name: string) => void; onClose: () => void; onCreate: () => void; screens: { menu: string; paste: string; confirm: string }; start?: { listingId: string; own?: boolean }; layer?: 2 | 3 }) {
   const dispatch = useArtifactDispatch();
   const b = pageShareBridge();
   const [step, setStep] = useState<Step>(start ? 'listing' : 'menu');
@@ -124,6 +125,7 @@ export function AddFlow({ onClose, onCreate, screens, start, layer }: { onClose:
       if (!r.ok) { fail(r.code, r.message, () => { void add(); }); return; }
       // WHY refresh then close: the new page must be in the list behind this popup the moment it goes.
       await refreshPages();
+      onAdded?.(insp.name);
       onClose();
     } catch {
       setError({ message: 'Could not add this page. Try again.', again: () => { void add(); } });
@@ -135,6 +137,7 @@ export function AddFlow({ onClose, onCreate, screens, start, layer }: { onClose:
     onClose();
     dispatch({ type: 'PAGE_CLOSED' });
     dispatch({ type: 'PAGES_VIEW_CLOSED' });
+    askForPagesTab();
     window.dispatchEvent(new Event(OPEN_MARKETPLACE_EVENT));
   };
 
