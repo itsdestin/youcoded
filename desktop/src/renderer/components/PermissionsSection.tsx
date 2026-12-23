@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useEscClose } from '../hooks/use-esc-close';
 import {
   Button,
   Callout,
@@ -342,6 +343,8 @@ function FolderCard({
   // Always collapsed on arrival, so the screen's height does not depend on how much was approved.
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  // Escape cancels the question, not the whole popup.
+  useEscClose(confirming, () => setConfirming(false));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
@@ -418,12 +421,7 @@ function FolderCard({
                   Revoke all {count}
                 </Button>
               ) : (
-                <div
-                  className={`${CARD_LEVEL_2} space-y-2 p-2.5`}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setConfirming(false);
-                  }}
-                >
+                <div className={`${CARD_LEVEL_2} space-y-2 p-2.5`}>
                   <p className="text-2xs text-fg-dim leading-relaxed">
                     {`Revoke all ${count} for ${label}? You'll be asked again the next time any of them comes up.`}
                   </p>
@@ -510,6 +508,8 @@ function RuleRow({
   onChanged: () => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
+  // Escape cancels the question, not the whole popup.
+  useEscClose(confirming, () => setConfirming(false));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
@@ -578,12 +578,7 @@ function RuleRow({
       />
 
       {confirming && (
-        <div
-          className={`${CARD_LEVEL_2} mt-1.5 space-y-2 p-2.5`}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setConfirming(false);
-          }}
-        >
+        <div className={`${CARD_LEVEL_2} mt-1.5 space-y-2 p-2.5`}>
           <p className="text-2xs text-fg-dim leading-relaxed">
             {"You'll be asked the next time this comes up."}
           </p>
