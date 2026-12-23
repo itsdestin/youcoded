@@ -9,7 +9,7 @@ export const EXIT_PLAN_TOOL = 'ExitPlanMode';
 
 const inputSchema = z.object({ plan: z.string().min(1) }).strict();
 
-export const ExitPlanModeTool: NativeTool<z.infer<typeof inputSchema>> = {
+const ExitPlanModeTool: NativeTool<z.infer<typeof inputSchema>> = {
   name: EXIT_PLAN_TOOL,
   // This text is how the model learns it is planning; the refusals themselves are the permission engine's.
   description:
