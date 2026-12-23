@@ -842,6 +842,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               // Wait for the pop-up to actually close before typing: text sent
               // while it is still closing would land in it.
               void waitForMessageBox(sessionId).then((cleared) => {
+                // WHY: send() takes whatever chat the box shows, with the check skipped; another chat's draft is not this press.
+                if (activeSessionRef.current !== sessionId) return;
                 if (cleared) sendRef.current(true);
                 else onToast?.("Claude Code didn't close it — switch to terminal view to answer it. Your message is still here.");
               });
