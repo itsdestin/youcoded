@@ -70,6 +70,38 @@ describe('PdfView', () => {
   });
 });
 
+describe('PdfView visibility', () => {
+  it('draws a page from the newest entry when the watcher delivers a batch', async () => {
+    PAGES = 1;
+    (globalThis as any).IntersectionObserver = class {
+      constructor(private cb: (e: Array<{ isIntersecting: boolean }>) => void) {}
+      observe() { queueMicrotask(() => this.cb([{ isIntersecting: false }, { isIntersecting: true }])); }
+      disconnect() {}
+    };
+    const { PdfView } = await import('../src/renderer/components/artifact-views/PdfView');
+    render(<PdfView {...({ path: 'a.pdf', absolutePath: '/p/a.pdf', content: null, isEditable: false } as any)} />);
+    await vi.waitFor(() => expect(renders[1]?.mock.calls.length).toBe(1));
+  });
+});
+
+describe('PdfView page number in a narrow pane', () => {
+  it.each([[270, true], [600, false]])('%ipx wide: counter below the zoom control %s', async (width, below) => {
+    PAGES = 8;
+    delete (globalThis as any).IntersectionObserver;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private cb: (e: any[]) => void) {}
+      observe() { this.cb([{ contentRect: { width } }]); }
+      unobserve() {}
+      disconnect() {}
+    });
+    const { PdfView } = await import('../src/renderer/components/artifact-views/PdfView');
+    render(<PdfView {...({ path: 'a.pdf', absolutePath: '/p/a.pdf', content: null, isEditable: false } as any)} />);
+    const counter = (await screen.findByText('of 8')).parentElement!;
+    await vi.waitFor(() => expect(counter.classList.contains('top-12')).toBe(below));
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('PdfView page number', () => {
   it('shows "of N", and jumps to the page a citation asked for', async () => {
     PAGES = 12;
