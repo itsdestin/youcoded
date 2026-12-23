@@ -346,7 +346,7 @@ function describeCall(
     case 'WebSearch': {
       const query = asString(input.query);
       return {
-        label: toolActionLabel('WebSearch', active),
+        label: toolActionLabel('WebSearch', active, failed),
         detail: query ? `· ${query}` : '',
       };
     }

@@ -1,6 +1,7 @@
 // Walks the backend chain; failures are collected and, on exhaustion, reported in
 // one message ending in the "add a key" path (never a silent empty result).
 import type { SearchChainEntry } from './search-chain';
+import { checkInternet as realCheckInternet } from '../../network-check';
 import { SearchBackendError, type SearchBackend, type SearchResult } from './backends/types';
 
 const PER_BACKEND_TIMEOUT_MS = 10_000;
@@ -17,6 +18,7 @@ export class SearchService {
     private chain: ChainLike,
     private keys: KeysLike,
     private backends: Record<'exa' | 'ddg' | 'tavily', SearchBackend>,
+    private checkInternet: () => Promise<boolean> = realCheckInternet,
   ) {}
 
   async search(query: string, signal: AbortSignal): Promise<SearchOutcome> {
@@ -51,10 +53,12 @@ export class SearchService {
         failures.push(`${entry.backend}: ${err instanceof SearchBackendError ? err.message : `Could not reach the service (${err?.message ?? err}).`}`);
       }
     }
+    // Offline, neither the backends' errors nor key advice helps.
+    if (!(await this.checkInternet().catch(() => true))) throw new SearchUnavailableError("Couldn't search the web. You're offline.");
     // The model may relay these VERBATIM, so no "tell the user:" phrasing.
     const hint = anyKey || keyReadFailed
       ? 'All configured search backends failed — this may be temporary.'
-      : 'Web search has no API key configured; adding a free Tavily or Exa key in Settings → Providers makes it faster and more reliable.';
+      : 'Web search has no API key configured; adding a free Tavily or Exa key in Assistant settings → Cloud providers makes it faster and more reliable.';
     throw new SearchUnavailableError(`Web search is unavailable right now. ${failures.join(' | ')}. ${hint}`);
   }
 

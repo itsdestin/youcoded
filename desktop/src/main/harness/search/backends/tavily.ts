@@ -29,7 +29,7 @@ export const tavilyBackend: SearchBackend = {
 
     // A rejected key is permanent: no retry, say where to fix it.
     if (res.status === 401 || res.status === 403) {
-      throw new SearchBackendError('The Tavily API key was rejected — check it in Settings → Providers.', true);
+      throw new SearchBackendError('The Tavily API key was rejected — check it in Assistant settings → Cloud providers.', true);
     }
     if (!res.ok) throw new SearchBackendError(`Tavily answered HTTP ${res.status}.`);
 
