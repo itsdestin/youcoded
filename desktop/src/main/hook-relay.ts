@@ -8,6 +8,7 @@ import { EventEmitter } from 'events';
 import { HookEvent } from '../shared/types';
 import { log } from './logger';
 import { relistenIfDeleted } from './socket-repair';
+import { rememberableUpdates } from '../shared/cc-permission-updates';
 
 const DEFAULT_PIPE_NAME = process.platform === 'win32'
   ? '\\\\.\\pipe\\claude-desktop-hooks'
@@ -68,6 +69,14 @@ const APP_HOLD_MS = 7_200_000;
 
 /** Why a held ask ended without a user decision (rides as payload._reason). */
 type PermissionExpiryReason = 'app-timeout' | 'hook-closed';
+
+/** The card sends `updatedPermissions` beside `decision`; the relay script passes Claude Code `decision` alone. */
+function forRelay(answer: object): object {
+  const { decision, updatedPermissions, ...rest } = answer as { decision?: { behavior?: string }; updatedPermissions?: unknown };
+  if (!decision || updatedPermissions === undefined) return answer;
+  const updates = decision.behavior === 'allow' ? rememberableUpdates(updatedPermissions) : [];
+  return { ...rest, decision: updates.length ? { ...decision, updatedPermissions: updates } : decision };
+}
 
 export class HookRelay extends EventEmitter {
   private server: net.Server | null = null;
@@ -328,7 +337,7 @@ export class HookRelay extends EventEmitter {
       this.pendingSockets.delete(requestId);
       return false;
     }
-    pending.socket.write(JSON.stringify(decision) + '\n');
+    pending.socket.write(JSON.stringify(forRelay(decision)) + '\n');
     pending.socket.end();
     this.pendingSockets.delete(requestId);
     // Announce the ask is closed, or reconnecting phones replay it as live.

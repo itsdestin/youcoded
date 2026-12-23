@@ -41,7 +41,6 @@ import { useDrawnSlot } from '../pages/sharing/share-drawing-tray';
 import { IntegrationDetailOverlay, type IntegrationCardItem } from "./IntegrationDetailOverlay";
 import { useNetworkOnline } from "../../hooks/useNetworkOnline";
 import { announceFailed } from '../../utils/announce';
-import { startedHere } from '../../state/screen-place';
 
 // Integration icons are served from the marketplace repo's integrations/icons/.
 const INTEGRATION_MARKETPLACE_BRANCH = 'master';
@@ -78,10 +77,12 @@ interface Props {
   // Open this plugin's detail on mount; onDetailConsumed clears it so re-entry does not reopen.
   initialDetailId?: string;
   onDetailConsumed?: () => void;
+  /** Opens the new-chat dialog with `initialInput` waiting in the message box, unsent. */
+  onAskAssistant?(request: { title: string; subtitle: string; initialInput: string }): void;
 }
 
 export default function MarketplaceScreen({
-  onExit, settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onOpenLibrary, onOpenShareSheet, onOpenThemeShare, initialTypeChip, initialDetailId, onDetailConsumed,
+  onExit, settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onOpenLibrary, onOpenShareSheet, onOpenThemeShare, initialTypeChip, initialDetailId, onDetailConsumed, onAskAssistant,
 }: Props) {
   const phonePage = usePhoneLayout();
   const mp = useMarketplace();
@@ -152,8 +153,8 @@ export default function MarketplaceScreen({
     const match = integrations.find((it) => it.slug === 'google-workspace') ?? integrations[0];
     if (match) setIntegrationDetail(match);
   });
-  // The post-install command is shown to copy, not typed into a new session: typing raced the
-  // CLI's boot and left blank sessions.
+  // The post-install command is shown to copy, and "Open new setup session" puts it in a new chat's message box unsent:
+  // typing it into a starting terminal raced the CLI's boot and left blank sessions.
   const [setupHint, setSetupHint] = useState<{ slug: string; displayName: string; command: string } | null>(null);
 
   // Opens once, then tells the parent to clear its state.
@@ -204,21 +205,13 @@ export default function MarketplaceScreen({
     return { text: 'Not installed', tone: 'neutral' };
   };
 
-  // Opens an empty session; the user runs the setup command themselves.
-  const openSetupSession = async (displayName: string) => {
-    try {
-      const info = await startedHere<any>(window.claude.session.create({
-        name: `Set up ${displayName}`,
-        cwd: "",
-        skipPermissions: false,
-        model: "claude-sonnet-4-6",
-      }));
-      if (info?.id) onExit();
-      else announceFailed('open a setup session', (info as { error?: unknown } | undefined)?.error);
-    } catch (e) {
-      announceFailed('open a setup session', e);
-    }
-  };
+  // WHY the ordinary new-chat dialog: it starts on the person's own model, and the command waits unsent in the
+  // message box. A session created here opened a Claude Code chat they may have no sign-in for, with nothing typed.
+  const openSetupChat = (displayName: string, command: string) => onAskAssistant?.({
+    title: `Set up ${displayName}`,
+    subtitle: 'Pick which model runs the setup. The command waits in the message box until you press Enter.',
+    initialInput: command,
+  });
 
   const installIntegration = async (item: IntegrationCardItem) => {
     if (item.status !== "available") return;
@@ -239,9 +232,7 @@ export default function MarketplaceScreen({
     // Main does not record a refused connect, so it is said here.
     if (result?.error) announceFailed(`connect ${item.displayName}`, result.error);
     if ((await refreshIntegrations()) === null) announceFailed('refresh the integrations list');
-    if (result?.postInstallCommand) {
-      setSetupHint({ slug: item.slug, displayName: item.displayName, command: result.postInstallCommand });
-    }
+    if (result?.postInstallCommand) openSetupChat(item.displayName, result.postInstallCommand);
   };
 
   const uninstallIntegration = async (item: IntegrationCardItem) => {
@@ -663,7 +654,18 @@ export default function MarketplaceScreen({
                 <EmptyState
                   message="Nothing matches those filters."
                   action={{ label: "Clear filters", onClick: () => setFilter(emptyFilter()) }}
+                  // Keeps the second button beside the first when one follows.
+                  className={onAskAssistant && filter.query.trim() ? 'pb-2' : ''}
                 />
+                {onAskAssistant && filter.query.trim() && (
+                  <div className="flex justify-center">
+                    <Button variant="secondary" size="sm" onClick={() => onAskAssistant({
+                      title: 'Ask your assistant',
+                      subtitle: 'Pick which model to ask. Your request waits in the message box until you press Enter.',
+                      initialInput: `I searched the Marketplace for "${filter.query.trim()}" and found nothing. Can you help me with it yourself?`,
+                    })}>Ask your assistant instead</Button>
+                  </div>
+                )}
                 <ShowEverything hidden={filtered.hidden} everything={everything} onChange={setEverything} />
               </>
             ) : (
@@ -734,9 +736,7 @@ export default function MarketplaceScreen({
             setupHint={setupHint?.slug === integrationDetail.slug ? setupHint : null}
             onDismissSetupHint={() => setSetupHint(null)}
             onOpenSetupSession={() => {
-              setSetupHint(null);
-              setIntegrationDetail(null);
-              void openSetupSession(integrationDetail.displayName);
+              if (setupHint) openSetupChat(integrationDetail.displayName, setupHint.command);
             }}
           />
         );

@@ -65,6 +65,19 @@ describe('artifact tool-use tracker', () => {
     expect(onSessionArtifacts).toHaveBeenCalledWith('sess-1', [{ id: 'a1' }]);
   });
 
+  it('a comment left on a file lists that file; only Word and Excel count as changed', () => {
+    const { tracker, appendVersion } = makeTracker();
+    const comment = (id: string, toolName: string, path: string) => {
+      tracker.handle(ev('tool-use', { toolName, toolUseId: id, toolInput: { path, text: 'x' } }, { sessionId: 'sess-1', uuid: `u-${id}`, timestamp: Date.now() }));
+      tracker.handle(toolResult(id));
+    };
+    comment('c1', 'AddComment', `${ROOT}/essay.docx`);
+    comment('c2', 'mcp__youcoded-doc-comments-4cd5f4f7__ReplyToComment', `${ROOT}/notes.md`);
+    comment('c3', 'ReadFileComments', `${ROOT}/other.docx`);
+    comment('c4', 'mcp__youcoded-doc-comments-evil__AddComment', `${ROOT}/evil.docx`);
+    expect(appendVersion.mock.calls.map((c) => [c[2].path, c[2].type])).toEqual([['essay.docx', 'edit'], ['notes.md', 'read']]);
+  });
+
   it('every append carries the transcript toolUseId — the replay-dedupe key main uses', () => {
     const { tracker, appendVersion } = makeTracker();
     ran(tracker, 1, { tool: 'Write', toolUseId: 'toolu_abc' });

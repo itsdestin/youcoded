@@ -3,6 +3,7 @@ import type { SkillEntry } from '../../shared/types';
 import FavoriteStar from './marketplace/FavoriteStar';
 import { CARD_LEVEL_1 } from './ui';
 import { Tooltip } from './ui';
+import { isOwnSkill } from './marketplace/own-skill';
 import { isFirstPartyPluginName } from '../../shared/first-party-plugin';
 
 interface FavoriteProps {
@@ -71,6 +72,7 @@ function PluginBadge({ name, onClick }: PluginBadgeProps) {
 function SourceTag({ skill }: { skill: SkillEntry }) {
   // "YC" = first-party plugin with a bare skill id; a "plugin:skill" id shows "Plugin".
   const label = skill.source === 'project' ? 'This project'
+    : isOwnSkill(skill) ? 'Made by you'
     : isFirstPartyPluginName(skill.pluginName) && !skill.id.includes(':')
     ? 'YC'
     : (typeLabels[skill.type] ?? 'Plugin');

@@ -9,7 +9,8 @@ import { describeChatsearchCall, COPY } from '../../../shared/chatsearch-refs';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
 import { linkedAgentName } from '../../../shared/linked-agents';
 import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_USER_TOOL, notifyFieldsOf } from '../../../shared/notify-user';
-import { mayReplaceFile, toolActionLabel } from '../../utils/tool-group-summary';
+import { mayReplaceFile, toolActionLabel, toolRefusedLabel } from '../../utils/tool-group-summary';
+import { didNotRun } from '../../utils/tool-outcome';
 import { appToolDisplay } from '../../utils/app-tool-words';
 
 export function basename(filepath: string): string {
@@ -99,6 +100,15 @@ export function mcpToolDisplay(toolName: string, input: Record<string, unknown>)
 export function friendlyToolDisplay(
   tool: ToolCallState,
   ctx?: { taskTargetTitle?: string; taskTargetRunning?: boolean; targetLabel?: string; peer?: { title?: string; delivery?: import('../../../shared/peer-delivery').PeerDeliveryState } },
+): { label: string; detail: string } {
+  const shown = describeCall(tool, ctx);
+  // WHY: "Ran a command" over a command that was refused reads as if it ran.
+  return didNotRun(tool) && !shown.label.startsWith("Didn't") ? { ...shown, label: toolRefusedLabel(tool.toolName) } : shown;
+}
+
+function describeCall(
+  tool: ToolCallState,
+  ctx?: Parameters<typeof friendlyToolDisplay>[1],
 ): { label: string; detail: string } {
   // The model is still GENERATING this call's arguments, so `input` is empty and
   // every per-tool detail line below would render blank. Show the argument

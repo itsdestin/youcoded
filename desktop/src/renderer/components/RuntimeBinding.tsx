@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getCapabilities } from '../platform';
 import { PRESETS } from '../../shared/harness-manifest';
 import { NO_FOLDER_CWD } from '../../shared/no-folder';
-import type { AssistantView } from '../../shared/assistant-types';
+import { ASSISTANTS_CHANGED_EVENT, type AssistantView } from '../../shared/assistant-types';
 import { ErrorState, FieldError, FoldRow, Pill, SettingRow, Toggle } from './ui';
 import { plainMessage } from '../utils/ipc-error';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
@@ -155,6 +155,7 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   const [modelCatalog, setModelCatalog] = useState<CatalogRow[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retries, setRetries] = useState(0);
+  const [loaded, setLoaded] = useState(false);
   // Local-model memory guard, shared by both forms.
   const [memVerdict, setMemVerdict] = useState<MemVerdict | null>(null);
   const [memDetailOpen, setMemDetailOpen] = useState(false);
@@ -192,6 +193,7 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
       setProvidersList(Array.isArray(list) ? (list as ProviderRow[]) : []);
       setModelCatalog(Array.isArray(cat) ? (cat as CatalogRow[]) : []);
       setLoadError(null);
+      setLoaded(true);
     }).catch((e: unknown) => {
       if (!cancelled) setLoadError(plainMessage(e, 'The lists did not come back.'));
     });
@@ -221,6 +223,10 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   const effectiveBinding = selectedProviderId && resolvedModelId
     ? { providerId: selectedProviderId, modelId: resolvedModelId }
     : null;
+  // The lists were read when the form opened. A pick they don't hold may have been added since (a model app
+  // connected in Settings, with this screen still behind it), so read them once more for it.
+  const unlisted = loaded && binding?.modelId && !effectiveBinding ? `${binding.providerId}/${binding.modelId}` : '';
+  useEffect(() => { if (unlisted) setRetries((n) => n + 1); }, [unlisted]);
 
   // Memory check for local models only (cloud ones use none of ours). Cheap: never boots the
   // engine. Only 'too-large' blocks.
@@ -271,6 +277,12 @@ function useOwnAssistants(): AssistantView[] {
   const [own, setOwn] = useState<AssistantView[]>([]);
   const [reloads, setReloads] = useState(0);
   useOnRemoteReconnect(() => setReloads((n) => n + 1));
+  // The start screen stays mounted behind Settings, so a save there has to tell it.
+  useEffect(() => {
+    const again = () => setReloads((n) => n + 1);
+    window.addEventListener(ASSISTANTS_CHANGED_EVENT, again);
+    return () => window.removeEventListener(ASSISTANTS_CHANGED_EVENT, again);
+  }, []);
   useEffect(() => {
     let live = true;
     void (async () => {

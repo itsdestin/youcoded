@@ -43,7 +43,8 @@ beforeEach(() => {
   } as any));
   m.pollAuthStatus.mockImplementation(() => new Promise(() => {}));
 });
-afterEach(() => { rmSync(HOME, { recursive: true, force: true }); });
+// Setup saves its state in the background: wait for it, or the folder is refilled while it is being removed.
+afterEach(async () => { await flushFirstRunWrites(); rmSync(HOME, { recursive: true, force: true, maxRetries: 3 }); });
 
 async function atSignIn() {
   const fr = new FirstRunManager();
