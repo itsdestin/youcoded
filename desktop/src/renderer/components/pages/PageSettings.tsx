@@ -13,7 +13,7 @@
 // titled by kind, the page itself in the top card with no label, then a small
 // label over one card per group. Settings save as you change them, so no Save.
 import React, { useState } from 'react';
-import type { PageSummary, PagesBridge } from '../../../shared/pages-types';
+import type { PageSummary } from '../../../shared/pages-types';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, Tooltip } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import { TrashIcon } from '../project-view/icons';
@@ -31,10 +31,7 @@ import { useDrawnSlot } from './sharing/share-drawing-tray';
 import { PageSharingRow as SharingRow, PageSharingPage as SharingPage, ShareFlow } from './sharing/PageSharing';
 import { usePageShare } from './sharing/use-page-share';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
-
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
+import { pagesBridge as bridge } from './pages-bridge';
 
 /** Where the page lives, as the library card says it. */
 function homeWords(page: PageSummary): string {

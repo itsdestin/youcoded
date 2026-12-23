@@ -16,7 +16,7 @@
 // (round 3) in a menu on the first item of the path. Tiles first for someone new.
 import { formatBytes } from '../../../shared/format-bytes';
 import React, { useEffect, useMemo, useState } from 'react';
-import type { PageFileEntry, PageSummary, PagesBridge } from '../../../shared/pages-types';
+import type { PageFileEntry, PageSummary } from '../../../shared/pages-types';
 import { fileKind } from '../../../shared/artifacts/categorization';
 import { Button, CARD_LEVEL_1, ErrorState, LoadingState, Menu, MenuRadioItem, SearchFilterPill, SectionLabel, SegmentedTabs, TextInput, Tooltip } from '../ui';
 import { ChevronDown } from '../ui/ChevronDown';
@@ -24,10 +24,7 @@ import { Dialog } from '../ui/Dialog';
 import { FileKindIcon, FolderIcon, GridViewIcon, ListViewIcon } from '../project-view/icons';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { isWorkbenchMode } from '../../workbench-mode';
-
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
+import { pagesBridge as bridge } from './pages-bridge';
 
 /** `ask`: the waiting pick or save main handed out; the listing is answered only while it waits. */
 export type FileChooserMode = { kind: 'open'; ask: string; types?: string[] } | { kind: 'save'; ask: string; suggestedName: string; types?: string[] };

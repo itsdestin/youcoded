@@ -4,7 +4,7 @@
 // stop, never "read-only"/"safe" for an outside service; the whole internet gets its own blunt
 // line; Remove "stops future use", never "revokes".
 import React, { useState } from 'react';
-import type { PageConnection, PageConnectionStatus, PageKeyPart, PageSummary, PagesBridge } from '../../../shared/pages-types';
+import type { PageConnection, PageConnectionStatus, PageKeyPart, PageSummary } from '../../../shared/pages-types';
 import { PLAID_SERVICE, plaidAddress } from '../../../shared/pages-types';
 import { getCapabilities, isRemoteMode } from '../../platform';
 import { isWorkbenchMode } from '../../workbench-mode';
@@ -12,10 +12,7 @@ import { Button, CARD_LEVEL_2, Callout, ConsentRow, ErrorState, FieldError, Sect
 import { PageGlyph } from './page-icons';
 import { cleanDeviceAddress, deviceAddressProblem } from '../../../shared/page-device-address';
 import { publishPages } from './use-pages';
-
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
+import { pagesBridge as bridge } from './pages-bridge';
 
 /** A new key is typed on the computer only. `?pagesPhone=1` shows the remote state. */
 function keysEnteredHere(): boolean {
