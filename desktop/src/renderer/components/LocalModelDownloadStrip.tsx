@@ -5,6 +5,7 @@ import { plainMessage } from '../utils/ipc-error';
 import { Button } from './ui';
 import { ProgressBar } from './ui/ProgressBar';
 import { StatusStrip } from './ui/StatusStrip';
+import { useHoldGuide } from './guide/guide-hold';
 import type { SetupDownloadStatus } from '../../shared/first-run-types';
 
 /**
@@ -71,6 +72,9 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
     setRefusal(null);
     window.claude?.firstRun?.resumeLocalDownload?.()?.catch((e: unknown) => setRefusal(plainMessage(e, 'The download did not resume.')));
   }, []);
+
+  // On the welcome screen the buddy's tip sits over this band's button, so tips wait (in a chat they clear it).
+  useHoldGuide(sessionId === null && !!status && status.state !== 'done', 'tips');
 
   if (!status || status.state === 'done') return null;
 

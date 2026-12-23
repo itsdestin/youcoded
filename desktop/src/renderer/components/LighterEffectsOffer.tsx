@@ -4,10 +4,11 @@
 import { useEffect, useState } from 'react';
 import { Button, Dialog, Toggle } from './ui';
 import { ReduceEffectsRow } from './appearance/ReduceEffectsRow';
+import { useHoldGuide } from './guide/guide-hold';
 import { useScreenOpen } from '../shoot-mode';
 import { useTheme } from '../state/theme-context';
 
-const MESSAGE = 'GPU acceleration is unavailable, so your app may feel slow. You can enable reduced visual effects to keep things responsive. Change this any time in settings.';
+const MESSAGE = 'This computer can’t speed up animations, so the app may feel slow. Reducing visual effects helps. You can change this any time in Settings.';
 /** Survives relaunches, shared by every window. */
 export const LIGHTER_OFFER_OFF_KEY = 'youcoded-reduce-effects-offer-off';
 
@@ -20,6 +21,8 @@ export function LighterEffectsOffer() {
   const [dontAsk, setDontAsk] = useState(false);
   const { reducedEffects, setReducedEffects } = useTheme();
   useScreenOpen('chat/lighter-offer', () => setOpen(true));
+  // One thing to answer at a time: the tour and tips wait until this is closed.
+  useHoldGuide(open, 'all');
 
   useEffect(() => {
     if (reducedEffects || offerTurnedOff()) return;
