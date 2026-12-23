@@ -526,7 +526,12 @@ export async function searchArtifactContent(projectRoot: unknown, query: unknown
   if (opts?.refusePrivate && await isPhoneDeniedFile(projectRoot)) {
     return { ok: false, hits: [], truncated: false, error: 'This folder is kept on the computer and isn’t available over remote access.' };
   }
-  return searchProjectContent(projectRoot, query, opts);
+  const found = await searchProjectContent(projectRoot, query, opts);
+  if (!opts?.refusePrivate) return found;
+  // The globs only save work; each file with a hit is judged like any other read.
+  const kept = new Map<string, boolean>();
+  for (const { path: rel } of found.hits) if (!kept.has(rel)) kept.set(rel, !(await isPhoneDeniedFile(path.join(projectRoot, rel))));
+  return { ...found, hits: found.hits.filter((h) => kept.get(h.path)) };
 }
 
 /** Which requested artifacts still exist on disk; does not mutate the sidecar. */

@@ -57,18 +57,20 @@ let server: RemoteServer;
 let handlers: Map<string, (...args: any[]) => any>;
 let cleanup: () => Promise<void>;
 
-function fakeClient() {
+function fakeClient(owner = false) {
   const frames: any[] = [];
   const ws: any = Object.assign(new EventEmitter(), { readyState: 1, send: (raw: string) => frames.push(JSON.parse(raw)), close: vi.fn(), ping: vi.fn() });
-  return { frames, client: { id: 'sock', ws, deviceId: 'phone-1', ip: '127.0.0.1', connectedAt: Date.now() } };
+  return { frames, client: { id: 'sock', ws, deviceId: 'phone-1', ip: '127.0.0.1', connectedAt: Date.now(), owner } };
 }
 let nextRequest = 0;
-async function phone(type: string, payload?: any) {
-  const who = fakeClient();
+async function phone(type: string, payload?: any, owner = false) {
+  const who = fakeClient(owner);
   const id = `phone-1:1:${++nextRequest}`;
   await (server as any).handleMessage(who.client, JSON.stringify({ type, id, payload }));
   return who.frames.find((f) => f.type === `${type}:response` && f.id === id)?.payload;
 }
+/** The Android app's own page: the same door, but the files are its own. */
+const ownApp = (type: string, payload?: any) => phone(type, payload, true);
 const computer = (channel: string, payload?: any) => handlers.get(channel)!({ sender: { id: 7, once: vi.fn() } }, payload);
 
 beforeAll(() => {
@@ -140,8 +142,11 @@ describe('the deny list itself', () => {
     '/home/u/.zsh_history', '/home/u/.local/share/fish/fish_history', '/home/u/.python_history', '/home/u/.node_repl_history', '/home/u/vault.kdbx',
     '/home/u/.vault-token', '/home/u/.aws/credentials', '/home/u/.config/gh/hosts.yml', '/home/u/p/.docker/config.json', '/home/u/.kube/config',
     '/home/u/p/id_rsa_work', '/home/u/p/id_ed25519.bak', '/home/u/p/ID_RSA',
+    '/home/u/.gemini/oauth_creds.json', '/home/u/.codex/auth.json', '/home/u/.librewolf/a.default/logins.json', '/home/u/snap/firefox/common/.mozilla/firefox/a/key4.db',
+    '/home/u/.local/share/kwalletd/kdewallet.kwl', '/home/u/p/release.jks', '/home/u/p/server.ppk', '/home/u/p/prod.env', '/home/u/p/.env-local', '/home/u/.netrc.bak', '/home/u/p/.env.bak',
   ])('refuses %s', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(true); });
-  it.each(['/home/u/p/notes.md', '/home/u/p/.env.example', '/home/u/p/.environment', '/home/u/p/src/keys.ts', '/home/u/p/id_rsa.pub', '/home/u/p/id_ed25519_work.pub', '/home/u/p/.github/workflows/a.yml', '/home/u/p/gitconfig.md'])(
+  it.each(['/home/u/p/notes.md', '/home/u/p/.env.example', '/home/u/p/.environment', '/home/u/p/src/keys.ts', '/home/u/p/id_rsa.pub', '/home/u/p/id_ed25519_work.pub', '/home/u/p/.github/workflows/a.yml', '/home/u/p/gitconfig.md',
+    '/home/u/p/example.env', '/home/u/p/prod.env.example', '/home/u/p/environment.ts', '/home/u/p/auth.json', '/home/u/p/notes.md.bak', '/home/u/p/keystore.md', '/home/u/p/talk.key.pdf'])(
     'serves %s', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(false); });
 });
 
@@ -232,6 +237,44 @@ describe('artifacts:resolve-path, list-folder and search-content', () => {
     const viaComputer = await computer('artifacts:search-content', { projectRoot: project, query: 'ghp_SECRET' });
     expect((viaComputer.hits ?? []).length).toBeGreaterThan(0);
     expect(((await phone('artifacts:search-content', { projectRoot: project, query: 'TOKEN-ORDINARY' })).hits ?? []).length).toBeGreaterThan(0);
+  });
+});
+
+describe("the Android app's own page", () => {
+  it('opens its own private files, which a paired screen may not', async () => {
+    fs.writeFileSync(path.join(project, '.env'), 'OWN-ENV-MARKER=1\n');
+    for (const [type, payload] of [
+      ['artifacts:get', { projectRoot: project, artifactId: '.env' }],
+      ['artifacts:resolve-path', { projectRoot: project, path: '.env' }],
+      ['artifacts:read-binary', { absolutePath: path.join(project, 'deploy.pem') }],
+    ] as Array<[string, any]>) {
+      expect(await ownApp(type, payload), type).toMatchObject({ ok: true });
+      expect(await phone(type, payload), type).toMatchObject({ ok: false, error: KEPT });
+    }
+  });
+});
+
+describe('a folder of private files', () => {
+  const put = (rel: string, text: string) => { fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true }); fs.writeFileSync(path.join(home, rel), text); };
+  it('search over the home folder prints no line of a private file, at any depth', async () => {
+    for (const rel of ['.config/youcoded/anything.json', '.config/gcloud/x.json', '.config/git/credentials', '.cargo/credentials.toml', '.config/gh/hosts.yml', 'plain/found.txt']) put(rel, 'DEEP-MARKER\n');
+    const viaPhone = await phone('artifacts:search-content', { projectRoot: home, query: 'DEEP-MARKER' });
+    expect(viaPhone.hits.map((h: any) => h.path)).toEqual(['plain/found.txt']);
+  });
+  it('cannot be recorded as a file, nor renamed out from under the names that protect it', async () => {
+    put('.config/gh/hosts.yml', 'token\n');
+    const record = (args: any) => phone('artifacts:append-version', { projectRoot: home, sessionId: 's', args: { kind: 'internal', type: 'read', author: 'user', ...args } });
+    expect(await record({ path: '.config', absolutePath: path.join(home, 'hello.txt') })).toMatchObject({ ok: false, error: 'bad-request' });
+    expect(await record({ path: '.config', absolutePath: null })).toMatchObject({ ok: false, error: 'not-a-file' });
+    // Recorded some other way (an older version, the computer itself): the rename still refuses.
+    fs.writeFileSync(path.join(home, 'was-a-file'), 'x');
+    expect(await record({ path: 'was-a-file', absolutePath: null })).toMatchObject({ ok: true });
+    const listed = await computer('artifacts:list-session', { sessionId: 's', projectRoot: home });
+    const id = JSON.stringify(listed).match(/"id":"([^"]+)"[^{}]*"path":"was-a-file"/)?.[1];
+    expect(id).toBeTruthy();
+    fs.rmSync(path.join(home, 'was-a-file')); fs.mkdirSync(path.join(home, 'was-a-file'));
+    expect(await phone('artifacts:rename', { projectRoot: home, artifactId: id, newName: 'cfg' })).toMatchObject({ ok: false, error: 'not-a-file' });
+    expect(fs.existsSync(path.join(home, 'was-a-file'))).toBe(true);
   });
 });
 

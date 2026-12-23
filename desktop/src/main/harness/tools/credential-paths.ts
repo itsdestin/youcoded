@@ -8,7 +8,7 @@
 // this list. Matching is case-insensitive and mostly anchored to home, so a
 // project file that shares a basename is unaffected.
 
-import { DOTENV_TEMPLATE, isDotenvBasename } from '../../../shared/artifacts/editable-path-policy';
+import { ANY_ENV_FILE, ANY_ENV_TEMPLATE, DOTENV_TEMPLATE } from '../../../shared/artifacts/editable-path-policy';
 
 /** exact home-relative paths (lowercase). */
 const HOME_FILES = [
@@ -137,16 +137,18 @@ const PHONE_DENY_BASENAMES = new Set([
   '.psql_history', '.mysql_history', '.sqlite_history', '.irb_history',
   // The app's own secret files.
   ...APP_SECRET_BASENAMES,
+  // Saved passwords and sign-ins, whichever program's folder they sit in.
+  'logins.json', 'key3.db', 'key4.db', 'signons.sqlite', 'cookies.sqlite', 'login data', 'oauth_creds.json',
 ]);
 
 /** Private-key names by prefix (id_rsa, id_rsa_work, id_rsa.bak…), but never the matching PUBLIC key (`.pub`). */
 const PHONE_DENY_KEY_PREFIXES = KEY_NAME_PREFIXES;
 
 /** Paths under these (any depth) are refused: tool configs that carry a login. */
-const PHONE_DENY_SUBPATHS = ['/.config/gh/', '/.docker/config.json', '/.kube/config'];
+const PHONE_DENY_SUBPATHS = ['/.config/gh/', '/.docker/config.json', '/.kube/config', '/.codex/auth.json', '/opencode/auth.json', '/kwalletd/'];
 
 /** Extensions of key and certificate bundles. */
-const PHONE_DENY_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx', '.kdbx'];
+const PHONE_DENY_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx', '.kdbx', '.kdb', '.kwl', '.jks', '.keystore', '.ppk', '.p8'];
 
 const PHONE_DENY_PATTERNS = APP_SECRET_PATTERNS;
 
@@ -161,14 +163,19 @@ const PHONE_DENY_COPIES = [...APP_SECRET_BASENAMES, '.credentials.json', 'youcod
 
 /** True when a phone must be refused this file. `canonical` is a canonicalize()'d absolute path (forward slashes,
  *  `..` resolved), `home` the same-canonicalized home directory. */
+/** `id_rsa.bak`, `.netrc.old`, `server.pem~`: a copy is as private as the file. */
+const COPY_ENDING = /(?:[.](?:bak|backup|old|orig|save|swp|tmp|copy|\d+)|~)$/i;
+
 export function isPhoneDeniedPath(canonical: string, home: string): boolean {
+  const original = canonical.replace(COPY_ENDING, '');
+  if (original !== canonical && isPhoneDeniedPath(original, home)) return true;
   if (isCredentialPath(canonical, home)) return true;
   const c = canonical.toLowerCase();
   const parts = c.split('/');
   const base = parts[parts.length - 1] ?? '';
   if (parts.some((seg) => PHONE_DENY_SEGMENTS.has(seg))) return true;
   if (PHONE_DENY_BASENAMES.has(base)) return true;
-  if (isDotenvBasename(base) && !DOTENV_TEMPLATE.test(base)) return true;
+  if (ANY_ENV_FILE.test(base) && !DOTENV_TEMPLATE.test(base) && !ANY_ENV_TEMPLATE.test(base)) return true;
   if (!base.endsWith('.pub') && PHONE_DENY_KEY_PREFIXES.some((k) => base.startsWith(k))) return true;
   if (PHONE_DENY_EXTENSIONS.some((ext) => base.endsWith(ext))) return true;
   if (PHONE_DENY_PATTERNS.some((re) => re.test(base))) return true;

@@ -6,7 +6,7 @@ import { IPC } from '../../shared/backend-contract';
 import { listConversations, repoInfo, listContextFiles, readContext } from '../project-read-service';
 import { writeContextFile } from '../project-context';
 import { defineChannel, type MainChannelDef } from './channel-def';
-import { refuseUnknownRoot } from './file-gates';
+import { isVisitor, refuseUnknownRoot } from './file-gates';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 
 /** The answer a phone has always been given when a read throws. */
@@ -34,7 +34,7 @@ export const projectChannels: MainChannelDef[] = [
     name: IPC.PROJECT_LIST_CONTEXT, kind: 'handle',
     remoteOnError: readFailure,
     remoteGuard: async (p, ctx) => (await refuseUnknownRoot(p?.projectPath, ctx)) ?? undefined,
-    handler: ({ projectPath }, ctx) => listContextFiles(projectPath, { refusePrivate: ctx.door === 'remote' }),
+    handler: ({ projectPath }, ctx) => listContextFiles(projectPath, { refusePrivate: isVisitor(ctx) }),
   }),
   // Allow-listed to the discovered context set — project-context.ts refuses anything else.
   defineChannel({

@@ -73,6 +73,7 @@ import { ImportFileDialog } from './ImportFileDialog';
 import { originalFileName } from '../../../shared/upload-name';
 import { readStoredShowHidden, storeShowHidden } from './hidden-files';
 import { featureWorks } from '../../feature-gate';
+import { getCapabilities } from '../../platform';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { Tooltip } from '../ui';
 
@@ -814,8 +815,8 @@ export function ProjectView(props: ProjectViewProps) {
                       />
                     )}
                   </SearchFilterPill>
-                  {/* Hidden where writes are refused (remote): a dead button reads as broken. */}
-                  {featureWorks('add-project-files') && (
+                  {/* Hidden where writes are refused (an older computer): a dead button reads as broken. */}
+                  {getCapabilities().projectWrites && featureWorks('add-project-files') && (
                     <Button
                       variant="secondary"
                       className="shrink-0"

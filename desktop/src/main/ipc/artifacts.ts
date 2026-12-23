@@ -111,7 +111,7 @@ export const artifactsChannels: MainChannelDef[] = [
       if (typeof p?.relDir !== 'string') return badRequest;
       return (await refuseUnknownProject(p.projectId, ctx)) ?? undefined;
     },
-    handler: ({ projectId, relDir, opts }, ctx) => listFolder(projectId, relDir, ctx.door === 'remote' ? { ...opts, refusePrivate: true } : opts),
+    handler: ({ projectId, relDir, opts }, ctx) => listFolder(projectId, relDir, isVisitor(ctx) ? { ...opts, refusePrivate: true } : opts),
   }),
 
   // A path tapped in chat. A phone may open any file except private ones (phone-read-deny.ts).
@@ -124,7 +124,7 @@ export const artifactsChannels: MainChannelDef[] = [
     },
     handler: ({ projectRoot, path: filePath, sessionId }, ctx) =>
       resolveArtifactPath(projectRoot, filePath, {
-        refusePrivate: ctx.door === 'remote',
+        refusePrivate: isVisitor(ctx),
         // A path relative to a folder the assistant `cd`d into is also tried beside this chat's files.
         ...(typeof sessionId === 'string' && sessionId
           ? { nearSession: { sessionId, conversationId: conversationIdFor(ctx, sessionId) } }
@@ -148,7 +148,7 @@ export const artifactsChannels: MainChannelDef[] = [
     },
     remotePayload: (p) => ({ ...p, maxBytes: REMOTE_TEXT_PREVIEW_MAX_BYTES }),
     // maxBytes applies to a phone only.
-    handler: ({ projectRoot, artifactId, full, maxBytes }, ctx) => readArtifactText(projectRoot, artifactId, { full: full === true, maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote' }),
+    handler: ({ projectRoot, artifactId, full, maxBytes }, ctx) => readArtifactText(projectRoot, artifactId, { full: full === true, maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: isVisitor(ctx) }),
   }),
 
   // SECURITY: returns file contents and a phone can reach it. No folder gate here because
@@ -160,14 +160,14 @@ export const artifactsChannels: MainChannelDef[] = [
     // A recording is readable by a phone only for a chat it can see.
     remoteGuard: async (p, ctx) => (await refuseUnseenRecording(p?.absolutePath, ctx, (k) => getMediaSupport()?.chatKeys.sessionsOf(k) ?? [])) ?? undefined,
     // `raw` (bytes, not base64) for computer windows and phones that accept binary frames.
-    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { extraRoots: ctx.remote?.sessionRoots(), anyFolder: isVisitor(ctx), maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true) }),
+    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { extraRoots: ctx.remote?.sessionRoots(), anyFolder: isVisitor(ctx), maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: isVisitor(ctx), raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true) }),
   }),
 
   defineChannel({
     name: IPC.ARTIFACTS_SEARCH_CONTENT, kind: 'handle',
     remoteOnError: readFailure,
     remoteGuard: async (p, ctx) => (await refuseUnknownRoot(p?.projectRoot, ctx)) ?? undefined,
-    handler: ({ projectRoot, query }, ctx) => searchArtifactContent(projectRoot, query, { refusePrivate: ctx.door === 'remote' }),
+    handler: ({ projectRoot, query }, ctx) => searchArtifactContent(projectRoot, query, { refusePrivate: isVisitor(ctx) }),
   }),
 
   // Lets missing files show as deleted without mutating the sidecar.
@@ -268,8 +268,11 @@ export const artifactsChannels: MainChannelDef[] = [
       if (a.type !== 'read' || a.author !== 'user') return { ok: false, error: 'recorded-by-computer' };
       const refused = await phoneFolderGate(p, ctx);
       if (refused) return refused;
+      // The handler trusts absolutePath, so it may only say what was judged here.
+      if (a.kind !== 'external' && a.absolutePath != null) return badRequest;
       const target = a.kind === 'external' ? a.absolutePath : path.join(p.projectRoot, a.path);
       if (typeof target !== 'string' || !path.isAbsolute(target)) return badRequest;
+      if ((await fs.promises.stat(target).catch(() => null))?.isDirectory()) return { ok: false, error: 'not-a-file' }; // benign: a file that is gone is still recorded
       return (await isPhoneDeniedFile(target)) ? { ok: false, error: KEPT_ON_COMPUTER } : undefined;
     },
     handler: async ({ projectRoot, sessionId, args }, ctx) => {
@@ -313,6 +316,9 @@ export const artifactsChannels: MainChannelDef[] = [
         const sidecar = await readSidecarShared(projectRoot);
         const a = sidecar && !('corrupted' in sidecar) ? sidecar.artifacts.find((x) => x.id === artifactId) : undefined;
         const from = a && (a.kind === 'internal' ? path.join(projectRoot, a.path) : a.absolutePath);
+        // Renaming a folder would take the private files in it out from under the names that protect them.
+        const st = from ? await fs.promises.stat(from).catch(() => null) : null; // benign: renameArtifact answers for a missing file
+        if (st && !st.isFile()) return { ok: false as const, error: 'not-a-file' };
         if (from && await isPhoneDeniedFile(from, path.join(path.dirname(from), String(newName).trim() + path.extname(a!.path)))) {
           return { ok: false as const, error: KEPT_ON_COMPUTER };
         }

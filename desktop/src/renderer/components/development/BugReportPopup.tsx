@@ -8,7 +8,7 @@ import { useEscClose } from '../../hooks/use-esc-close';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { networkOnlineNow } from '../../hooks/useNetworkOnline';
 import { featureWorks } from '../../feature-gate';
-import { deviceNoun, getCapabilities } from '../../platform';
+import { deviceNoun, getCapabilities, isRemoteMode } from '../../platform';
 import { ContributePopup } from './ContributePopup';
 
 // A failure is not a phase: it renders on the review step with the draft intact, so retrying costs nothing.
@@ -136,9 +136,9 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
         // Not a failure: nobody is signed in, or this is the attachment route.
         setTruncated(r.truncated);
         setUrl(r.fallbackUrl);
-        // openExternal, not window.open: that silently does nothing on Android and remote. Awaited, so
-        // "open in your browser" is only said when a browser really opened.
-        await window.claude.shell.openExternal(r.fallbackUrl);
+        // Awaited, so "open in your browser" is only said when a browser really opened. A phone's browser
+        // blocks a tab that no press opened, so there the button opens it.
+        if (!isRemoteMode()) await window.claude.shell.openExternal(r.fallbackUrl);
         setPhase('opened');
         return;
       }
@@ -329,7 +329,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
       {phase === 'opened' && <>
         {summaryCard({ tone: 'info', text: 'Finish in GitHub' }, <>
           {/* The attachment route: nothing is submitted here. */}
-          <p>It’s open in your browser with everything you wrote. Attach your screenshots or files there, then submit it.</p>
+          <p>{isRemoteMode() ? 'It’s ready in GitHub with everything you wrote. Open it, attach' : 'It’s open in your browser with everything you wrote. Attach'} your screenshots or files there, then submit it.</p>
           {/* The prefilled link has a length limit; say when it cut. */}
           {truncated && <p>It was too long for a browser link, so part of the details was left out. Paste anything missing before you submit.</p>}
         </>)}

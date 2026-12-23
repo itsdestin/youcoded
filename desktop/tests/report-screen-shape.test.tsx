@@ -9,6 +9,7 @@ import { render, cleanup, screen, fireEvent, within } from '@testing-library/rea
 import { BugReportPopup } from '../src/renderer/components/development/BugReportPopup';
 import { ContributePopup } from '../src/renderer/components/development/ContributePopup';
 import { versionLine } from '../src/renderer/app-version';
+import { setConnectionMode } from '../src/renderer/platform';
 import { NARROW_VIEWPORT_QUERY } from '../src/renderer/hooks/use-narrow-viewport';
 
 beforeEach(() => {
@@ -24,7 +25,7 @@ beforeEach(() => {
     },
   });
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); setConnectionMode('local'); });
 
 const fillDraft = () => {
   fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
@@ -156,6 +157,23 @@ describe('the review step shows the ticket as it will be sent', () => {
     const card = screen.getByRole('heading', { name: 'Sent with it' }).parentElement!;
     expect(within(card).getByText('App version and system')).toBeTruthy();
     expect(within(card).queryAllByRole('button')).toHaveLength(0);
+  });
+});
+
+describe('a ticket finished in GitHub', () => {
+  it.each(['local', 'remote'] as const)('%s: says it opened only where it did; a phone opens it from the button', async (mode) => {
+    setConnectionMode(mode);
+    (window.claude.dev.submitIssue as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false, needsBrowser: true, truncated: false, fallbackUrl: 'https://github.com/x' });
+    render(<BugReportPopup open onClose={() => {}} />);
+    fillDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
+    const open = await screen.findByRole('button', { name: 'Open in browser' });
+    const byItself = mode === 'local' ? 1 : 0;
+    expect(window.claude.shell.openExternal).toHaveBeenCalledTimes(byItself);
+    expect(screen.queryAllByText(/It’s open in your browser/)).toHaveLength(byItself);
+    fireEvent.click(open);
+    expect(window.claude.shell.openExternal).toHaveBeenLastCalledWith('https://github.com/x');
   });
 });
 

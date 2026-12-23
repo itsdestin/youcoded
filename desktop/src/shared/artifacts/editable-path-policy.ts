@@ -27,6 +27,9 @@ export function isDotenvBasename(base: string): boolean {
 
 /** `.env.example` and the like: a form to fill in, holding no secret. */
 export const DOTENV_TEMPLATE = /^\.env(rc)?(\..+)?\.(example|sample|template|dist|tpl)$/i;
+/** Env files by any common name: `.env-local`, `prod.env`. */
+export const ANY_ENV_FILE = /^\.env(rc)?([._-].*)?$|\.env$/i;
+export const ANY_ENV_TEMPLATE = /^(example|sample|template)\.env$|[._-](example|sample|template)\.env$|^\.env[._-](example|sample|template)$/i;
 
 // Never editable: .git/hooks + .git/config run code; .youcoded is the sidecar whose absolutePath the tracked save
 // trusts. Matches a `.git` FILE too (worktree).
