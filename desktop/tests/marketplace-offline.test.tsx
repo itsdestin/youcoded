@@ -3,6 +3,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import InstallFavoriteCorner from '../src/renderer/components/marketplace/InstallFavoriteCorner';
+import UpdateButton from '../src/renderer/components/marketplace/UpdateButton';
+
+const update = vi.fn();
+vi.mock('../src/renderer/state/marketplace-context', () => ({ useMarketplace: () => ({ update }) }));
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -23,5 +27,16 @@ describe('a tile\'s Install button', () => {
 
   it('installs while online', () => {
     expect(corner()).toHaveBeenCalled();
+  });
+});
+
+describe('the Update button', () => {
+  it('is greyed while offline: an update is a download too', () => {
+    vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    render(<UpdateButton id="x" kind="skill" variant="button" />);
+    const button = screen.getByRole('button', { name: 'Update' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(update).not.toHaveBeenCalled();
   });
 });
