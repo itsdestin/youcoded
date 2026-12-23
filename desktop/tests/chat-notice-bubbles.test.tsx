@@ -11,9 +11,14 @@ import type { AssistantTurn } from '../src/renderer/state/chat-types';
 vi.mock('../src/renderer/components/MarkdownContent', () => ({
   default: ({ content }: { content: string }) => <div>{content}</div>,
 }));
+vi.mock('../src/renderer/state/limit-resume-store', () => ({
+  useLimitResume: () => ({ phase: 'offer', resetsAt: Date.now() + 3_600_000 }),
+}));
 
 import AssistantTurnBubble from '../src/renderer/components/AssistantTurnBubble';
 import AttentionBanner from '../src/renderer/components/AttentionBanner';
+import { KeepGoingRow } from '../src/renderer/components/KeepGoingRow';
+import { LimitResumeRow } from '../src/renderer/components/LimitResumeRow';
 import { ClaudeConnectionNotice, ClaudeSignInNotice } from '../src/renderer/components/SignInNotices';
 import { buildContextMenu } from '../src/renderer/components/context-menu/build-menu';
 
@@ -53,6 +58,8 @@ const NOTICES: [string, React.ReactElement][] = [
   ['OpenRouter key', <AttentionBanner state="error" errorCode="openrouter-key-rejected" />],
   ['no internet', <AttentionBanner state="error" errorCode="no-internet" onRetry={() => {}} />],
   ['Claude sign-in', <ClaudeSignInNotice latest />],
+  ['task unfinished', <KeepGoingRow onKeepGoing={() => {}} />],
+  ['plan limit, continue at reset', <LimitResumeRow sessionId="s" visible />],
 ];
 
 function expectReplyShaped(container: HTMLElement) {
