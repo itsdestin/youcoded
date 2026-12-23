@@ -1635,6 +1635,9 @@ describe('NativeSessionHost', () => {
       await p.drain('s');
       await p.destroy('s');   // must drop the mode entry, not leak it
 
+      // The seed turn wrote it; a Write over a file this session never read is refused without asking.
+      fs.rmSync(path.join(root, 'note.txt'));
+
       // Resume the SAME id: mode must be back to the default 'ask', so the Write
       // call raises a permission ask (it would NOT under a stale full-auto).
       const p2 = permHost();

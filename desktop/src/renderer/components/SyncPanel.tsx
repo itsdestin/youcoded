@@ -242,7 +242,8 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
       hasBackends: (status?.backends?.length ?? 0) > 0,
       syncInProgress: status?.syncInProgress ?? false,
       lastSyncEpoch: status?.lastSyncEpoch ?? null,
-      warnings: status?.warnings ?? [],
+      // As in the popup: the stored "No sync configured" lags the switch.
+      warnings: (status?.warnings ?? []).filter((w) => !(w.code === 'PERSONAL_NOT_CONFIGURED' && rowSpaces?.enabled)),
     },
     rowBox ? { enabled: true, box: rowBox, lastSyncAt: rowLastSyncAt } : null,
   );
@@ -407,6 +408,12 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
     switch (action.kind) {
       case 'open-sync-setup': {
         const backendId = action.payload?.backendId;
+        // "No sync configured" means the main sync: turn it on, as its switch does. The backup wizard below only adds
+        // an optional second copy.
+        if (!backendId && main.spacesStatus && !main.spacesStatus.enabled) {
+          await main.handleSpacesEnable(true);
+          break;
+        }
         if (backendId) {
           const backend = status?.backends.find(b => b.id === backendId);
           if (backend) {
@@ -440,7 +447,10 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
         } catch (e) { failAction("Couldn't set the damaged file aside", e, () => { void handleFixAction(w); }); }
         break;
     }
-  }, [status, claude, handleDismiss, handlePushBackend, refreshStatus, failAction, clearFailure]);
+  }, [status, claude, handleDismiss, handlePushBackend, refreshStatus, failAction, clearFailure, main.spacesStatus, main.handleSpacesEnable]);
+
+  // The stored health check lags by minutes: "No sync configured" must go as soon as sync is on.
+  const warnings = (status?.warnings ?? []).filter((w) => !(w.code === 'PERSONAL_NOT_CONFIGURED' && main.spacesStatus?.enabled));
 
   if (loading) {
     return (
@@ -548,9 +558,9 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
               onEdit={(id) => { setEditingId(id); setView('edit'); }}
             />
 
-            {status?.warnings && status.warnings.length > 0 && (
+            {warnings.length > 0 && (
               <SyncWarningsSection
-                warnings={status.warnings}
+                warnings={warnings}
                 openDetails={openWarningDetails[0]}
                 setOpenDetails={openWarningDetails[1]}
                 onDismiss={(code) => { void handleDismiss(code); }}

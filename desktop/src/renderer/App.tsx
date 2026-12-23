@@ -2556,7 +2556,11 @@ function AppInner() {
                       size="lg"
                       className="flex-1 py-1.5"
                     >
-                      {welcomeForm.willSkip ? 'Create (dangerous)' : firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}
+                      {welcomeForm.willSkip ? 'Create (dangerous)' : (
+                        // One line: beside Cancel in this narrow card the label broke in two. It borrows from the
+                        // button's padding; the longer red label cannot fit, so it may still wrap.
+                        <span className="-mx-2 whitespace-nowrap">{firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}</span>
+                      )}
                     </Button>
                   </div>
                 </div>

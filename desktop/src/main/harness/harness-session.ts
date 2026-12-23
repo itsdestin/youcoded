@@ -1968,8 +1968,14 @@ export class HarnessSession extends EventEmitter {
       // The reply cap uses the same occupancy as the pre-request gate.
       estimatedInput });
     // Typed, so it shows the same 'too-long' card as the engine's refusal.
-    if (requestPlan.replyCap <= 0)
-      throw new ContextCannotFitError();
+    if (requestPlan.replyCap <= 0) {
+      // Summarising only helps with an earlier exchange to shorten, and never when the app's own instructions and tools
+      // alone fill the window.
+      const nothingOlder = !this.history.some((m) => m.role === 'assistant');
+      const fixed = requestPlan.fixedCost;
+      const tooSmall = fixed + requestPlan.margin >= requestPlan.contextLength || (nothingOlder && fixed * 2 > requestPlan.contextLength);
+      throw new ContextCannotFitError(tooSmall ? 'model-too-small' : nothingOlder ? 'message-too-long' : undefined);
+    }
     const streamArgs: any = {
       model,
       system: this.systemText,

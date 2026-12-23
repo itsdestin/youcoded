@@ -68,6 +68,20 @@ export class PageChatsStore {
     this.save();
   }
 
+  /** The page a saved conversation was started for, or null. */
+  async pageOfConversation(conversationId: string): Promise<string | null> {
+    return (await this.load()).find((x) => x.conversationId === conversationId)?.pageId ?? null;
+  }
+
+  /** A page's saved conversation runs again, opened from outside the page. WHY not started(): reopening is not
+   *  using, so the page's "chat used last" stays the one it was. */
+  async reopened(sessionId: string, conversationId: string): Promise<void> {
+    const c = (await this.load()).find((x) => x.conversationId === conversationId);
+    if (!c) return;
+    c.sessionId = sessionId;
+    this.live.add(sessionId);
+  }
+
   /** Main learned the saved conversation's id for a running session (a no-op for a chat not started for a page). */
   async conversationKnown(sessionId: string, conversationId: string): Promise<void> {
     const chats = await this.load();

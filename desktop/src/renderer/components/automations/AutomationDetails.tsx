@@ -203,6 +203,13 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
     try { if (b) publishAutomations(await b.runNow(job.id)); }
     catch (e) { announceFailed('start the run', e); }
   };
+  const stop = async () => {
+    const b = automationsBridge();
+    try { if (b) publishAutomations(await b.stop(job.id)); }
+    catch (e) { announceFailed('stop the run', e); }
+  };
+  // With one going and no second allowed, Stop takes Run now's place.
+  const onlyStop = job.going === true && job.overlap === 'skip-new';
   const blocked = whyNotNow(job);
   return (
     <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-3`}>
@@ -243,7 +250,10 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
           "Finish on your computer" button (page-connections.tsx) — the one control where Run now would be says why it
           can't. One rule for every start: the popup's Run now counts toward the limit like a page's button does, and
           the number to raise is in Runs per day, in this same popup. */}
-      {!isNew && (blocked ? (
+      {/* Guide "Buttons": while something runs, its Stop is the main action. While it waits for an answer,
+          Allow is: a second filled button there invited stopping the run by mistake. */}
+      {!isNew && job.going && <Button variant={job.waiting ? 'secondary' : 'primary'} className="w-full" onClick={() => void stop()}>Stop</Button>}
+      {!isNew && !onlyStop && (blocked ? (
         <Button variant="secondary" disabled className="w-full h-auto" data-run-limit-reached>
           <span className="flex flex-col items-center gap-0.5 py-1 whitespace-normal text-center">
             <span>{blocked[0]}</span>
@@ -256,12 +266,11 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
 }
 
 /** Why Run now would do nothing right now, as the greyed button's two lines; null = it can run.
- *  The same three rules the runner applies (automation-runner.ts start): a press that does nothing at all
+ *  The same limits the runner applies (automation-runner.ts start): a press that does nothing at all
  *  looked like a broken button. */
 function whyNotNow(job: AutomationSummary): [string, string] | null {
   if (job.maxRunsPerDay != null && (job.runsToday ?? 0) >= job.maxRunsPerDay) return ['Daily limit reached', `${job.runsToday} of ${job.maxRunsPerDay} runs today. It can run again tomorrow.`];
   if (!job.subscription && job.limit != null && job.usage.dollars >= job.limit) return ['Monthly limit reached', `${dollarWords(job.usage.dollars)} of ${dollarWords(job.limit)} used.`];
-  if (job.going && job.overlap === 'skip-new') return [job.waiting ? 'Run now' : 'Running', 'Its last run is still going.'];
   return null;
 }
 

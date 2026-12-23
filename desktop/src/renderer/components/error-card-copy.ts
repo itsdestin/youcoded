@@ -123,6 +123,9 @@ function cardFor(kind: string | null | undefined, code: string | null | undefine
       return plain(line, code === 'out-of-memory' || code === 'drive-away' ? ['switch-model', 'try-again'] : ['switch-model']);
     }
     case 'too-long':
+      // Nothing older to summarise: a different model is the only way on.
+      if (code === 'model-too-small') return plain('This model is too small: this assistant’s instructions and tools leave it too little room. Choose a bigger model.', ['switch-model']);
+      if (code === 'message-too-long') return plain('What you’ve sent is too long for this model. Choose a bigger model, or start a new chat.', ['switch-model']);
       // Summarise and continue only.
       return plain(code === 'request-too-large'
         ? `This conversation's request is too large for ${whoMid} to accept.`

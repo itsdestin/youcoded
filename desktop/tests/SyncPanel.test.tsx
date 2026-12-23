@@ -583,7 +583,9 @@ describe('Settings row — Backup & sync warnings freshness', () => {
     await waitFor(() => {
       expect(container.textContent).toContain('Sync failing');
     }, { timeout: 3000 });
-    expect(container.textContent).toContain('2');
+    // One, not two: sync is on here, so the stored "No sync configured" is out of date and is not counted.
+    expect(container.textContent).toContain('1');
+    expect(container.textContent).not.toContain('2');
   });
 
   it('clears the row when a status:data push reports the warnings are gone', async () => {
@@ -774,5 +776,27 @@ describe('Backup & sync actions that fail', () => {
     await act(async () => { fireEvent.click(again[again.length - 1]); });
     await waitFor(() => expect(dismissWarning).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText("Couldn't dismiss that warning")).toBeNull());
+  });
+});
+
+describe('Set up sync on the "No sync configured" card', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  it('turns the main sync on, not the optional second copy', async () => {
+    stub({}, [{
+      code: 'PERSONAL_NOT_CONFIGURED', level: 'danger', title: 'No sync configured', body: 'Nothing is backing up your data yet.',
+      fixAction: { label: 'Set up sync', kind: 'open-sync-setup' }, dismissible: false, createdEpoch: 0,
+    }]);
+    const enable = vi.fn(async () => ({ enabled: true, spaces: [], recentEvents: [] }));
+    (window as any).claude.syncSpaces = {
+      status: async () => ({ enabled: false, spaces: [], recentEvents: [] }), onEvent: () => () => {}, listDevices: async () => [], enable,
+    };
+    render(<SyncSection autoOpen />);
+    await screen.findByText('Backup & sync is off');
+    fireEvent.click(screen.getByRole('button', { name: 'Set up sync' }));
+    await waitFor(() => expect(enable).toHaveBeenCalledWith(true));
+    expect(screen.queryByText('Add a backup')).toBeNull();
+    // The stored warning lags the switch; it must not stay on screen saying sync is not set up.
+    await waitFor(() => expect(screen.queryByText('No sync configured')).toBeNull());
   });
 });

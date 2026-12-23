@@ -48,14 +48,14 @@ export function detectUrls(text: string): LinkToken[] {
 /** Left to right, never overlapping. URLs win ties. */
 export function detectLinkTokens(
   text: string,
-  opts: { filepaths: boolean },
+  opts: { filepaths: boolean; root?: string },
 ): LinkToken[] {
   // No slash, no match: every URL and path pattern needs one. Runs once per text node (highlighting makes ~100k).
   if (!text.includes('/') && !text.includes('\\')) return [];
 
   const urls = detectUrls(text);
   if (!opts.filepaths) return urls;
-  const paths: LinkToken[] = detectFilepaths(text)
+  const paths: LinkToken[] = detectFilepaths(text, opts.root)
     .filter((p) => !urls.some((u) => p.start < u.end && u.start < p.end))
     .map((p) => ({
       kind: 'path' as const,

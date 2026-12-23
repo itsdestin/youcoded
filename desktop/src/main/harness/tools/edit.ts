@@ -197,12 +197,23 @@ export const EditTool = defineTool({
   shortDescription: 'Replace an exact string in a file with new text.',
   inputSchema: EDIT_INPUT,
   permissionSubject: (a) => a.file_path,
-  refuseBeforeAsking: (a, ctx) => officeRefusal(a.file_path, ctx.cwd),
+  refuseBeforeAsking: async (a, ctx) => (await officeRefusal(a.file_path, ctx.cwd))
+    ?? (ctx.readRegistry.has(canonicalize(a.file_path, ctx.cwd)) ? null : unreadEdit(a.file_path)),
   async execute(args, ctx) {
     // Serialised per file: the async read-check-write would race (path-lock.ts).
     return withPathLock(canonicalize(args.file_path, ctx.cwd), () => editLocked(args, ctx));
   },
 });
+
+/** The read-before-edit refusal. */
+function unreadEdit(filePath: string): string {
+  // Name the tools that satisfy the gate, and that it resets on resume, or a
+  // model that did Read the file argues instead of re-reading.
+  return `Edit rejected: ${filePath} has not been Read or Written by you in this session `
+    + '(this also happens after a session resume — earlier reads are forgotten). '
+    + 'Read it first (a cat/grep does not count — the Read tool records the file\'s contents, '
+    + 'which is what detects a later change), then retry.';
+}
 
 async function officeRefusal(filePath: string, cwd: string): Promise<string | null> {
   const office = await officeOverwriteRefusal(resolveP(filePath, cwd));
@@ -217,17 +228,7 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
     if (office) return { text: office, isError: true };
     // Read-before-edit gate: the single rule that prevents blind overwrites.
     const readFingerprint = ctx.readRegistry.get(canonical);
-    if (readFingerprint === undefined) {
-      // Name the tools that satisfy the gate, and that it resets on resume, or a
-      // model that did Read the file argues instead of re-reading.
-      return {
-        text: `Edit rejected: ${args.file_path} has not been Read or Written by you in this session `
-          + '(this also happens after a session resume — earlier reads are forgotten). '
-          + 'Read it first (a cat/grep does not count — the Read tool records the file\'s contents, '
-          + 'which is what detects a later change), then retry.',
-        isError: true,
-      };
-    }
+    if (readFingerprint === undefined) return { text: unreadEdit(args.file_path), isError: true };
     // Fingerprint the raw bytes before decoding, as Read does (file-fingerprint.ts).
     const originalBuf = await fs.promises.readFile(abs); // off the main thread (C4)
     if (fingerprintOf(originalBuf) !== readFingerprint) {
