@@ -98,6 +98,13 @@ describe('retryWaitLine — the thinking line names why it is waiting (Q-5)', ()
   });
 });
 
+describe('the keychain', () => {
+  it('shows its own sentence with a way to Settings, never Report bug', () => {
+    const line = 'Secure key storage is currently unavailable. Unlock your system keychain if it is locked, then try again.';
+    expect(errorCardCopy('account', 'keychain', line, 'anthropic')).toEqual({ line, details: null, actions: ['open-settings', 'try-again'] });
+  });
+});
+
 describe('a custom provider reads naturally mid-sentence', () => {
   it('never says "Your The provider" or "reach The provider"', () => {
     expect(errorCardCopy('account', 'no-access', '', 'openai-compatible')?.line).toBe("Your provider key doesn't have access to this model.");

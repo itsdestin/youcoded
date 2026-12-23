@@ -82,6 +82,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
     case 'account': {
       // No key, switched off or removed: main's own sentence already says which.
       if (code === 'not-set-up') return plain(words || `${who} isn't set up.`, ['switch-model', 'open-settings']);
+      // The computer's password store: main's sentence says what to do.
+      if (code === 'keychain') return plain(words || "The saved key couldn't be read.", ['open-settings', 'try-again']);
       if (code === 'key-rejected') return plain(`${who} didn't accept your API key.`, ['open-settings']);
       // ChatGPT has no key, and a 403 with no reason may be a firewall: say only that it refused.
       if (code === 'no-access' && providerType === 'chatgpt') return plain(`${who} refused this request.`, ['switch-model', 'try-again']);

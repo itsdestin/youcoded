@@ -5,7 +5,7 @@ import * as path from 'path';
 import { KeychainHelperError, KeychainTransportError } from './keychain-client';
 import type { SecretStorage } from './recoverable-safe-storage';
 import { ulid } from 'ulid';
-import { SECRET_STORAGE_UNAVAILABLE_MESSAGE, SECRET_DECRYPTION_FAILED_MESSAGE } from './secret-storage-errors';
+import { keychainError, SECRET_STORAGE_UNAVAILABLE_MESSAGE, SECRET_DECRYPTION_FAILED_MESSAGE } from './secret-storage-errors';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
 import { parseStoreText, readStoreFile, readStoreFileAsync, StoreShapeError } from '../store-file';
 
@@ -28,7 +28,7 @@ export class SecretsStore {
 
   /** Throws a user-showable message without a keychain; there is no plaintext fallback. */
   async assertAvailable(): Promise<void> {
-    if (!await this.crypto.isEncryptionAvailable()) throw new Error(this.unavailableMessage());
+    if (!await this.crypto.isEncryptionAvailable()) throw keychainError(this.unavailableMessage());
   }
 
   /** What to tell a person after the keychain answered "no". */
@@ -94,13 +94,13 @@ export class SecretsStore {
     } catch (error) {
       // Already classified by the helper; do not raise another wallet prompt.
       if (error instanceof KeychainHelperError) {
-        throw new Error(error.code === 'unavailable' ? SECRET_STORAGE_UNAVAILABLE_MESSAGE : SECRET_DECRYPTION_FAILED_MESSAGE);
+        throw keychainError(error.code === 'unavailable' ? SECRET_STORAGE_UNAVAILABLE_MESSAGE : SECRET_DECRYPTION_FAILED_MESSAGE);
       }
       if (error instanceof KeychainTransportError) throw error;
       // Availability can change during decrypt. Never turn a temporary failure
       // into "not signed in", nor leak crypto errors containing secret data.
       await this.assertAvailable();
-      throw new Error(SECRET_DECRYPTION_FAILED_MESSAGE);
+      throw keychainError(SECRET_DECRYPTION_FAILED_MESSAGE);
     }
   }
 
