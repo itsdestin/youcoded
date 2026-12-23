@@ -46,7 +46,8 @@ function leftOver(line: Buffer): boolean {
   if (!countsForCombine(line)) return true;
   try {
     const o = JSON.parse(line.toString('utf8')) as { type?: unknown; attachment?: { type?: unknown } };
-    return o.type === 'custom-title' || (o.type === 'attachment' && o.attachment?.type !== 'queued_command');   // (queued_command is a message typed while the assistant was busy)
+    // only the program's own reminders: an attachment can also be a file or picture a person added
+    return o.type === 'custom-title' || (o.type === 'attachment' && /_reminder$/.test(String(o.attachment?.type)));
   } catch { return false; /* benign: a line that cannot be read counts */ }
 }
 /** How many lines of `x` there are up to its last one that matters. */
