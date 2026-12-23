@@ -5,7 +5,7 @@
 export type CheckVerdict =
   | { kind: 'allow' }
   | { kind: 'block'; reason: string }
-  | { kind: 'unavailable'; why: 'timeout' | 'error' | 'unclear' | 'too-long' | 'no-request' };
+  | { kind: 'unavailable'; why: 'timeout' | 'error' | 'unclear' | 'too-long' };
 
 export interface CheckedAction { tool: string; input: unknown }
 
