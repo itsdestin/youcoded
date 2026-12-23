@@ -867,6 +867,14 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     expect(r.ok).toBe(false);
     expect(r.verdict).toBeUndefined();
   });
+  it('an open OpenRouter chat still holding a replaced key says nothing about the new one', async () => {
+    await reg.setKey('openrouter', 'sk-old');
+    const model = await reg.languageModel({ providerId: 'openrouter', modelId: 'a/b' }) as any;
+    await reg.setKey('openrouter', 'sk-new');
+    answer(401);
+    await expect(model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })).rejects.toThrow();
+    expect((await reg.list()).find((p) => p.id === 'openrouter')!.health).toBeUndefined();
+  });
   it('a new key forgets the old key’s verdict', async () => {
     const id = await reg.upsert({ type: 'anthropic', label: 'Anthropic', enabled: true });
     await reg.setKey(id, 'sk-bad');

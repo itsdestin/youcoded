@@ -398,7 +398,8 @@ export class ProviderRegistry {
           headers: OPENROUTER_HEADERS,
           // A refused request marks the saved key rejected and ends the turn with a plain sentence. Done
           // here because only here are both the key's pointer and the real status known.
-          ...(health && ref ? { fetch: openRouterTurnFetch(fetch, () => health.recordTurnRejection(ref, apiKey)) } : {}),
+          ...(health && ref ? { fetch: openRouterTurnFetch(fetch, () => (health.isReplaced(ref, apiKey)
+            ? 'openrouter-key-rejected' : health.recordTurnRejection(ref, apiKey))) } : {}),
           // NO usage flag: OpenRouter sends full usage (cost, cache writes) unasked
           // (its Usage Accounting docs).
         })(binding.modelId));

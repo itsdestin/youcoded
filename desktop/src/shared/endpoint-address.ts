@@ -32,7 +32,8 @@ export function completeAddress(typed: string): string | null {
   if (/^https?[:/]/i.test(t)) return null;
   let u: URL;
   try { u = new URL(`https://${t}`); } catch { return null; }
-  // Tailscale serves https on 443, 8443 and 10000 only; any other port on a tailnet name is the server itself.
+  // A tailnet name typed with a model server's port is almost always that server, plain. 443, 8443 and 10000
+  // are Tailscale's usual https ports; `tailscale serve` can use others, and typing https:// still wins.
   const tailnetPort = u.hostname.endsWith('.ts.net') && u.port !== '' && u.port !== '8443' && u.port !== '10000';
   return `${PRIVATE_HOST.test(u.hostname) || tailnetPort ? 'http' : 'https'}://${t}`;
 }
