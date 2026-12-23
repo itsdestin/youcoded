@@ -208,7 +208,7 @@ export class PagesStore {
     const jsonStat = await fs.stat(path.join(dir, 'page.json')).catch(() => null);
     const updated = Math.max(htmlStat.mtimeMs, jsonStat?.mtimeMs ?? 0);
     let approvals = saved.pages[approvalKey(home, slug)] ?? {};
-    // As recorded, before `inForce` drops them: a program allowed once says it changed, not that it is new.
+    // As recorded, before `inForce` drops them: a program whose file changed says so, rather than looking new.
     const recorded = approvals;
     const openSites = saved.openSites[approvalKey(home, slug)] ?? [];
     const folders = saved.folders[approvalKey(home, slug)] ?? {};
@@ -222,12 +222,16 @@ export class PagesStore {
     // program line, and the wall fallback ("someone else's page never opens without the wall") reads `foreign` from this list.
     const trust = await pageTrust(dir);
     approvals = await this.inForce(dir, approvals);
+    const changedPrograms = new Set<string>();
     for (const m of manifest.connections) {
       let ok = approvals[m.id]?.fingerprint === fingerprint(m);
-      if (ok && m.kind === 'program') {
+      const was = recorded[m.id];
+      if (m.kind === 'program' && was?.fingerprint === fingerprint(m)) {
         // WHY one hash function (task 10): the listing, approve and the run must all agree on what was allowed.
         const hash = await programApprovalHash(dir, m.file, { setHash: trust.setHash, programFiles: manifest.programFiles }, { cached: true });
-        ok = hash !== null && approvals[m.id]?.programHash === hash;
+        ok = ok && hash !== null && was.programHash === hash;
+        // Only a file that really differs is said to have changed: `inForce` can drop a record for the page alone.
+        if (hash !== null && was.programHash && was.programHash !== hash) changedPrograms.add(m.id);
       }
       isApproved.set(m.id, ok);
     }
@@ -255,7 +259,7 @@ export class PagesStore {
         ...(cannotRun.has(c.id) ? { cannotRun: cannotRun.get(c.id) } : {}),
         ...(c.kind === 'key' || c.kind === 'device' ? { savedKey: !!saved.keys[savedKeyId(c.service, c.address)] } : {}),
         ...((c.kind === 'key' || c.kind === 'device') && this.deps.keyRefused?.(savedKeyId(c.service, c.address)) ? { keyRefused: true as const } : {}),
-        ...(c.kind === 'program' && !approved && recorded[c.id]?.programHash ? { changed: true as const } : {}),
+        ...(changedPrograms.has(c.id) ? { changed: true as const } : {}),
         // A files line's folder is shown as `~/…`; remembered files by name only — a
         // screen (a phone included) never learns a full path (step 2 design §1).
         ...(c.kind === 'files' && approved && folders[c.id] ? { folder: homeRelative(folders[c.id]) } : {}),

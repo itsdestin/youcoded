@@ -333,6 +333,20 @@ describe('a page that runs a program', () => {
     expect(await connection()).toMatchObject({ approved: true });
   });
 
+  it('never says the program changed when only the page of someone else was rewritten', async () => {
+    await writePage('board', [PROGRAM]);
+    await writeProgram('board', 'work-items.mjs', ECHO);
+    await fs.mkdir(path.join(dirOf('board'), '.share'));
+    await fs.writeFile(path.join(dirOf('board'), '.share', 'record.json'), JSON.stringify({ v: 1, packageId: 'p', origin: 'file', source: { kind: 'file' }, contentId: 'c' }));
+    expect((await service.approve('personal:board', {}, { remote: false, acknowledgedPrograms: ['work'] })).ok).toBe(true);
+    await fs.writeFile(path.join(dirOf('board'), 'page.html'), '<!doctype html><html><body>rebuilt</body></html>');
+    const asked = await connection();
+    expect(asked.approved).toBe(false);
+    expect(asked).not.toHaveProperty('changed');
+    await writeProgram('board', 'work-items.mjs', ECHO + '// edited');
+    expect(await connection()).toMatchObject({ approved: false, changed: true });
+  });
+
   it('does not ask again, or show "code changed", when only the page is rewritten', async () => {
     await writePage('board', [PROGRAM]);
     await writeProgram('board', 'work-items.mjs', ECHO);
