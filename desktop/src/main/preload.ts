@@ -1189,6 +1189,7 @@ contextBridge.exposeInMainWorld('claude', {
     runNow: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_RUN_NOW, { id }),
     answer: (id: string, allow: boolean, note?: string, fromNowOn?: boolean) => ipcRenderer.invoke(IPC.AUTOMATIONS_ANSWER, { id, allow, note, fromNowOn }),
     remove: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_REMOVE, { id }),
+    transcript: (id: string, runId: string, before?: number) => ipcRenderer.invoke(IPC.AUTOMATIONS_TRANSCRIPT, { id, runId, before }),
     pageStart: (pageId: string, how: { job?: string; event?: string; data?: string }) => ipcRenderer.invoke(IPC.AUTOMATIONS_PAGE_START, { pageId, ...how }),
     onChanged: (cb: (jobs: any[]) => void) => {
       const handler = (_e: any, jobs: any[]) => cb(jobs);
