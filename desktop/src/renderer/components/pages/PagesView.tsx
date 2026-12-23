@@ -9,6 +9,8 @@ import { MAX_PINNED_PAGES } from '../../../shared/pages-types';
 import { PageGlyph, PagesIcon, PinGlyph } from './page-icons';
 import { usePages, setPagePinned, refreshPages } from './use-pages';
 import { PageSettingsDialog } from './PageSettings';
+import { setUpHere } from './page-connections';
+import { OPEN_REMOTE_ACCESS_EVENT } from '../open-remote-access';
 import { CogIcon } from '../project-view/icons';
 import { isWorkbenchMode } from '../../workbench-mode';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
@@ -119,7 +121,8 @@ export function PagesView({ onMakePage, onEditPage }: PagesViewProps) {
           ))}
         </div>
       </main>
-      <PageSettingsDialog page={settingsPage} onClose={() => setSettingsFor(null)} onConnect={(id) => { setSettingsFor(null); openPage(id); }}
+      <PageSettingsDialog page={settingsPage} onClose={() => setSettingsFor(null)}
+        onOpenOnPhone={setUpHere() ? () => { setSettingsFor(null); window.dispatchEvent(new CustomEvent(OPEN_REMOTE_ACCESS_EVENT)); } : undefined} onConnect={(id) => { setSettingsFor(null); openPage(id); }}
         onEdit={(p) => { setSettingsFor(null); onEditPage(p); }} />
     </div>
   );
