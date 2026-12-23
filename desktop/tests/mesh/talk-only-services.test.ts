@@ -122,20 +122,17 @@ describe('talk-only through two real services', () => {
     expect((await A.svc.chats()).find((x) => x.chatId === CHAT)?.hostDevice).toBe(A.svc.status().deviceId);
   });
 
-  it('a talk-only start that fails after the takeover hands the chat back: it runs on the device it came from, with nothing lost, and the person is told the real reason', async () => {
+  it('a talk-only start that fails after the chat arrived keeps it there with nothing lost and says so; the other device can ask for it back', async () => {
     const { A, B, aFile, starts, state } = await setup({ failTalk: true });
     // WHY patched: the world has no relay presence list (the move needs to know B sees A on)
     (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [A.svc.status().deviceId];
     const before = fs.readFileSync(aFile, 'utf8');
-    const ui = new MeshDevicesUi(B.svc);
-    state.next = 'A';
-    const r = await ui.continueHere({ chatId: CHAT, talkOnly: true });
-    expect(r).toMatchObject({ ok: false });            // a named failure, not a half state
+    state.next = 'B';
+    const r = await new MeshDevicesUi(B.svc).continueHere({ chatId: CHAT, talkOnly: true });
+    expect(r).toMatchObject({ ok: false, failure: { here: true, stayed: CHAT } });
     expect(starts[0]).toMatchObject({ talkOnly: true });   // B did try
-    // the chat is A's again and A runs it (an ordinary start, no talk-only mark)
-    await W.until(async () => { const row = (await A.svc.chats()).find((x) => x.chatId === CHAT); return !!row && starts.length >= 2; }, 'the chat runs on A again ' + JSON.stringify({ n: starts.length, live: state.live }), 90_000);
-    expect(starts.at(-1)!.talkOnly).toBeUndefined();
-    expect((await A.svc.chats()).find((x) => x.chatId === CHAT)?.logicalVersions.find((v) => v.main)?.talkOnly).toBe(false);
+    expect((await B.svc.chats()).find((x) => x.chatId === CHAT)?.hostDevice).toBe(B.svc.status().deviceId);
+    expect(state.live, 'nothing runs it, and nothing was started behind the person\u2019s back').toBeNull();
     expect(fs.readFileSync(aFile, 'utf8')).toBe(before);   // A's own file is exactly as it was
   });
 
