@@ -76,6 +76,8 @@ const REPLACED_WHILE_EDITING = 'This file was restored while you had unsaved cha
 /** The editor replayed changes a crash (or a window closed before its save) kept from it. */
 const RECOVERED = "Recovered changes that hadn't been saved.";
 const RECOVERED_OVER_CHANGE = "Recovered changes that hadn't been saved. The file had changed since; that version is in Versions.";
+/** A file panel's editor has no Versions button. */
+const RECOVERED_OVER_CHANGE_SLIM = "Recovered changes that hadn't been saved. The file had changed since; open it in Office to see Versions.";
 /** Said when the cause is not known, so it comes with Report bug and Diagnose. */
 const COULD_NOT_OPEN = "Office couldn't open this file.";
 
@@ -818,7 +820,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         if (m.cmd === 'save_file_as' || (m.cmd === 'save_dialog' && result === null)) saveAsEnded();
         // The editor marks the document modified too, so autosave writes the recovered changes.
         if (m.cmd === 'recovery_load' && mountedRef.current) {
-          markNote(file.path, (result as { outsideChange?: unknown } | null)?.outsideChange === true ? RECOVERED_OVER_CHANGE : RECOVERED);
+          markNote(file.path, (result as { outsideChange?: unknown } | null)?.outsideChange === true ? (slim ? RECOVERED_OVER_CHANGE_SLIM : RECOVERED_OVER_CHANGE) : RECOVERED);
         }
         if (m.cmd === 'save_file_as' && mountedRef.current) {
           const r = result as { name?: unknown; folder?: unknown; file?: OfficeFile } | null;

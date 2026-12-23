@@ -1156,3 +1156,13 @@ describe('a read-only document', () => {
     expect(saveStateFor(FILE.path).noteFailed).toBeFalsy();
   });
 });
+
+describe('recovered changes over a file that changed, in a file panel', () => {
+  it('points to Office for Versions, which the panel does not have', async () => {
+    fakeBridge({ invoke: vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_load' ? { outsideChange: true } : 'ok')) });
+    const { fromEditor } = await mountFrame({ slim: true });
+    fromEditor({ yc: 'rpc', id: 1, cmd: 'recovery_load', args: {} });
+    await settle();
+    expect(saveStateFor(FILE.path).note).toBe("Recovered changes that hadn't been saved. The file had changed since; open it in Office to see Versions.");
+  });
+});
