@@ -1036,9 +1036,9 @@ export interface BuddyShowResult {
 type BuddyScreen = 'resume' | 'providers' | 'local-models' | 'model' | 'terminal' | 'specialists' | 'agents' | 'assistants';
 /** `keyBox`: open the OpenRouter key box too ("Paste a new key").
  *  @public (app-channel-types.ts and preload.ts, by import()) */
-export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean; assistant?: string };
+export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean };
 /** What main forwards to the main window for `show`. */
-export type BuddyShowRequest = { type: '_BUDDY_SHOW'; show: BuddyScreen; keyBox?: boolean; assistant?: string; sessionId: string | null };
+export type BuddyShowRequest = { type: '_BUDDY_SHOW'; show: BuddyScreen; keyBox?: boolean; sessionId: string | null };
 
 /** @public (backend-contract.ts, by import()) */
 export interface BuddyApi {

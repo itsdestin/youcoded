@@ -25,7 +25,7 @@ import { announce, announceFailed } from '../../utils/announce';
 import { takeOpenRouterKeyRequest } from '../../openrouter-key-request';
 import { OPEN_TERMINAL_VIEW_EVENT } from '../../utils/open-terminal-view';
 import { SPECIALIST_SETTINGS_EVENT } from '../SpecialistModelUnavailable';
-import { OPEN_ASSISTANTS_EVENT, takeAssistantEditRequest } from '../open-assistants';
+import { OPEN_ASSISTANTS_EVENT } from '../open-assistants';
 import { takeOtherAgentsRequest } from '../linked-agents-nav';
 import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
 import { withReason } from '../../utils/ipc-error';
@@ -173,11 +173,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   }, []);
   // The "What the assistant was given" panel's way to Your assistants.
   useEffect(() => {
-    const open = () => {
-      // The asked-for assistant is held in this window; the form is drawn in the main one.
-      const assistant = takeAssistantEditRequest();
-      void window.claude.buddy?.openMain?.({ show: 'assistants', ...(assistant ? { assistant } : {}) });
-    };
+    const open = () => { void window.claude.buddy?.openMain?.({ show: 'assistants' }); };
     window.addEventListener(OPEN_ASSISTANTS_EVENT, open);
     return () => window.removeEventListener(OPEN_ASSISTANTS_EVENT, open);
   }, []);
