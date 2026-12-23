@@ -250,8 +250,9 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
           "Finish on your computer" button (page-connections.tsx) — the one control where Run now would be says why it
           can't. One rule for every start: the popup's Run now counts toward the limit like a page's button does, and
           the number to raise is in Runs per day, in this same popup. */}
-      {/* Guide "Buttons": while something runs, its Stop is the main action. */}
-      {!isNew && job.going && <Button variant="primary" className="w-full" onClick={() => void stop()}>Stop</Button>}
+      {/* Guide "Buttons": while something runs, its Stop is the main action. While it waits for an answer,
+          Allow is: a second filled button there invited stopping the run by mistake. */}
+      {!isNew && job.going && <Button variant={job.waiting ? 'secondary' : 'primary'} className="w-full" onClick={() => void stop()}>Stop</Button>}
       {!isNew && !onlyStop && (blocked ? (
         <Button variant="secondary" disabled className="w-full h-auto" data-run-limit-reached>
           <span className="flex flex-col items-center gap-0.5 py-1 whitespace-normal text-center">
