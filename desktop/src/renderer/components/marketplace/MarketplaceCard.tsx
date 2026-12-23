@@ -1,6 +1,7 @@
 // One card for skills, themes, plugins and integrations (the latter via iconUrl). Every card
 // wears the shared outline: no accent-coloured borders.
 
+import { isOwnSkill } from './own-skill';
 import { announceFailed } from '../../utils/announce';
 import { memo, useId, useState } from "react";
 import type { SkillEntry, SkillComponents } from "../../../shared/types";
@@ -130,6 +131,7 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
   ) : isInstalled ? (
     <InstallFavoriteCorner inline installed installing={isInstalling} favorited={isFavorited} onInstall={install} onToggleFavorite={toggleFavorite} />
   ) : null;
+  const own = item.kind === 'skill' && isOwnSkill(item.entry);
   const capLine = catalog ? capabilityLine(catalog.capabilities) : null;
   // WHY one chip row right under the name (decisions "Item card chips", U-1: "all the chips
   // should be in the same row right below the name"; "Item card text order", CA-1: the footer
@@ -142,6 +144,7 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
     <>
       {catalog && <ScanBadge scan={catalog.scan} responsiveLabel />}
       {author && <AuthorBadge author={author} />}
+      {own && <Chip>Made by you</Chip>}
       {typeLabel && <Chip>{typeLabel}</Chip>}
       {unsupportedOn && !isInstalled && <Chip>{unsupportedOn} only</Chip>}
       {peekChip && <Chip>{peekChip}</Chip>}
@@ -150,7 +153,7 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
       {likes > 0 && <CountChip n={likes} word="like" />}
     </>
   );
-  const hasFactChips = !!(catalog || author || typeLabel || unsupportedOn || peekChip || pluginStats || installs > 0 || likes > 0);
+  const hasFactChips = !!(own || catalog || author || typeLabel || unsupportedOn || peekChip || pluginStats || installs > 0 || likes > 0);
 
   const title = item.kind === "skill" ? item.entry.displayName : item.entry.name;
   // The notice sits inside the card. Its click must not also open details.

@@ -586,11 +586,12 @@ function AppInner() {
   // "Ask Your Assistant" on a Projects file comment: the same dialog, in that project, with the request in the message box.
   useEffect(() => {
     const onAsk = (e: Event) => {
-      const d = (e as CustomEvent<{ cwd?: string; initialInput?: string }>).detail;
+      const d = (e as CustomEvent<{ cwd?: string; initialInput?: string; title?: string; subtitle?: string; leaveScreen?: boolean }>).detail;
       if (!d?.initialInput) return;
       setPageCreate({
-        title: 'Ask your assistant',
-        subtitle: 'Pick where the conversation starts and which model works through your comments.',
+        title: d.title ?? 'Ask your assistant',
+        subtitle: d.subtitle ?? 'Pick where the conversation starts and which model works through your comments.',
+        leaveScreen: d.leaveScreen,
         initialInput: d.initialInput,
         cwd: d.cwd,
       });

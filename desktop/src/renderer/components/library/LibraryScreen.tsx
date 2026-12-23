@@ -10,6 +10,8 @@ import { LibraryIcon, MarketplaceIcon } from "../screen-icons";
 import { Button, EmptyState, ErrorState, ScreenError, LoadingState, SegmentedTabs, SegmentedTabLabel, PluginIcon, PaletteIcon, SettingRow } from "../ui";
 import { announceFailed } from "../../utils/announce";
 import MarketplaceCard from "../marketplace/MarketplaceCard";
+import { withStoreNames } from "../marketplace/store-names";
+import { askToMakeSkill } from "../marketplace/ask-assistant";
 import WallpaperBackdrop from "../WallpaperBackdrop";
 import MarketplaceGrid from "../marketplace/MarketplaceGrid";
 import MarketplaceDetailOverlay, {
@@ -76,6 +78,8 @@ export default function LibraryScreen({
 
   // ESC and Android back call onExit. LIFO, so a nested overlay closes first.
   useEscClose(true, onExit);
+
+  const installedSkills = useMemo(() => withStoreNames(mp.installedSkills, mp.skillEntries), [mp.installedSkills, mp.skillEntries]);
 
   const favSet = useMemo(() => new Set(mp.favorites), [mp.favorites]);
   const themeFavSet = useMemo(() => new Set(mp.themeFavorites), [mp.themeFavorites]);
@@ -211,15 +215,14 @@ export default function LibraryScreen({
           every frosted card inside stops blurring the wallpaper. */}
       <div data-tab-push className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {/* No h1 or exit: the band above names the screen and leaves it. */}
-      {onOpenMarketplace && (
+      {(onOpenMarketplace || tab === 'skills') && (
         <div className="flex items-center justify-end gap-2 px-3 sm:px-4 pt-3">
-          {/* panel-glass stays as a className override: without it the chip is opaque over wallpaper themes. */}
-          <Button
-            variant="secondary"
-            size="lg"
-            type="button"
+          {tab === 'skills' && (
+            <BandButton onClick={askToMakeSkill}>Make your own</BandButton>
+          )}
+          {onOpenMarketplace && (
+          <BandButton
             onClick={onOpenMarketplace}
-            className="panel-glass py-1"
             aria-label="Open marketplace"
             title="Marketplace"
           >
@@ -228,7 +231,8 @@ export default function LibraryScreen({
             <span className="sm:hidden inline-flex p-0.5" aria-hidden>
               <MarketplaceIcon className="w-4.5 h-4.5" />
             </span>
-          </Button>
+          </BandButton>
+          )}
         </div>
       )}
 
@@ -273,16 +277,16 @@ export default function LibraryScreen({
         {tab === 'skills' && (loadGate(mp.installedSkills.length > 0, 'plugins') ?? (
           <>
             <Section title="Favorites" empty="Star an installed plugin and it appears here.">
-              {mp.installedSkills.filter(s => favSet.has(s.id)).length > 0 && (
+              {installedSkills.filter(s => favSet.has(s.id)).length > 0 && (
                 <MarketplaceGrid>
-                  {mp.installedSkills.filter(s => favSet.has(s.id)).map(renderSkillCard)}
+                  {installedSkills.filter(s => favSet.has(s.id)).map(renderSkillCard)}
                 </MarketplaceGrid>
               )}
             </Section>
             <Section title="Installed" empty="Nothing installed yet." action={browseAction}>
-              {mp.installedSkills.filter(s => !favSet.has(s.id)).length > 0 && (
+              {installedSkills.filter(s => !favSet.has(s.id)).length > 0 && (
                 <MarketplaceGrid>
-                  {mp.installedSkills.filter(s => !favSet.has(s.id)).map(renderSkillCard)}
+                  {installedSkills.filter(s => !favSet.has(s.id)).map(renderSkillCard)}
                 </MarketplaceGrid>
               )}
             </Section>
@@ -389,6 +393,11 @@ export default function LibraryScreen({
       </div>
     </div>
   );
+}
+
+// panel-glass stays as a className override: without it the chip is opaque over wallpaper themes.
+function BandButton(props: React.ComponentProps<typeof Button>) {
+  return <Button variant="secondary" size="lg" type="button" className="panel-glass py-1" {...props} />;
 }
 
 function Section({ title, empty, action, header, children }: {

@@ -14,6 +14,14 @@ describe('the snippet a website gives you fills the form', () => {
     expect(parsePastedConnection('{"mcpServers":{"a":{"url":"https://a.dev/mcp","headers":{"Authorization":"Bearer k"}},"b":{"command":"x"},}}'))
       .toMatchObject({ label: 'a', address: 'https://a.dev/mcp', key: 'k', more: 1 });
   });
+  it('reads the "claude mcp add" line a connection page gives', () => {
+    expect(parsePastedConnection('claude mcp add weather -s user -e API_KEY=abc -e NOTE="two words" -- npx -y @ex/weather --fast'))
+      .toEqual({ label: 'weather', program: 'npx', args: ['-y', '@ex/weather', '--fast'], env: [{ name: 'API_KEY', value: 'abc' }, { name: 'NOTE', value: 'two words' }], more: 0 });
+    expect(parsePastedConnection('$ claude mcp add files npx -y @ex/files /home')).toMatchObject({ label: 'files', program: 'npx', args: ['-y', '@ex/files', '/home'] });
+    expect(parsePastedConnection('claude mcp add --transport http notion https://mcp.ex.dev/mcp --header "Authorization: Bearer k"'))
+      .toEqual({ label: 'notion', address: 'https://mcp.ex.dev/mcp', key: 'k', more: 0 });
+    expect(parsePastedConnection('claude mcp add weather')).toBeNull();
+  });
   it.each(['https://example.com/mcp', 'Weather', 'node', 'hello there', '{"a": 1}'])('leaves %j alone', (text) => {
     expect(parsePastedConnection(text)).toBeNull();
   });

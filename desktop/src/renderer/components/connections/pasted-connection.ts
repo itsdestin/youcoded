@@ -58,6 +58,43 @@ function words(line: string): string[] {
   return (line.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^(["'])(.*)\1$/, '$2'));
 }
 
+const CLAUDE_ADD = /^claude\s+mcp\s+add\s+/;
+const unquote = (s: string): string => s.replace(/^(["'])(.*)\1$/, '$2');
+const PAIR = /^[A-Za-z_]\w*=/;
+
+/** `claude mcp add [options] <name> <address or program> [args…]`, the line most connection pages give. */
+function fromClaudeAdd(line: string): PastedConnection | null {
+  // Quoted parts stay inside their word: -e KEY="two words".
+  const tokens = line.replace(CLAUDE_ADD, '').match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [];
+  const positional: string[] = [];
+  const env: { name: string; value: string }[] = [];
+  const headers: Record<string, string> = {};
+  const isAddress = () => /^https?:/i.test(positional[1] ?? '');
+  for (let i = 0; i < tokens.length; i++) {
+    const token = unquote(tokens[i]);
+    if (token === '--') { positional.push(...tokens.slice(i + 1).map(unquote)); break; }
+    // Past the program's name, dashes are the program's own.
+    if (positional.length >= 2 && !isAddress()) { positional.push(token); continue; }
+    if (!token.startsWith('-')) { positional.push(token); continue; }
+    const [flag, inline] = token.startsWith('--') && token.includes('=') ? [token.slice(0, token.indexOf('=')), token.slice(token.indexOf('=') + 1)] : [token, undefined];
+    if (flag === '--client-secret') continue;
+    const value = inline ?? unquote(tokens[++i] ?? '');
+    if (flag === '-e' || flag === '--env') {
+      const pairs = [value];
+      while (PAIR.test(tokens[i + 1] ?? '')) pairs.push(tokens[++i]);
+      for (const pair of pairs.filter((p) => PAIR.test(p))) env.push({ name: pair.slice(0, pair.indexOf('=')), value: unquote(pair.slice(pair.indexOf('=') + 1)) });
+    } else if (flag === '-H' || flag === '--header') {
+      const at = value.indexOf(':');
+      if (at > 0) headers[value.slice(0, at).trim()] = value.slice(at + 1).trim();
+    }
+  }
+  const [label, target, ...args] = positional;
+  if (!label || !target) return null;
+  return /^https?:/i.test(target)
+    ? fromEntry({ url: target, headers }, label, 0)
+    : { label, program: target, args, env, more: 0 };
+}
+
 export function parsePastedConnection(raw: string): PastedConnection | null {
   const text = raw.trim().replace(/^```\w*\s*|\s*```$/g, '').trim();
   if (!text) return null;
@@ -65,6 +102,7 @@ export function parsePastedConnection(raw: string): PastedConnection | null {
   // One command, possibly continued over lines with a backslash.
   const line = text.replace(/\\\r?\n/g, ' ').replace(/^\$\s+/, '');
   if (/\n/.test(line)) return null;
+  if (CLAUDE_ADD.test(line)) return fromClaudeAdd(line);
   const [program, ...args] = words(line);
   return program && args.length && RUNNERS.test(program) ? { program, args, env: [], more: 0 } : null;
 }

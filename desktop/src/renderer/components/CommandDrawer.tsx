@@ -5,6 +5,8 @@ import { announceFailed } from '../utils/announce';
 import { memoWhileClosed } from './memo-while-closed';
 import type { SkillEntry, CommandEntry } from '../../shared/types';
 import SkillCard from './SkillCard';
+import { withStoreNames } from './marketplace/store-names';
+import { askToMakeSkill } from './marketplace/ask-assistant';
 import { useSkills } from '../state/skill-context';
 import { useSessionSelector } from '../state/chat-context';
 import type { SessionChatState, SessionContextSkill } from '../state/chat-types';
@@ -79,7 +81,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
   const { drawerSkills: installedSkills, drawerCommands: ownCommands, favorites, setFavorite, loadError, retryLoad, refreshCommands } = useSkills();
   // The open chat's project skills come with what the chat was given at start: the installed list is global.
   const context = useSessionSelector(sessionId ?? null, contextOf, null);
-  const drawerSkills = useMemo(() => withProjectSkills(installedSkills, context?.skills), [installedSkills, context]);
+  const listed = useMemo(() => withProjectSkills(installedSkills, context?.skills), [installedSkills, context]);
   // WHY the agent's own list replaces ours for Antigravity: Claude Code's and YouCoded's commands do not exist in an agy chat, and the agent
   // advertises exactly which ones it runs (available_commands_update). Skills stay (they are plain prompts the chat can send).
   const agySide = useAgySide(provider === 'antigravity' ? sessionId ?? null : null);
@@ -97,6 +99,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
   // it asks the marketplace to load (audit W16); the plugin-name badges fill
   // in a beat after the first open.
   const mp = useMarketplace(open);
+  const drawerSkills = useMemo(() => withStoreNames(listed, mp.skillEntries), [listed, mp.skillEntries]);
   const externalFilter = useDrawerFilter(filterStore); // InputBar's text after "/"
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryChip | null>(null);
@@ -168,6 +171,11 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [drawerCommands, effectiveQuery, isSearching, provider]);
 
+  // "/" alone: the person's commands (their own and their plugins'), not the long built-in list.
+  const bareCommands = useMemo(() => (!searchMode || isSearching || categoryFilter || favoritesOnly ? [] : drawerCommands
+    .filter((c) => c.source === 'filesystem' && commandOfferedIn(c, provider))
+    .sort((a, b) => a.name.localeCompare(b.name))), [drawerCommands, searchMode, isSearching, categoryFilter, favoritesOnly, provider]);
+
   // Arrows, Enter and Tab typed in the message box work this list (InputBar hands them over through filterStore).
   // The best NAME match is outlined and Tab takes it; typing arguments (a space) is not choosing. Enter takes a match
   // only after the arrows moved the outline: Claude Code has commands this list does not know (/plan), so anything
@@ -231,6 +239,8 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
   const showFavs = favsSorted.length > 0;
   const addSkillsIn: 'others' | 'favorites' | null = showOthers ? 'others' : showFavs ? 'favorites' : null;
   const openMarketplace = () => { onClose(); onOpenMarketplace(); };
+  const makeOwn = () => { onClose(); askToMakeSkill(); };
+  const addCards = <><MakeOwnCard onClick={makeOwn} /><AddSkillsCard onClick={openMarketplace} /></>;
 
   // Render a slash-command card in search results. Unclickable CC built-ins
   // show greyed-out with a "run in terminal view" style disabledReason.
@@ -430,7 +440,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
             <div className="px-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
               {searchFiltered.map(renderSkillCard)}
               {commandSearchFiltered.map(renderCommandCard)}
-              <AddSkillsCard onClick={openMarketplace} />
+              {addCards}
             </div>
           ) : (
             // Browse mode: sticky category chip row + two flat sections
@@ -457,6 +467,15 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
                 </FilterChip>
               </div>
 
+              {bareCommands.length > 0 && (
+                <section className="px-2 pt-2">
+                  <SectionLabel className="mb-1">Your commands</SectionLabel>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+                    {bareCommands.map(renderCommandCard)}
+                  </div>
+                </section>
+              )}
+
               {/* Favorites section. Hosts "Add skills" only when it is the last
                   section on screen (favorites-only on, or nothing else installed). */}
               {showFavs && (
@@ -467,7 +486,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
                   <SectionLabel className="mb-1">Favorites</SectionLabel>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
                     {favsSorted.map(renderSkillCard)}
-                    {addSkillsIn === 'favorites' && <AddSkillsCard onClick={openMarketplace} />}
+                    {addSkillsIn === 'favorites' && addCards}
                   </div>
                 </section>
               )}
@@ -480,7 +499,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
                   <SectionLabel className="mb-1">All installed</SectionLabel>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
                     {othersSorted.map(renderSkillCard)}
-                    <AddSkillsCard onClick={openMarketplace} />
+                    {addCards}
                   </div>
                 </section>
               )}
@@ -527,10 +546,9 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
   );
 }
 
-// Persistent "Add skills +" tile — matches SkillCard's drawer dimensions so it
-// sits naturally at the end of the grid. Uses dashed border + accent color to
-// read as an action, not a skill.
-function AddSkillsCard({ onClick }: { onClick: () => void }) {
+// Persistent "Add skills +" and "Make your own" tiles — SkillCard's drawer dimensions, so they sit naturally at the
+// end of the grid. Dashed border + accent color read as an action, not a skill.
+function ActionCard({ title, hint, onClick }: { title: string; hint: string; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
@@ -538,11 +556,13 @@ function AddSkillsCard({ onClick }: { onClick: () => void }) {
       className={`${CARD_LEVEL_1} !border-dashed !border-edge card-interactive p-3 text-left hover:!border-accent transition-colors flex flex-col items-center justify-center text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent`}
     >
       <span className="text-lg font-medium leading-none">+</span>
-      <span className="text-sm font-medium mt-1">Add skills</span>
-      <span className="text-2xs text-fg-muted mt-1">Browse marketplace</span>
+      <span className="text-sm font-medium mt-1">{title}</span>
+      <span className="text-2xs text-fg-muted mt-1">{hint}</span>
     </button>
   );
 }
+const AddSkillsCard = ({ onClick }: { onClick: () => void }) => <ActionCard title="Add skills" hint="Browse marketplace" onClick={onClick} />;
+const MakeOwnCard = ({ onClick }: { onClick: () => void }) => <ActionCard title="Make your own" hint="With your assistant" onClick={onClick} />;
 
 // Mounted under every session, so a switch must not rebuild every SkillCard of a closed drawer (memo-while-closed.ts).
 export default memoWhileClosed(CommandDrawer);
