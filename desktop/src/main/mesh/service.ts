@@ -3534,7 +3534,9 @@ export class MeshService {
       this.#removed = true;
       this.roleOffNow('removed');
       this.#relayRefusesMe = false; // it is known now, not a refusal it keeps retrying
-      await this.#link?.stop();
+      // WHY the link stays up where there is a same-wifi path: this removal is only what the relay handed over and can be false, and the other devices on this network know better. A device that really was
+      // removed gets nothing there: the others refuse it, and they hold a newer secret.
+      if (!this.#direct) await this.#link?.stop();
       await writeFileDurable(path.join(this.dir, 'removal.json'), Buffer.from(JSON.stringify({ by: verdict.by })), 0o600);
       // WHY: the device may have started leaving while that save was in flight; the cleanup of the leave may already have passed this file, so take it away again (it belongs to the identity being dropped)
       if (this.#switching) await fs.promises.rm(path.join(this.dir, 'removal.json'), { force: true });
