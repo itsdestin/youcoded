@@ -313,7 +313,8 @@ const tokenHolders = new Map<string, TokenHolder>();
  *  tab keeps it and the caller gives way. */
 export function claimOfficeToken(token: string, mine: TokenHolder): TokenHolder | null {
   const other = tokenHolders.get(token);
-  if (!other || other === mine) { tokenHolders.set(token, mine); return null; }
+  // A frame that is neither a panel's nor on a tab holds nothing.
+  if (!other || other === mine || (!other.panel && !officeDocFor(other.path))) { tokenHolders.set(token, mine); return null; }
   if (other.panel) tokenHolders.set(token, mine);
   return other;
 }
