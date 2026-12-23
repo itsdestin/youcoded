@@ -313,7 +313,7 @@ describe('App: each chat keeps its own values', () => {
     await act(async () => {
       window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: { claudeSessionId: 'saved-1', projectSlug: 'p', projectPath: '/home/destin/p' } }));
     });
-    await app.wait(3000);
+    await app.wait(5000); // past the two automatic tries
     expect(document.body.textContent).toContain('Couldn\'t load this conversation\'s messages.');
     const asks = opens;
     await click(button('Try again'), 'Try again');

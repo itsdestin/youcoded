@@ -24,6 +24,8 @@ type Closer = {
   notPopup?: boolean;
   /** A small card beside the chat: Enter still counts it as a popup, chat shortcuts that cannot act on it do not. */
   floating?: boolean;
+  /** A whole screen that can hold a chat of its own (an open page): that chat is covered only by what is above it. */
+  screen?: boolean;
 };
 
 type StoreListener = () => void;
@@ -68,8 +70,9 @@ class EscStore {
   }
 
   /** A popup (not a panel beside the chat) is open somewhere. */
-  hasPopup(coveringOnly = false): boolean {
-    return this.stack.some((c) => !c.layeredWhile && !c.notPopup && !(coveringOnly && c.floating));
+  hasPopup(coveringOnly = false, aboveScreen = false): boolean {
+    const from = aboveScreen ? this.stack.map((c) => !!c.screen).lastIndexOf(true) + 1 : 0;
+    return this.stack.slice(from).some((c) => !c.layeredWhile && !c.notPopup && !(coveringOnly && c.floating));
   }
 
   /** The real top, spent or not — what the Android Back button acts on. */
@@ -135,7 +138,9 @@ export function useEscClose(
     // Enter stand down in the message box and chat cards.
     notPopup?: boolean;
     // A floating card that covers nothing (the read-aloud offer).
-    floating?: boolean },
+    floating?: boolean;
+    // See Closer.screen.
+    screen?: boolean },
 ): () => boolean {
   const store = useContext(EscStoreContext);
   const ref = useRef(onClose);
@@ -145,6 +150,7 @@ export function useEscClose(
   const isPanel = !!opts?.layeredWhile;
   const notPopup = !!opts?.notPopup;
   const floating = !!opts?.floating;
+  const screen = !!opts?.screen;
 
   // useLayoutEffect: registered passively, a popup is on screen before it joins the stack and
   // an Esc in that gap closes the layer under it.
@@ -153,9 +159,9 @@ export function useEscClose(
     if (!store || !open) return;
     const id = nextId++;
     idRef.current = id;
-    store.push({ id, ref, ...(isPanel ? { layeredWhile: layeredRef } : {}), ...(notPopup ? { notPopup } : {}), ...(floating ? { floating } : {}) });
+    store.push({ id, ref, ...(isPanel ? { layeredWhile: layeredRef } : {}), ...(notPopup ? { notPopup } : {}), ...(floating ? { floating } : {}), ...(screen ? { screen } : {}) });
     return () => { store.remove(id); if (idRef.current === id) idRef.current = null; };
-  }, [open, store, isPanel, notPopup, floating]);
+  }, [open, store, isPanel, notPopup, floating, screen]);
 
   // Returned so a popup's Enter-to-confirm can stand down while something sits on top of it.
   return useCallback(() => {
@@ -177,9 +183,9 @@ export function useEscInField(active: boolean, onEscape: () => void): void {
 * cards, message box) ask it, so Enter meant for a popup never answers a card or sends a
 * draft. A panel beside the chat does not count. Read at key time, never subscribed.
 */
-export function usePopupOpen(): (opts?: { coveringOnly?: boolean }) => boolean {
+export function usePopupOpen(): (opts?: { coveringOnly?: boolean; aboveScreen?: boolean }) => boolean {
   const store = useContext(EscStoreContext);
-  return useCallback((opts) => !!store?.hasPopup(opts?.coveringOnly), [store]);
+  return useCallback((opts) => !!store?.hasPopup(opts?.coveringOnly, opts?.aboveScreen), [store]);
 }
 
 /**

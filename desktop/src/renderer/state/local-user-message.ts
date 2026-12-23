@@ -10,10 +10,13 @@ export function localUserMessage(session: SessionChatState, action: LocalUserAct
     ...(action.attachments?.length ? { attachments: action.attachments } : {}),
   };
   if (action.type === 'UNSENT_RETAINED') {
+    // The host's queue already lists it: its row is the one copy.
+    if (action.sendId && session.queuedMessages.some((q) => q.sendId === action.sendId)) return session;
     // A refused draft is not a new turn: keep the error/park/prefill state and its controls.
     return { ...session, timeline: [...session.timeline,
       // neverTyped outlives the note: these words never went into the terminal, so no recovery Enter is ever theirs.
       { kind: 'user', message, pending: true, sendId: action.sendId, sendNote: action.note, neverTyped: true,
+        ...(action.sendTransport ? { sendTransport: action.sendTransport } : {}),
         ...(action.note === 'not-sent' ? { sendRefused: true as const } : {}) }] };
   }
   // A queue send that falls back to the terminal path announces the same send again.

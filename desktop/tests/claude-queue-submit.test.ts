@@ -114,13 +114,32 @@ describe('host queued Claude submission',()=>{
    expect(pendingQueueSend('s','maybe sent',[])).toBeDefined();
   }finally{window.removeEventListener(RESTORE_UNSENT_EVENT,listener);}
  });
- it('never falls back to CR or creates a pending transcript bubble after an uncertain enqueue',async()=>{
-  const dispatch=vi.fn(),sendInput=vi.fn();const action=vi.fn(async(_sid:string,a:any)=>{if(a.kind==='identity')return{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};throw Error('receipt lost');});
+ it('never falls back to CR after an uncertain enqueue, and keeps the message on screen when the box does not take it back',async()=>{
+  // The box is busy or another chat is shown: without a bubble the message would vanish until some later reconnect.
+  const dispatch=vi.fn(),sendInput=vi.fn();const sent:any[]=[];
+  const action=vi.fn(async(_sid:string,a:any)=>{if(a.kind==='identity')return{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};sent.push(a);throw Error('receipt lost');});
   (window as any).claude={session:{queue:{action},sendInput}};
   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'keep',content:'keep',paths:[],dispatch});
-  await vi.waitFor(()=>expect(action).toHaveBeenCalledTimes(2));
+  await vi.waitFor(()=>expect(dispatch).toHaveBeenCalledTimes(1));
+  expect(dispatch.mock.calls[0][0]).toMatchObject({type:'UNSENT_RETAINED',content:'keep',note:'unsure',sendId:sent[0].payload.sendId,sendTransport:'queue'});
   expect(sendInput).not.toHaveBeenCalled();
-  expect(dispatch).not.toHaveBeenCalled();
+  // The saved copy is kept too, under the same id, so a later retry cannot deliver it twice.
+  expect(pendingQueueSend('s','keep',[])?.payload.sendId).toBe(sent[0].payload.sendId);
+ });
+ it('when the words are later put back in the box, they name their bubble so it can be taken down',async()=>{
+  const action=vi.fn(async(_sid:string,a:any)=>{
+   if(a.kind==='identity')return{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};
+   if(a.kind==='lookup')return{status:'lookup',identity:{queueId:'root',sendEpoch:'epoch'},found:false};
+   throw Error('lost ack');});
+  (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
+  const dispatch=vi.fn();
+  const { settleSavedQueueSends, RESTORE_UNSENT_EVENT }=await import('../src/renderer/state/submit-outgoing');
+  sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'later',content:'later',paths:[],dispatch});
+  await vi.waitFor(()=>expect(dispatch).toHaveBeenCalledTimes(1));
+  const taken:any[]=[];const listener=(e:Event)=>{const d=(e as CustomEvent).detail;taken.push(d);d.restored=true;};
+  window.addEventListener(RESTORE_UNSENT_EVENT,listener);
+  try{await settleSavedQueueSends();}finally{window.removeEventListener(RESTORE_UNSENT_EVENT,listener);}
+  expect(taken).toEqual([expect.objectContaining({text:'later',sendId:(dispatch.mock.calls[0][0] as any).sendId})]);
  });
  it('waits out a queue that is not ready yet instead of refusing the message',async()=>{
   // The helper inside Claude Code catching up after the computer wakes answered "not ready" once, and that one answer refused the send.
