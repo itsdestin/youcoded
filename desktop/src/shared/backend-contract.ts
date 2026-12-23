@@ -473,6 +473,8 @@ export const IPC = {
   NATIVE_SET_STEP_GUARD: 'native:set-step-guard',
   NATIVE_GET_SPEND_PAUSE: 'native:get-spend-pause',
   NATIVE_SET_SPEND_PAUSE: 'native:set-spend-pause',
+  NATIVE_GET_AUTO_CHECK: 'native:get-auto-check',
+  NATIVE_SET_AUTO_CHECK: 'native:set-auto-check',
   NATIVE_SESSIONS_LIST: 'native:sessions-list',
   NATIVE_KILL_SHELL: 'native:kill-shell',   // the Bash card's Stop button
   // The admin-password card's Confirm button; the boolean tells it whether to show the ask as ended.
@@ -1458,6 +1460,9 @@ interface ClaudeApi {
     setStepGuard: (value: number | null) => Promise<number | null>;
     getSpendPause: () => Promise<number | null>;
     setSpendPause: (value: number | null) => Promise<number | null>;
+    /** Full auto's extra check before commands and some other steps. Off unless switched on. */
+    getAutoCheck: () => Promise<boolean | null>;
+    setAutoCheck: (value: boolean) => Promise<boolean | null>;
     sessionsList: () => Promise<any[]>;
     killShell: (sessionId: string, shellId: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
     // The admin-password card's Confirm. false = the ask expired: show it as ended, never retry the field.

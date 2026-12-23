@@ -26,7 +26,7 @@ import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond'
 // rule from the tool call), so any single-element marker works. CC asks send back its own rules (cc-permission-updates.ts).
 const NATIVE_ALWAYS_ALLOW = 'native:always-allow';
 
-export function PermissionButtons({ requestId, suggestions, denyListed, command, filePath, chainsHonoured, folderName, toolName, external, specialistName, suppressAlwaysAllow, floorStop, alwaysAllowNote, site, permissionMode, onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, bare = false, noKeyboard = false, custom, onConfirmingChange, blocked = false, commandShownAbove = false }: {
+export function PermissionButtons({ requestId, suggestions, denyListed, command, filePath, chainsHonoured, folderName, toolName, external, specialistName, suppressAlwaysAllow, floorStop, checkNote, alwaysAllowNote, site, permissionMode, onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, bare = false, noKeyboard = false, custom, onConfirmingChange, blocked = false, commandShownAbove = false }: {
   /** The "Always allow?" step took over (or left): it shows the command itself. */
   onConfirmingChange?: (confirming: boolean) => void;
   requestId: string;
@@ -71,6 +71,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   /** Which floor below the rules forced this ask, if any — names the Full-auto
    *  stop band when the deny-list has no family for the command. */
   floorStop?: FloorStop;
+  /** Why Full auto's automatic check asked. Its presence makes this the stop card. */
+  checkNote?: string;
   /** D2: one line stating HOW WIDE this card's "Always allow" actually is.
    *  Only the caller knows (a hire card reads the specialist's grantScope), and
    *  the button label cannot carry it without becoming a sentence. Shown only
@@ -118,7 +120,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     && !runsWhatComesIn(command ?? ''); // `sudo bash`: no answer about it can be kept
   const suppressBroadChoice = suppressAlwaysAllow && !canChooseAdmin;
   const [adminApprovalScope, setAdminApprovalScope] = useState<AdminApprovalScope>('command');
-  const fullAutoStop = (permissionMode === 'full-auto' && !!denyListed) || adminStop;
+  const fullAutoStop = (permissionMode === 'full-auto' && !!denyListed) || adminStop || !!checkNote;
   // WHY: a forced outside-folder ask isn't deny-listed, but without its own
   // safety-stop copy Full Auto looks broken and offers no session-scoped choice.
   const externalStop = isNative && permissionMode === 'full-auto' && external === true
@@ -292,7 +294,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
             named grant like "Always allow pushing to master", and ambiguous when
             there are two options to choose between. */}
         <p className="text-xs font-medium text-fg-2">
-          {canChooseAdmin ? 'Always allow admin commands?' : choices.length > 1
+          {/* The check also stops files, web pages and connected services, which are not commands. */}
+          {canChooseAdmin ? 'Always allow admin commands?' : choices.length > 1 || (checkNote && !command && choices.length === 0)
             ? `Always allow this${folderName ? ` in ${folderName}` : ''}?`
             : choices.length === 1 && choices[0].scope === 'wide'
               ? `${choices[0].label}${folderName ? ` in ${folderName}` : ''}?`
@@ -309,6 +312,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
                 Gated on denyListed: "may delete files" over an ordinary command would mislead. */}
             {/* Reviewed wording. */}
             {canChooseAdmin ? "This runs with full control of your computer, and you won't be asked again within the scope you choose."
+              : checkNote ? "You won't be asked again in this project, and the automatic check will no longer look at it."
               : "This can delete files or change published code, and you won't be asked again in this project."}
           </p>
         )}
@@ -425,7 +429,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     <FullAutoStops
       kind={externalStop || confirmingExternal ? 'external' : budgetStop ? 'budget' : 'danger'}
       inset={bare} confirmingExternal={confirmingExternal} toolName={toolName} command={command}
-      floorStop={floorStop} suppressAlwaysAllow={suppressBroadChoice} commandShownAbove={commandShownAbove}
+      floorStop={floorStop} checkNote={checkNote} suppressAlwaysAllow={suppressBroadChoice} commandShownAbove={commandShownAbove}
       adminOutsideFullAuto={adminStop && permissionMode !== 'full-auto'}
       specialistName={specialistName} folderName={folderName} responding={responding}
       focusIdx={focusIdx} buttonsRef={buttonsRef} pad={pad} ring={ring} unconfirmedNote={unconfirmedNote}

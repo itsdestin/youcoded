@@ -410,6 +410,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             // unresolved: never shown-then-hidden, since the width being asked for is unknown.
             site={tool.toolName === 'WebFetch' ? siteKeyFor((tool.input as any)?.url) : undefined}
             floorStop={tool.floorStop}
+            checkNote={tool.checkNote}
             blocked={hireBlocked}
             // CommandAsk or the opened body already shows the whole command above these buttons.
             commandShownAbove
