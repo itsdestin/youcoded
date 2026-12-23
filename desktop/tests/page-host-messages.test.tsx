@@ -176,3 +176,46 @@ describe('the page’s own pop-ups and download links', () => {
     frame.remove();
   });
 });
+
+describe('copy, script errors and Not now', () => {
+  it('copies what the page asks only after a press in it', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true });
+    pressed(false);
+    const { view, frame, say } = await mount();
+    const answers: any[] = [];
+    vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation((m: any) => { if (m?.type === 'youcoded:copy:result') answers.push(m.result); });
+    frame.focus();
+    say({ type: 'youcoded:copy', id: 'w1', text: 'on its own' });
+    pressed(true);
+    frame.focus();
+    say({ type: 'youcoded:copy', id: 'w2', text: 'invoice' });
+    await waitFor(() => expect(answers).toEqual([{ ok: false }, { ok: true }]));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith('invoice');
+    view.unmount();
+    delete (window.navigator as any).clipboard;
+  });
+
+  it('says a script error over the page and offers to fix it in chat', async () => {
+    const { view, say } = await mount();
+    say({ type: 'youcoded:blocked', kind: 'error', text: 'Uncaught ReferenceError: draw is not defined' });
+    say({ type: 'youcoded:blocked', kind: 'alert', text: 'later' });
+    expect(view.getByText(/stopped working: “Uncaught ReferenceError: draw is not defined”/)).toBeInTheDocument();
+    expect(view.getByRole('button', { name: 'Fix in chat' })).toBeInTheDocument();
+    view.unmount();
+  });
+
+  it('Not now keeps the page on screen, closed, with a way back', async () => {
+    const waiting = { ...doc, connections: [{ ...FEED, approved: false }] };
+    snapshot.current.pages = [{ ...waiting, html: undefined }];
+    (window as any).claude.pages.get = vi.fn(async () => ({ ok: true, page: waiting }));
+    const view = render(<Host />);
+    fireEvent.click(await waitFor(() => view.getByRole('button', { name: 'Not now' })));
+    expect(view.getByText('Not allowed yet')).toBeInTheDocument();
+    expect(document.querySelector('iframe')).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: 'Review and allow' }));
+    expect(view.getByRole('button', { name: 'Allow and open' })).toBeInTheDocument();
+    view.unmount();
+  });
+});

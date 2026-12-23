@@ -30,6 +30,11 @@ export const PAGE_ESC_MESSAGE = 'youcoded:esc';
 export const PAGE_DATA_MESSAGE = 'youcoded:data';
 /** Page → host: a pop-up or download the sandbox drops (page-blocked.tsx says so). */
 export const PAGE_BLOCKED_MESSAGE = 'youcoded:blocked';
+/** Copy: `{ id, text }` → `{ id, result: { ok } }`. The frame may not write the clipboard itself. */
+export const PAGE_COPY_MESSAGE = 'youcoded:copy';
+export const PAGE_COPY_RESULT_MESSAGE = 'youcoded:copy:result';
+/** The longest text a page may put on the clipboard. */
+export const MAX_PAGE_COPY = 1_000_000;
 /** Host → page: the refresh button. */
 export const PAGE_REFRESH_MESSAGE = 'youcoded:refresh';
 /** Page → host: `youcoded.fetch`, with its own request id. */
@@ -136,6 +141,8 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
   var V_EVENT = ${JSON.stringify(PAGE_VIDEO_EVENT_MESSAGE)};
   var OPEN = ${JSON.stringify(PAGE_OPEN_MESSAGE)};
   var BLOCKED = ${JSON.stringify(PAGE_BLOCKED_MESSAGE)};
+  var COPY = ${JSON.stringify(PAGE_COPY_MESSAGE)};
+  var COPY_RESULT = ${JSON.stringify(PAGE_COPY_RESULT_MESSAGE)};
   var SESSION = ${JSON.stringify(PAGE_SESSION_START_MESSAGE)};
   var SESSION_RESULT = ${JSON.stringify(PAGE_SESSION_START_RESULT_MESSAGE)};
   var MAX_PROMPT = ${MAX_PAGE_SESSION_PROMPT};
@@ -187,6 +194,33 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
     window.alert = function (t) { blocked('alert', t); };
     window.confirm = function (t) { blocked('confirm', t); return false; };
     window.prompt = function (t) { blocked('prompt', t); return null; };
+    window.print = function () { blocked('print', ''); };
+  } catch (e) {}
+  // A script error otherwise leaves a page blank or dead with nothing said: the app is told the first one.
+  var crashed = false;
+  function crash(what) {
+    var text = String(what || '');
+    if (crashed || !text || text.indexOf('ResizeObserver loop') >= 0) return;
+    crashed = true;
+    blocked('error', text);
+  }
+  window.addEventListener('error', function (e) { if (e && e.message) crash(e.message); });
+  window.addEventListener('unhandledrejection', function (e) { var r = e && e.reason; crash(r && r.message ? r.message : r); });
+  // The frame is not allowed the clipboard, so a page's usual Copy call asks the app, which copies only after a press.
+  try {
+    var nav = window.navigator;
+    var writeText = function (text) {
+      return new Promise(function (resolve, reject) {
+        var ua = nav.userActivation;
+        if (!ua || !ua.isActive) { reject(new Error('Copying works only when the person presses something on the page.')); return; }
+        var id = 'w' + (++seq);
+        waiting[id] = { resolve: resolve, reject: reject, copy: true };
+        try { parent.postMessage({ type: COPY, id: id, text: String(text) }, '*'); }
+        catch (e) { delete waiting[id]; reject(new Error('This page could not reach YouCoded.')); }
+      });
+    };
+    if (!nav.clipboard) Object.defineProperty(nav, 'clipboard', { value: {}, configurable: true });
+    Object.defineProperty(nav.clipboard, 'writeText', { value: writeText, configurable: true, writable: true });
   } catch (e) {}
   try {
     // A download link the page builds and clicks without adding it: its click never reaches the window.
@@ -535,6 +569,13 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
       }
       return;
     }
+    if (d.type === COPY_RESULT) {
+      var cp = waiting[d.id];
+      if (!cp || !cp.copy) return;
+      delete waiting[d.id];
+      if (d.result && d.result.ok === true) cp.resolve(); else cp.reject(new Error('The text could not be copied.'));
+      return;
+    }
     if (d.type === DATA) { window.youcoded.data = d.data; call(subs, d.data); return; }
     if (d.type === REFRESH) { call(refreshSubs); return; }
     if (d.type === SESSION_RESULT) {
@@ -592,7 +633,7 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
     if (d.type === RESULT) {
       var p = waiting[d.id];
       // A fetch answer never settles a startSession call (it would resolve with a fetch's shape).
-      if (!p || p.session || p.chats || p.program || p.files) return;
+      if (!p || p.session || p.chats || p.program || p.files || p.copy) return;
       delete waiting[d.id];
       var r = d.result;
       if (r && r.ok) p.resolve({ status: r.status, headers: r.headers, body: r.body });

@@ -36,4 +36,8 @@ describe('the page assistant note', () => {
   it('leaves the notes out when there is no page.md', () => {
     expect(pageAssistantNote({ name: 'X', description: '' }, 'Pages/x', null)).not.toContain('<page-notes>');
   });
+
+  it('says when a line in page.json was not understood', () => {
+    expect(pageAssistantNote({ name: 'X', description: '', unreadLines: 1 }, 'Pages/x', null)).toContain('One connection line in page.json was not understood');
+  });
 });

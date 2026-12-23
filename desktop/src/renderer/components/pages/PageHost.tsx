@@ -14,7 +14,8 @@ import { onePaneLayout } from '../../device';
 import { isWorkbenchDocument, isWorkbenchMode, workbenchPageChat, workbenchScreenFrame } from '../../workbench-mode';
 import { ChatIcon } from '../Icons';
 import { PageChatPane } from './PageChatPane';
-import { blockedWords, PageBlockedNotice, useNoticeHeight } from './page-blocked';
+import { blockedWords, pageErrorDraft, PageBlockedNotice, useNoticeHeight } from './page-blocked';
+import { copyText } from '../context-menu/clipboard';
 import type { PermissionMode } from '../../../shared/types';
 import type { NativePermissionMode } from '../../../shared/permission-types';
 import { usePageAssistant } from './use-page-assistant';
@@ -65,7 +66,7 @@ import {
   PAGE_DATA_MESSAGE, PAGE_DATA_SET_MESSAGE, PAGE_ESC_MESSAGE, PAGE_FETCH_MESSAGE, PAGE_FETCH_RESULT_MESSAGE,
   PAGE_CHATS_MESSAGE, PAGE_CHATS_RESULT_MESSAGE, PAGE_PROGRAM_MESSAGE, PAGE_PROGRAM_RESULT_MESSAGE,
   PAGE_PLAID_MESSAGE, PAGE_PLAID_RESULT_MESSAGE, PAGE_FILES_MESSAGE, PAGE_FILES_RESULT_MESSAGE,
-  PAGE_OPEN_MESSAGE, PAGE_BLOCKED_MESSAGE, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
+  PAGE_OPEN_MESSAGE, PAGE_BLOCKED_MESSAGE, PAGE_COPY_MESSAGE, PAGE_COPY_RESULT_MESSAGE, MAX_PAGE_COPY, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { pagesBridge } from './pages-bridge';
@@ -290,8 +291,12 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   }, [openPageMissing, dispatch]);
 
   const [load, setLoad] = useState<Load>({ state: 'loading' });
-  /** The words for a pop-up or download the open page just had dropped. */
-  const [blocked, setBlocked] = useState<string | null>(null);
+  /** The words for a pop-up, print or download the open page just had dropped, or for its script error (`error` = what
+   *  Fix in chat carries). */
+  const [blocked, setBlocked] = useState<{ words: string; error?: string } | null>(null);
+  /** The page whose approval the person said "Not now" to: it stays on screen, closed, with a way back. */
+  const [notNowFor, setNotNowFor] = useState<string | null>(null);
+  useEffect(() => { setNotNowFor(null); }, [open, pageId]);
   // Session-local; not persisted.
   const [railCollapsed, setRailCollapsed] = useState(false);
   // The page's assistant (pages-finish step 3 design): closed until its round button opens it; the
@@ -387,7 +392,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       if (!cancelled) setLoad({ state: 'failed', failure: { kind: 'unreadable', message: 'The page could not be read.' } });
     });
     return () => { cancelled = true; };
-  }, [open, pageId, htmlStamp, connSig, reloadTick]);
+  }, [open, pageId, htmlStamp, connSig, reloadTick, summary?.broken]);
 
   // Messages from the page. Only THIS frame is heard (every sandboxed frame has origin
   // 'null', so check e.source). Saves are queued in page-saves. Fetches go to pages.fetch,
@@ -409,7 +414,23 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       if (d.type === PAGE_OPEN_MESSAGE) { requestOpenRef.current(d.url); return; }
       if (d.type === PAGE_BLOCKED_MESSAGE) {
         const { kind, text } = d as { kind?: unknown; text?: unknown };
-        setBlocked(blockedWords(kind, text));
+        const words = blockedWords(kind, text);
+        // A script error stays up over later notices: it is the reason the others are happening.
+        if (words) setBlocked((now) => (now?.error !== undefined ? now : { words, ...(kind === 'error' ? { error: String(text) } : {}) }));
+        return;
+      }
+      if (d.type === PAGE_COPY_MESSAGE) {
+        if (typeof d.id !== 'string') return;
+        const id = d.id;
+        const source = e.source as Window;
+        const answer = (ok: boolean) => {
+          try { source.postMessage({ type: PAGE_COPY_RESULT_MESSAGE, id, result: { ok } }, '*'); } catch { /* benign: the frame went away */ }
+        };
+        const text = (d as { text?: unknown }).text;
+        // Only from a real press in THIS page (checked here too: page code can post on its own).
+        const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+        if (typeof text !== 'string' || text.length > MAX_PAGE_COPY || !ua?.isActive || document.activeElement !== frameRef.current) { answer(false); return; }
+        void copyText(text).then(answer, () => answer(false));
         return;
       }
       if (d.type === PAGE_SESSION_START_MESSAGE) {
@@ -662,7 +683,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
   const [keepMessage, setKeepMessage] = useState<{ pageId: string; text: string } | null>(null);
   const [draftTick, setDraftTick] = useState(0);
-  const onKeepChanges = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpenBy((by) => ({ ...by, [summary.id]: true })); };
+  /** Open this page's chat with a message waiting in its box. Never sent for the person. */
+  const askInChat = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setChatOpenBy((by) => ({ ...by, [summary.id]: true })); };
+  const onKeepChanges = (text: string) => { if (!summary) return; askInChat(text); setKeepPending(true); setKeepBump((n) => n + 1); };
   useEffect(() => {
     // Only into that page's own chat: the update can finish after another page is shown.
     if (!keepMessage || !chatSessionId || keepMessage.pageId !== pageId) return;
@@ -749,9 +772,20 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     byProject.set(p.home.name, list);
   }
 
-  // The assistant shows over a page that is open and approved. On a phone it is a sheet over the page
-  // (no room beside it); on a computer, wherever the layout round puts it.
-  const chatAvailable = open && !!summary && summary.home.kind !== 'builtin' && load.state === 'ready' && !awaitingApproval;
+  // The assistant shows over a page that is open and approved, and over one that could not be opened (it is who can
+  // fix it). On a phone it is a sheet over the page (no room beside it); on a computer it floats.
+  const failedKind = load.state === 'failed' ? load.failure.kind : null;
+  const chatAvailable = open && !!summary && summary.home.kind !== 'builtin'
+    && ((load.state === 'ready' && !awaitingApproval) || failedKind === 'broken' || failedKind === 'damaged-data');
+  const reload = () => setReloadTick((n) => n + 1);
+  // "Start empty" writes a fresh, empty record; the host keeps a copy of the unreadable file first.
+  const startEmpty = () => {
+    if (pageId === null) return;
+    void pagesBridge()?.setData(pageId, null).then((r) => {
+      if (r.ok) reload();
+      else setLoad({ state: 'failed', failure: { kind: 'damaged-data', message: r.message } });
+    }, () => setLoad({ state: 'failed', failure: { kind: 'damaged-data', message: 'The page data could not be written.' } }));
+  };
   const showChat = chatAvailable && chatOpen;
 
   return (
@@ -795,7 +829,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
             {summary && !awaitingApproval && <PageCodeChanged page={summary} />}
           </span>
           {/* WHY (approved: "Sharing happens in a three-step popup opened from a Share button on the page"): not on a built-in page, which is not the person's to share. */}
-          {summary && !awaitingApproval && summary.home.kind !== 'builtin' && <PageShareButton pageId={summary.id} name={summary.name} />}
+          {summary && !awaitingApproval && !summary.broken && summary.home.kind !== 'builtin' && <PageShareButton pageId={summary.id} name={summary.name} />}
           {/* The page's Settings window (pages-finish deck 2, Q-settingswindow:
               "opened from its card and its top band"). Not on a built-in page. */}
           {summary && summary.home.kind !== 'builtin' && (
@@ -898,7 +932,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           )}
           {open && <>
           {saveProblem && <PageSaveNotice problem={saveProblem} top={bannerInset} onDiscard={discardSave} onHeight={setNoticeHeight} />}
-          {blockedShown && <PageBlockedNotice words={blockedShown} top={bannerInset} onHeight={setNoticeHeight} onDismiss={() => setBlocked(null)} />}
+          {blockedShown && <PageBlockedNotice words={blockedShown.words} top={bannerInset} onHeight={setNoticeHeight} onDismiss={() => setBlocked(null)}
+            onFix={blockedShown.error !== undefined && chatAvailable ? () => { askInChat(pageErrorDraft(blockedShown.error!)); setBlocked(null); } : undefined} />}
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && !listOnTop && <ScreenMark name="pages" />}
           {load.state === 'ready' && pageId && <ScreenMark name={`pages/${pageFocus ? 'focus' : 'page'}/${pageId}`} />}
           {load.state === 'idle' && !loaded && <LoadingState what="pages" />}
@@ -917,12 +952,25 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {load.state === 'loading' && <LoadingState what={title} verb="Opening" />}
           {load.state === 'failed' && (
             <div className="p-6 max-w-xl mx-auto">
-              <ErrorState message={load.failure.message} onRetry={() => { if (pageId !== null) dispatch({ type: 'PAGE_OPENED', pageId }); }} />
+              <ErrorState message={load.failure.message} onRetry={reload} moreActions={chatAvailable ? [
+                ...(failedKind === 'damaged-data' ? [{ label: 'Start empty', onClick: startEmpty }] : []),
+                { label: 'Fix in chat', onClick: () => askInChat(failedKind === 'damaged-data'
+                  ? 'This page’s saved entries (data.json) can’t be read. Please repair the file without losing any entries.'
+                  : 'This page’s page.json file can’t be read. Please fix it.') },
+              ] : undefined} />
             </div>
           )}
           {/* A page awaiting approval stays closed: the approval shows in place of it, so nothing runs. */}
-          {load.state === 'ready' && awaitingApproval && (
-            <PageApproval page={load.page} onNotNow={() => dispatch({ type: pageFocus ? 'PAGE_VIEW_CLOSED' : 'PAGE_CLOSED' })} />
+          {load.state === 'ready' && awaitingApproval && notNowFor !== load.page.id && (
+            // A page opened on its own (a pinned button) goes back where the person was; one picked from the list stays.
+            <PageApproval page={load.page} onNotNow={() => { if (pageFocus) dispatch({ type: 'PAGE_VIEW_CLOSED' }); else setNotNowFor(load.page.id); }} />
+          )}
+          {load.state === 'ready' && awaitingApproval && notNowFor === load.page.id && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-6 text-center select-none">
+              <div className="text-sm font-medium text-fg-2">Not allowed yet</div>
+              <div className="text-xs text-fg-muted">This page stays closed until you allow what it asks for.</div>
+              <Button size="sm" className="mt-2" onClick={() => setNotNowFor(null)}>Review and allow</Button>
+            </div>
           )}
           {/* Asking main for the page's own address: the same "Opening" line the page shows while it is read. */}
           {load.state === 'ready' && !awaitingApproval && wallFrame.mode === 'opening' && <LoadingState what={title} verb="Opening" />}
