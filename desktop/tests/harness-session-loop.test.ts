@@ -1386,19 +1386,20 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(seen).toHaveLength(2);
   });
 
-  it('does not restore abandoned retry text if its replacement fails before text', async () => {
+  it('keeps the half-written answer, on screen and in history, when every retry fails before writing', async () => {
     const failure = Object.assign(new Error('temporary'), { statusCode: 503 });
     const model = scriptedModel([
-      stream(...textChunks('old', 'ABANDONED_ATTEMPT'), { type: 'error', error: failure }),
+      stream(...textChunks('old', 'HALF_ANSWER'), { type: 'error', error: failure }),
+      stream({ type: 'error', error: failure }),
       stream({ type: 'error', error: new Error('replacement failed') }),
     ]);
-    const session = new HarnessSession(makeOpts({ retryDelays: [1] }), async () => model as any);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1, 1] }), async () => model as any);
     const events = collect(session);
     await session.send('go');
-    expect(events.some(e => looseData(e).dropPart?.partIds.includes('old'))).toBe(true);
+    expect(events.filter(e => looseData(e).dropPart)).toHaveLength(0);
     expect(events.some(e => e.type === 'session-error')).toBe(true);
-    expect(JSON.stringify((session as any).history)).not.toContain('ABANDONED_ATTEMPT');
-    expect(JSON.stringify(session.acceptedHistory())).not.toContain('ABANDONED_ATTEMPT');
+    expect(JSON.stringify((session as any).history)).toContain('HALF_ANSWER');
+    expect(JSON.stringify(session.acceptedHistory())).toContain('HALF_ANSWER');
   });
 
   // The local engine's verdict on a failed LOAD decides whether the step is asked again.
