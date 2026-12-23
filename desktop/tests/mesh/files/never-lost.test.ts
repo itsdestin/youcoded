@@ -28,6 +28,10 @@ describe('a drive mounted inside a project', () => {
     let mounted = true; let drive = '';
     const devOf = async (dir: string): Promise<number> => { const real = (await fs.promises.stat(dir)).dev; return mounted && (dir === drive || dir.startsWith(`${drive}/`)) ? real + 1 : real; };
     const w = new FilesWorld(['A', 'B']); await w.device('A', { devOf }); await w.device('B');
+    // as between real disks: nothing can be renamed from one to the other
+    const rename = fs.promises.rename.bind(fs.promises);
+    const onDrive = (p: unknown): boolean => mounted && String(p).startsWith(`${drive}/`);
+    const spy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (a, b) => { if (onDrive(a) !== onDrive(b)) throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' }); await rename(a, b); });
     drive = path.join(root(w, 'A'), 'drive'); const shelf = `${root(w, 'A')}-disk`;
     w.write('A', 'top.txt', 't\n'); w.write('A', 'drive/a.txt', 'version 1\n'); w.write('A', 'drive/keep.txt', 'k\n'); w.write('A', 'drive/go.txt', 'g\n'); await settle(w);
     // taken out: the folder it was mounted on stays, empty, on the project's own disk
@@ -43,6 +47,8 @@ describe('a drive mounted inside a project', () => {
       expect(w.read(n, 'drive/a.txt')).toBe('B EDIT version 2\n'); expect(w.read(n, 'drive/new.txt')).toBe('B new file\n');
       expect(w.read(n, 'drive/keep.txt')).toBe('k\n'); expect(w.read(n, 'drive/go.txt')).toBeNull();
     }
+    expect(fs.readdirSync(drive).sort()).toEqual(['a.txt', 'keep.txt', 'new.txt']);
+    spy.mockRestore();
   }, 600_000);
 });
 

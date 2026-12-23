@@ -899,7 +899,18 @@ export class MeshProject {
     const full = path.join(this.root, rel);
     await this.gone(() => this.mkdirBelowRoot(path.dirname(full)));
     if (stillSafe && !(await stillSafe())) { await fs.promises.rm(tmp, { force: true }); return false; }
-    await fs.promises.rename(tmp, full);
+    try { await fs.promises.rename(tmp, full); }
+    catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
+      // a drive mounted inside the project: the new content is put beside the file on that drive first, under the name the sync already ignores, so the last step is still a rename
+      const beside = path.join(path.dirname(full), `.youcoded-import-${path.basename(tmp)}.part`);
+      try {
+        await fs.promises.copyFile(tmp, beside, fs.constants.COPYFILE_EXCL);
+        const b = await fs.promises.open(beside, 'r+');
+        try { await b.datasync(); } finally { await b.close(); }
+        await fs.promises.rename(beside, full);
+      } finally { await fs.promises.rm(beside, { force: true }); await fs.promises.rm(tmp, { force: true }); }
+    }
     await flushFolder(path.dirname(full));
     return true;
   }
