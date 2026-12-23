@@ -1369,7 +1369,7 @@
   },
   "renderer/components/project-view/ProjectView.tsx": {
     "runProjectRemove": 1,
-    "ProjectView": 6
+    "ProjectView": 5
   },
   "renderer/components/project-view/hidden-files.ts": {
     "storeShowHidden": 1
