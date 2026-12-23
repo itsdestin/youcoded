@@ -72,7 +72,7 @@ function pinOutsideLinks(root: string, dir = root): void {
     if (path.isAbsolute(target) || to === root || to.startsWith(root + path.sep)) continue;
     const next = `${p}.yc-link`;
     fs.rmSync(next, { force: true });
-    fs.symlinkSync(to, next, isDir(p) ? 'dir' : 'file');
+    fs.symlinkSync(to, next, isDir(p) ? 'junction' : 'file'); // junction: no administrator rights on Windows
     fs.renameSync(next, p);
   }
 }

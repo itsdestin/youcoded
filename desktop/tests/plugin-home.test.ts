@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
-let home: string; let origHome: string | undefined; let origProfile: string | undefined;
+let home: string; let origHome: string | undefined; let origProfile: string | undefined; let origUserProfile: string | undefined;
 const claude = () => path.join(home, '.claude');
 const oldRoot = () => path.join(claude(), 'plugins', 'marketplaces', 'youcoded');
 const newRoot = () => path.join(home, '.youcoded', 'marketplace', 'claude-code');
@@ -44,13 +44,15 @@ function failing(name: 'renameSync' | 'symlinkSync' | 'cpSync', when: (a: string
 beforeEach(() => {
   // A space and non-English letters: the path every registry and link has to carry.
   home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'yc hôme ñ-')));
-  origHome = process.env.HOME; origProfile = process.env.YOUCODED_PROFILE;
+  origHome = process.env.HOME; origProfile = process.env.YOUCODED_PROFILE; origUserProfile = process.env.USERPROFILE;
   process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.YOUCODED_PROFILE;
   vi.resetModules();
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  process.env.HOME = origHome; delete process.env.USERPROFILE;
+  process.env.HOME = origHome;
+  // Windows reads the home folder from USERPROFILE: put it back, never drop it.
+  if (origUserProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = origUserProfile;
   if (origProfile === undefined) delete process.env.YOUCODED_PROFILE; else process.env.YOUCODED_PROFILE = origProfile;
   fs.rmSync(home, { recursive: true, force: true });
 });
