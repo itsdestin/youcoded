@@ -8,6 +8,7 @@ import { PinIcon } from '../tags/PinIcon';
 import { NotePageGlyph } from '../tags/glyphs';
 import { TagChip, TagStack } from '../tags/TagChip';
 import type { TagRecord } from '../../../shared/tags';
+import { alignToSharedClock } from '../../utils/shared-animation-clock';
 
 /* Status dot colors. WHY data-status on the dot: float chrome swaps each colour
    for one tuned to the wallpaper behind it (styles/float-chrome.css). */
@@ -39,6 +40,7 @@ export function SessionDot({ color, isActive }: { color: SessionStatusColor; isA
         // steps(8): this dot breathes for every non-idle session in the always-visible header, and a smooth animation
         // presents at the panel's full refresh rate (~29% of a core at 180Hz). See .animate-pulse in globals.css.
         style={breathing ? { animation: 'breathe 2s steps(8) infinite' } : { opacity: isActive ? 1 : 0.5 }}
+        onAnimationStart={alignToSharedClock}
       />
     </span>
   );

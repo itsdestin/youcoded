@@ -5,7 +5,7 @@
 /** Which engine runs the conversation. Mirrors RuntimeBinding's `Runtime`,
  *  restated here because this module is shared code and must not import from
  *  the renderer's component tree. */
-export type SessionRuntime = 'claude' | 'native' | 'antigravity';
+export type SessionRuntime = 'claude' | 'native' | 'antigravity' | 'shell';
 
 /** A native provider/model pair. Mirrors RuntimeBinding's `Binding`. */
 interface SessionBinding {
@@ -20,7 +20,8 @@ export interface SessionCreateRequest {
   name: string;
   cwd: string;
   runtime: SessionRuntime;
-  /** Claude alias ('sonnet', 'opus[1m]', …). Dropped for a native session. */
+  /** Claude alias ('sonnet', 'opus[1m]', …). Dropped for a native session. A terminal has no model: here it is the
+   *  id of the program it starts with (none = a plain terminal). */
   model?: string;
   /** Claude Code only. Forced false for a native session. */
   skipPermissions?: boolean;
@@ -51,12 +52,18 @@ export interface SessionCreateArgs {
   resumeSessionId?: string;
   initialInput?: string;
   effort?: string;
+  /** Terminal only. */
+  startWith?: string;
   /** The page this chat is the assistant for (pages-finish step 3). */
   pageId?: string;
 }
 
 // Generic so a literal runtime stays literal in `provider` and the handoff types accept it without a cast.
 export function buildSessionCreateArgs<R extends SessionRuntime>(req: SessionCreateRequest & { runtime: R }): SessionCreateArgs & { provider: R } {
+  // A plain terminal has no assistant, so none of an assistant's settings go with it.
+  if (req.runtime === 'shell') {
+    return { name: req.name, cwd: req.cwd, skipPermissions: false, provider: req.runtime as R, ...(req.model ? { startWith: req.model } : {}) };
+  }
   const native = req.runtime === 'native';
   // Antigravity has no PTY, Claude alias, skip-permissions flag, binding or preset; its model is agy's own id.
   const agy = req.runtime === 'antigravity';

@@ -190,7 +190,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       .claude?.defaults?.get?.()
       .then((d) => { if (d) setSessionDefaults({ model: d.model ?? 'sonnet', skipPermissions: !!d.skipPermissions }); })
       .catch(() => {});
-  }, []);
+    // Read again per preview: the Skip permissions unlock may have changed in Settings since.
+  }, [activePreview?.id]);
   // Session details is a Dialog now: it closes itself on Esc and on a click outside.
   // Sheet must not survive a preview swap/close — reopening on a DIFFERENT
   // conversation's Preview click must not silently show the outgoing one's
@@ -1095,6 +1096,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
               projectRoot={projectRoot}
               relPath={active.path}
               fileName={fileName}
+              artifactId={active.id}
               onBack={closeGitReview}
               onRequestDiscard={(willTrash) => setDiscardAsk({ willTrash })}
               externalError={discardError}

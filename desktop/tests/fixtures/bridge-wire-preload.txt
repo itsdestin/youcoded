@@ -482,6 +482,16 @@ integrations.status#2 | invoke integrations:status {"slug":{"sessionId":"s","id"
 integrations.uninstall#0 | invoke integrations:uninstall {"slug":"<undefined>"} | = | = | =
 integrations.uninstall#1 | invoke integrations:uninstall {"slug":"s0"} | = | = | =
 integrations.uninstall#2 | invoke integrations:uninstall {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+linkedAgents.add#0 | invoke linked-agents:add {"name":"<undefined>","command":"<undefined>"} | = | = | =
+linkedAgents.add#1 | invoke linked-agents:add {"name":"s0","command":"s1"} | = | = | =
+linkedAgents.add#2 | invoke linked-agents:add {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"command":{"raw":true}} | = | = | =
+linkedAgents.list | invoke linked-agents:list  | = | = | =
+linkedAgents.remove#0 | invoke linked-agents:remove {"id":"<undefined>"} | = | = | =
+linkedAgents.remove#1 | invoke linked-agents:remove {"id":"s0"} | = | = | =
+linkedAgents.remove#2 | invoke linked-agents:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+linkedAgents.setEnabled#0 | invoke linked-agents:set-enabled {"id":"<undefined>","enabled":"<undefined>"} | = | = | =
+linkedAgents.setEnabled#1 | invoke linked-agents:set-enabled {"id":"s0","enabled":"s1"} | = | = | =
+linkedAgents.setEnabled#2 | invoke linked-agents:set-enabled {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"enabled":{"raw":true}} | = | = | =
 marketplace.getPackages | invoke marketplace:get-packages  | = | = | =
 marketplace.readComponent#0 | invoke marketplace:read-component  | = | = | =
 marketplace.readComponent#1 | invoke marketplace:read-component "s0" | = | = | =
@@ -1059,6 +1069,7 @@ session.stopWorkflow#2 | invoke session:workflow-stop {"sessionId":{"sessionId":
 session.switch#0 | invoke session:switch {"sessionId":"<undefined>"} | = | = | =
 session.switch#1 | invoke session:switch {"sessionId":"s0"} | = | = | =
 session.switch#2 | invoke session:switch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+session.terminalPrograms | invoke session:terminal-programs  | = | = | =
 session.unwatch#0 | invoke session:unwatch {"sessionId":"<undefined>"} | = | = | =
 session.unwatch#1 | invoke session:unwatch {"sessionId":"s0"} | = | = | =
 session.unwatch#2 | invoke session:unwatch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =

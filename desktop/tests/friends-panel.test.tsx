@@ -34,7 +34,7 @@ describe('friends panel, signed out', () => {
   });
 
   it('shows a failed sign-in instead of swallowing it', () => {
-    h.signInError = 'the browser was closed';
+    h.signInError = 'Sign-in failed: the browser was closed.';
     render(<FriendsPanel social="online" onRetry={vi.fn()} />);
     expect(screen.getByText(/Sign-in failed: the browser was closed/)).toBeInTheDocument();
   });

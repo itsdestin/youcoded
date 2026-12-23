@@ -1,10 +1,11 @@
-// The drawer's review sub-view: a live read of git state (staging is the real index), refreshed
-// on git:changed. The drawer's top bar stays in the host.
-import { useCallback, useEffect, useRef, useState } from 'react';
+// The drawer's review sub-view: a live read of git state (staging is the real index), refreshed on git:changed
+// (.git) and when the file itself changes. The drawer's top bar stays in the host.
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { UnifiedDiff } from '../diff/UnifiedDiff';
 import { formatRelativeTime } from '../../utils/format-time';
-import { Button, CheckboxMark, Chip, ErrorState, Pill, Textarea, Tooltip } from '../ui';
+import { Button, CheckboxMark, Chip, EmptyState, ErrorState, LoadingState, Pill, Textarea, Tooltip } from '../ui';
 import { GitReviewCard } from './GitReviewCard';
+import { changeTouchesFile } from '../../hooks/useGitFileStatus';
 import type { GitFileReviewResult, GitLogEntry } from '../../../shared/git-types';
 import type { StructuredPatchHunk } from '../../../shared/types';
 
@@ -13,6 +14,8 @@ export interface GitReviewViewProps {
   /** project-root-relative path of the file under review (artifact.path) */
   relPath: string;
   fileName: string;
+  /** the watcher names a tracked file by this id, not its path */
+  artifactId?: string | null;
   onBack: () => void;
   /** open the discard confirm; willTrash = HEAD has no copy */
   onRequestDiscard: (willTrash: boolean) => void;
@@ -21,6 +24,9 @@ export interface GitReviewViewProps {
   /** Called when a new git op starts, so a stale external error clears. */
   onExternalErrorClear?: () => void;
 }
+
+// Typed commit messages, per project: Escape or Back unmounts this view and must not throw the words away.
+const commitDrafts = new Map<string, string>();
 
 function gitApi(): any {
   return window.claude?.git;
@@ -41,9 +47,14 @@ const OP_FAILED: Record<OpKind, string> = {
   exclude: 'This file couldn’t be taken out of the commit.',
   commit: 'The commit couldn’t be made.',
 };
+// A computer git was never set up on: every commit fails, and Try again alone cannot help.
+const NO_GIT_IDENTITY = /Please tell me who you are|Author identity unknown|unable to auto-detect email address|empty ident name/;
+const opSentence = (kind: OpKind, detail: string) => (kind === 'commit' && NO_GIT_IDENTITY.test(detail)
+  ? 'Git doesn’t have your name and email yet. Ask the assistant to set them up, then try again.'
+  : OP_FAILED[kind]);
 
 export function GitReviewView({
-  projectRoot, relPath, fileName, onBack, onRequestDiscard,
+  projectRoot, relPath, fileName, artifactId, onBack, onRequestDiscard,
   externalError, onExternalErrorClear,
 }: GitReviewViewProps) {
   const [review, setReview] = useState<GitFileReviewResult | null>(null);
@@ -55,7 +66,12 @@ export function GitReviewView({
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['uncommitted']));
   // A failed commit diff shows git's words, never the same 'empty' as a change-free commit.
   const [commitDiffs, setCommitDiffs] = useState<Map<string, StructuredPatchHunk[] | 'loading' | 'empty' | { error: string }>>(new Map());
-  const [message, setMessage] = useState('');
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const message = commitDrafts.get(projectRoot) ?? '';
+  const setMessage = (text: string) => {
+    if (text) commitDrafts.set(projectRoot, text); else commitDrafts.delete(projectRoot);
+    redraw();
+  };
   const [busy, setBusy] = useState(false);
   // The kind names the failed op in the notice and picks what Try again runs.
   const [opError, setOpError] = useState<{ kind: OpKind; detail: string } | null>(null);
@@ -86,8 +102,23 @@ export function GitReviewView({
     // Only listens: the `git:watch` subscription that produces these events is the host
     // footer's (useGitFileStatus).
     const off = gitApi()?.onChanged?.(() => refresh()) ?? (() => {});
-    return () => { aliveRef.current = false; off(); };
-  }, [refresh]);
+    // An edit to the file never touches .git, and a stale diff means Include and Revert act on unseen lines.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const offArtifacts = window.claude?.artifacts?.onChanged?.((evt: unknown) => {
+      if (!changeTouchesFile(evt, projectRoot, relPath, artifactId)) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(refresh, 300);
+    }) ?? (() => {});
+    // The project watcher skips dot-folders and nested repos; coming back from another editor covers those.
+    window.addEventListener('focus', refresh);
+    return () => {
+      aliveRef.current = false;
+      if (timer) clearTimeout(timer);
+      off();
+      offArtifacts();
+      window.removeEventListener('focus', refresh);
+    };
+  }, [refresh, projectRoot, relPath, artifactId]);
 
   const toggle = (key: string) => setExpanded((prev) => {
     const next = new Set(prev);
@@ -216,6 +247,8 @@ export function GitReviewView({
         {loadFailed && !!review && (
           <ErrorState variant="inline" message="Couldn't refresh this file's changes, so what's shown may be out of date." onRetry={refresh} />
         )}
+        {!review && !loadFailed && <LoadingState what="changes" />}
+        {review && !uncommitted && log.length === 0 && <EmptyState message="No changes to review" />}
         {uncommitted && (
           <GitReviewCard
             accent
@@ -236,12 +269,12 @@ export function GitReviewView({
                 <span className="flex-1" />
               </>
             }
-            headerRight={
+            headerRight={uncommitted.binary ? null : (
               <>
                 <span className="text-3xs font-mono text-fg-2">+{uncommitted.counts.added}</span>
                 <span className="text-3xs font-mono text-fg-2">−{uncommitted.counts.removed}</span>
               </>
-            }
+            )}
           >
             {uncommitted.binary ? (
               <div className="text-2xs text-fg-muted py-1">Binary or oversized file — no line diff.</div>
@@ -343,7 +376,7 @@ export function GitReviewView({
           {opError ? (
             <div className="mb-1">
               <GitFailure
-                sentence={OP_FAILED[opError.kind]}
+                sentence={opSentence(opError.kind, opError.detail)}
                 detail={opError.detail}
                 onRetry={opError.kind === 'commit' ? () => void commitNow() : toggleInclude}
               />

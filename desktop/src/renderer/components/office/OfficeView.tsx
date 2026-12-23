@@ -10,16 +10,16 @@ import type { DocumentTab } from '../ui';
 import type { OfficeBridge, OfficeFile, OfficeKind, OfficeStatus, OfficeVersion } from '../../../shared/office-types';
 import { formatVersionTime } from '../../utils/format-time';
 import { HistoryGlyph, HomeGlyph, KIND_LABEL, OfficeKindGlyph } from './office-icons';
-import { HOME_TAB, officeCommentsPreview, cancelClose, closeDoc, finishClose, flushOffice, markCopied, noteCloseFailedWhileHidden, openDoc, putDocBack, replaceDoc, selectTab, showVersions, tabPlace, useCopying, useOfficeTabs, useSaveState, whenDocGone } from './office-store';
+import { HOME_TAB, officeCommentsPreview, cancelClose, closeDoc, finishClose, flushOffice, heldInline, markCopied, noteCloseFailedWhileHidden, openDoc, putDocBack, replaceDoc, selectTab, showVersions, tabPlace, useCopying, useOfficeTabs, useSaveState, whenDocGone } from './office-store';
 import { officeFileFor } from './office-files';
 import type { OfficeSaveState } from './office-store';
 import { OfficeSaveFailed } from './OfficeSaveFailed';
 import { OfficeRecoverOffer } from './OfficeRecoverOffer';
+import { OfficeNote } from './OfficeNote';
 import { EditorFrame, stripExt } from './EditorFrame';
 import type { EditorFrameHandle } from './EditorFrame';
 import { ScreenMark } from '../../shoot-mode';
 import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
-import { Tooltip } from '../ui';
 
 function officeBridge(): OfficeBridge | undefined {
   return window.claude?.office;
@@ -27,6 +27,8 @@ function officeBridge(): OfficeBridge | undefined {
 
 // 'unavailable': this build or this host cannot run Office at all — a fact, not a failure.
 type StatusLoad = { state: 'loading' } | { state: 'ready'; status: OfficeStatus } | { state: 'failed' } | { state: 'unavailable' };
+
+const ASK_AGAIN_MS = 3_000;
 
 /** projectRoot: the focused conversation's folder (PageHost passes it), for "In <project>". */
 /** visible: false while the page view is closed or elsewhere — this stays mounted, invisible but
@@ -53,19 +55,28 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
         setLoad(/^remote-unsupported:/.test(String((e as Error)?.message ?? '')) ? { state: 'unavailable' } : { state: 'failed' });
       },
     );
-    if (projectRoot) {
-      const root = projectRoot;
-      b.status(root).then(
-        (status) => { if (n === request.current) setProject({ root, value: status.available ? status.project : null }); },
-        // The Recent request above reports a failure; an unreadable project list is just not shown.
-        () => {},
-      );
-    }
+    askProject(n);
+  };
+  const askProject = (n: number) => {
+    const b = officeBridge();
+    if (!b || !projectRoot) return;
+    const root = projectRoot;
+    b.status(root).then(
+      (status) => { if (n === request.current) setProject({ root, value: status.available ? status.project : null }); },
+      // The Recent request reports a failure; an unreadable project list is just not shown.
+      () => {},
+    );
   };
   // Asked on each showing and each return to Home (the page stays mounted, so Recent would go
   // stale); never while hidden.
   const onHome = active === HOME_TAB;
   useEffect(() => { if (visible && onHome) reloadStatus(); }, [projectRoot, visible, onHome]);
+  // A slow folder is asked again until it has been read through, so the list fills itself in.
+  useEffect(() => {
+    if (!visible || !onHome || project?.root !== projectRoot || project?.value?.partial !== 'reading') return;
+    const t = setTimeout(() => askProject(request.current), ASK_AGAIN_MS);
+    return () => clearTimeout(t);
+  }, [project, projectRoot, visible, onHome]);
   // Each mounted editor's handle, so the strip's save-failed actions reach it.
   const frames = useRef(new Map<string, EditorFrameHandle>());
 
@@ -94,7 +105,11 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
   // What New or Open last failed with. `general`: cause unknown, so guess nothing, offer a report.
   const [actionError, setActionError] = useState<{ message: string; general: boolean; retry: () => void } | null>(null);
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
+  // On a slow folder a second click arrives before the first file exists, and would make a second one.
+  const creating = useRef(false);
   const create = async (kind: OfficeKind) => {
+    if (creating.current) return;
+    creating.current = true;
     setActionError(null);
     try {
       const r = await officeBridge()?.create(kind, projectRoot);
@@ -105,6 +120,8 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
     } catch (e) {
       console.error('[Office] creating a new file failed', e);
       setActionError({ message: "Office couldn't create a new file.", general: true, retry: () => void create(kind) });
+    } finally {
+      creating.current = false;
     }
   };
   const pick = async () => {
@@ -129,15 +146,16 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
         {front && (
           <div className="shrink-0 flex items-center gap-2 pl-2">
             {/* Save As / Export: its own slot, so it never hides "Saving…". */}
-            {/* Truncated (full text on hover) so a long name never squeezes the tabs. */}
+            {/* Good news is truncated (full text on hover) so a long name never squeezes the tabs. */}
             {/* Edits kept for a file that changed since: the person chooses. */}
-            <OfficeRecoverOffer path={front.file.path} frame={frontFrame} className="max-w-xl" />
-            {saveState.phase !== 'failed' && saveState.note && <Tooltip text={saveState.note}>
-              <span className="text-2xs text-fg-muted truncate max-w-xs" role="status">{saveState.note}</span>
-            </Tooltip>}
+            {/* Keyed: a confirm opened for one document must not carry to the next tab. */}
+            <OfficeRecoverOffer key={front.file.path} path={front.file.path} frame={frontFrame} visible={visible} className="max-w-xl" />
+            <OfficeNote path={front.file.path} state={saveState} className="max-w-xs" />
             {/* Saving is automatic, so this only confirms it — or gives main's reason with Retry. */}
             {saveState.phase === 'failed'
               ? <OfficeSaveFailed
+                  // Keyed: one document's "couldn't copy" must not show on the next tab.
+                  key={front.file.path}
                   path={front.file.path}
                   className="max-w-xl"
                   message={saveState.message ?? "Office couldn't save this file."}
@@ -293,10 +311,15 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
         </section>
 
         {/* A file already under Recent is not repeated here. */}
-        {projectShown.length > 0 && project && (
+        {project && (projectShown.length > 0 || (!q && project.partial)) && (
           <section className="flex flex-col gap-2">
             <Eyebrow>In {project.name}</Eyebrow>
-            <FileList files={projectShown} verb="Changed" actions={actions} />
+            {projectShown.length > 0 && <FileList files={projectShown} verb="Changed" actions={actions} />}
+            {project.partial && (
+              <div className="px-2 text-xs text-fg-muted">
+                {project.partial === 'reading' ? 'Still looking for more files…' : 'This project is large, so only some of its files are listed.'}
+              </div>
+            )}
             {hidden > 0 && (
               <div className="px-1">
                 <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>Show all {projectMatches.length}</Button>
@@ -320,6 +343,8 @@ function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, s
       // Main refuses to rename a file Office has open: save, close, wait until gone, rename, then
       // put the tab back in its ORIGINAL spot, under the old name if the rename failed.
       const place = tabPlace(f.path);
+      // Main counts a file panel's editor as open too, and there is no tab here to close.
+      if (!place && heldInline(f.path)) return 'Finish editing this file in the chat’s file panel first, then rename it.';
       if (place) {
         const saved = await flushOffice(f.path);
         if (!saved.ok) return "Your latest changes couldn't be saved, so the file wasn't renamed.";
@@ -378,7 +403,7 @@ function NewCard({ kind, onClick }: { kind: OfficeKind; onClick: () => void }) {
       role="button"
       tabIndex={0}
       onClick={onClick}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) onClick(); } }}
       // card-raised: it sits in the Pages grid.
       className="bg-panel border border-edge rounded-lg p-4 flex items-center gap-3 cursor-pointer card-interactive card-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent select-none"
     >

@@ -1,0 +1,75 @@
+// @vitest-environment jsdom
+// Office Home and the file panel never ignore a click or answer it with the wrong reason.
+// Its own file: the two-editor tests in office-no-lost-edits.test.tsx leave React unable to render after them.
+import '@testing-library/jest-dom/vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { OfficeView } from '../../src/renderer/components/office/OfficeView';
+import { OfficeSaveFailed } from '../../src/renderer/components/office/OfficeSaveFailed';
+import type { EditorFrameHandle } from '../../src/renderer/components/office/EditorFrame';
+import { holdInline, officeDocFor, openDoc, registerFlush, registerInlineReveal, resetOfficeStoreForTests } from '../../src/renderer/components/office/office-store';
+import { resetOfficeAvailabilityForTests } from '../../src/renderer/components/office/office-availability';
+import type { OfficeBridge, OfficeFile, OfficeStatus } from '../../src/shared/office-types';
+
+const FILE: OfficeFile = { path: '/home/you/plan.docx', name: 'plan.docx', kind: 'document', folder: 'you', at: '2026-09-28T00:00:00Z' };
+const READY: OfficeStatus = { available: true, recent: [], project: null };
+
+function withOffice(over: Partial<OfficeBridge> = {}) {
+  const office = { status: vi.fn(async () => READY), ...over };
+  (window as unknown as { claude: unknown }).claude = { office };
+  return office;
+}
+
+beforeEach(() => { resetOfficeStoreForTests(); resetOfficeAvailabilityForTests(); });
+afterEach(() => { cleanup(); delete (window as unknown as { claude?: unknown }).claude; });
+
+describe('Office Home and the file panel do not ignore or misreport a click', () => {
+  it('a second New while the first is still being made makes one file, held Enter included', async () => {
+    const create = vi.fn(() => new Promise<never>(() => {}));
+    withOffice({ create } as Partial<OfficeBridge>);
+    render(<OfficeView />);
+    const card = screen.getByText('Document').closest('[role="button"]') as HTMLElement;
+    fireEvent.click(card);
+    fireEvent.click(card);
+    fireEvent.keyDown(card, { key: 'Enter' });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('renaming a file that the chat panel is editing says where it is open', async () => {
+    const rename = vi.fn();
+    withOffice({ status: vi.fn(async () => ({ ...READY, recent: [FILE] })), rename } as Partial<OfficeBridge>);
+    holdInline(FILE.path, () => {});
+    render(<OfficeView />);
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'plan.docx' }), { key: 'F2' });
+    const box = await screen.findByDisplayValue('plan');
+    fireEvent.change(box, { target: { value: 'plan2' } });
+    fireEvent.submit(box.closest('form')!);
+    expect(await screen.findByText('Finish editing this file in the chat’s file panel first, then rename it.')).toBeInTheDocument();
+    expect(rename).not.toHaveBeenCalled();
+  });
+
+  it('opening a file whose panel editor cannot save shows that editor instead of doing nothing', async () => {
+    const release = vi.fn();
+    const reveal = vi.fn();
+    registerFlush(FILE.path, async () => ({ ok: false, message: 'no' }));
+    holdInline(FILE.path, release);
+    registerInlineReveal(FILE.path, reveal);
+    await act(async () => { openDoc(FILE); });
+    expect(reveal).toHaveBeenCalledTimes(1);
+    expect(release).not.toHaveBeenCalled();
+    expect(officeDocFor(FILE.path)).toBeNull();
+  });
+
+  it('a failed copy’s reason goes when the save says something new, or on Try again', async () => {
+    const frame = { current: { canSaveCopy: async () => true, saveCopy: async () => ({ ok: false as const, message: 'The copy failed.' }), save: vi.fn() } as unknown as EditorFrameHandle };
+    const view = (message: string) => <OfficeSaveFailed path={FILE.path} message={message} frame={frame} onCloseWithoutSaving={() => {}} />;
+    const { rerender } = render(view('First failure.'));
+    const copy = async () => { fireEvent.click(await screen.findByRole('button', { name: 'Save a copy…' })); await screen.findByText('The copy failed.'); };
+    await copy();
+    rerender(view('Second failure.'));
+    expect(screen.getByText('Second failure.')).toBeInTheDocument();
+    await copy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.getByText('Second failure.')).toBeInTheDocument();
+  });
+});

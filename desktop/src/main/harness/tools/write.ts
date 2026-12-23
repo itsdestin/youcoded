@@ -6,6 +6,7 @@ import { canonicalize, resolveP } from './guards';
 import { diffHunks, preserveFormat, keepBefore } from './edit';
 import { fingerprintOf } from './file-fingerprint';
 import { withPathLock } from './path-lock';
+import { officeOverwriteRefusal } from '../office-text';
 import type { ToolContext, ToolResultPayload } from './types';
 
 // A full-file Write containing "// ... rest of code ..." would replace real code on disk.
@@ -67,6 +68,8 @@ async function writeLocked(args: z.infer<typeof WRITE_INPUT>, ctx: ToolContext):
     const abs = resolveP(args.file_path, ctx.cwd);
     const canonical = canonicalize(args.file_path, ctx.cwd);
     const exists = await fs.promises.access(abs).then(() => true, () => false);
+    const office = exists ? await officeOverwriteRefusal(abs) : null;
+    if (office) return { text: `Write rejected: ${args.file_path} ${office}`, isError: true };
     const readFingerprint = ctx.readRegistry.get(canonical);
     if (exists && readFingerprint === undefined) {
       // The registry resets on resume, so name resume as a cause (as Edit does).
