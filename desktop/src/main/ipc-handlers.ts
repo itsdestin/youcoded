@@ -1155,6 +1155,10 @@ export function registerIpcHandlers(
   }
 
   // Listen for hook events to extract the desktop→claude session ID mapping
+  // Is another live chat writing this conversation? Then it stays open whatever this one does.
+  const writtenElsewhere = (desktopId: string, conversationId: string): boolean =>
+    [...sessionIdMap.entries()].some(([did, cid]) => did !== desktopId && cid === conversationId && !!sessionManager.getSession(did));
+
   if (hookRelay) {
     hookRelay.on('hook-event', (event: { sessionId: string; payload: Record<string, unknown> }) => {
       runningWork.noteHook(event.sessionId, event.payload ?? {});
@@ -1206,6 +1210,8 @@ export function registerIpcHandlers(
 
       writerGenerations.set(desktopId, (writerGenerations.get(desktopId) ?? 0) + 1);
       sessionIdMap.set(desktopId, claudeId);
+      // Nor is the old conversation open any more (unless another chat writes it): other devices' copies may land again.
+      if (current && current !== claudeId && !writtenElsewhere(desktopId, current)) noteSessionEnded(current);
       // A page's chat (pages-finish step 3) learns which saved conversation it is, so the page can reopen it.
       void getPagesService()?.assistantChats.conversationKnown(desktopId, claudeId).catch(() => {}); // benign: only the page's chat list misses this update; the chat itself is unaffected
       welcomeBackStore?.remap(desktopId, claudeId);
@@ -1279,9 +1285,7 @@ export function registerIpcHandlers(
       // after noteSessionEnded's own quiescence-gated materialize.
       requestChatsearchRefresh();
       // Release the lease, unless another live session writes this conversation or a handoff owns the release.
-      const anotherWriter = [...sessionIdMap.entries()].some(([did, cid]) =>
-        did !== sessionId && cid === claudeId && !!sessionManager.getSession(did));
-      if (!anotherWriter && !resumeAdmission.isHandingOff(claudeId)) {
+      if (!writtenElsewhere(sessionId, claudeId) && !resumeAdmission.isHandingOff(claudeId)) {
         // WHY: all destroy callers share this event. Its early emission by
         // SessionManager must not release a transferred writer's hub lease.
         if (!transferredExit.onExit(sessionId, claudeId, stop) && leaseWiring)

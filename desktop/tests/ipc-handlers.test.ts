@@ -1525,10 +1525,14 @@ describe('Welcome back tracking hooks', () => {
     const open = (ipc.handle as any).mock.calls.find((c: any) => c[0] === 'session:create')[1];
     await open({ sender: { id: 1 } }, { name: 'Resume', cwd: '/tmp', skipPermissions: false, resumeSessionId: 'conv-old' });
     store.remap.mockClear();
+    const ended = vi.spyOn(conversationsService, 'noteSessionEnded').mockImplementation(() => {});
 
     const hookEvent = (hookRelay.on as any).mock.calls.findLast((c: any) => c[0] === 'hook-event')![1] as any;
     // /clear rotation: SessionStart reports a NEW claude id for the same desktop session.
     hookEvent({ sessionId: 'desktop-c3', payload: { session_id: 'conv-new', hook_event_name: 'SessionStart', source: 'clear' } });
     expect(store.remap).toHaveBeenCalledWith('desktop-c3', 'conv-new');
+    // The cleared conversation is no longer open here, so other devices' copies of it may land again.
+    expect(ended.mock.calls).toEqual([['conv-old']]);
+    ended.mockRestore();
   });
 });
