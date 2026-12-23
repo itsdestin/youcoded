@@ -49,9 +49,13 @@ jobs:
           xcodebuild -version
           cd ios/touchlab && xcodegen generate
           NAME="$(xcrun simctl list devices available | grep -oE 'iPhone [0-9]+ Pro Max' | sort -V | tail -1)"; echo "on $NAME"
+          # Started and warmed up first: the first start of Safari is slower than a test will wait.
+          ID="$(xcrun simctl list devices available | grep -F "$NAME (" | tail -1 | grep -oE '[0-9A-F-]{36}')"
+          xcrun simctl boot "$ID" || true; xcrun simctl bootstatus "$ID" -b | tail -1
+          xcrun simctl openurl "$ID" "http://127.0.0.1:5400/?mode=workbench&child=1&scenario=default" || true
           set -o pipefail
           TEST_RUNNER_SHOTS="$RUNNER_TEMP/shots" xcodebuild test -project TouchLab.xcodeproj -scheme TouchLab \
-            -destination "platform=iOS Simulator,name=$NAME" -derivedDataPath "$RUNNER_TEMP/dd" -parallel-testing-enabled NO \
+            -destination "platform=iOS Simulator,id=$ID" -derivedDataPath "$RUNNER_TEMP/dd" -parallel-testing-enabled NO \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= 2>&1 | tee "$RUNNER_TEMP/shots/xcodebuild.log" | grep -E "LAB|error:|Test Case|\*\* " 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         if: always()

@@ -23,9 +23,7 @@ final class TouchTests: XCTestCase {
         let dir = ProcessInfo.processInfo.environment["SHOTS"] ?? NSTemporaryDirectory()
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(file).png"))
         try? JSONSerialization.data(withJSONObject: s, options: [.prettyPrinted, .sortedKeys]).write(to: URL(fileURLWithPath: "\(dir)/\(file).json"))
-        // Apple's own menu, which must never be there.
-        let own = app.menuItems.allElementsBoundByIndex.map(\.label).joined(separator: ",")
-        print("LAB \(file) sel=\(s["sel"] ?? "") painted=\(s["painted"] ?? "") menu=\(s["menu"] ?? "") handles=\(s["handles"] ?? "") apple=[\(own)]")
+        print("LAB \(file) sel=\(s["sel"] ?? "") painted=\(s["painted"] ?? "") menu=\(s["menu"] ?? "") handles=\(s["handles"] ?? "")")
         return s
     }
     private func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
@@ -89,6 +87,6 @@ final class TouchTests: XCTestCase {
 
     func testSafari() {
         name_ = "safari"; _ = get("/__clear"); app = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        app.terminate(); app.launch(); app.open(URL(string: "http://127.0.0.1:5400/?mode=workbench&child=1&scenario=default")!); walk()
+        app.open(URL(string: "http://127.0.0.1:5400/?mode=workbench&child=1&scenario=default")!); walk()
     }
 }

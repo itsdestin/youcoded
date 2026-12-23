@@ -5,6 +5,10 @@
   for (const n of ['touchstart', 'touchend', 'touchcancel', 'contextmenu', 'mousedown', 'click', 'copy', 'resize', 'error'])
     window.addEventListener(n, (e) => { const t = e.changedTouches?.[0] ?? e; note(n + ' ' + (e.target?.tagName ?? '') + ' ' + Math.round(t.clientX) + ',' + Math.round(t.clientY) + (e.message ?? '')); if (n === 'touchstart') last = [t.clientX, t.clientY]; }, { capture: true, passive: true });
   let last = null, copied = null;
+  // The test's first tap only finds out where the page starts on screen; it must press nothing.
+  let aimed = false;
+  const drop = (e) => { if (aimed) return; e.preventDefault(); e.stopImmediatePropagation(); if (e.type === 'click') aimed = true; };
+  window.addEventListener('mousedown', drop, true); window.addEventListener('mouseup', drop, true); window.addEventListener('click', drop, true);
   const exec = document.execCommand.bind(document);
   document.execCommand = (c, ...a) => { if (c === 'copy') copied = document.activeElement?.value ?? null; return exec(c, ...a); };
   if (navigator.clipboard?.writeText) { const w = navigator.clipboard.writeText.bind(navigator.clipboard); navigator.clipboard.writeText = (t) => { copied = t; return w(t); }; }
