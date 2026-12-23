@@ -1147,6 +1147,8 @@ contextBridge.exposeInMainWorld('claude', {
     setBatteryAskShown: (shown: boolean) => ipcRenderer.invoke(IPC.MESH_BATTERY_ASK_SHOWN_SET, { shown }),
     directGet: () => ipcRenderer.invoke(IPC.MESH_DIRECT_GET, {}),
     directSet: (enabled: boolean) => ipcRenderer.invoke(IPC.MESH_DIRECT_SET, { enabled }),
+    setCloudCaching: (on: boolean) => ipcRenderer.invoke(IPC.MESH_SET_CLOUD_CACHING, { on }),
+    setKeepOldChats: (on: boolean) => ipcRenderer.invoke(IPC.MESH_SET_KEEP_OLD_CHATS, { on }),
     renameDevice: (name: string) => ipcRenderer.invoke(IPC.MESH_RENAME_DEVICE, { name }),
     makeSuperHost: () => ipcRenderer.invoke(IPC.MESH_MAKE_SUPER_HOST),
     removeSuperHost: () => ipcRenderer.invoke(IPC.MESH_REMOVE_SUPER_HOST),

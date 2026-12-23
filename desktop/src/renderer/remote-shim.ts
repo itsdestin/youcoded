@@ -2340,6 +2340,8 @@ export function installShim(): void {
       setBatteryAskShown: (shown: boolean) => invoke('mesh:battery-ask-shown-set', { shown }),
       directGet: () => invoke('mesh:direct-get'),
       directSet: (enabled: boolean) => invoke('mesh:direct-set', { enabled }),
+      setCloudCaching: (on: boolean) => invoke('mesh:set-cloud-caching', { on }),
+      setKeepOldChats: (on: boolean) => invoke('mesh:set-keep-old-chats', { on }),
       renameDevice: (name: string) => invoke('mesh:rename-device', { name }),
       makeSuperHost: () => invoke('mesh:make-super-host'),
       removeSuperHost: () => invoke('mesh:remove-super-host'),

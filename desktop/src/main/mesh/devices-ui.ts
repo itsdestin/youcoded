@@ -64,7 +64,7 @@ export class MeshDevicesUi {
   readonly #svc: MeshService;
   readonly #now: () => number;
   /** The invitation this device is showing (its code), and the new device's identity once one typed it. */
-  #hosting: { code: string; expiresAtMs: number; decided: 'yes' | 'no' | null; who?: { name: string; platform: string }; number?: string; combine?: MeshHosting['combine'] } | null = null;
+  #hosting: { code: string; expiresAtMs: number; decided: 'yes' | 'no' | null; who?: { name: string; platform: string }; number?: string; combine?: MeshHosting['combine']; network?: string[] } | null = null;
   #joinStarted = false;
   /** For each device a preview was made for: the devices it added, which are the only others a removal may name (review F5). */
   readonly #previews = new Map<string, Set<string>>();
@@ -158,6 +158,11 @@ export class MeshDevicesUi {
       // WHY cleared here: a successful pairing is what ends "pair again" (key-loss.ts); the first state read that finds the device in a set drops the flag and the marker
       ...(inSet ? (clearNeedsRepairIfPaired(), {}) : needsRepairNow() ? { needsRepair: true } : {}),
       devices: inSet ? rows : [],
+      // WHY behind the same gate as the 30-day offer: at start-up nobody has been heard yet, and a device that is about to hear them must not be told to pair again
+      ...(inSet && st.othersSilentSince !== null && this.offerGateOpen() ? { pairAgain: 'away' as const } : {}),
+      ...(inSet ? { cloudCaching: await svc.cloudCaching() } : {}),
+      // WHY absent on a phone: the switch is for computers only
+      ...(inSet && !rows.some((r) => r.isThis && r.platform === 'android') ? { keepOldChats: await svc.keepsOldChatsInFull() } : {}),
       hosting: this.hostingView(),
       joining: this.joiningView(),
       stale: inSet ? this.staleOffer(rows) : null,
@@ -171,6 +176,23 @@ export class MeshDevicesUi {
     return { together: them.devices.map((d) => ({ name: d.name })), theirs: them.counts, mine };
   }
 
+  async setCloudCaching(on: boolean): Promise<MeshAck> {
+    if (!this.#svc.inSet()) return fail('off');
+    try { await this.#svc.setCloudCaching(on); return { ok: true }; } catch (cause) { log('WARN', 'Mesh', 'cloud caching switch failed', { why: String(cause).slice(0, 120) }); return fail('error'); }
+  }
+  async setKeepOldChats(on: boolean): Promise<MeshAck> {
+    try { await this.#svc.setKeepOldChats(on); return { ok: true }; } catch (cause) { log('WARN', 'Mesh', 'keep-old-chats switch failed', { why: String(cause).slice(0, 120) }); return fail('error'); }
+  }
+
+  /** Everyone who ends up together, one name per device. WHY by id: a device paired again is in both lists, and two devices may share a name. */
+  private network(...lists: Array<Array<{ id: string; name: string }>>): string[] {
+    const self = this.#svc.status().deviceId;
+    const mine = this.#svc.roster.verified ? this.#svc.roster.activeDevices().map((d) => ({ id: toHex(d.deviceId), name: d.name })) : [];
+    const by = new Map<string, string>([[self, this.#svc.selfName()]]);
+    for (const d of [...mine, ...lists.flat()]) by.set(d.id, d.name);
+    return [...by.values()].sort((a, b) => a.localeCompare(b));
+  }
+
   private hostingView(): MeshHosting | null {
     const h = this.#hosting;
     if (!h) return null;
@@ -179,6 +201,8 @@ export class MeshDevicesUi {
       h.who = { name: prompt.name, platform: prompt.platform };
       h.number = prompt.sas;
       h.combine = prompt.joining ? this.combineView(prompt.joining, this.#svc.holdingCounts()) : undefined;
+      // WHY "prompt" stands for the joining device when it brings no set of its own: it has no signed id yet
+      h.network = this.network(prompt.joining?.devices ?? [{ id: 'joining', name: prompt.name }]);
     }
     const last = this.#svc.pairingState().events.at(-1);
     let stage: MeshHosting['stage'];
@@ -190,7 +214,7 @@ export class MeshDevicesUi {
     else stage = 'waiting';
     // WHY the code is dropped once it has been used, declined or has run out (review F12): there is no reason to keep sending it
     const live = stage === 'waiting' || stage === 'asking';
-    return { stage, code: live ? h.code : '', expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(prompt ? { id: prompt.conn } : {}), ...(h.combine ? { combine: h.combine } : {}) };
+    return { stage, code: live ? h.code : '', expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(prompt ? { id: prompt.conn } : {}), ...(h.combine ? { combine: h.combine } : {}), ...(h.network ? { network: h.network } : {}) };
   }
 
   private joiningView(): MeshJoining | null {
@@ -204,7 +228,7 @@ export class MeshDevicesUi {
       // `confirm`: only the number is compared (this device has no others, or neither side holds anything to talk about). `combine`: the lists are shown too.
       const none = (c: MeshHoldings | null): boolean => !!c && !c.chats && !c.projects;
       const stage = p.mine.devices.length <= 1 || (none(p.mine.counts) && none(p.host.counts)) ? 'confirm' : 'combine';
-      return { stage, ...(p.sas ? { number: p.sas } : {}), combine: this.combineView(p.host, p.mine.counts) };
+      return { stage, ...(p.sas ? { number: p.sas } : {}), combine: this.combineView(p.host, p.mine.counts), network: this.network(p.host.devices, p.mine.devices) };
     }
     if (j.sas) return { stage: 'number', number: j.sas };
     return { stage: 'connecting' };
@@ -239,14 +263,14 @@ export class MeshDevicesUi {
     const groups = new Map<string, MeshNotice>();
     for (const n of await this.#svc.deviceNotices()) {
       const g = groups.get(`${n.kind}|${n.by}`);
-      if (g) { g.keys.push(n.key); g.names.push(n.name); } else groups.set(`${n.kind}|${n.by}`, { keys: [n.key], kind: n.kind, names: [n.name], by: n.byName });
+      if (g) { g.keys.push(n.key); g.names.push(n.name); } else groups.set(`${n.kind}|${n.by}`, { keys: [n.key, ...(n.alsoAck ?? [])], kind: n.kind, names: n.names ?? [n.name], by: n.byName });
     }
     return [...groups.values()];
   }
   /** The screen showed these. Only keys that are pending right now are written, so a screen cannot grow the file with arbitrary words. */
   async ackNotices(keys: unknown): Promise<MeshAck> {
     if (!Array.isArray(keys)) return fail('error');
-    const pending = new Set((await this.#svc.deviceNotices()).map((n) => n.key));
+    const pending = new Set((await this.#svc.deviceNotices()).flatMap((n) => [n.key, ...(n.alsoAck ?? [])]));
     const mine = [...new Set(keys.filter((k): k is string => typeof k === 'string' && pending.has(k)))];
     if (mine.length) await this.#svc.ackDeviceNotices(mine);
     return { ok: true };

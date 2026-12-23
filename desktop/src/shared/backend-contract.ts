@@ -565,6 +565,8 @@ export const IPC = {
   MESH_BATTERY_ASK_SHOWN_SET: 'mesh:battery-ask-shown-set',
   MESH_DIRECT_GET: 'mesh:direct-get',
   MESH_DIRECT_SET: 'mesh:direct-set',
+  MESH_SET_CLOUD_CACHING: 'mesh:set-cloud-caching',
+  MESH_SET_KEEP_OLD_CHATS: 'mesh:set-keep-old-chats',
   MESH_RENAME_DEVICE: 'mesh:rename-device',
   MESH_MAKE_SUPER_HOST: 'mesh:make-super-host',
   MESH_REMOVE_SUPER_HOST: 'mesh:remove-super-host',

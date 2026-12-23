@@ -139,6 +139,8 @@ export interface ChatsearchReadRequest {
   before?: number;
   /** The project slug when the caller knows it, to skip the index lookup; a wrong hint only falls back to that lookup. */
   projectSlug?: string;
+  /** Which copy of a chat that has two. Not read by the reader yet. */
+  version?: string;
 }
 
 /** One page of a past conversation as real transcript events, replayed through the chat reducer, so a preview looks as the
