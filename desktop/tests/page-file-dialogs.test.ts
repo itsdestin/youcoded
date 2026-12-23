@@ -18,3 +18,13 @@ describe('the Save window for a page file', () => {
     expect((showSaveDialog.mock.calls[0][0] as { defaultPath: string }).defaultPath.replace(/\\/g, '/')).toBe('/moved/OneDrive/Documents/budget.csv');
   });
 });
+
+describe('the file type named in the Save and Open windows', () => {
+  const named = () => (showSaveDialog.mock.calls.at(-1)![0] as { filters: Array<{ name: string }> }).filters[0].name;
+  it('calls a shared page a YouCoded page, and a page’s own files what they were', async () => {
+    await pageFileDialogs.showSave!(null, { suggestedName: 'chores-v1.page', types: ['.page'] });
+    expect(named()).toBe('YouCoded page');
+    await pageFileDialogs.showSave!(null, { suggestedName: 'a.csv', types: ['.csv'] });
+    expect(named()).toBe('Files this page uses');
+  });
+});

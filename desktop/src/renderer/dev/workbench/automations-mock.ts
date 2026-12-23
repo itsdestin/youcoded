@@ -140,6 +140,10 @@ export function createAutomationsMock(scenario: string): AutomationsBridge {
       jobs = jobs.map((j) => (j.id === id ? { ...j, going: true, lastRun: { id: `${id}-now`, when: 'Just now', outcome: 'running', summary: 'Running…', tokens: 0, seconds: 0 } } : j));
       return copy();
     },
+    stop: async (id) => {
+      jobs = jobs.map((j) => (j.id === id ? { ...j, going: false, waiting: undefined, lastRun: j.lastRun && { ...j.lastRun, outcome: 'stopped', summary: 'Stopped by you.' } } : j));
+      return copy();
+    },
     remove: async (id) => { jobs = jobs.filter((j) => j.id !== id); return copy(); },
     answer: async (id, allow, _note, fromNowOn) => {
       jobs = jobs.map((j) => (j.id !== id ? j : {

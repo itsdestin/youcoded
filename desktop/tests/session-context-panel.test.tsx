@@ -30,6 +30,12 @@ describe('the context window is shown as its nameplate', () => {
     expect(screen.getByText(expected)).toBeInTheDocument();
   });
 
+  it('does not call an unknown window small', () => {
+    show({ contextWindowTokens: null, assembledBy: 'youcoded', skills: [], tools: ['Read'],
+      projectInstructions: { path: '/w/CLAUDE.md', truncated: true } });
+    expect(screen.getByText('How much it can hold at once')).toBeInTheDocument();
+  });
+
   it('says who set it rather than guessing a number', () => {
     show({ contextWindowTokens: null, assembledBy: 'claude-code', skills: [], tools: null });
     expect(screen.getByText('Set by Claude Code')).toBeInTheDocument();

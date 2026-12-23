@@ -103,6 +103,8 @@ export function PublishPopupR2({ name, step, layer, onBack, onClose, screen, sum
             onClick={() => onPick?.('public')} />
           <SettingRow variant="nav" icon={<NavTile d={ADD_PATHS.link} />} title="Only people I send it to" description="A private link, or a file"
             onClick={() => onPick?.('private')} />
+          {/* WHY said here: "only people I send it to" read as a shared list both would edit. */}
+          <div className="text-xs text-fg-muted leading-relaxed">They get their own copy. What each of you adds stays separate.</div>
         </div>
       )}
       {!statusOnly && step === 'done' && done && (

@@ -176,6 +176,7 @@ describe('one "too long" error', () => {
     const err = events.find(e => e.type === 'session-error')?.data;
     expect(err).toBeTruthy();
     expect(err.errorKind).toBe('too-long');
-    expect(err.errorCode).toBe(engine.code);
+    // Same kind of card, but it must not offer to summarise what cannot be summarised.
+    expect(err.errorCode).toBe('model-too-small');
   });
 });

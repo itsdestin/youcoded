@@ -38,12 +38,31 @@ export const MAX_RETRY_AFTER_MS = 60_000;
 const SHORT_RETRY_CODES = new Set(['load-busy', 'unfinished']);
 const MAX_SHORT_RETRIES = 2;
 
+/** A model app on this computer or network with nothing listening: the connection is refused at once, so waiting
+ *  a minute cannot help. Not the built-in engine, which refuses briefly while it restarts. */
+function refusedByLocalApp(error: unknown, providerType?: string): boolean {
+  const e: any = (error as any)?.lastError ?? error;
+  return providerType === 'openai-compatible' && networkCodeOf(e) === 'ECONNREFUSED' && failedAgainstLocalServer(e);
+}
+
+/** The card's line for that, naming the app when its own address says which; null otherwise. */
+export function closedLocalAppLine(error: unknown, providerType?: string): string | null {
+  if (!refusedByLocalApp(error, providerType)) return null;
+  const e: any = (error as any)?.lastError ?? error;
+  const url = new URL(String(e.url));
+  // Default ports on this computer only (endpoint-detectors.ts); elsewhere the port says nothing.
+  const here = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+  if (here && url.port === '1234') return "LM Studio isn't running, or its server is off. Open it, then Try again.";
+  if (here && url.port === '11434') return "Ollama isn't running. Open it, then Try again.";
+  return "The model server isn't running. Start it, then Try again.";
+}
+
 /** Wait before retry `attempt`, or null to give up. Only 'temporary' failures are retried. */
-export function retryWaitMs(error: unknown, attempt: number, delays: readonly number[]): number | null {
+export function retryWaitMs(error: unknown, attempt: number, delays: readonly number[], providerType?: string): number | null {
   const failure = classifyFailure(error);
   // Confirmed offline: the person presses Try again.
   if (failure.kind !== 'temporary' || failure.code === 'no-internet' || failure.code === 'long-wait' || attempt >= delays.length) return null;
-  if (SHORT_RETRY_CODES.has(failure.code) && attempt >= MAX_SHORT_RETRIES) return null;
+  if ((SHORT_RETRY_CODES.has(failure.code) || refusedByLocalApp(error, providerType)) && attempt >= MAX_SHORT_RETRIES) return null;
   return failure.retryAfterSec !== undefined ? failure.retryAfterSec * 1000 : delays[attempt];
 }
 
@@ -149,7 +168,7 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
   // Temporary, with its own code for the No internet card.
   if (e.noInternet === true) return { kind: 'temporary', code: 'no-internet' };
   // Codes an earlier layer already decided. The pre-send "cannot fit" refusal shares one card with the engine's.
-  if (e.failureKind === 'too-long') return { kind: 'too-long', code: 'context-too-long' };
+  if (e.failureKind === 'too-long') return { kind: 'too-long', code: e.failureCode ?? 'context-too-long' };
   if (typeof e.errorCode === 'string') return { kind: 'account', code: e.errorCode };
   // The app's own engine (engine-supervisor.ts): restarting it is the fix, not another try.
   if (e.engineFailure) return { kind: 'unknown', code: e.engineFailure === 'crashed' ? 'engine-stopped' : 'engine-start' };

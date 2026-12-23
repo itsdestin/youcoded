@@ -42,3 +42,14 @@ export interface SpecialistRoster {
 }
 
 export const BUILTIN_ROSTER: SpecialistRoster = { list: listSpecialists, resolve: resolveSpecialist };
+
+/** The roster as a chat whose assistant has tools switched off sees it: the Task tool must not offer what no
+ *  helper of this chat will get. */
+export function withoutTools(roster: SpecialistRoster, blocked: ReadonlySet<string>): SpecialistRoster {
+  if (!blocked.size) return roster;
+  const cut = (s: SpecialistDefinition) => ({ ...s, allowedTools: s.allowedTools.filter((t) => !blocked.has(t)) });
+  return {
+    list: () => roster.list().map(cut),
+    resolve: (id) => { const found = roster.resolve(id); return found && cut(found); },
+  };
+}

@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useContext } from 'react';
+import { globalShortcutsBlocked } from '../utils/shortcut-gate';
 import { announce, announceFailed } from '../utils/announce';
 import { NARROW_VIEWPORT_QUERY } from '../hooks/use-narrow-viewport';
 import { useChatDispatch } from '../state/chat-context';
@@ -65,7 +66,6 @@ import { raiseCommandNotHere, raiseNotice } from '../state/raise-notice';
 import type { ClaudeAlias } from '../../shared/model-ids';
 import type { SessionProvider } from '../../shared/types';
 import { isClaudeCode } from '../../shared/session-capabilities';
-import { takeCaretAtStart } from './pages/page-prompt-caret';
 import { useStoppableCompaction, useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
 import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
@@ -85,6 +85,7 @@ export interface InputBarHandle {
   fillQueuedDraftIfCurrent: (before: import('../state/queued-edit-actions').QueueDraftSnapshot, text: string, files: string[]) => boolean;
   /** Empties a "/" search after its command was picked from the list. Anything else in the box, and attached files, stay. */
   clearSlashSearch: () => void;
+  clearLoneSlash: () => void;
   // Queue edits check the live draft before taking ownership; initialInput is one-shot.
   /** True when the composer holds typed words or attached files. */
   hasDraft: () => boolean;
@@ -329,14 +330,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // WHY: detach transfers only file paths, not stale window-local objects;
     // rebuild the same attachment chips without turning them into a send.
     if (initialAttachments?.length) setAttachments(chipsFor(initialAttachments));
-    // Focus so the user can edit or submit immediately. A message a page wrote gets the caret at its START
-    // (a long one shows its beginning); every other prefill keeps it at the end.
-    const caret = takeCaretAtStart(initialInput ?? '') ? 0 : shown.length;
+    // Focus so the user can edit or submit immediately, caret at the end: what they type follows the message.
     requestAnimationFrame(() => {
       if (inputRef.current) {
         inputRef.current.focus();
-        inputRef.current.setSelectionRange(caret, caret);
-        if (caret === 0) inputRef.current.scrollTop = 0;
+        inputRef.current.setSelectionRange(shown.length, shown.length);
       }
     });
   }, [sessionId, initialInput, initialAttachments]);
@@ -401,6 +399,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       return true;
     },
     clearSlashSearch: () => { if (textValue.current.startsWith('/')) setText(''); },
+    // A dismissed list leaves no stray "/" for the next message to start with.
+    clearLoneSlash: () => { if (textValue.current === '/') setText(''); },
     // Read the LIVE DOM value, not the `text` closure (as send()'s currentText does): stale closure.
     hasDraft: () => (inputRef.current?.value ?? text).trim().length > 0 || filesValue.current.length > 0,
     // See hooks/use-focus-composer-after-switch.ts. Each refusal below is a case where taking focus would
@@ -555,6 +555,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         // Never blur during a space-hold dictation: the hold releases on blur, and the key-repeat delay is a
         // system setting that can exceed this timer (or be off).
         if (holdingSpace()) return;
+        // Beside a full-screen page the shortcuts this frees are off, and so is type-anywhere: a box that let
+        // go there lost every later key, Enter included.
+        if (globalShortcutsBlocked()) return;
         // Reading the "@" list is not idling: blurred, Enter and the arrows would act on the chat instead.
         if (mentionOpenRef.current) return;
         if (lastPointerWasTouch.current) return;

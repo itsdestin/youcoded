@@ -305,6 +305,46 @@ describe('data', () => {
   });
 });
 
+describe('pages that cannot be read, or would be read twice', () => {
+  it('lists a personal page once when the Personal folder is also indexed as a project', async () => {
+    await writePage(personal, 'mood');
+    const both = new PagesStore({
+      personalRoot: () => personal, listProjects: async () => [{ name: 'Personal', path: personal + path.sep }],
+      deviceId: () => 'dev-1', localFallbackDir: () => path.join(root, 'local'),
+    });
+    expect((await both.list()).map((p) => p.id)).toEqual(['personal:mood']);
+  });
+
+  it('does not open a page on damaged saved data, leaves the file, and opens it empty only after a save says so', async () => {
+    const dir = await writePage(personal, 'habits');
+    await fs.writeFile(path.join(dir, 'data.json'), '{"savedAt":"2026-01-01","data":{"days":41}');
+    expect(await store.get('personal:habits')).toMatchObject({ ok: false, failure: { kind: 'damaged-data' } });
+    expect(await store.getData('personal:habits')).toMatchObject({ ok: false, failure: { kind: 'damaged-data' } });
+    expect(await fs.readFile(path.join(dir, 'data.json'), 'utf8')).toContain('"days":41');
+    expect(await store.setData('personal:habits', null)).toMatchObject({ ok: true });
+    const opened = await store.get('personal:habits');
+    expect(opened.ok && opened.page.data).toBeNull();
+    const kept = (await fs.readdir(path.join(root, 'local'), { recursive: true })).find((n) => n.includes('data.json.damaged-'))!;
+    expect(await fs.readFile(path.join(root, 'local', kept), 'utf8')).toContain('"days":41');
+  });
+
+  it('keeps a page with a damaged page.json in the list, under its name, and will not open it', async () => {
+    const dir = await writePage(personal, 'recipes');
+    await fs.writeFile(path.join(dir, 'page.json'), '{"name":"Recipe box",,"icon":"list"}');
+    const listed = await store.list();
+    expect(listed).toMatchObject([{ id: 'personal:recipes', name: 'Recipe box', broken: true }]);
+    expect(listed[0].connections).toBeUndefined();
+    expect(store.lastListPossiblyIncomplete).toBe(true);
+    expect(await store.get('personal:recipes')).toMatchObject({ ok: false, failure: { kind: 'broken' } });
+  });
+
+  it('counts the connection lines it could not read', async () => {
+    const dir = await writePage(personal, 'typo');
+    await fs.writeFile(path.join(dir, 'page.json'), JSON.stringify({ name: 'Typo', connections: [{ id: 'a', kind: 'new-session' }] }));
+    expect((await store.list())[0]).toMatchObject({ unreadLines: 1 });
+  });
+});
+
 describe('helpers', () => {
   it('slugFromId and isUnderPagesDir', () => {
     expect(slugFromId('project:my-app:week-planner')).toBe('week-planner');

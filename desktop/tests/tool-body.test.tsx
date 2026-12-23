@@ -123,3 +123,23 @@ describe('a Claude Code Workflow card', () => {
     expect(c.textContent).not.toContain('Task "Two quick checks"');
   });
 });
+
+describe('a comment card is words and the file, not the raw call', () => {
+  it('shows what was commented on and what was said', () => {
+    const c = renderBody(tool('mcp__youcoded-doc-comments-4cd5f4f7__AddComment', {
+      path: '/a/essay.docx', text: 'Say when.', selector: { kind: 'text', selector: { exact: 'soon after' } },
+    }, 'ok'));
+    expect(c.textContent).toContain('essay.docx');
+    expect(c.textContent).toContain('On “soon after”');
+    expect(c.textContent).toContain('Say when.');
+    expect(c.textContent).not.toContain('selector');
+  });
+
+  it('leaves out the read tool\'s answer, which is written for the model', () => {
+    const c = renderBody(tool('ReadFileComments', { path: '/a/essay.docx' },
+      '1 comment(s) on essay.docx:\n\n[w-0] person:Assistant — open\n  "Say when."\n  replies:\n    (no replies)'));
+    expect(c.textContent).toContain('essay.docx');
+    expect(c.textContent).not.toContain('w-0');
+    expect(c.textContent).not.toContain('person:');
+  });
+});

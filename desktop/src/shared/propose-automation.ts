@@ -26,6 +26,7 @@ export const PROPOSE_AUTOMATION_DESCRIPTION = [
   'Anything not listed is refused during a run, so a missing permission means a skipped step.',
   // True until automation notifications are built.
   'A run cannot send the person a notification, message or alarm yet. If they want to be reminded or told, say so plainly before proposing it, and that what each run did is listed under Automations.',
+  'A run cannot search the web: it can only open the websites listed in `permissions`. If the task needs searching (news, research, prices with no known page), say so plainly and agree on the websites to visit before proposing it.',
   'A run cannot use connected services such as a calendar or email. If the task needs one, tell the person that plainly instead of proposing an automation that would run without it.',
 ].join(' ');
 

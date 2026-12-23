@@ -17,7 +17,7 @@ export interface TakeoverDialogCopy {
 export function takeoverDialogCopy(phase: TakeoverDialogPhase, device: string): TakeoverDialogCopy {
   switch (phase) {
     case 'confirm':
-      return { lead: `This session is active on ${device} — take over here?` };
+      return { lead: `This conversation is active on ${device} — take over here?` };
     case 'claim-denied':
       // Denial proves the holder, not that the conversation moved. Retry or leave.
       return { lead: `This conversation is now active on ${device}.` };

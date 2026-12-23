@@ -474,6 +474,8 @@ export interface ToolCallState {
   chainsHonoured?: boolean;
   /** A native hire ask only: the model each unset tier would get for this chat's provider. */
   automaticModels?: { budget?: string; frontier?: string };
+  /** A native hire ask only: tools this chat's assistant has switched off. */
+  blockedTools?: string[];
   /** On a TOP-LEVEL card only when a child's ask could not be nested, to label who asked. */
   specialist?: { childId: string; agentType: string; title: string };
   /**
@@ -562,6 +564,8 @@ export interface SessionContext {
   contextSize?: { kind: 'chosen'; mode: import('./context-preferences').ContextMode; capped: boolean } | { kind: 'local' } | { kind: 'fixed' } | null;
   /** Built-in chat's effort: supported levels, whether thinking can be off, and the choice sent. */
   effort?: import('./reasoning-types').EffortChoices | null;
+  /** One of the person's own assistants: its name, so the chat says which one it is. */
+  assistantName?: string;
   /** Summary line for the top of the panel. */
   summary?: string | null;
   /** The system prompt split into the parts the host assembled it from, for transparency. */

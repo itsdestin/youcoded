@@ -185,6 +185,8 @@ export interface ActiveArtifactViewProps {
   contentState?: ArtifactContentState;
   /** Re-runs the failed read — wired to the error state's Retry button. */
   onRetryRead?: () => void;
+  /** An earlier version was put back: the host's file list is out of date. */
+  onRestored?: () => void;
   /** Hand a whole artifacts:get response back to the host, so text and its facts (size,
    *  truncation) update together. */
   onDiskRead?: (res: any) => void;
@@ -207,7 +209,7 @@ export interface ActiveArtifactViewProps {
 }
 
 export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifactViewProps>(function ActiveArtifactView({
-  artifact, content, contentInfo, contentState, onRetryRead, projectRoot, projectId, projectName, sessionId, onContentChange, onDiskRead,
+  artifact, content, contentInfo, contentState, onRetryRead, onRestored, projectRoot, projectId, projectName, sessionId, onContentChange, onDiskRead,
   onEditStateChange, onCommentsStateChange, commentsActionsInPane, findBarOpen = false,
 }, ref) {
   // A caller without contentState treats null content as missing.
@@ -812,7 +814,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       artifactId={artifact.id}
       fileName={artifact.path.split(/[\\/]/).pop() || artifact.path}
       // Read again here: the change event reaches this computer's windows only, not the phone app.
-      onRestored={() => onRetryRead?.()}
+      onRestored={() => { onRetryRead?.(); onRestored?.(); }}
     />
   );
 

@@ -69,3 +69,41 @@ describe('a page left before its chats were listed', () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('a page’s assistant and the default model', () => {
+  const nativeClaude = (defaults: Record<string, unknown>, claudeState: string) => {
+    const create = bridge([]);
+    Object.assign((window as unknown as { claude: Record<string, unknown> }).claude, {
+      capabilities: { nativeSessions: true, claudeCode: true },
+      defaults: { get: async () => defaults },
+      claudeCode: { status: async () => ({ state: claudeState }) },
+      providers: {
+        list: async () => [{ id: 'chatgpt', type: 'chatgpt', label: 'ChatGPT', ready: true }],
+        catalog: async () => [{ id: 'gpt-5.5', providerId: 'chatgpt', label: 'GPT' }],
+      },
+    });
+    return create;
+  };
+
+  it('starts on the model chosen in Settings', async () => {
+    const create = nativeClaude({ model: 'sonnet', startModel: { runtime: 'native', providerId: 'local', modelId: 'test-model' } }, 'signed-out');
+    const { result } = renderHook(() => usePageAssistant(page('p-default')));
+    await act(() => result.current.open());
+    expect(create.mock.calls[0][0]).toMatchObject({ provider: 'native', binding: { providerId: 'local', modelId: 'test-model' } });
+  });
+
+  it('with nothing chosen and Claude signed out, starts on a model that can answer, not the terminal set-up', async () => {
+    const create = nativeClaude({ model: 'sonnet' }, 'signed-out');
+    const { result } = renderHook(() => usePageAssistant(page('p-standin')));
+    await act(() => result.current.open());
+    expect(create.mock.calls[0][0]).toMatchObject({ provider: 'native', binding: { providerId: 'chatgpt' } });
+  });
+
+  it('a chosen Claude model that cannot run is said, never swapped', async () => {
+    const create = nativeClaude({ startModel: { runtime: 'claude', alias: 'opus' } }, 'signed-out');
+    const { result } = renderHook(() => usePageAssistant(page('p-chosen')));
+    await act(() => result.current.open());
+    expect(create).not.toHaveBeenCalled();
+    expect(result.current.error).toContain('isn’t signed in');
+  });
+});

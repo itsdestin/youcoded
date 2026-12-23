@@ -20,7 +20,6 @@ describe('Settings says when it could not look', () => {
       models: { detectEndpoints: vi.fn().mockRejectedValue(new Error('timed out')) },
     };
     render(<LocalModelsSection />);
-    fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
     expect(await screen.findByText('Couldn’t look for other model apps.')).toBeInTheDocument();
     expect(screen.queryByText('No other local model apps found running.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();

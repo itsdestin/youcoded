@@ -37,6 +37,23 @@ const job = (over: Partial<AutomationSummary> = {}): AutomationSummary => ({
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); await svc.store.whenSaved(); };
 
 describe('automations service', () => {
+  it('stops a running automation and keeps it, switch and history as they were', async () => {
+    let ended = false;
+    const going = new AutomationsService({
+      dir: () => path.join(root, 'going'), now: () => clock, broadcast: () => {},
+      engineFor: () => () => ({ done: new Promise(() => {}), stop: () => { ended = true; } }),
+    });
+    await going.save(job({ start: { kind: 'button', label: 'Run' } }));
+    await going.runNow('one');
+    const after = await going.stopRuns('one');
+    expect(ended).toBe(true);
+    expect(after[0]).toMatchObject({ enabled: true });
+    expect(after[0].going).toBeFalsy();
+    await expect.poll(async () => (await going.runs('one'))[0].outcome).toBe('stopped');
+    going.stop();
+    await going.store.whenSaved();
+  });
+
   it('shows screens the switch as runs now see it when saving it fails', async () => {
     await svc.save(job());
     await settle();

@@ -1,6 +1,7 @@
 import { categorizeArtifact } from '../../shared/artifacts/categorization';
 import { resolveTrackedPath } from '../../shared/artifacts/resolve-tracked-path';
 import type { TranscriptEvent } from '../../shared/types';
+import { appToolOf } from '../utils/app-tool-words';
 
 /**
  * Turns tool events into `appendVersion` calls and refreshes that session's drawer list. A Read is
@@ -46,7 +47,7 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
   const pendingRefresh = new Map<string, { timer: ReturnType<typeof setTimeout>; projectRoot: string }>();
   let disposed = false;
 
-  type Held = 'delivered' | 'create' | 'edit';
+  type Held = 'delivered' | 'create' | 'edit' | 'read';
   const pendingCalls = new Map<string, { sessionId: string; files: string[]; type: Held }>();
 
   const holdCall = (sessionId: string, toolUseId: string | undefined, raw: unknown[], type: Held) => {
@@ -106,8 +107,14 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
     if (event.type !== 'tool-use') return;
     const toolName: string = event.data?.toolName ?? '';
     const isRead = toolName === 'Read';
-    if (!TRACKED_TOOLS.includes(toolName)) return;
     const input = event.data?.toolInput ?? {};
+    // A commented file belongs in Session files. A Word or Excel file holds its comments, so it was changed.
+    const comment = appToolOf(toolName);
+    if (comment?.kind === 'comments') {
+      if (comment.bare !== 'ReadFileComments') holdCall(event.sessionId, event.data?.toolUseId, [input.path], /\.(docx|xlsx)$/i.test(String(input.path)) ? 'edit' : 'read');
+      return;
+    }
+    if (!TRACKED_TOOLS.includes(toolName)) return;
     if (toolName === 'SendUserFile') { holdCall(event.sessionId, event.data?.toolUseId, Array.isArray(input.files) ? input.files : [], 'delivered'); return; }
     if (toolName === 'MakeDocument') { holdCall(event.sessionId, event.data?.toolUseId, [input.file_path], 'create'); return; }
     const targetPath = (typeof input.file_path === 'string' && input.file_path) || (typeof input.path === 'string' && input.path) || '';

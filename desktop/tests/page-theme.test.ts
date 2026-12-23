@@ -2,7 +2,7 @@
 // OUR shell must always win over the page's author: the policy, theme and bootstrap cannot be moved,
 // commented out or faked, and the bootstrap only believes the host.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
+import { PAGE_COPY_KEY, prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
 
 const THEME = ':root { --canvas: #fff; }';
 const KIT = 'body { margin: 0; }';
@@ -653,5 +653,48 @@ describe("a page's automation button", () => {
     expect(await started).toEqual({ ok: false, message: 'Its last run is still going.' });
     win.youcoded.automations.event('list-changed', { n: 3 });
     expect(posted.at(-1)).toMatchObject({ op: 'event', event: 'list-changed', data: '{"n":3}' });
+  });
+});
+
+// A personal page's own Copy, Print and errors: each was dropped by the sandbox with nothing said.
+describe('what the sandbox would drop in silence', () => {
+  it('copies through the app on a press, and tells the page when it did not', async () => {
+    const { win, posted, deliver } = runBootstrap();
+    const clip = (win.navigator as { clipboard: { writeText(t: string): Promise<void> } }).clipboard;
+    const done = clip.writeText('hello');
+    expect(posted[0]).toMatchObject({ type: 'youcoded:copy', text: 'hello' });
+    deliver({ type: 'youcoded:copy:result', id: posted[0].id, result: { ok: true } });
+    await expect(done).resolves.toBeUndefined();
+    const refused = clip.writeText('again');
+    deliver({ type: 'youcoded:copy:result', id: posted[1].id, result: { ok: false } });
+    await expect(refused).rejects.toThrow('could not be copied');
+    (win.navigator as { userActivation: { isActive: boolean } }).userActivation.isActive = false;
+    await expect(clip.writeText('on a timer')).rejects.toThrow('presses something');
+    expect(posted).toHaveLength(2);
+  });
+
+  it('reports print, and only the first script error', () => {
+    const src = /<script>([\s\S]*?)<\/script>/.exec(prepareHostedDocument('<p>hi</p>', THEME, KIT))![1];
+    const listeners: Record<string, ((e: unknown) => void)[]> = {};
+    const win = { addEventListener: (t: string, fn: (e: unknown) => void) => { (listeners[t] ??= []).push(fn); }, navigator: {} } as Record<string, unknown>;
+    const posted: Record<string, unknown>[] = [];
+    new Function('window', 'document', 'parent', src)(win, { getElementById: () => null }, { postMessage: (m: Record<string, unknown>) => { posted.push(m); } });
+    (win.print as () => void)();
+    for (const fn of listeners.error) fn({ message: 'ResizeObserver loop limit exceeded' });
+    for (const fn of listeners.error) fn({ message: 'Uncaught ReferenceError: draw is not defined' });
+    for (const fn of listeners.unhandledrejection) fn({ reason: new Error('later') });
+    expect(posted.map((m) => [m.type, m.kind, m.text])).toEqual([
+      ['youcoded:blocked', 'print', ''],
+      ['youcoded:blocked', 'error', 'Uncaught ReferenceError: draw is not defined'],
+    ]);
+  });
+});
+
+describe('the copy request', () => {
+  it('carries the app’s key, and its script takes itself out of the page before the page’s own code runs', () => {
+    const doc = prepareHostedDocument('<p>x</p>', '', '');
+    expect(doc).toContain(JSON.stringify(PAGE_COPY_KEY));
+    expect(doc.indexOf('document.currentScript.remove()')).toBeGreaterThan(-1);
+    expect(doc.indexOf('document.currentScript.remove()')).toBeLessThan(doc.indexOf('<p>x</p>'));
   });
 });

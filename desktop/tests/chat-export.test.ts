@@ -145,6 +145,9 @@ describe('the document holds your messages and the replies, for every engine', (
     expect(documentFileName('../a/b: "c"?')).toBe('a b c.md');
     expect(documentFileName('   ')).toBe('Chat.md');
     expect(documentFileName('x'.repeat(300))).toHaveLength(83);
+    // A chat named from its first words is shortened with "…", which is not part of a file name anyone wants.
+    expect(documentFileName('Run this exact command with the …')).toBe('Run this exact command with the.md');
+    expect(documentFileName('…')).toBe('Chat.md');
   });
 });
 

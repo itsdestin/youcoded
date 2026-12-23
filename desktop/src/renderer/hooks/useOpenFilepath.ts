@@ -13,6 +13,7 @@ import { describeReadError } from '../components/artifact-views/read-error-copy'
 import { getCapabilities } from '../platform';
 import { plainMessage } from '../utils/ipc-error';
 import { whenEditsSaved } from '../components/artifact-views/dirty-editor-guard';
+import { requestPdfPage } from '../components/artifact-views/pdf-page-request';
 
 export interface OpenFilepathCtx {
   state: ArtifactState;
@@ -23,6 +24,8 @@ export interface OpenFilepathOptions {
   // Default true: open the drawer up front so a click answers at once. False (auto-open nobody
   // clicked): open only once a match is found, or it shows the file LIST; a miss does nothing.
   drawerOpensImmediately?: boolean;
+  // The page a PDF citation asks for.
+  page?: number;
 }
 
 // Stale-tap guard: a slow lookup must not replace a file tapped later. Each TAP takes a
@@ -124,7 +127,12 @@ export async function openFilepath(
   }
   const isCurrent = () => (latestTapBySession.get(sessionId) ?? 0) === token;
   // Every dispatch goes through this, so a superseded lookup cannot touch the drawer.
-  const dispatch = (action: ArtifactAction) => { if (isCurrent()) ctx.dispatch(action); };
+  const dispatch = (action: ArtifactAction) => {
+    if (!isCurrent()) return;
+    // Asked before the file is shown, so its viewer opens straight at the page.
+    if (action.type === 'ACTIVE_ARTIFACT_SET' && options?.page) requestPdfPage(action.artifactId, options.page);
+    ctx.dispatch(action);
+  };
 
   // `why` is only what is actually known. Most failures never checked whether the file exists,
   // so none may say "wasn't found".
@@ -300,12 +308,12 @@ export async function openFilepath(
   }
 }
 
-export function useOpenFilepath(sessionId: string): (path: string) => Promise<void> {
+export function useOpenFilepath(sessionId: string): (path: string, options?: OpenFilepathOptions) => Promise<void> {
   // Optional: the buddy window and sandbox have no ArtifactProvider (click is a no-op). Read
   // the store at click time, so file pills do not redraw on every artifact change.
   const store = useArtifactStoreOptional();
-  return useCallback(async (path: string) => {
+  return useCallback(async (path: string, options?: OpenFilepathOptions) => {
     if (!store) return;
-    await openFilepath({ state: store.getState(), dispatch: store.dispatch }, sessionId, path);
+    await openFilepath({ state: store.getState(), dispatch: store.dispatch }, sessionId, path, options);
   }, [store, sessionId]);
 }
