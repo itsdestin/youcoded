@@ -1,7 +1,7 @@
 // The phone layout's session menu (hooks/use-phone-layout.ts): a full screen with Active and Previous
 // sessions. SessionStrip only places these pieces (the top, the past chats, the search filter).
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, CloseButton, SearchFilterPill, SectionLabel, Select, Toggle } from '../ui';
+import { Button, CloseButton, EmptyState, SearchFilterPill, SectionLabel, Select, Toggle } from '../ui';
 import type { TagRecord } from '../../../shared/tags';
 import type { PortableModelRef } from '../../../shared/types';
 import { useTagRegistry } from '../../hooks/useTagRegistry';
@@ -444,12 +444,13 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
     }
     setFacets({ projects: [...projects].map(([path, name]) => ({ path, name })).sort((a, b) => a.name.localeCompare(b.name)), tagIds: [...tags] });
   }, [rows]);
-  const matching = useMemo(() => {
-    const out = (rows ?? []).filter((x) => (f.showComplete || !x.flags?.complete)
-      && (!f.project || x.projectPath === f.project)
+  const [matching, hiddenComplete] = useMemo(() => {
+    const all = (rows ?? []).filter((x) => (!f.project || x.projectPath === f.project)
       && (!f.tag || !!x.tags?.includes(f.tag))
       && matchesScreenQuery(x.name, q));
-    return f.oldestFirst ? out.reverse() : out;
+    const out = f.showComplete ? all : all.filter((x) => !x.flags?.complete);
+    // Without saying so, a chat marked Complete looks deleted.
+    return [f.oldestFirst ? out.reverse() : out, out.length ? 0 : all.length] as const;
   }, [rows, q, f]);
   // Root null = the viewport: the observer still sees the session list's own scroller clip the sentinel.
   const root = useRef<HTMLElement | null>(null);
@@ -469,7 +470,9 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
     <div className="pt-1">
       {/* Its filters live in the search box (MenuFilterPanel). */}
       <SectionLabel className="mx-3 mt-2">Previous sessions</SectionLabel>
-      {matching.length === 0 && <p className="mx-3 my-2 text-sm-tight text-fg-muted">{q || activeFilterCount(f) > 0 ? 'No past chats match.' : 'No past chats yet.'}</p>}
+      {hiddenComplete > 0 ? <EmptyState message={`${hiddenComplete} completed ${hiddenComplete === 1 ? 'chat is' : 'chats are'} hidden.`}
+        action={{ label: 'Show complete', onClick: () => setFilters({ ...f, showComplete: true }) }} />
+      : matching.length === 0 && <p className="mx-3 my-2 text-sm-tight text-fg-muted">{q || activeFilterCount(f) > 0 ? 'No past chats match.' : 'No past chats yet.'}</p>}
       {/* No day headings: each card says how long ago. One group, newest first. */}
       {visible.length > 0 && (
         <PhoneCardGroup>

@@ -89,3 +89,15 @@ describe('the phone tab bar rising', () => {
     h.mockRestore();
   });
 });
+
+describe('past chats all marked Complete', () => {
+  afterEach(cleanup);
+
+  it('says they are hidden rather than that there are none', async () => {
+    (window as any).claude = { session: { browse: vi.fn().mockResolvedValue(past(2).map((r) => ({ ...r, flags: { complete: true } }))) } };
+    render(<ScreenMenuPrevious openIds={new Set()} onOpen={vi.fn()} />);
+    expect(await screen.findByText('2 completed chats are hidden.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show complete' }));
+    expect(await screen.findByText('Chat 1')).toBeInTheDocument();
+  });
+});
