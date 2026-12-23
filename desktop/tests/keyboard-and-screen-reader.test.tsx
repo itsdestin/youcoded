@@ -194,7 +194,7 @@ describe('what is named and said', () => {
 
   it("names a popup's X once when the title already says Close", () => {
     render(<EscCloseProvider><Dialog open onClose={() => {}} title="Close session" noScreen="test">x</Dialog></EscCloseProvider>);
-    expect(screen.getByRole('button', { name: 'Close dialog' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
   });
 
   it('announces the stuck start-up warning', () => {
