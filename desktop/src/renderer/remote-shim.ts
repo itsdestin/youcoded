@@ -29,6 +29,7 @@ import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has run (remote-timings.ts)
 import { announce, announceFailed } from './utils/announce';
+import { NOT_CONNECTED } from './utils/notice-words';
 import { droppedByComputerNotice } from './saved-computer-notices';
 import { openTab } from './utils/open-tab';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
@@ -834,6 +835,13 @@ export function applyResponse(
 /** False = refused because disconnected, so the caller keeps the typed text. */
 function fire(type: string, payload: any): boolean {
   return send({ type, payload });
+}
+
+/** For a press whose caller cannot keep anything: say it did not go. */
+function fireOrSay(type: string, payload: any): boolean {
+  const sent = fire(type, payload);
+  if (!sent) announce(NOT_CONNECTED);
+  return sent;
 }
 
 const remotePages = createRemotePagesBridge(invoke, addListener, removeListener);
@@ -2352,10 +2360,10 @@ export function installShim(): void {
       get supported(): boolean { return window.claude?.capabilities?.nativeSessions === true; },
       // invoke, so remote UI gets {status,reason}.
       send: (sessionId: string, text: string, attachments?: string[], sendId?: string) => (noteSendEpoch(sessionId, sendId), invoke('native:send', { sessionId, text, attachments, sendId })),
-      interrupt: (sessionId: string) => fire('native:interrupt', { sessionId }),
+      interrupt: (sessionId: string) => fireOrSay('native:interrupt', { sessionId }),
       // Fire-and-forget.
-      retry: (sessionId: string) => fire('native:retry', { sessionId }),
-      continueTurn: (sessionId: string) => fire('native:continue-turn', { sessionId }),
+      retry: (sessionId: string) => fireOrSay('native:retry', { sessionId }),
+      continueTurn: (sessionId: string) => fireOrSay('native:continue-turn', { sessionId }),
       onSessionContext: subscribe('native:session-context'),
       onModelState: subscribe('native:model-state'),
       onPermissionMode: subscribe('native:permission-mode'),
