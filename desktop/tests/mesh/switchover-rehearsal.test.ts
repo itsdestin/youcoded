@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { rehearsal, seedScenario } from './switchover-rehearsal-kit';
-import { summarizeComparison } from '../../src/main/mesh/switchover/inventory';
+import { summarizeComparison } from './switchover-inventory-tool';
 
 let R: ReturnType<typeof rehearsal>;
 afterEach(async () => { await R?.stopAll(); });

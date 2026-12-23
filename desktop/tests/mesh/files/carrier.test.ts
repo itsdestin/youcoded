@@ -334,7 +334,7 @@ describe('inbound files are checked before anything is written (G-1 to G-14)', (
     evil.g(['fetch', '-q', path.join(v.root, '.youcoded', 'sync.git'), '+refs/heads/main:refs/heads/main']);
     evil.commit([{ path: 'sub/pwned.txt', content: 'x\n' }], { keepHead: true });
     await evil.send(v, evil.bundle());
-    await expect(v.project.pump()).rejects.toThrow(/not a plain folder|link/);
+    await v.project.pump(); // the path waits (nothing is written through the link) and the round goes on
     expect(fs.readdirSync(path.join(path.dirname(v.root), 'outside'))).toEqual([]); void w;
   }, 120_000);
   it('this device\'s own symlink stays behind and the rest is sent (the others would refuse an update that holds one)', async () => {

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { setOldChatSyncOff } from '../../../src/main/conversations/old-sync-flag';
+import { takeBackFromMesh } from '../../../src/main/mesh/files/mesh-roots';
 import { GitTransport } from '../../../src/main/sync-spaces/git-transport';
 import { repoNameForSpace } from '../../../src/main/sync-spaces/space-manager';
 import { startSyncSpaces, stopSyncSpaces } from '../../../src/main/sync-spaces/service';
@@ -63,4 +64,15 @@ describe.each(['project', 'personal'] as const)('going back to the older sync (%
     expect(read(space.root, 'gone.txt')).toBeNull(); expect(read(space.root, 'edited.txt')).toBe(want['edited.txt']);
     expect(fs.readdirSync(space.root).filter((f) => f.includes('(from'))).toEqual([]);
   }, 400_000);
+});
+
+describe('a stop half way through putting the older history back', () => {
+  it('after the right one is in place but before the marker is moved: the rerun keeps it, never an older one still set aside', async () => {
+    const root = tmp('half-'); const dir = path.join(root, '.youcoded');
+    const history = (name: string, which: string): void => write(dir, `${name}/config`, `[remote "origin"]\n\turl = ${which}\n`);
+    history('sync.git', 'the-right-one'); history('sync.old-100.git', 'stale'); write(dir, 'mesh-files/owner', 'mesh-files\n');
+    expect(await takeBackFromMesh(root)).toBe(true);
+    expect(read(dir, 'sync.git/config')).toContain('the-right-one');
+    expect(fs.existsSync(path.join(dir, 'mesh-files'))).toBe(false);
+  });
 });

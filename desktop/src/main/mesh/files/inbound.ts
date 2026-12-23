@@ -87,14 +87,14 @@ export function unsafeNameReason(p: string): string | null {
 export interface NeverSyncRule {
   id: string;
   /** name: the file's base name equals it; glob: base name matches a `*` pattern; path: the path ends with these folders and name; dir: a folder of this name is anywhere above. */
-  kind: 'name' | 'glob' | 'path' | 'dir';
+  kind: 'name' | 'glob' | 'path' | 'dir' | 'config';
   pattern: string;
   /** A path that must match and one that must not, for the per-entry test. */
   sample: string;
 }
 
-/** Versioned, one test per entry (design 5.7: "documented as a versioned file with a test per entry"). Matching is case-insensitive and
- *  Unicode-normalised, and also sees through a conflict-copy suffix ("x.env (from A, 2026-01-01)"). */
+/** One test per entry (design 5.7). Matching is case-insensitive and Unicode-normalised, and also sees through a conflict-copy suffix ("x.env (from A, 2026-01-01)").
+ *  These also decide what the rewrite of an older Personal history drops: see tests/mesh/files/rewrite-rules.test.ts before changing one. */
 export const NEVER_SYNC_INBOUND: readonly NeverSyncRule[] = [
   // the list outgoing staging already applies (guards.ts NEVER_SYNC)
   { id: 'env', kind: 'name', pattern: '.env', sample: 'app/.env' },
@@ -126,17 +126,19 @@ export const NEVER_SYNC_INBOUND: readonly NeverSyncRule[] = [
   { id: 'tfstate', kind: 'glob', pattern: '*.tfstate', sample: 'infra/terraform.tfstate' },
   { id: 'tfvars', kind: 'glob', pattern: '*.tfvars', sample: 'infra/prod.tfvars' },
   { id: 'service-account', kind: 'glob', pattern: 'service-account*.json', sample: 'service-account-prod.json' },
-  { id: 'secrets', kind: 'glob', pattern: 'secrets.*', sample: 'secrets.yaml' },
+  { id: 'secrets', kind: 'config', pattern: 'secrets', sample: 'secrets.yaml' },
   { id: 'envrc', kind: 'name', pattern: '.envrc', sample: '.envrc' },
   { id: 'claude-local-settings', kind: 'path', pattern: '.claude/settings.local.json', sample: '.claude/settings.local.json' },
   { id: 'mcp-json', kind: 'name', pattern: '.mcp.json', sample: '.mcp.json' },
   { id: 'ovpn', kind: 'glob', pattern: '*.ovpn', sample: 'vpn/home.ovpn' },
   { id: 'htpasswd', kind: 'name', pattern: '.htpasswd', sample: 'web/.htpasswd' },
-  { id: 'credentials-star', kind: 'glob', pattern: 'credentials*', sample: 'credentials' },
+  { id: 'credentials-star', kind: 'config', pattern: 'credentials[^.]*', sample: 'credentials' },
 ];
 
 const globRe = (g: string): RegExp => new RegExp(`^${g.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
-const compiled = NEVER_SYNC_INBOUND.map((r) => ({ r, re: r.kind === 'glob' ? globRe(r.pattern.toLowerCase()) : null }));
+// WHY `config`: these two words also name people's own documents (Credentials.pdf, secrets.txt), which must sync. Matched only with no extension or the kind of file that holds settings.
+const configRe = (stem: string): RegExp => new RegExp(`^${stem}((\\..*)?\\.(json|ya?ml|toml|ini|env|conf|cfg|properties|xml))?$`);
+const compiled = NEVER_SYNC_INBOUND.map((r) => ({ r, re: r.kind === 'glob' ? globRe(r.pattern.toLowerCase()) : r.kind === 'config' ? configRe(r.pattern) : null }));
 // "name (from Laptop, 2026-07-03).ext" -> "name.ext": a copy of a secret holds the same secret (as guards.ts isNeverSyncPath does).
 const COPY_SUFFIX = / \(from [^()]*\)/g;
 
@@ -148,39 +150,13 @@ export function neverSyncRule(p: string): string | null {
     const lower = parts.join('/');
     for (const { r, re } of compiled) {
       if (r.kind === 'name' && base === r.pattern) return r.id;
-      if (r.kind === 'glob' && re!.test(base)) return r.id;
+      if (re?.test(base)) return r.id;
       if (r.kind === 'path' && (lower === r.pattern || lower.endsWith(`/${r.pattern}`))) return r.id;
       if (r.kind === 'dir' && parts.slice(0, -1).includes(r.pattern)) return r.id;
     }
   }
   // the outgoing rule too, so the two lists can never disagree in the unsafe direction
   return isNeverSyncPath(p) ? 'outgoing-list' : null;
-}
-
-// ---- files that execute -----------------------------------------------------------------------------------------------------
-
-export interface ExecRule { id: string; kind: 'name' | 'dir'; pattern: string; sample: string }
-/** Files an assistant, an editor, git or a shell runs without being asked (design 5.7 "Files that execute"). `.mcp.json` and `.envrc`
- *  are also never-sync and are dropped before they could be held. */
-export const EXEC_RULES: readonly ExecRule[] = [
-  { id: 'claude', kind: 'dir', pattern: '.claude', sample: '.claude/settings.json' },
-  { id: 'vscode', kind: 'dir', pattern: '.vscode', sample: '.vscode/tasks.json' },
-  { id: 'husky', kind: 'dir', pattern: '.husky', sample: '.husky/pre-commit' },
-  { id: 'githooks', kind: 'dir', pattern: '.githooks', sample: '.githooks/pre-push' },
-  { id: 'gitattributes', kind: 'name', pattern: '.gitattributes', sample: 'sub/.gitattributes' },
-  { id: 'gitmodules', kind: 'name', pattern: '.gitmodules', sample: '.gitmodules' },
-];
-/** The id of the first "executes" rule this path trips, or null. A conflict copy of such a file is not itself run, so copies are not matched
- *  (and a copy of a file that was already approved must not be held again, or the hold would never end). */
-export function execRule(p: string): string | null {
-  if (COPY_SUFFIX.test(p)) { COPY_SUFFIX.lastIndex = 0; return null; }
-  const parts = p.split('/').map(foldComponent);
-  const base = parts[parts.length - 1] ?? '';
-  for (const r of EXEC_RULES) {
-    if (r.kind === 'name' && base === r.pattern) return r.id;
-    if (r.kind === 'dir' && parts.slice(0, -1).includes(r.pattern)) return r.id;
-  }
-  return null;
 }
 
 // ---- the whole tree ---------------------------------------------------------------------------------------------------------
@@ -206,8 +182,6 @@ export interface Scan {
   dropped: string[];
   /** Paths this device cannot write under their names (Windows); kept in history like `dropped`, listed apart so a screen can say which. */
   unwritable: string[];
-  /** Paths that execute, with the rule that names them. */
-  exec: Array<{ path: string; rule: string }>;
 }
 
 export interface ScanOptions {
@@ -225,7 +199,7 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
   const max = o.maxFileBytes ?? MAX_SYNC_FILE_BYTES;
   const folds = o.foldsNames ?? (process.platform === 'win32' || process.platform === 'darwin');
   const windows = o.windowsNames ?? process.platform === 'win32';
-  const issues: Issue[] = []; const dropped: string[] = []; const unwritable: string[] = []; const exec: Scan['exec'] = [];
+  const issues: Issue[] = []; const dropped: string[] = []; const unwritable: string[] = [];
   if (entries.length > MAX_TREE_ENTRIES) issues.push({ code: 'too-many', path: '', detail: `${entries.length} entries` });
   const seen = new Map<string, string>();
   const seenDirs = new Map<string, string>();
@@ -254,15 +228,7 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
       const d = seenDirs.get(key);
       if (d !== undefined && d !== e.path) issues.push({ code: 'collision', path: e.path, detail: `file has the name of a folder holding ${d}` });
     }
-    if (neverSyncRule(e.path) || o.keepOut?.(e.path)) { dropped.push(e.path); continue; }
-    const x = execRule(e.path);
-    if (x) exec.push({ path: e.path, rule: x });
+    if (neverSyncRule(e.path) || o.keepOut?.(e.path)) dropped.push(e.path);
   }
-  return { issues, dropped, unwritable, exec };
-}
-
-/** A name for the copy of an entry that cannot be written under its own name: never used to overwrite. */
-export function safeCopyLabel(deviceName: string): string {
-  const s = deviceName.normalize('NFC').replace(/[^\p{L}\p{N} _.-]/gu, '_').replace(/^[. ]+/, '').slice(0, 40).trim();
-  return s || 'device';
+  return { issues, dropped, unwritable };
 }
