@@ -63,6 +63,7 @@ import { DevWindowLabel } from './components/DevWindowLabel';
 
 import ErrorBoundary from './components/ErrorBoundary';
 import { Button, ErrorState, LoadingState, StatusStrip } from './components/ui';
+import { ConnectionStrip } from './components/ConnectionStrip';
 import ViewToggleHint from './components/ViewToggleHint';
 import { runLeaseTakeoverGate } from './state/resume-lease-gate';
 import { createDrawerFilterStore } from './state/drawer-filter-store';
@@ -2346,7 +2347,8 @@ function AppInner() {
             {/* "No active session" reads as an error to a first-timer. A phone still catching up must not invite a new chat. The title is
                 select-none: not content. */}
             {remoteCatchingUp ? (
-              <StatusStrip tone="busy" detail="Loading the newest messages…">Catching up with your computer…</StatusStrip>
+              /* The same band a chat shows: a computer that stays away is named as unreachable, with the way out. */
+              <ConnectionStrip sessionId="" noDraft {...phoneConnection} />
             ) : phoneFirstSession ? null /* the phone draws its own screen (PhoneFirstSessionFrame), including the starting and failed states */ : phoneWaitSlow ? (
               <StatusStrip tone="busy" detail="This can take a moment on a slow connection.">Looking for your chats…</StatusStrip>
             ) : startingSession ? (

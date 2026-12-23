@@ -6,6 +6,7 @@ import type { PageSocketCall, PageSocketEvent, PageSocketState, PagesBridge } fr
 import {
   PAGE_SOCKET_CLOSE_MESSAGE, PAGE_SOCKET_EVENT_MESSAGE, PAGE_SOCKET_OPEN_MESSAGE, PAGE_SOCKET_SEND_MESSAGE,
 } from './page-theme';
+import { newId } from '../../utils/new-id';
 
 /** Main closes a socket unpinged for 60s. */
 export const SOCKET_PING_MS = 20_000;
@@ -43,7 +44,7 @@ export function createPageSocketHub(opts: {
   isHidden?: () => boolean;
 }): PageSocketHub {
   // Main checks it, so a frame can use only its own sockets.
-  const frame = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `f${Math.random().toString(36).slice(2)}${Date.now()}`;
+  const frame = newId();
   const local = new Map<string, Entry>();
   const byMain = new Map<string, string>();
   const hidden = opts.isHidden ?? (() => typeof document !== 'undefined' && document.visibilityState === 'hidden');
