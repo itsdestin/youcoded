@@ -431,15 +431,17 @@ describe('Browser, live', () => {
         for (const p of processInfo) if (p.type === 'renderer') process.kill(p.id, 'SIGKILL');
         return page;
       };
+      // A new tab takes seconds on a busy Windows runner; the default one-second wait is not enough there.
+      const slow = { timeout: 20_000 };
       const first = await kill();
       await vi.waitFor(() => {
         expect(first.isClosed()).toBe(true);
         expect(own.state('s').tabs).toMatchObject([{ url: `${base}/results`, loading: false }]);
-      });
+      }, slow);
       await kill();
-      await vi.waitFor(() => expect(own.state('s').tabs).toMatchObject([{ crashed: true }]));
+      await vi.waitFor(() => expect(own.state('s').tabs).toMatchObject([{ crashed: true }]), slow);
       await own.personNav('s', 'reload');
-      await vi.waitFor(() => expect(own.state('s').tabs).toMatchObject([{ url: `${base}/results`, loading: false }]));
+      await vi.waitFor(() => expect(own.state('s').tabs).toMatchObject([{ url: `${base}/results`, loading: false }]), slow);
       expect(own.state('s').tabs[0].crashed).toBeFalsy();
     } finally {
       await own.dispose();
@@ -784,7 +786,7 @@ describe('Browser, live', () => {
         await page.evaluate(() => { document.body.style.background = `#${Math.floor(Math.random() * 900 + 100)}`; });
         const g = frames.filter((x) => x.width === 600).at(-1);
         // The message is for the Mac runner, where this stalls and nobody can watch: what did arrive, and what the page is.
-        const seen = `frames ${frames.length}, last ${frames.slice(-6).map((x) => `${x.width}:${jpegWidth(Buffer.from(x.data, 'base64'))}`).join(' ')}, page ${await page.evaluate(() => `${window.innerWidth}x${window.devicePixelRatio}`)}`;
+        const seen = `frames ${frames.length}, last ${frames.slice(-6).map((x) => `${x.width}:${jpegWidth(Buffer.from(x.data, 'base64'))}`).join(' ')}, page ${await page.evaluate(() => JSON.stringify([window.innerWidth, window.innerHeight, window.outerWidth, window.devicePixelRatio, window.visualViewport?.width, window.visualViewport?.scale, document.documentElement.scrollWidth, screen.width]))} set ${JSON.stringify(page.viewportSize())} heights ${frames.slice(-3).map((x) => (x as { height?: number }).height).join(' ')}`;
         expect(g && jpegWidth(Buffer.from(g.data, 'base64')), seen).toBe(1200);
       }, { timeout: 15_000 });
     } finally {
