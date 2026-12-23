@@ -2,8 +2,9 @@
 // Card #267 task 6: results by media id — the picture box, "not on this computer", each failure notice, the maybe-charged line, and the picture menu.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MediaResults } from '../src/renderer/components/media/MediaResults';
+import { MaybeChargedLine } from '../src/renderer/components/media/MaybeChargedLine';
 import { mediaOutcome } from '../src/renderer/components/media/media-result';
 import { clearMediaCache } from '../src/renderer/components/media/media-file';
 import { formatMediaLine } from '../src/shared/media-outcome';
@@ -364,3 +365,18 @@ describe('a load the connection dropped', () => {
   });
 });
 
+
+describe('a cleared "may have been charged" line', () => {
+  it('stays cleared when the chat is drawn again', async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v) });
+    (window as any).claude = { media: { clearUnconfirmed: vi.fn(async () => ({ ok: true })) } };
+    const line = <MaybeChargedLine sessionId="s1" mc={{ chargeId: 'ch_kept_cleared', service: 'Google' }} />;
+    const first = render(line);
+    await act(async () => { screen.getByRole('button', { name: 'Clear' }).click(); });
+    first.unmount();
+    render(line);
+    expect(screen.queryByText(/May have been charged/)).toBeNull();
+    vi.unstubAllGlobals();
+  });
+});
