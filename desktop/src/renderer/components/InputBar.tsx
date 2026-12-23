@@ -441,7 +441,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // into the newly-focused textarea instead of submitting the message.
   const popupOpen = usePopupOpen();
   // Read by the once-installed handler below: a waiting card owns Left and Right.
-  const cardWaitingRef = useRef(() => false);
+  const cardWaitingRef = useRef<() => boolean>(() => false);
   cardWaitingRef.current = () => {
     const chat = getSessionState?.(sessionId);
     return !!chat && hasPendingInteraction(chat);
