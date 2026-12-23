@@ -459,7 +459,6 @@ function createUpdateService() {
       ...(facts?.managedByOtherPackage ? { managed_by_other_package: true } : {}),
       // Everything except the switch, which the renderer ANDs in live.
       installs_on_quit: quitInstallPossible(),
-      ...(pending?.version === status.latest && failuresFor(status.latest) > 0 ? { failed_before: true } : {}),
     };
   }
 
@@ -1081,9 +1080,7 @@ function createUpdateService() {
     if (facts?.installRefused) return { kind: 'interactive' };
     if (process.platform === 'linux' && facts?.needsPassword) return { kind: 'linux-package' };
     const exitKind = exitInstallKind(p);
-    // WHY: a silent install that already failed for this version would most likely fail the same way, reopening
-    // the old app with nothing to read. The installer (or disk image) shows what happens.
-    if (!exitKind || failuresFor(p.version) > 0) return { kind: 'interactive' };
+    if (!exitKind) return { kind: 'interactive' };
     // The disk image / installer must still match its signed hash before a password is asked for.
     if (exitKind === 'win') { if (!(await rehash(p, pendingFilePath(p)))) return { kind: 'none' }; }
     // A password Mac stages in $TMPDIR, which the system clears: re-stage now, or use the disk image, before

@@ -766,14 +766,14 @@ describe('update service installing', () => {
       expect(s.quitInstallEligible()).toBe(false);
       open();
     });
-    it('not after two failed attempts for this version; Restart still works, through the installer', async () => {
+    it('not after two failed attempts for this version; Restart is not blocked by them', async () => {
       setup('win32');
       fs.mkdirSync(cacheDir, { recursive: true });
       fs.writeFileSync(path.join(cacheDir, 'attempt.json'), JSON.stringify({ version: '2.0.0', at: 1, failures: 1 }));
       const s = await load(); await ready(s);
       // the launch after a failed attempt counted it: 1 recorded + this one = 2
       expect(s.quitInstallEligible()).toBe(false);
-      expect(await s.planRestart()).toEqual({ kind: 'interactive' });
+      expect(await s.planRestart()).toEqual({ kind: 'exit-install', macPassword: false });
     });
     it('the status says a quit will install only when it really will (the popup promises nothing else)', async () => {
       setup('win32'); const s = await load(); await ready(s);
@@ -806,9 +806,6 @@ describe('update service installing', () => {
       expect(JSON.parse(fs.readFileSync(path.join(cacheDir, 'attempt.json'), 'utf8'))).toMatchObject({ version: '2.0.0', failures: 1, seen: true });
       expect(s.getUpdateStatus().downloaded).toBe(true); // the popup is simply Ready again
       expect(s.quitInstallEligible()).toBe(true);        // one failure: quits still try
-      // Restart does not repeat what just failed silently, and the popup can say so.
-      expect(await s.planRestart()).toEqual({ kind: 'interactive' });
-      expect(s.getUpdateStatus().failed_before).toBe(true);
       vi.resetModules();
       const again = await load(); await ready(again);
       expect(JSON.parse(fs.readFileSync(path.join(cacheDir, 'attempt.json'), 'utf8')).failures).toBe(1);
