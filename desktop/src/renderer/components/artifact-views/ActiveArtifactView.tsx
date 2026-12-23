@@ -41,7 +41,7 @@ import { draftKey, stashDraft, takeDraft, clearDraft, settleDraft, rememberDraft
 import { ScreenMark } from '../../shoot-mode';
 import { isOfficeEditable } from '../office/office-files';
 import { useOfficeAvailable } from '../office/office-availability';
-import { flushOffice } from '../office/office-store';
+import { flushOffice, useSaveState } from '../office/office-store';
 import { holdUnsavedEditor } from '../../state/unsaved-editors';
 import { formatBytes } from '../../../shared/format-bytes';
 // Office files edit in the Office editor; lazy, so its code loads only on Edit.
@@ -625,6 +625,22 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       }, (e: unknown) => { if (scope.active) announceFailed('load the whole file', e); });
   }, [projectRoot, artifact.id, onDiskRead, fileKey]);
 
+  // Office saves a hand edit by itself, so the file's list is told here or the line under it still reads "viewed".
+  // Once at the first save and once on leaving, not at every autosave.
+  const officeSavedAt = useSaveState(absolutePath).savedAt;
+  const officeRecorded = useRef<{ path: string; at?: string; first: boolean }>({ path: absolutePath, at: officeSavedAt, first: true });
+  useEffect(() => {
+    const seen = officeRecorded.current;
+    if (seen.path !== absolutePath) { officeRecorded.current = { path: absolutePath, at: officeSavedAt, first: true }; return; }
+    if (!officeSavedAt || officeSavedAt === seen.at || (editing && !seen.first) || artifact.discovered) return;
+    officeRecorded.current = { path: absolutePath, at: officeSavedAt, first: !editing };
+    Promise.resolve(window.claude.artifacts?.appendVersion?.(projectRoot, sessionId, {
+      path: artifact.path, kind: artifact.kind, absolutePath: artifact.absolutePath, type: 'edit', author: 'user',
+    }))
+      .then(() => onRestored?.())
+      .catch((e: unknown) => console.warn('[artifacts] saved, but the file history could not be updated:', e));
+  }, [officeSavedAt, editing, absolutePath]);
+
   const dispatch = useArtifactDispatchOptional();
   const drawerExpanded = useArtifactSelectorOptional((s) => s.drawerExpanded);
   // Expose edit control to the host header (SessionDrawer).
@@ -810,14 +826,14 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const missing = !editing && readState.phase === 'missing';
   useEffect(() => {
     setCanRecreate(false);
-    if (!missing || office || !canSeeVersions()) return;
+    if (!missing || !canSeeVersions()) return;
     let current = true;
     Promise.resolve(window.claude.artifacts?.versions?.(projectRoot, artifact.id))
       .then((r) => { if (current && r?.ok) setCanRecreate(r.versions.some((v) => !v.tooLarge)); })
       // benign: without the list the pane still says the file is gone, and the header button still opens it.
       .catch(() => {});
     return () => { current = false; };
-  }, [missing, office, projectRoot, artifact.id]);
+  }, [missing, projectRoot, artifact.id]);
   const versionsDialog = (
     <FileVersionsDialog
       open={versionsOpen}
@@ -844,8 +860,12 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (onRetryRead) {
       return (
         <div className="p-4">
-          <ErrorState message="This file is no longer on disk." onRetry={onRetryRead}
-            moreActions={canRecreate ? [{ label: 'Earlier versions', onClick: () => setVersionsOpen(true) }] : undefined} />
+          {/* With a copy to bring back, Try again could not help. */}
+          {canRecreate
+            ? <Callout tone="danger" role="alert" actions={<Button size="sm" variant="primary" onClick={() => setVersionsOpen(true)}>Earlier versions</Button>}>
+                This file is no longer on disk.
+              </Callout>
+            : <ErrorState message="This file is no longer on disk." onRetry={onRetryRead} />}
           {versionsDialog}
         </div>
       );
