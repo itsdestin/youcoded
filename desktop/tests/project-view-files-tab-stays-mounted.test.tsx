@@ -188,23 +188,23 @@ describe('opening a file from the Files tab', () => {
   });
 });
 
-// "+ Add file" over remote access uploaded the picked file to the computer, then the import
-// failed (the host has no import channel for a phone). The button is not offered there until
-// uploads are their own approved batch; the desktop keeps it.
-describe('"+ Add file" is offered on the computer only', () => {
-  it('shows on the desktop and is absent over remote access', async () => {
+// A computer from before phones could add files does not report `projectWrites`; its button would only be refused.
+describe('"+ Add file"', () => {
+  it.each([
+    ['local', true], ['remote', true], ['remote', false],
+  ] as const)('%s screen, computer accepts files: %s', async (mode, accepts) => {
     const { setConnectionMode } = await import('../src/renderer/platform');
-    const desk = render(<Harness />);
-    await findByHint(desk.container, 'notes.md');
-    expect(desk.queryByRole('button', { name: '+ Add file' })).not.toBeNull();
-    desk.unmount();
-    setConnectionMode('remote');
+    const claude = (window as any).claude;
+    const had = Object.getOwnPropertyDescriptor(claude, 'capabilities')!;
+    Object.defineProperty(claude, 'capabilities', { configurable: true, value: { ...claude.capabilities, projectWrites: accepts } });
+    setConnectionMode(mode);
     try {
-      const phone = render(<Harness />);
-      await findByHint(phone.container, 'notes.md');
-      expect(phone.queryByRole('button', { name: '+ Add file' })).toBeNull();
+      const view = render(<Harness />);
+      await findByHint(view.container, 'notes.md');
+      expect(view.queryAllByRole('button', { name: '+ Add file' })).toHaveLength(accepts ? 1 : 0);
     } finally {
       setConnectionMode('local');
+      Object.defineProperty(claude, 'capabilities', had);
     }
   });
 });

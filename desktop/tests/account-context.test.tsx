@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act, cleanup } from "@testing-library/react";
 import {
   AccountProvider,
+  signInFailureText,
   useAccount,
 } from "../src/renderer/state/account-context";
 
@@ -21,10 +22,11 @@ async function settle(ms = STEP_MS) {
 
 // Simple probe component that renders current auth state
 function Probe() {
-  const { signedIn, startSignIn, user } = useAccount();
+  const { signedIn, startSignIn, signInError, user } = useAccount();
   return (
     <div>
       <span data-testid="state">{signedIn ? "in" : "out"}</span>
+      <span data-testid="error">{signInError ? signInFailureText(signInError) : ""}</span>
       <span data-testid="user">{user?.login ?? ""}</span>
       <button data-testid="go" onClick={() => void startSignIn()}>
         go
@@ -614,5 +616,24 @@ describe("AccountProvider — signed out by the app", () => {
     await settle();
     expect(t.notices).toHaveLength(0);
     t.off();
+  });
+});
+
+describe("signing in from a paired screen", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+  it("says to sign in on the computer, and keeps a real failure's own words", async () => {
+    const mock = makeMock();
+    mock.account.start.mockRejectedValueOnce(new Error("remote-unsupported: account:start")).mockRejectedValueOnce(new Error("offline"));
+    (window as any).claude = mock;
+    const { getByTestId } = render(<AccountProvider pollIntervalMs={10}><Probe /></AccountProvider>);
+    await settle();
+    await act(async () => { getByTestId("go").click(); });
+    await settle();
+    expect(getByTestId("error").textContent).toBe("To sign in, open YouCoded on your computer.");
+    await act(async () => { getByTestId("go").click(); });
+    await settle();
+    expect(getByTestId("error").textContent).toBe("Sign-in failed: offline. Try again.");
   });
 });

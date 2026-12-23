@@ -741,8 +741,8 @@ describe('RemoteServer unhandled channels', () => {
   it('names the channel in the error so the gap is diagnosable', async () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
-    const sent = await sendAndCollect(server, { type: 'social:list-friends', id: 'req-2', payload: {} });
-    expect(sent[0].payload.error).toContain('social:list-friends');
+    const sent = await sendAndCollect(server, { type: 'voice:status', id: 'req-2', payload: {} });
+    expect(sent[0].payload.error).toContain('voice:status');
   });
 
   it('stays silent for fire-and-forget messages that carry no id', async () => {

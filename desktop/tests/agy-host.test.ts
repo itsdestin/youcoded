@@ -90,6 +90,14 @@ describe('AgyHost start and a streamed turn', () => {
     expect(r.states).toEqual(['idle', 'running', 'idle']) // the initial 'starting' is the constructor state, not a change;
   });
 
+  it('the message\'s line names the files attached to it, so they open again later and on other devices', async () => {
+    const r = rig([S1], { modelId: MODEL });
+    await r.host.start();
+    await r.host.send('hello', [], ['/tmp/up/shot.png']);
+    await vi.waitFor(() => expect(types(r)).toContain('user-message'));
+    expect(r.events.find((e) => e.type === 'user-message')!.data).toEqual({ text: 'hello', attachments: ['/tmp/up/shot.png'] });
+  });
+
   it('routes the title and usage to the side callback, not the timeline', async () => {
     const r = rig([S1], { modelId: MODEL }); // the recording gates on set_model
     await r.host.start();

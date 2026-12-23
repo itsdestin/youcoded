@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 
 const RECENT_MS = 30 * 86_400_000;
 
-/** The folder one chat's side files are kept in, under `<mesh>/side/files`. Must match the side-files engine's naming. */
+/** The folder one chat's side files are kept in, under `<mesh>/side/files` (the side-files engine uses this too). */
 export const sideChatDir = (chat: string): string => createHash('sha256').update(chat).digest('hex').slice(0, 40);
 
 async function bytesIn(dir: string): Promise<number> {
@@ -15,7 +15,9 @@ async function bytesIn(dir: string): Promise<number> {
   for (const e of found) {
     const at = path.join(dir, e.name);
     if (e.isDirectory()) total += await bytesIn(at);
-    else total += await fsp.lstat(at).then((st) => st.size, () => 0 /* benign: removed meanwhile */);
+    // WHY not a file with a second name: it is one file with the chat's own (a hard link), so it takes no extra space. A shared-block copy (Linux btrfs) cannot be told apart
+    // cheaply and is counted.
+    else total += await fsp.lstat(at).then((st) => (st.nlink > 1 ? 0 : st.size), () => 0 /* benign: removed meanwhile */);
   }
   return total;
 }

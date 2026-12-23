@@ -4,6 +4,7 @@ import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '
 import { isRemoteMode } from '../../../platform';
 import { REMOTE_UNSUPPORTED_EVENT, remoteFeatureName, remoteUnsupportedMessage } from '../../../remote-unsupported';
 import { previewKind } from '../../../../shared/artifacts/categorization';
+import type { ComputerFile } from '../../../../shared/computer-files';
 import { READ_HEAD_DEFAULT_BYTES, READ_HEAD_MAX_BYTES } from '../../../../shared/read-head';
 import {
   projects as artifactProjects,
@@ -52,6 +53,25 @@ const OVERSIZE_FIXTURES: Record<string, number> = {
   'a-big-log': 8.4 * 1024 * 1024,     // under FULL_READ_MAX_BYTES: offers "Load the whole file"
   'a-huge-dump': 500 * 1024 * 1024,   // above it: no load action
 };
+
+// The computer's folders for the remote file picker (HostFilePicker).
+const pickerFolder = (path: string, itemCount?: number): ComputerFile => ({ name: path.split('/').pop()!, path, isFolder: true, itemCount });
+const pickerFile = (path: string, sizeBytes: number, minutesAgo: number, folder?: string): ComputerFile =>
+  ({ name: path.split('/').pop()!, path, isFolder: false, sizeBytes, mtimeMs: Date.now() - minutesAgo * 60_000, folder });
+const PICKER_PLACES: ComputerFile[] = [
+  { name: 'Home', path: '/home/sam', isFolder: true, folder: '/home/sam' },
+  pickerFolder('/home/sam/Desktop', 6), pickerFolder('/home/sam/Documents', 48), pickerFolder('/home/sam/Downloads', 112), pickerFolder('/home/sam/Pictures', 86),
+  { name: 'Whole computer', path: '/', isFolder: true, folder: '/' },
+];
+const PICKER_RECENT: ComputerFile[] = [
+  pickerFile('/home/sam/Pictures/works_town_mid.png', 1_800_000, 4, 'Pictures'), pickerFile('/home/sam/Downloads/Lease renewal.pdf', 240_000, 60, 'Downloads'),
+  pickerFile('/home/sam/Documents/budget-2027.xlsx', 88_000, 1500, 'Documents'), pickerFile('/home/sam/Documents/trip notes.md', 4_100, 1600, 'Documents'),
+];
+const PICKER_PICTURES: ComputerFile[] = [
+  pickerFolder('/home/sam/Pictures/Screenshots', 41), pickerFolder('/home/sam/Pictures/Town maps', 12),
+  pickerFile('/home/sam/Pictures/works_town_mid.png', 1_800_000, 4), pickerFile('/home/sam/Pictures/works_town_small.png', 420_000, 6),
+  pickerFile('/home/sam/Pictures/garden plan.jpg', 2_100_000, 27_000), pickerFile('/home/sam/Pictures/receipt-oct.pdf', 96_000, 79_000),
+];
 
 // Canned fs.readHead heads for attachment cards; the markdown one must render as markup.
 const WORKBENCH_MARKDOWN_HEAD = [
@@ -527,6 +547,16 @@ export function createFileMocks(ctx: MockContext) {
   };
   // fs:read-head for the attachment cards, canned per file kind; non-text is refused like the real one.
   const fs: Ns<'fs'> = {
+    places: async (foldersOnly?: boolean) => ({ places: PICKER_PLACES, recent: foldersOnly ? [] : PICKER_RECENT }),
+    list: async (dir: string, foldersOnly?: boolean) => {
+      const name = dir.split('/').pop() || dir;
+      const entries = name === 'Pictures' ? PICKER_PICTURES : ['Recipes', 'School', 'Taxes', 'Travel', 'Website'].map((n, i) => pickerFolder(`${dir}/${n}`, 9 + i * 7));
+      return { ok: true as const, path: dir, name, trail: `Home › ${name}`, entries: entries.filter((e) => e.isFolder || !foldersOnly), truncated: false };
+    },
+    search: async (query: string, dir?: string) => ({
+      ok: true as const, path: dir ?? '/home/sam', name: 'Home', trail: 'Home', truncated: false,
+      entries: PICKER_PICTURES.filter((e) => e.name.toLowerCase().includes(query.toLowerCase())).map((e) => ({ ...e, folder: 'Home › Pictures' })),
+    }),
     readHead: async (filePath: string, maxBytes?: number) => {
       const cap = Math.min(READ_HEAD_MAX_BYTES, Math.max(1, maxBytes ?? READ_HEAD_DEFAULT_BYTES));
       const kind = previewKind(filePath);

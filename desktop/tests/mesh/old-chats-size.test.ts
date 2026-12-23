@@ -26,6 +26,13 @@ describe('what "Save old chats in full" keeps', () => {
     const chats = [{ chat: 'claude-code:old', lastMs: NOW - 31 * DAY }, { chat: 'claude-code:new', lastMs: NOW - 29 * DAY }, { chat: 'claude-code:undated', lastMs: null }];
     expect(await oldChatsBytes(dir, chats, NOW)).toBe(1000);
   });
+  it('a file that is a second name of the chat\'s own takes no extra space and is not counted', async () => {
+    const dir = side(); const theirs = side();
+    put(dir, 'claude-code:old', 'sub/a.jsonl', 700);
+    fs.writeFileSync(path.join(theirs, 'own.txt'), Buffer.alloc(400));
+    fs.linkSync(path.join(theirs, 'own.txt'), path.join(dir, 'files', sideChatDir('claude-code:old'), 'linked.txt'));
+    expect(await oldChatsBytes(dir, [{ chat: 'claude-code:old', lastMs: NOW - 31 * DAY }], NOW)).toBe(700);
+  });
   it('is zero with nothing stored', async () => {
     expect(await oldChatsBytes(side(), [{ chat: 'claude-code:old', lastMs: 0 }], NOW)).toBe(0);
   });

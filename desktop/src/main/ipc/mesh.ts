@@ -15,6 +15,7 @@ import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { remoteChats } from '../mesh-remote-chats';
 import { MAX_UPLOAD_BYTES } from '../upload-store';
+import { originalFileName } from '../../shared/upload-name';
 import type { MeshUploadResult, MeshWatchCallResult } from '../../shared/mesh-watch-types';
 
 /** Only strings of the right kind reach the engine layer. */
@@ -124,7 +125,7 @@ async function uploadForWatchedChat(req: { sessionId?: unknown; name?: unknown; 
       // (the file moved or cannot be opened: said as it is; the file itself is never named in a log)
       return { ok: false, reason: 'unreadable', message: 'That file could not be read. Check it is still there and try again.' };
     }
-    name = name || path.basename(req.localPath);
+    name = name || originalFileName(req.localPath); // (a phone's upload loses the time prefix it was stored under)
   } else return { ok: false, reason: 'bad-request', message: 'Nothing to send.' };
   return watching.upload(sessionId, name || 'upload', bytes);
 }

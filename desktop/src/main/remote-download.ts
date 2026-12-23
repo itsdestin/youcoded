@@ -28,6 +28,8 @@ const ROUTE_PREFIX = '/download/';
 const ROUTE = /^\/download\/([A-Za-z0-9_-]{43})(?:\/[^/]*)?$/;
 
 interface DownloadToken {
+  /** Minted for the Android app's own page, so the phone deny list does not apply. */
+  owner: boolean;
   token: string;
   deviceId: string;
   socketId: string;
@@ -42,6 +44,10 @@ export interface MintRequest {
   absolutePath?: unknown;
   projectRoot?: unknown;
   artifactId?: unknown;
+  /** Folders of open chats, set by the host; never taken from the phone. */
+  chatRoots?: readonly string[];
+  /** The Android app's own page, set by the host: the files are its own. */
+  owner?: boolean;
 }
 
 /**
@@ -167,10 +173,9 @@ export class RemoteDownloads {
       return { ok: false, error: e?.code === 'ENOENT' ? 'orphan' : String(e?.message ?? e) };
     }
     if (isSensitivePath(canonicalize(realPath, null))) return { ok: false, error: 'sensitive' };
-    // Download is phone-only, so the phone deny list applies, to the given and resolved paths.
-    if (await isPhoneDeniedFile(absolutePath, realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
+    if (!req.owner && await isPhoneDeniedFile(absolutePath, realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
 
-    const bytes = await authorizeBytesRead(realPath);
+    const bytes = await authorizeBytesRead(realPath, req.chatRoots);
     let allowed = bytes.ok;
     if (!allowed && typeof req.projectRoot === 'string' && typeof req.artifactId === 'string') {
       allowed = await this.authorizedAsArtifact(req.projectRoot, req.artifactId, realPath);
@@ -218,7 +223,7 @@ export class RemoteDownloads {
     const token = randomBytes(TOKEN_BYTES).toString('base64url');
     const name = path.basename(realPath);
     this.tokens.set(token, {
-      token, deviceId: who.deviceId, socketId: who.socketId, realPath, name,
+      owner: req.owner === true, token, deviceId: who.deviceId, socketId: who.socketId, realPath, name,
       dev: st.dev, ino: st.ino, expiresAt: this.now() + DOWNLOAD_TOKEN_TTL_MS,
     });
     // The name is in the URL for Android's download manager, which names the file before seeing headers.
@@ -360,7 +365,7 @@ export class RemoteDownloads {
     if (st.dev !== entry.dev || st.ino !== entry.ino || !st.isFile()
         || realNow !== entry.realPath || (opened !== null && opened !== entry.realPath)
         || isSensitivePath(canonicalize(realNow, null))
-        || await isPhoneDeniedFile(realNow)) {
+        || (!entry.owner && await isPhoneDeniedFile(realNow))) {
       this.tokens.delete(token);     // a link that can never succeed again
       dropHandle();
       this.notFound(res);

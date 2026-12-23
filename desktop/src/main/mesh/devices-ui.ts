@@ -753,6 +753,19 @@ export class MeshDevicesUi {
   /** Settings and personal records (tags, projects, notes) as the Mesh holds them; see MeshService.setSetting. The app's records bridge (mesh-records-bridge.ts) is the only caller. */
   /** The Mesh's id for the chat a (possibly placed, freshly named) conversation id belongs to. */
   chatKeyFor(kind: MeshChatKind, conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }
+  /** Never throws and nothing waits for it: a send is not slowed or failed by the copy. */
+  keepAttachments(kind: MeshChatKind, conversationId: string, paths: string[]): void {
+    void this.#svc.keepAttachments(this.chatKeyFor(kind, conversationId), paths).catch((cause) => reportFailure({ what: 'keep a copy of an attached file for the other devices (it is missing there)', cause, where: 'mesh.attachments' }));
+  }
+  attachmentCopy(recorded: string): Promise<string | null> { return this.#svc.attachmentCopy(recorded); }
+  /** Told to the assistant when a chat starts here with files that were attached on another device: the chat names them by that device's path. Undefined when there are none. */
+  async attachedNote(kind: MeshChatKind, conversationId: string): Promise<string | undefined> {
+    const files = await this.#svc.attachedElsewhere(this.chatKeyFor(kind, conversationId));
+    if (!files.length) return undefined;
+    return `Files attached to earlier messages in this chat on another device are on this computer at these paths (the paths in those messages do not exist here):\n${files.slice(-40).map((f) => `- ${f.name}: ${f.file}`).join('\n')}`;
+  }
+  /** The app's own resume, before the program starts: a chat that runs here gets its file and the work beside it back. Time-limited, never throws. */
+  restoreBeforeStart(kind: MeshChatKind, conversationId: string): Promise<void> { return this.#svc.restoreBeforeStart(this.chatKeyFor(kind, conversationId)); }
   /** The permission mode the chat had when it was taken over here, once (MeshService.carriedModeFor). */
   carriedMode(chat: string, peek?: boolean): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat, peek); }
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }
