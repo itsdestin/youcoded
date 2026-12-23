@@ -80,6 +80,19 @@ describe('computeSetupDownloadStatus', () => {
     expect(s).toEqual({ state: 'downloading', modelLabel: 'Qwen3.5 9B', percent: 0, minutesLeft: null });
   });
 
+  it('steps aside once another model on this computer can answer', () => {
+    const s = computeSetupDownloadStatus({ runner: ok, record, otherUsable: false, live: null, installed: [row({ repo: 'other/repo', status: 'complete' })], now: 0 });
+    expect(s).toBeNull();
+  });
+
+  it('says a paused download is paused', () => {
+    const s = computeSetupDownloadStatus({
+      runner: ok, record, otherUsable: false, installed: [row({})], now: 0,
+      live: { latest: progress({ state: 'cancelled' }), first: { at: 0, bytes: 0 } },
+    });
+    expect(s).toMatchObject({ state: 'stopped', problem: 'The download is paused.' });
+  });
+
   it('a downloaded model is not done until the runner that runs it is installed', () => {
     const at = (runner: { installed: boolean; error: string | null }) =>
       computeSetupDownloadStatus({ runner, record, otherUsable: false, live: null, installed: [row({ status: 'complete' })], now: 0 });

@@ -118,6 +118,8 @@ export function computeSetupDownloadStatus(input: {
     if (runner.installed) return { ...full, state: 'done' };
     return runner.error ? { ...full, state: 'stopped', problem: runner.error, runnerFailed: true } : { ...full, state: 'finishing' };
   }
+  // Another model that is complete and can run answers instead.
+  if (runner.installed && installed.some((m) => m.status === 'complete')) return null;
 
   if (live && (live.latest.state === 'downloading' || live.latest.state === 'verifying')) {
     const { receivedBytes, totalBytes } = live.latest;
@@ -132,7 +134,7 @@ export function computeSetupDownloadStatus(input: {
 
   if (row?.status === 'unfinished' || live) {
     // "Setup closed" is only true when nothing happened this launch; otherwise say what did.
-    const problem = live?.latest.state === 'cancelled' ? 'The download was cancelled.' : live?.latest.message;
+    const problem = live?.latest.state === 'cancelled' ? 'The download is paused.' : live?.latest.message;
     return { ...base, state: 'stopped', percent: row ? pct(row.sizeBytes, row.totalSizeBytes) : 0, minutesLeft: null, ...(problem ? { problem } : {}) };
   }
   // Recorded, but nothing on disk and nothing moving yet: the download is starting.

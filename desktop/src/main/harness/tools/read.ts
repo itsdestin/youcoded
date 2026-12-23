@@ -164,7 +164,10 @@ export const ReadTool = defineTool({
     // Vision gate FIRST for any image-shaped file: otherwise a text-only model is told to
     // convert an SVG to a PNG it still cannot see.
     if ((imageMediaType || undeliverableExt) && !ctx.supportsVision) {
-      return { text: `Read rejected: ${args.file_path} is an image and the current model cannot view images. Continue without it, or ask the user to describe it.`, isError: true };
+      const why = ctx.localEngine
+        ? `vision is not set up for this local model. The user can check Assistant settings → Local models ("Add vision" on the model, where offered).`
+        : 'the current model cannot view images.';
+      return { text: `Read rejected: ${args.file_path} is an image and ${why} Continue without it, or ask the user to describe it.`, isError: true };
     }
     if (imageMediaType) {
       if (st.size > MAX_ATTACHMENT_BYTES) {

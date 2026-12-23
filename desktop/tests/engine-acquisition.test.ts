@@ -10,7 +10,7 @@ import {
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import type { EngineAsset } from '../src/main/engine/engine-pin';
 import type { EngineInstallProgress } from '../src/shared/engine-types';
-import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
+import { diskFullRig } from './helpers/disk-full-writer';
 
 let tmp: string;
 let engineRoot: string;
@@ -666,7 +666,7 @@ describe('EngineAcquisition when the disk fills up', () => {
         : rig.response()
     )) as typeof fetch;
     const acq = new EngineAcquisition(engineRoot, fetchImpl, undefined, undefined, rig.openWrite);
-    await expect(acq.install(asset, () => {})).rejects.toThrow(ENOSPC_TEXT);
+    await expect(acq.install(asset, () => {})).rejects.toThrow('Not enough free space to finish the download.');
     expect(acq.installed()).toBeNull();
   });
 });

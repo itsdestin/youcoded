@@ -190,3 +190,32 @@ describe('EngineCard — first status check fails', () => {
     expect(status).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('EngineCard — an install it did not start', () => {
+  afterEach(() => { cleanup(); });
+  const running = {
+    ...installed('b1', 'b1'), installed: false, installedVersion: null, state: 'not-installed' as const,
+    installing: true, installProgress: { kind: 'download', receivedBytes: 20_000_000, totalBytes: 40_000_000 },
+  };
+
+  it('shows its progress instead of offering Install again', async () => {
+    mountClaude(running);
+    const { getByText, queryByText } = render(<EngineCard />);
+    await flush();
+    await waitFor(() => expect(getByText('Installing…')).toBeTruthy());
+    expect(getByText(/Downloading… 20 MB of 40 MB/)).toBeTruthy();
+    expect(queryByText('Install')).toBeNull();
+  });
+
+  it('its failure is shown, with Try again', async () => {
+    const install = mountClaude(running);
+    let push: (p: unknown) => void = () => {};
+    (window as any).claude.engine.onInstallProgress = vi.fn((cb) => { push = cb; return () => {}; });
+    const { getByText } = render(<EngineCard />);
+    await flush();
+    act(() => push({ kind: 'error', message: 'The engine download kept failing.' }));
+    expect(getByText('The engine download kept failing.')).toBeTruthy();
+    await act(async () => { fireEvent.click(getByText('Try again')); });
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+});

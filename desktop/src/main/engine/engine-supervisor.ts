@@ -1,6 +1,7 @@
 // llama-server lifecycle in router mode: no -m; it discovers GGUFs in --models-dir at BOOT ONLY (rescan: "router rescan"
 // below), hot-loads, LRU-evicts and isolates each model in a child. Settings are read fresh every spawn; per-model ones go
 // in the preset file, because the router's own command line overrides every preset (a `-c` there defeats them).
+import { engineStartupMessage } from '../../shared/engine-output';
 import { spawn, ChildProcess, execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
@@ -437,6 +438,8 @@ export class EngineSupervisor extends EventEmitter {
       this.touch();
       return Promise.resolve(this.baseUrl()!);
     }
+    // The strikes are for a crash loop, not a life sentence: once the last one is old, try again.
+    if (this.state === 'error' && Date.now() - (this.crashTimes.at(-1) ?? 0) >= STRIKE_WINDOW_MS) this.resetStrikes();
     if (this.state === 'error') {
       return Promise.reject(Object.assign(new Error(
         'The local engine keeps crashing, so it was not started again. Restart it here or in Assistant settings → Local models.'
@@ -626,7 +629,7 @@ export class EngineSupervisor extends EventEmitter {
       }
       throw new Error(
         detail
-          ? `The local engine exited during startup. Engine output:\n${detail}`
+          ? engineStartupMessage(detail)
           : 'The local engine exited during startup without any output.'
       );
     }

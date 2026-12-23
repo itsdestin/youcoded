@@ -1385,6 +1385,8 @@ export class HarnessSession extends EventEmitter {
     else if (this.history.at(-1)?.role === 'assistant') { this.modelHistory.append(markAppGenerated({ role: 'user', content: CONTINUE_TURN_TEXT }), null); this.capture.mutated(); }
     this.abort = new AbortController();
     this.stream.startTurn();
+    // A continued turn has no user-message: without this the old error card sits there until the model's first output.
+    if (text === null) this.emitEvent('assistant-thinking', { turnStarted: true });
 
     const startedAt = Date.now();
     // These belong to one turn only.
@@ -2374,6 +2376,7 @@ export class HarnessSession extends EventEmitter {
       ...(this.opts.adminPasswordService ? { adminPasswordService: this.opts.adminPasswordService } : {}),
       todos: this.todos,
       supportsVision: this.profile.supportsVision,
+      ...(this.profile.providerType === 'local-engine' ? { localEngine: true } : {}),
       outputScale: toolOutputScale(this.opts.contextLength ?? this.profile.assumedContextWindow),
       // WHY: Read prepares an over-limit picture against the SAME limits the
       // driver gates with, so its derivative is never refused downstream.
