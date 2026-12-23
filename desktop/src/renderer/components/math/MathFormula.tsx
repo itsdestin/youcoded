@@ -46,6 +46,8 @@ export function typeset(engine: Katex, source: string, display: boolean): string
 export function MathFormula({ source, display }: { source: string; display: boolean }) {
   const engine = useSyncExternalStore(subscribe, snapshot, snapshot);
   const html = useMemo(() => (engine ? typeset(engine, source, display) : null), [engine, source, display]);
+  // Same object while the markup is: React 19 rewrites innerHTML for a new object even when the string is equal.
+  const inner = useMemo(() => ({ __html: html ?? '' }), [html]);
   const shared = {
     // Copying any part gives the text as written (context-menu/chip-copy.ts).
     'data-copy-path': source,
@@ -58,5 +60,5 @@ export function MathFormula({ source, display }: { source: string; display: bool
   const box = display ? 'yc-math block mb-3 last:mb-0 py-1 overflow-x-auto scroll-mask-x' : 'yc-math';
   if (html === null) return <span {...shared} className={display ? `${box} whitespace-pre-wrap` : undefined}>{source}</span>;
   // KaTeX's own output, with trust off: it escapes everything the source says.
-  return <span {...shared} className={box} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <span {...shared} className={box} dangerouslySetInnerHTML={inner} />;
 }
