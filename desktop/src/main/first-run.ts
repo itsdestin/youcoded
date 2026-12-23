@@ -693,6 +693,7 @@ export class FirstRunManager extends EventEmitter {
       // Ollama prints its address without /v1, which is where its models are: a bare address is tried both ways.
       for (const address of isBareAddress(url) ? [url, `${url}/v1`] : [url]) {
         const existing = saved.find((p) => p.type === 'openai-compatible' && p.baseUrl === address);
+        id = null; // a failed add below must not leave the last address's provider to be removed as this one's
         created = !existing;
         id = existing?.id ?? await deps.providers.upsert({ type: 'openai-compatible', label, baseUrl: address, enabled: true });
         const check = await deps.providers.testConnection(id);
