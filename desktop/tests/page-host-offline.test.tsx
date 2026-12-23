@@ -47,7 +47,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   delete (window as any).claude;
 });
-const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+// Moves the fake clock; nothing here sleeps.
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 describe('opening a page while the computer cannot be reached', () => {
   it('says so after a while, and opens the page by itself once it is back', async () => {
@@ -55,17 +56,17 @@ describe('opening a page while the computer cannot be reached', () => {
     get.mockImplementation(() => new Promise((_, reject) => setTimeout(() => reject(new Error('no answer')), 30_000)));
     render(host());
     act(() => link({ phase: 'reconnecting' }));
-    await wait(5_000);
+    await advance(5_000);
     expect(screen.queryByText(CANT)).toBeNull();
-    await wait(16_000);
+    await advance(16_000);
     expect(screen.getByText(CANT)).toBeInTheDocument();
     expect(screen.queryByText(/Opening/)).toBeNull();
-    await wait(10_000);
+    await advance(10_000);
     expect(screen.getByText(CANT)).toBeInTheDocument();
 
     get.mockImplementation(async () => ({ ok: true, page: doc }));
     act(() => link({ phase: 'complete' }));
-    await wait(0);
+    await advance(0);
     expect(screen.queryByText(CANT)).toBeNull();
     expect(document.querySelector('iframe')).toBeTruthy();
   });
@@ -84,13 +85,13 @@ describe('the "not saved" box on an open page', () => {
       disconnect() {}
     });
     render(host());
-    await wait(0);
+    await advance(0);
     act(() => link({ phase: 'reconnecting' }));
     act(() => queuePageSave('p:cards', 'Cards', { n: 1 }, '{"n":1}'));
-    for (let i = 0; i < 19 && !screen.queryByText(/not saved/); i++) await wait(1_000);
+    await advance(15_000);
     // A short hiccup is not yet "the computer may be off".
     expect(screen.getByText(/not saved/).textContent).not.toMatch(CANT);
-    await wait(60_000);
+    await advance(60_000);
     expect(screen.getByText(/not saved/).textContent).toMatch(CANT);
     act(() => resize());
     const frame = document.querySelector('iframe')!;
