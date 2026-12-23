@@ -168,6 +168,8 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
       try { fs.unlinkSync(job.partialPath); } catch { /* ignore */ }
     }
     if (active?.jobId === job.jobId) active = null;
+    // Or the download runs on behind a failed job (a full disk). Last: the request's error then finds no job.
+    try { job.req?.destroy(); } catch { /* benign: a request that cannot be torn down is already dead; the job is rejected by the caller */ }
   }
 
   // Restart the silence countdown; on expiry fail as network-failed so "Try again" applies.
@@ -175,7 +177,6 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
     if (job.stallTimer) clearTimeout(job.stallTimer);
     job.stallTimer = setTimeout(() => {
       if (active?.jobId !== job.jobId) return;
-      try { job.req?.destroy(); } catch { /* benign: a request that cannot be torn down is already dead; the job is rejected below */ }
       cleanupActive(job, true);
       job.deferred.reject(new UpdateInstallError('network-failed', 'download stalled: no data received'));
     }, stallTimeoutMs);
@@ -336,7 +337,6 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
   function cancelDownload(jobId: string): void {
     if (!active || active.jobId !== jobId) return;
     const job = active;
-    try { job.req?.destroy(); } catch { /* ignore */ }
     cleanupActive(job, true);
     job.deferred.reject(new UpdateInstallError('network-failed', 'cancelled'));
   }

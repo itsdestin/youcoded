@@ -41,6 +41,7 @@ import { startConversationStore, materializeOne, resumeSweeps, HANDOFF_SYNC_TIME
 import { runSlugRepair } from './conversations/slug-repair';
 import { startTagRegistry } from './conversations/tag-registry-service';
 import { startChatsearchIndex } from './chatsearch-index/index-service';
+import { probeOwnScope } from './own-scope';
 import { startOutboxDrain } from './chatsearch-index/outbox-drain';
 
 export type BootSide = 'Main' | 'Headless';
@@ -53,6 +54,7 @@ export function startCoreServices(sessionManager: SessionManager, hookRelay: Hoo
   sessionManager.setReloadPluginsGate((sessionId) => hookRelay.hasPendingPermission(sessionId));
   // An ask for a session this app does not own goes back to Claude Code's own prompt (hook-relay.ts).
   hookRelay.setSessionGate((sessionId) => sessionManager.hasSession(sessionId));
+  void probeOwnScope(); // chats and commands start outside a scope until this answers
   skillProvider.ensureMigrated();
   // First: everything below reads or writes plugin folders.
   try { moveToAppHome(); } catch (e) { log('ERROR', 'plugin-home', 'could not move plugins to the app folder', { error: String(e) }); }

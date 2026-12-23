@@ -97,11 +97,14 @@ interface Running {
 
 export class PageProgramRunner {
   private readonly running = new Set<Running>();
+  /** Set once everything has been stopped for a quit: nothing new starts after that. */
+  private closed = false;
   /** `timeoutMs` is injectable ONLY so a test can watch the time limit work without waiting two minutes. */
   constructor(private readonly timeoutMs: number = PROGRAM_TIMEOUT_MS) {}
 
   /** Run `file` (already approved and hash-checked by the caller) with `input` on stdin. Always resolves. */
   run(pageId: string, owner: string, dir: string, file: string, input: string, opts: { scrubEnv?: boolean } = {}): Promise<PageProgramResult> {
+    if (this.closed) return Promise.resolve({ ok: false, reason: 'YouCoded is closing, so the program was not started.' });
     const interp = interpreterFor(file);
     if (!interp) return Promise.resolve({ ok: false, reason: unrunnableReason(file) });
     if (Buffer.byteLength(input, 'utf8') > MAX_PAGE_PROGRAM_INPUT) return Promise.resolve({ ok: false, reason: 'The input is larger than 1 MB, which is more than a program may be given.' });
@@ -180,5 +183,5 @@ export class PageProgramRunner {
   stopPageOf(pageId: string, owner: string): void { this.stopWhere((r) => r.pageId === pageId && r.owner === owner, 'The page was closed, so the program was stopped.'); }
   /** The window went away or the phone dropped. */
   stopOwner(owner: string): void { this.stopWhere((r) => r.owner === owner, 'The window was closed, so the program was stopped.'); }
-  stopAll(): void { this.stopWhere(() => true, 'YouCoded closed, so the program was stopped.'); }
+  stopAll(): void { this.closed = true; this.stopWhere(() => true, 'YouCoded closed, so the program was stopped.'); }
 }

@@ -189,6 +189,17 @@ describe('createUpdateInstaller download engine', () => {
     expect(r1.filePath).toBe(r2.filePath);
   });
 
+  it('a download whose file cannot be written stops the transfer too', async () => {
+    const url = 'https://github.com/itsdestin/youcoded/releases/download/v1/YouCoded.exe';
+    fs.mkdirSync(path.join(tmpDir, 'YouCoded.exe.partial')); // the write fails, as it would on a full disk
+    const req = new EventEmitter() as any;
+    req.destroy = vi.fn();
+    const installer = createUpdateInstaller({ cacheDir: tmpDir, httpsGet: (() => req) as any, platform: 'win32', onProgress: () => {} });
+
+    await expect(installer.startDownload(url)).rejects.toMatchObject({ code: 'network-failed' });
+    expect(req.destroy).toHaveBeenCalled();
+  });
+
   it('fails a download that goes silent mid-way instead of hanging forever', async () => {
     const url = 'https://github.com/itsdestin/youcoded/releases/download/v1/YouCoded.exe';
     // One chunk, then silence: no 'end', no 'error' (a half-open connection).
