@@ -27,9 +27,9 @@ export function PageFreshness({ page, onRefresh }: { page: PageSummary; onRefres
   const now = useClock();
   const [busy, setBusy] = useState(false);
   const r = page.refresh;
-  // A page that shows a folder has nothing to say about age, but new files still need a way in. One that only
-  // opens files you pick has nothing to re-read.
-  const folder = !!page.connections?.some((c) => c.kind === 'files' && c.approved && (c.level === 'folder' || c.level === 'all'));
+  // A page that reads files has nothing to say about age, but new versions still need a way in. One whose only
+  // files are picked afresh each time has nothing to re-read.
+  const folder = !!page.connections?.some((c) => c.kind === 'files' && c.approved && c.level !== 'pick');
   if (!r && !folder) return null;
 
   const refresh = async () => {

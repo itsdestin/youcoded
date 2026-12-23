@@ -430,7 +430,7 @@ function Runs({ runs, onOpen }: { runs: AutomationRun[] | null; onOpen: (r: Auto
   return (
     // One box per run (A-runs: "each day should probably be its own clearly divided subcard").
     <div className="flex flex-col gap-2">
-      {runs.map((r) => (
+      {runs.map((r, i) => (
         <div key={r.id} className={`${CARD_LEVEL_1} p-3 flex flex-col gap-1.5`} data-automation-run={r.id}>
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-fg">{r.when}</span>
@@ -443,7 +443,8 @@ function Runs({ runs, onOpen }: { runs: AutomationRun[] | null; onOpen: (r: Auto
             <div className="min-w-0 flex-1 text-xs text-fg-2">{r.summary}</div>
             {r.tokens > 0 && <Button variant="secondary" size="sm" className="shrink-0" onClick={() => onOpen(r)}>Open conversation</Button>}
           </div>
-          {r.summary === CLAUDE_CODE_OUTDATED && <UpdateClaudeCode />}
+          {/* The newest run only (they are listed newest first): an older one's trouble may be long fixed. */}
+          {i === 0 && r.summary === CLAUDE_CODE_OUTDATED && <UpdateClaudeCode />}
           {r.skipped?.map((s) => <Callout key={s} tone="warning" compact>{s}</Callout>)}
         </div>
       ))}
@@ -456,7 +457,7 @@ function UpdateClaudeCode() {
   const [finished, setFinished] = useState(false);
   const { installing, error, install } = useClaudeInstall(() => setFinished(true));
   if (error) return <ErrorState variant="inline" message={error.message} details={error.details} onRetry={() => void install()} />;
-  if (finished) return <div className="text-xs text-fg-muted">Claude Code is updated. New runs will use it.</div>;
+  if (finished) return <div className="text-xs text-fg-muted">Update finished. Run this automation again to check it.</div>;
   return <Button size="sm" className="self-end" disabled={installing} onClick={() => void install()}>{installing ? 'Updating…' : 'Update Claude Code'}</Button>;
 }
 

@@ -59,6 +59,10 @@ describe('the freshness control', () => {
     const view = render(<PageFreshness page={files('pick') as any} />);
     expect(view.container).toBeEmptyDOMElement();
   });
+  it('stays for a page that keeps files you picked before, so it can read them again', () => {
+    const view = render(<PageFreshness page={files('remember') as any} />);
+    expect(view.getByRole('button', { name: 'Update a now' })).toBeInTheDocument();
+  });
   it('has no stray dot when there are no words', () => {
     const view = render(<PageFreshness page={files('folder') as any} />);
     expect(view.getByRole('button', { name: 'Update a now' })).toBeInTheDocument();
@@ -160,20 +164,53 @@ describe('the model a new automation starts on', () => {
   });
 });
 
-describe('a run that failed because Claude Code is too old', () => {
-  it('says so and offers to update it', async () => {
-    const install = vi.fn(async () => ({ success: true }));
+async function mount(runs: unknown[], install: () => unknown) {
     const job = { id: 'one', name: 'Note', instruction: 'Write it.', links: [], start: { kind: 'button', label: 'Run' }, model: 'Claude Sonnet', subscription: true, runsOn: { runtime: 'claude', modelId: 'sonnet' }, tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' }, devices: [], notify: {}, limit: 5, enabled: true, usage: { dollars: 0, tokens: 0 } };
     (window as any).claude = {
-      automations: { list: async () => [job], onChanged: () => () => {}, onProposed: () => () => {}, runs: async () => [{ id: 'r', when: 'Today', outcome: 'failed', summary: CLAUDE_CODE_OUTDATED, tokens: 0, seconds: 1 }] },
+      automations: { list: async () => [job], onChanged: () => () => {}, onProposed: () => () => {}, runs: async () => runs },
       pages: { list: async () => [], onChanged: () => () => {} }, artifacts: { listProjectsIndex: async () => ({ ok: true, projects: [] }) },
       providers: { list: async () => [], catalog: async () => [] }, claudeCode: { status: async () => ({ state: 'signed-in' }), install },
     };
     await act(async () => { await refreshAutomations(); });
     render(<ChatProvider><AutomationsView visible /></ChatProvider>);
+}
+
+describe('a slow model lookup', () => {
+  it('does not replace a job opened while it was waiting, and the button waits', async () => {
+    let answer!: (v: unknown) => void;
+    const job = { id: 'one', name: 'Note', instruction: 'Write it.', links: [], start: { kind: 'button', label: 'Run' }, model: 'Claude Sonnet', subscription: true, runsOn: { runtime: 'claude', modelId: 'sonnet' }, tools: [], whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' }, devices: [], notify: {}, limit: 5, enabled: true, usage: { dollars: 0, tokens: 0 } };
+    (window as any).claude = {
+      automations: { list: async () => [job], onChanged: () => () => {}, onProposed: () => () => {}, runs: async () => [] },
+      pages: { list: async () => [], onChanged: () => () => {} }, artifacts: { listProjectsIndex: async () => ({ ok: true, projects: [] }) },
+      claudeCode: { status: () => new Promise((r) => { answer = r; }) }, providers: { list: async () => [], catalog: async () => [] },
+    };
+    await act(async () => { await refreshAutomations(); });
+    render(<ChatProvider><AutomationsView visible /></ChatProvider>);
+    const button = await screen.findByRole('button', { name: 'New automation' });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    fireEvent.click(screen.getByText('Note'));
+    await act(async () => { answer({ state: 'signed-in' }); });
+    // A new automation has no runs, so the tab is only there on the saved one.
+    expect(screen.getByRole('tab', { name: /^Runs/ })).toBeInTheDocument();
+  });
+});
+
+describe('a run that failed because Claude Code is too old', () => {
+  it('says so and offers to update it', async () => {
+    const install = vi.fn(async () => ({ success: true }));
+    await mount([{ id: 'r', when: 'Today', outcome: 'failed', summary: CLAUDE_CODE_OUTDATED, tokens: 0, seconds: 1 }], install);
     fireEvent.click(await screen.findByText('Note'));
     fireEvent.click(await screen.findByRole('tab', { name: /^Runs/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Update Claude Code' }));
     await waitFor(() => expect(install).toHaveBeenCalled());
+  });
+
+  it('offers no button on a failure a later run has moved past', async () => {
+    await mount([{ id: 'r2', when: 'Today', outcome: 'done', summary: 'Wrote it.', tokens: 0, seconds: 1 }, { id: 'r', when: 'Yesterday', outcome: 'failed', summary: CLAUDE_CODE_OUTDATED, tokens: 0, seconds: 1 }], vi.fn());
+    fireEvent.click(await screen.findByText('Note'));
+    fireEvent.click(await screen.findByRole('tab', { name: /^Runs/ }));
+    await screen.findByText(CLAUDE_CODE_OUTDATED);
+    expect(screen.queryByRole('button', { name: 'Update Claude Code' })).toBeNull();
   });
 });

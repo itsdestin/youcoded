@@ -48,8 +48,14 @@ export function AutomationsView({ visible }: { visible: boolean }) {
   useEffect(() => { startAt = null; jump = setPending; return () => { jump = null; }; }, []);
   // The model is also read on arrival, so Claude Code's sign-in check is warm when New automation is pressed.
   useEffect(() => { if (visible) { void refreshAutomations(); void loadAutomationStartModel(); } }, [visible]);
+  // Finding the model can take seconds (a sign-in check, a model list), so the button waits, and a job opened meanwhile stays.
+  const [opening, setOpening] = useState(false);
   const openNew = useCallback(() => {
-    void loadAutomationStartModel().then((model) => setOpen({ job: blankAutomation(model), isNew: true, tab: 'settings' }));
+    setOpening(true);
+    void loadAutomationStartModel().then((model) => {
+      setOpening(false);
+      setOpen((now) => now ?? { job: blankAutomation(model), isNew: true, tab: 'settings' });
+    });
   }, []);
   // A photo-only request resolves once the list has loaded.
   useEffect(() => {
@@ -103,7 +109,7 @@ export function AutomationsView({ visible }: { visible: boolean }) {
             conversation opens read-only from the job; runs never appear in your chats.
           </AnchorTip>
           <div className="flex-1" />
-          <Button variant="primary" size="sm" onClick={openNew}>New automation</Button>
+          <Button variant="primary" size="sm" disabled={opening} onClick={openNew}>New automation</Button>
         </div>
 
         {jobs.length === 0 && <EmptyState message="No automations yet." />}
