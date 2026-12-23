@@ -145,23 +145,30 @@ async function isAllowed(projectPath: string, absolutePath: string): Promise<boo
   return groups.some(g => g.files.some(f => canonicalize(f.absolutePath, null) === target));
 }
 
-// The one file that may be opened and saved before it exists: "Add your instructions" creates it. A link
-// pointing nowhere is NOT missing (lstat sees it), so a save never replaces the link.
-async function notYetWritten(absolutePath: string): Promise<boolean> {
-  if (canonicalize(absolutePath, null) !== canonicalize(everyProjectInstructionsPath(), null)) return false;
+// The two files that may be opened and saved before they exist: "Add your instructions" creates the
+// every-project one, a project's "Add instructions" its own CLAUDE.md. A link pointing nowhere is NOT
+// missing (lstat sees it), so a save never replaces the link.
+async function notYetWritten(projectPath: string, absolutePath: string): Promise<boolean> {
+  const target = canonicalize(absolutePath, null);
+  if (target !== canonicalize(everyProjectInstructionsPath(), null)) {
+    if (target !== canonicalize(path.join(projectPath, 'CLAUDE.md'), null)) return false;
+    // Never creates a folder: the project must be there.
+    const folder = await fs.promises.stat(projectPath).catch(() => null); // benign: a missing project folder is refused
+    if (!folder?.isDirectory()) return false;
+  }
   try { await fs.promises.lstat(absolutePath); return false; }
   catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT'; }
 }
 
 export async function readContextFile(projectPath: string, absolutePath: string): Promise<{ ok: boolean; content?: string; error?: string }> {
-  if (await notYetWritten(absolutePath)) return { ok: true, content: '' };
+  if (await notYetWritten(projectPath, absolutePath)) return { ok: true, content: '' };
   if (!await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
   try { return { ok: true, content: await fs.promises.readFile(absolutePath, 'utf8') }; }
   catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 }
 
 export async function writeContextFile(projectPath: string, absolutePath: string, content: string): Promise<{ ok: boolean; error?: string }> {
-  if (!await notYetWritten(absolutePath) && !await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
+  if (!await notYetWritten(projectPath, absolutePath) && !await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
   // A link that points nowhere (an unplugged drive) would be replaced by a plain file. Said outright:
   // Windows lets such a link past the checks above.
   const own = await fs.promises.lstat(absolutePath).catch(() => null); // benign: no file yet is a normal write
