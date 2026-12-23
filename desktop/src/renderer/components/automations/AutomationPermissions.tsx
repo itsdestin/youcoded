@@ -13,13 +13,16 @@
 // Each permission is its own box (one container per thing), with the shared status pill for its mode.
 import React, { useEffect, useState } from 'react';
 import type { AutomationSummary, AutomationTool } from '../../../shared/automation-types';
-import { Button, CARD_LEVEL_2, CloseButton, InputGroup, Menu, MenuItem, MenuNote, MenuRadioItem, PillButton, SettingRow } from '../ui';
+import { Button, Callout, CARD_LEVEL_2, CloseButton, InputGroup, Menu, MenuItem, MenuNote, MenuRadioItem, PillButton, SettingRow } from '../ui';
 import { FolderField } from '../pages/page-connections';
 import { getCapabilities } from '../../platform';
 
 /** What the by-hand form is collecting; `describe-result` shows what the assistant wrote. */
 export type AddStep = null | 'folder-read' | 'folder-change' | 'command' | 'site' | 'describe' | 'describe-result';
 type Step = Exclude<AddStep, null>;
+
+/** Said on both screens where permissions are read, before anyone turns a job on that expects them. */
+export const NO_CONNECTED_SERVICES = 'Automations can’t use connected services such as calendar or email yet.';
 
 type Draft = { id?: string; label: string; exact: string };
 const EMPTY: Draft = { label: '', exact: '' };
@@ -147,6 +150,10 @@ export function PermissionsField({ tools, unlisted, onChange, onUnlisted, menuOp
     </div>
     <SettingRow variant="item" title="Other websites" control={<ChoicePill name="Other websites" value={unlisted.sites} choices={UNLISTED} onChange={(sites) => onUnlisted({ ...unlisted, sites })} />} />
     <SettingRow variant="item" title="Other commands and files" control={<ChoicePill name="Other commands and files" value={unlisted.commands} choices={UNLISTED} onChange={(commands) => onUnlisted({ ...unlisted, commands })} />} />
+    {tools.length === 0 && unlisted.sites === 'never' && unlisted.commands === 'never' && (
+      <Callout tone="warning" compact>Nothing is allowed yet, so it can’t open your files, pages or websites.</Callout>
+    )}
+    <p className="text-2xs text-fg-muted px-1">{NO_CONNECTED_SERVICES}</p>
   </>);
 }
 
