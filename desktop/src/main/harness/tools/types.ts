@@ -74,7 +74,11 @@ export interface ToolServices {
   search?: { search(query: string, signal: AbortSignal): Promise<{ results: Array<{ title: string; url: string; snippet?: string }>; source: string }> };
   /** Keeps the content a Write or Edit is about to replace (artifacts/file-versions.ts). Never rejects.
    *  Desktop and the phone app; absent in tests and evals. */
-  fileVersions?: { keep(absPath: string, before: Buffer, sessionId: string): Promise<void> };
+  fileVersions?: {
+    keep(absPath: string, before: Buffer, sessionId: string, reason?: 'deleted'): Promise<unknown>;
+    /** Lists files a command deleted in the chat's files. False: they are not listed. */
+    recordDeleted?(projectRoot: string, files: string[], sessionId: string): Promise<boolean>;
+  };
   /** Picture preparation (image-prepare.ts), called before Read promises an
    *  over-limit image. Absent in tests; the reader's pixel gate still holds. */
   images?: ImagePreparerLike;

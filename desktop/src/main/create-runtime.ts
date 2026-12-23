@@ -33,6 +33,7 @@ import { sessionDiscovery } from './session-discovery';
 import { startAdminPassword } from './harness/admin-password-startup';
 import { AcceptedHistoryStore } from './harness/accepted-history-store';
 import { installFileVersions } from './artifacts/file-versions';
+import { recordDeletedFiles } from './artifacts/record-deleted';
 import { ImagePreparer } from './harness/image-prepare';
 import { IMAGE_CACHE_DIR_NAME } from './harness/image-support';
 import { createResizeService } from './image-resize-service';
@@ -342,7 +343,10 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       search: searchService,
       // Keeps what Write and Edit replace; a helper's change is listed under the chat that hired it.
       // Return type written out: without it the build's type check sees nativeHost referring to itself.
-      fileVersions: { keep: (p: string, before: Buffer, sessionId: string): Promise<void> => fileVersions.keep(p, before, nativeHost.rootChatOf(sessionId)) },
+      fileVersions: {
+        keep: (p: string, before: Buffer, sessionId: string, reason?: 'deleted'): Promise<boolean> => fileVersions.keep(p, before, nativeHost.rootChatOf(sessionId), reason),
+        recordDeleted: (root: string, files: string[], sessionId: string): Promise<boolean> => recordDeletedFiles(root, nativeHost.rootChatOf(sessionId), files),
+      },
       // Its presence attaches the Browser tools (syncBrowserTools).
       ...(deps.browser ? { browser: deps.browser } : {}),
       // The page tools a Claude Code chat has, for chats on the app's own models. No Pages on an iPhone.

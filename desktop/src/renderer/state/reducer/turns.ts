@@ -107,10 +107,10 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
         attentionState,
         ...(action.turnStarted ? { isThinking: true, errorMessage: null, errorCode: null, errorKind: null } : {}),
         stallWarning: action.stallWarning ?? null,
-        // Stamped once, so a repeat heartbeat doesn't restart the count-up. Held only while
-        // already 'stalled': many cases set 'ok' without clearing it.
+        // Counted from the last output, and stamped once so a repeat heartbeat doesn't restart it. Kept only
+        // while already 'stalled': many cases set 'ok' without clearing it.
         stalledSince: action.stalled
-          ? (session.attentionState === 'stalled' ? (session.stalledSince ?? Date.now()) : Date.now())
+          ? ((session.attentionState === 'stalled' ? session.stalledSince : null) ?? Date.now() - (action.silentMs ?? 0))
           : null,
         // Cleared by the next plain heartbeat. A stall carries none of its own and means
         // "still waiting", so keep the current reading then.
