@@ -34,7 +34,7 @@ export interface TailscaleDetection {
 }
 
 /** `tailscale up` run once: what it printed, and the sign-in link if it gave one. */
-function runSignIn(cmd: string, args: string[], waitMs: number): Promise<{ url: string | null; code: number | null; output: string }> {
+function runSignIn(cmd: string, args: string[], waitMs: number, stillRunning = 0): Promise<{ url: string | null; code: number | null; output: string }> {
   return new Promise((resolve) => {
     let output = '';
     let settled = false;
@@ -54,8 +54,8 @@ function runSignIn(cmd: string, args: string[], waitMs: number): Promise<{ url: 
     child.stderr?.on('data', onData);
     child.on('error', (err: Error) => { output += String(err); done(null, -1); });
     child.on('close', (code: number) => done(null, code));
-    // No link and still running: it may already be signed in.
-    const timer = setTimeout(() => done(null, 0), waitMs);
+    // No link and still running: it may already be signed in. Not so while a password box waits (stillRunning).
+    const timer = setTimeout(() => done(null, stillRunning), waitMs);
   });
 }
 
@@ -326,7 +326,7 @@ export class RemoteConfig {
     // Not tsPath: see ADMIN_TAILSCALE_PATHS.
     const admin = refused ? await adminTailscaleUp() : null;
     // Long enough to type a password.
-    if (admin) result = await runSignIn(PKEXEC, admin, 120_000);
+    if (admin) result = await runSignIn(PKEXEC, admin, 120_000, -2);
 
     if (result.url || result.code === 0) return { url: result.url };
     // 126 and 127 are pkexec's "dismissed" and "not authorised"; -1 is pkexec missing.
