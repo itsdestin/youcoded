@@ -1,4 +1,5 @@
 import { isAgyAsk } from './AgyAskDetails';
+import { didNotRun } from '../../utils/tool-outcome';
 import React, { useContext, useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { announceFailed } from '../../utils/announce';
 import { AdminRefusedNote } from '../permissions/AdminRefusedNote';
@@ -274,7 +275,7 @@ function ErrorBlock({ error }: { error: string }) {
         : '');
     return (
       <div className="text-xs text-fg-muted">
-        {notRun === 'stopped' ? 'You stopped this.' : 'You said no, so this didn’t run.'}
+        {notRun === 'stopped' ? 'You stopped this.' : 'You said no, so this did not run.'}
         {said && (notRun === 'stopped'
           ? <CollapsibleBlock maxLines={20} className="mt-1 bg-canvas">{said}</CollapsibleBlock>
           : <div className="mt-1 whitespace-pre-wrap text-fg-dim">{said}</div>)}
@@ -501,7 +502,7 @@ function ShellView({ tool, commandField, sessionId }: {
     chips.push(<Chip key="exit" tone={run.exitCode === 0 ? 'add' : 'remove'}>Exit {run.exitCode ?? '?'}{elapsed ? ` · ${elapsed}` : ''}</Chip>);
   } else if (run?.status === 'stopped') {
     chips.push(<Chip key="stopped" tone="warn">{STOP_REASON[run.stopReason ?? 'user']}{elapsed ? ` · after ${elapsed}` : ''}</Chip>);
-  } else if (failed) chips.push(<Chip key="failed" tone="remove">Failed</Chip>);
+  } else if (failed && !didNotRun(tool)) chips.push(<Chip key="failed" tone="remove">Failed</Chip>);
   // The output shown is the run's own tail once a run record exists (it keeps
   // growing while the command runs); the tool result only for foreground calls.
   const output = run ? run.tail : response;

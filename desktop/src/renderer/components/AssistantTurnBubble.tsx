@@ -556,7 +556,7 @@ const ReplyBlock = React.memo(function ReplyBlock({ bubble, sentFiles, media, to
             {formatBubbleTime(turn.timestamp)}
           </div>
         )}
-        {showCopy && turn && <ReplyCopyButton segments={turn.segments} />}
+        {showCopy && turn && <ReplyCopyButton segments={turn.segments} readable={!!bubble.text && !errorCard} />}
       </ReadAloudShell>
     </div>
   );

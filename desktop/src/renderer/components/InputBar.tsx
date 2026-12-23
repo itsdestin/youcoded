@@ -490,6 +490,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // WHY: a focused prompt/menu control owns Enter and arrows. Taking focus
       // here briefly moves it to the composer before that control can respond.
       if (isTypingTarget(e.target as Element) || isInteractiveTarget(e.target as Element)) return;
+      // A popup holds focus: a letter typed at it must not jump to the box behind.
+      if ((e.target as Element).closest?.('[role="dialog"]')) return;
       // Focus textarea for paste shortcuts so Ctrl+V lands in the input
       // even after the idle blur timer has unfocused it
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {

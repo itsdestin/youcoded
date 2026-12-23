@@ -4,6 +4,7 @@ import { KeepGoingRow } from './KeepGoingRow';
 import { stopReasonCopy } from './stop-reason-copy';
 import { LimitResumeRow } from './LimitResumeRow';
 import { ReadAloudHost } from './read-aloud/ReadAloudHost';
+import { ChatAnnouncer } from './ChatAnnouncer';
 import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
 import { useNoToolsNotice } from '../hooks/useNoToolsNotice';
@@ -1171,6 +1172,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       </div>
 
       <ReadAloudHost sessionId={sessionId} visible={visible} />
+      <ChatAnnouncer visible={visible} asks={[...awaitingTools, ...helperAsks]} thinking={state.isThinking} turnId={state.currentTurnId} turns={state.assistantTurns} />
       {/* Jump to bottom button — .jump-to-bottom class handles glassmorphism
          offset so the button appears above the frosted input bar.
          Positioned in the outer absolute div so it floats above the full

@@ -6,6 +6,7 @@ import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, SettingRow } from 
 import { useScreenOpen } from '../shoot-mode';
 import { clearQuitRefused, confirmDiscardForQuit, previewQuitRefused, useOfficeAlerts } from './office/office-store';
 import { DRAFT_READ_FAILED } from './artifact-views/edit-permission';
+import { reportFailure } from '../utils/report-failure';
 import {
   discardUnsaved, holdUnsavedEditor, unsavedEditsNow as previewEdits, useUnsavedEdits,
   type DraftFileStatus, type UnsavedEdit,
@@ -56,8 +57,12 @@ export const UnsavedBeforeQuit = React.memo(function UnsavedBeforeQuit() {
   const stopped = r?.afterTeardown ? ' Your chats have stopped.' : '';
   const again = goOn === 'close' ? 'close the window' : 'quit';
   // A page's data has nowhere to be saved, so "save, then quit again" would be a dead end for it.
+  // Every file can be saved from this list, and saving the last one goes through with the close.
+  const saveHere = n > 0 && edits.every((e) => !!e.save);
   const intro = pages === n && n > 0
     ? `${count}${stopped} Copy ${n > 1 ? 'their' : 'its'} data to keep it.`
+    : saveHere && !r?.afterTeardown
+      ? `${count} Save ${n > 1 ? 'them' : 'it'} to ${again}.`
     : r?.afterTeardown
       ? `${count}${stopped} Save ${n > 1 ? `the ${noun}s` : 'the file'}, then quit again.`
       : `${count} ${pages ? 'Save or copy' : 'Save'} ${n > 1 ? 'them' : 'it'}, then ${again} again.`;
@@ -128,6 +133,15 @@ async function saveRow(e: UnsavedEdit, o: { force?: boolean; confirmed?: boolean
   setRow(e, { kind: 'error', message: r.error });
 }
 
+// An editor still on screen saves itself. When it cannot without an answer (the file changed on disk, a failed
+// write), the prompt closes: the editor behind it is showing why.
+async function saveOpen(e: UnsavedEdit): Promise<void> {
+  setRow(e, { kind: 'saving' });
+  const saved = await e.save!().catch((cause: unknown) => { reportFailure({ what: 'save a file before closing', cause, where: 'UnsavedBeforeQuit', show: 'log-only' }); return false; });
+  setRow(e, null);
+  if (!saved) dismiss();
+}
+
 // One file in its own box: a setting row, plus a notice box inside it when something is wrong or needs a yes.
 function UnsavedRow({ edit: e, status, onRetry }: { edit: UnsavedEdit; status: DraftFileStatus | undefined; onRetry: () => void }) {
   useRowVersion();
@@ -143,6 +157,9 @@ function UnsavedRow({ edit: e, status, onRetry }: { edit: UnsavedEdit; status: D
   if (e.copyData) {
     hint = 'Page data that could not be saved';
     control = btn('Copy unsaved data', e.copyData);
+  } else if (e.save) {
+    hint = 'Not saved yet';
+    control = btn(st?.kind === 'saving' ? 'Saving…' : 'Save', () => void saveOpen(e), 'primary', st?.kind === 'saving');
   } else if (!e.parked) {
     hint = why ?? 'Open in this window — save it there';
     if (e.review) control = btn('Open', () => { dismiss(); e.review!(); });
@@ -186,7 +203,7 @@ function previewFiles(): void {
   const noSave = async () => ({ error: 'preview' });
   const parked = (s: DraftFileStatus) => ({ available: async () => s, save: noSave });
   previewReleases = [
-    holdUnsavedEditor({ name: 'notes.md', discard: () => {} }),
+    holdUnsavedEditor({ name: 'notes.md', save: async () => false, discard: () => {} }),
     holdUnsavedEditor({ name: 'plan.txt', parked: parked('editable'), discard: () => {} }),
     holdUnsavedEditor({ name: 'budget.csv', parked: parked('editable'), discard: () => {} }),
     holdUnsavedEditor({ name: 'config.yaml', parked: parked('editable'), discard: () => {} }),

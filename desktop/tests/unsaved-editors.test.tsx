@@ -77,6 +77,29 @@ describe('the refused-quit prompt', () => {
     expect(goneDiscard).toHaveBeenCalled();
   });
 
+  it('an open editor offers Save here; saving the last file goes through with the close', async () => {
+    const { office, prompt } = bridge();
+    let release: () => void = () => {};
+    const save = vi.fn(async () => { release(); return true; });
+    release = holdUnsavedEditor({ name: 'notes.md', save, discard: () => {} });
+    render(<OfficeAlerts onReview={() => {}} />);
+    prompt({ mode: 'close' });
+    expect(screen.getByText(/Save it to close the window\./)).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(save).toHaveBeenCalled();
+    expect(office.proceedClose).toHaveBeenCalled();
+  });
+
+  it('an open editor that cannot save yet closes the prompt so the reason behind it shows', async () => {
+    const { office, prompt } = bridge();
+    holdUnsavedEditor({ name: 'notes.md', save: async () => false, discard: () => {} });
+    render(<OfficeAlerts onReview={() => {}} />);
+    prompt({ mode: 'close' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(screen.queryByText(/unsaved changes\./)).toBeNull();
+    expect(office.proceedClose).not.toHaveBeenCalled();
+  });
+
   it('a check that could not read the file shows why, with Retry — not "no longer available"', async () => {
     const { prompt } = bridge();
     let answer: DraftFileStatus = { error: 'YouCoded couldn’t read this file: permission denied.' };

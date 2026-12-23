@@ -107,9 +107,12 @@ export const VOICE_WRAPPERS: VoiceArchive & { npmPackage: string } = {
 
 export const MODEL_DIR_NAME = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8';
 
-/** The model's upstream home; same bytes as the GitHub release archive. */
+/** The model's upstream home. WHY a commit and never `main`: upstream re-exports the files in place, and a
+ *  download that then fails its pinned digest can never succeed (every new install, 2026-11-07 on). Re-pin
+ *  the commit, sizes and digests together. */
+const MODEL_REV = '2bda32ec70b097a55adaa07d9a7173915b43cc78';
 const MODEL_BASE_URL =
-  'https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main';
+  `https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/${MODEL_REV}`;
 
 /** Named once, so a re-pin can't pass tests and fail at load. */
 export const MODEL_FILES = {

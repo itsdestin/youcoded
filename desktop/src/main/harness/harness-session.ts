@@ -1,5 +1,6 @@
 // The native runtime's turn driver: each step is one streamText call; its tool calls run in the model's order; results
 // feed the next step. Only existing TranscriptEventType values are emitted; budget stops are permission asks.
+import { DECLINED_RESULT } from '../../shared/declined-result';
 import { followNotifySentence } from './prompts/shared-doctrine';
 import { guardDownload } from './download-guard';
 import { withChatGptRequest } from '../providers/chatgpt-request-diagnostics';
@@ -37,7 +38,7 @@ import {
 } from './accepted-history-capture';
 import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf, InjectedMeta, FloorStop } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
-import { CANCELED_TOOL_TEXT, DECLINED_TOOL_TEXT } from '../../shared/tool-result-words';
+import { CANCELED_TOOL_TEXT } from '../../shared/tool-result-words';
 import type { HarnessManifest } from '../../shared/harness-manifest';
 import type { PermissionDecision, PermissionRule } from '../../shared/permission-types';
 import { adminRuleFor } from '../../shared/admin-approval';
@@ -2339,7 +2340,7 @@ export class HarnessSession extends EventEmitter {
       // d.message carries specific copy for a deny that ISN'T a real user decline (e.g. a specialist's
       // outside-the-folder refusal, where no user was asked, must not read as "the user said no"); else the
       // real-decline copy.
-      if (d.behavior !== 'allow') return { text: d.message ?? DECLINED_TOOL_TEXT, isError: true };
+      if (d.behavior !== 'allow') return { text: d.message ?? DECLINED_RESULT, isError: true };
       // Yes on a website's first-visit card covers that site for the rest of this chat.
       if (call.toolName === 'WebFetch' && typeof subject === 'string') this.approvedSites.add(subject);
       // WHY: only the specific outside-file ask can authorize this memory-only

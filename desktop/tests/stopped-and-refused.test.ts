@@ -1,11 +1,12 @@
 // A Stop or a No is the person's choice: the chat must not count it as something that broke, or say the
 // refused thing was done.
+import { DECLINED_RESULT } from '../src/shared/declined-result';
 import { describe, it, expect } from 'vitest';
 import { toolOutcome } from '../src/renderer/utils/tool-outcome';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
 import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import { specialistFailureText } from '../src/renderer/utils/specialist-failure';
-import { CANCELED_TOOL_TEXT, DECLINED_TOOL_TEXT, SPECIALIST_STOPPED_TEXT, notRunKind } from '../src/shared/tool-result-words';
+import { CANCELED_TOOL_TEXT, SPECIALIST_STOPPED_TEXT, notRunKind } from '../src/shared/tool-result-words';
 import { AGY_NO_ANSWER, AGY_SAID_NO } from '../src/shared/agy-subagent-words';
 import type { ToolCallState } from '../src/shared/types';
 
@@ -17,7 +18,7 @@ describe('how a stopped or refused call reads', () => {
   it('is its own outcome, not a failure', () => {
     expect(toolOutcome(card('Task', CANCELED_TOOL_TEXT))).toBe('stopped');
     expect(toolOutcome(card('Bash', 'Canceled: the user interrupted this operation.\n'))).toBe('stopped');
-    expect(toolOutcome(card('Bash', DECLINED_TOOL_TEXT))).toBe('refused');
+    expect(toolOutcome(card('Bash', DECLINED_RESULT))).toBe('refused');
     expect(toolOutcome(card('Bash', "The user doesn't want to proceed with this tool use. The tool use was rejected."))).toBe('refused');
     expect(toolOutcome(card('Bash', 'exit code 1'))).toBe('failed');
     expect(notRunKind('No answer came in time, so YouCoded declined this request and Claude moved on.')).toBeNull();
@@ -36,7 +37,7 @@ describe('how a stopped or refused call reads', () => {
   });
 
   it('a refused command is not called run, on its card or in the group line', () => {
-    const refused = card('Bash', DECLINED_TOOL_TEXT, { command: 'rm -r old' });
+    const refused = card('Bash', DECLINED_RESULT, { command: 'rm -r old' });
     expect(friendlyToolDisplay(refused).label).toBe("Didn't run a command");
     expect(buildToolGroupHeadline([refused, { ...refused, toolUseId: 'b' }])).toBe("Didn't run 2 commands");
     expect(buildToolGroupHeadline([card('Bash'), refused])).toBe('Ran a command');
