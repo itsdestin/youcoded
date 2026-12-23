@@ -107,6 +107,33 @@ function findNextNewlineEnd(p: string, from: number, size: number): number {
 }
 
 /**
+ * Drop everything indexed from these conversations, so the next refresh reads their files again from the start: a vanished or
+ * same-size file would otherwise keep words that were deleted. False: a refresh holds the lock, try again.
+ */
+export async function forgetConversations(dir: string, ids: ReadonlySet<string>): Promise<boolean> {
+  if (!fs.existsSync(dir)) return true; // nothing was ever indexed
+  const release = await acquireBuildLock(dir);
+  if (!release) return false;
+  try {
+    for (const provider of ['claude', 'native', 'antigravity']) {
+      const state = readState(dir, provider);
+      const file = turnsPath(dir, provider);
+      let raw: string;
+      try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; throw e; }
+      const lines = raw.split('\n').filter(Boolean);
+      const kept = lines.filter((line) => !ids.has(line.match(/^\{"c":"([^"]+)"/)?.[1] ?? ''));
+      const known = Object.keys(state.conversations).filter((id) => ids.has(id));
+      if (kept.length === lines.length && !known.length) continue;
+      await atomicWrite(file, kept.length ? `${kept.join('\n')}\n` : '');
+      for (const id of known) delete state.conversations[id];
+      state.turnsBytes = fs.statSync(file).size;
+      await atomicWrite(statePath(dir, provider), JSON.stringify(state, null, 2));
+    }
+    return true;
+  } finally { release(); }
+}
+
+/**
  * Appends from the recorded offset. A SHRUNK transcript (rewrite, compaction) is re-read from zero. A VANISHED
  * one keeps its indexed turns: tombstone, never prune.
  */

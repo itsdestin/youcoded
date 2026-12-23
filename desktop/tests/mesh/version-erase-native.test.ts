@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nl } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
+import { refreshTurns, turnsPath } from '../../src/main/chatsearch-index/index-store';
 
 let W: ReturnType<typeof serviceWorld>;
 const temps: string[] = [];
@@ -20,7 +21,7 @@ const line = (type: string, data: object): Buffer => nl({ type, uuid: `n-${n++}`
 const head = (sessionId: string, more: object = {}): Buffer => nl({ v: 1, sessionId, cwd: '/synthetic/project', createdAt: 1, ...more });
 const turn = (text: string, extra: Buffer[] = [], data: object = {}): Buffer[] => [line('user-message', { text, ...data }), ...extra, line('assistant-text', { text: `re ${text}` }), line('turn-complete', {})];
 const call = (toolUseId: string): Buffer[] => [line('tool-use', { toolUseId, toolName: 'Task', toolInput: {} }), line('tool-result', { toolUseId, ok: true })];
-const record = (childId: string, parentToolCallId: string) => ({ childId, parentToolCallId, agentType: 'helper', title: 't', workDir: '/synthetic/project', description: 'd', background: false, status: 'completed', startedAt: 1, delivered: true, owner: { pid: 1, instanceId: 'x' }, missedSteers: [] });
+const record = (childId: string, parentToolCallId: string, word = 'kept') => ({ childId, parentToolCallId, agentType: 'helper', title: 't', workDir: '/synthetic/project', description: word, rawReport: `${word} report words`, background: false, status: 'completed', startedAt: 1, delivered: true, owner: { pid: 1, instanceId: 'x' }, missedSteers: [] });
 
 const folder = (dev: string): string => { const d = path.join(W.devs[dev].nativeDir, SLUG); fs.mkdirSync(path.join(d, 'specialist-reports'), { recursive: true }); return d; };
 /** A helper of `parent`, started by `toolCall`: its transcript, report and (when it has one of its own) notes file. */
@@ -46,8 +47,10 @@ const named = (dir: string, part: string): boolean => fs.readdirSync(dir, { recu
 describe('delete this version, built-in chat', () => {
   it('takes its attached file and helpers with it on every device, and leaves the chat’s own', async () => {
     W = serviceWorld(['A', 'B']);
-    const o = { fileQuietMs: 0 };
-    for (const d of ['A', 'B']) await W.boot(d, o);
+    // each device's chat search index and the older sync's backup copies of its chats
+    const search = (d: string): string => path.join(W.dirs[d], 'chatsearch');
+    const backups = (d: string): string => path.join(W.dirs[d], 'conversations');
+    for (const d of ['A', 'B']) await W.boot(d, { fileQuietMs: 0, searchDir: search(d), transcriptCopies: async () => backups(d) });
     await W.devs.A.svc.createSet(); await W.pair('A', 'B');
     await W.until(() => ['A', 'B'].every((d) => W.devs[d].svc.status().rosterCount >= 3), 'both', 60_000);
     const A = W.devs.A; const B = W.devs.B;
@@ -64,10 +67,16 @@ describe('delete this version, built-in chat', () => {
     await A.svc.chatFeedPoke();
     await W.until(async () => !!(await row('B')), 'B knows the chat', 60_000);
 
-    fs.writeFileSync(path.join(folder('B'), `${ID}.jsonl`), Buffer.concat([...shared, ...turn(`${MARK} with a helper`, call('call-gone-0001'), { attachments: [theirs] })]));
-    fs.writeFileSync(path.join(folder('B'), `${ID}.delegations.json`), JSON.stringify({ v: 1, delegations: [record('child-gone-0001', 'call-gone-0001')] }));
-    helper('B', ID, 'child-gone-0001', 'call-gone-0001', MARK, [record('grand-gone-0001', 'call-inner-0001')]);
+    fs.writeFileSync(path.join(folder('B'), `${ID}.jsonl`), Buffer.concat([...shared, ...turn(`${MARK} with a helper`, [...call('call-gone-0001'), ...call('call-fail-0001')], { attachments: [theirs] })]));
+    fs.writeFileSync(path.join(folder('B'), `${ID}.delegations.json`), JSON.stringify({ v: 1, delegations: [record('child-gone-0001', 'call-gone-0001', MARK), record('child-failed-01', 'call-fail-0001', MARK)] }));
+    helper('B', ID, 'child-gone-0001', 'call-gone-0001', MARK, [record('grand-gone-0001', 'call-inner-0001', MARK)]);
     helper('B', 'child-gone-0001', 'grand-gone-0001', 'call-inner-0001', MARK);
+    const copy = path.join(backups('B'), 'native', 'transcripts', 'project');
+    fs.mkdirSync(copy, { recursive: true });
+    fs.copyFileSync(path.join(folder('B'), `${ID}.jsonl`), path.join(copy, `${ID}.jsonl`));
+    fs.copyFileSync(path.join(folder('B'), `${ID}.jsonl`), path.join(copy, `${ID}.jsonl.diverged-1798000000000`));
+    await refreshTurns({ dir: search('B'), provider: 'native', lane: 'native', conversations: [{ id: ID, transcriptPath: path.join(folder('B'), `${ID}.jsonl`) }] });
+    expect(fs.readFileSync(turnsPath(search('B'), 'native'), 'utf8')).toContain(MARK);
     await B.svc.keepAttachments(CHAT, [theirs]);
     await B.svc.chatFeedPoke();
     await W.until(async () => (await row('A'))?.versions.length === 2, 'two versions', 120_000, 500);
@@ -78,6 +87,11 @@ describe('delete this version, built-in chat', () => {
     try { await W.until(() => ['A', 'B'].every((d) => marked(W.dirs[d]).length === 0), 'gone', 180_000, 500); }
     catch (e) { throw new Error(`${String(e).slice(0, 200)}\n${['A', 'B'].map((d) => `${d}: ${marked(W.dirs[d]).join(' ')}`).join('\n')}`); }
     await W.elapse(60_000);
+    // the helper's entry that stays is as it was, on the device that runs the chat
+    expect(JSON.parse(fs.readFileSync(path.join(folder('A'), `${ID}.delegations.json`), 'utf8'))).toEqual({ v: 1, delegations: [record('child-main-0001', 'call-main-0001')] });
+    // the next look at what is left indexes none of the deleted words
+    await refreshTurns({ dir: search('B'), provider: 'native', lane: 'native', conversations: [{ id: ID, transcriptPath: path.join(folder('B'), `${ID}.jsonl`) }] });
+    expect(fs.existsSync(turnsPath(search('B'), 'native')) ? fs.readFileSync(turnsPath(search('B'), 'native'), 'utf8') : '').not.toContain(MARK);
     for (const d of ['A', 'B']) {
       expect(named(W.dirs[d], 'gone-0001.jsonl'), d).toBe(false);
       expect((await row(d))!.versions.length, d).toBe(1);

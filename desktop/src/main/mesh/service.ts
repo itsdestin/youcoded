@@ -110,6 +110,7 @@ import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { KIND_WHERE, parseWhere, whereBody } from './direct/where';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
+import { forgetConversations } from '../chatsearch-index/index-store';
 import { LARGE_FILE_BYTES } from './files/large';
 import type { LargeRow } from './files/large-fetch';
 import { within } from './files/missing-words';
@@ -163,6 +164,9 @@ export interface MeshServiceOptions {
   sessions?: Pick<MoveHostApp, 'hasSession' | 'replyRunning' | 'messageWaiting' | 'endSession'>;
   /** How long a chat file the app has no session for must have been left alone before a deletion may remove it (tests: 0). */
   fileQuietMs?: number;
+  /** Where the older sync keeps its copies of chats, and the chat search index. Absent: there are none (tests). */
+  transcriptCopies?: () => Promise<string | null>;
+  searchDir?: string;
   testMode: boolean;
   /** `ws://host:port` of the relay, or undefined: no relay, no network. */
   relayUrl?: string;
@@ -1232,7 +1236,7 @@ export class MeshService {
       const feedBase = (await readFeedBase(this.dir)) ?? setId;
       await writeFeedBase(this.dir, feedBase);
       const eraser = this.makeEraser(store); await eraser.load(); this.#eraser = eraser;
-      const feed = new ChatFeed({ ignore: (f, size, mtimeMs) => eraser.ignores(f, size, mtimeMs), placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChatAndTell(c), onAppended: async (chat) => {
+      const feed = new ChatFeed({ ignore: (f) => eraser.ignores(f), placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChatAndTell(c), onAppended: async (chat) => {
           // WHY a chat this device does NOT host speaks for its late lines (one writer per chat): its file may still grow after the seal (a stray write, a slow exit); the duty pass writes the release that keeps a real late message as a labelled side version. (A device that learned of the move from the log has no memory of handing the chat away, so the host entries decide.)
           // WHY the baseline is taken before the host check (2026-12-17): the first look at a chat can come before this device knows it runs it; a /rename written after that first look must still count as new.
           await this.customTitleBaseline(chat);
@@ -2994,19 +2998,30 @@ export class MeshService {
         const mv = dec.versions[dec.main];
         const here = (v: ChatRow['versions'][number]): boolean => v.state !== 'not-copied-yet' && v.behindBy === 0;
         const main = row?.versions.find((x) => x.version === row.mainVersion);
-        const host = typeof mv?.host === 'string' && mv.host !== 'pending' ? mv.host : null;
         return {
           settled: !!row && row.state !== 'checking' && !mv?.pending,
           version: main && here(main) ? main.version : null,
           complete: !!row && row.versions.every(here),
           names: (v) => {
             const desc = this.#rep?.describe(Buffer.from(v, 'hex')); if (!desc) return false;
-            // the copy the takeover made, or (no copy chosen at all) anything by the device that has the chat
-            return (!!mv?.hostEntry && !!desc.token?.endsWith(`:${mv.hostEntry}`)) || (!row?.mainVersion && !!host && desc.writer.toString('hex') === host);
+            // only the copy the takeover itself made: "anything its device wrote" would include a version being deleted
+            return !!mv?.hostEntry && !!desc.token?.endsWith(`:${mv.hostEntry}`);
           },
         };
       },
       chatFiles: own,
+      backupFiles: async (chat) => {
+        const p = splitChatId(chat); const base = await this.o.transcriptCopies?.(); const lane = p?.runtime === 'claude-code' ? 'claude' : p?.runtime === 'native' ? 'native' : null;
+        if (!p || !base || !lane) return [];
+        const ids = [p.id, ...this.localIdsOf(chat)]; const root = path.join(base, lane, 'transcripts'); const out: string[] = [];
+        const list = (dir: string): Promise<string[]> => fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no copies */);
+        for (const key of await list(root)) for (const f of await list(path.join(root, key))) if (ids.some((id) => f === `${id}.jsonl` || f.startsWith(`${id}.jsonl.diverged-`))) out.push(path.join(root, key, f));
+        return out;
+      },
+      forgetSearch: async (chat) => {
+        const p = splitChatId(chat);
+        return !p || !this.o.searchDir || forgetConversations(this.o.searchDir, new Set([p.id, ...this.localIdsOf(chat)]));
+      },
       sideFiles: async (chat, file) => new Map([...(await listSide({ chat, roots, file })).list].map(([k, f]) => [k, f.file])),
       helperFiles: async (chat, ids) => {
         const out = new Map<string, string>(); const p = splitChatId(chat); const root = p?.runtime === 'native' ? roots.find((r) => r.runtime === 'native') : undefined;

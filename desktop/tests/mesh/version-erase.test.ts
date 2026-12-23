@@ -291,6 +291,77 @@ describe('delete this version', () => {
     await settled(['A', 'B', 'C']);
   }, 600_000);
 
+  it('a running reply brings back only the version it is writing on, not one deleted earlier', async () => {
+    const app = session(); app.open = false;
+    const roots = await world(['A', 'B', 'C'], { B: { sessions: app } });
+    const mine = await twoVersions(['A', 'B', 'C']);
+    fs.writeFileSync(fileIn(W.devs.C.home), Buffer.concat([...SHARED, ...turn('c1', `${MARK} third line from C`)]));
+    await W.devs.C.svc.chatFeedPoke();
+    await W.until(async () => (await Promise.all(['A', 'B', 'C'].map(row))).every((r) => r?.versions.length === 3), 'three', 120_000, 500);
+    await W.elapse(60_000);
+    const r = (await row('A'))!; const theirs = r.versions.find((v) => v.version !== mine && v.version !== r.mainVersion)!.version;
+    await W.stop('C');   // away while both deletes are pressed
+    expect(await W.devs.A.svc.deleteVersion(CHAT, theirs)).toEqual({ ok: true });
+    await W.elapse(120_000);
+    app.open = true; app.reply = true;   // a reply is running on B's own version
+    expect(await W.devs.A.svc.deleteVersion(CHAT, mine)).toEqual({ ok: true });
+    await W.elapse(120_000);
+    await W.boot('C', roots('C')); await W.elapse(240_000);
+    for (const n of ['A', 'B', 'C']) {
+      expect((await row(n))!.versions.map((v) => v.version).sort(), n).toEqual([mine, (await row('A'))!.mainVersion].sort());
+      for (const f of fs.readdirSync(W.dirs[n], { withFileTypes: true, recursive: true })) if (f.isFile()) expect(fs.readFileSync(path.join(f.parentPath, f.name)).includes('third line from C'), `${n} ${f.name}`).toBe(false);
+    }
+  }, 600_000);
+
+  it('"Continue here" on the deleted version’s writer keeps it deleted while a device still holding it is away', async () => {
+    const roots = await world(['A', 'B', 'C'], { B: { projectIsHere: async () => true } });
+    const version = await twoVersions(['A', 'B', 'C']);
+    await W.stop('C');
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await settled(['A', 'B']);
+    await W.stop('A');
+    await W.devs.B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    await W.elapse(60_000);
+    await W.boot('C', roots('C')); await W.elapse(240_000);
+    await settled(['B', 'C']);
+    await W.boot('A', roots('A')); await W.elapse(240_000);
+    await settled(['A', 'B', 'C']);
+    for (const n of ['A', 'B', 'C']) expect((await row(n))!.versions.map((v) => v.version), n).not.toContain(version);
+  }, 600_000);
+
+  it('a file left on disk and typed into later brings the version back under its own id', async () => {
+    await world(['A', 'B']);
+    const version = await twoVersions(['A', 'B']);
+    fs.appendFileSync(fileIn(W.devs.B.home), 'not a line the runtime writes\n');
+    await W.devs.B.svc.chatFeedPoke();
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await W.elapse(120_000);
+    fs.appendFileSync(fileIn(W.devs.B.home), Buffer.concat(turn('y', 'carried on anyway')));
+    await W.devs.B.svc.chatFeedPoke(); await W.elapse(180_000);
+    for (const n of ['A', 'B']) {
+      const r = (await row(n))!;
+      expect(r.versions.map((v) => v.version).sort(), n).toEqual([r.mainVersion, version].sort());
+      expect(await versionText(n, version), n).toContain('carried on anyway');
+    }
+  }, 600_000);
+
+  it('keeps a saved tool result that a chat forked from the deleted version in a terminal still points to', async () => {
+    await world(['A', 'B']);
+    const version = await twoVersions(['A', 'B']);
+    const result = (name: string): string => { const f = path.join(path.dirname(fileIn(W.devs.B.home)), ID, 'tool-results', `${name}.txt`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `${name}\n`); return f; };
+    const shared = result('toolu_forkedresult01'); const alone = result('toolu_onlydeleted002');
+    const call = (id: string): Buffer => nl({ type: 'assistant', uuid: `c-${id}`, sessionId: ID, message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'Read', input: {} }] } });
+    fs.appendFileSync(fileIn(W.devs.B.home), Buffer.concat([call('toolu_forkedresult01'), call('toolu_onlydeleted002')]));
+    const fork = path.join(path.dirname(fileIn(W.devs.B.home)), '9e9e9e9e-1111-4222-8333-444455556666.jsonl');
+    // the fork's own lines carry its own id, and the path of the file it was forked from
+    fs.writeFileSync(fork, nl({ type: 'user', uuid: 'f1', sessionId: '9e9e9e9e-1111-4222-8333-444455556666', toolUseResult: { persistedOutputPath: shared }, message: { role: 'user', content: 'forked' } }));
+    await W.devs.B.svc.chatFeedPoke(); await W.elapse(120_000);
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await settled(['A', 'B']);
+    expect(fs.existsSync(alone), 'the one only the deleted version used').toBe(false);
+    expect(fs.existsSync(shared), 'the one the other chat points to').toBe(true);
+  }, 600_000);
+
   it('never removes a file holding a line it cannot read', async () => {
     await world(['A', 'B']);
     const version = await twoVersions(['A', 'B']);

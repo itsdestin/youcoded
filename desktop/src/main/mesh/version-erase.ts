@@ -20,7 +20,7 @@ import { sideChatDir } from './old-chats-size';
 import type { ChatStore } from './store';
 import type { Replicator } from './replicator';
 import { Refs, copyLines, fileLines, slicer } from './version-erase-text';
-import { doomed, groupsOf, sideHash, type Sides } from './version-erase-sides';
+import { doomed, dropHelpers, groupsOf, noteKey, sideHash, type Sides } from './version-erase-sides';
 
 const ERASE = 'erase:'; const KEPT = 'kept:'; const SIDE = 'side:';
 export const eraseFlag = (version: string, line: number): string => `${ERASE}${version}:${line}`;
@@ -48,7 +48,7 @@ export function hasWords(runtime: RuntimeKind, line: Uint8Array): boolean {
   } catch { return true; /* benign: a line that cannot be read counts, so it is kept */ }
 }
 
-interface Note { v: 1; chat: string; lines: string[]; /** fingerprints of the ids the deleted lines refer to; every removal is judged again against what stays */ refs: string[]; versions: string[]; /** files that could not be removed safely: `size:mtime` while unchanged they are not read back */ left: Record<string, string> }
+interface Note { v: 1; chat: string; lines: string[]; /** fingerprints of the ids the deleted lines refer to; every removal is judged again against what stays */ refs: string[]; versions: string[]; /** files that could not be removed safely: `size:mtime` while unchanged they are not read back */ left: Record<string, string>; /** fingerprints of the helpers removed */ helpers?: string[]; /** which lines were whose: a file left on disk and written on brings that version back */ by?: Record<string, string[]> }
 
 export interface MainCopy {
   /** The control log has nothing waiting or undecided about who has the chat. */
@@ -81,6 +81,10 @@ export interface EraseDeps {
   main(chat: string): Promise<MainCopy>;
   /** This device's chat files of the chat, under any of its names. */
   chatFiles(chat: string): Promise<string[]>;
+  /** The app's own backup copies of those files (older sync). Never a reason to keep a version. */
+  backupFiles(chat: string): Promise<string[]>;
+  /** Drop what chat search indexed from the chat; it is read again from what is left. False: the index is busy. */
+  forgetSearch(chat: string): Promise<boolean>;
   /** Helper and result files in the runtime's folders: key -> file. */
   sideFiles(chat: string, file: string | null): Promise<Map<string, string>>;
   /** A helper's files in the runtime's folders, by its id: a device's own notes need not list one it was only given. */
@@ -106,10 +110,12 @@ interface Copy { wire: string; marks: Array<string | null>; words: boolean }
 export class Eraser {
   readonly #d: EraseDeps;
   #secret: Buffer | null = null;
-  readonly #left = new Map<string, string>();
+  readonly #left = new Set<string>();
   readonly #seen = new Map<string, string>();
   /** When this device itself closed a chat's session: what it wrote until then is not an outside program's. */
   readonly #closed = new Map<string, number>();
+  /** Helper notes files last seen, so a change to one is noticed. */
+  readonly #notes = new Map<string, string[]>();
   readonly #queue = new Map<string, Promise<void>>();
   constructor(d: EraseDeps) { this.#d = d; }
 
@@ -123,11 +129,12 @@ export class Eraser {
     for (const n of await fsp.readdir(this.#d.dir).catch(() => [] as string[] /* benign: nothing was ever deleted */)) {
       if (!n.endsWith('.json')) continue;
       const note = JSON.parse(await fsp.readFile(path.join(this.#d.dir, n), 'utf8')) as Note;
-      for (const [f, sig] of Object.entries(note.left)) this.#left.set(f, sig);
+      for (const f of Object.keys(note.left)) this.#left.add(f);
     }
   }
-  /** A file left in place that still holds deleted lines, unchanged since. */
-  ignores(file: string, size: number, mtimeMs: number): boolean { return this.#left.get(file) === `${size}:${mtimeMs}`; }
+  /** A file left in place that still holds deleted lines. WHY even after it changes: this judges it first, so words added
+   *  to it bring the version back under its own id instead of the feed filing them as a new one. */
+  ignores(file: string): boolean { return this.#left.has(file); }
 
   /** Apply whatever the chat's flags say. Safe to call at any time, any number of times. */
   run(chat: string): Promise<void> {
@@ -162,7 +169,7 @@ export class Eraser {
     const signature = async (): Promise<string> => JSON.stringify([Object.keys(flags).filter((n) => [ERASE, KEPT, SIDE].some((p) => n.startsWith(p)) && flags[n]).sort(),
       [!!session, session?.losing, session?.working], [main.settled, main.version, main.complete],
       await Promise.all(chatWires().map((w) => d.rep.localId(w).then((l) => d.store.head(l)).then((h) => h.hash, () => '-'))),
-      await Promise.all([...await d.chatFiles(chat), ...await walk(mirror)].map((f) => fsp.stat(f).then((s) => `${f}:${s.size}:${s.mtimeMs}:${recent(s.mtimeMs)}`, () => f)))]);
+      await Promise.all([...await d.chatFiles(chat), ...await d.backupFiles(chat), ...this.#notes.get(chat) ?? [], ...await walk(mirror)].map((f) => fsp.stat(f).then((s) => `${f}:${s.size}:${s.mtimeMs}:${recent(s.mtimeMs)}`, () => f)))]);
     const seen = await signature();
     if (this.#seen.get(chat) === seen) return;
     await d.catchUp();
@@ -176,7 +183,9 @@ export class Eraser {
     if (revived.length) {
       for (const v of revived) await d.rep.unerase(Buffer.from(v, 'hex'));
       // (the fingerprints are dropped whole: the pass below rebuilds them from whatever is still deleted)
-      note.versions = note.versions.filter((v) => !revived.includes(v)); note.lines = []; note.refs = []; note.left = {};
+      for (const f of Object.keys(note.left)) this.#left.delete(f);
+      for (const v of revived) delete note.by?.[v];
+      note.versions = note.versions.filter((v) => !revived.includes(v)); note.lines = []; note.refs = []; note.helpers = []; note.left = {};
       await this.#save(note);
     }
 
@@ -245,7 +254,9 @@ export class Eraser {
     for (const file of [null, ...chatFiles]) for (const [k, f] of await d.sideFiles(chat, file)) add(k, f);
     const helpers = new Set([...sides.keys()].filter((k) => /^(helper|report)\//.test(k)).map((k) => k.split('/')[1].split('.')[0]));
     if (helpers.size) for (const [k, f] of await d.helperFiles(chat, helpers)) add(k, f);
-    const groups = await groupsOf(sides);
+    const aside = path.join(d.sideDir, 'aside', sideChatDir(chat));
+    const replaced = (await walk(aside)).filter((f) => f.endsWith('delegations.json'));
+    const groups = await groupsOf(sides, replaced);
     const idsAt = (att: boolean): Set<string> => new Set([...groups].filter(([n]) => n.startsWith('att:') === att).flatMap(([, g]) => g.ids));
     const refs = new Refs(idsAt(false), idsAt(true));
     for (const [wire, local] of locals) {
@@ -253,10 +264,11 @@ export class Eraser {
       for await (const l of copyLines(d.store, local)) { const m = marks[i++]; refs.feed(l, m !== null && m !== undefined && gone.has(m)); await turn(); }
     }
 
-    const files: Array<{ file: string; sig: string; mtimeMs: number; deleted: boolean; remove: boolean }> = [];
-    for (const file of chatFiles) {
+    const files: Array<{ file: string; backup: boolean; sig: string; mtimeMs: number; deleted: boolean; remove: boolean; from: string[] }> = [];
+    const backups = await d.backupFiles(chat);
+    for (const file of [...chatFiles, ...backups]) {
       const before = await fsp.stat(file).catch(() => null /* benign: already gone */); if (!before) continue;
-      const entry = { file, sig: `${before.size}:${before.mtimeMs}`, mtimeMs: before.mtimeMs };
+      const entry = { file, backup: backups.includes(file), sig: `${before.size}:${before.mtimeMs}`, mtimeMs: before.mtimeMs };
       let deleted = false; let sure = true; let stray = false; const seenMarks = new Set<string>();
       try {
         for await (const l of fileLines(file)) {
@@ -269,37 +281,46 @@ export class Eraser {
           refs.feed(l, gone.has(m));
           await turn();
         }
-      } catch { files.push({ ...entry, deleted: false, remove: false }); continue; /* benign: unreadable: left */ }
-      if (!deleted) continue;
+      } catch { files.push({ ...entry, deleted: false, remove: false, from: [] }); continue; /* benign: unreadable: left */ }
+      // no longer holds anything deleted (rewritten): the feed may read it again
+      if (!deleted) { delete note.left[file]; this.#left.delete(file); continue; }
+      const from = [...targets].filter((v) => [...counting(copies.get(v)), ...note.by?.[v] ?? []].some((m) => seenMarks.has(m) && gone.has(m)));
       // words nobody has seen, after deleted ones: someone carried on in this file without knowing, so what it came from is kept
-      if (stray) {
-        const from = [...targets].filter((v) => counting(copies.get(v)).some((m) => seenMarks.has(m) && gone.has(m)));
+      if (stray && !entry.backup) {
         if (from.length) { await keep(from); return this.#apply(chat); }
       }
-      files.push({ ...entry, deleted, remove: sure });
+      files.push({ ...entry, deleted, remove: sure, from });
     }
 
     // a session still open on this version: it takes no messages any more, so it is closed; if it is busy, nothing is deleted here and the version stays
-    const holds = files.some((f) => f.deleted);
-    if (holds && session?.losing) {
-      if (session.working) { await keep(targets); return this.#apply(chat); }
+    const held = files.filter((f) => f.deleted && !f.backup && (session?.file == null || f.file === session.file));
+    if (held.length && session?.losing) {
+      // only what the running reply is writing on comes back: an earlier delete of another version stays
+      const busy = [...new Set(held.flatMap((f) => f.from))];
+      if (session.working && busy.length) { await keep(busy); return this.#apply(chat); }
+      if (session.working) return;
       await session.end();
       this.#closed.set(chat, Date.now());
       return this.#apply(chat);
     }
     // open some other way (in use, or an outside program just wrote it): wait, erasing nothing here, so that words added now land in the same version
-    if (files.some((f) => f.deleted && (recent(f.mtimeMs) || session?.file === f.file))) return;
+    if (files.some((f) => f.deleted && !f.backup && (recent(f.mtimeMs) || session?.file === f.file))) return;
 
     const flagged = new Set(Object.keys(flags).filter((n) => n.startsWith(SIDE) && flags[n] && targets.has(n.split(':')[1])).map((n) => n.split(':')[2]));
     const before = new Set(note.refs);
-    const sideGone = doomed(groups, refs, (id) => before.has(mark(id)), flagged);
+    const judge = (): ReturnType<typeof doomed> => doomed(groups, refs, (id) => before.has(mark(id)), flagged);
+    await this.#otherChats(chat, judge(), groups, sides, chatFiles, refs, turn);
+    const { keys: sideGone, helpers: left } = judge();
+    const removedHelpers = new Set([...note.helpers ?? [], ...left.map(mark)]);
 
     // ---- remember first, then remove ----
-    note.lines = [...gone]; note.refs = [...new Set([...note.refs, ...[...refs.gone].map((id) => mark(id))])]; note.versions = [...new Set([...note.versions, ...targets])];
-    for (const f of files) if (!f.remove) { note.left[f.file] = f.sig; this.#left.set(f.file, f.sig); }
+    note.lines = [...gone]; note.refs = [...new Set([...note.refs, ...[...refs.gone].map((id) => mark(id))])]; note.versions = [...new Set([...note.versions, ...targets])]; note.helpers = [...removedHelpers];
+    note.by ??= {};
+    for (const v of targets) note.by[v] = [...new Set([...note.by[v] ?? [], ...counting(copies.get(v)).filter((m) => gone.has(m))])];
+    for (const f of files) if (!f.remove) { note.left[f.file] = f.sig; if (!f.backup) this.#left.add(f.file); }
     step('before-note'); await this.#save(note); step('noted');
     // tell a device that has these files but never had the lines
-    for (const k of sideGone) for (const v of targets) if (!flags[`${SIDE}${v}:${sideHash(k)}`] && !flagged.has(sideHash(k))) await d.setFlag(chat, `${SIDE}${v}:${sideHash(k)}`, true);
+    for (const k of [...sideGone, ...left.map(noteKey)]) for (const v of targets) if (!flags[`${SIDE}${v}:${sideHash(k)}`] && !flagged.has(sideHash(k))) await d.setFlag(chat, `${SIDE}${v}:${sideHash(k)}`, true);
     for (const f of files) {
       if (!f.remove) { d.log?.('erase-file-left'); continue; }
       const now = await fsp.stat(f.file).catch(() => null /* benign: gone */);
@@ -319,18 +340,53 @@ export class Eraser {
     for (const k of sideGone) {
       // (the Mesh's own copy goes last: after a kill it is what says the runtime's copy must go too)
       for (const f of [...sides.get(k) ?? []].reverse()) if (!(await busy(f))) await fsp.rm(f, { force: true }); // DESTRUCTIVE-OK(erase): a helper's, result or attachment copy only deleted lines refer to
-      await removeAsideCopies(path.join(d.sideDir, 'aside', sideChatDir(chat)), k);
+      await removeAsideCopies(aside, k);
       step('side-removed');
+    }
+    // a removed helper's entry (its description and report) goes from the notes files that stay, and from their set-aside copies
+    const notes = [...sides].filter(([k]) => k.endsWith('delegations.json') && !sideGone.includes(k));
+    this.#notes.set(chat, notes.flatMap(([, f]) => f));
+    if (removedHelpers.size) for (const file of [...notes.flatMap(([, f]) => f), ...replaced]) {
+      // (a copy of a notes file that was just removed whole is gone, and stays gone)
+      if (await fsp.stat(file).then(() => false, () => true)) continue;
+      if (!(await dropHelpers(file, (id) => removedHelpers.has(mark(id))))) waiting = true;
+      step('note-entry-removed');
     }
     // prepared transfers are made again when asked for
     await fsp.rm(path.join(d.sideDir, 'out'), { recursive: true, force: true }); // DESTRUCTIVE-OK(erase): temporary bundles
     await d.store.eraseAsides((l) => gone.has(mark(l)));
+    if (!(await d.forgetSearch(chat))) waiting = true;
     step('sides-done');
     await this.#save(note);
     await this.#eraseCopies(chat, targets, wires, gone, mark, step);
     d.refollow(chat);
     step('done');
     if (!waiting) this.#seen.set(chat, seen);   // (what this pass changed makes the next one look once more)
+  }
+
+  /** Another chat beside this one (forked from it in a terminal) can still point into this chat's folder for a saved tool result: that keeps it.
+   *  WHY by folder and name together: a resumed chat repeats the ids, but has its own copy of the file. */
+  async #otherChats(chat: string, found: { keys: string[] }, groups: Awaited<ReturnType<typeof groupsOf>>, sides: Sides, own: string[], refs: Refs, turn: () => Promise<void> | void): Promise<void> {
+    const inside = this.#d.sideDir + path.sep;
+    const results = [...groups].filter(([n, g]) => n.startsWith('result:') && g.keys.some((k) => found.keys.includes(k)));
+    if (!results.length) return;
+    const ids = [chat.slice(chat.indexOf(':') + 1), ...own.map((c) => path.basename(c, '.jsonl'))];
+    const folders = new Set(own.map((f) => path.dirname(f)));
+    // (the chat's own file may be gone already: the chat's id says where its folder sits)
+    for (const f of results.flatMap(([, g]) => g.keys.flatMap((k) => sides.get(k) ?? []))) if (!f.startsWith(inside)) {
+      const at = ids.map((id) => f.indexOf(`${path.sep}${id}${path.sep}`)).find((i) => i > 0);
+      if (at) folders.add(f.slice(0, at));
+    }
+    for (const dir of folders) for (const name of await fsp.readdir(dir).catch(() => [] as string[] /* benign: gone */)) {
+      const file = path.join(dir, name);
+      if (!name.endsWith('.jsonl') || own.includes(file)) continue;
+      try {
+        for await (const l of fileLines(file)) {
+          if (ids.some((id) => l.includes(id))) for (const [, g] of results) if (g.ids.some((t) => l.includes(`tool-results/${t}`) || l.includes(`tool-results\\\\${t}`))) for (const t of g.ids) refs.kept.add(t);
+          await turn();
+        }
+      } catch { for (const [, g] of results) for (const t of g.ids) refs.kept.add(t); /* benign: cannot be read, so it may point to any of them: kept */ }
+    }
   }
 
   async #eraseCopies(chat: string, targets: Set<string>, wires: Buffer[], gone: Set<string>, mark: (l: Uint8Array) => string, step: (n: string) => void): Promise<void> {

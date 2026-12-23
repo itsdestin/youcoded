@@ -14,6 +14,7 @@ import { log } from '../logger';
 import { IPC } from '../../shared/backend-contract';
 import { MESH_RELAY_URL } from './relay-url';
 import { NativeHome } from '../native-home';
+import { chatsearchDir } from '../chatsearch-index/index-store';
 import { noteMeshStarting, setMeshStartFailed, setMeshStartTrouble } from './active';
 import { troubleFrom } from '../headless/superhost-health';
 import { trailingThrottle } from './trailing-throttle';
@@ -215,6 +216,9 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       onChatsChange: () => tellChats?.(),
       onPresenceChange: () => tellPresence?.(),
       userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event,
+      // for "Delete this version": the older sync's backup copies of chats, and the chat search index
+      transcriptCopies: async () => (await import('../conversations/service')).getConversationStore()?.root() ?? null,
+      searchDir: chatsearchDir(os.homedir()),
       // WHY: only a rig may name another relay; everyone else gets the product constant (empty today: no production relay exists yet, which is a clean state, not an error)
       relayUrl: (sw.testMode ? process.env.YOUCODED_MESH_RELAY_URL : undefined) ?? MESH_RELAY_URL,
       ...rigTimers(sw.testMode),
