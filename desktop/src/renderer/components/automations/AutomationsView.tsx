@@ -12,7 +12,6 @@
 import React, { useEffect, useState } from 'react';
 import type { AutomationSummary } from '../../../shared/automation-types';
 import { AnchorTip, Button, Callout, Chip, EmptyState, ErrorState, LoadingState, Pill, Toggle, Tooltip } from '../ui';
-import { ChipRow } from '../marketplace/FactChips';
 import { ScreenMark } from '../../shoot-mode';
 import { announceFailed } from '../../utils/announce';
 import { automationsBridge, handToBuilder, publishAutomations, refreshAutomations, useAutomations, useBuilderDraft } from './use-automations';
@@ -120,7 +119,7 @@ function Group({ label, jobs, onOpen }: { label: string; jobs: AutomationSummary
   );
 }
 
-/** One automation: the Library card's order (name and its control on the top line, one chip row,
+/** One automation: the Library card's order (name and its control on the top line, the chips,
  *  the description, a details line) with the switch in the star's place. A run waiting for you is
  *  the slim amber box inside the card (guide "Status and notices": a request waiting on the user). */
 const AutomationCard = React.memo(function AutomationCard({ job, onOpen }: { job: AutomationSummary; onOpen: (j: AutomationSummary) => void }) {
@@ -142,14 +141,13 @@ const AutomationCard = React.memo(function AutomationCard({ job, onOpen }: { job
       <div className="flex items-start gap-3">
         <JobGlyph job={job} />
         <div className="min-w-0 flex-1 flex flex-col gap-1">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className={`text-sm font-medium truncate ${job.enabled ? 'text-fg' : 'text-fg-muted'}`}>{job.name}</span>
-          </div>
-          <div className="flex min-w-0"><ChipRow>
+          {/* Both wrap: this is the person's own name and schedule, so neither is cut off. */}
+          <span className={`text-sm font-medium break-words ${job.enabled ? 'text-fg' : 'text-fg-muted'}`}>{job.name}</span>
+          <div data-automation-chips className="flex flex-wrap items-center gap-1.5 min-w-0">
             {job.links.map((l) => <Chip key={l.id}>{l.name}</Chip>)}
             <Chip>{scheduleWords(job.start)}</Chip>
             <Chip>{job.model}</Chip>
-          </ChipRow></div>
+          </div>
         </div>
         {/* WHY stopPropagation: the switch sits on the card, which opens the job. */}
         <Tooltip text={job.enabled ? 'Pause' : 'Turn on'} placement="bottom">
