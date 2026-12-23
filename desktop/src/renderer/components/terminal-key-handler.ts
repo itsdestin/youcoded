@@ -21,6 +21,7 @@ export function copyTerminalSelection(terminal: Pick<ClipboardTerminal, 'getSele
 
 /** The clipboard into the program: its text, or for a picture Claude Code's own paste-image key. */
 export function pasteIntoTerminal(terminal: Pick<ClipboardTerminal, 'paste' | 'input'>): void {
+  // benign: a refused clipboard leaves nothing to paste
   navigator.clipboard.readText().then(async (text) => {
     if (text) { terminal.paste(text); return; }
     // Only a picture: press Claude Code's own paste-image key, so it reads the clipboard itself. That is Alt+V on
@@ -28,7 +29,7 @@ export function pasteIntoTerminal(terminal: Pick<ClipboardTerminal, 'paste' | 'i
     if (isRemoteMode()) return;
     const items = await navigator.clipboard.read();
     if (items.some((i) => i.types.some((t) => t.startsWith('image/')))) terminal.input(navigator.platform?.startsWith('Win') ? '\x1bv' : '\x16');
-  }).catch(() => {});
+  }).catch(() => {}); // benign: a refused clipboard leaves nothing to paste
 }
 
 /**

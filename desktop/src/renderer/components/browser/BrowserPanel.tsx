@@ -219,6 +219,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
     const b = bridge();
     let watching = false;
     const start = () => { if (!watching && !document.hidden) { watching = true; void b.watch(sessionId).catch(() => { watching = false; }); } };
+    // benign: a stopped watch that fails leaves only pictures nobody draws
     const stop = () => { if (watching) { watching = false; void b.unwatch(sessionId).catch(() => {}); } };
     // A minimized/hidden app window stops the stream (hidden means idle).
     const onVis = () => (document.hidden ? stop() : start());
@@ -336,6 +337,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
     return text;
   }, [sessionId]);
   const paste = useCallback(() => {
+    // benign: a refused clipboard leaves nothing to paste
     void navigator.clipboard?.readText().then((text) => { if (text) send({ type: 'text', text }); }).catch(() => {});
   }, [send]);
 

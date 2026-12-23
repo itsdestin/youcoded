@@ -990,7 +990,7 @@ export class BrowserService extends EventEmitter {
     const had = e.picker;
     e.picker = null;
     // A page stuck in its own script must not hold the person's click back for good.
-    const found = await within(PICKER_MS, pickerAt(page, x, y)).catch(() => null);
+    const found = await within(PICKER_MS, pickerAt(page, x, y)).catch(() => null); // benign: no list could be read, and the press goes to the page as before
     if (found) e.picker = { id: ++pickerSeq, page, ...found };
     if (found || had) this.emitState(sessionId);
     return !!found;

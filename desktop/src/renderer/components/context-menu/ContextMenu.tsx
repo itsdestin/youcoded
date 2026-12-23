@@ -148,7 +148,7 @@ export function ContextMenu({
       {screen && <ScreenMark name={screen} />}
       {/* Keys on this inner div: OverlayPanel's props don't include onKeyDown. Over a text box,
           preventDefault on mousedown so pressing an item doesn't blur the box. */}
-      <div ref={menuElRef} role="menu" tabIndex={-1} className="p-1 outline-none overflow-y-auto" style={{ maxHeight: '60vh' }} onKeyDown={onKeyDown} onMouseDown={fieldOwnsFocus ? (e) => e.preventDefault() : undefined}>
+      <div ref={menuElRef} role="menu" tabIndex={-1} className="p-1 outline-none overflow-y-auto scroll-mask" style={{ maxHeight: '60vh' }} onKeyDown={onKeyDown} onMouseDown={fieldOwnsFocus ? (e) => e.preventDefault() : undefined}>
       {entries.map((entry, i) => {
         if (entry.type === 'sep') {
           return <div key={`sep-${i}`} className="h-px my-1 mx-1.5" style={{ background: 'var(--edge-dim)' }} role="separator" />;
