@@ -347,12 +347,6 @@ describe('publish: everyone, in the marketplace', () => {
 
 describe('publish: sharing again while the marketplace has not taken it yet', () => {
   const everyone = async () => svc.publish(win1, { prepId: (await prepare()).prepId, who: 'everyone', includeEntries: false }) as Promise<any>;
-  it('still says "submitted", never "live", and opens no second pull request', async () => {
-    await makePage('budget');
-    await everyone();
-    expect(await everyone()).toMatchObject({ ok: true, status: 'submitted', unchanged: true });
-    expect(prs).toHaveLength(1);
-  });
   it('once the pull request is merged it reads as live and the old private link ends', async () => {
     const dir = await makePage('budget');
     await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
@@ -446,6 +440,33 @@ describe('publish: everyone, once the listing is live', () => {
   });
 });
 
+describe('publishing again', () => {
+  const share = async (who: 'private' | 'everyone') => svc.publish(win1, { prepId: (await prepare()).prepId, who, includeEntries: false }) as Promise<any>;
+  it('pressing Everyone again while the request is still waiting says "submitted", never "live"', async () => {
+    await makePage('budget');
+    await share('everyone');
+    expect(await share('everyone')).toMatchObject({ ok: true, status: 'submitted', unchanged: true });
+    expect(prs).toHaveLength(1);
+  });
+  it('once a waiting request is accepted, pressing Everyone again says "live" and ends the private link', async () => {
+    const dir = await makePage('budget');
+    await share('private'); await share('everyone');
+    opts.merged = true; opts.liveContentId = (await readRecord(dir))!.share!.lastContentId;
+    expect(await share('everyone')).toMatchObject({ ok: true, status: 'live', listingUrl: expect.stringContaining('/pages/budget-') });
+    expect(gists.size).toBe(0);
+    expect((await readRecord(dir))?.share?.link).toBeUndefined();
+  });
+  it('a link the person deleted on GitHub does not stop them sharing by link again', async () => {
+    const dir = await makePage('budget'); await share('private');
+    gists.clear(); calls = [];
+    await fs.writeFile(path.join(dir, 'page.html'), '<h1>Budget v2</h1>');
+    const b = await share('private');
+    expect(b).toMatchObject({ ok: true, version: 2 });
+    expect(calls).toContain('POST /gists');
+    expect(gists.size).toBe(1);
+  });
+});
+
 describe('add from a project, by name', () => {
   it('writes into the named project\'s Pages folder, and an unknown project is refused', async () => {
     await makePage('budget'); const r = await prepare(); const b: any = await svc.packageBytes(win1, r.prepId);
@@ -480,6 +501,27 @@ describe('updates through the service', () => {
     expect(await svc.updateApply(win1, { pageId: 'personal:budget', choice: 'nonsense' as any })).toMatchObject({ ok: false, code: 'BAD_CHOICE' });
     expect(await svc.updateApply(win1, { pageId: 'personal:budget', choice: 'update' })).toMatchObject({ ok: false, code: 'NO_RECORD' });
   });
+  const listed = (id: string, contentId: string) => ({ read: async () => ({ ok: true, offline: false, pages: [{ id, contentId }] }), lookup: async () => null, installs: async () => null }) as any;
+  async function fromMarketplace(catalog: any) {
+    const dir = await makePage('budget');
+    await writeRecord(dir, { v: 1, packageId: 'budget-aaaaaa', origin: 'catalog', source: { kind: 'catalog', id: 'budget-aaaaaa' }, contentId: 'sha256:' + '1'.repeat(64) });
+    svc.stop(); svc = make({ catalog });
+    await (svc as any).checker.run();
+    return dir;
+  }
+  it('a page added from the marketplace is offered the newer version the marketplace lists', async () => {
+    await fromMarketplace(listed('budget-aaaaaa', 'sha256:' + '2'.repeat(64)));
+    expect(svc.updates()).toEqual([expect.objectContaining({ pageId: 'personal:budget', contentId: 'sha256:' + '2'.repeat(64) })]);
+  });
+  it('a marketplace that cannot be reached offers nothing and breaks nothing', async () => {
+    await fromMarketplace({ read: async () => ({ ok: false }), lookup: async () => null, installs: async () => null });
+    expect(svc.updates()).toEqual([]);
+  });
+  it('after "Keep mine" the offer is gone as soon as the press returns', async () => {
+    await fromMarketplace(listed('budget-aaaaaa', 'sha256:' + '2'.repeat(64)));
+    await svc.updateApply(win1, { pageId: 'personal:budget', choice: 'keep-mine', contentId: 'sha256:' + '2'.repeat(64) });
+    expect(svc.updates()).toEqual([]);
+  });
   it('update, replace and keep-my-changes work end to end from a link', async () => {
     // person A shares v1, B adds it, A shares v2, B updates
     const dirA = await makePage('budget'); const a: any = await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
@@ -490,8 +532,11 @@ describe('updates through the service', () => {
     // the person edits their copy, so keep-changes is the offer
     await fs.writeFile(path.join(pagesDir, added.slug, 'page.html'), '<h1>mine</h1>');
     expect(await svc.updateApply(phone, { pageId: added.pageId, choice: 'update' })).toMatchObject({ ok: false, code: 'CHANGED' });
+    await (svc as any).checker.run();
+    expect(svc.updates()).toHaveLength(1);
     const kc: any = await svc.updateApply(phone, { pageId: added.pageId, choice: 'keep-changes' });
     expect(kc).toMatchObject({ ok: true, chatMessage: expect.stringContaining('Re-apply the changes I had made') });
+    expect(svc.updates()).toEqual([]); // the new version is in: the banner does not offer it again
     expect(await svc.keepChanges(phone, { pageId: added.pageId, action: 'pending' })).toMatchObject({ ok: true, pending: true });
     expect((await svc.keepChanges(phone, { pageId: added.pageId, action: 'check' }) as any).checks.ok).toBe(true);
     expect(await svc.keepChanges(phone, { pageId: added.pageId, action: 'put-back' })).toEqual({ ok: true });

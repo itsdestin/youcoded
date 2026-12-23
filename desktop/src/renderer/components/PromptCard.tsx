@@ -44,14 +44,17 @@ function isSticky(label: string): boolean {
 }
 
 /**
- * The folder Claude Code's trust dialog names ("Accessing workspace:" then the path on the next line, ink-select-parser's
- * extractDescription), or null when the card isn't that dialog or the text no longer has that shape — then the card falls
+ * The folder Claude Code's trust dialog names (up to 2.1.329 "Accessing workspace:" then the path on the next line; from
+ * 2.1.353 the path alone, then "Files here can run code without asking"; ink-select-parser's extractDescription), or null when the card isn't that dialog or the text no longer has that shape — then the card falls
  * back to showing Claude Code's own words, so a reworded dialog is never summarised wrongly.
  */
 export function trustSummary(prompt: InteractivePrompt): { name: string; path: string } | null {
   if (prompt.title !== TRUST_PROMPT_TITLE || prompt.buttons.length !== 2) return null;
   if (prompt.buttons.filter((b) => isExit(b.label)).length !== 1) return null;
-  const m = /Accessing workspace:\s*\n\s*(\S[^\n]*)((?:\n[^\s\n]+(?=\n|$))*)/.exec(prompt.description ?? '');
+  const text = prompt.description ?? '';
+  const m = /Accessing workspace:\s*\n\s*(\S[^\n]*)((?:\n[^\s\n]+(?=\n|$))*)/.exec(text)
+    // The newer dialog: the whole text must start with the path, so a sentence elsewhere cannot name a folder.
+    ?? /^((?:\/|~\/|[A-Za-z]:\\|\\\\)[^\n]*)((?:\n[^\s\n]+(?=\n))*)\n+Files here can run code without asking\b/.exec(text);
   if (!m) return null;
   // Following lines are joined on: Claude Code wraps a long path at the window width (narrow on a phone). A line
   // with no space is more of the path; its own next sentence always has spaces.

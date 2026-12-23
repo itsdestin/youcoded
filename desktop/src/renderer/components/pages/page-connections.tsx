@@ -335,6 +335,11 @@ const PLAID_KEY_STEPS = (env: string) => [
   `Copy your client ID and your ${env === 'sandbox' ? 'Sandbox' : 'Production'} secret into the two boxes below.`,
 ];
 
+// What a person has to know before fetching Plaid keys (plaid.com/docs/account/billing, read 2026-12-22).
+const PLAID_ABOUT = (env: string) => env === 'sandbox'
+  ? 'Plaid is a service for developers that connects apps to banks. These Sandbox keys are free and show made-up test banks, not yours.'
+  : 'Plaid is a service for developers that connects apps to banks. An account is free, but to read your real banks you must first apply to Plaid for access. It has a limited free trial in the US and Canada and charges beyond that.';
+
 function KeyHelp({ c }: { c: KeyedLine }) {
   const steps = c.keyHelp?.steps ?? (c.kind === 'plaid' ? PLAID_KEY_STEPS(c.environment) : []);
   // A device that names its key page gets a button to it, on the allowed address.
@@ -370,7 +375,9 @@ function KeyHelp({ c }: { c: KeyedLine }) {
   }
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="text-xs text-fg-dim">Where to find it, from this page's author:</div>
+      {c.kind === 'plaid' && <p className="text-xs text-fg-2 leading-relaxed">{PLAID_ABOUT(c.environment)}</p>}
+      {/* The author is named only for steps the page really came with. */}
+      <div className="text-xs text-fg-dim">{c.keyHelp?.steps ? "Where to find it, from this page's author:" : 'Where to find it:'}</div>
       <ol className="list-decimal pl-5 text-sm text-fg-2 leading-relaxed flex flex-col gap-0.5">
         {steps.map((t, i) => <li key={i}>{t}</li>)}
       </ol>

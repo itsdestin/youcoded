@@ -50,7 +50,7 @@ function mapThrown(e: unknown): GistError {
 }
 function mapStatus(status: number, json: any, what: string): GistError {
   if (status === 404 || status === 410) return new GistError('LINK_GONE', 'This page is no longer shared.');
-  if (status === 403 && /rate limit/i.test(String(json?.message ?? ''))) return new GistError('RATE_LIMITED', 'GitHub is limiting requests right now.');
+  if (status === 429 || (status === 403 && /rate limit/i.test(String(json?.message ?? '')))) return new GistError('RATE_LIMITED', 'GitHub is limiting requests right now.');
   if (status === 401) return new GistError('NO_GITHUB', 'GitHub is not connected, or its sign-in expired.');
   return new GistError('PUBLISH_FAILED', `GitHub refused ${what} (status ${status}).`);
 }
@@ -99,14 +99,20 @@ export async function publishGist(deps: GistDeps, input: {
 }): Promise<PublishedGist> {
   const chunks = chunkPackage(input.bytes, input.contentId, input.chunkBytes);
   const description = `YouCoded page: ${input.name}`.slice(0, 200);
+  // WHY looked up first: a link the person deleted on GitHub has no gist to update; they get a new link instead of a dead end.
+  let cur: Awaited<ReturnType<typeof call>> | null = null;
   if (input.existing) {
     const { gistId, owner } = input.existing;
     const url = `https://gist.github.com/${owner}/${gistId}`;
     if (input.existing.lastContentId === input.contentId) return { gistId, url, owner, updated: false };
     // WHY read the file list first: it tells which old chunks to retire, and a failure here happens before anything
     // has been written, so the gist is untouched.
-    const cur = await call(deps, 'GET', `/gists/${gistId}`);
-    if (cur.status < 200 || cur.status >= 300) throw mapStatus(cur.status, cur.json, 'the update');
+    cur = await call(deps, 'GET', `/gists/${gistId}`);
+    if (cur.status !== 404 && cur.status !== 410 && (cur.status < 200 || cur.status >= 300)) throw mapStatus(cur.status, cur.json, 'the update');
+  }
+  if (input.existing && cur && cur.status >= 200 && cur.status < 300) {
+    const { gistId, owner } = input.existing;
+    const url = `https://gist.github.com/${owner}/${gistId}`;
     // WHY new chunks first, then ONE request that swaps the manifest and retires every old chunk (review 1, finding
     // 7): readers follow the manifest, so until that last request they see the complete old page, after it the
     // complete new one. A failure part way leaves only unreferenced extra files, which the next publish removes.

@@ -6,7 +6,7 @@
 // only after the PR is merged AND the listing's own meta.json carries the content id we just built. Until
 // then the result says "submitted" (and a rejected PR carries CI's own comment). The sharer's private
 // link, if any, is removed only after "live" (see `mayRemovePrivateLink`), so a rejected PR strands nobody.
-import { forkPublish, type ForkPublishArgs, type ForkPublishResult } from '../../github-fork-publish';
+import { forkPublish, extractPRNumber, type ForkPublishArgs, type ForkPublishResult } from '../../github-fork-publish';
 import { GITHUB_AUTH_ERROR_CODE, type GithubClient } from '../../github-client';
 import { deriveMeta, parsePackage, ID_RE } from './package-format';
 
@@ -81,14 +81,13 @@ export async function waitForMerge(deps: RegistryDeps, prNumber: number, opts: {
   const interval = opts.intervalMs ?? POLL_INTERVAL_MS;
   const start = now();
   for (;;) {
-    const s = await checkPr(deps, prNumber);
+    // WHY caught: the pull request already exists, so a lost connection here means "still waiting", never "could not submit".
+    const s = await checkPr(deps, prNumber).catch((): PrState => ({ state: 'open' }));
     if (s.state !== 'open') return s;
     if (now() - start >= timeout) return s;
     await sleep(interval);
   }
 }
-
-export const listingAddress = (id: string): string => `https://github.com/${REGISTRY_REPO}/tree/${REGISTRY_BASE_BRANCH}/pages/${id}`;
 
 /** Is the listing live, with exactly the content just built? Reads the repo's own meta.json. */
 export async function listingIsLive(deps: RegistryDeps, id: string, contentId: string, mergeSha?: string): Promise<boolean> {
@@ -143,11 +142,22 @@ export async function publishPublic(deps: RegistryDeps, input: { id: string; nam
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (let i = 0; i < 4; i++) {
     if (await listingIsLive(deps, input.id, input.contentId, state.mergeSha)) {
-      return { status: 'live', prUrl: pr.prUrl, listingUrl: listingAddress(input.id), version: input.version, contentId: input.contentId };
+      return { status: 'live', prUrl: pr.prUrl, listingUrl: listingPageUrl(input.id), version: input.version, contentId: input.contentId };
     }
     await sleep(2_000);
   }
   return { status: 'submitted', prUrl: pr.prUrl, version: input.version, contentId: input.contentId };
+}
+
+const listingPageUrl = (id: string) => `https://github.com/${REGISTRY_REPO}/tree/${REGISTRY_BASE_BRANCH}/pages/${id}`;
+
+/** A page submitted earlier, looked at again: live, still waiting, or null when it was rejected (send it again). */
+export async function lookAtSubmitted(deps: RegistryDeps, input: { id: string; prUrl: string; version: number; contentId: string }): Promise<PublicPublishResult | null> {
+  const s = await checkPr(deps, extractPRNumber(input.prUrl));
+  if (s.state === 'rejected') return null;
+  const { prUrl, version, contentId } = input;
+  if (s.state === 'merged' && await listingIsLive(deps, input.id, contentId, s.mergeSha)) return { status: 'live', prUrl, listingUrl: listingPageUrl(input.id), version, contentId };
+  return { status: 'submitted', prUrl, version, contentId };
 }
 
 /** The sharer's private link may be removed (design 3.2 step 4) only once the listing is confirmed live. */
