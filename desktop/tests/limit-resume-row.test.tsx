@@ -55,6 +55,7 @@ describe('LimitResumeRow', () => {
     const calls = bridge();
     const box = document.createElement('textarea');
     box.className = 'input-bar-textarea';
+    box.dataset.chat = 's';
     document.body.appendChild(box);
     render(<LimitResumeRow sessionId="s" visible />);
     push({ phase: 'offer', resetsAt: Date.now() + 3_600_000 });
@@ -64,5 +65,18 @@ describe('LimitResumeRow', () => {
     fireEvent.input(box, { target: { value: 'ho' } });
     expect(calls).toHaveBeenCalledWith('s', 'cancel');
     box.remove();
+  });
+
+  it('typing in another chat\'s box (a page\'s chat beside this one) leaves the wait armed', () => {
+    const calls = bridge();
+    const other = document.createElement('textarea');
+    other.className = 'input-bar-textarea';
+    other.dataset.chat = 'page-chat';
+    document.body.appendChild(other);
+    render(<LimitResumeRow sessionId="s" visible />);
+    push({ phase: 'waiting', resetsAt: Date.now() + 3_600_000 });
+    fireEvent.input(other, { target: { value: 'h' } });
+    expect(calls).not.toHaveBeenCalled();
+    other.remove();
   });
 });
