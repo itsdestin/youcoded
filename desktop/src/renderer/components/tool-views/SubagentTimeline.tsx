@@ -6,6 +6,7 @@ import ToolBody from './ToolBody';
 import { friendlyToolDisplay } from '../tool-card/tool-display';
 import { isAgyAsk } from './AgyAskDetails';
 import { SpecialistAskBlock } from '../specialists/SpecialistAskBlock';
+import { AgentStepDetails } from './LinkedAgentViews';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, NoteIcon } from '../Icons';
 import BrailleSpinner from '../BrailleSpinner';
 import { useExpandAllToggle, getInitialExpanded } from '../../hooks/useExpandAllToggle';
@@ -229,10 +230,12 @@ const SubagentToolRow = memo(function SubagentToolRow({
         )}
         <ChevronIcon className="w-3 h-3 shrink-0 text-fg-muted ml-auto" expanded={expanded} />
       </button>
+      {/* An outside agent's ask: the whole command or change sits above its buttons. */}
+      {awaiting && segment.toolName === 'AgentStep' && <AgentStepDetails tool={tool} />}
       {awaiting && !suppressAsk && (
         <SpecialistAskBlock segment={segment} sessionId={sessionId} specialistName={specialistName} />
       )}
-      {expanded && <ToolBody tool={tool} sessionId={sessionId} />}
+      {expanded && !(awaiting && segment.toolName === 'AgentStep') && <ToolBody tool={tool} sessionId={sessionId} />}
     </div>
   );
 });

@@ -50,6 +50,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'specialists.steer', 'specialists.interrupt', 'on.specialistEvent',
   'mcp.list', 'mcp.check', 'mcp.save', 'mcp.setEnabled', 'mcp.remove', 'mcp.signIn', 'mcp.cancelSignIn',
   'mcp.signOut', 'mcp.signInStatus',
+  'linkedAgents.list', 'linkedAgents.setEnabled', 'linkedAgents.add', 'linkedAgents.remove',
   'specialists.read', 'specialists.save', 'specialists.delete',
   // Voice prompting.
   'voice.status', 'voice.download', 'voice.start', 'voice.stop', 'voice.cancel', 'voice.onEvent',

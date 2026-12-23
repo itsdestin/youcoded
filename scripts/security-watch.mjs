@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Daily check of what Dependabot cannot see: the phone's Alpine programs and Claude Code, Electron's
-// Chrome, the desktop installer's Node, gh and Git. Findings become `security-watch` issues and, when
+// Chrome, the desktop installer's Node, gh, rclone and Git. Findings become `security-watch` issues and, when
 // High/Critical, a phone ping. A source that is down is itself a finding.
 
 import { readFile } from 'node:fs/promises';
@@ -253,6 +253,7 @@ export async function readPins(root) {
     claudeCode: pins.CLAUDE_CODE_VERSION,
     desktopNode: prereq.match(/const NODE_VERSION = '([^']+)'/)?.[1],
     gh: prereq.match(/const GH_VERSION = '([^']+)'/)?.[1],
+    rclone: prereq.match(/const RCLONE_VERSION = '([^']+)'/)?.[1],
     portableGit: prereq.match(/PORTABLE_GIT = \{\s*version: '([^']+)'/)?.[1],
     electron: lock.packages['node_modules/electron'].version,
   };
@@ -298,6 +299,10 @@ export async function gather(root, repo, now = Date.now()) {
   await run('gh-cli', async () => {
     const v = await osv('github.com/cli/cli/v2', 'Go', `v${pins.gh}`);
     return v.length ? [osvFinding('desktop-gh-cli', `GitHub CLI ${pins.gh} (desktop installer)`, v, 'Bump GH_VERSION and its checksums in prerequisite-installer.ts.')] : [];
+  });
+  await run('rclone', async () => {
+    const v = await osv('github.com/rclone/rclone', 'Go', `v${pins.rclone}`);
+    return v.length ? [osvFinding('desktop-rclone', `rclone ${pins.rclone} (Google Drive tool, Mac and Linux)`, v, 'Bump RCLONE_VERSION and its checksums in prerequisite-installer.ts.')] : [];
   });
   await run('git-for-windows', async () => checkGitForWindows({ pinned: pins.portableGit, releases: await gh('repos/git-for-windows/git/releases?per_page=30') }));
   return findings;

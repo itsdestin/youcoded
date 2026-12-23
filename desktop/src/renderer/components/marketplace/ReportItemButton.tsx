@@ -42,7 +42,7 @@ export default function ReportItemButton({ kind, itemId, name, author, onHidden 
 }
 
 function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: ReportItemButtonProps & { onClose(): void }) {
-  const { signedIn, startSignIn, signInPending, signInError } = useAccount();
+  const { signedIn, startSignIn, cancelSignIn, signInPending, signInError } = useAccount();
   const [reason, setReason] = useState('');
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const gone = useRef(false);
@@ -115,6 +115,7 @@ function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: Rep
           <Button variant="primary" size="lg" className="w-full" onClick={() => void startSignIn()} disabled={signInPending}>
             {signInPending ? 'Waiting for browser…' : 'Sign in to report'}
           </Button>
+          {signInPending && <Button variant="secondary" className="w-full" onClick={cancelSignIn}>Cancel</Button>}
           {signInError && <FieldError as="p" size="2xs">{signInError}</FieldError>}
         </div>
       ) : (
