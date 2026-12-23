@@ -183,6 +183,8 @@ export class GitTransport implements SyncTransport {
   private readonly oversizeLeavesSync: boolean;
   /** Mesh project files only: about the most new file bytes one commit holds (see commitInSteps). Unset on the GitHub path: one commit, as before. */
   private readonly commitBytes?: number;
+  /** Mesh only: more `-c` settings for every call (an old git's way of flushing to disk, mesh/files/git-run.ts). */
+  private readonly moreConfig: () => string[];
   /** More lines for the private ignore list, beside DEFAULT_IGNORES (the Mesh leaves the app's own folders out of the Personal share). */
   private readonly extraIgnores: string[];
   /** Mesh project files only: links and nested repositories are kept out of the history, so they never stop everything else (the other devices refuse an update that holds one). `repositories`: the folders already
@@ -196,7 +198,7 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean }; takeBackFromMesh?: boolean; commitBytes?: number }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean }; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[] }) {
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
@@ -206,6 +208,7 @@ export class GitTransport implements SyncTransport {
     this.holdBack = opts.holdBack;
     this.oversizeLeavesSync = opts.oversizeLeavesSync === true;
     this.commitBytes = opts.commitBytes;
+    this.moreConfig = opts.moreConfig ?? (() => []);
     this.extraIgnores = opts.extraIgnores ?? [];
     this.gitDirName = opts.gitDirName ?? 'sync.git';
     this.neverPush = opts.neverPush === true;
@@ -293,7 +296,7 @@ export class GitTransport implements SyncTransport {
     // Refuse a sync folder this app did not create BEFORE git reads anything from it.
     await this.ensureTrusted(space);
     const token = this.getAuthToken ? await this.getAuthToken().catch(() => null) : null;
-    const inv = credentialedGitInvocation([...this.safeOverrides, ...DURABLE_WRITES, ...args], baseEnv, token);
+    const inv = credentialedGitInvocation([...this.safeOverrides, ...DURABLE_WRITES, ...this.moreConfig(), ...args], baseEnv, token);
     try {
       // maxBuffer: Node's 1MB default KILLS the child, silently breaking history() and file
       // listings on big spaces.

@@ -32,7 +32,7 @@ import { inspectSyncRepo, untrustedRepoError } from '../../sync-spaces/repo-trus
 import { reportFailure } from '../../report-failure';
 import { removeToTrash, sweepHolding, type TrashFn } from './trash';
 import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../fs-durable';
-import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
+import { CarrierGit, writeHardenedAttributes, installedGitVersion, oldGitFlush, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
 import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
@@ -230,7 +230,7 @@ export class MeshProject {
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
-    this.inner = o.gitTransport ?? new GitTransport({ commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
+    this.inner = o.gitTransport ?? new GitTransport({ moreConfig: oldGitFlush, commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
       ...(o.projectId === PERSONAL_FILES_ID ? { extraIgnores: personalExcludeLines() } : {}) });
   }
 

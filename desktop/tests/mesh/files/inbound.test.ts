@@ -87,3 +87,10 @@ describe('parsing', () => {
   });
   it('an unreadable listing is an error, not a guess', () => { expect(() => parseLsTree('garbage\0')).toThrow(); });
 });
+
+describe('a huge .gitattributes', () => {
+  it('is refused under any spelling, long before the file size cap; a real one is not', () => {
+    for (const name of ['.gitattributes', 'sub/.GitAttributes']) expect(scanTree([file(name, { size: 2 * 1024 * 1024 })]).issues.map((i) => i.code), name).toEqual(['too-big']);
+    expect(scanTree([file('.gitattributes', { size: 4000 }), file('big.bin', { size: 2 * 1024 * 1024 })]).issues).toEqual([]);
+  });
+});

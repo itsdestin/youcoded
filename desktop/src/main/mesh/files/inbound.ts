@@ -47,6 +47,7 @@ const SHORT_YOUCODED = /^youcod~\d+$/;
 
 // Folder names of DEFAULT_IGNORES ('node_modules/' -> 'node_modules'): an incoming file inside one would be skipped by sync everywhere,
 // so its only purpose is to plant files where nothing looks (a build folder that a tool then runs).
+const MAX_ATTRIBUTES_BYTES = 1024 * 1024;
 const IGNORED_DIRS = new Set(DEFAULT_IGNORES.filter((p) => p.endsWith('/') && !p.includes('*')).map((p) => p.slice(0, -1).toLowerCase()));
 // WHY these are also ordinary words: a person's "Build" or "Out" folder is not skipped by a case-sensitive sender, so refusing it here stopped their whole project for good.
 // They count only as written in DEFAULT_IGNORES; the others are tool folders under any spelling.
@@ -224,7 +225,9 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
     if (e.mode === '120000' || e.mode === '160000' || e.type === 'commit') { issues.push({ code: 'link', path: e.path, detail: e.mode === '120000' ? 'symbolic link' : 'submodule' }); continue; }
     if (e.mode !== '100644' && e.mode !== '100755') { issues.push({ code: 'unsafe-name', path: e.path, detail: `unexpected file mode ${e.mode}` }); continue; }
     if (e.path.split('/').length > MAX_TREE_DEPTH) issues.push({ code: 'too-deep', path: e.path, detail: 'folders nested too deep' });
-    if (e.size !== null && e.size > max) issues.push({ code: 'too-big', path: e.path, detail: `${e.size} bytes` });
+    // WHY a much smaller cap for this one name: git parses it on its own, and the versions before 2.39.1 overflow on a huge one (CVE-2022-23521)
+    const limit = foldComponent(e.path.split('/').pop()!) === '.gitattributes' ? Math.min(max, MAX_ATTRIBUTES_BYTES) : max;
+    if (e.size !== null && e.size > limit) issues.push({ code: 'too-big', path: e.path, detail: `${e.size} bytes` });
     // WHY before the collision check: a file that is never written cannot collide with one that is ("notes." beside "notes"). A secret stays in `dropped`.
     if (windows && windowsCannotWrite(e.path)) { (neverSyncRule(e.path) || o.keepOut?.(e.path) ? dropped : unwritable).push(e.path); continue; }
     if (folds) {
