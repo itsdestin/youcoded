@@ -98,7 +98,7 @@ function ChevronDown({ size = 18 }: { size?: number }) {
 
 import { createPortal } from 'react-dom';
 import { FolderIcon, GitHubIcon, CogIcon } from './icons';
-import { Button, SectionLabel, TextInput, Textarea } from '../ui';
+import { Button, Pill, SectionLabel, TextInput, Textarea } from '../ui';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { OverlayPanel } from '../overlays/Overlay';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
@@ -230,7 +230,8 @@ export function ProjectHero({
   const syncPill: {
     short: string; tone: string;
     detail: string; action: { label: string; onClick: () => void } | null;
-  } | null = !sync ? null
+  // A missing folder outranks sync state, as in the project switcher.
+  } | null = !sync || project.missing ? null
     : sync.dot.color === 'green'
       ? {
           short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced',
@@ -328,6 +329,13 @@ export function ProjectHero({
               </span>
             </button>
           </Tooltip>
+          {project.missing && (
+            <Tooltip text="This folder isn't where it was — it was moved or deleted outside YouCoded.">
+              <span className="shrink-0 flex">
+                <Pill tone="warning" dot>Folder missing</Pill>
+              </span>
+            </Tooltip>
+          )}
           {showRepoSlug && (
             <>
               <span className="text-fg-faint shrink-0">·</span>
@@ -493,6 +501,8 @@ export function ProjectHero({
         <Button
           size="lg"
           className="w-full sm:w-auto sm:shrink-0 sm:ml-auto"
+          // Started there, the chat would silently open in the home folder instead.
+          disabled={project.missing}
           onClick={() => onNewConversation(project.path)}
         >
           New conversation
