@@ -456,7 +456,7 @@ describe('session:create resumed admission', () => {
 
   it.each([{ from: 1, kind: 'main' }, { from: 2, kind: 'main' }, { from: 3, kind: 'buddy' }])('focuses an existing writer from $kind window $from, but not a new buddy session', async ({ from, kind }) => {
     const { webContents } = await import('electron');
-    const ownerContents = { send: vi.fn() };
+    const ownerContents = { id: 1, send: vi.fn() };
     vi.mocked(webContents.fromId).mockReturnValue(ownerContents as any);
     const ipc = { handle: vi.fn(), on: vi.fn() };
     const info = { id: 'c1', cwd: '/tmp', provider: 'claude', status: 'active' };
@@ -475,7 +475,10 @@ describe('session:create resumed admission', () => {
     // First creation stores its identity before any hook or native await.
     expect(await create({ sender: { id: kind === 'buddy' ? from : 1 } }, { name: 'Resume', cwd: '/tmp', skipPermissions: false, resumeSessionId: 'c1' })).toBe(info);
     expect(ownerContents.send).not.toHaveBeenCalled();
-    expect(await create({ sender: { id: from } }, { name: 'Resume', cwd: '/tmp', skipPermissions: false, resumeSessionId: 'c1' })).toMatchObject({ ...info, reused: true });
+    const again = await create({ sender: { id: from } }, { name: 'Resume', cwd: '/tmp', skipPermissions: false, resumeSessionId: 'c1' });
+    expect(again).toMatchObject({ ...info, reused: true });
+    // Window 1 owns it. Any other asker is told so, or it would add a tab that never updates and whose X ends the real chat.
+    expect((again as any).elsewhere).toBe(from === 1 ? undefined : true);
     expect(ownerContents.send).toHaveBeenCalledWith('session:focus-request', info.id);
     expect(manager.createSession).toHaveBeenCalledOnce();
     expect(registry.assignSession).toHaveBeenCalledOnce();

@@ -136,7 +136,7 @@ export interface SessionInfo {
 }
 
 // A refused resume creates no session; distinct from startup errors and offline (which may still make one).
-export type SessionCreateResult = (SessionInfo & { reused?: true }) | { status: 'lease-denied'; device?: string };
+export type SessionCreateResult = (SessionInfo & { reused?: true; /** Another window shows this chat. */ elsewhere?: true }) | { status: 'lease-denied'; device?: string };
 
 // Only admitted attempts carry a real session; saved-copy is consent, not confirmation.
 export type HandoffAttemptResult =

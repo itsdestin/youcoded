@@ -1581,6 +1581,8 @@ function AppInner() {
       open: () => epoch === sessionEpochRef.current ? createWithAgyNotice(args) : Promise.reject(new Error('Stale session request')),
     }).then((info) => {
       if (epoch !== sessionEpochRef.current) return null;
+      // Shown by another window, which main has brought forward: a tab here would never update, and its X would end that chat.
+      if (info?.elsewhere) return info;
       // WHY adopt on both doors: late created pushes must dedup even after recovery ends;
       // reused writers emit no announcement. Only this operation's reply decides its selection.
       const takeScreen = !!info && !leftSince(askedFrom, claudeSessionId, info.id);
@@ -1615,7 +1617,7 @@ function AppInner() {
     }).then((info) => {
       // The ONE end of every reopening, whatever was reopened and from where. Not opened: the past chat has its words back.
       reopeningRef.current.delete(claudeSessionId);
-      if (!info) giveBackPastMessageRef.current(claudeSessionId);
+      if (!info || info.elsewhere) giveBackPastMessageRef.current(claudeSessionId);
       // A session announced on the way and still running (the answer was lost) is an ordinary chat from here on.
       for (const [id, { conversation }] of [...unansweredRef.current]) if (conversation === claudeSessionId) {
         unansweredRef.current.delete(id);
@@ -1635,6 +1637,7 @@ function AppInner() {
         binding: nativeBinding, // the selector's pick — becomes the live binding (native-session-host.ts resume() override)
       }));
       if (!nativeSession) return false; // user declined the handoff / retry
+      if (nativeSession.elsewhere) return true;
       // The create reply carries the harness id the announcement could not; without it the tab reads "Assistant".
       if (nativeSession.harnessId) {
         registry.dispatch({ type: 'patch', id: nativeSession.id, patch: { harnessId: nativeSession.harnessId, harnessName: nativeSession.harnessName } });
@@ -1667,6 +1670,7 @@ function AppInner() {
         ...(nativeBinding?.providerId === 'antigravity' && nativeBinding.effort ? { effort: nativeBinding.effort } : {}),
       }));
       if (!agySession) return false;
+      if (agySession.elsewhere) return true;
       if (launchInNewWindow && !agySession.reused) {
         window.claude?.detach?.openDetached?.({ sessionId: agySession.id });
       }
@@ -1688,6 +1692,7 @@ function AppInner() {
       model: m,
     }));
     if (!newSession) return false; // user declined the handoff / retry
+    if (newSession.elsewhere) return true;
 
     // As above, only a newly created writer can be detached from this window.
     if (launchInNewWindow && !newSession.reused) {

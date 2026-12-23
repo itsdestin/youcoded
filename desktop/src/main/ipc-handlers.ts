@@ -625,15 +625,18 @@ export function registerIpcHandlers(
     // A duplicate open is shown by the window that owns it. With no owner (started by a phone or a handoff) its events
     // go to the primary window, so that one is asked; if closed, none is.
     const owner = windowRegistry?.getOwner(result.id);
+    let elsewhere = false;
     if (!started && event) {
       const target = owner != null ? webContents.fromId(owner)
         : (!mainWindow.isDestroyed() ? mainWindow.webContents : undefined);
       if (target) {
         target.send(IPC.SESSION_FOCUS_REQUEST, result.id);
         BrowserWindow.fromWebContents(target)?.focus();
+        // Said in the reply so the asking window adds no tab of its own for a chat it will never be sent.
+        elsewhere = target.id !== event.sender.id;
       }
     }
-    return started ? result : { ...result, reused: true as const };
+    return started ? result : { ...result, reused: true as const, ...(elsewhere ? { elsewhere: true as const } : {}) };
   };
 
   // Chats whose program ended with an error: still on screen, and theirs to close.
