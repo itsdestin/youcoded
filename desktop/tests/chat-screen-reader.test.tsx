@@ -31,6 +31,21 @@ describe('ChatAnnouncer', () => {
     expect(spoken()).toEqual(['Assistant replied', '']);
   });
 
+  it('does not repeat an old reply when the chat is left and opened again', () => {
+    const view = (thinking: boolean, visible = true) => <ChatAnnouncer visible={visible} asks={[]} thinking={thinking} turnId={thinking ? 't' : null} turns={turns} />;
+    const r = render(view(true));
+    r.rerender(view(false));
+    expect(spoken()[0]).toBe('Assistant replied');
+    r.rerender(view(false, false));
+    r.rerender(view(false));
+    expect(spoken()[0]).toBe('');
+    // One that finished while the chat was away is still said on arrival.
+    r.rerender(view(true, false));
+    r.rerender(view(false, false));
+    r.rerender(view(false));
+    expect(spoken()[0]).toBe('Assistant replied');
+  });
+
   it('says nothing for a chat that is not on screen, or one opened with its reply already there', () => {
     const r = render(<ChatAnnouncer visible asks={[]} thinking={false} turnId="t" turns={turns} />);
     expect(spoken()).toEqual(['', '']);

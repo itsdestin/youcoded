@@ -27,6 +27,8 @@ export function ChatAnnouncer({ visible, asks, thinking, turnId, turns }: {
     writing.current = null;
     if (turn?.segments.some((s) => s.type === 'text' || s.type === 'plan')) setReply('Assistant replied');
   }, [thinking, turnId, turns, waiting]);
+  // Said once: leaving the chat clears it, so coming back does not repeat an old reply.
+  useEffect(() => { if (visible) return () => setReply(''); }, [visible]);
 
   return (
     <>

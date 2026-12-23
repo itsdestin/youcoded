@@ -18,7 +18,7 @@ export function replyText(segments: readonly AssistantTurnSegment[]): string {
     .join('\n\n');
 }
 
-export function ReplyCopyButton({ segments }: { segments: readonly AssistantTurnSegment[] }) {
+export function ReplyCopyButton({ segments, readable }: { segments: readonly AssistantTurnSegment[]; readable: boolean }) {
   const [copied, setCopied] = useState(false);
   // Cleared on unmount, so a late timer never sets state on a gone row.
   const reset = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -52,11 +52,13 @@ export function ReplyCopyButton({ segments }: { segments: readonly AssistantTurn
       className={`absolute bottom-1 right-1 flex ${copied ? '' : 'opacity-0 focus-within:opacity-100 touch-faint'}`}
     >
       {/* Shown only while the keyboard is on it: with a pointer, Read aloud stays in the right-click menu. */}
-      <span className="sr-only focus-within:not-sr-only">
-        <button type="button" className={buttonClasses('ghost', 'icon-sm')} aria-label="Read aloud" onClick={(e) => read(e.currentTarget)}>
-          <MenuIcon name="speak" className="w-3 h-3" />
-        </button>
-      </span>
+      {readable && (
+        <span className="sr-only focus-within:not-sr-only focus-within:rounded-md focus-within:bg-inset">
+          <button type="button" className={buttonClasses('ghost', 'icon-sm')} aria-label="Read aloud" onClick={(e) => read(e.currentTarget)}>
+            <MenuIcon name="speak" className="w-3 h-3" />
+          </button>
+        </span>
+      )}
       {/* Not <Button>: it builds a hover hint even with none to show, and this sits on every reply in the chat. */}
       <button type="button" className={buttonClasses('ghost', 'icon-sm')} aria-label={label} onClick={() => void copy()}>
         {copied ? <CheckIcon className="w-3 h-3" /> : <MenuIcon name="copy" className="w-3 h-3" />}

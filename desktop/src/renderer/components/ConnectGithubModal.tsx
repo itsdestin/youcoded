@@ -293,8 +293,8 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
                 {/* The `repo` scope is broad: say so before they approve. */}
                 <p className="text-2xs text-fg-muted leading-relaxed">
                   Approving gives YouCoded the same access GitHub's own command-line
-                  tool uses: it can read and change everything your account can, private
-                  projects included. YouCoded only uses it for your private sync folders on GitHub,
+                  tool uses: it can read and change every project your account can, private
+                  ones included. YouCoded only uses it for your private sync folders on GitHub,
                   publishing, and bug reports.
                 </p>
               </>
