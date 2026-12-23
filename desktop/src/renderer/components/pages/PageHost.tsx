@@ -736,10 +736,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         ) : undefined}
         icon={summary ? <PageGlyph icon={summary.icon} customIcon={summary.customIcon} className="w-4 h-4" /> : <PagesIcon className="w-4 h-4" />}
         title={<>
-          {/* WHY one group: in a narrow window the name and notes are cut short together, so the two buttons after
+          {/* WHY one group: in a narrow window the name is cut short first, then the notes, so the two buttons after
               them are never pushed under the window's own. The phone header lays these out itself. */}
-          <span className={phonePlaces ? 'contents' : 'flex min-w-0 items-center gap-2 overflow-hidden py-1'}>
-            <span className="truncate min-w-16">{title || 'Pages'}</span>
+          <span data-page-band-notes={phonePlaces ? undefined : true} className={phonePlaces ? 'contents' : 'flex min-w-0 items-center gap-2 overflow-hidden py-1'}>
+            <span className="truncate min-w-16 shrink-[100]">{title || 'Pages'}</span>
             {/* Freshness is the app's, not the page's: the app made the request. */}
             {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
             {summary && !awaitingApproval && <PageCodeChanged page={summary} />}

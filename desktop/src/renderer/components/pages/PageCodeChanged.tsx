@@ -21,8 +21,8 @@ export function PageCodeChanged({ page }: { page: PageSummary }) {
 
   return (
     <span
-      // In a narrow header its words are cut short; its ✕ stays, and nothing draws over the buttons after it.
-      className="flex items-center gap-1 min-w-11 overflow-hidden text-xs font-normal text-fg-muted"
+      // In a narrow header its words are cut short, and below 900px it waits for more room.
+      className="flex items-center gap-1 min-w-11 overflow-hidden text-xs font-normal text-fg-muted in-data-[page-band-notes]:max-[900px]:hidden"
       data-page-code-changed
       style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
     >
