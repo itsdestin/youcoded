@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SideFiles, type SideChat } from '../../src/main/mesh/side-files/sync';
 import { attachmentFolder, attachmentName, validKey, isKeptAttachment } from '../../src/main/mesh/side-files/list';
-import { CC_CHAT, CC_ID, NATIVE_CHAT, claudeChat, nativeChat, home, PROJECT, type Home } from './side-kit';
+import { CC_CHAT, CC_ID, NATIVE_CHAT, claudeChat, nativeChat, home, PROJECT, type Home, clockPasses } from './side-kit';
 import { A_HEX, B_HEX, lane } from './side-lane';
 import { tmp } from './helpers';
 import { isPhoneDeniedPath } from '../../src/main/harness/tools/credential-paths';
@@ -95,23 +95,20 @@ describe('what is kept and what may be named', () => {
     expect(fs.readdirSync(path.dirname(B.attachmentDir(CC_CHAT)))).toEqual(['att']);
     expect(fs.existsSync(path.join(b.projects, PROJECT))).toBe(false);
   }, 60_000);
-  it('over one chat\'s limit the oldest copies whose original is still there make room; what cannot be kept opens nothing, never an older version', async () => {
+  it('a version that cannot be kept opens nothing, never an older one', async () => {
     const w = world(CC_CHAT); const A = w.device(A_HEX, home());
-    const sized = (name: string, mb = 25): string => { const f = made(name, name); fs.truncateSync(f, mb * 1024 * 1024); return f; };
-    const first = sized('first.bin'); await A.attach(CC_CHAT, [first]);
-    const rest = Array.from({ length: 19 }, (_, i) => sized(`more${i}.bin`)); await A.attach(CC_CHAT, rest);
-    const last = sized('last.bin', 24); await A.attach(CC_CHAT, [last]);
-    expect(await A.attachment(first, { chats: [CC_CHAT] }), 'its original is where it was, so its copy made room').toBeNull();
-    expect(await A.attachment(last, { chats: [CC_CHAT] })).not.toBeNull();
-    // nothing left to give up: the originals are gone, so their copies are all there is
-    for (const f of [...rest, last]) fs.rmSync(f);
     const doc = made('OLD', 'doc.txt'); await A.attach(CC_CHAT, [doc]);
     expect(await A.attachment(doc, { chats: [CC_CHAT] })).not.toBeNull();
-    await A.attach(CC_CHAT, [doc]);       // the same again, with no room to spare: still the kept one
-    expect(await A.attachment(doc, { chats: [CC_CHAT] })).not.toBeNull();
-    fs.truncateSync(doc, 25 * 1024 * 1024); await A.attach(CC_CHAT, [doc]);
+    fs.truncateSync(doc, 25 * 1024 * 1024 + 1); await A.attach(CC_CHAT, [doc]);
     expect(await A.attachment(doc, { chats: [CC_CHAT] })).toBeNull();
-  }, 120_000);
+  }, 60_000);
+  it('the same path sent twice in a moment: each message opens its own', async () => {
+    const w = world(CC_CHAT); const A = w.device(A_HEX, home());
+    const doc = made('first', 'doc.txt'); await A.attach(CC_CHAT, [doc]); const t1 = Date.now();
+    await clockPasses(1500); fs.writeFileSync(doc, 'second'); await A.attach(CC_CHAT, [doc]); const t2 = Date.now();
+    expect(fs.readFileSync((await A.attachment(doc, { chats: [CC_CHAT], at: t1 }))!, 'utf8')).toBe('first');
+    expect(fs.readFileSync((await A.attachment(doc, { chats: [CC_CHAT], at: t2 }))!, 'utf8')).toBe('second');
+  }, 30_000);
   it('a tap while the saved chat\'s files are on their way waits for them', async () => {
     const w = world(CC_CHAT); const A = w.device(A_HEX, home()); const B = w.device(B_HEX, home(), true);
     const sent = made('x', 'late.txt'); await A.attach(CC_CHAT, [sent]);

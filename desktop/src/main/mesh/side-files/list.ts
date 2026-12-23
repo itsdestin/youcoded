@@ -4,6 +4,9 @@
 // (`validKey`), which each device turns into a path of its OWN (place.ts `placeOf`). The same check runs on both ends. Links are never followed or listed.
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
+import * as os from 'node:os';
+import { isPhoneDeniedFile } from '../../phone-read-deny';
+import { isPhoneDeniedPath } from '../../harness/tools/credential-paths';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { clampUploadName, originalFileName } from '../../../shared/upload-name';
@@ -47,6 +50,26 @@ export const NOT_KEPT = '000000000000';
 export const attachmentFolder = (recorded: string): string => `att/${createHash('sha256').update(recorded).digest('hex').slice(0, 16)}`;
 // WHY stripped and short: the name reaches the assistant in its instructions, and it may come from another device: no line breaks, control or invisible characters.
 const UNPRINTABLE = /[\p{C}\p{Zl}\p{Zp}]/gu;
+/** Is the file attached under `recorded` one a phone is refused (keys, sign-ins, .env)? Such a file is never kept or handed out. WHY more than one home: the path may be another
+ *  device's, and the rules about folders are relative to its owner's home. */
+export async function isPrivateAttachment(recorded: string): Promise<boolean> {
+  if (await isPhoneDeniedFile(recorded)) return true;
+  const typed = recorded.replace(/\\/g, '/');
+  const theirs = /^(?:[A-Za-z]:)?\/(?:home|Users)\/[^/]+|^\/root/.exec(typed)?.[0];
+  return !!theirs && isPhoneDeniedPath(typed, theirs);
+}
+/** The same judged on a copy's name alone, which is all another device sends: its leading dot was made `_`. */
+export const isPrivateCopyName = (name: string): boolean => isPhoneDeniedPath(`/h/${name}`, '/h') || (name.startsWith('_') && isPhoneDeniedPath(`/h/.${name.slice(1)}`, '/h'));
+/** May a copy of `file` be given up for room, the file itself being enough? Only a file of the person's own in their home: temporary, upload, hidden and app folders are cleaned. */
+export async function isLastingFile(file: string): Promise<boolean> {
+  const real = await fsp.realpath(file).catch(() => null /* benign: gone */); if (!real) return false;
+  const under = async (dir: string): Promise<string | null> => {
+    const rel = path.relative(await fsp.realpath(dir).catch(() => dir /* benign: compared as named */), real);
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : null;
+  };
+  const rel = await under(os.homedir());
+  return !!rel && !(await under(os.tmpdir())) && !rel.split('/').some((seg) => seg.startsWith('.')) && !/^(?:AppData|Library)\//i.test(rel) && !/(?:^|\/)(?:image-cache|queue-files|tmp|temp|cache)(?:\/|$)/i.test(rel);
+}
 export function attachmentName(recorded: string): string {
   return clampUploadName(originalFileName(recorded).replace(UNPRINTABLE, ''), 100).replace(/^\./, '_').replace(/[. ]+$/, '') || 'file';
 }

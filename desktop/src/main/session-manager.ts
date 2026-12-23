@@ -413,7 +413,8 @@ export class SessionManager extends EventEmitter {
       if (prompts.length) args.push('--append-system-prompt', prompts.join('\n\n'));
       if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       // WHY a Read rule and not --add-dir: that makes a folder a place the chat may also edit. `Read(//…)` is an absolute path (C:\x is //c/x); nothing is written to anyone's settings.
-      for (const dir of opts.readDirs ?? []) allowedToolNames.push(`Read(/${dir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`)}/**)`);
+      // WHY only plain names: a ( ) [ ] * in a path means something in Claude Code's rules. Anything else not seen to work gets no rule, and the chat is asked as before.
+      for (const dir of (opts.readDirs ?? []).filter((d) => /^(?:[A-Za-z]:)?[A-Za-z0-9 ._/\\-]+$/.test(d))) allowedToolNames.push(`Read(/${dir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`)}/**)`);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
       // The doc-comments queue starts and stops in ipc-handlers.ts, not here (its watcher would leak in tests).
     }
