@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PageNotesSetting, PageNotesStrip, usePageNotes } from '../src/renderer/components/pages/sharing/PageNotes';
 import { createPageShareMock } from '../src/renderer/dev/workbench/page-share-mock';
+import { setConnectionMode } from '../src/renderer/platform';
 
 const newChat = vi.fn();
 function Strip({ sessionId }: { sessionId: string }) {
@@ -17,7 +18,7 @@ const host = (search: string) => {
 const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
 const settle = () => act(async () => {}); // settle: the fake bridge answers at once
 
-afterEach(() => { cleanup(); newChat.mockClear(); delete (window as unknown as { claude?: unknown }).claude; });
+afterEach(() => { cleanup(); newChat.mockClear(); delete (window as unknown as { claude?: unknown }).claude; setConnectionMode('local'); });
 
 describe('notes that came with a page, in its chat', () => {
   it('asks once; after Allow says the next new chat reads them, and offers one', async () => {
@@ -77,5 +78,40 @@ describe('notes that came with a page, in its chat', () => {
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Use the page’s notes' })); });
     expect(answered).toHaveBeenCalledWith('page-money', false, 'sha256:sample');
     expect(screen.getByText('Not used. The assistant does not read them.')).toBeTruthy();
+  });
+});
+
+// The computer refuses an Allow from a paired screen (page-sharing-phone-notes.test.ts), so none is offered.
+describe('notes on a paired phone or browser', () => {
+  const finish = () => screen.getAllByRole('button', { name: 'Finish on your computer' });
+  const noAllow = () => {
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Use them' })).toBeNull();
+    for (const b of finish()) expect((b as HTMLButtonElement).disabled).toBe(true);
+  };
+
+  it('can read them and say Don’t use, in the strip and in Read', async () => {
+    setConnectionMode('remote');
+    const bridge = host('?shareNotes=waiting');
+    const answered = vi.spyOn(bridge, 'answerNotes');
+    render(<Strip sessionId="chat-phone" />);
+    await settle();
+    noAllow();
+    await press('Read');
+    expect(screen.getByText(/When someone says they paid a bill/)).toBeTruthy();
+    noAllow();
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Don’t use' }).at(-1)!); });
+    expect(answered).toHaveBeenCalledWith('page-money', false, 'sha256:sample');
+    noAllow();
+  });
+
+  it('can switch them off in Page settings, but not on', async () => {
+    setConnectionMode('remote');
+    host('?shareNotes=allowed');
+    render(<PageNotesSetting pageId="page-money" />);
+    await settle();
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Use the page’s notes' })); });
+    expect(screen.queryByRole('switch')).toBeNull();
+    noAllow();
   });
 });
