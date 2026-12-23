@@ -1,13 +1,15 @@
 // Pure logic + IPC handler bodies for the Settings → Development feature.
 
 import type { DevIssueKind, SessionInfo } from '../shared/types';
+import type { DevSetupStatus, DevSetupStep, DevSetupWorkspaceResult } from '../shared/dev-types';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { execFile, spawn } from 'child_process';
 import * as https from 'https';
 import { app } from 'electron';
-import { getShell } from './harness/tools/bash';
+import { detectShell, getShell } from './harness/tools/bash';
+import { detectGit, installGit, nodeRefusal } from './prerequisite-installer';
 import { hostOs } from './headless/host-bridge';
 import { redactSecretShapes } from './secret-shapes';
 import { backendDeviceNoun } from './device-noun';
@@ -567,16 +569,10 @@ export function openDevSessionIn(
 // It must stay outside ~/YouCoded/Projects: everything there is synced, and this is ~1GB.
 // State lives in main so closing the dialog cannot cancel setup.
 
-export type WorkspaceSetupStatus = {
-  state: 'idle' | 'running' | 'ready' | 'failed';
-  path?: string;
-  error?: string;
-};
+let setupStatusState: DevSetupStatus = { state: 'idle' };
+let setupInFlight: Promise<DevSetupWorkspaceResult> | null = null;
 
-let setupStatusState: WorkspaceSetupStatus = { state: 'idle' };
-let setupInFlight: Promise<{ ok: true; path: string } | { ok: false; error: string }> | null = null;
-
-export async function workspaceSetupStatus(): Promise<WorkspaceSetupStatus> {
+export async function workspaceSetupStatus(): Promise<DevSetupStatus> {
   // Memory is lost on restart; a finished copy on disk is ready, or it is downloaded again.
   if (setupStatusState.state !== 'idle') return setupStatusState;
   const found = await findManagedWorkspace();
@@ -629,14 +625,32 @@ function freeWorkspacePath(): string {
   throw new Error('Too many development workspaces already exist in YouCoded/Development.');
 }
 
+/**
+ * Git, Node and a bash, BEFORE the 1 GB download. A Windows computer may have none, and its Git does not
+ * put bash on PATH (a bare `bash` there is WSL's). Returns the bash to run setup.sh with.
+ */
+async function readySetupTools(): Promise<string> {
+  if (!(await detectGit()).installed) {
+    const git = await installGit();
+    if (!git.success) throw new Error(`Git is needed and couldn't be installed: ${git.error}`);
+  }
+  const noNode = await nodeRefusal('to set up YouCoded’s code');
+  if (noNode) throw new Error(noNode);
+  // Looked up now, not the remembered answer: Git may have been installed a moment ago.
+  const shell = detectShell();
+  if (!shell.label.startsWith('bash')) throw new Error('Git Bash was not found, and setup needs it.');
+  return shell.cmd;
+}
+
 export function setupManagedWorkspace(
   registerFolder: (absPath: string) => void,
-): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+): Promise<DevSetupWorkspaceResult> {
   // A second press joins the first run.
   if (setupInFlight) return setupInFlight;
   setupInFlight = (async () => {
     setupStatusState = { state: 'running' };
     let target = '';
+    let step: DevSetupStep = 'tools';
     // An exit code says nothing; keep the output tail to show the user.
     const output: string[] = [];
     const keep = (line: string) => { output.push(line); if (output.length > 40) output.shift(); };
@@ -652,10 +666,13 @@ export function setupManagedWorkspace(
         setupStatusState = { state: 'ready', path: existing };
         return { ok: true as const, path: existing };
       }
+      const bash = await readySetupTools();
+      step = 'download';
       target = freeWorkspacePath();
       fs.mkdirSync(path.dirname(target), { recursive: true });
       await runStreamed('git', ['clone', '--depth', '50', WORKSPACE_REPO, target], keep);
-      await runStreamed('bash', ['setup.sh'], keep, { cwd: target });
+      step = 'setup';
+      await runStreamed(bash, ['setup.sh'], keep, { cwd: target });
       registerFolder(target);
       setupStatusState = { state: 'ready', path: target };
       return { ok: true as const, path: target };
@@ -667,8 +684,8 @@ export function setupManagedWorkspace(
         try { fs.rmSync(target, { recursive: true, force: true }); }
         catch { /* a tree we cannot remove is not worth failing the report over */ }
       }
-      setupStatusState = { state: 'failed', error };
-      return { ok: false as const, error };
+      setupStatusState = { state: 'failed', error, step };
+      return { ok: false as const, error, step };
     } finally {
       setupInFlight = null;
     }
