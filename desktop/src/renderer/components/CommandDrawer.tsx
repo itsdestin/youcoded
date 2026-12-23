@@ -512,7 +512,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
               {/* Nothing to list. Three reasons, told apart in plain words —
                   before P-9 #3 all three showed one dashed "Add skills" card
                   hugging the left edge, which read as a broken grid. */}
-              {addSkillsIn === null && (
+              {addSkillsIn === null && !(loadError && drawerSkills.length > 0) && (
                 drawerSkills.length === 0 && loadError ? (
                   // Before the empty case: drawerSkills is [] on a failed load too, which must offer Retry, never
                   // "No skills installed yet." mx-2 mt-3 matches the skill sections' px-2 pt-3.
