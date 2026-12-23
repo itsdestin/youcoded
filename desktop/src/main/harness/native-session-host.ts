@@ -179,6 +179,9 @@ export interface LiveEntry {
   // Messages sent while a turn ran, oldest first; dropped with the entry. `modelAttachments` are the resized copies
   // the model reads: dropping them would resend the oversized original.
   queue: { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; ready?: boolean; /** when it was queued (ms), for the strip */ at?: number }[];
+  /** The last reply failed, so waiting messages stay in the strip: sent now they would fail the same way. Lifted by
+   *  a reply that finishes, or by the person (Try again, a new message, Send now). */
+  queueHeld?: boolean;
   // True from dispatch until the last queued turn ends.
   inFlight: boolean;
   // Manual compaction is not a turn but owns the abort controller, so send() must refuse rather than drop.
@@ -885,6 +888,8 @@ export class NativeSessionHost extends EventEmitter {
     session.on('remember-rule', (rule: PermissionRule) => this.rememberRule(sessionId, cwd, rule));
     session.on('tools-refused', () => this.republishWindow(sessionId, entry));
     session.on('transcript-event', (event: TranscriptEvent) => {
+      if (event.type === 'session-error') entry.queueHeld = true;
+      else if (event.type === 'turn-complete') entry.queueHeld = false;
       // Counted at the injection itself, as proof it happened.
       if (event.type === 'user-message' && event.data.injected) entry.noticeReceipts = (entry.noticeReceipts ?? 0) + 1;
       if (event.type === 'user-message' && event.data.injected === 'specialist-report') {
@@ -1407,12 +1412,14 @@ export class NativeSessionHost extends EventEmitter {
     if (entry.quiescing) return { status: 'failed', reason: 'not-live' };
     // A summary has no queue drainer, so a message accepted now would be lost.
     if (entry.compacting) return { status: 'failed', reason: 'compacting' };
-    if (entry.inFlight) {
+    // Behind the held messages, never ahead of them.
+    if (entry.inFlight || (entry.queueHeld && entry.queue.length > 0)) {
       if (entry.queue.length >= SEND_QUEUE_LIMIT) return { status: 'failed', reason: 'queue-full' };
       const queueId = randomUUID();
       // The head stays unready until the IPC reply has had a macrotask to flush.
       const queued = { id: queueId, text, attachments, ...(modelAttachments ? { modelAttachments } : {}), ready: false, at: Date.now() };
       entry.queue.push(queued);
+      if (!entry.inFlight) entry.queueHeld = false;
       this.announceQueue(sessionId); // every screen shows it, not only the sender's
       setImmediate(() => {
         queued.ready = true;
@@ -1460,7 +1467,9 @@ export class NativeSessionHost extends EventEmitter {
     item.ready = true; // its IPC ack flushed long before a button could be pressed
     entry.queue.unshift(item);
     this.announceQueue(sessionId); // "send now" moves it to the front
+    entry.queueHeld = false;
     this.interrupt(sessionId);
+    this.kickReadyQueue(sessionId, entry); // idle when the queue was held: no running turn will drain it
     return true;
   }
 
@@ -1469,7 +1478,7 @@ export class NativeSessionHost extends EventEmitter {
     { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore: () => void } | undefined {
     const entry = this.live.get(sessionId);
     if (!entry || !this.entryReady(entry) || entry.session !== session || entry.parentSessionId || !entry.inFlight ||
-        entry.quiescing || entry.compacting || entry.queue[0]?.ready === false) return;
+        entry.quiescing || entry.compacting || entry.queueHeld || entry.queue[0]?.ready === false) return;
     const item = entry.queue.shift();
     if (!item) return;
     this.announceQueue(sessionId);
@@ -1481,13 +1490,14 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Never bypasses an unready head. */
   private kickReadyQueue(sessionId: string, entry: LiveEntry): void {
-    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || !entry.queue[0] || entry.queue[0].ready === false) return;
+    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || entry.queueHeld || !entry.queue[0] || entry.queue[0].ready === false) return;
     this.startTurns(sessionId, entry, IDLE_PASS);
   }
 
   /** The only way a turn starts. `inFlight` is claimed at once, so a send in the same tick queues. Dispatch waits one
    *  macrotask so the IPC reply beats the turn's first event (else a duplicate bubble); a Stop in that gap is lost. */
   private startTurns(sessionId: string, entry: LiveEntry, first: SendUnit | (() => Promise<void>)): void {
+    if (first !== IDLE_PASS) entry.queueHeld = false;
     entry.inFlight = true;
     entry.running = new Promise<void>((resolve) => {
       setImmediate(() => { void this.runTurns(sessionId, entry, first).then(resolve, resolve); });
@@ -1529,7 +1539,7 @@ export class NativeSessionHost extends EventEmitter {
             if (this.live.get(sessionId) !== entry) return;
           }
           // An unready head blocks; its readiness restarts the pass.
-          next = entry.quiescing || entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
+          next = entry.quiescing || entry.queueHeld || entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
           if (next !== undefined) this.announceQueue(sessionId); // it is being sent now, no longer waiting
         }
         // Stop parks reports, never submitted messages.
@@ -1538,7 +1548,7 @@ export class NativeSessionHost extends EventEmitter {
         if (this.live.get(sessionId) !== entry || entry.quiescing) return;
         // Revisit only for new arrivals, so a failing report cannot spin.
         if (!entry.holdDeliveries && entry.deliveryVersion !== drainedVersion) continue;
-        next = entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
+        next = entry.queueHeld || entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
         if (next === undefined) break;
         this.announceQueue(sessionId);
       }
@@ -1556,7 +1566,7 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down: nothing may append after the flush.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // A refused request must not publish start/end, which would cancel the real one on other screens.
-    if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
+    if (entry.inFlight || entry.compacting || this.aboutToSend(entry)) return { ok: false, reason: 'turn-in-flight' };
     // Claimed before any await, so a simultaneous send is refused.
     entry.compacting = true;
     // So quiesce() can wait for a summary like a turn.
@@ -1597,7 +1607,7 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // A summary owns the history.
-    if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
+    if (entry.inFlight || entry.compacting || this.aboutToSend(entry)) return { ok: false, reason: 'turn-in-flight' };
     const result = entry.session.clearHistory();
     if (result.ok) this.history.publish(sessionId, entry, 'clear');
     return result;
@@ -1878,7 +1888,12 @@ export class NativeSessionHost extends EventEmitter {
     const entry = this.live.get(sessionId);
     if (!entry) return false;
     // A summary counts as busy.
-    return !entry.inFlight && !entry.compacting && entry.queue.length === 0;
+    return !entry.inFlight && !entry.compacting && !this.aboutToSend(entry);
+  }
+
+  /** Messages that will go out by themselves; held ones will not. */
+  private aboutToSend(entry: LiveEntry): boolean {
+    return entry.queue.length > 0 && !entry.queueHeld;
   }
 
   /** Waits for pending appends. */

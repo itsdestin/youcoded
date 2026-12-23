@@ -2208,6 +2208,42 @@ describe('NativeSessionHost', () => {
     });
     afterEach(async () => { await host.destroyAll(); });
 
+    it('after a failed reply the waiting messages stay, then go behind Try again or ahead of the next message', async () => {
+      let failing = true;
+      const flaky = async () => new MockLanguageModelV4({ doStream: async () => {
+        await new Promise((r) => setTimeout(r, 15));
+        if (failing) throw new Error('boom');
+        return { stream: simulateReadableStream({ chunks: CHUNKS }) };
+      } }) as any;
+      for (const release of ['continue', 'new message'] as const) {
+        failing = true;
+        const h = new NativeSessionHost(new SessionStore(new NativeHome(root)), flaky, NO_CONTEXT, async () => null, async () => null);
+        const sid = `held-${release.length}`;
+        await h.create({ sessionId: sid, cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+        const sent: string[] = [];
+        let failed = 0;
+        h.on('transcript-event', (e: any) => {
+          if (e.type === 'user-message') sent.push(e.data.text);
+          if (e.type === 'session-error') failed++;
+        });
+        h.send(sid, 'first');
+        h.send(sid, 'waiting');
+        await vi.waitFor(() => expect(failed).toBe(1));
+        await new Promise((r) => setTimeout(r, 40));
+        expect(sent).toEqual(['first']);
+        expect(h.queuedMessagesFor(sid).map((q) => q.content)).toEqual(['waiting']);
+        expect(h.isIdle(sid)).toBe(true);
+        failing = false;
+        if (release === 'continue') expect(h.continueTurn(sid)).toBe(true);
+        else expect(h.send(sid, 'newer').status).toBe('queued');
+        const expected = release === 'continue' ? ['first', 'waiting'] : ['first', 'waiting', 'newer'];
+        await vi.waitFor(() => expect(sent).toEqual(expected));
+        await vi.waitFor(() => expect(h.isIdle(sid)).toBe(true));
+        expect(h.queuedMessagesFor(sid)).toEqual([]);
+        await h.destroyAll();
+      }
+    });
+
     it('send to an unknown session returns failed/not-live', () => {
       expect(host.send('ghost', 'x')).toEqual({ status: 'failed', reason: 'not-live' });
     });
@@ -2720,9 +2756,12 @@ describe('NativeSessionHost', () => {
       const r2 = errHost.send('e-1', 'after-error');
       expect(r1).toEqual({ status: 'sent' });
       expect(r2.status).toBe('queued'); // queueId is a fresh randomUUID — not asserted verbatim here
-      await waitForTurnComplete(errHost, 1); // 'after-error' produced a turn-complete despite turn 1 erroring
-      expect(types).toContain('session-error'); // turn 1 (doomed) errored, not stranded the queue
-      expect(types).toContain('turn-complete');  // turn 2 (after-error) still ran and completed
+      await vi.waitFor(() => expect(types).toContain('session-error'));
+      await vi.waitFor(() => expect(errHost.isIdle('e-1')).toBe(true));
+      expect(errHost.queuedMessagesFor('e-1')).toHaveLength(1); // held, not thrown at the same failure
+      errHost.send('e-1', 'and this');
+      await waitForTurnComplete(errHost, 1); // the pass was not stranded: the held message still runs
+      await vi.waitFor(() => expect(errHost.queuedMessagesFor('e-1')).toEqual([]));
       await errHost.destroyAll();
     });
 
