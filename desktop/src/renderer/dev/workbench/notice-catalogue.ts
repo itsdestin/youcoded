@@ -134,7 +134,7 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
  },
  {
   "id": "not-in-native-runtime",
-  "text": "/doctor isn't available in YouCoded-runtime sessions yet.",
+  "text": "/doctor only works in Claude Code chats.",
   "button": null,
   "strip": {
    "tone": "warn",
@@ -150,7 +150,7 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
  },
  {
   "id": "skill-cant-start-native",
-  "text": "That skill can't be started from here in a YouCoded-runtime session yet.",
+  "text": "That skill can't be started from here in this chat yet.",
   "button": null,
   "strip": {
    "tone": "warn",
@@ -271,7 +271,7 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
  },
  {
   "id": "skill-not-a-skill",
-  "text": "That isn't an installed skill, and it isn't a command YouCoded-runtime sessions support yet. Browse the marketplace to install skills.",
+  "text": "That isn't an installed skill, or it only works in Claude Code chats. Browse the marketplace to install skills.",
   "button": null,
   "strip": {
    "tone": "warn",
