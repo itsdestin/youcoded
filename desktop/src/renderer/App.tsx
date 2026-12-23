@@ -2554,11 +2554,13 @@ function AppInner() {
                       disabled={welcomeForm.createBlocked}
                       variant={welcomeForm.willSkip ? 'danger' : 'primary'}
                       size="lg"
-                      // One line: beside Cancel in this narrow card the label broke in two. The longer red label cannot
-                      // fit, so it may still wrap rather than leave the card.
-                      className={`flex-1 py-1.5 px-2${welcomeForm.willSkip ? '' : ' whitespace-nowrap'}`}
+                      className="flex-1 py-1.5"
                     >
-                      {welcomeForm.willSkip ? 'Create (dangerous)' : firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}
+                      {welcomeForm.willSkip ? 'Create (dangerous)' : (
+                        // One line: beside Cancel in this narrow card the label broke in two. It borrows from the
+                        // button's padding; the longer red label cannot fit, so it may still wrap.
+                        <span className="-mx-2 whitespace-nowrap">{firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}</span>
+                      )}
                     </Button>
                   </div>
                 </div>
