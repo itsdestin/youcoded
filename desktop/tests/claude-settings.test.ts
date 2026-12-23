@@ -56,6 +56,14 @@ describe('readSettings', () => {
 });
 
 describe('mutateSettings', () => {
+  it('merges into a file saved with a byte-order mark instead of calling it corrupt', async () => {
+    write('\uFEFF{"env":{"A":"1"}}');
+    expect(await readSettings()).toEqual({ env: { A: '1' } });
+    const r = await mutateSettings((s) => { s.x = 1; });
+    expect(r).toEqual({ written: true });
+    expect(JSON.parse(fs.readFileSync(settingsPath(), 'utf8'))).toEqual({ env: { A: '1' }, x: 1 });
+  });
+
   it('creates the file when absent', async () => {
     const r = await mutateSettings((s) => { s.x = 1; });
     expect(r).toEqual({ written: true });
