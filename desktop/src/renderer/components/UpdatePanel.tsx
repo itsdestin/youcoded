@@ -5,12 +5,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { UpdateInstallProgressEvent, UpdateLaunchResult } from '../../shared/update-install-types';
 import { createPortal } from 'react-dom';
 import MarkdownContent from './MarkdownContent';
-import { Button, Callout, CARD_LEVEL_1, Dialog, ErrorState, FieldError, LoadingState, ProgressBar, SectionLabel } from './ui';
+import { Button, CARD_LEVEL_1, Dialog, ErrorState, FieldError, LoadingState, ProgressBar, SectionLabel } from './ui';
 import BrailleSpinner from './BrailleSpinner';
 import { BugReportPopup } from './development/BugReportPopup';
 import { BetaChannelRow, useAutoInstall } from './BetaChannelToggle';
 import { plainMessage, stripInvokeWrapper } from '../utils/ipc-error';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
+import { featureWorks } from '../feature-gate';
 import { copyText } from './context-menu/clipboard';
 import { announceFailed } from '../utils/announce';
 import { useOfficeAlerts } from './office/office-store';
@@ -107,6 +108,10 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
   // The subtitle follows the auto-install switch.
   const [autoInstall] = useAutoInstall();
 
+  // A browser or paired phone is refused the notes, the download and the restart.
+  const here = featureWorks('app-update') || featureWorks('whats-new');
+  const [attempt, setAttempt] = useState(0);
+
   // Escape to close.
   useEffect(() => {
     if (!open) return;
@@ -117,14 +122,14 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
 
   // Force a refresh only when an update is waiting; else the cache self-invalidates by version.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !here) return;
     setLoading(true);
     window.claude.update
       .changelog({ forceRefresh: updateStatus.update_available })
       .then((res: ChangelogData) => setData(res))
       .catch(() => setData({ markdown: null, entries: [], fromCache: false, error: true }))
       .finally(() => setLoading(false));
-  }, [open, updateStatus.update_available]);
+  }, [open, here, updateStatus.update_available, attempt]);
 
   // ── Install state machine ────────────────────────────────────────────────
   type InstallState =
@@ -239,7 +244,7 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
   // On open, show a cached finished download or a running job. Only from `idle`, so a
   // user-started download is not overwritten.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !here) return;
     if (!updateStatus.update_available) return;
     let cancelled = false;
     (async () => {
@@ -263,7 +268,7 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
         : prev);
     })();
     return () => { cancelled = true; };
-  }, [open, updateStatus.update_available, updateStatus.latest]);
+  }, [open, here, updateStatus.update_available, updateStatus.latest]);
 
   // A download nobody here was waiting on arrives as `downloaded` in the status.
   useEffect(() => {
@@ -377,14 +382,30 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
 
   // Body: update waiting → newer entries (newest one if the changelog lags); else everything.
   let body: React.ReactNode;
-  if (data?.error || (!loading && data !== null && !data.markdown && !data.entries?.length)) {
-    // A problem is the one tinted box with its button inside.
+  // Offline, a waiting update gets the saved notes back: if they stop at the installed version they
+  // are not the update's notes.
+  const stale = updateStatus.update_available && data?.fromCache
+    && data.entries.findIndex(e => e.version === updateStatus.current) <= 0;
+  if (!here) {
     body = (
-      <Callout tone="danger" actions={<Button size="sm" variant="secondary" onClick={handleOpenOnGithub}>Open on GitHub</Button>}>
-        Couldn't load the release notes.
-      </Callout>
+      <div className={`${CARD_LEVEL_1} p-3 space-y-2 text-sm text-fg`}>
+        {updateStatus.update_available ? <p>Update YouCoded on the computer itself.</p> : (
+          <>
+            <p>Release notes are on GitHub.</p>
+            <Button size="sm" variant="secondary" onClick={handleOpenOnGithub}>Open on GitHub</Button>
+          </>
+        )}
+      </div>
     );
-  } else if (loading || !data) {
+  } else if (loading) {
+    body = <LoadingState what="changelog" />;
+  } else if (data?.error || stale || (data !== null && !data.markdown && !data.entries?.length)) {
+    body = (
+      <ErrorState mode="recoverable" message="Couldn't load the release notes."
+        onRetry={() => setAttempt(n => n + 1)}
+        moreActions={[{ label: 'Open on GitHub', onClick: handleOpenOnGithub }]} />
+    );
+  } else if (!data) {
     body = <LoadingState what="changelog" />;
   } else if (updateStatus.update_available || data.entries.length > 0) {
     // Parsed entries (the raw file is only a fallback: no version headings). Filter by POSITION,
@@ -444,7 +465,7 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
               : 'Downloaded. Restart when you are ready.')
           : undefined}
         // Footer slot keeps Update in view while notes fade under it.
-        footer={updateStatus.update_available && updateStatus.managed_by_other_package ? (
+        footer={!here ? undefined : updateStatus.update_available && updateStatus.managed_by_other_package ? (
           // Packaged elsewhere: the official download would conflict, so no button. Not an error.
           <div className={`${CARD_LEVEL_1} p-3 text-sm text-fg`} role="status">
             This copy of YouCoded was installed from another package, so it can't update itself. Update it with your package manager.
