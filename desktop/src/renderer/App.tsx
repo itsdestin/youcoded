@@ -147,7 +147,7 @@ import { getCapabilities, getPlatform, isRemoteMode, onConnectionModeChange } fr
 import { phoneTerminalLayout } from './device';
 import { NO_FOLDER_CWD } from '../shared/no-folder';
 import { deferredScreen } from './components/deferred-screen';
-import { markScreensReady, useScreensReady, useScreensReadyAfterFirstScreen } from './state/screens-ready';
+import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
 import FloatingNotices from './components/FloatingNotices';
 import { showRoutineToast, showNeedsYou, closeNeedsYou } from './state/floating-notices';
@@ -335,7 +335,6 @@ function AppInner() {
   // Has the list of open sessions arrived from this computer at least once? The welcome screen
   // must not call anyone a first-time user before it has — see first-run-screen.ts.
   const [sessionListLoaded, setSessionListLoaded] = useSessionListLoaded(sessionId, isRemoteMode()); // also saves which chat this window is on (desktop-place.ts)
-  useScreensReadyAfterFirstScreen(!isRemoteMode(), sessionListLoaded);
   // Past conversations to resume: true / false / null = unknown (not asked, or the question
   // failed — which over remote access happens on every dropped connection).
   const [hasResumable, setHasResumable] = useState<boolean | null>(null);
@@ -397,9 +396,9 @@ function AppInner() {
   } = places;
   const screensReady = useScreensReady();
   useEffect(() => {
-    // A phone browser waits for its conversation to be drawn (remote-shim reportFill), or 10 s if that never reports.
-    // The computer and the Android app read these screens from disk: useScreensReadyAfterFirstScreen below.
-    if (!isRemoteMode()) return;
+    // The computer and the Android app read these screens from disk: at once. A phone browser waits for its conversation
+    // to be drawn (remote-shim reportFill), or 10 s if that never reports.
+    if (!isRemoteMode()) { markScreensReady(); return; }
     const t = setTimeout(markScreensReady, 10_000);
     return () => clearTimeout(t);
   }, []);
