@@ -14,7 +14,7 @@ import BrailleSpinner from './BrailleSpinner';
 import { PlanWindows, type PlanUsage } from './plan-windows';
 import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
 import { getCapabilities } from '../platform';
-import { startSignIn, cancelSignIn, markSignedIn, resetSignIn, forgetSignInTrouble, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
+import { startSignIn, cancelSignIn, releaseSignIn, useSignInReleased, markSignedIn, resetSignIn, forgetSignInTrouble, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
 import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 
@@ -315,8 +315,14 @@ export function ChatGptBlock() {
   useEffect(() => { if (!supported) return; void refresh(); }, [refresh, supported, signInPhase]);
 
   // Main's round starts a moment after the press, so the shared phase counts too.
-  const waiting = status?.state === 'waiting'
-    || ((signInPhase === 'checking' || signInPhase === 'waiting') && status?.state !== 'signed-in' && status?.state !== 'blocked');
+  const released = useSignInReleased('chatgpt');
+  const roundOpen = status?.state === 'waiting';
+  const waiting = !released && (roundOpen
+    || ((signInPhase === 'checking' || signInPhase === 'waiting') && status?.state !== 'signed-in' && status?.state !== 'blocked'));
+  // What the card draws: a round the person came back from reads as not signed in.
+  const view: ChatGptAccountStatus | null = released && roundOpen ? { state: 'signed-out' } : status;
+  // It can still finish in the browser; then the chat's card hears of it too.
+  useEffect(() => { if (released && status?.state === 'signed-in') markSignedIn('chatgpt'); }, [released, status?.state]);
 
   // A state change alters which provider rows exist; drop the cached copy
   // (hooks/use-provider-type.ts) so new sessions get plan chips. First read skipped.
@@ -329,13 +335,14 @@ export function ChatGptBlock() {
 
   // Poll while the browser is open: nothing else reports completion.
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting && !roundOpen) return;
     const t = setInterval(() => { void refresh(); }, 1000);
     return () => clearInterval(t);
-  }, [waiting, refresh]);
+  }, [waiting, roundOpen, refresh]);
 
-  // Backing out in the browser sends nothing, so on return to the app cancel a sign-in that
-  // hasn't landed. The 8s floor and 2.5s grace protect a quick alt-tab.
+  // Backing out in the browser sends nothing, so on return to the app stop waiting on a sign-in that
+  // hasn't landed. Not cancelled: the person may only have come to fetch a password or a code, and
+  // cancelling closes the browser's way back. The 8s floor and 2.5s grace protect a quick alt-tab.
   useEffect(() => {
     if (!waiting) return;
     const since = Date.now();
@@ -346,8 +353,8 @@ export function ChatGptBlock() {
       grace = setTimeout(async () => {
         try {
           const now = await chatGptApi().status();
-          // The store's cancel, or the chat's card would keep spinning.
-          if (now.state === 'waiting') cancelSignIn('chatgpt');
+          // The shared store's, or the chat's card would keep spinning.
+          if (now.state === 'waiting') releaseSignIn('chatgpt');
         } catch { /* the 1s poll shows the truth */ }
         void refresh();
       }, 2500);
@@ -383,24 +390,24 @@ export function ChatGptBlock() {
   let line: React.ReactNode = 'Checking…';
   let detail: { text: React.ReactNode; tone?: 'muted' | 'bad' } | null = null;
   // The official sign-in route can't read plan name or usage.
-  const official = status?.state === 'signed-in' && status.route === 'official';
-  if (status?.state === 'signed-in') {
+  const official = view?.state === 'signed-in' && view.route === 'official';
+  if (view?.state === 'signed-in') {
     // Email and plan on separate lines: together they wrap beside the button.
-    line = `Signed in as ${status.email}`;
+    line = `Signed in as ${view.email}`;
     // Official route: no plan line and nothing in its place.
-    detail = official ? null : { text: chatGptPlanLabel(status.plan) };
-  } else if (status?.state === 'blocked') {
+    detail = official ? null : { text: chatGptPlanLabel(view.plan) };
+  } else if (view?.state === 'blocked') {
     // OpenAI's words verbatim.
-    line = `Signed in as ${status.email}`;
-    detail = { text: status.reason, tone: 'bad' };
-  } else if (status?.state === 'signed-out' && status.expired) {
+    line = `Signed in as ${view.email}`;
+    detail = { text: view.reason, tone: 'bad' };
+  } else if (view?.state === 'signed-out' && view.expired) {
     // Refused renewal reads as expired, not never signed in.
     line = 'Sign-in expired';
-  } else if (status?.state === 'signed-out' && status.reauth) {
+  } else if (view?.state === 'signed-out' && view.reauth) {
     // A sign-in made the old way is asked for once more.
     line = 'Sign in again';
     detail = { text: 'ChatGPT sign-in has changed. Sign in once more to keep using your plan here.' };
-  } else if (status?.state === 'signed-out') {
+  } else if (view?.state === 'signed-out') {
     line = 'Not signed in';
     detail = { text: "Your plan's models, in YouCoded's assistant." };
   }
@@ -416,14 +423,14 @@ export function ChatGptBlock() {
     <Button variant="secondary" size="sm" onClick={() => cancelSignIn('chatgpt')}>
       Cancel
     </Button>
-  ) : status?.state === 'signed-in' || status?.state === 'blocked' ? (
+  ) : view?.state === 'signed-in' || view?.state === 'blocked' ? (
     <Button variant="secondary" size="sm" disabled={busy}
       onClick={() => void run(() => chatGptApi().signOut(), 'Could not sign out.')}>
       Sign out
     </Button>
-  ) : canSignIn && !(status?.state === 'signed-out' && status.expired) && signInPhase === 'idle' ? (
+  ) : canSignIn && !(view?.state === 'signed-out' && view.expired) && signInPhase === 'idle' ? (
     // The shared flow checks the connection before opening the browser.
-    <Button size="sm" disabled={busy || !status} onClick={() => void startSignIn('chatgpt')}>
+    <Button size="sm" disabled={busy || !view} onClick={() => void startSignIn('chatgpt')}>
       Sign in with ChatGPT
     </Button>
   ) : null;
@@ -470,17 +477,17 @@ export function ChatGptBlock() {
         }}
         status={line}
         // Blocked: reason and Sign out in one danger box.
-        detail={note ? { text: note, tone: 'bad' } : status?.state === 'blocked' ? null : detail}
+        detail={note ? { text: note, tone: 'bad' } : view?.state === 'blocked' ? null : detail}
         // No button inside the box (it doubled its height); Sign out stays at the top.
-        notice={status?.state === 'blocked' && !note ? { tone: 'danger', text: status.reason }
-          : signInNotice('chatgpt', signIn, status?.state === 'signed-out' && status.expired === true, canSignIn, 'Your ChatGPT sign-in has expired.')
-            ?? (status?.state === 'signed-out' && !canSignIn ? { tone: 'warning', text: 'To connect ChatGPT, sign in on the host device.' } : null)}
+        notice={view?.state === 'blocked' && !note ? { tone: 'danger', text: view.reason }
+          : signInNotice('chatgpt', signIn, view?.state === 'signed-out' && view.expired === true, canSignIn, 'Your ChatGPT sign-in has expired.')
+            ?? (view?.state === 'signed-out' && !canSignIn ? { tone: 'warning', text: 'To connect ChatGPT, sign in on the host device.' } : null)}
         // My account stays; Manage usage lives only on the limit message.
-        account={status?.state === 'signed-in' || status?.state === 'blocked' ? 'https://chatgpt.com/#settings/Account' : undefined}
+        account={view?.state === 'signed-in' || view?.state === 'blocked' ? 'https://chatgpt.com/#settings/Account' : undefined}
         action={action}
       >
         {/* No bars on the official route; an empty component would leave a blank strip. */}
-        {status?.state === 'signed-in' && !official && <PlanWindows usage={status.usage} />}
+        {view?.state === 'signed-in' && !official && <PlanWindows usage={view.usage} />}
       </ProviderRow>
     </>
   );

@@ -68,6 +68,39 @@ describe('the ChatGPT card after signing out', () => {
   });
 });
 
+describe('coming back to the app during a ChatGPT sign-in', () => {
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const goAndComeBack = async () => {
+    render(<ChatGptBlock />);
+    await tick(0);
+    status = { state: 'waiting' }; // main's round, open from here on
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with ChatGPT' }));
+    await tick(9000);
+    fireEvent.focus(window);
+    await tick(3000);
+  };
+
+  it('offers Sign in again without ending the round, and shows a late finish', async () => {
+    await goAndComeBack();
+    expect(chatgpt.cancelSignIn).not.toHaveBeenCalled();
+    expect(screen.queryByText('Waiting for the browser…')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in with ChatGPT' })).toBeInTheDocument();
+    status = { state: 'signed-in', email: 'a@example.com', plan: 'plus' };
+    await tick(2000);
+    expect(screen.getByText('Signed in as a@example.com')).toBeInTheDocument();
+  });
+
+  it('pressing Sign in again goes back to the same round', async () => {
+    await goAndComeBack();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with ChatGPT' }));
+    await tick(100);
+    expect(chatgpt.signIn).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Waiting for the browser…')).toBeInTheDocument();
+  });
+});
+
 const orRow = { id: 'openrouter', type: 'openrouter', label: 'OpenRouter', enabled: true, builtIn: true, hasKey: true, ready: true, connectedVia: 'key', health: { verdict: 'rejected' } };
 
 /** The Settings card with the chat's card for the same provider beside it. */
