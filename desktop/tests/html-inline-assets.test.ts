@@ -151,4 +151,12 @@ a{background:url(https://cdn.example/x.png)} b{background:url(data:image/png;bas
     await inlineLocalAssets(page, '/proj/site/index.html');
     expect(readBinary).toHaveBeenCalledTimes(40);
   });
+  it('does not copy one large picture into the page without end', async () => {
+    const css = Array.from({ length: 100 }, (_, i) => `.c${i}{background:url(sprite.png)}`).join('');
+    readBinary.mockImplementation(async (p: string) => ({ ok: true, base64: b64(p.endsWith('.css') ? css : 'P'.repeat(200_000)) }));
+    const out = await inlineLocalAssets(page, '/proj/site/index.html');
+    expect(out).toContain('.c0{background:url("data:image/png;base64,');
+    expect(out.length).toBeLessThan(10_000_000);
+    expect(out).toContain('.c99{background:url(sprite.png)}');
+  });
 });

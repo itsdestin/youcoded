@@ -32,6 +32,9 @@ const FONT_MIME: Record<string, string> = {
   woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
 };
 
+/** Every later url() of one file writes the whole file into the page again (a sprite sheet named by a hundred
+ *  rules), so past this many characters later uses stay as written. */
+const MAX_REPEAT_CHARS = 8_000_000;
 const extOfRef = (ref: string) => ref.split(/[?#]/)[0].split('.').pop()?.toLowerCase() ?? '';
 /** url(x), url('x') or url("x") in a stylesheet. */
 const CSS_URL = /url\(\s*(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^"'()\s]+))\s*\)/gi;
@@ -156,7 +159,7 @@ export async function inlineLocalAssets(html: string, htmlAbsPath: string, stopp
     await run(jobs);
 
     // Pictures and fonts the stylesheets name, known only now that they are read. Each file once.
-    const inCss = new Map<string, string>(); // file path → stand-in
+    const inCss = new Map<string, { standIn: string; size: number; used?: boolean }>(); // by file path
     const cssJobs: Array<() => Promise<void>> = [];
     const wanted = new Set<string>();
     /** The disk path and type behind one url(), or null when it is left as written. */
@@ -172,18 +175,21 @@ export async function inlineLocalAssets(html: string, htmlAbsPath: string, stopp
         cssJobs.push(async () => {
           const bytes = await fetchBytes(t.path);
           const uri = bytes && await toDataUri(bytes, t.mime);
-          if (uri) inCss.set(t.path, standIn(uri));
+          if (uri) inCss.set(t.path, { standIn: standIn(uri), size: uri.length });
         });
       }
     }
     await run(cssJobs);
+    let spare = MAX_REPEAT_CHARS;
     for (const sheet of sheets) {
       sheet.style.textContent = sheet.css.replace(CSS_URL, (whole, dq?: string, sq?: string, bare?: string) => {
         const ref = dq ?? sq ?? bare ?? '';
         const t = target(sheet.path, ref);
         const found = t && inCss.get(t.path);
+        if (!found || (found.used && (spare -= found.size) < 0)) return whole;
+        found.used = true;
         // The #name after an SVG file says which part of it to draw.
-        return found ? `url("${found}${ref.includes('#') ? ref.slice(ref.indexOf('#')) : ''}")` : whole;
+        return `url("${found.standIn}${ref.includes('#') ? ref.slice(ref.indexOf('#')) : ''}")`;
       });
     }
     if (stopped()) return html;
