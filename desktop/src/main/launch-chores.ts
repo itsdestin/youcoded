@@ -233,7 +233,7 @@ export function createLateFirstRun(o: {
   hasUsableProvider: () => Promise<boolean>;
   antigravitySignedInLastTime: () => Promise<boolean>;
   /** The app's one Claude sign-in reader: its cache saves the screens a second `claude auth status`. */
-  claudeAccount: Pick<ClaudeAccount, 'status'>;
+  claudeAccount: Pick<ClaudeAccount, 'status' | 'invalidate'>;
   /** Start now, so the check runs while the window loads instead of after it asks. */
   askNow?: boolean;
   /** Wires a reopened wizard's events to this side's screens. */
@@ -253,8 +253,13 @@ export function createLateFirstRun(o: {
           hasUsableProvider: o.hasUsableProvider,
           setupDownloadPending,
           antigravitySignedInLastTime: o.antigravitySignedInLastTime,
-          // Only a clear "signed in" is taken from the shared reader; anything else asks the longer way.
-          detectAuth: async () => (await o.claudeAccount.status()).state === 'signed-in' ? { installed: true } : detectAuth(),
+          // Only a clear "signed in" is taken from the shared reader; anything else is forgotten and asked the longer
+          // way, or a reopened wizard's sign-in would still read "signed out" in the model picker for a minute.
+          detectAuth: async () => {
+            if ((await o.claudeAccount.status()).state === 'signed-in') return { installed: true };
+            o.claudeAccount.invalidate();
+            return detectAuth();
+          },
         });
         if (usable) return { currentStep: 'COMPLETE' };
         log('WARN', o.side, 'Setup complete but auth missing — showing auth screen');

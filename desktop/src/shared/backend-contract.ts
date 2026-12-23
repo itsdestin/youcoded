@@ -80,6 +80,10 @@ export const IPC = {
   SKILLS_PUBLISH: 'skills:publish',
   SKILLS_GET_CURATED_DEFAULTS: 'skills:get-curated-defaults',
   SKILLS_GET_FEATURED: 'skills:get-featured',
+  SKILLS_UPDATES: 'skills:updates',
+  SKILLS_GET_LISTS: 'skills:get-lists',
+  SKILLS_SET_LIST: 'skills:set-list',
+  SKILLS_CREATE_OWN: 'skills:create-own',
   INTEGRATIONS_LIST: 'integrations:list',
   INTEGRATIONS_INSTALL: 'integrations:install',
   INTEGRATIONS_UNINSTALL: 'integrations:uninstall',
@@ -161,6 +165,7 @@ export const IPC = {
   SESSION_NAMING_TITLE: 'session-naming:title',   // (sessionId, fallback) -> { title, manual }
   SESSION_NAMING_RENAME: 'session-naming:rename', // (sessionId, title)
   SESSION_WORKFLOW_STOP: 'session:workflow-stop', // { sessionId, name? } -> WorkflowStopResult | { ok:false, reason:'busy'|'unreachable' }
+  SESSION_LIMIT_RESUME: 'session:limit-resume', // { sessionId, action: 'arm'|'cancel'|'continue' } -> { ok }
   SESSION_PEER_TITLES: 'session:peer-titles',     // () -> { [Claude Code's session code or uds address]: your title }
   SESSION_GET_META: 'session:get-meta', // (sessionId) → { tags, note, supported }
   // The per-install "open at last shutdown" list. Desktop-only: Android always answers []/{ok:true}.
@@ -995,6 +1000,8 @@ interface SessionBridge {
   peerTitles(): Promise<Record<string, string>>;
   /** Stops one running workflow by driving Claude Code's /workflows screen on the computer. */
   stopWorkflow(sessionId: string, name?: string): Promise<import('./workflow-stop-driver').WorkflowStopResult>;
+  /** "Continue when my limit resets": press, cancel, or send now once the reset was missed (main/limit-resume.ts). */
+  limitResume(sessionId: string, action: import('./session-live-types').LimitResumeAction): Promise<{ ok: boolean }>;
   /** Hand an open's pushes (`before` / `after`) to the same listeners a live push reaches. */
   play(pushes: Array<{ type: string; payload: unknown }>): void;
   /** The computer asks this screen to fill a conversation again (its first fill never completed). */

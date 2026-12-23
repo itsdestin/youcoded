@@ -3,7 +3,7 @@
 import { app, utilityProcess, webContents } from 'electron';
 import * as path from 'path';
 import type { TtsEvent } from '../../shared/tts-types';
-import { VoiceAssets } from './voice-assets';
+import { sharedVoiceAssets } from './voice-assets';
 import { pickRuntime, unsupportedReason as runtimeReason } from './voice-pin';
 import { basicFileSet, packFileSet, packMb, speechDataFileSet } from './tts-pin';
 import { BASIC_VOICE_DOWNLOAD_MB } from '../../shared/tts-types';
@@ -27,7 +27,7 @@ function unsupported(): string | null {
 export function getTtsService(): TtsService {
   if (service) return service;
   const userData = app.getPath('userData');
-  const assets = new VoiceAssets(userData);
+  const assets = sharedVoiceAssets(userData);
   const svc = new TtsService({
     sizeMb: BASIC_VOICE_DOWNLOAD_MB,
     fileSet: basicFileSet(userData),
