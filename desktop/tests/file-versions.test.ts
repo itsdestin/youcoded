@@ -224,6 +224,20 @@ describe('caps', () => {
     expect(await copies('c.txt')).toEqual(['ccc\n']);
   });
 
+  // Root can read a mode-000 file, and Windows has no such mode.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('does not delete a version whose record could not be read just now', async () => {
+    put('a.txt', 'one\n');
+    await rewrite('a.txt', 'two\n');
+    const base = path.join(userData, 'file-versions');
+    const dir = path.join(base, fs.readdirSync(base)[0]);
+    const record = path.join(dir, fs.readdirSync(dir).find((n) => n.endsWith('.json'))!);
+    fs.chmodSync(record, 0);
+    clock = Date.now() + 2 * 60 * 60 * 1000;
+    await store.pruneAll();
+    fs.chmodSync(record, 0o600);
+    expect(fs.readdirSync(dir).sort()).toHaveLength(2);
+  });
+
   it('follows a rename made in the app', async () => {
     put('a.txt', 'one\n');
     await rewrite('a.txt', 'two\n');
