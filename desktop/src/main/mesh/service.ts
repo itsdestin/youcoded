@@ -809,7 +809,7 @@ export class MeshService {
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
       this.#relay.on('ready', () => { this.#watchOpens?.wake(); this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(true); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
+      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); this.#side?.changed(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.roster, book: this.#book, takeoverMs: this.o.genTakeoverMs ?? 15_000 });
@@ -2687,6 +2687,11 @@ export class MeshService {
   onLogStart(cb: () => void): () => void { this.#logStartListeners.add(cb); return () => { this.#logStartListeners.delete(cb); }; }
   onRecordChange(cb: (key: string) => void): () => void { this.#recordListeners.add(cb); return () => { this.#recordListeners.delete(cb); }; }
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
+  /** The one name the chat has on every device, or null when it has none. */
+  async nameOfChat(chatId: string): Promise<{ title: string; renamed: boolean; at: number } | null> {
+    const row = this.#ctl ? await this.#ctl.row(chatId) : null;
+    return row?.title ? { title: row.title, renamed: row.titleSource === 'renamed', at: row.titleAt } : null;
+  }
   /** WHY (2026-12-17, names that did not sync): does the control log hold anything for this chat? A rename or flag of a chat nobody here knows must not invent log entries for it, so callers that only have an id ask first. */
   async knowsChat(chatId: string): Promise<boolean> { return !!this.#ctl && (await this.#ctl.row(chatId)).entryCount > 0; }
   /**

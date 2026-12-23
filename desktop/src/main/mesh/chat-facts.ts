@@ -29,6 +29,8 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
     if (r.deleted) continue;
     const sep = r.chatId.indexOf(':');
     if (sep < 1) continue;
+    // A new chat with no message yet: no device is named for it and no copy exists (only a setting of it has travelled). Its own device does not list it either; listed here it read "Another device (offline)".
+    if (!r.hostDevice && r.versions.length === 0 && r.state === 'ok') continue;
     // WHY the copy of the device the chat runs on, when it has one (review of live run 12): the row opens THAT copy, so its size and state must describe it, not the longest copy a device happens to hold. Every device picks the same version (the host's), so every device shows the same figures.
     const main = r.versions.find((v) => v.version === r.mainVersion) ?? r.versions.find((v) => v.writer === r.hostDevice) ?? r.versions[0];
     const isThis = r.hostDevice === d.self;

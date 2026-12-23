@@ -9,7 +9,8 @@ vi.setConfig({ testTimeout: 240_000 });
 import { cc } from './support/store/fixtures';
 import { ccProjectSlug } from '../../src/main/slug-encoding';
 import { checkShareable } from '../../src/main/mesh/files/share-guard';
-import type { FetchEvent } from '../../src/main/mesh/files/fetcher';
+import { ProjectFetcher, type FetchEvent } from '../../src/main/mesh/files/fetcher';
+import { MeshProject } from '../../src/main/mesh/files/project';
 import { serviceWorld } from './service-world';
 import { tmp } from './helpers';
 
@@ -272,6 +273,25 @@ describe('a copy in any state never changes the holder\'s own project', () => {
     for (const e of fs.readdirSync(homeB)) if (e.includes('.yc-copying-')) fs.rmSync(path.join(homeB, e), { recursive: true, force: true });
     const B2 = await reboot(A, homeB); void B2; await W.quiet(); await check('temp folder removed');
     expect(fs.existsSync(path.join(dest, 'a.txt')) ? fs.readdirSync(dest).includes('.youcoded') : true).toBe(true);
+  });
+
+  // WHY apart from the test below: the quit must land AFTER the download, while the copy is being checked and unpacked; left to timing that happens only on a busy machine
+  it('it quits while the downloaded copy is being checked: the next start finishes it', async () => {
+    const { A, homeB, B, chat, base, check, dest } = await holderWithSync();
+    let quit!: () => void; const quitting = new Promise<void>((r) => { quit = r; });
+    let stopped: Promise<void> | null = null;
+    const realSuspend = ProjectFetcher.prototype.suspendAll; const realAdopt = MeshProject.prototype.adoptWholeBundle;
+    const suspend = vi.spyOn(ProjectFetcher.prototype, 'suspendAll').mockImplementation(function (this: ProjectFetcher) { realSuspend.call(this); quit(); });
+    const adopt = vi.spyOn(MeshProject.prototype, 'adoptWholeBundle').mockImplementation(async function (this: MeshProject, ...args: Parameters<typeof realAdopt>) {
+      adopt.mockRestore(); stopped = W.stop('B'); await quitting; return realAdopt.apply(this, args);
+    });
+    const s = await settle(B.svc.fetchProject(chat), 'the start'); expect(s.ok).toBe(true);
+    await vi.waitFor(async () => { await W.quiet(); expect(stopped).not.toBeNull(); }, { timeout: 100_000, interval: 100 });
+    await stopped; suspend.mockRestore();
+    expect(fs.existsSync(dest)).toBe(false);
+    const B2 = await reboot(A, homeB);
+    await vi.waitFor(async () => { await W.quiet(); expect(fs.existsSync(path.join(dest, 'a.txt')) && B2.svc.projectShared(dest)).toBe(true); }, { timeout: 100_000, interval: 500 });
+    await check('stopped while checking, then resumed'); expect(treeOf(dest)).toEqual(base);
   });
 
   it('it quits while copying and starts again: the copy continues or ends, and the holder stays byte for byte the same; a placed copy equals it', async () => {
