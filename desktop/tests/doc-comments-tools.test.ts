@@ -14,6 +14,8 @@ import {
   AddCommentTool,
   MoveCommentTool,
 } from '../src/main/harness/tools/doc-comments-tools';
+import { parseToolArgs } from '../src/main/harness/tool-args';
+import type { NativeTool } from '../src/main/harness/tools/types';
 import type { ToolContext } from '../src/main/harness/tools/types';
 import { decidePermission } from '../src/main/harness/permission-engine';
 import { addComment, listComments } from '../src/main/doc-comments/doc-comments-store';
@@ -83,6 +85,27 @@ describe('per-tool execute against a plain-text sidecar target', () => {
     const result = await ReplyToCommentTool.execute({ path: 'docs/plan.md', commentId: 'c-does-not-exist', text: 'x' }, ctx);
     expect(result.isError).toBe(true);
     expect(result.text).toBe('ReplyToComment failed: comment-not-found');
+  });
+});
+
+describe('the comment id handed back as "id"', () => {
+  // ReadFileComments answers each comment's id as "id", and models pass it back under that name.
+  const cases: [NativeTool<any>, Record<string, unknown>][] = [
+    [ReplyToCommentTool, { text: 'ok' }],
+    [ResolveCommentTool, {}],
+    [ReopenCommentTool, {}],
+    [MoveCommentTool, { newSelector: CELL_SELECTOR }],
+  ];
+  it.each(cases)('%o accepts it as commentId', (tool, extra) => {
+    for (const input of [{ path: 'a.md', id: 'c-1', ...extra }, JSON.stringify({ path: 'a.md', id: 'c-1', ...extra })]) {
+      const parsed = parseToolArgs(tool, input);
+      expect(parsed.success).toBe(true);
+      expect(parsed.data).toEqual({ path: 'a.md', commentId: 'c-1', ...extra });
+    }
+  });
+
+  it('still refuses a call naming two different comments', () => {
+    expect(parseToolArgs(ResolveCommentTool, { path: 'a.md', commentId: 'c-1', id: 'c-2' }).success).toBe(false);
   });
 });
 
