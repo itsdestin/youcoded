@@ -28,6 +28,7 @@ import { queueChannels } from './queue';
 import { nativeChannels } from './native';
 import { permissionsChannels } from './permissions';
 import { specialistsChannels } from './specialists';
+import { linkedAgentsChannels } from './linked-agents';
 import { modelChannels } from './model';
 import { handoffChannels } from './handoff';
 import { providerChannels } from './provider';
@@ -43,6 +44,9 @@ import { projectChannels } from './project';
 import { chatsearchChannels } from './chatsearch';
 import { gitChannels } from './git';
 import { pagesChannels } from './pages';
+import { pageSharingChannels } from './page-sharing';
+import { wallChannels } from './wall';
+import { automationsChannels } from './automations';
 import { filesChannels } from './files';
 import { docCommentsChannels } from './doc-comments';
 import { appearanceChannels } from './appearance';
@@ -52,6 +56,7 @@ import { browserChannels } from './browser';
 import { mediaChannels } from './media';
 import { ttsChannels } from './tts';
 import { appChannels } from './app';
+import { alertChannels } from './alerts';
 import { shellChannels } from './shell';
 import { windowChannels } from './window';
 import { detachChannels } from './detach';
@@ -88,6 +93,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...nativeChannels,
   ...permissionsChannels,
   ...specialistsChannels,
+  ...linkedAgentsChannels,
   ...modelChannels,
   ...handoffChannels,
   ...providerChannels,
@@ -103,6 +109,9 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...chatsearchChannels,
   ...gitChannels,
   ...pagesChannels,
+  ...pageSharingChannels,
+  ...wallChannels,
+  ...automationsChannels,
   ...filesChannels,
   ...docCommentsChannels,
   ...appearanceChannels,
@@ -112,6 +121,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...mediaChannels,
   ...ttsChannels,
   ...appChannels,
+  ...alertChannels,
   ...shellChannels,
   ...windowChannels,
   ...detachChannels,

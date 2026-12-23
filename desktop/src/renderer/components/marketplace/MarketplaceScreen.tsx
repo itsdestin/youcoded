@@ -28,6 +28,7 @@ import { platformDisplayName } from "../../../shared/platform-display";
 import type { SkillEntry } from "../../../shared/types";
 import type { ThemeRegistryEntryWithStatus } from "../../../shared/theme-marketplace-types";
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import { useDrawnSlot } from '../pages/sharing/share-drawing-tray';
 
 import { IntegrationDetailOverlay, type IntegrationCardItem } from "./IntegrationDetailOverlay";
 import { announceFailed } from '../../utils/announce';
@@ -86,6 +87,8 @@ export default function MarketplaceScreen({
     return f;
   });
   const [detail, setDetail] = useState<DetailTarget | null>(null);
+  // Photo-only build: a DRAWN pages-sharing design can fill the area under the band. Always null in the real app (share-drawing-tray.ts).
+  const drawn = useDrawnSlot('marketplace');
   // Photo-only: `shoot` opens a tab, search or detail by name.
   useScreenOpen('marketplace/skills', () => setFilter({ ...emptyFilter(), type: 'plugin' }));
   useScreenOpen('marketplace/refresh-failed', () => { setFilter({ ...emptyFilter(), type: 'plugin' }); void mp.refresh(); });
@@ -348,6 +351,8 @@ export default function MarketplaceScreen({
     resetKey: filterKey,
     rootRef: scrollRef,
     active: mode === "discovery",
+    // This grid sits under the featured rows: 50 cards nobody could see were built on every open.
+    firstChunk: 8,
   });
   const searchReveal = useChunkedReveal(filtered, {
     resetKey: filterKey,
@@ -389,7 +394,8 @@ export default function MarketplaceScreen({
       />
       {/* NO .scroll-mask here (a listed exception in tests/scroll-mask.test.ts): a mask makes this a
           "backdrop root", and the frosted hero, filter bar and cards stop blurring the wallpaper. */}
-      <div ref={scrollRef} data-tab-push className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {drawn}
+      <div ref={scrollRef} data-tab-push className={`relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden${drawn ? ' hidden' : ''}`}>
       {/* Title and exit live in the band above; only this screen's own tools go here, sign-in first. */}
       <div className="flex items-center justify-between gap-2 px-3 sm:px-4 pt-3">
         <div className="flex items-center gap-2 min-w-0">

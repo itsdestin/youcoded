@@ -78,6 +78,15 @@ export const GH_ARCHIVE_SHA256: Record<string, string> = {
   'gh_2.103.3_macOS_amd64.zip': 'a2f86418f4350ae6e9ec60d5000bdf7665728436946a97fc27fe50e6ae752682',
   'gh_2.103.3_macOS_arm64.zip': 'd700207eae9ae98fe2b89535c2c087c07823d4628c56364695a5a07ef311c062',
 };
+// rclone (Google Drive backup) on Mac and Linux. Checked before unpacking; bump both together, from the
+// release's SHA256SUMS. scripts/security-watch.mjs reads RCLONE_VERSION.
+export const RCLONE_VERSION = '1.76.1';
+export const RCLONE_ARCHIVE_SHA256: Record<string, string> = {
+  'rclone-v1.76.1-linux-amd64.zip': '76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31',
+  'rclone-v1.76.1-linux-arm64.zip': '3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698',
+  'rclone-v1.76.1-osx-amd64.zip': 'e87e6578a46f1f4fc6c47f06cc998b738c6ef4499ead8409f1a85fef63386213',
+  'rclone-v1.76.1-osx-arm64.zip': 'f8a11796fca19cf93e8f2ea9975c63ce976b48975af3f3ccf734441479eac292',
+};
 const PATH_MARKER = '# Added by YouCoded first-run installer';
 
 /** Root for user-local tools (macOS: ~/Library/..., otherwise ~/.youcoded). */
@@ -178,7 +187,8 @@ async function installPortableGit(): Promise<void> {
 
 /** First match wins; `test` is the binary whose presence picks the row. */
 const LINUX_GIT_INSTALLERS: ReadonlyArray<{ test: string; args: string[]; manual: string }> = [
-  { test: '/usr/bin/apt-get', args: ['apt-get', 'install', '-y', 'git'], manual: 'sudo apt install git' },
+  // WHY the lock timeout: a new Ubuntu runs its own updates at first boot and would fail this at once.
+  { test: '/usr/bin/apt-get', args: ['apt-get', 'install', '-y', '-o', 'DPkg::Lock::Timeout=120', 'git'], manual: 'sudo apt install git' },
   { test: '/usr/bin/dnf', args: ['dnf', 'install', '-y', 'git'], manual: 'sudo dnf install git' },
   { test: '/usr/bin/pacman', args: ['pacman', '-S', '--noconfirm', '--needed', 'git'], manual: 'sudo pacman -S git' },
   { test: '/usr/bin/zypper', args: ['zypper', '--non-interactive', 'install', 'git'], manual: 'sudo zypper install git' },
@@ -368,7 +378,7 @@ export function buildRefreshedPath(
 
 /** Windows only: rebuild PATH from the registry so fresh installs are visible without a restart.
  *  execSync is safe here: fixed query strings, no user input. */
-function refreshPath(): void {
+export function refreshPath(): void {
   if (process.platform !== 'win32') return;
 
   try {
@@ -413,8 +423,22 @@ export function resolveCommand(cmd: string): string {
   return cmd;
 }
 
-// Follows redirects. Exported so tests can drive it with a fake connection.
-export function downloadFile(url: string, dest: string): Promise<void> {
+/** A dropped or stalled connection, or a server's passing 5xx, is tried again; a refusal or a full disk is not. */
+export async function downloadFile(url: string, dest: string, retryDelaysMs: readonly number[] = [1000, 3000]): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await downloadOnce(url, dest); }
+    catch (err) {
+      const e = err as NodeJS.ErrnoException;
+      const final = /^HTTP [1-4]|Too many redirects/.test(e.message) || ['ENOSPC', 'EACCES', 'EPERM', 'EROFS'].includes(e.code ?? '');
+      if (final || attempt >= retryDelaysMs.length) throw err;
+      log('WARN', 'prereq', 'Download failed, trying again', { url, attempt: attempt + 1, error: e.message });
+      await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+    }
+  }
+}
+
+// Follows redirects.
+function downloadOnce(url: string, dest: string): Promise<void> {
   // Give up if the connection goes quiet this long.
   const STALL_MS = 60_000;
   const MAX_REDIRECTS = 5;
@@ -817,6 +841,45 @@ export async function installGit(): Promise<{ success: boolean; error?: string }
   }
 }
 
+/** macOS + Linux only (Windows uses winget): the app's own copy, so no sudo and no Homebrew. */
+export async function installRcloneUserLocal(): Promise<{ success: boolean; error?: string; details?: string }> {
+  const failed = "Couldn't install the Google Drive tool.";
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'amd64' : process.arch;
+  const stem = `rclone-v${RCLONE_VERSION}-${process.platform === 'darwin' ? 'osx' : 'linux'}-${arch}`;
+  const expected = RCLONE_ARCHIVE_SHA256[`${stem}.zip`];
+  if (!expected) return { success: false, error: failed, details: `No download for this computer (${process.platform} ${process.arch}).` };
+  let scratch: string | null = null;
+  try {
+    scratch = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'youcoded-rclone-'));
+    const archive = path.join(scratch, `${stem}.zip`);
+    await downloadFile(`https://downloads.rclone.org/v${RCLONE_VERSION}/${stem}.zip`, archive);
+    if ((await sha256Hex(archive)) !== expected) {
+      return { success: false, error: "The download didn't match the expected file, so nothing was installed." };
+    }
+    // jszip, not `unzip`: not every Linux has it.
+    const JSZip = (await import('jszip')).default;
+    const entry = (await JSZip.loadAsync(await fs.promises.readFile(archive))).file(`${stem}/rclone`);
+    if (!entry) return { success: false, error: failed, details: `The download had no ${stem}/rclone.` };
+
+    const binDir = userLocalToolsBinDir();
+    await fs.promises.mkdir(binDir, { recursive: true });
+    // Run it under a temporary name first, so a half-written or unrunnable file is never left as `rclone`.
+    const partial = path.join(binDir, 'rclone.partial');
+    await fs.promises.writeFile(partial, await entry.async('nodebuffer'));
+    await fs.promises.chmod(partial, 0o755);
+    await runCommand(partial, ['version']);
+    await fs.promises.rename(partial, path.join(binDir, 'rclone'));
+    prependToProcessPath(binDir);
+    log('INFO', 'prereq', `rclone ${RCLONE_VERSION} installed`);
+    return { success: true };
+  } catch (err) {
+    log('ERROR', 'prereq', 'rclone install failed', { error: String(err) });
+    return { success: false, error: failed, details: String(err) };
+  } finally {
+    if (scratch) await fs.promises.rm(scratch, { recursive: true, force: true });
+  }
+}
+
 /** macOS + Linux only; call through github-auth.installGh(), which owns the Windows branch. No
  *  Homebrew: a stock Mac has none. macOS assets are .zip, Linux .tar.gz. */
 export async function installGhUserLocal(): Promise<{ success: boolean; error?: string }> {
@@ -1128,10 +1191,10 @@ export function startOAuthLogin(): OAuthLogin {
   };
 }
 
-/** Polls `claude auth status`; true once authenticated, false on timeout. */
-export async function pollAuthStatus(timeoutMs = 120000, intervalMs = 2000): Promise<boolean> {
+/** Polls `claude auth status`; true once authenticated, false on timeout or once `stopped` says so. */
+export async function pollAuthStatus(timeoutMs = 120000, intervalMs = 2000, stopped: () => boolean = () => false): Promise<boolean> {
   const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
+  while (Date.now() - start < timeoutMs && !stopped()) {
     const result = await detectAuth();
     if (result.installed) return true;
     await new Promise(r => setTimeout(r, intervalMs));

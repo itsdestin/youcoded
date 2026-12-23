@@ -209,11 +209,12 @@ describe('MarketplaceScreen', () => {
     expect(queryByText(/Couldn't load the install and like counts/)).toBeNull();
   });
 
-  it('draws one chunk of the Explore-everything grid for 300 entries, and another on scroll', async () => {
+  // The grid starts below the featured rows, so its first draw is small: a full chunk here was built on every open.
+  it('draws 8 of the Explore-everything grid for 300 entries, and a full chunk more on scroll', async () => {
     const { container } = await renderScreen();
-    expect(cards(container)).toBe(REVEAL_CHUNK);
+    expect(cards(container)).toBe(8);
     act(() => io.fireAll());
-    expect(cards(container)).toBe(REVEAL_CHUNK * 2);
+    expect(cards(container)).toBe(8 + REVEAL_CHUNK);
   });
 
   // A stable `item` identity is what lets MarketplaceCard's memo skip cards (an item built fresh in .map()
@@ -221,15 +222,15 @@ describe('MarketplaceScreen', () => {
   // context change still re-renders every card, because each one consumes the context.
   it('does not redraw visible explore cards on an unrelated MarketplaceScreen re-render', async () => {
     const { container, rerender } = await renderScreen();
-    expect(cards(container)).toBe(REVEAL_CHUNK);
+    expect(cards(container)).toBe(8);
     const first = renders.corner;
-    expect(first).toBe(REVEAL_CHUNK); // one InstallFavoriteCorner render per visible card, no double pass
+    expect(first).toBe(8); // one InstallFavoriteCorner render per visible card, no double pass
 
     await act(async () => {
       rerender(<Tree />);
     });
 
     expect(renders.corner).toBe(first);
-    expect(cards(container)).toBe(REVEAL_CHUNK);
+    expect(cards(container)).toBe(8);
   });
 });

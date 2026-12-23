@@ -337,6 +337,8 @@ async function playCustomFile(filePath: string, volume: number) {
       await audio.play();
     } catch (e2) {
       console.warn('[sound] HTMLAudioElement fallback also failed', filePath, e2);
+      // A moved or deleted file must not mean silence: "needs approval" would go unnoticed.
+      STOCK_PRESETS[0].play(volume);
     }
   }
 }

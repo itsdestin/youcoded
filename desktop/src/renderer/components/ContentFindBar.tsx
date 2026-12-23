@@ -30,12 +30,14 @@ function clearHighlights(hl: string, hlCurrent: string) {
   if (h) { h.delete(hl); h.delete(hlCurrent); }
 }
 
-function computeRanges(root: HTMLElement, query: string): Range[] {
+export function computeRanges(root: HTMLElement, query: string): Range[] {
   const ranges: Range[] = [];
   const q = query.toLowerCase();
   if (!q) return ranges;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => (n.nodeValue && n.nodeValue.trim().length ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+    // A typeset formula (.katex) holds a hidden second copy of itself and split-up glyphs: not searched.
+    acceptNode: (n) => (n.nodeValue && n.nodeValue.trim().length && !n.parentElement?.closest('.katex')
+      ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
   });
   let node: Node | null;
   while ((node = walker.nextNode())) {

@@ -1,7 +1,7 @@
-import { Workbook } from 'exceljs';
 import XlsxParseWorker from './xlsx-parse.worker?worker';
 import type { XlsxParseReply } from './xlsx-parse.worker';
 import { extractSheets, PlainSheet } from './xlsx-extract';
+import { readWorkbook } from './xlsx-read';
 
 export interface XlsxParseJob { promise: Promise<PlainSheet[]>; cancel: () => void }
 type Spawn = () => Pick<Worker, 'onmessage' | 'onerror' | 'postMessage' | 'terminate'>;
@@ -16,9 +16,7 @@ export class XlsxParseTimeoutError extends Error {
 
 /** Parse on the page: only when the file cannot be handed to a worker at all. */
 async function parseOnPage(bytes: Uint8Array): Promise<PlainSheet[]> {
-  const wb = new Workbook();
-  await wb.xlsx.load(bytes.buffer as any);
-  return extractSheets(wb).map((d) => new PlainSheet(d));
+  return extractSheets(await readWorkbook(bytes)).map((d) => new PlainSheet(d));
 }
 
 /**

@@ -13,22 +13,24 @@ export interface ChunkedReveal<T> {
 
 export function useChunkedReveal<T>(
   items: readonly T[],
-  { resetKey, rootRef, active = true, resetScrollOnActivate = true, chunk = REVEAL_CHUNK }: {
+  { resetKey, rootRef, active = true, resetScrollOnActivate = true, chunk = REVEAL_CHUNK, firstChunk = chunk }: {
     resetKey: string;
     rootRef: React.RefObject<HTMLElement | null>;
     active?: boolean;
     resetScrollOnActivate?: boolean;
     chunk?: number;
+    // Smaller first draw for a list that starts below the fold; later steps stay `chunk`.
+    firstChunk?: number;
   },
 ): ChunkedReveal<T> {
-  const [count, setCount] = useState(chunk);
+  const [count, setCount] = useState(firstChunk);
 
   // Reset on the query VALUE, not `items` identity (a tag or rename must not collapse the
   // list). During render, so the old large count never commits.
   const [lastKey, setLastKey] = useState(resetKey);
   if (resetKey !== lastKey) {
     setLastKey(resetKey);
-    setCount(chunk);
+    setCount(firstChunk);
   }
 
   // A new query scrolls to the top (else the sentinel stays in view and cascades back).

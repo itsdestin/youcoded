@@ -7,7 +7,8 @@ import { mountAgyApp } from './helpers/mount-agy-app';
 import SessionStrip from '../src/renderer/components/SessionStrip';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { BuddyNewSessionForm } from '../src/renderer/components/buddy/BuddyNewSessionForm';
-import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import { POPOVER_Z } from '../src/renderer/components/overlays/Overlay';
+import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
 vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));
@@ -18,7 +19,8 @@ import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget'
 beforeAll(async () => { await import('../src/renderer/App'); }, 60_000);
 vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
 budgetCpuPerTest();
-afterEach(cleanup);
+let screenCapabilities = DESKTOP_WINDOW_CAPABILITIES;
+afterEach(() => { cleanup(); screenCapabilities = DESKTOP_WINDOW_CAPABILITIES; });
 
 const NATIVE = { providerId: 'pv-openrouter', modelId: 'openai/gpt-5' };
 type Saved = { skipPermissions?: boolean; model?: string; startModel?: unknown };
@@ -37,14 +39,14 @@ function bridge(saved: Saved = {}) {
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: window.localStorage });
   const sessionCreate = vi.fn(async () => ({ id: 'new-1' }));
   (window as any).claude = {
-    session: { create: sessionCreate, getMeta: async () => ({ tags: [], flags: {}, note: '' }) },
+    session: { create: sessionCreate, getMeta: async () => ({ tags: [], flags: {}, note: '' }), terminalPrograms: async () => [{ id: 'codex', name: 'Codex' }] },
     defaults: { get: async () => ({ projectFolder: '/p', skipPermissions: false, model: 'opus', ...saved }) },
     folders: { list: async () => [{ path: '/p', nickname: 'p' }] }, dialog: {}, syncSpaces: {}, tags: { list: async () => [] }, on: { tagsChanged: () => () => {} },
     providers: {
       list: async () => [{ id: NATIVE.providerId, type: 'openrouter', label: 'OpenRouter', ready: true }],
       catalog: async () => [{ id: NATIVE.modelId, providerId: NATIVE.providerId, label: 'GPT-5' }],
     },
-    capabilities: DESKTOP_WINDOW_CAPABILITIES, native: { supported: true }, platformFacts: { platform: 'linux', wayland: false },
+    capabilities: screenCapabilities, native: { supported: true }, platformFacts: { platform: 'linux', wayland: false },
   };
   return sessionCreate;
 }
@@ -119,12 +121,84 @@ const claudeSkip = { name: 'New Session', cwd: '/p', provider: 'claude', model: 
 const native = { name: 'New Session', cwd: '/p', provider: 'native', model: undefined, skipPermissions: false, binding: NATIVE, preset: 'coder' };
 const nativeSaved: Saved = { skipPermissions: true, startModel: { runtime: 'native', ...NATIVE } };
 
+const unlocked: Saved = { skipPermissions: true };
+
 describe('a saved Claude model with Skip permissions turned on', () => {
   it('session menu', async () => {
-    expect(await stripRequest({}, skipOn)).toEqual(['/p', true, 'opus', 'claude', false, undefined, undefined]);
+    expect(await stripRequest(unlocked, skipOn)).toEqual(['/p', true, 'opus', 'claude', false, undefined, undefined]);
   });
-  it('welcome screen', async () => { expect(await welcomeRequest({}, skipOn)).toEqual(claudeSkip); });
-  it('buddy and Pages', async () => { expect(await buddyRequest({}, skipOn)).toEqual(claudeSkip); });
+  it('welcome screen', async () => { expect(await welcomeRequest(unlocked, skipOn)).toEqual(claudeSkip); });
+  it('buddy and Pages', async () => { expect(await buddyRequest(unlocked, skipOn)).toEqual(claudeSkip); });
+});
+
+// The Settings unlock offers the switch; it never turns it on (#283).
+describe('the Skip permissions switch', () => {
+  const skipSwitch = () => screen.queryByRole('switch', { name: 'Skip permissions' });
+  const forms = [
+    ['session menu', async (saved: Saved, look: () => void) => (await stripRequest(saved, look))[1]],
+    ['welcome screen', async (saved: Saved, look: () => void) => (await welcomeRequest(saved, look)).skipPermissions],
+    ['buddy and Pages', async (saved: Saved, look: () => void) => (await buddyRequest(saved, look)).skipPermissions],
+  ] as const;
+
+  it.each(forms)('%s: hidden while Settings has it off', async (_name, request) => {
+    expect(await request({}, () => expect(skipSwitch()).toBeNull())).toBe(false);
+  });
+
+  it.each(forms)('%s: unlocked it appears, off', async (_name, request) => {
+    expect(await request(unlocked, () => expect(skipSwitch()?.getAttribute('aria-checked')).toBe('false'))).toBe(false);
+  });
+});
+
+describe('the plain Terminal choice', () => {
+  const openModels = async () => { fireEvent.click((await screen.findAllByRole('button', { name: 'Model' })).at(-1)!); };
+  const pickTerminal = async () => {
+    await openModels();
+    fireEvent.click(await screen.findByText('Terminal'));
+    await screen.findByRole('button', { name: 'Start with' });
+    expect(screen.getByRole('button', { name: 'About the terminal' })).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'Skip permissions' })).toBeNull();
+  };
+
+  it('session menu: creates a terminal', async () => {
+    expect((await stripRequest(unlocked, pickTerminal)).slice(0, 4)).toEqual(['/p', false, '', 'shell']);
+  });
+
+  it('session menu: the program list opens above the menu, not behind it', async () => {
+    const request = await stripRequest({}, async () => {
+      await pickTerminal();
+      fireEvent.click(screen.getByRole('button', { name: 'Start with' }));
+      const option = await screen.findByRole('option', { name: 'Codex' });
+      expect((option.closest('[data-select-portal]') as HTMLElement).style.zIndex).toBe(String(POPOVER_Z));
+      fireEvent.click(option);
+    });
+    expect(request.slice(2, 4)).toEqual(['codex', 'shell']);
+  });
+
+  it('welcome screen: starting with an installed program', async () => {
+    const request = await welcomeRequest({}, async () => {
+      await pickTerminal();
+      fireEvent.click(screen.getByRole('button', { name: 'Start with' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'Codex' }));
+    });
+    expect(request).toEqual({ name: 'New Session', cwd: '/p', provider: 'shell', skipPermissions: false, startWith: 'codex' });
+  });
+
+  it('the buddy and Pages form does not offer it', async () => {
+    bridge();
+    render(<BuddyNewSessionForm onCreated={vi.fn()} onCancel={vi.fn()} />);
+    await openModels();
+    await screen.findByPlaceholderText('Search all models…');
+    expect(screen.queryByText('Terminal')).toBeNull();
+  });
+
+  it('a phone or browser is not offered it', async () => {
+    screenCapabilities = { ...REMOTE_SCREEN_CAPABILITIES, nativeSessions: true };
+    await stripRequest({}, async () => {
+      await openModels();
+      await screen.findByPlaceholderText('Search all models…');
+      expect(screen.queryByText('Terminal')).toBeNull();
+    });
+  });
 });
 
 describe("a saved provider model, with Skip permissions saved on (it must not reach a provider chat)", () => {
@@ -141,7 +215,7 @@ it('an install set up without Claude keeps opening on its own provider, chat aft
 
 describe('the buddy and Pages form asks first, like the other forms', () => {
   it('turning Skip permissions on waits for the first-time warning, and Cancel leaves it off', async () => {
-    bridge();
+    bridge({ skipPermissions: true });
     render(<BuddyNewSessionForm onCreated={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.click(await screen.findByRole('switch', { name: 'Skip permissions' }));
     await screen.findByRole('button', { name: 'Turn it on' });

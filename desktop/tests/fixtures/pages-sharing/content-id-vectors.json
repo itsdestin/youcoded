@@ -1,0 +1,54 @@
+{
+  "description": "Shared by app and CI twin; both must produce these ids. Regenerated only by changing the algorithm version.",
+  "cases": [
+    {
+      "name": "four files, LF",
+      "files": [
+        {
+          "path": "page.html",
+          "text": "<h1>Hi</h1>\n"
+        },
+        {
+          "path": "page.json",
+          "text": "{\"name\":\"Money\"}"
+        },
+        {
+          "path": "page.md",
+          "text": "notes\n"
+        },
+        {
+          "path": "run/helper.mjs",
+          "text": "export {}\n"
+        }
+      ],
+      "contentId": "sha256:8faa645d2fc8d254b7dfefc726b2a9d64f14f508188907c3d082e9f1458b3142"
+    },
+    {
+      "name": "same files, CRLF in page.html differs",
+      "files": [
+        {
+          "path": "page.html",
+          "text": "<h1>Hi</h1>\r\n"
+        },
+        {
+          "path": "page.json",
+          "text": "{\"name\":\"Money\"}"
+        },
+        {
+          "path": "page.md",
+          "text": "notes\n"
+        },
+        {
+          "path": "run/helper.mjs",
+          "text": "export {}\n"
+        }
+      ],
+      "contentId": "sha256:502f914dcab5112dcfb1fb6f9e79851c217542fb3c8a86692b29ee1e01af13a3"
+    },
+    {
+      "name": "empty set",
+      "files": [],
+      "contentId": "sha256:2001b1b0e880d6c3380c1bdc8bb29492a2389af0d6bdb6ccd5cd1120e6df33c6"
+    }
+  ]
+}

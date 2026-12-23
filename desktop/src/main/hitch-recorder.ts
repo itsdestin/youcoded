@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { monitorEventLoopDelay, createHistogram, type Histogram, type RecordableHistogram } from 'node:perf_hooks';
 import { RotatingJsonlWriter } from './hitch-log-writer';
 import { validateBatch, appName, type CleanBatch } from './hitch-validate';
-import { startStallProfiler, STALL_PROFILE_MIN_MS } from './stall-profiler';
+import { createStallProfiler, STALL_PROFILE_MIN_MS } from './stall-profiler';
 import { readSystem, type SysSample } from './hitch-system';
 
 export const HITCH_CHANNEL = 'perf:hitch-batch';
@@ -35,6 +35,10 @@ const SLEEP_GAP_MS = 60_000;
 const SLEEP_MARGIN_MS = 10_000;
 /** How often the whole-computer reading (hitch-system.ts) is refreshed; a severe hitch carries the latest one. */
 const SYS_EVERY_TICKS = 5;
+// Profiler.start blocks the main thread ~0.1 s, so it waits until the window has loaded and settled.
+const PROFILER_AFTER_LOAD_MS = 5_000;
+/** Ticks (seconds) after which it starts anyway, for a window that never loads. */
+const PROFILER_FALLBACK_TICKS = 60;
 const PER_WINDOW_PER_MIN = 30;
 // A few extra >=1 s entries so small ones cannot use up the budget before a long freeze.
 // Mirrored in preload (sandbox).
@@ -97,7 +101,7 @@ export interface RecorderDeps {
   startTimer?: boolean;
   env?: NodeJS.ProcessEnv;
   /** Saves a CPU profile when a stall of STALL_PROFILE_MIN_MS or more ends (stall-profiler.ts). */
-  stallProfiler?: { onStall: (endedAtMs: number, ms: number) => Promise<void>; onShortStall?: (endedAtMs: number, ms: number) => void; stop: () => Promise<void> } | null;
+  stallProfiler?: { start?: () => boolean; onStall: (endedAtMs: number, ms: number) => Promise<void>; onShortStall?: (endedAtMs: number, ms: number) => void; stop: () => Promise<void> } | null;
   /** Test seam: the whole-computer reading (hitch-system.ts). */
   readSystem?: () => Promise<SysSample | null>;
 }
@@ -127,6 +131,8 @@ export class HitchRecorder {
   private startupRow: Record<string, unknown> | null = null;
   private stalls = 0;
   private skipTicks = 0;
+  private profilerAsked = false;
+  private discardTick = false;
   private lastTick = 0;
   private startupWritten = false;
   private mainLoadedAt = 0;
@@ -286,6 +292,8 @@ export class HitchRecorder {
       const gap = nowMs - this.lastTick;
       const timerDelay = this.lastTick ? Math.max(0, gap - 1000) : 0;
       this.lastTick = nowMs;
+      // The second that held the profiler's own start is not the app stalling.
+      if (this.discardTick) { this.discardTick = false; h.reset(); if (++this.tick % 60 === 0) this.onMinute(); return; }
       // Suspend guard: after a sleep the first tick is hours late. Over a minute is not a hitch.
       const slept = this.skipTicks > 0 || gap > SLEEP_GAP_MS || (h.count > 0 && h.max / 1e6 > SLEEP_GAP_MS);
       if (slept) {
@@ -314,8 +322,17 @@ export class HitchRecorder {
         // Shorter ones are sampled (see SHORT_STALL_PROFILE_MS).
         else this.d.stallProfiler?.onShortStall?.(nowMs, maxMs);
       }
+      this.startProfilerWhenSettled(nowMs);
       if (++this.tick % 60 === 0) this.onMinute();
     } catch { /* ignore */ }
+  }
+
+  private startProfilerWhenSettled(nowMs: number): void {
+    if (this.profilerAsked) return;
+    const settled = this.mainLoadedAt ? nowMs - this.mainLoadedAt >= PROFILER_AFTER_LOAD_MS : this.tick >= PROFILER_FALLBACK_TICKS;
+    if (!settled) return;
+    this.profilerAsked = true;
+    if (this.d.stallProfiler?.start?.()) this.discardTick = true;
   }
 
   // ---- once a minute ----
@@ -369,6 +386,6 @@ export class HitchRecorder {
 export function startHitchRecorder(deps: RecorderDeps): HitchRecorder | null {
   if (hitchLogDisabled(deps.env)) return null;
   const stallProfiler = deps.stallProfiler !== undefined ? deps.stallProfiler
-    : startStallProfiler({ dir: join(deps.userDataDir, 'perf', 'stall-profiles') }, deps.env);
+    : createStallProfiler({ dir: join(deps.userDataDir, 'perf', 'stall-profiles') }, deps.env);
   try { return new HitchRecorder({ startTimer: true, ...deps, stallProfiler }); } catch { void stallProfiler?.stop(); return null; }
 }
