@@ -489,6 +489,10 @@ export interface PageSummary {
   /** The page came from someone else (an added shared page, or a copy made from one). Its program asks for a tick before it may run.
    *  Present only when it has a program line, because that is the only time the answer is needed. */
   foreign?: true;
+  /** page.json exists but cannot be read: the page is listed (under its folder) so it is not mistaken for deleted. */
+  broken?: true;
+  /** How many of page.json's connection lines were not understood, and so are off. */
+  unreadLines?: number;
 }
 
 /** A page's working version, ready to show. `html` is a complete document;
@@ -506,7 +510,11 @@ export const PAGE_DATA_TOO_BIG = 'A page can keep at most 5 MB of saved data.';
 /** Why a page could not be shown. Never invent a cause (docs/error-message-standards.md). */
 export type PageLoadFailure =
   | { kind: 'missing'; message: string }
-  | { kind: 'unreadable'; message: string };
+  | { kind: 'unreadable'; message: string }
+  /** data.json does not parse: the page stays closed so it cannot save over it until the person says so. */
+  | { kind: 'damaged-data'; message: string }
+  /** page.json does not parse. */
+  | { kind: 'broken'; message: string };
 
 // ── The live socket ──
 /** `paused` is made by the host (window hidden), never by main. */

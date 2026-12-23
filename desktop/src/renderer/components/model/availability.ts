@@ -110,6 +110,14 @@ function normalize(raw: unknown): ClaudeAccountStatus {
   return { state: 'unknown' };
 }
 
+/** One read, for code that is not a component. null = this window cannot say, which counts as available. */
+export async function claudeStatusNow(): Promise<ClaudeAccountStatus | null> {
+  const api = window.claude?.claudeCode;
+  if (!api?.status) return null;
+  try { return normalize(await api.status()); }
+  catch { return { state: 'unknown' }; }
+}
+
 /**
  * Claude Code's live sign-in, and a way to ask again. null (not asked yet) and `unknown` count as available
  * everywhere: greying models because a status call has not answered would invent a problem. Only a definite

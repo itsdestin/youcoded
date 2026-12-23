@@ -65,7 +65,6 @@ import { raiseCommandNotHere, raiseNotice } from '../state/raise-notice';
 import type { ClaudeAlias } from '../../shared/model-ids';
 import type { SessionProvider } from '../../shared/types';
 import { isClaudeCode } from '../../shared/session-capabilities';
-import { takeCaretAtStart } from './pages/page-prompt-caret';
 import { useStoppableCompaction, useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
 import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
@@ -329,14 +328,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // WHY: detach transfers only file paths, not stale window-local objects;
     // rebuild the same attachment chips without turning them into a send.
     if (initialAttachments?.length) setAttachments(chipsFor(initialAttachments));
-    // Focus so the user can edit or submit immediately. A message a page wrote gets the caret at its START
-    // (a long one shows its beginning); every other prefill keeps it at the end.
-    const caret = takeCaretAtStart(initialInput ?? '') ? 0 : shown.length;
+    // Focus so the user can edit or submit immediately, caret at the end: what they type follows the message.
     requestAnimationFrame(() => {
       if (inputRef.current) {
         inputRef.current.focus();
-        inputRef.current.setSelectionRange(caret, caret);
-        if (caret === 0) inputRef.current.scrollTop = 0;
+        inputRef.current.setSelectionRange(shown.length, shown.length);
       }
     });
   }, [sessionId, initialInput, initialAttachments]);

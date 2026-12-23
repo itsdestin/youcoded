@@ -9,7 +9,7 @@ import { render, act, waitFor, fireEvent } from '@testing-library/react';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
 import { PageHost } from '../src/renderer/components/pages/PageHost';
-import { prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
+import { PAGE_COPY_KEY, prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
 import type { PageConnectionStatus } from '../src/shared/pages-types';
 
 const snapshot = vi.hoisted(() => ({ current: { pages: [] as any[], loaded: true, failed: false } }));
@@ -174,5 +174,65 @@ describe('the page’s own pop-ups and download links', () => {
     expect(posted.filter((m) => m.type === 'youcoded:blocked').map((m) => [m.kind, m.text])).toEqual(
       [['confirm', 'Delete?'], ['prompt', 'Song name'], ['alert', 'Saved'], ['download', 'songs.csv'], ['download', 'notes.txt']]);
     frame.remove();
+  });
+});
+
+describe('copy, script errors and Not now', () => {
+  it('copies what the page asks only after a press in it', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true });
+    pressed(false);
+    const { view, frame, say } = await mount();
+    const answers: any[] = [];
+    vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation((m: any) => { if (m?.type === 'youcoded:copy:result') answers.push(m.result); });
+    frame.focus();
+    say({ type: 'youcoded:copy', id: 'w1', text: 'on its own', key: PAGE_COPY_KEY });
+    pressed(true);
+    frame.focus();
+    // Page code posting on its own has no key, even right after the person pressed something in the app.
+    say({ type: 'youcoded:copy', id: 'w2', text: 'on its own' });
+    say({ type: 'youcoded:copy', id: 'w3', text: 'invoice', key: PAGE_COPY_KEY });
+    await waitFor(() => expect(answers).toEqual([{ ok: false }, { ok: false }, { ok: true }]));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith('invoice');
+    view.unmount();
+    delete (window.navigator as any).clipboard;
+  });
+
+  it('says a script error over the page and offers to fix it in chat', async () => {
+    const { view, say } = await mount();
+    say({ type: 'youcoded:blocked', kind: 'error', text: 'Uncaught ReferenceError: draw is not defined' });
+    say({ type: 'youcoded:blocked', kind: 'alert', text: 'later' });
+    expect(view.getByText(/stopped working: “Uncaught ReferenceError: draw is not defined”/)).toBeInTheDocument();
+    expect(view.getByRole('button', { name: 'Fix in chat' })).toBeInTheDocument();
+    view.unmount();
+  });
+
+  it('Not now keeps the page on screen, closed, with a way back', async () => {
+    const waiting = { ...doc, connections: [{ ...FEED, approved: false }] };
+    snapshot.current.pages = [{ ...waiting, html: undefined }];
+    (window as any).claude.pages.get = vi.fn(async () => ({ ok: true, page: waiting }));
+    const view = render(<Host />);
+    fireEvent.click(await waitFor(() => view.getByRole('button', { name: 'Not now' })));
+    expect(view.getByText('Not allowed yet')).toBeInTheDocument();
+    expect(document.querySelector('iframe')).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: 'Review and allow' }));
+    expect(view.getByRole('button', { name: 'Allow and open' })).toBeInTheDocument();
+    view.unmount();
+  });
+});
+
+describe('entries that cannot be read', () => {
+  it('opens the page by itself once something repaired them', async () => {
+    const get = vi.fn(async () => ({ ok: false, failure: { kind: 'damaged-data', message: 'could not be read' } }) as any);
+    (window as any).claude.pages.get = get;
+    const view = render(<Host />);
+    await waitFor(() => expect(view.getByText('could not be read')).toBeInTheDocument());
+    get.mockImplementation(async () => ({ ok: true, page: doc }));
+    // The list changes (the chat rewrote the file); the screen is not asked to Try again.
+    snapshot.current.pages = [...snapshot.current.pages];
+    view.rerender(<Host />);
+    await waitFor(() => expect(document.querySelector('iframe')).toBeTruthy());
+    view.unmount();
   });
 });
