@@ -252,6 +252,8 @@ export const CHAT: readonly ScreenEntry[] = [
       ...(phase === 'ready' ? {} : { mark: `chat/native-startup-${phase}` }) },
   ]),
   { ...chat('chat#questions-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-questions-native' } },
+  { ...chat('chat#trust-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-trust-cc' } },
+  { ...chat('chat#theme-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-theme-cc' } },
   { ...chat('chat#questions-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' } },
   // Raised as a person would: a question waits, they type and press Enter.
   { ...chat('chat#blocked-send', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' },
