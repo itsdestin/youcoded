@@ -72,6 +72,8 @@ export interface ChatRow {
   logicalVersions: Array<{ id: string; stableId: string | null; main: boolean; host: string | null; hostName: string | null; deliberate: boolean; deleted: boolean; talkOnly: boolean; pending: boolean; passedOver?: boolean }>;
   /** The notice rows (design 2.7) that apply to THIS device; names, never wording. */
   notices: NoticeRow[];
+  /** The chat's device was removed, or presses are not yet settled: only "Continue here" may start it (otherwise two devices could run it). */
+  needsContinue?: 'removed' | 'unsettled';
   /** The stored copy the control log names as the chat's running one (the host's copy); absent when the host holds none here. Facts and the row's figures describe this copy. */
   mainVersion?: string;
 }
@@ -79,6 +81,10 @@ export interface ChatRow {
 export interface ChatReadDeps { /** The control log through the host-change rules (decide): the final word on host, title, versions and notices. Absent (a bare read) = the interim rules below. */ control?: { decision(chat: string): Promise<Decision & DecisionTools>; chats(): Promise<string[]>; /** Every control entry held for the chat (to tell which copy a host entry names). Omitted: the main copy is the host's longest. */ entries?(chat: string): Promise<ParsedEntry[]> }; rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer }
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
+
+/** Whether the chat may only be started by "Continue here": no device can simply resume a chat whose device was removed, or whose presses are not settled. */
+export const needsContinue = (mv: { pending?: boolean; host?: unknown; hostRemoved?: string } | null | undefined): 'removed' | 'unsettled' | undefined =>
+  mv?.pending ? 'unsettled' : mv && mv.host === null && mv.hostRemoved ? 'removed' : undefined;
 
 /** Every chat this device holds or has been told of, newest use first. */
 export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
@@ -159,6 +165,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
       hostDevice: hostId, hostDeviceName: hostName, behindBy: shown?.v.behindBy ?? 0, waiting,
       versions: list.map((x) => x.v),
       ...(mainCopy ? { mainVersion: mainCopy.v.version } : {}),
+      ...(needsContinue(mv) ? { needsContinue: needsContinue(mv) } : {}),
       state: checking ? 'checking' : 'ok',
       lines: list.reduce((m, x) => Math.max(m, x.v.lines), 0),
       deleted: !!mv?.deleted,

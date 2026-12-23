@@ -199,6 +199,8 @@ export interface MeshChatFact {
   deviceName: string;
   isThisDevice: boolean;
   deviceOnline: boolean;
+  /** No device may simply resume the chat, only "Continue here": the device it ran on was removed, or two devices' presses are not yet settled. Absent otherwise. */
+  needsContinue?: 'removed' | 'unsettled';
   contents: 'here' | 'arriving' | 'away';
   bytesHere: number;
   bytesTotal: number | null;

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cc } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
@@ -30,11 +31,15 @@ const textOf = async (d: Dev, v: { version: string; lines: number }): Promise<st
 /** The second versions the list names on this device, as their words. */
 const seconds = async (d: Dev): Promise<string[]> => { const r = await rowOf(d); return Promise.all((r?.versions ?? []).filter((v) => v.version !== r!.mainVersion && v.state !== 'not-copied-yet').map((v) => textOf(d, v))); };
 const readable = async (d: Dev): Promise<string> => [await opened(d), ...(await seconds(d))].join('\n');
+/** Would the app refuse to simply resume the chat here (the start gate)? */
+const refused = async (d: Dev): Promise<boolean> => (await new MeshDevicesUi(d.svc).chatElsewhere('claude-code', SESSION)) === CHAT;
 /** The chat's device was removed. What a person must see on every device that is left: the chat opens with every line, and it says who had it. */
 const seesRemovedHost = async (devs: Dev[], removed: string, words: string[]): Promise<void> => {
   await W.until(async () => { for (const d of devs) { const r = await rowOf(d); if (!r?.notices.some((n) => n.row === 'host-removed' && n.host === removed)) return false; const text = await opened(d); if (!words.every((w) => text.includes(w))) return false; } return true; },
     'the chat opens with every line and says whose it was', 90_000, 250);
   for (const d of devs) expect((await rowOf(d))!.hostDevice).toBe(removed);
+  // nobody may simply resume it (two devices would then run it): only "Continue here"
+  for (const d of devs) { expect((await rowOf(d))!.needsContinue).toBe('removed'); expect(await refused(d), 'a plain resume is refused').toBe(true); }
 };
 
 /** A, B and C in one set; A hosts a chat with two finished exchanges and an unfinished reply, and B and C hold it. */
@@ -112,6 +117,8 @@ describe('host changes, through real services', () => {
     // WHY B's app is stopped, not just disconnected: still running it could compare the two lines (and settle them) before A is seen unsettled
     await W.stop('B'); C.carrier.setOnline(true);
     await W.until(async () => (await rowOf(A))?.state === 'checking', 'A cannot settle the chat', 30_000, 250);
+    expect((await rowOf(A))!.needsContinue).toBe('unsettled');
+    expect(await refused(A), 'a plain resume is refused while unsettled').toBe(true);
     await A.svc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
     expect((await rowOf(A))!).toMatchObject({ state: 'ok', hostDevice: hexOf(A) });
     B = await W.boot('B');

@@ -278,6 +278,8 @@ export class MeshDevicesUi {
     const svc = this.#svc;
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     if (!f) return { ok: false, reason: 'no-such-chat' };
+    // WHY answered like an offline device: the window then shows the popup whose button is "Continue here"
+    if (f.needsContinue) return { ok: false, reason: 'device-offline' };
     if (f.isThisDevice) return { ok: false, reason: 'runs-here' };
     if (!f.deviceOnline) return { ok: false, reason: 'device-offline' };
     const row = (await svc.chats()).find((r) => r.chatId === chatId);
@@ -322,7 +324,7 @@ export class MeshDevicesUi {
   async chatElsewhere(kind: 'claude-code' | 'native', conversationId: string): Promise<string | null> {
     if (!this.#svc.inSet()) return null;
     const chat = this.chatKeyFor(kind, conversationId);
-    return (await this.#svc.runsElsewhere(chat)) ? chat : null;
+    return (await this.#svc.mustContinue(chat)) || (await this.#svc.runsElsewhere(chat)) ? chat : null;
   }
   /** The window's start came up (see MeshService.sessionAppeared). */
   sessionAppeared(kind: 'claude-code' | 'native', conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }

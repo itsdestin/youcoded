@@ -49,9 +49,10 @@ export function DownloadLine({ fact }: { fact: MeshChatFact }) {
 /** Which way Resume goes for a row. `normal` = today's path (no Mesh facts, or the chat runs here). */
 export type MeshResumeRoute = 'normal' | 'watch' | 'offline' | 'away';
 export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
-  if (!f || f.isThisDevice) return 'normal';
+  if (!f || (f.isThisDevice && !f.needsContinue)) return 'normal';
   if (f.contents === 'away') return 'away';
-  return f.deviceOnline ? 'watch' : 'offline';
+  // WHY before 'watch': such a chat cannot simply be resumed or watched; the popup with "Continue here" is the way in
+  return f.deviceOnline && !f.needsContinue ? 'watch' : 'offline';
 }
 
 /**
@@ -94,8 +95,10 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
   const { fact, busy, failure } = prompt;
   const away = prompt.kind === 'away';
   const name = away ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
+  // Words awaiting the owner's approval: "<name> is offline" would be false for these two.
+  const why = away ? undefined : fact.needsContinue;
   return (
-    <Dialog open onClose={onClose} layer={3} size="panel" title={`${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
+    <Dialog open onClose={onClose} layer={3} size="panel" title={why ? 'Continue this chat here?' : `${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
       <OneJobCard actions={away ? (
         <Button variant="primary" onClick={onClose}>OK</Button>
       ) : (<>
@@ -105,6 +108,8 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
         <OneJobText>
           {away
             ? <p>{watchWords.storedOffline(name)}</p>
+            : why === 'removed' ? <p>The device this chat ran on was removed. Continuing here moves the chat to this device.</p>
+            : why === 'unsettled' ? <p>This chat was continued on two devices at once. Continuing here moves it to this device, and anything different on another device stays as a second version.</p>
             : <p>This chat runs on {name}. Continuing here moves it to this device, and anything {name} has not sent yet shows up as a second version.</p>}
         </OneJobText>
         {failure && <FieldError as="p" size="2xs">{failure}</FieldError>}

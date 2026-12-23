@@ -57,7 +57,7 @@ import type { DirectCarrier } from './direct/peers';
 import { FrameReject, FrameWait, Link, RelayOff, type Carrier, type LinkFrame } from './link';
 import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
-import { listChats, readChatLines, type ChatRow } from './chat-read';
+import { listChats, readChatLines, type ChatRow, needsContinue } from './chat-read';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveHold, type MoveOutcome, type MoveRefusal } from './move-chat';
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
@@ -1297,6 +1297,11 @@ export class MeshService {
     return (await this.devicesOnline()).includes(to);
   }
   /** THE start gate's question (mesh move rebuild, step 2): the device this chat is on when that is not this one; null = a start here is fine (also: Mesh off, unknown chat, nobody's). */
+  async mustContinue(chat: string): Promise<boolean> {
+    if (!this.#hostChange) return false;
+    const d = await this.hostChange.decision(chat);
+    return !!needsContinue(d.versions[d.main]);
+  }
   async runsElsewhere(chat: string): Promise<string | null> {
     if (!this.#hostChange) return null;
     if (await this.#newsPending(chat)) return this.#handOver!.handedTo(chat);
