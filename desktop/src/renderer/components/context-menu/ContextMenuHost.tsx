@@ -1,24 +1,29 @@
 import { useEffect, useState } from 'react';
 import { buildContextMenu, type MenuEntry } from './build-menu';
 import { ContextMenu } from './ContextMenu';
-import { TouchSelectionRow } from './TouchSelectionRow';
-import { isPhoneTextHold, lastPressWasTouch } from '../../touch-press';
+import { TouchSelectionHandles } from './TouchSelectionHandles';
+import { useTouchSelection } from './use-touch-selection';
+import { holdKind, lastPressWasTouch } from '../../touch-press';
 import { useScreenOpen } from '../../shoot-mode';
 
 // The app-wide right-click host, mounted once: asks build-menu what applies to the target and
 // suppresses the default menu only when there is something to offer.
 
-type MenuState = { x: number; y: number; entries: MenuEntry[]; screen?: string; anchor?: Node };
+type MenuState = { x: number; y: number; entries: MenuEntry[]; screen?: string; anchor?: Node; clear?: { top: number; bottom: number } };
 
 export function ContextMenuHost() {
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const touch = useTouchSelection(setMenu);
+  const { hold } = touch;
 
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (lastPressWasTouch()) {
-        if (isPhoneTextHold(target)) return;
+        const kind = holdKind(target);
+        if (kind === 'field') return;
+        if (kind === 'words' && hold(target, e.clientX, e.clientY)) { e.preventDefault(); return; }
         // Android has already selected a word under the finger; a menu for the whole thing must not act on it.
         window.getSelection()?.removeAllRanges();
       }
@@ -29,7 +34,7 @@ export function ContextMenuHost() {
     };
     document.addEventListener('contextmenu', onContextMenu, true);
     return () => document.removeEventListener('contextmenu', onContextMenu, true);
-  }, []);
+  }, [hold]);
 
   // Photo-only build: `shoot` opens the menu of the first VISIBLE element of a kind.
   const openOn = (selector: string, screen: string, expand = false) => {
@@ -55,6 +60,10 @@ export function ContextMenuHost() {
   useScreenOpen('chat/menu/made-picture', () => openOn('.chat-scroll img[data-media-id]', 'chat/menu/made-picture'));
   useScreenOpen('chat/menu/file', () => openOn('.chat-scroll [data-file-path]', 'chat/menu/file', true));
 
-  if (menu) return <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} screen={menu.screen} anchor={menu.anchor} onClose={() => setMenu(null)} />;
-  return <TouchSelectionRow />;
+  return (
+    <>
+      {touch.range && <TouchSelectionHandles range={touch.range} onDragStart={touch.dragStart} onDragEnd={touch.dragEnd} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} screen={menu.screen} anchor={menu.anchor} clear={menu.clear} onClose={() => setMenu(null)} />}
+    </>
+  );
 }

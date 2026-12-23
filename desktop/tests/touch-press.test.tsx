@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-// A finger's press-and-hold: text is the phone's to select, things get the app's menu, and a mouse's
+// A finger's press-and-hold: typing boxes are the phone's, words and things get the app's menu, and a mouse's
 // right-click is as it always was (touch-press.ts, context-menu/).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import { ContextMenuHost } from '../src/renderer/components/context-menu/ContextMenuHost';
 import { ContextMenu } from '../src/renderer/components/context-menu/ContextMenu';
 import { placeMenu } from '../src/renderer/components/context-menu/place-menu';
-import { isPhoneTextHold } from '../src/renderer/touch-press';
+import { holdKind } from '../src/renderer/touch-press';
 import { held } from '../src/renderer/components/header/phone-session-menu';
 
 function press(pointerType: 'mouse' | 'touch', target: Element = document.body) {
@@ -28,27 +28,64 @@ beforeEach(() => {
     + '<span data-file-path="/tmp/a.txt">a.txt</span></div><textarea class="input-bar-textarea">typed</textarea>';
   document.body.append(chat);
 });
-afterEach(() => { cleanup(); getSelection()!.removeAllRanges(); chat.remove(); press('mouse'); vi.useRealTimers(); });
+afterEach(() => { cleanup(); getSelection()!.removeAllRanges(); chat.remove(); press('mouse'); vi.restoreAllMocks(); });
 const q = (s: string) => chat.querySelector(s) as HTMLElement;
 
-describe('whose press-and-hold it is', () => {
-  it('words and text boxes are the phone’s; links and file names are ours', () => {
-    expect(isPhoneTextHold(q('p'))).toBe(true);
-    expect(isPhoneTextHold(q('textarea'))).toBe(true);
-    expect(isPhoneTextHold(q('a'))).toBe(false);
-    expect(isPhoneTextHold(q('[data-file-path]'))).toBe(false);
+// jsdom has no layout, so the point and the letters' boxes are stand-ins. Its focus() also drops the
+// page's selection, which no browser does.
+function layout(node: Node, offset: number) {
+  vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(() => {});
+  (document as any).caretRangeFromPoint = () => { const r = document.createRange(); r.setStart(node, offset); return r; };
+  Range.prototype.getClientRects = () => [new DOMRect(40, 100, 60, 20)] as unknown as DOMRectList;
+}
+describe('what a press-and-hold is on', () => {
+  it('tells typing boxes, words and whole things apart', () => {
+    expect(holdKind(q('p'))).toBe('words');
+    expect(holdKind(q('textarea'))).toBe('field');
+    expect(holdKind(q('a'))).toBe('thing');
+    expect(holdKind(q('[data-file-path]'))).toBe('thing');
     const chrome = document.createElement('div');
     chrome.style.userSelect = 'none';
     chat.append(chrome);
-    expect(isPhoneTextHold(chrome)).toBe(false);
+    expect(holdKind(chrome)).toBe('thing');
   });
 
-  it('a finger on words or in the message box is left to the phone', () => {
+  it('a finger in the message box is left to the phone', () => {
     render(<ContextMenuHost />);
     press('touch');
-    expect(hold(q('p'))).toBe(false);
     expect(hold(q('textarea'))).toBe(false);
     expect(labels()).toEqual([]);
+  });
+
+  it('a finger on words selects the word and opens the same menu a right-click does, with drag markers', () => {
+    layout(q('p').firstChild!, 8);
+    render(<ContextMenuHost />);
+    press('touch');
+    expect(hold(q('p'))).toBe(true);
+    expect(getSelection()!.toString()).toBe('there');
+    expect(labels()).toEqual(['Ask about this', 'Copy', 'Select all']);
+    expect(document.querySelectorAll('[data-selection-handle]')).toHaveLength(2);
+  });
+
+  it('dragging a marker puts the menu away, moves that end, and brings the menu back on release', () => {
+    layout(q('p').firstChild!, 8);
+    render(<ContextMenuHost />);
+    press('touch');
+    hold(q('p'));
+    const end = document.querySelector('[data-selection-handle="end"]')!;
+    const touch = (type: string) => {
+      const e = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(e, 'touches', { value: type === 'touchend' ? [] : [{ clientX: 50, clientY: 130 }] });
+      act(() => { end.dispatchEvent(e); });
+    };
+    touch('touchstart');
+    expect(labels()).toEqual([]);
+    layout(q('p').firstChild!, 9);
+    touch('touchmove');
+    expect(getSelection()!.toString()).toBe('the');
+    expect(labels()).toEqual([]);
+    touch('touchend');
+    expect(labels()).toContain('Copy');
   });
 
   it('a mouse right-click opens the same menus as before, shortcuts and all', () => {
@@ -69,52 +106,6 @@ describe('whose press-and-hold it is', () => {
     expect(getSelection()!.toString()).toBe('');
     expect(labels()).toContain('Open link');
     expect(labels().join()).not.toMatch(/Ctrl|⌘/);
-  });
-});
-
-describe('the row for a finger’s selection', () => {
-  const select = (el: Element) => act(() => {
-    getSelection()!.removeAllRanges();
-    getSelection()!.selectAllChildren(el);
-    document.dispatchEvent(new Event('selectionchange'));
-  });
-
-  it('waits for the selection to settle, and offers only what the phone’s own bar does not', () => {
-    vi.useFakeTimers();
-    render(<ContextMenuHost />);
-    press('touch');
-    select(q('p'));
-    expect(labels()).toEqual([]);
-    act(() => { vi.advanceTimersByTime(400); });
-    expect(labels()).toEqual(['Ask about this', 'Whole message']);
-    // Docked away from the words, so dragging a handle does not make it blink.
-    act(() => { document.dispatchEvent(new Event('selectionchange')); });
-    expect(labels()).toEqual(['Ask about this', 'Whole message']);
-    act(() => { getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')); });
-    expect(labels()).toEqual([]);
-  });
-
-  it('keeps the selection when an item is pressed', () => {
-    vi.useFakeTimers();
-    render(<ContextMenuHost />);
-    press('touch');
-    select(q('p'));
-    act(() => { vi.advanceTimersByTime(400); });
-    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
-    document.querySelector('[role="menuitem"]')!.dispatchEvent(down);
-    expect(down.defaultPrevented).toBe(true);
-  });
-
-  it('never appears for a mouse, or for words in the message box', () => {
-    vi.useFakeTimers();
-    render(<ContextMenuHost />);
-    press('mouse');
-    select(q('p'));
-    act(() => { vi.advanceTimersByTime(400); });
-    press('touch');
-    select(q('textarea'));
-    act(() => { vi.advanceTimersByTime(400); });
-    expect(labels()).toEqual([]);
   });
 });
 
@@ -148,6 +139,11 @@ describe('where a menu goes', () => {
     expect(at.left).toBeGreaterThanOrEqual(8);
     expect(at.left + size.width).toBeLessThanOrEqual(382);
     expect(at.top + size.height).toBeLessThanOrEqual(472);
+  });
+
+  it('keeps off the selected words: under them if it fits, else above', () => {
+    expect(placeMenu({ x: 20, y: 120 }, size, area, { top: 100, bottom: 160 }).top).toBe(160);
+    expect(placeMenu({ x: 20, y: 400 }, size, area, { top: 380, bottom: 440 }).top).toBe(230);
   });
 });
 

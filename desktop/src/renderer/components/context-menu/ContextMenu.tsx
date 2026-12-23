@@ -26,6 +26,7 @@ export function ContextMenu({
   screen,
   anchor,
   closeIfAnchorGone = false,
+  clear,
 }: {
   x: number;
   y: number;
@@ -36,6 +37,8 @@ export function ContextMenu({
   /** Once `anchor` has left the page, close on ANY scroll. Opt-in (the selection menu): a
    *  streaming reply may redraw what was right-clicked, and chat scroll must not close that. */
   closeIfAnchorGone?: boolean;
+  /** A finger's selection and its drag markers: the menu opens beside this strip, never over it. */
+  clear?: { top: number; bottom: number };
   /** Photo-only build: names the mark when `shoot` opened this menu. */
   screen?: string;
 }) {
@@ -55,8 +58,8 @@ export function ContextMenu({
     const el = panelRef.current;
     if (!el) return;
     const { width, height } = el.getBoundingClientRect();
-    setPos(placeMenu({ x, y }, { width, height }, visibleArea()));
-  }, [x, y, entries]);
+    setPos(placeMenu({ x, y }, { width, height }, visibleArea(), clear));
+  }, [x, y, entries, clear]);
 
   const touch = lastPressWasTouch();
 
