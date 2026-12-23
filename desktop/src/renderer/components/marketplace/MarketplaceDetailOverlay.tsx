@@ -81,7 +81,9 @@ export default function MarketplaceDetailOverlay({
     // failure feeds "Try again".
     const installFailure = [entry.id, bundleId].flatMap((id) => {
       const failure = id ? mp.installError.get(installTrackingKey('skill', id)) : undefined;
-      return id && failure?.op === 'install' ? [{ id, ...failure }] : [];
+      // One part's failure belongs to that part's page only, not to its neighbours or the bundle.
+      const elsewhere = failure?.part && failure.part !== '*' && failure.part !== ref;
+      return id && failure?.op === 'install' && !elsewhere ? [{ id, ...failure }] : [];
     })[0];
     const busy = busyOp(installTrackingKey('skill', target.id)) ?? (bundleId ? busyOp(installTrackingKey('skill', bundleId)) : null);
     return (

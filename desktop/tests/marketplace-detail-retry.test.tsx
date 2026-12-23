@@ -47,6 +47,16 @@ describe('retrying a failed install', () => {
     expect(installSkill.mock.calls).toEqual([['kit', 'skill:a']]);
   });
 
+  it('does not put one part\'s failure on another part or on the bundle', () => {
+    mp.skillEntries = [bundle, part, { ...part, id: 'kit/b', displayName: 'Part B' }];
+    mp.installError = failed('skill:kit', { part: 'skill:a' });
+    for (const id of ['kit/b', 'kit']) {
+      open(id);
+      expect(screen.queryByText(/couldn.t be installed/)).toBeNull();
+      cleanup();
+    }
+  });
+
   it('says "Install the rest" failed, and retries the rest', () => {
     mp.installedSkills = [{ id: 'kit' }];
     mp.packages = { kit: { parts: ['skill:a'] } };
