@@ -327,6 +327,13 @@ export class Link {
     this.#kept.set(key, a);
     if (!armed) this.later(() => { const all = [...this.#kept.values()]; this.#kept.clear(); for (const k of all) this.sendLive(k); }, this.budget.retryInMs());
   }
+  /** A sealed live frame for a path that writes it itself (the same-wifi greeting, direct/peers.ts). Null when no secret is usable yet. */
+  sealFor(a: { group: string; kind: string; body: CborValue; to: Buffer; wide?: boolean }): Buffer | null {
+    try {
+      const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, lane: 'live', resolve: () => {}, reject: () => {} });
+      return this.#sender.seal({ secret: this.#o.secrets().get(gen) as Buffer, gen, group: a.group, kind: a.kind, body: a.body, to: a.to });
+    } catch (e) { this.log('seal-for-dropped', { reason: e instanceof MeshCryptoError ? e.code : 'no-secret' }); return null; }
+  }
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** a progress answer: under the connection's shared limit for them (refused when used up) */ ack?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean; /** something its sender repeats by itself: left out when this device's share is used up */ /** with `yields`: see keepForLater */ keep?: string; yields?: boolean }): boolean {
     if (this.#stopped || !this.#o.carrier.connected) return false;
     try {

@@ -853,6 +853,7 @@ export class MeshService {
     await this.loadSettings();   // WHY here: the person's same-wifi choice decides whether the path starts listening at all (loaded again later with the rest; reading is harmless)
     this.#direct = dopt ? await startDirect({ switch: { on: true, testMode: this.o.testMode }, env: dopt.env, carrier: {
       identity: this.id, secrets: () => this.#book.secrets(), currentLabel: () => this.#core?.currentLabel() ?? null, signKeyFor: (d) => this.roster.signKeyFor(d),
+      greet: (peer) => (this.#core?.news(peer) ?? []).flatMap((o) => { const frame = this.#link?.sealFor({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to as Buffer, wide: o.wide }); return frame ? [{ group: GROUP_ROSTER, frame }] : []; }),
       bindHosts: dopt.bindHosts ?? (() => privateInterfaceAddresses()), allowLoopback: dopt.allowLoopback, port: dopt.port, discovery: dopt.discovery,
       log: (e, f) => this.o.log(`direct-${e}`, f), startPaused: this.#directChosen === false || this.directNeedsAsk(),
     } }) : null;
@@ -2707,7 +2708,11 @@ export class MeshService {
   directPort(): number | null { return this.#direct ? this.#direct.port : null; }
   /** A paired device whose same-wifi handshake was refused only because the two clocks differ by more than the 2-minute window (null = none). */
   directClockSkew(): { peer: string; seconds: number } | null { return this.#direct?.clockSkew() ?? null; }
-  directDial(host: string, port: number): void { this.#direct?.dial(host, port); }
+  /** `behind`: dial as when the device there announced itself under the secret from before the last removal. */
+  directDial(host: string, port: number, behind = false): void {
+    const current = this.#core?.currentLabel();
+    this.#direct?.dial(host, port, behind ? [...this.#book.secrets()].find(([label]) => label !== current)?.[1] : undefined);
+  }
   directCut(): void { this.#direct?.dropAll(); }
   /** The relay's holding switch for this set (a settings screen will call this later; no screen does today). Resolves 'ok' or the relay's reason; throws when the relay is not connected. */
   async setRelayHolding(on: boolean): Promise<string> {

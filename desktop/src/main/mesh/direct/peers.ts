@@ -43,12 +43,14 @@ export interface DirectLimits {
   dialRetryMs: number;
   /** A record that has started arriving must be whole within this, or its connection is dropped (review N4: a big record trickled in a few bytes at a time held memory and CPU for the whole idle window). */
   recordMs: number;
+  /** How long a connection made to tell a behind device its news stays up. */
+  newsMs: number;
   /** All bytes of handed-over frames that are waiting to be answered, across every connection (review N4: 256 queued holds of 8 MB each was 2 GB). Over it, the connection that would add more is dropped; its sender offers the frame again. */
   heldBytes: number;
   /** How often membership and the wifi addresses are looked at again (review N1: the listener used to bind once and stay on dead addresses after a wifi change). A test shortens it. */
   recheckMs: number;
 }
-const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000, recordMs: 20_000, heldBytes: 64 * 1024 * 1024, recheckMs: 5_000 };
+const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000, recordMs: 20_000, newsMs: 3_000, heldBytes: 64 * 1024 * 1024, recheckMs: 5_000 };
 const MAX_INBOUND_QUEUE = 256;
 const SKEW_TTL_MS = 10 * 60_000;
 
@@ -58,6 +60,8 @@ export interface DirectOptions {
   secrets: () => Map<number, Buffer>;
   /** Which of them is current (DeviceCore.currentLabel). WHY asked and not guessed: a label is derived from a hash, so the highest number is not the newest. */
   currentLabel: () => number | null;
+  /** Sealed live frames to write to a device as soon as it is connected, ahead of anything else: the news of removals. */
+  greet?: (peerHex: string) => Array<{ group: string; frame: Buffer }>;
   /** The signing key of a CURRENT member; undefined for an unknown or removed device. */
   signKeyFor: (deviceId: Buffer) => Buffer | undefined;
   /** Where to listen: private-range addresses (privateInterfaceAddresses()), fixed or recomputed on refreshInterfaces(). */
@@ -88,6 +92,8 @@ class Peer {
   closed = false;
   ping: NodeJS.Timeout | null = null;
   stopRec: (() => void) | null = null;
+  /** Connected only to be told of removals (`dial` with an older secret). */
+  newsOnly = false;
   constructor(readonly sock: net.Socket, readonly chan: Channel, readonly weDialed: boolean, readonly endpoint: string | null, now: number) { this.hex = chan.peer.toString('hex'); this.lastRx = now; }
 }
 
@@ -120,12 +126,13 @@ export class DirectCarrier implements Carrier {
   get port(): number { return this.#port; }
 
   // ---------------------------------------------------------------- Carrier surface (see link.ts)
-  get connected(): boolean { return this.#peers.size > 0; }
+  get connected(): boolean { return this.usable().length > 0; }
   /** Nothing this carrier sends reaches the relay, so the relay's rate limits do not apply to it (see Carrier.metered). */
   metered(): boolean { return false; }
   /** Ids (hex) of the devices connected right now. */
-  peerIds(): string[] { return [...this.#peers.keys()]; }
-  hasPeer(hex: string): boolean { return this.#peers.has(hex); }
+  peerIds(): string[] { return this.usable().map((p) => p.hex); }
+  hasPeer(hex: string): boolean { return this.#peers.get(hex)?.newsOnly === false; }
+  private usable(): Peer[] { return [...this.#peers.values()].filter((p) => !p.newsOnly); }
   setAcceptor(a: Acceptor): void { this.#acceptor = a; }
   onPass(cb: (g: string, from: string, frame: Buffer) => void): void { this.#pass.push(cb); }
   onConnected(cb: () => void): void { this.#conn.push(cb); }
@@ -143,7 +150,7 @@ export class DirectCarrier implements Carrier {
     let to: string | null = null;
     // WHY the header is read here: this device made the frame, so its `to` is trustworthy; it lets a line meant for one device skip the others.
     try { const h = peekHeader(wire).to; to = h ? h.toString('hex') : null; } catch { /* benign: not a readable header means treat it as for everyone */ }
-    const targets = to ? [...this.#peers.values()].filter((p) => p.hex === to) : [...this.#peers.values()];
+    const targets = to ? this.usable().filter((p) => p.hex === to) : this.usable();
     if (targets.length === 0) throw new Error('offline');
     const results = await Promise.all(targets.map((p) => this.holdOne(p, { t: 'hold', i: 0, g: group, s: session, n, l: line === true, f: wire })));
     if (results.some((r) => r === 'retry')) throw new Error('direct-not-taken');
@@ -160,7 +167,7 @@ export class DirectCarrier implements Carrier {
   }
   /** Live lane: to one device (hex) or all. true when at least one connected device was handed it. */
   pass(group: string, to: string, frame: Uint8Array): boolean {
-    const targets = to === 'all' ? [...this.#peers.values()] : [...this.#peers.values()].filter((p) => p.hex === to);
+    const targets = to === 'all' ? this.usable() : this.usable().filter((p) => p.hex === to);
     let sent = false;
     for (const p of targets) if (this.write(p, { t: 'pass', g: group, f: Buffer.from(frame) })) sent = true;
     return sent;
@@ -204,9 +211,10 @@ export class DirectCarrier implements Carrier {
     if (await this.syncServers()) this.#hostsSeen = [...this.hostsQuiet()].sort().join(',');
     this.#o.discovery?.start({
       port: () => this.#port,
-      secrets: () => this.newestSecret(), // WHY the newest only: announcements made or accepted under an older generation could come from a removed device
+      // WHY the older ones too, LISTENING only (the last is the one announced): a device that has been off the internet since a removal still announces under an older secret, and someone has to tell it
+      secrets: () => [...this.olderSecrets(), ...this.newestSecret()],
       now: () => this.now(),
-      found: (h, p) => this.dial(h, p),
+      found: (h, p, older) => this.dial(h, p, older),
     });
     // WHY a periodic membership check: a device removed while connected must lose the path, not only the next handshake.
     // WHY the same tick also looks at the addresses (review N1): a wifi change or a wake from sleep changes which addresses exist, and no event tells this carrier; listening is moved only when the list really changed.
@@ -378,8 +386,14 @@ export class DirectCarrier implements Carrier {
     return secret ? [secret] : [];
   }
 
+  private olderSecrets(): Buffer[] {
+    const current = this.#o.currentLabel();
+    return current === null ? [] : [...this.#o.secrets()].filter(([label]) => label !== current).map(([, s]) => s);
+  }
+
   /** Offer an address to try. Called by discovery. Does nothing for an address we are connected to, dialling, or recently failed on. */
-  dial(host: string, port: number): void {
+  /** `older`: the device there holds only an earlier secret. It is connected to just long enough to be told of the removals (`greet`); nothing else goes to it. */
+  dial(host: string, port: number, older?: Uint8Array): void {
     const ep = `${host}:${port}`;
     if (this.#stopped || !this.#active || this.#dialing.has(ep) || !this.okCaller(host)) return;
     // WHY our own announcement is not dialled (two-computer run 9): the multicast group loops our own packets back, so every announcement we made was "heard" and dialled, and the handshake then refused it as `self` every
@@ -395,7 +409,7 @@ export class DirectCarrier implements Carrier {
     if (r && this.now() < r.until && r.until - this.now() <= 60_000) { this.once(ep, 'not-dialling', 'waiting-after-failure'); return; }
     if (this.#dialing.size >= 8) { this.once(ep, 'not-dialling', 'too-many-dials-at-once'); return; }
     this.#dialing.add(ep);
-    const newest = this.newestSecret()[0];
+    const newest = older ? Buffer.from(older) : this.newestSecret()[0];
     if (!newest) { this.#dialing.delete(ep); this.once(ep, 'not-dialling', 'no-set-secret-yet'); return; }
     let why = 'no-answer';   // the reason this try ends with, if it fails: the socket's own error code, or what the handshake refused
     this.once(ep, 'dialling', 'started');
@@ -425,7 +439,7 @@ export class DirectCarrier implements Carrier {
         sock.off('data', onData);
         const chan = ini.channel(m3);
         end(true);
-        this.adopt(sock, chan, true, ep, rest);
+        this.adopt(sock, chan, true, ep, rest, older !== undefined);
       } catch (e) { why = e instanceof HandshakeRefused ? e.code : 'error'; this.log('direct-outbound-refused', { why }); end(false); }
     };
     sock.on('data', onData);
@@ -433,10 +447,11 @@ export class DirectCarrier implements Carrier {
   }
 
   // ---------------------------------------------------------------- after the handshake
-  private adopt(sock: net.Socket, chan: Channel, weDialed: boolean, endpoint: string | null, leftover: Buffer = Buffer.alloc(0)): void {
+  private adopt(sock: net.Socket, chan: Channel, weDialed: boolean, endpoint: string | null, leftover: Buffer = Buffer.alloc(0), newsOnly = false): void {
     if (chan.peer.equals(this.#o.identity.deviceId)) { sock.destroy(); return; }
     if (this.#skew.delete(chan.peer.toString('hex'))) this.#change.forEach((cb) => cb());   // a handshake with that device worked: its clock is fine now
     const p = new Peer(sock, chan, weDialed, endpoint, this.now());
+    p.newsOnly = newsOnly;
     const old = this.#peers.get(p.hex);
     if (old) {
       // Two connections to the same device (both sides dialled at once): keep the one the LOWER id started, so both ends keep the same one. Same direction twice: the newer.
@@ -479,6 +494,9 @@ export class DirectCarrier implements Carrier {
     }, this.#lim.pingMs);
     p.ping.unref?.();
     this.log('direct-connected', { peer: p.hex.slice(0, 8) });
+    // WHY first, ahead of everything this connection will carry: a removal must reach a device before its chats go on to the removed one
+    for (const g of this.#o.greet?.(p.hex) ?? []) this.write(p, { t: 'pass', g: g.group, f: g.frame });
+    if (newsOnly) { const t = setTimeout(() => this.drop(p, 'told'), this.#lim.newsMs); t.unref?.(); }
     if (leftover.length) feed(leftover);
     this.#conn.forEach((cb) => cb());
     this.#change.forEach((cb) => cb());

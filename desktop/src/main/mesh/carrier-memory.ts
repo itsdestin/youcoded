@@ -80,6 +80,8 @@ export class MemoryCarrier implements Carrier {
   setOnline(on: boolean): void {
     this.online = on;
     if (on) this.#conn.forEach((cb) => cb());
+    // like the Worker at sign-in (relay-room.ts ringUnread): a ring for each group this device has read before that holds something newer
+    if (on) for (const [g, through] of this.receivedThrough) if ((this.hub.groups.get(g)?.at(-1)?.seq ?? 0) > through) this.#ring.forEach((cb) => cb(g));
     this.announcePresence();
   }
   /** The relay's presence-change, modelled: every other device is told this one came or went (a world calls it too when it starts a device). */

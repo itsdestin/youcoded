@@ -150,8 +150,8 @@ describe('direct announcement (threat model W-1, W-2, W-8)', () => {
   });
   it('a member recognises it (any held secret, neighbouring slots); a stranger, a wrong secret, a flipped bit and junk do not', () => {
     const pkt = makeAnnouncement(key, 5555, '192.168.1.5');
-    expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW), '192.168.1.5')).toEqual({ port: 5555 });
-    expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW + SLOT_MS), '192.168.1.5')).toEqual({ port: 5555 });
+    expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW), '192.168.1.5')).toMatchObject({ port: 5555 });
+    expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW + SLOT_MS), '192.168.1.5')).toMatchObject({ port: 5555 });
     expect(readAnnouncement(pkt, candidateSlotKeys([newSetSecret()], NOW), '192.168.1.5')).toBeNull();
     expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW + 5 * SLOT_MS), '192.168.1.5')).toBeNull();
     for (let i = 0; i < pkt.length; i++) { const c = Buffer.from(pkt); c[i] ^= 1; expect(readAnnouncement(c, candidateSlotKeys([secret], NOW), '192.168.1.5')).toBeNull(); }
@@ -165,7 +165,7 @@ describe('direct announcement: review F12, F13, F14', () => {
   const key = slotKey(secret, slotOf(NOW));
   it('F12: an announcement replayed from another address is ignored; only the address it was made for accepts it', () => {
     const pkt = makeAnnouncement(key, 5555, '192.168.1.5');
-    expect(readAnnouncement(pkt, [key], '192.168.1.5')).toEqual({ port: 5555 });
+    expect(readAnnouncement(pkt, [key], '192.168.1.5')).toMatchObject({ port: 5555 });
     expect(readAnnouncement(pkt, [key], '192.168.1.99')).toBeNull();
   });
   it('F13: an announcement made under an older generation is not accepted when only the newest is held', () => {

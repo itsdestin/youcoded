@@ -40,14 +40,14 @@ export function makeAnnouncement(key: Buffer, port: number, from: string): Buffe
 /** Cheap first look (review F14): right size and magic. Everything keyed comes after this, so junk costs almost nothing. */
 export function looksLikeAnnouncement(pkt: Uint8Array): boolean { return pkt.length === ANNOUNCE_BYTES && pkt[0] === ANNOUNCE_MAGIC[0] && pkt[1] === ANNOUNCE_MAGIC[1] && pkt[2] === ANNOUNCE_MAGIC[2] && pkt[3] === ANNOUNCE_MAGIC[3]; }
 /** The port a packet announces, if it was made with one of `keys` for sender address `from`; null for anything else (never throws: this reads the open network). */
-export function readAnnouncement(pkt: Uint8Array, keys: Buffer[], from: string): { port: number } | null {
+export function readAnnouncement(pkt: Uint8Array, keys: Buffer[], from: string): { port: number; key: number } | null {
   if (!looksLikeAnnouncement(pkt)) return null;
   const b = Buffer.from(pkt);
   const nonce = b.subarray(4, 12); const p = b.subarray(12, 14); const mac = b.subarray(14);
-  let ok = false;
-  for (const k of keys) if (ctEqual(macOf(k, nonce, p, from), mac)) ok = true; // (every key tried: no early exit to time)
+  let hit = -1;
+  for (let i = 0; i < keys.length; i++) if (ctEqual(macOf(keys[i], nonce, p, from), mac)) hit = i; // (every key tried: no early exit to time)
   const port = p.readUInt16BE();
-  return ok && port > 0 ? { port } : null;
+  return hit >= 0 && port > 0 ? { port, key: hit } : null;
 }
 
 // ---------------------------------------------------------------- addresses
@@ -95,7 +95,7 @@ export function privateInterfaceAddresses(ifaces: NodeJS.Dict<os.NetworkInterfac
 // ---------------------------------------------------------------- the interface
 export interface Discovery {
   /** Start telling the world our port (if this kind announces) and calling `found` for each address worth trying. `found` may repeat; the caller de-duplicates. */
-  start(o: { port: () => number; secrets: () => Iterable<Uint8Array>; now: () => number; found: (host: string, port: number) => void }): void;
+  start(o: { port: () => number; secrets: () => Iterable<Uint8Array>; now: () => number; found: (host: string, port: number, older?: Uint8Array) => void }): void;
   stop(): void;
 }
 
@@ -194,7 +194,7 @@ export class UdpDiscovery implements Discovery {
   constructor(private readonly o: { /** Omitted: the real multicast socket. */ socket?: () => PacketSocket; interfaces: () => string[]; everyMs?: number; allowLoopback?: boolean; log?: (event: string, fields?: Record<string, string>) => void;
     /** Taken while discovery runs. Default: the phone app's lock for the REAL socket, none for an injected one (a test's fake network needs none). */
     multicastLock?: MulticastLock }) {}
-  start(a: { port: () => number; secrets: () => Iterable<Uint8Array>; now: () => number; found: (host: string, port: number) => void }): void {
+  start(a: { port: () => number; secrets: () => Iterable<Uint8Array>; now: () => number; found: (host: string, port: number, older?: Uint8Array) => void }): void {
     const sock = this.o.socket ? this.o.socket() : multicastSocket(this.o.interfaces, (why) => this.reportOnce(why));
     this.#sock = sock;
     // WHY before the first packet: Android drops multicast packets the app has not asked for, so the lock must be on before we listen or announce
@@ -207,7 +207,8 @@ export class UdpDiscovery implements Discovery {
       const r = readAnnouncement(pkt, this.keys(a.secrets(), a.now()), from);
       // WHY said once per sender (two-computer run 9): a packet of the right shape from a private address that does not pass the check is either another set, a clock far off, or a sender whose packet came out of a different address than the one it signed;
       // without this line those three look the same as silence. (Capped so a noisy network cannot grow the list.)
-      if (r) a.found(from, r.port); else if (this.#told.size < 64) this.reportOnce(`announcement-not-verified:${from}`);
+      // (`older`: the sender holds only an earlier secret, so it has not heard of a removal; the three slot keys of one secret sit together)
+      if (r) { const all = [...a.secrets()]; const at = Math.floor(r.key / 3); a.found(from, r.port, at < all.length - 1 ? all[at] : undefined); } else if (this.#told.size < 64) this.reportOnce(`announcement-not-verified:${from}`);
     });
     const tick = (): void => {
       const port = a.port();

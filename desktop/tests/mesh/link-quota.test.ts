@@ -148,3 +148,27 @@ describe('bulk pieces and the relay\'s message allowance', () => {
     expect(seconds).toBeGreaterThanOrEqual(133); expect(seconds).toBeLessThan(270);
   });
 });
+
+const realTurn = globalThis.setTimeout;   // (taken before the clock is faked: each acknowledgement waits for a real disk write)
+const disk = (): Promise<void> => new Promise((r) => { realTurn(r, 2); });
+
+describe('after a time away', () => {
+  it('a line waiting at the relay in one of 300 chats is read at once on reconnect, not when that chat\'s turn comes', async () => {
+    const r = await rig();
+    for (const n of ['A', 'B'] as const) r.carriers[n].rules = { now: () => Date.now(), timer: (fn, ms) => { setTimeout(fn, ms); } };
+    const groups = Array.from({ length: 300 }, (_, i) => `chat.r${i}`);
+    let acks = 0; const rc = r.carriers.B.received.bind(r.carriers.B); r.carriers.B.received = async (g, q) => { acks++; return rc(g, q); };
+    for (const g of groups) { r.links.A.follow(g); r.links.B.follow(g); }
+    for (const g of groups) await done(r.links.A.sendDurable({ group: g, kind: 'test.chat', body: { n: 1 }, line: true }));
+    for (let i = 0; i < 100 && r.got.B.length < groups.length; i++) await done(r.links.B.syncAll().then(() => vi.advanceTimersByTimeAsync(5_000)));
+    expect(r.got.B.length).toBe(groups.length);
+    for (let i = 0; i < 3000 && acks < groups.length; i++) { await vi.advanceTimersByTimeAsync(100); await disk(); }   // and the acknowledgements have gone
+    expect(acks).toBe(groups.length);
+    r.carriers.B.setOnline(false);
+    await done(r.links.A.sendDurable({ group: 'chat.r299', kind: 'test.chat', body: { n: 2 }, line: true }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    r.carriers.B.setOnline(true);
+    for (let i = 0; i < 30 && r.got.B.length === groups.length; i++) { await vi.advanceTimersByTimeAsync(100); await disk(); }   // three seconds
+    expect(r.got.B.length).toBe(groups.length + 1);
+  });
+});
