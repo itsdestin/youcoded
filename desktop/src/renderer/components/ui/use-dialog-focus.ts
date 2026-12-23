@@ -37,12 +37,19 @@ export function useDialogFocus(open: boolean, isTop: () => boolean, external?: R
       const at = document.activeElement as HTMLElement | null;
       // A menu or list this popup opened is its own surface.
       if (at && at !== document.body && !panel.contains(at) && at.closest('.layer-surface, [role="menu"], [role="listbox"]')) return;
-      const all = tabbable(panel);
-      const inside = !!at && at !== panel && panel.contains(at);
+      // The tour's bubble covers nothing and stays usable over a popup, so it is part of the same Tab round.
+      const bubble = document.querySelector<HTMLElement>('[data-guide-bubble]');
+      const own = tabbable(panel);
+      const all = bubble ? [...own, ...tabbable(bubble)] : own;
+      const i = at ? all.indexOf(at) : -1;
+      const inside = !!at && at !== panel && (panel.contains(at) || i >= 0);
       const wrap = !inside || at === (e.shiftKey ? all[0] : all[all.length - 1]);
-      if (!wrap) return;
+      // Between the popup and the bubble the page's own order would walk the controls behind.
+      const crosses = !!bubble && i >= 0 && at === (e.shiftKey ? all[own.length] : own[own.length - 1]);
+      if (!wrap && !crosses) return;
       e.preventDefault();
-      ((e.shiftKey ? all[all.length - 1] : all[0]) ?? panel).focus();
+      const next = wrap ? (e.shiftKey ? all[all.length - 1] : all[0]) : all[e.shiftKey ? i - 1 : i + 1];
+      (next ?? panel).focus();
     };
     window.addEventListener('keydown', onTab);
     return () => {
