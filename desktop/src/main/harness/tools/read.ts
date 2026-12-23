@@ -8,6 +8,8 @@ import { deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, MAX_ATTACHME
 import { readPdfAsToolResult } from '../pdf-text';
 import { officeKindFor, readOfficeText } from '../office-text';
 import { IMAGE_LIMITS_DEFAULT } from '../capability-profile';
+import type { ToolContext } from './types';
+import { formatGb } from '../../../shared/format-bytes';
 import { fingerprintFile, fingerprintFileInPieces, fingerprintOf } from './file-fingerprint';
 import { formatBytes, formatMbWhole } from '../../../shared/format-bytes';
 
@@ -15,6 +17,20 @@ const BINARY_SNIFF_BYTES = 8000;
 
 // Read runs in the Electron MAIN process: an unbounded readFileSync can OOM the whole app.
 // Refuse before reading.
+/** Why a local model was not shown a picture, and the one thing that fixes it (card #368). The settings row
+ *  offers "Add vision (size)" only when the file is published and missing, so only then is it named. */
+async function localVisionWhy(ctx: ToolContext): Promise<string> {
+  // benign: without an answer the general sentence below is still true
+  const vision = await ctx.localVision?.().catch(() => null);
+  if (vision?.state === 'available') {
+    const size = vision.bytes ? ` (${formatGb(vision.bytes)})` : '';
+    return `this local model's vision file has not been added. The user can add it in Assistant settings → Local models with the "Add vision${size}" button on this model, then start a new chat.`;
+  }
+  if (vision?.state === 'ready') return 'vision was added after this chat started. The user can start a new chat to use it.';
+  if (vision?.state === 'none') return 'this local model reads text only: no vision file was found for it. The user can switch to a model that sees images.';
+  return `vision is not set up for this local model. The user can check Assistant settings → Local models ("Add vision" on the model, where offered).`;
+}
+
 export const MAX_READ_BYTES = 50 * 1024 * 1024; // 50 MB
 /** Cap on the numbered text one Read returns, before the context-window scale. */
 const MAX_CHARS = 50_000;
@@ -179,7 +195,7 @@ export const ReadTool = defineTool({
     // convert an SVG to a PNG it still cannot see.
     if ((imageMediaType || undeliverableExt) && !ctx.supportsVision) {
       const why = ctx.localEngine
-        ? `vision is not set up for this local model. The user can check Assistant settings → Local models ("Add vision" on the model, where offered).`
+        ? await localVisionWhy(ctx)
         : 'the current model cannot view images.';
       return { text: `Read rejected: ${args.file_path} is an image and ${why} Continue without it, or ask the user to describe it.`, isError: true };
     }
