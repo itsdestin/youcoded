@@ -1024,9 +1024,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // Read directly from the DOM element to avoid stale-closure races
     // where paste + immediate Enter outrun React's render cycle
     const currentText = inputRef.current?.value ?? text;
-    // Here, not in handleSubmit: Enter, global keys, comments and "Send anyway" all call send() directly.
-    // A send puts this chat's strip notice away; a refused send raises a fresh one.
-    if (sessionId) clearChatNotice(sessionId);
+    // The strip notice is put away inside sendMessage, only once the send goes ahead.
     // A refused send (pending prompt gate, disabled session) keeps the draft
     // in the input bar so the user's text isn't lost. `force` is the "Send
     // anyway" override, which re-enters here past the gate (see sendMessage).

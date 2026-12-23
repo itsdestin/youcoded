@@ -249,8 +249,8 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
 
   return {
     stop: async () => {
-      void meshStarting.then((m) => m?.stop());
       keepAwakeStop?.(); // WHY: a hold open at shutdown must not outlive the backend
+      void meshStarting.then((m) => m?.stop());
       remoteServer.stop();
       void ipcWiring.cleanup?.();
       await nativeRuntime?.cleanup();

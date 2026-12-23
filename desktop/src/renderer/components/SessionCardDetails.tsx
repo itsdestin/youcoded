@@ -56,8 +56,8 @@ export function SessionCardTags({ session: s, tagsById, className = '' }: {
 export function SessionCardMeta({ session: s, showProject, device }: { session: PastSession; showProject: boolean; /** Mesh only: the device chip. When given it takes the model's place on the row (owner deck chats C-1: the model shows only in the opened card). */ device?: React.ReactNode }) {
   return (
     <div className="flex items-center gap-1.5 text-3xs text-fg-muted">
-      {s.missingProject || s.notSyncedYet ? (
-        // Resume needs the project folder AND transcript on this device; the notes say which is missing.
+      {s.notSyncedYet ? (
+        // WHY only "not synced" takes the whole line (Mesh): a missing project keeps the row and marks its name "(Not Available)".
         <span className="truncate flex-1 min-w-0">
           Not synced to this device yet
         </span>

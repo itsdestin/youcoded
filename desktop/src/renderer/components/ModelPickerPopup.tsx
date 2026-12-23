@@ -181,7 +181,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
 
   // agy too: its rows come from this catalog, and labelFor() reads it.
   useEffect(() => {
-    if (!open || provider !== 'native') return;
+    if (!open || (!isNative && !isAgy)) return;
     // Destin, watching deck W-13: full parity. A chat another device runs is switched on THAT device, so the list shown is the models that device has (its providers), never this device's own.
     if (sessionId && getWatchState(sessionId)) {
       let live = true;

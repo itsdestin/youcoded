@@ -46,7 +46,6 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
   useEffect(() => () => { if (rearm.current) clearTimeout(rearm.current); }, []);
 
   const press = (b: PromptButton) => {
-    if (!sessionId || clicked) return;
     if (!sessionId || clicked || watched) return;
     const fresh = keptCardButtons(getVisibleScreenText(sessionId), toolName, inputRef.current, cwd);
     const same = fresh?.find((f) => f.label === b.label && f.input === b.input);
