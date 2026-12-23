@@ -781,7 +781,15 @@ export async function nodeRefusal(purpose: string): Promise<string | null> {
   return node.success ? null : `Node.js is needed ${purpose} and couldn't be installed: ${node.error}`;
 }
 
-export async function installGit(): Promise<{ success: boolean; error?: string }> {
+let gitInstall: Promise<{ success: boolean; error?: string }> | null = null;
+
+// One at a time: setup and an Install press share a running install instead of opening a second window.
+export function installGit(): Promise<{ success: boolean; error?: string }> {
+  gitInstall ??= installGitNow().finally(() => { gitInstall = null; });
+  return gitInstall;
+}
+
+async function installGitNow(): Promise<{ success: boolean; error?: string }> {
   try {
     log('INFO', 'prereq', 'Installing Git...');
 

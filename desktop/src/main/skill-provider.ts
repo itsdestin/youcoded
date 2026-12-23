@@ -5,6 +5,7 @@ import os from 'os';
 import { scanSkills } from './skill-scanner';
 import { SkillConfigStore } from './skill-config-store';
 import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, materializePinnedSource, readPluginVersion, isPluginInstalled, marketplaceCacheDir, sweepStaleUpgradeDirs, type InstallResult, upgradePluginFromGit } from './plugin-installer';
+import { withGitInstalled } from './git-on-demand';
 import { pluginInstallDir } from './claude-code-registry';
 import { folderHash, readGitHead } from './plugin-files';
 import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } from './plugin-blocklist';
@@ -842,6 +843,11 @@ export class LocalSkillProvider {
       out.push({ id, action: 'upgraded', from: installed ?? undefined, to: available ?? undefined });
     }
     return out;
+  }
+
+  /** For an Install or Update pressed on this computer; the built-ins that could not be fetched without Git follow. */
+  gettingGitIfMissing<T extends object>(run: () => Promise<T>): Promise<T> {
+    return withGitInstalled(run, () => { void this.ensureBundledPluginsInstalled(); });
   }
 
   private bundledRun: Promise<void> = Promise.resolve();

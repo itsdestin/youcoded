@@ -1,6 +1,7 @@
 import { canRunPrograms } from './headless/host-bridge';
 import { gitFromSnapshots } from './git-snapshot';
 import { STALLED_DOWNLOAD } from './fetch-idle';
+import { GIT_MISSING_MESSAGE } from './git-on-demand';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -133,7 +134,7 @@ function runGit(...args: string[]): Promise<{ ok: boolean; output: string }> {
         const printed = `${stderr}\n${stdout}`.trim();
         // Setup can be finished without Git, so say that rather than "spawn git ENOENT".
         const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
-        resolve({ ok: false, output: printed || (missing ? 'Git is not installed on this computer. Install Git, then try again.' : err.message) });
+        resolve({ ok: false, output: printed || (missing ? GIT_MISSING_MESSAGE : err.message) });
       } else {
         resolve({ ok: true, output: stdout.trim() });
       }

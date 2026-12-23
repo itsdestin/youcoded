@@ -24,9 +24,11 @@ export const skillsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.SKILLS_SEARCH, kind: 'handle', handler: ({ query }) => skillsDeps().skillProvider.search(query) }),
   defineChannel({
     name: IPC.SKILLS_INSTALL, kind: 'handle',
-    handler: async ({ id }) => {
+    handler: async ({ id }, ctx) => {
       const { skillProvider, sessionManager } = skillsDeps();
-      const result = await skillProvider.install(id);
+      const install = () => skillProvider.install(id);
+      // A phone's press does not open a password window on the computer: nobody may be there to see it.
+      const result = ctx.remote ? await install() : await skillProvider.gettingGitIfMissing(install);
       // So Claude Code discovers the new plugin.
       if (result.status === 'installed' && result.type === 'plugin') sessionManager.broadcastReloadPlugins();
       return result;
@@ -62,9 +64,10 @@ export const skillsChannels: MainChannelDef[] = [
   // Open to a phone on purpose: it takes only a skill id, looked up on the computer.
   defineChannel({
     name: IPC.SKILLS_UPDATE, kind: 'handle',
-    handler: async ({ id }) => {
+    handler: async ({ id }, ctx) => {
       const { skillProvider, sessionManager } = skillsDeps();
-      const result = await skillProvider.update(id);
+      const update = () => skillProvider.update(id);
+      const result = ctx.remote ? await update() : await skillProvider.gettingGitIfMissing(update);
       if (result.ok) sessionManager.broadcastReloadPlugins();
       return result;
     },
