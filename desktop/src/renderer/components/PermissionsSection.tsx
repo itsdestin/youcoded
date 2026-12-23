@@ -70,6 +70,11 @@ const MODES: readonly { id: NativePermissionMode; label: string; line: string }[
     line: 'Changes files without asking. Still checks before running a command, except look-only ones.',
   },
   {
+    id: 'plan',
+    label: 'Plan',
+    line: 'Reads and searches, but changes no files and runs no commands. It shows you a plan first; Approve goes back to the mode you were in and carries it out.',
+  },
+  {
     id: 'full-auto',
     label: 'Full auto',
     // The list is "the exception", not "cannot be turned off": its entries are `ask`, so a

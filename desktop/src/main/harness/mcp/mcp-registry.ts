@@ -86,11 +86,19 @@ function fromStored(raw: unknown): McpServerEntry | null {
     origin: raw.origin as McpServerEntry['origin'],
     envRefs: unwrapRefs(raw.envRefs),
     headerRefs: unwrapRefs(raw.headerRefs),
+    signIn: isPlainObject(raw.signIn) && typeof raw.signIn.secretRef === 'string'
+      ? { secretRef: raw.signIn.secretRef, at: String(raw.signIn.at ?? '') } : undefined,
   };
 }
 
-function toStored(entry: McpServerEntry): unknown {
+// The keys a save owns. Anything else a person wrote on an entry stays on it.
+const OWNED_KEYS = ['id', 'label', 'enabled', 'transport', 'origin', 'envRefs', 'headerRefs', 'signIn'];
+
+function toStored(entry: McpServerEntry, previous?: unknown): unknown {
+  const kept = isPlainObject(previous)
+    ? Object.fromEntries(Object.entries(previous).filter(([k]) => !OWNED_KEYS.includes(k))) : {};
   return {
+    ...kept,
     ...entry,
     envRefs: wrapRefs(entry.envRefs),
     headerRefs: wrapRefs(entry.headerRefs),
@@ -98,6 +106,12 @@ function toStored(entry: McpServerEntry): unknown {
 }
 
 type McpFile = { servers?: unknown };
+
+function refsOf(entry: McpServerEntry | undefined): string[] {
+  if (!entry) return [];
+  return [...Object.values(entry.envRefs ?? {}), ...Object.values(entry.headerRefs ?? {}),
+    ...(entry.signIn ? [entry.signIn.secretRef] : [])];
+}
 
 export class McpRegistry {
   constructor(private home: NativeHomeLike, private secrets: SecretsLike) {}
@@ -118,6 +132,12 @@ export class McpRegistry {
       out.push(entry);
     }
     return out;
+  }
+
+  /** Entries in the file that list() cannot read. They are never deleted by a save. */
+  unreadable(): number {
+    const data = this.home.readJson(FILE) as McpFile | null;
+    return Array.isArray(data?.servers) ? data.servers.filter((s) => fromStored(s) === null).length : 0;
   }
 
   /** One server with its secrets decrypted, or null if no such id is registered. */
@@ -172,7 +192,8 @@ export class McpRegistry {
   }
 
   /**
-  * Insert or replace by id. `secrets` is name -> plaintext (stdio: env vars, http:
+  * Insert or replace by id. Every other entry and key in the file is left as it was, including ones
+  * that cannot be parsed (hand-written). Secrets this entry no longer points at are deleted. `secrets` is name -> plaintext (stdio: env vars, http:
   * headers), encrypted via SecretsStore BEFORE the file is touched; rotation reuses
   * the existing ref. Omitted envRefs/headerRefs keep what is stored.
   */
@@ -201,28 +222,27 @@ export class McpRegistry {
 
     await this.home.mutateJson(FILE, (cur) => {
       // A garbage file heals to an empty list on write.
-      const data = (cur as McpFile | null) ?? {};
-      const list = Array.isArray(data.servers) ? data.servers.filter((s) => fromStored(s) !== null) : [];
-      const idx = list.findIndex((s) => (fromStored(s) as McpServerEntry).id === finalEntry.id);
-      const stored = toStored(finalEntry);
-      if (idx >= 0) list[idx] = stored;
-      else list.push(stored);
-      return { servers: list };
+      const data = isPlainObject(cur) ? cur : {};
+      const list: unknown[] = Array.isArray(data.servers) ? [...data.servers] : [];
+      const idx = list.findIndex((s) => fromStored(s)?.id === finalEntry.id);
+      if (idx >= 0) list[idx] = toStored(finalEntry, list[idx]);
+      else list.push(toStored(finalEntry));
+      return { ...data, servers: list };
     });
+
+    // After the write, so a failed save never leaves the file pointing at a deleted secret.
+    const stillUsed = new Set(refsOf(finalEntry));
+    for (const ref of refsOf(existing)) if (!stillUsed.has(ref)) await this.secrets.delete(ref);
   }
 
   /** Deletes the secret ciphertext FIRST: a crash then leaves a harmless dangling
   *  pointer, not an unfindable blob. */
   async remove(id: string): Promise<void> {
-    const entry = this.list().find((s) => s.id === id);
-    if (entry) {
-      const refs = [...Object.values(entry.envRefs ?? {}), ...Object.values(entry.headerRefs ?? {})];
-      for (const ref of refs) await this.secrets.delete(ref);
-    }
+    for (const ref of refsOf(this.list().find((s) => s.id === id))) await this.secrets.delete(ref);
     await this.home.mutateJson(FILE, (cur) => {
-      const data = (cur as McpFile | null) ?? {};
-      const list = Array.isArray(data.servers) ? data.servers : [];
-      return { servers: list.filter((s) => (fromStored(s)?.id ?? null) !== id) };
+      const data = isPlainObject(cur) ? cur : {};
+      const list: unknown[] = Array.isArray(data.servers) ? data.servers : [];
+      return { ...data, servers: list.filter((s) => fromStored(s)?.id !== id) };
     });
   }
 }

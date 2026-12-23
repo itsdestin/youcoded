@@ -1,5 +1,6 @@
 // Request/response rows of the skills:*, marketplace:*, theme-marketplace:* and first-run:* channels; ChannelTypes extends
 // these.
+import type { ItemUpdate } from './update-available';
 import type { ApiResult } from './account-types';
 import type { SkillEntry, SkillFilters, ChipConfig } from './types';
 import type {
@@ -19,7 +20,7 @@ export interface MarketplaceChannelTypes {
   'skills:list': { request: void; response: SkillEntry[] };
   'skills:list-marketplace': { request: SkillFilters | undefined; response: SkillEntry[] };
   'skills:search': { request: { query: string }; response: SkillEntry[] };
-  'skills:install': { request: { id: string }; response: InstallResult };
+  'skills:install': { request: { id: string; part?: string }; response: InstallResult };
   'skills:uninstall': { request: { id: string }; response: SkillUninstallResult };
   'skills:get-favorites': { request: void; response: string[] };
   'skills:set-favorite': { request: { id: string; favorited: boolean }; response: void };
@@ -28,7 +29,11 @@ export interface MarketplaceChannelTypes {
   'skills:publish': { request: { id: string }; response: { prUrl: string } };
   'skills:get-curated-defaults': { request: void; response: string[] };
   'skills:get-featured': { request: void; response: SkillFeatured };
-  'skills:update': { request: { id: string }; response: SkillUpdateResult };
+  'skills:updates': { request: void; response: { updates: ItemUpdate[] } };
+  'skills:create-own': { request: { id: string; name: string }; response: { ok: boolean; id?: string; error?: string } };
+  'skills:get-lists': { request: void; response: Record<string, string[]> };
+  'skills:set-list': { request: { name: string; ids: string[] | null }; response: Record<string, string[]> };
+  'skills:update': { request: { id: string; confirmed?: boolean }; response: SkillUpdateResult };
   // marketplace:* — packages, the file viewer and the signed-in writes.
   'marketplace:get-packages': { request: void; response: MarketplacePackages };
   'marketplace:read-component': { request: { pluginId: string; kind: MarketplaceComponentKind; name: string }; response: MarketplaceComponentResult };
@@ -43,7 +48,7 @@ export interface MarketplaceChannelTypes {
   'theme-marketplace:detail': { request: { slug: string }; response: ThemeRegistryEntryWithStatus | null };
   'theme-marketplace:install': { request: { slug: string }; response: ThemeInstallResult };
   'theme-marketplace:uninstall': { request: { slug: string }; response: ThemeUninstallResult };
-  'theme-marketplace:update': { request: { slug: string }; response: ThemeUpdateResult };
+  'theme-marketplace:update': { request: { slug: string; confirmed?: boolean }; response: ThemeUpdateResult };
   'theme-marketplace:publish': { request: { slug: string }; response: ThemePublishResult };
   'theme-marketplace:generate-preview': { request: { slug: string }; response: string | null };
   'theme-marketplace:resolve-publish-state': { request: { slug: string }; response: PublishState };
@@ -70,7 +75,8 @@ export interface SkillsBridge {
   list: () => Promise<C['skills:list']['response']>;
   listMarketplace: (filters?: import('./types').SkillFilters) => Promise<C['skills:list-marketplace']['response']>;
   search: (query: string) => Promise<C['skills:search']['response']>;
-  install: (id: string) => Promise<C['skills:install']['response']>;
+  install: (id: string, part?: string) => Promise<C['skills:install']['response']>;
+  createOwn: (id: string, name: string) => Promise<C['skills:create-own']['response']>;
   uninstall: (id: string) => Promise<C['skills:uninstall']['response']>;
   getFavorites: () => Promise<string[]>;
   setFavorite: (id: string, favorited: boolean) => Promise<void>;
@@ -79,7 +85,10 @@ export interface SkillsBridge {
   publish: (id: string) => Promise<{ prUrl: string }>;
   getCuratedDefaults: () => Promise<string[]>;
   getFeatured: () => Promise<C['skills:get-featured']['response']>;
-  update: (id: string) => Promise<C['skills:update']['response']>;
+  updates: () => Promise<C['skills:updates']['response']>;
+  getLists: () => Promise<C['skills:get-lists']['response']>;
+  setList: (name: string, ids: string[] | null) => Promise<C['skills:set-list']['response']>;
+  update: (id: string, confirmed?: boolean) => Promise<C['skills:update']['response']>;
 }
 
 export interface MarketplaceBridge {
