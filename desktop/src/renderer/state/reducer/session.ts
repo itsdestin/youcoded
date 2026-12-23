@@ -102,13 +102,20 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       const totals = action.usage && action.uuid && !session.seenUuids.has(action.uuid)
         ? addTurnUsage(session.totals, action.usage)
         : session.totals;
+      // Words already on screen were cut off: the mark stays once a later send takes the error card away.
+      let marked: typeof session.assistantTurns | undefined;
+      const cutId = session.currentTurnId;
+      const cut = cutId ? session.assistantTurns.get(cutId) : undefined;
+      if (cutId && cut?.segments.length && !cut.stopReason) {
+        marked = new Map(session.assistantTurns).set(cutId, { ...cut, stopReason: 'interrupted' });
+      }
       next.set(action.sessionId, {
         ...session,
         totals,
         seenUuids: totals === session.totals || !action.uuid
           ? session.seenUuids
           : markSeen(session, action.uuid),
-        ...endTurn(session, action.message, undefined, action.timestamp),
+        ...endTurn(session, action.message, marked, action.timestamp),
         attentionState: 'error',
         errorMessage: action.message,
         errorCode: action.errorCode ?? null,

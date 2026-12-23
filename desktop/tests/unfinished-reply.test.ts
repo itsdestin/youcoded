@@ -28,6 +28,12 @@ describe('a reply that never finished', () => {
     expect(unfinishedToShow(reopen([asked, partial, failed('cut-off')]).get('s')!)).toBe('cut-off');
   });
 
+  it.each(['overloaded', 'cut-off'])('keeps the half reply marked Interrupted once the row is gone (%s)', (code) => {
+    const state = reopen([asked, partial, failed(code), ev('user-message', 'u2', { text: 'again' }),
+      ev('assistant-text', 'a2', { text: 'whole', partId: 'p2' })]).get('s')!;
+    expect([...state.assistantTurns.values()].map((t) => t.stopReason)).toEqual(['interrupted', null]);
+  });
+
   it('is gone once anything newer is said, and while a reply runs', () => {
     expect(unfinishedToShow(reopen([asked, failed('overloaded'), ev('user-message', 'u2', { text: 'again' })]).get('s')!)).toBeNull();
     let state = reopen([asked, failed('overloaded')]);

@@ -2,12 +2,15 @@
 // Reopening draws one quiet row for it, until anything newer is said.
 import type { SessionChatState } from './chat-types';
 import { timelineEntryKey } from './first-draw-plan';
+import { interruptedAssistantTurns } from './interrupted-turn';
 
 export type UnfinishedKind = 'failed' | 'cut-off';
 
 export function markUnfinished(session: SessionChatState, kind: UnfinishedKind): SessionChatState {
   const last = session.timeline[session.timeline.length - 1];
-  return { ...session, unfinishedReply: { kind, after: last ? timelineEntryKey(last) : null } };
+  // The row goes with the next message, so the half reply keeps its own mark; the turn closes, as it did live.
+  return { ...session, assistantTurns: interruptedAssistantTurns(session), currentTurnId: null, currentGroupId: null,
+    unfinishedReply: { kind, after: last ? timelineEntryKey(last) : null } };
 }
 
 /** The row to draw now: none while a reply runs, or once a message or reply follows the one that never finished. */
