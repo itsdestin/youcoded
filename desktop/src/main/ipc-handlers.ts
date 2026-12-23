@@ -57,7 +57,7 @@ import { lastChatMode, resolveResumeMode, sharesWithDevices, carriesMode } from 
 import { previewResumeSkip, resumeModeSources } from './resume-mode-sources';
 import { isClaudeMode, isNativeMode } from './mesh/carried-mode';
 import { claudeModels, nativeModels, antigravityModels } from './host-models';
-import { bindMoveHost } from './mesh/move-bridge';
+import { bindMoveHost, WOULD_NOT_END } from './mesh/move-bridge';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
 import { createPeerTitleCache, loadPeerTitles } from './peer-sessions';
@@ -1639,7 +1639,7 @@ export function registerIpcHandlers(
       handingOver.set(sid, chat ?? '');
       try {
         const info = sessionManager.getSession(sid);
-        if (info?.provider === 'claude' && info.status !== 'destroyed' && (await sessionManager.stopSessionForHandoff(sid)).status !== 'stopped') throw new Error('the session would not end');
+        if (info?.provider === 'claude' && info.status !== 'destroyed' && (await sessionManager.stopSessionForHandoff(sid)).status !== 'stopped') throw new Error(WOULD_NOT_END);
         return await destroySession(sid);
       } finally { setTimeout(() => handingOver.delete(sid), 5000).unref?.(); }
     },

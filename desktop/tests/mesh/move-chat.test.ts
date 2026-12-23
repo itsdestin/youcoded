@@ -97,6 +97,13 @@ describe('moving a chat to another device', () => {
     expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'error' });
     expect(w.events).toEqual(['ready 10']); expect(w.host).toBe(A);
   });
+  it('a program that is only still running is asked again until it has ended; meanwhile the chat says where it is going', async () => {
+    let asked = 0; const held: Array<string | null> = [];
+    const w = new World(); const a: ChatMover = w.add(A, { endSession: async () => { held.push(a.sendHeld(CHAT)); if (asked++ < 3) throw new Error('the session would not end'); w.runs.delete(A); w.events.push('A closed'); return { windowId: 1, sessionId: 'old' }; } }); w.add(B);
+    expect(await settle(a.move(B, CHAT))).toEqual({ ok: true });
+    expect(held).toEqual(['Desktop', 'Desktop', 'Desktop', 'Desktop']);
+    expect(w.host).toBe(B); expect(w.events.indexOf('A closed')).toBeLessThan(w.events.indexOf('hand-over at 10 mode auto'));
+  });
   it('a start that fails after the hand-over says so with its cause; the chat is the new device\'s and is not taken back', async () => {
     const { w, a } = two(); w.yours[B] = { ok: false, reason: 'cannot-start', detail: 'exited with code 1' };
     expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'cannot-start', detail: 'exited with code 1' });

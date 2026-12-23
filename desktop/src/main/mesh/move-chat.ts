@@ -6,6 +6,7 @@
 //   owner  --yours->  B       "it is yours": B starts it and answers whether it runs
 //
 // Before the write a failure leaves the chat where it was; after it the chat is B's, running or not. No clock of one device is compared with another's, and no timer lets a message through.
+import { WOULD_NOT_END } from './move-bridge';
 import { asMap, asText, onlyKeys, type CborValue } from './crypto/cbor';
 import { MeshCryptoError, guard } from './crypto/errors';
 import type { LinkFrame } from './link';
@@ -31,6 +32,7 @@ const NUMBER_MS = 120_000;
 const START_ANSWER_MS = 75_000;
 /** The longest a device keeps asking about a request the other says it is still working on. */
 const WORKING_LIMIT_MS = 180_000;
+const END_AGAIN_MS = 3_000;
 const WORKING_STEP_MS = 1_000;
 const NONE = '-';
 
@@ -152,6 +154,8 @@ export class ChatMover {
   constructor(o: MoverOptions) { this.#o = o; }
   private now(): number { return (this.#o.now ?? Date.now)(); }
   private newId(): string { return (this.#o.newId ?? (() => randomBytes(12).toString('hex')))(); }
+  #stopped = false;
+  stop(): void { this.#stopped = true; }
   private delay(ms: number): Promise<void> { return new Promise((r) => { this.#o.setTimeout(r, ms); }); }
 
   /** Is `chat` being moved away from here right now? null = no, otherwise the name to say ("Moving this chat to Desktop"). */
@@ -258,7 +262,14 @@ export class ChatMover {
     const open = p.runsHere(chat);
     let ended: { windowId: number | null; sessionId?: string } = { windowId: null };
     // WHY nothing is given when the program will not end: it could still write, and two programs would then run the chat
-    if (open) { try { ended = await p.endSession(chat); } catch { this.#o.log?.('move-end-failed'); return no(id, 'error'); } }
+    // WHY not given up on while it is only still running: the next ask forces it, input to it is already shut off, and the hold meanwhile says "Moving this chat to <device>"
+    while (open) {
+      try { ended = await p.endSession(chat); break; } catch (e) {
+        this.#o.log?.('move-end-failed');
+        if (this.#stopped || !(e instanceof Error && e.message === WOULD_NOT_END)) return no(id, 'error');
+        await this.delay(END_AGAIN_MS);
+      }
+    }
     let kept: MoveRefusal | 'offline' | 'no-answer' | null = null;
     try {
       // the file is read to its end, now that nothing writes it

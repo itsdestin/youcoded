@@ -41,6 +41,8 @@ export interface MoveHostApp {
   /** The provider id the chat's live session runs on (assistant chats; null otherwise or when no session runs). */
   providerOf(chat: string): string | null;
 }
+/** `endSession` threw because the program is still running; asking again forces it. */
+export const WOULD_NOT_END = 'the session would not end';
 let app: MoveHostApp | null = null;
 export const bindMoveHost = (next: MoveHostApp | null): void => { app = next; };
 export const moveHost = (): MoveHostApp | null => app;
