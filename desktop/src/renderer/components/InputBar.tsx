@@ -136,7 +136,7 @@ interface Props {
   onSendBlocked?: (retry: () => void, block: NonNullable<ReturnType<typeof sendBlock>>) => void;
   /** A past chat's tab on the phone (state/past-chat-reader.ts): Send draws the bubble here at once and hands the
    *  message to App, which restarts the chat behind it, instead of sending to a session that is not running. */
-  onSendInstead?: (message: HeldMessage) => boolean;
+  onSendInstead?: (message: HeldMessage) => boolean | string;
   // /copy needs to read assistant turns from session state to extract blocks
   getSessionState?: (sessionId: string) => import('../state/chat-types').SessionChatState | undefined;
   // Bare /model, /fast, /effort open the unified ModelPickerPopup
@@ -835,8 +835,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         if (!outgoing) return true;
         const sendId = newSendId();
         // Refused (an earlier message is still waiting for the chat to open): no bubble, and the words stay in the box.
-        if (!onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId })) {
-          onToast?.(SEND_HELD_BACK.initializing);
+        // A string is why this chat cannot be continued at all.
+        const answer = onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId });
+        if (answer !== true) {
+          onToast?.(answer || SEND_HELD_BACK.initializing);
           return false;
         }
         // noTurn: no thinking dots until the restarted chat really sends it.

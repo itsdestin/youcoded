@@ -7,7 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { readFileHead } from '../fs-read-head';
-import { uploadDir, MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, sanitizeUploadName, sweepOldUploads, uploadFolderBytes, MAX_UPLOAD_FOLDER_BYTES, UPLOAD_FOLDER_FULL_SENTENCE } from '../upload-store';
+import { uploadDir, MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, sanitizeUploadName, makeUploadRoom, UPLOAD_FOLDER_FULL_SENTENCE } from '../upload-store';
 import { ensurePrivateTempDir } from '../private-temp-dir';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { refuseHeadOutsideKnownFolders } from './file-gates';
@@ -30,20 +30,17 @@ export const filesChannels: MainChannelDef[] = [
       const dir = uploadDir();
       try {
         await ensurePrivateTempDir(dir);
-        // Folder ceiling, after sweeping old files.
-        const incoming = Math.floor((payload.data.length * 3) / 4);
-        if ((await uploadFolderBytes(dir)) + incoming > MAX_UPLOAD_FOLDER_BYTES) {
-          // Out of room: give up files over an hour old rather than refuse the one being attached now.
-          await sweepOldUploads(dir, 3600_000);
-          if ((await uploadFolderBytes(dir)) + incoming > MAX_UPLOAD_FOLDER_BYTES) return { error: UPLOAD_FOLDER_FULL_SENTENCE };
-        }
+        // Folder ceiling: give up the oldest files rather than refuse the one being attached now.
+        if (!(await makeUploadRoom(Math.floor((payload.data.length * 3) / 4), dir))) return { error: UPLOAD_FOLDER_FULL_SENTENCE };
         const filePath = path.join(dir, `${Date.now()}-${sanitizeUploadName(payload.name)}`);
         const buffer = Buffer.from(payload.data, 'base64');
         if (buffer.length > MAX_UPLOAD_BYTES) return { error: UPLOAD_TOO_LARGE_SENTENCE };
         await fs.promises.writeFile(filePath, buffer, { mode: 0o600 });
         return { path: filePath };
-      } catch {
-        return { error: 'Upload failed' };
+      } catch (err) {
+        console.warn('[upload] could not save an attachment:', err);
+        const why = (err as NodeJS.ErrnoException).code === 'ENOSPC' ? ' The computer is out of space.' : '';
+        return { error: `Couldn’t attach ${sanitizeUploadName(payload.name)}.${why}` };
       }
     },
   }),

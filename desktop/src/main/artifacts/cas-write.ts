@@ -1,6 +1,6 @@
-import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import { basename, dirname, join } from 'path';
+import { atomicWrite, tmpStem } from '../atomic-write';
 
 export interface CasResult {
   committed: boolean;
@@ -72,18 +72,6 @@ async function acquireLock(lock: string, maxWaitMs: number = LOCK_MAX_WAIT_MS): 
 // a live write is never swept.
 const STALE_TMP_MS = 60 * 60 * 1000;
 
-// A temporary file is named after its target, cut short when the two would pass the file system's 255-byte limit.
-const TMP_STEM_MAX_BYTES = 200;
-function tmpStem(targetBase: string): string {
-  if (Buffer.byteLength(targetBase) <= TMP_STEM_MAX_BYTES) return targetBase;
-  let head = '';
-  for (const char of targetBase) {
-    if (Buffer.byteLength(head + char) > TMP_STEM_MAX_BYTES - 9) break;
-    head += char;
-  }
-  return `${head}~${createHash('sha1').update(targetBase).digest('hex').slice(0, 8)}`;
-}
-
 /** pid+time name: two processes must not share a tmp file. */
 export function tmpPathFor(target: string): string {
   return join(dirname(target), `${tmpStem(basename(target))}.${process.pid}.${Date.now()}.tmp`);
@@ -129,19 +117,12 @@ export async function renameReplacing(
   }
 }
 
-async function atomicWrite(target: string, content: string): Promise<void> {
-  await sweepStaleTmp(dirname(target), basename(target));
-  const tmp = tmpPathFor(target);
-  try {
-    await fs.writeFile(tmp, content, 'utf8');
-    const fh = await fs.open(tmp, 'r+');
-    await fh.sync();
-    await fh.close();
-    await renameReplacing(tmp, target);
-  } catch (e) {
-    try { await fs.unlink(tmp); } catch { /* already gone */ }
-    throw e;
-  }
+// A link is replaced, not written through, unless the caller asks: a record kept inside a project folder can be a link
+// to any file on the computer, and a downloaded project must not get that file overwritten. Permissions are kept.
+async function replaceFile(target: string, content: string, followLinks: boolean): Promise<void> {
+  const real = followLinks ? await fs.realpath(target).catch(() => target) : target; // benign: no file yet
+  await sweepStaleTmp(dirname(real), basename(real));
+  await atomicWrite(target, content, { fsync: true, followLinks });
 }
 
 /**
@@ -154,8 +135,9 @@ export async function mutateFileUnderLock(
   mutate: (onDisk: string | null) => string | null | Promise<string | null>,
   // Bounded/fatal-decoding readers must also run inside the lock.
   readCurrent?: (target: string) => Promise<string | null>,
-  // Lets one caller wait longer than LOCK_MAX_WAIT_MS.
-  opts: { maxWaitMs?: number } = {},
+  // maxWaitMs lets one caller wait longer than LOCK_MAX_WAIT_MS. followLinks is only for a file in the user's own
+  // settings folder that they may keep as a link.
+  opts: { maxWaitMs?: number; followLinks?: boolean } = {},
 ): Promise<boolean> {
   await fs.mkdir(dirname(target), { recursive: true });
   const lock = target + '.lock';
@@ -168,7 +150,7 @@ export async function mutateFileUnderLock(
       if (e.code !== 'ENOENT') throw e;
     }
     const next = await mutate(onDisk);
-    if (next !== null) await atomicWrite(target, next);
+    if (next !== null) await replaceFile(target, next, opts.followLinks ?? false);
     return true;
   } finally {
     await fs.rm(lock, { recursive: true, force: true });
@@ -238,7 +220,7 @@ export async function casWrite(
       }
     }
 
-    await atomicWrite(target, content);
+    await replaceFile(target, content, false);
 
     return { committed: true, actualUpdatedAt: null };
   } finally {

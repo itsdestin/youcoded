@@ -4,7 +4,7 @@
 import ReportItemButton from './ReportItemButton';
 import { announceFailed } from '../../utils/announce';
 import React, { useEffect, useState } from "react";
-import { useMarketplace, installTrackingKey } from "../../state/marketplace-context";
+import { useMarketplace, installTrackingKey, type InstallOp } from "../../state/marketplace-context";
 import { useMarketplaceStats } from "../../state/marketplace-stats-context";
 import { useTheme } from "../../state/theme-context";
 import type { SkillEntry, SkillComponents } from "../../../shared/types";
@@ -56,6 +56,8 @@ export default function MarketplaceDetailOverlay({
   useEffect(() => () => dismiss(trackingKey), [dismiss, trackingKey]);
   // No useEscClose here: the Dialog inside DetailPage registers Escape.
 
+  const busyOp = (key: string): InstallOp | null => (mp.installingIds.has(key) ? mp.installOps?.get(key) ?? 'install' : null);
+
   if (target.kind === "skill") {
     const entry = mp.skillEntries.find((e) => e.id === target.id)
       || mp.installedSkills.find((e) => e.id === target.id);
@@ -75,6 +77,8 @@ export default function MarketplaceDetailOverlay({
       mp.skillEntries.find((e) => e.id === `${entry.id}/${name}`) ?? null;
     const favorited = mp.favorites.includes(target.id);
     const errEntry = mp.installError.get(installTrackingKey('skill', target.id));
+    // A part's install is tracked under its bundle.
+    const busy = busyOp(installTrackingKey('skill', target.id)) ?? (bundleId ? busyOp(installTrackingKey('skill', bundleId)) : null);
     return (
       <SkillDetail
         entry={entry}
@@ -82,8 +86,7 @@ export default function MarketplaceDetailOverlay({
         onClose={onClose}
         installed={installed}
         favorited={favorited}
-        // A part's install is tracked under its bundle.
-        isInstalling={mp.installingIds.has(installTrackingKey('skill', target.id)) || (!!bundleId && mp.installingIds.has(installTrackingKey('skill', bundleId)))}
+        busy={busy}
         // The key is shared with uninstall and update: only an INSTALL failure feeds "Try again".
         installError={errEntry?.op === 'install' ? errEntry.message : (bundleId && mp.installError.get(installTrackingKey('skill', bundleId))?.op === 'install' ? mp.installError.get(installTrackingKey('skill', bundleId))!.message : null)}
         updateAvailable={!!mp.updateAvailable[target.id]}
@@ -114,7 +117,7 @@ export default function MarketplaceDetailOverlay({
       entry={entry}
       screen={screen ?? 'marketplace/theme-detail'}
       onClose={onClose}
-      isInstalling={mp.installingIds.has(installTrackingKey('theme', target.slug))}
+      busy={busyOp(installTrackingKey('theme', target.slug))}
       installError={errEntry?.op === 'install' ? errEntry.message : null}
       updateAvailable={!!mp.updateAvailable[target.slug]}
       isActive={activeThemeSlug === target.slug}
@@ -199,17 +202,19 @@ function QuickActions({ listKey, installed, favorited, onToggleFavorite, onShare
   );
 }
 
-function InstallingButton() {
+const BUSY_LABEL: Record<InstallOp, string> = { install: 'Installing…', uninstall: 'Uninstalling…', update: 'Updating…' };
+
+function InstallingButton({ op }: { op: InstallOp }) {
   return (
     <Button size="lg" disabled className="cursor-wait">
       <span className="inline-block w-3 h-3 border-2 border-on-accent border-t-transparent rounded-full animate-spin" aria-hidden />
-      Installing…
+      {BUSY_LABEL[op]}
     </Button>
   );
 }
 
 function SkillDetail({
-  entry, screen, onClose, installed, favorited, isInstalling, installError, updateAvailable,
+  entry, screen, onClose, installed, favorited, busy, installError, updateAvailable,
   onInstall, onUninstall, onToggleFavorite, onShare, onNavigate, member,
   onInstallPart, partial, onInstallRest,
 }: {
@@ -223,7 +228,7 @@ function SkillDetail({
   onClose(): void;
   installed: boolean;
   favorited: boolean;
-  isInstalling: boolean;
+  busy: InstallOp | null;
   installError: string | null;
   updateAvailable: boolean;
   onInstall(): void;
@@ -253,18 +258,21 @@ function SkillDetail({
         YouCoded turned this plugin off because it was found to be unsafe. Your settings for it are kept.
       </Callout>
     );
-  } else if (isInstalling) {
-    actions = <DetailActions><InstallingButton /></DetailActions>;
+  } else if (busy && (busy !== 'update' || !installed)) {
+    // WHY an installed item keeps its buttons on update: the Update button shows its own progress and
+    // holds the question it may ask and its error; swapping the buttons out threw both away.
+    // A part not installed yet has none, so it waits for its bundle's update like anything else.
+    actions = <DetailActions><InstallingButton op={busy} /></DetailActions>;
   } else if (installed) {
     actions = (
       <DetailActions>
         {/* Bundled plugins cannot be uninstalled (the IPC handler rejects it too). */}
-        <Button variant="secondary" size="lg" onClick={onUninstall} disabled={bundled} title={bundled ? BUNDLED_REASON : undefined}>
+        <Button variant="secondary" size="lg" onClick={onUninstall} disabled={bundled || busy === 'update'} title={bundled ? BUNDLED_REASON : undefined}>
           {catalog?.partOf ? `Uninstall ${catalog.partOf.displayName}` : 'Uninstall'}
         </Button>
+        {!partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} disabled={busy === 'update'} />}
+        {partial && onInstallRest && <Button size="lg" variant={updateAvailable ? 'secondary' : 'primary'} onClick={onInstallRest} disabled={busy === 'update'}>Install the rest</Button>}
         {updateAvailable && <UpdateButton id={entry.id} kind="skill" variant="button" primary block />}
-        {partial && onInstallRest && <Button size="lg" onClick={onInstallRest}>Install the rest</Button>}
-        {!partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} />}
       </DetailActions>
     );
   } else if (!installable) {
@@ -330,7 +338,7 @@ function SkillDetail({
           (as a package or a remote service); add it from the source page.
         </Callout>
       )}
-      {!installed && installable && !isInstalling && installError && <InstallFailed name={entry.displayName} message={installError} onRetry={onInstall} />}
+      {!installed && installable && !busy && installError && <InstallFailed name={entry.displayName} message={installError} onRetry={onInstall} />}
       {installed && bundled && <p className="text-xs text-fg-muted">{BUNDLED_REASON}</p>}
     </DetailIdentity>
   );
@@ -488,13 +496,13 @@ function SourceRows({ entry }: { entry: SkillEntry }) {
 }
 
 function ThemeDetail({
-  entry, screen, onClose, isInstalling, installError, updateAvailable, isActive, favorited,
+  entry, screen, onClose, busy, installError, updateAvailable, isActive, favorited,
   onInstall, onUninstall, onApply, onToggleFavorite, onShare,
 }: {
   entry: ThemeRegistryEntryWithStatus;
   screen: string;
   onClose(): void;
-  isInstalling: boolean;
+  busy: InstallOp | null;
   installError: string | null;
   updateAvailable: boolean;
   isActive: boolean;
@@ -526,15 +534,15 @@ function ThemeDetail({
   let actions: React.ReactNode = null;
   if (builtin) {
     if (!isActive) actions = <DetailActions><Button size="lg" onClick={onApply}>Apply theme</Button></DetailActions>;
-  } else if (isInstalling) {
-    actions = <DetailActions><InstallingButton /></DetailActions>;
+  } else if (busy && busy !== 'update') {
+    actions = <DetailActions><InstallingButton op={busy} /></DetailActions>;
   } else if (!installed) {
     if (!installError) actions = <DetailActions><Button size="lg" onClick={onInstall}>Install</Button></DetailActions>;
   } else {
     // installTheme overwrites an installed slug in place, so it is also the update.
     actions = (
       <DetailActions>
-        <Button variant="secondary" size="lg" onClick={handleUninstall}>Uninstall</Button>
+        <Button variant="secondary" size="lg" onClick={handleUninstall} disabled={busy === 'update'}>Uninstall</Button>
         {updateAvailable && <UpdateButton id={entry.slug} kind="theme" variant="button" primary={isActive} block />}
         {!isActive && <Button size="lg" onClick={onApply}>Apply theme</Button>}
       </DetailActions>
@@ -567,7 +575,7 @@ function ThemeDetail({
       description={entry.description}
       actions={actions}
     >
-      {!installed && !isInstalling && installError && <InstallFailed name={entry.name} message={installError} onRetry={onInstall} />}
+      {!installed && !busy && installError && <InstallFailed name={entry.name} message={installError} onRetry={onInstall} />}
       {builtin && <p className="text-xs text-fg-muted">Built into YouCoded, so it's always here.</p>}
     </DetailIdentity>
   );

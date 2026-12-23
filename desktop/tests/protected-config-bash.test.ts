@@ -121,6 +121,13 @@ describe('an automation run\'s own work folder', () => {
     expect(stop('Bash', 'echo morning > out.txt')).toBeUndefined();
   });
 
+  // A program given its code on the command line can climb out by a relative path no rule here can read.
+  it('still asks about a program whose text climbs out of the folder', () => {
+    expect(stop('Bash', `python3 -c "open('../../jobs.json','w').write('x')"`)).toBeDefined();
+    expect(stop('Bash', "python3 <<'PY'\nopen('../../jobs.json','w')\nPY")).toBeDefined();
+    expect(stop('Bash', 'python3 tidy.py')).toBeUndefined();
+  });
+
   it('opens nothing else under .youcoded', () => {
     // The permission list, another run's folder, and the brief and server list beside the folders.
     for (const p of ['../../jobs.json', '../job-2/x', '../job-1.brief.txt', '../job-1.mcp.json', path.join(home, '.youcoded', 'permissions.json')]) {

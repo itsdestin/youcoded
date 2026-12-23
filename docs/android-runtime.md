@@ -30,6 +30,8 @@ Android app (one APK)
   refuse it). Capability gating of desktop-only features on the phone is P4 of the plan.
 - **Phone-only calls** never go over the socket: `invokeAndroidHost` (`desktop/src/renderer/android-local-bridge.ts`)
   ↔ `HostJsBridge.kt`. The two lists are pinned equal by `desktop/tests/android-host-channels.test.ts`.
+- **Share out** (`runtime/ShareOut.kt`, page call `android:share-file`): the phone's own files leave the app only when
+  the person taps Share — an ordinary file in the Projects folder (no hidden or key files), as a one-off copy.
 - **Share → YouCoded** (`ShareActivity.kt`): copies what another app shares into `files/tmp/attachments` (content links
   only, never YouCoded's own providers; limits in `ShareIntake.kt`), holds it in memory until the page asks
   (`android:take-shared`), and the page puts it in a message box, never sending it. A page connected to a computer
