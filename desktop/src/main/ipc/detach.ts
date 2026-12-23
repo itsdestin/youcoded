@@ -100,11 +100,15 @@ function makeOps(deps: DetachDeps) {
     if (cursorTicker) { clearInterval(cursorTicker); cursorTicker = null; }
   }
 
+  // An ended chat stays on screen with nothing behind it: a new window would open only to be closed at once.
+  const ended = (sessionId: string) => !sessionManager.getSession(sessionId);
+
   // "Launch in new window", and drops outside any window.
   const openDetached = (evt: Evt, { sessionId, draft }: { sessionId: string; draft?: unknown }): void => {
     // A malformed optional draft must never be silently discarded by a move.
     const safeDraft = draft === undefined ? undefined : validateHandoffDraft(draft);
     if (draft !== undefined && !safeDraft) return;
+    if (ended(sessionId)) return;
     const { x, y } = screen.getCursorScreenPoint();
     const newWin = createAppWindow({ x: x - 60, y: y - 40, width: 900, height: 700 });
     const moved = transferOwnership(sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true, safeDraft ?? undefined);
@@ -114,6 +118,7 @@ function makeOps(deps: DetachDeps) {
 
   // Cursor left the source window while dragging.
   const detachStart = (evt: Evt, payload: { sessionId: string; screenX: number; screenY: number }): void => {
+    if (ended(payload.sessionId)) return;
     const newWin = createAppWindow({ x: payload.screenX - 60, y: payload.screenY - 40, width: 900, height: 700 });
     const moved = transferOwnership(payload.sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true);
     closeIfRefused(moved, newWin);
@@ -122,6 +127,7 @@ function makeOps(deps: DetachDeps) {
   };
 
   const detachLive = (evt: Evt, payload: { sessionId: string; offsetX?: number; offsetY?: number }): { windowId: number } => {
+    if (ended(payload.sessionId)) return { windowId: -1 };
     // Cursor from main (DIPs): renderer screenX/Y can be physical pixels on scaled Windows.
     const cursor = screen.getCursorScreenPoint();
     liveDragOffset = { x: payload.offsetX ?? 40, y: payload.offsetY ?? 12 };
