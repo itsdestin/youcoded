@@ -37,6 +37,7 @@ function layout(node: Node, offset: number) {
   vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(() => {});
   (document as any).caretRangeFromPoint = () => { const r = document.createRange(); r.setStart(node, offset); return r; };
   Range.prototype.getClientRects = () => [new DOMRect(40, 100, 60, 20)] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect(40, 100, 60, 20);
 }
 describe('what a press-and-hold is on', () => {
   it('tells typing boxes, words and whole things apart', () => {
@@ -143,19 +144,23 @@ describe('where a menu goes', () => {
 
   const around = (l: number, t: number, r: number, b: number) => ({
     words: { left: l, top: t, right: r, bottom: b },
+    room: { left: l, top: t - 8, right: r, bottom: b + 34 },
     markers: [{ left: l - 30, top: t, right: l + 14, bottom: b }, { left: r - 14, top: t, right: r + 30, bottom: b }],
   });
 
-  it('keeps off the selected words: under them if it fits, else over, else beside', () => {
-    expect(placeMenu({ x: 20, y: 120 }, size, area, around(20, 100, 120, 160)).top).toBe(160);
-    expect(placeMenu({ x: 20, y: 400 }, size, area, around(20, 380, 120, 440)).top).toBe(230);
-    const tight = { ...area, height: 330 };
-    expect(placeMenu({ x: 20, y: 160 }, size, tight, around(20, 120, 130, 210)).left).toBe(182);
+  it('centres over the selected words, else under them', () => {
+    expect(placeMenu({ x: 150, y: 400 }, size, area, around(140, 380, 240, 400))).toEqual({ left: 90, top: 222 });
+    expect(placeMenu({ x: 150, y: 110 }, size, area, around(140, 100, 240, 120))).toEqual({ left: 90, top: 154 });
+  });
+
+  it('stays on screen for words at either edge', () => {
+    expect(placeMenu({ x: 20, y: 400 }, size, area, around(10, 380, 60, 400)).left).toBe(8);
+    expect(placeMenu({ x: 380, y: 400 }, size, area, around(340, 380, 385, 400)).left).toBe(182);
   });
 
   it('never covers a drag marker, even when the words fill the screen', () => {
     const markers = [{ left: 10, top: 10, right: 54, bottom: 70 }, { left: 300, top: 410, right: 344, bottom: 470 }];
-    const at = placeMenu({ x: 100, y: 240 }, size, area, { words: { left: 0, top: 10, right: 390, bottom: 470 }, markers });
+    const at = placeMenu({ x: 100, y: 240 }, size, area, { words: { left: 0, top: 10, right: 390, bottom: 470 }, room: { left: 0, top: 2, right: 390, bottom: 504 }, markers });
     for (const m of markers) {
       const apart = at.left >= m.right || at.left + size.width <= m.left || at.top >= m.bottom || at.top + size.height <= m.top;
       expect(apart).toBe(true);

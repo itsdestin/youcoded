@@ -129,14 +129,17 @@ export function TouchSelectionHandles({ range, onDragStart, onDragEnd }: {
     return () => cleanups.forEach((c) => c());
   }, []);
 
+  // On an accent-coloured bubble an accent marker reads as an empty outline, so the two colours swap.
+  const swap = !!range.startContainer.parentElement?.closest('.user-bubble');
   const marker = (edge: Edge, ref: React.RefObject<HTMLDivElement | null>) => {
     const s = spots[edge];
     return (
       <div ref={ref} data-selection-handle={edge} aria-hidden="true" className="fixed select-none"
         style={{ left: (s?.x ?? 0) - (edge === 'start' ? HIT - 10 : 10), top: s?.bottom ?? 0, width: HIT, height: HIT, zIndex: 99, touchAction: 'none', visibility: s && !scrolling ? 'visible' : 'hidden' }}>
-        <div className="absolute top-0 bg-accent" style={{
-          // The outline keeps it visible on a bubble of the same accent colour.
-          boxShadow: '0 0 0 1.5px var(--on-accent)', width: DOT, height: DOT, [edge === 'start' ? 'right' : 'left']: 10,
+        <div className="absolute top-0" style={{
+          // Not `bg-accent`: wallpaper themes make that class see-through.
+          backgroundColor: swap ? 'var(--on-accent)' : 'var(--accent)',
+          boxShadow: `0 0 0 1.5px ${swap ? 'var(--accent)' : 'var(--on-accent)'}`, width: DOT, height: DOT, [edge === 'start' ? 'right' : 'left']: 10,
           borderRadius: edge === 'start' ? '50% 0 50% 50%' : '0 50% 50% 50%',
         }} />
       </div>

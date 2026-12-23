@@ -58,12 +58,11 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
       } };
     });
     if (!entries) return;
-    const oneLine = end.top < start.bottom;
+    const box = now.getBoundingClientRect();
+    const words = { left: box.left, right: box.right, top: start.top, bottom: end.bottom };
     setMenu({ x: lastX.current, y: end.bottom, entries, clear: {
-      words: {
-        left: oneLine ? start.x : area.left, right: oneLine ? end.x : area.left + area.width,
-        top: start.top - GAP, bottom: end.bottom + MARKER_ROOM,
-      },
+      words,
+      room: { ...words, top: start.top - GAP, bottom: end.bottom + MARKER_ROOM },
       markers: [
         { left: start.x - MARKER_ROOM, right: start.x + MARKER_IN, top: start.top, bottom: start.bottom + MARKER_ROOM },
         { left: end.x - MARKER_IN, right: end.x + MARKER_ROOM, top: end.top, bottom: end.bottom + MARKER_ROOM },

@@ -11,8 +11,8 @@ export function visibleArea(): VisibleArea {
 }
 
 interface Box { left: number; top: number; right: number; bottom: number }
-/** What a menu for a finger's selection must stay off: each drag marker always, the words when it can. */
-export interface KeepClear { words: Box; markers: Box[] }
+/** A finger's selection. The menu centres on `words`, clear of `room` (the words, their drag markers and a gap). */
+export interface KeepClear { words: Box; room: Box; markers: Box[] }
 
 const overlap = (a: Box, b: Box) =>
   Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
@@ -26,14 +26,18 @@ export function placeMenu(at: { x: number; y: number }, size: { width: number; h
   if (left > maxLeft) left = Math.max(minLeft, at.x - size.width);
   if (clear) {
     const maxTop = Math.max(minTop, maxBottom - size.height);
-    const { words } = clear;
-    // Best first: under the words, over them, beside them, then wherever hides least.
-    const tops = [words.bottom, words.top - size.height, (minTop + maxTop) / 2, maxTop, minTop];
-    let best = { left, top: minTop };
+    const { words, room } = clear;
+    const from = Math.max(area.left, words.left);
+    const to = Math.min(area.left + area.width, words.right);
+    const middle = Math.max(minLeft, Math.min(maxLeft, (from + to - size.width) / 2));
+    // Over the words, where the hand is not; else under them; else wherever hides least, never a marker.
+    const over = room.top - size.height;
+    if (over >= minTop) return { left: middle, top: Math.min(over, maxTop) };
+    if (room.bottom <= maxTop) return { left: middle, top: Math.max(room.bottom, minTop) };
+    let best = { left: middle, top: minTop };
     let least = Infinity;
-    for (const t of tops) {
-      if (t < minTop || t > maxTop) continue;
-      for (const l of [left, maxLeft, minLeft]) {
+    for (const t of [minTop, maxTop, (minTop + maxTop) / 2]) {
+      for (const l of [middle, maxLeft, minLeft]) {
         const box = { left: l, top: t, right: l + size.width, bottom: t + size.height };
         const hidden = overlap(box, words) + clear.markers.reduce((n, m) => n + overlap(box, m), 0) * 1000;
         if (hidden < least) { least = hidden; best = { left: l, top: t }; }

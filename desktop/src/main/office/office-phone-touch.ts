@@ -11,6 +11,9 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
     var cell=!!a.wb, clip=function(){ return w.AscCommon.g_clipboardBase; };
     /* The editor's own version right-clicks after a long press; true also stops its tap when the finger lifts. */
     m.checkDesktopModeContextMenuEnd=function(){ return held; };
+    /* Slides put the keyboard away as a finger lifts, so after a hold it would rise and drop at once. */
+    var typing=w.AscCommon.g_inputContext, away=typing.preventVirtualKeyboard;
+    if(away) typing.preventVirtualKeyboard=function(){ if(cell||!(held||picking)) return away.apply(this,arguments); };
     function text(){ try{ return (a.asc_GetSelectedText&&a.asc_GetSelectedText())||''; }catch(e){ return ''; } }
     function hide(){ if(later){clearTimeout(later);later=null;} if(bar){bar.remove();bar=null;} }
     /* Text documents can say whether a point is on the picked words; elsewhere, picked words count as under the finger. */
@@ -56,14 +59,19 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
         if(isFinite(s1.X+s1.Y+s2.Y+e1.X+e1.Y+e2.Y)) return {s:{x:s1.X,top:s1.Y,bottom:s2.Y},e:{x:e1.X,top:e1.Y,bottom:e2.Y}}; }catch(q){}
       return {s:{x:x,top:y,bottom:y},e:{x:x,top:y,bottom:y}}; }
     function over(a,b){ return Math.max(0,Math.min(a.r,b.r)-Math.max(a.l,b.l))*Math.max(0,Math.min(a.b,b.b)-Math.max(a.t,b.t)); }
-    /* Same placing as the app's place-menu.ts: never on a drag marker, off the words when there is room. */
+    /* Same placing as the app's place-menu.ts: centred over the words, else under them, never on a drag marker. */
     function place(x,y,width,height,v){
       var p=ends(x,y), one=cell||p.e.top<p.s.bottom, minL=v.left+8, minT=v.top+8, maxL=v.right-8-width, maxT=Math.max(minT,v.bottom-8-height);
-      var words={l:one?p.s.x:v.left,r:one?p.e.x:v.right,t:p.s.top-26,b:p.e.bottom+30};
+      /* Several lines give only their two ends, so those centre on the page. */
+      var from=one?Math.max(v.left,p.s.x):v.left, to=one?Math.min(v.right,p.e.x):v.right;
+      var middle=Math.max(minL,Math.min(maxL,(from+to-width)/2)), above=p.s.top-26-height, below=p.e.bottom+30;
+      if(above>=minT) return {left:middle,top:Math.min(above,maxT)};
+      if(below<=maxT) return {left:middle,top:Math.max(below,minT)};
+      var words={l:from,r:to,t:p.s.top,b:p.e.bottom};
       var marks=[{l:p.s.x-24,r:p.s.x+24,t:p.s.top-26,b:p.s.bottom},{l:p.e.x-24,r:p.e.x+24,t:p.e.top,b:p.e.bottom+30}];
-      var left=x>maxL?Math.max(minL,x-width):x, best={left:left,top:minT}, least=Infinity;
-      [words.b,words.t-height,(minT+maxT)/2,maxT,minT].forEach(function(t){ if(t<minT||t>maxT) return;
-        [left,maxL,minL].forEach(function(l){ var box={l:l,r:l+width,t:t,b:t+height}, h=over(box,words)+(over(box,marks[0])+over(box,marks[1]))*1000;
+      var best={left:middle,top:minT}, least=Infinity;
+      [minT,maxT,(minT+maxT)/2].forEach(function(t){
+        [middle,maxL,minL].forEach(function(l){ var box={l:l,r:l+width,t:t,b:t+height}, h=over(box,words)+(over(box,marks[0])+over(box,marks[1]))*1000;
           if(h<least){ least=h; best={left:l,top:t}; } }); });
       return best; }
     /* The clicks this script makes read as a mouse, which switches the editor's drag markers off until a touch paints again. */
@@ -125,5 +133,5 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
     d.addEventListener('contextmenu',function(e){ if(e.pointerType!=='mouse') e.preventDefault(); },true);
   }
   var done=null;
-  setInterval(function(){ var f=find(window); if(!f||done===f.a) return; var m=manager(f.a); if(!m||!f.w.AscCommon||!f.w.AscCommon.g_clipboardBase) return; done=f.a; install(f.w,f.a,m); },400);
+  setInterval(function(){ var f=find(window); if(!f||done===f.a) return; var m=manager(f.a); if(!m||!f.w.AscCommon||!f.w.AscCommon.g_clipboardBase||!f.w.AscCommon.g_inputContext) return; done=f.a; install(f.w,f.a,m); },400);
 })();`;
