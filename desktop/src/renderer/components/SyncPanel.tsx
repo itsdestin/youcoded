@@ -584,6 +584,8 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
 
       {main.showConnectGithub && (
         <ConnectGithubModal
+          // An expired sign-in still reads as connected to github:status.
+          signInAgain={latestUnresolvedError(main.spacesStatus)?.errorCode === 'github-auth'}
           onClose={() => main.setShowConnectGithub(false)}
           onConnected={() => { void main.handleGithubConnected(); }}
         />

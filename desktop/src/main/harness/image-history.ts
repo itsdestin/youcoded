@@ -3,7 +3,7 @@ import * as path from 'path';
 import type { ModelMessage } from 'ai';
 import type { ImageLimits } from './capability-profile';
 import type { ModelAttachment, UserPart } from './busy-message-boundary';
-import { readImageFromDisk, deliverableImageMediaType, imageNote, downscaledNote, UNDELIVERABLE_IMAGE_EXTENSIONS, imageDimensions, withinImageLimits, patchCount } from './image-support';
+import { readImageFromDisk, deliverableImageMediaType, imageNote, parseImageNote, downscaledNote, UNDELIVERABLE_IMAGE_EXTENSIONS, imageDimensions, withinImageLimits, patchCount } from './image-support';
 
 /** Rewrite history so no image part exceeds `limits`: an oversized picture becomes a note (same
  * length, order and tool pairing; basenames as labels). Null when nothing changed, so the caller
@@ -118,6 +118,26 @@ export function collapseExcessImageParts(history: ModelMessage[], max: number): 
   });
 }
 
+// Each shrunk picture in a user message with its "downscaled" note, matched by the size it was shown at, in order.
+// A size shared with an unshrunk picture cannot be told apart, so it matches nothing. content[0] is the person's words.
+function downscaledParts(content: any[]): Map<unknown, { part: unknown; label: string }> {
+  const notes = content.slice(1).flatMap((part) => {
+    const n = part?.type === 'text' ? parseImageNote(part.text) : null;
+    return n?.kind === 'downscaled' ? [{ part, label: n.label, size: `${n.shownWidth}x${n.shownHeight}` }] : [];
+  });
+  const pictures = content.flatMap((part) => {
+    const d = part?.type === 'file' && Buffer.isBuffer(part.data) ? imageDimensions(part.data) : null;
+    return d ? [{ part, size: `${d.width}x${d.height}` }] : [];
+  });
+  const found = new Map<unknown, { part: unknown; label: string }>();
+  for (const { part, size } of pictures) {
+    const same = pictures.filter((p) => p.size === size);
+    const its = notes.filter((n) => n.size === size);
+    if (its.length === same.length) found.set(part, its[same.findIndex((p) => p.part === part)]);
+  }
+  return found;
+}
+
 // `pick` gives the size for an image that must go (null keeps it); `pickNote`, asked first, a finished note.
 function collapseImageParts(history: ModelMessage[], pick: (part: object, buf: unknown) => { width: number; height: number } | null,
   pickNote?: (label: string, part: object) => string | null): ModelMessage[] | null {
@@ -151,17 +171,22 @@ function collapseImageParts(history: ModelMessage[], pick: (part: object, buf: u
       return { ...(m as object), content: parts } as ModelMessage;
     }
     if (m.role === 'user') {
-      const kept: any[] = []; const notes: any[] = [];
+      const kept: any[] = []; const notes: any[] = []; const stale = new Set<unknown>();
+      const shrunk = downscaledParts(content);
       for (const p of content) {
-        const ready = p?.type === 'file' && pickNote ? pickNote('image', p) : null;
+        const own = shrunk.get(p);
+        const label = own?.label ?? 'image';
+        const ready = p?.type === 'file' && pickNote ? pickNote(label, p) : null;
         const dims = p?.type === 'file' && !ready ? pick(p, p.data) : null;
         if (ready) notes.push({ type: 'text', text: ready });
-        else if (dims) notes.push({ type: 'text', text: imageNote({ kind: 'oversized', label: 'image', width: dims.width, height: dims.height }) });
-        else kept.push(p);
+        else if (dims) notes.push({ type: 'text', text: imageNote({ kind: 'oversized', label, width: dims.width, height: dims.height }) });
+        else { kept.push(p); continue; }
+        // The picture is gone, so "shown smaller" is no longer true of it.
+        if (own) stale.add(own.part);
       }
       if (!notes.length) return m;
       changed = true;
-      return { ...(m as object), content: [...kept, ...notes] } as ModelMessage;
+      return { ...(m as object), content: [...kept.filter((p) => !stale.has(p)), ...notes] } as ModelMessage;
     }
     return m;
   });

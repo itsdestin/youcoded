@@ -444,7 +444,7 @@ export class HarnessSession extends EventEmitter {
   private abort: AbortController | null = null;
   private interrupted = false;
   /** A retried attempt still on screen. See keepDisplaced. */
-  private displaced: { drop: () => void; origins: string[] } | null = null;
+  private displaced: { drop: () => void; origins: string[]; text: string } | null = null;
   /** The engine refused the last request though our estimate fit. Kept so Summarise can still fall back to the app's
    *  own note; cleared by the next turn or summary. */
   private windowRefused = false;
@@ -1391,6 +1391,7 @@ export class HarnessSession extends EventEmitter {
     if (this.abort && !this.atDeliveryBoundary) {
       throw new Error('HarnessSession: spliceNotice called while a turn is in flight — callers must only splice at an idle boundary.');
     }
+    this.keepDisplaced();   // a notice on screen would pin words still waiting to be replaced
     const injected = injectedLabel(meta);
     const uuid = this.emitEvent('user-message', { text, injected, ...(meta ? { injectedMeta: meta } : {}) });
     this.modelHistory.append(markAppGenerated({ role: 'user', content: text }), [uuid]);
@@ -1412,9 +1413,11 @@ export class HarnessSession extends EventEmitter {
   /** Restores an unclaimed head on failure. */
   private acceptReadyBusyMessage(): boolean {
     // A queued message reaches the model and disk like a sent one.
-    return claimBusyMessage(this.opts.takeReadyBusyMessage, item => this.acceptUserMessage(
-      item.text, item.modelAttachments ?? item.attachments, () => this.emitEvent('user-message',
-        userMessageData(item.text, item.attachments, item.modelAttachments))));
+    return claimBusyMessage(this.opts.takeReadyBusyMessage, item => {
+      this.keepDisplaced();   // words still on screen belong ahead of this message
+      return this.acceptUserMessage(item.text, item.modelAttachments ?? item.attachments, () => this.emitEvent('user-message',
+        userMessageData(item.text, item.attachments, item.modelAttachments)));
+    });
   }
 
   /** `attachments` is what the model reads. */
@@ -1471,6 +1474,7 @@ export class HarnessSession extends EventEmitter {
     let resumeRetryPending = this.resumeThinkingOff;
     this.pendingStepOptions = undefined;
     this.resumeThinkingOff = false; this.thinkingCutoffEnded = false;
+    this.displaced = null;
     let stopReason = 'end_turn';
     let spendPausedUsd: number | undefined;
     // The only text the catch pushes to history. Reset per step.
@@ -1514,7 +1518,6 @@ export class HarnessSession extends EventEmitter {
         // Reset at the very top: the steer drain and compaction can throw into the catch, which would push the
         // previous step's text a second time.
         partialAssistantText = '';
-        this.displaced = null;
         // Checked only when another request is about to be made: a reply that has finished is never "paused". The
         // figure is an estimate and one request can carry it well past the amount.
         if (spendPause !== null) {
@@ -1641,7 +1644,7 @@ export class HarnessSession extends EventEmitter {
         // An interrupted turn never completes as turn-complete.
         if (step.interrupted || this.interrupted || this.abort.signal.aborted) {
           // A whitespace-only partial is none.
-          if (this.keepDisplaced(partialAssistantText)) {
+          if (this.keepDisplaced()) {
             partialAssistantText = '';
           } else if (step.text && step.text.trim().length > 0) {
             this.modelHistory.append({ role: 'assistant', content: step.text }, this.capture.attemptOrigins(step.attempt, true));
@@ -1655,12 +1658,11 @@ export class HarnessSession extends EventEmitter {
           return;
         }
 
-        // A retry that finished without writing anything still replaces the failed attempt.
-        this.replaceDisplaced();
-
         // One emptiness test for both the push and the retry, or a blank message is pushed and retried, which
         // providers reject.
         const stepHasText = !!step.text && step.text.trim().length > 0;
+        // A retry that came back empty replaces nothing: the failed attempt's words stay.
+        if (stepHasText || step.toolCalls.length > 0 || !this.holdsDisplacedWords()) this.replaceDisplaced();
 
         let assistantOriginIndex = -1;
         if (stepHasText || step.toolCalls.length > 0) {
@@ -1909,6 +1911,7 @@ export class HarnessSession extends EventEmitter {
         }
       }
 
+      this.keepDisplaced();   // no retry wrote in its place
       this.emitEvent('turn-complete', {
         // The model that ran the turn, not one swapped in mid-stream.
         model: turnModelId,
@@ -1923,7 +1926,7 @@ export class HarnessSession extends EventEmitter {
       });
     } catch (err: any) {
       // The one acceptance made outside the loop; same emptiness rule.
-      if (this.keepDisplaced(partialAssistantText)) {
+      if (this.keepDisplaced()) {
         // Kept above.
       } else if (partialAssistantText.trim()) {
         this.modelHistory.append({ role: 'assistant', content: partialAssistantText }, this.lastAttempt === undefined ? null : this.capture.attemptOrigins(this.lastAttempt, true));
@@ -1948,10 +1951,15 @@ export class HarnessSession extends EventEmitter {
           model: turnModelId, ...(turnProviderType ? { providerType: turnProviderType } : {}), ...meter.abandoned() });
       }
     } finally {
+      this.keepDisplaced();   // the early returns
       releaseLocalTurn?.();
       this._currentUsageProgress = null;
       this.abort = null;
     }
+  }
+
+  private holdsDisplacedWords(): boolean {
+    return !!this.displaced?.text.trim();
   }
 
   private replaceDisplaced(): void {
@@ -1961,11 +1969,11 @@ export class HarnessSession extends EventEmitter {
   }
 
   /** No retry wrote anything: the failed attempt's text is still on screen, so it enters history. */
-  private keepDisplaced(text: string): boolean {
+  private keepDisplaced(): boolean {
     const displaced = this.displaced;
     this.displaced = null;
-    if (!displaced || !text.trim()) return false;
-    this.modelHistory.append({ role: 'assistant', content: text }, displaced.origins);
+    if (!displaced || !displaced.text.trim()) return false;
+    this.modelHistory.append({ role: 'assistant', content: displaced.text }, displaced.origins);
     this.capture.acceptKept(displaced.origins);
     return true;
   }
@@ -2075,8 +2083,9 @@ export class HarnessSession extends EventEmitter {
       messages: streamArgs.messages as ModelMessage[], systemText: this.systemText,
       abortSignal: this.abort!.signal, isFirstAttempt, signed: !!chatGptBinding,
       reportPartial, registerRetraction,
-      onOutput: () => { this.overflowOutputStarted = true; this.replaceDisplaced(); },
-      displace: (drop) => { this.displaced = { drop, origins: this.capture.attemptOrigins(attempt, true) }; },
+      onOutput: () => { this.overflowOutputStarted = true; },
+      holdsWords: () => this.holdsDisplacedWords(), replace: () => this.replaceDisplaced(),
+      displace: (drop, text) => { this.displaced = { drop, text, origins: this.capture.attemptOrigins(attempt, true) }; },
       onInterrupted: () => { this.interrupted = true; },
       onSpend: (spend) => { this.attemptSpend = spend; },
       recordEvent: (uuid, kind) => this.capture.recordAttemptEvent(attempt, uuid, kind),

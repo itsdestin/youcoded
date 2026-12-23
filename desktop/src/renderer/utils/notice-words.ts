@@ -104,6 +104,7 @@ export const SEND_HELD_BACK = {
   compacting: 'The conversation is being summarized. Wait for it to finish, then send your message.',
   'queue-full': 'Send queue is full (10 messages waiting). Wait for the current turn to finish.',
   changed: 'This conversation changed while your message was being prepared. Your message is still here.',
+  stopped: 'Stopped before your message was sent. Your message is still here.',
   initializing: 'This conversation is not ready to send yet. Your message is still here.',
   starting: 'Starting up — the model is still loading, and ten messages are already waiting.',
   'not-live': 'This session is no longer running. Start or resume it to send messages.',
@@ -133,8 +134,8 @@ export const LIVE_HANDOFF_UNAVAILABLE = 'Live handoff is available from a comput
 /** An Antigravity chat from another device cannot be taken over. */
 export const AGY_HANDOFF_UNAVAILABLE = "A conversation with Antigravity can't be taken over from another device yet.";
 export const HANDOFF_TAKEOVER_FAILED = "Couldn't take over from your other computer. Close the conversation there, then try again.";
-/** A command ran without its attachments. */
-export const attachmentsLeftOut = (command: string): string => `Attachments were left out of ${command}.`;
+/** A command ran without its attachments, which stay in the message box. */
+export const attachmentsLeftOut = (command: string): string => `Attachments were left out of ${command}. They're still attached.`;
 /** /copy with nothing to copy. */
 export const NO_REPLY_TO_COPY = "There's no reply to copy yet.";
 /** YouCoded's engine: the chat's model takes no tools. */

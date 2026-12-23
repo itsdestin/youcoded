@@ -1,12 +1,12 @@
 // The integration detail page, on the same shell as the others (DetailPage.tsx). Only what an
 // integration DOES differs: Install / Finish setup / Connect / Uninstall.
 import { isRemoteMode } from '../../platform';
-import React from "react";
+import React, { useState } from "react";
 import type { IntegrationEntry, IntegrationState } from "../../../shared/types";
 import { platformListDisplay } from "../../../shared/platform-display";
 import { Button, Callout, Chip, Pill, SettingRow } from "../ui";
 import type { PillTone } from "../ui/Pill";
-import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSection } from "./DetailPage";
+import { DetailActions, DetailIdentity, DetailPage, InstallFailed, RemoveConfirm, type DetailSection } from "./DetailPage";
 import { useOfflineInstall } from './InstallFavoriteCorner';
 
 export type IntegrationCardItem = IntegrationEntry & { state: IntegrationState };
@@ -43,19 +43,23 @@ export function IntegrationDetailOverlay({
   const finishes = !!item.setup.postInstallCommand;
   // No "one step left": nothing records that setup finished, so this stays after it has.
   const finishNote = finishes && s.installed && !s.connected && !unavailable;
-  if (!unavailable) {
+  const [confirming, setConfirming] = useState(false);
+  const uninstall = <Button variant="secondary" size="lg" onClick={() => setConfirming(true)}>Uninstall</Button>;
+  // While asking, the question replaces the buttons. It sits below: beside the name it squeezes the name.
+  const asking = confirming && s.installed && !unavailable;
+  if (!unavailable && !asking) {
     if (!s.installed) {
       // While failed, the notice below carries Try again.
       if (!s.error) actions = <DetailActions><Button size="lg" onClick={() => { void onInstall(); }} {...offlineInstall}>Install</Button></DetailActions>;
     } else if (!s.connected) {
       actions = (
         <DetailActions>
-          <Button variant="secondary" size="lg" onClick={() => { void onUninstall(); }}>Uninstall</Button>
+          {uninstall}
           <Button size="lg" onClick={() => { void onConnect(); }}>{finishes ? 'Finish setup' : 'Connect'}</Button>
         </DetailActions>
       );
     } else {
-      actions = <DetailActions><Button variant="secondary" size="lg" onClick={() => { void onUninstall(); }}>Uninstall</Button></DetailActions>;
+      actions = <DetailActions>{uninstall}</DetailActions>;
     }
   }
 
@@ -87,6 +91,14 @@ export function IntegrationDetailOverlay({
           Finish setup opens a chat where your assistant does the rest with you.
           {isRemoteMode() && ' If it asks you to sign in, that page opens on your computer.'}
         </Callout>
+      )}
+      {asking && (
+        <RemoveConfirm
+          message={`Uninstall "${item.displayName}"? You can install it again from the Marketplace.`}
+          label="Uninstall"
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => { setConfirming(false); void onUninstall(); }}
+        />
       )}
     </DetailIdentity>
   );

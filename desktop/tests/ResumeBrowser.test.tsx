@@ -1217,3 +1217,22 @@ describe('reopening Resume', () => {
     expect(screen.queryByText('Beta')).not.toBeInTheDocument();
   });
 });
+
+describe('keyboard focus when Resume closes', () => {
+  it('goes back to what opened it', async () => {
+    (window as any).claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      session: { browse: vi.fn(async () => []) },
+      tags: { list: async () => [] }, on: { tagsChanged: () => () => {}, sessionMetaChanged: () => () => {} },
+      providers: { list: async () => [], catalog: async () => [] }, models: { onDownloadProgress: () => () => {} },
+    };
+    const view = (open: boolean) => <><button>Opener</button><ResumeBrowser open={open} onClose={() => {}} onResume={() => {}} defaultModel="sonnet" defaultSkipPermissions={false} /></>;
+    const r = render(view(false));
+    const opener = screen.getByRole('button', { name: 'Opener' });
+    opener.focus(); fireEvent.keyDown(opener, { key: 'Enter' });
+    r.rerender(view(true));
+    await waitFor(() => expect(document.activeElement).not.toBe(opener));
+    await act(async () => { r.rerender(view(false)); });
+    expect(document.activeElement).toBe(opener);
+  });
+});

@@ -3,7 +3,7 @@
 // way of the page's own top controls.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, act, cleanup } from '@testing-library/react';
+import { render, screen, act, cleanup, fireEvent } from '@testing-library/react';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
 import { PageHost } from '../src/renderer/components/pages/PageHost';
@@ -69,6 +69,34 @@ describe('opening a page while the computer cannot be reached', () => {
     await advance(0);
     expect(screen.queryByText(CANT)).toBeNull();
     expect(document.querySelector('iframe')).toBeTruthy();
+  });
+});
+
+describe('Try again while the computer is still away', () => {
+  it('shows the page opening for a moment, then the notice again', async () => {
+    get.mockImplementation(() => new Promise(() => {}));
+    render(host());
+    act(() => link({ phase: 'reconnecting' }));
+    await advance(21_000);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await advance(0);
+    expect(screen.queryByText(CANT)).toBeNull();
+    expect(screen.getByText(/Opening Cards/)).toBeInTheDocument();
+    expect(get).toHaveBeenCalledTimes(2);
+    await advance(2_000);
+    expect(screen.getByText(CANT)).toBeInTheDocument();
+  });
+
+  it('does the same when the try fails at once', async () => {
+    get.mockImplementation(() => Promise.reject(new Error('down')));
+    render(host());
+    act(() => link({ phase: 'reconnecting' }));
+    await advance(21_000);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await advance(100);
+    expect(screen.getByText(/Opening Cards/)).toBeInTheDocument();
+    await advance(2_000);
+    expect(screen.getByText(CANT)).toBeInTheDocument();
   });
 });
 

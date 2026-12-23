@@ -24,9 +24,9 @@ import FeedbackSection from "./FeedbackSection";
 import { CATALOG_TYPE_LABEL, isInstallableSource } from "../../../shared/catalog-types";
 import FileViewerOverlay, { type FileViewerTarget } from "./FileViewerOverlay";
 import UpdateButton from "./UpdateButton";
-import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Chip, ErrorState, LoadingState, Pill, SettingRow } from "../ui";
+import { Button, Callout, CARD_LEVEL_1, Chip, ErrorState, LoadingState, Pill, SettingRow } from "../ui";
 import MarkdownContent from "../MarkdownContent";
-import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSection } from "./DetailPage";
+import { DetailActions, DetailIdentity, DetailPage, InstallFailed, RemoveConfirm, type DetailSection } from "./DetailPage";
 import { CountChip, ThumbsChip } from "./FactChips";
 import { workbenchThemeLiked } from "../../workbench-mode";
 import { Tooltip } from '../ui';
@@ -222,19 +222,6 @@ function QuickActions({ listKey, installed, favorited, onToggleFavorite, onShare
         </Button>
       )}
     </>
-  );
-}
-
-/** The in-app red confirm (ConnectionsSection.tsx), in place of the page's buttons. */
-function RemoveConfirm({ message, label, onCancel, onConfirm }: { message: string; label: string; onCancel(): void; onConfirm(): void }) {
-  return (
-    <div className={`${CARD_LEVEL_2} space-y-2 rounded-lg p-3`}>
-      <p className="text-2xs text-fg-dim leading-relaxed">{message}</p>
-      <div className="flex gap-2">
-        <Button variant="secondary" onClick={onCancel} className="flex-1">Cancel</Button>
-        <Button variant="danger" onClick={onConfirm} className="flex-1">{label}</Button>
-      </div>
-    </div>
   );
 }
 

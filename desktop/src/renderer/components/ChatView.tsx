@@ -24,6 +24,7 @@ import { forgetExitChoice, noteExitChoice } from '../state/declined-exit';
 import { findArchiveBoundary } from '../state/archive-boundary';
 import { projectTimeline } from '../state/timeline-presentation';
 import ThinkingIndicator from './ThinkingIndicator';
+import { usePreparingPicture } from '../state/preparing-picture-store';
 import BrowserAskCard, { PhoneBrowserAskCard } from './browser/BrowserAskCard';
 import { MediaAskCard } from './media/MediaAskCard';
 import { PendingAskBubble } from './PendingAskBubble';
@@ -162,6 +163,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const native = provider === 'native';
   const activeProviderType = useModelProviderType(native ? model : null, native ? providerType : null, !visible);
   const state = useChatState(sessionId, { paused: !visible }); // WHY paused: hidden, it redrew per streamed word; live again on show (see useChatState)
+  const preparingPicture = usePreparingPicture(sessionId);
   useNoToolsNotice(sessionId, state.sessionContext);
   const dispatch = useChatDispatch();
   // The control card's Try again reads this chat's live state (a refused retry leaves when the reply ends).
@@ -1026,7 +1028,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 || state.attentionState === 'stalled';
               // Local model not resident yet (cold load or waking): the turn waits on the ENGINE, so show a static
               // "Loading…" rather than the thinking spinner.
-              const modelNotResident = state.modelState != null && state.modelState !== 'loaded';
+              const modelNotResident = !preparingPicture && state.modelState != null && state.modelState !== 'loaded';
               if (thinkingArea && state.attentionState === 'ok') {
                 // While compacting, CompactingCard is already the status. Gated HERE, not on `thinkingArea`: that
                 // also gates the 'stuck' banner, which must still show during a long operation that may hang.
@@ -1039,7 +1041,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                       </div>
                     </div>
                   )
-                  : <ThinkingIndicator stallWarning={state.stallWarning} promptProcessing={state.promptProcessing} lastOutputAt={state.lastOutputAt} providerType={activeProviderType} />;
+                  : <ThinkingIndicator stallWarning={state.stallWarning} promptProcessing={state.promptProcessing} lastOutputAt={state.lastOutputAt} providerType={activeProviderType} preparingPicture={preparingPicture} />;
               }
               if (state.attentionState !== 'ok' && (thinkingArea || terminalAttention)) {
                 const ownEngine = provider === 'native'; // only that runtime can summarise or restart an engine
@@ -1178,7 +1180,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       </div>
 
       <ReadAloudHost sessionId={sessionId} visible={visible} />
-      <ChatAnnouncer visible={visible} asks={[...awaitingTools, ...helperAsks]} thinking={state.isThinking} turnId={state.currentTurnId} turns={state.assistantTurns} />
+      <ChatAnnouncer sessionId={sessionId} visible={visible} asks={[...awaitingTools, ...helperAsks]} thinking={state.isThinking} turnId={state.currentTurnId} turns={state.assistantTurns} />
       {/* Jump to bottom button — .jump-to-bottom class handles glassmorphism
          offset so the button appears above the frosted input bar.
          Positioned in the outer absolute div so it floats above the full

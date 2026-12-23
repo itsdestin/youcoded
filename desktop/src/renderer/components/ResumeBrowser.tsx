@@ -10,6 +10,7 @@ import { namingApi } from './assistant-settings/naming-api';
 import { useRenamedSessions } from './assistant-settings/use-renamed-sessions';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
+import { useDialogFocus } from './ui/use-dialog-focus';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useChunkedReveal } from '../hooks/use-chunked-reveal';
 import { onePaneLayout } from '../device';
@@ -565,7 +566,8 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     // Welcome back is left only through its own buttons (Q-where).
     else if (!wb) onClose();
   }, [organizeId, openPill, expandedId, onClose, wb]);
-  useEscClose(open && !renameSession, handleEscClose);
+  const isTop = useEscClose(open && !renameSession, handleEscClose);
+  const panelRef = useDialogFocus(open, isTop);
 
   // Close the active filter dropdown on outside click, counting the portaled dropdowns (in document.body) as
   // inside. A tap that only closed a menu must not travel on to the scrim and close the browser: the closing
@@ -1574,10 +1576,12 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
       <Scrim layer={1} blurBackground={!!wb} onClick={wb ? undefined : onClose} />
       <div className="fixed inset-0 flex items-center justify-center p-4 pointer-events-none" style={{ zIndex: CONTENT_Z[1] }}>
         <OverlayPanel
+          ref={panelRef}
+          tabIndex={-1}
           layer={1}
           // max-sm: a phone may use the screen minus a scrim margin. Preview mode needs a DEFINITE height: with
           // only max-height a flex-1 child does not grow in Chromium, and the transcript column must scroll inside.
-          className={`w-full pointer-events-auto flex flex-col ${previewOn
+          className={`w-full pointer-events-auto flex flex-col focus:outline-none ${previewOn
             ? 'max-w-250 h-[76vh]'
             : 'max-w-md max-h-[70vh] max-sm:max-h-[calc(100dvh-3rem)]'}`}
           style={{ position: 'relative', zIndex: 'auto' }}

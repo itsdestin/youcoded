@@ -13,6 +13,7 @@ import { sendNativeMessage } from '../components/native-send';
 import { newSendId } from './send-ids';
 import { SEND_CHECK_EVENT } from './send-reconcile';
 import { runPending, optimisticScreen } from './pending-action';
+import { notePreparingPicture } from './preparing-picture-store';
 import { requestClaudeControl } from './claude-control';
 import { screenInputBlock } from './pty-input-gate';
 import { pendingQueueSend, savePendingQueueSend, clearPendingQueueSend, allPendingQueueSends } from './pending-queue-send';
@@ -240,7 +241,13 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   const sendId = o.sendId ?? newSendId();
   if (nativeStartupBlocked(getNativeStartup(o.sessionId))) return { status: 'failed', result: { status: 'failed', reason: 'initializing' }, sendId };
   if (o.provider === 'antigravity') return sendToAntigravity(o, sendId);
-  if (o.instant && !o.replaceSendId) return sendToNativeNow(o, sendId);
+  // A picture may be shrunk before the computer answers, so it is drawn at once on every screen, the computer's own too.
+  const picture = o.drawNow && o.paths.some((path) => /\.(png|jpe?g|gif|webp)$/i.test(path));
+  if ((o.instant || picture) && !o.replaceSendId) {
+    if (!picture) return sendToNativeNow(o, sendId);
+    const answered = notePreparingPicture(o.sessionId);
+    return sendToNativeNow(o, sendId).finally(answered);
+  }
   const replaceOld = () => { if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId }); };
   let result: NativeSendResult | undefined;
   let unknown = false;
