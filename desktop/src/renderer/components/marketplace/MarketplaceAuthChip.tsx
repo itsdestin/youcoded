@@ -62,13 +62,13 @@ export default function MarketplaceAuthChip() {
               type="button"
               onClick={handleClick}
               aria-label={title}
-              className="relative w-7 h-7 rounded-full overflow-hidden flex items-center justify-center bg-inset border border-edge-dim hover:border-edge text-fg-2 hover:text-fg transition-colors"
+              className="relative w-7 h-7 rounded-full flex items-center justify-center bg-inset border border-edge-dim hover:border-edge text-fg-2 hover:text-fg transition-colors"
             >
               {showAvatar ? (
                 <img
                   src={user!.avatar_url}
                   alt=""
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover rounded-full"
                   onError={() => setAvatarFailed(true)}
                 />
               ) : (

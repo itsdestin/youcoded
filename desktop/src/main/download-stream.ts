@@ -1,6 +1,7 @@
 // Shared download mechanics (models, engine, voice): Range resume, restart, stream to disk.
 // Callers own verification and publishing. Pure Node: no `electron` import, fetch is injected.
 import * as fs from 'fs';
+import * as path from 'path';
 import type { Writable } from 'stream';
 
 const PROGRESS_INTERVAL_MS = 250;
@@ -63,6 +64,7 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
     } catch (e) {
       // The one system code a person can act on gets words; the part-file is still there.
       if (isDiskFull(e)) throw new Error('Not enough free space to finish the download. The part already downloaded is kept.', { cause: e });
+      if (attempt.writeFailed && WRITE_CODES.has((e as NodeJS.ErrnoException).code ?? '')) throw new Error(await cannotWrite(path.dirname(o.dest)), { cause: e });
       if (!o.retry || attempt.transient === undefined || o.signal?.aborted) throw e;
       const size = await sizeOf(o.dest);
       if (size > best) { best = size; failures = 0; }
@@ -72,6 +74,16 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
   }
 }
 
+/** What writing to a pulled, read-only or locked drive answers. */
+const WRITE_CODES = new Set(['EIO', 'ENOENT', 'ENODEV', 'ENXIO', 'EACCES', 'EPERM', 'EROFS', 'UNKNOWN']);
+
+/** Claims the folder is gone only after looking. */
+async function cannotWrite(folder: string): Promise<string> {
+  const there = await fs.promises.stat(folder).then(() => true, () => false);
+  return there ? `Couldn't write to ${folder}. The part already downloaded is kept.`
+    : `${folder} isn't there any more, so the download stopped. If it is on a removable drive, plug it back in and try again.`;
+}
+
 /** Node's code, or what `tar` says when it runs out. */
 export function isDiskFull(e: unknown): boolean {
   const err = e as { code?: string; stderr?: unknown; message?: string } | null;
@@ -79,7 +91,7 @@ export function isDiskFull(e: unknown): boolean {
 }
 
 /** Set by an attempt that failed in a way worth trying again. */
-interface Attempt { transient?: 'connection' | number }
+interface Attempt { transient?: 'connection' | number; writeFailed?: boolean }
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -153,7 +165,7 @@ async function fetchOnce(o: FetchToFileOptions, attempt: Attempt): Promise<{ byt
   let lastEmit = 0;
   try {
     for (;;) {
-      if (streamError) throw streamError;
+      if (streamError) { attempt.writeFailed = true; throw streamError; }
       // A cancel must break the loop even if fetch ignores the signal.
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       const { done, value } = await (o.stall ? withStall(reader.read(), o.stall) : reader.read()).catch((e: unknown) => {
@@ -162,7 +174,8 @@ async function fetchOnce(o: FetchToFileOptions, attempt: Attempt): Promise<{ byt
       });
       if (done) break;
       received += value.byteLength;
-      await new Promise<void>((resolve, reject) => ws.write(value, (err) => (err ? reject(err) : resolve())));
+      await new Promise<void>((resolve, reject) => ws.write(value, (err) => (err ? reject(err) : resolve())))
+        .catch((e: unknown) => { attempt.writeFailed = true; throw e; });
       const now = Date.now();
       if (now - lastEmit >= PROGRESS_INTERVAL_MS) { lastEmit = now; o.onProgress?.(received, total); }
     }
@@ -173,7 +186,7 @@ async function fetchOnce(o: FetchToFileOptions, attempt: Attempt): Promise<{ byt
     await new Promise<void>((resolve) => ws.end(() => resolve()));
   }
   // A flush error surfacing only at end() must fail the download, not pass silently.
-  if (streamError) throw streamError;
+  if (streamError) { attempt.writeFailed = true; throw streamError; }
   return { bytes: received };
 }
 

@@ -6,7 +6,10 @@ export type KeychainFailure = 'unavailable' | 'encrypt' | 'decrypt';
 export type KeychainResponse = { ok: true; value: string | boolean } | { ok: false; code: KeychainFailure };
 
 // Only this module's fixed, credential-free messages cross the store boundary.
-export class KeychainTransportError extends Error {}
+export class KeychainTransportError extends Error {
+  /** As keychainError (secret-storage-errors.ts). */
+  readonly errorCode = 'keychain';
+}
 
 export class KeychainHelperError extends KeychainTransportError {
   constructor(public readonly code: KeychainFailure) {

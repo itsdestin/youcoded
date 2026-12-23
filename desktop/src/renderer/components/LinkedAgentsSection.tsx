@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { LinkedAgentView, LinkedAgentsWriteResult } from '../../shared/linked-agents';
 import { Button, ErrorState, FieldError, FoldRow, LoadingState, SettingRow, TextInput, Toggle } from './ui';
 import { getCapabilities } from '../platform';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 
 // Settings → Specialists → Other agents: the outside agents on this computer, each OFF until switched on, plus a
 // command of the person's own. Nothing here installs anything. The computer's own window only: a phone sees the
@@ -16,6 +17,7 @@ export default function LinkedAgentsSection() {
   const [name, setName] = useState('');
   const [command, setCommand] = useState('');
   const [busy, setBusy] = useState(false);
+  useUnsavedText(adding && !!(name.trim() || command.trim()));
 
   const load = useCallback(async () => {
     setLoadError(null);

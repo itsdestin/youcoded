@@ -1,11 +1,11 @@
 // A file whose bytes arrived but whose viewer cannot read them. Always leaves a way out: the
 // computer's own app on a desktop, a download on a phone.
 import { useState } from 'react';
-import { getCapabilities, isRemoteMode } from '../../platform';
+import { getCapabilities } from '../../platform';
 import { Button, ErrorState } from '../ui';
 import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
 import { openFile } from '../../utils/open-file';
-import { downloadFile } from './download-file';
+import { downloadFile, fileExit } from './download-file';
 import { CenterNote } from './BinaryContent';
 
 export function UnreadableFile({ absolutePath, message, unknownCause }: {
@@ -17,7 +17,7 @@ export function UnreadableFile({ absolutePath, message, unknownCause }: {
   const [report, setReport] = useState<ReportContext | null>(null);
   const wayOut = getCapabilities().openInOs
     ? { label: 'Open in default app', onClick: () => openFile(absolutePath) }
-    : isRemoteMode() ? { label: 'Download', onClick: () => { void downloadFile(absolutePath); } } : null;
+    : fileExit() ? { label: fileExit()!, onClick: () => { void downloadFile(absolutePath); } } : null;
 
   // A known cause answers the same way every time: no Try again, just the way out.
   if (unknownCause === undefined) {

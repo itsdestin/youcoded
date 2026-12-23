@@ -17,6 +17,9 @@ const planSpawn = (require('cross-spawn') as {
 })._parse;
 
 const MAX_REQUEST_BYTES = 64 * 1024;
+// Both names are on the secret-file list (credential-paths.ts): either one gets the saved keys handed out.
+const HELPER_FILE = 'youcoded-key-helper.cjs';
+const HANDOUT_FILE = 'youcoded-key-handout.json';
 
 /** Run by a plain node that Claude Code starts. No backticks or `${` inside: it is a plain string. */
 const HELPER_JS = String.raw`// Hands a saved YouCoded connection key to Claude Code, at the moment it is needed.
@@ -31,7 +34,7 @@ function fail(message) { process.stderr.write('youcoded: ' + message + '\n'); pr
 
 var run = process.argv[2] === 'run';
 var where;
-try { where = JSON.parse(fs.readFileSync(path.join(__dirname, 'handout.json'), 'utf8')); } catch (e) { fail(CLOSED); }
+try { where = JSON.parse(fs.readFileSync(path.join(__dirname, '__HANDOUT__'), 'utf8')); } catch (e) { fail(CLOSED); }
 var request = { token: where.token, id: run ? process.argv[3] : process.env.CLAUDE_CODE_MCP_SERVER_NAME };
 if (run) {
   request.command = process.argv[4];
@@ -45,7 +48,8 @@ var answered = false;
 var buffer = '';
 var socket = net.connect(where.socket);
 socket.setEncoding('utf8');
-socket.setTimeout(8000, function () { fail(CLOSED); });
+// The app is there but slow (a locked keyring asking for its password): do not tell the user to open it.
+socket.setTimeout(8000, function () { fail('YouCoded did not hand over the saved key in time.'); });
 socket.on('error', function () { fail(CLOSED); });
 socket.on('close', function () { if (!answered) fail(CLOSED); });
 socket.on('connect', function () { socket.write(JSON.stringify(request) + '\n'); });
@@ -63,6 +67,7 @@ socket.on('data', function (chunk) {
     stdio: 'inherit',
     env: Object.assign({}, process.env, reply.env),
     windowsVerbatimArguments: reply.spawn.verbatim,
+    windowsHide: true,
   });
   child.on('error', function (e) { fail('could not start this connection\'s program: ' + e.message); });
   child.on('exit', function (code) { process.exit(code === null ? 1 : code); });
@@ -135,9 +140,9 @@ export async function startKeyHandout(o: KeyHandoutOptions): Promise<KeyHandout>
 
   await fs.promises.mkdir(o.dir, { recursive: true, mode: 0o700 });
   // `.cjs`: a parent package.json with "type": "module" would otherwise break `require`.
-  const scriptPath = path.join(o.dir, 'connection-helper.cjs');
-  await fs.promises.writeFile(scriptPath, HELPER_JS, 'utf8');
-  const handoutPath = path.join(o.dir, 'handout.json');
+  const scriptPath = path.join(o.dir, HELPER_FILE);
+  await fs.promises.writeFile(scriptPath, HELPER_JS.replace('__HANDOUT__', HANDOUT_FILE), 'utf8');
+  const handoutPath = path.join(o.dir, HANDOUT_FILE);
   await fs.promises.writeFile(handoutPath, JSON.stringify({ socket: socketPath, token }), { encoding: 'utf8', mode: 0o600 });
   // writeFile's mode only applies to a new file.
   if (process.platform !== 'win32') await fs.promises.chmod(handoutPath, 0o600);

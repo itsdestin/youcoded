@@ -1021,7 +1021,7 @@ describe('conversations service composition root', () => {
     it('a rejecting store write resolves ok:false, not ok:true', async () => {
       const svc = await freshService(startOpts());
       h.store.setFlag.mockRejectedValue(new Error('lock timeout'));
-      expect(await svc.noteFlagChanged('id1', 'complete', true, false)).toEqual({ ok: false });
+      expect(await svc.noteFlagChanged('id1', 'complete', true, false)).toEqual({ ok: false, error: 'lock timeout' });
     });
 
     it('a ready store resolves a flag write ok:true immediately (no buffering)', async () => {

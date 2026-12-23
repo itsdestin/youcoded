@@ -1,10 +1,13 @@
 import type { KeychainClient } from './keychain-client';
+import { NO_SECURE_STORAGE_MESSAGE } from './keychain-launch';
 import { timeSessionSetup } from '../session-setup-timing';
 
 export interface SecretStorage {
   isEncryptionAvailable(): boolean | Promise<boolean>;
   encryptString(value: string): Buffer | Promise<Buffer>;
   decryptString(value: Buffer): string | Promise<string>;
+  /** After a "no": a sentence the person can act on, when the reason is known. */
+  unavailableReason?(): string | undefined;
 }
 
 type NativeStorage = {
@@ -30,12 +33,21 @@ export class RecoverableSafeStorage implements SecretStorage {
   /** True once the wallet is known to answer without blocking this process. Always true off Linux. */
   private nativeSafe: boolean;
   private probing: Promise<boolean> | null = null;
+  private reason: string | undefined;
+
+  unavailableReason(): string | undefined {
+    return this.reason;
+  }
 
   private async nativeIsSafe(): Promise<boolean> {
     if (this.nativeSafe) return true;
     // One shared probe, so concurrent first calls all wait on one helper instead of each starting their own.
     this.probing ??= this.helper().request({ operation: 'available' })
-      .then((answer) => answer === true, () => false)
+      .then((answer) => { this.reason = undefined; return answer === true; }, (error) => {
+        // Only "there is no keyring at all" is worth saying; every other failure stays the general sentence.
+        this.reason = error instanceof Error && error.message === NO_SECURE_STORAGE_MESSAGE ? error.message : undefined;
+        return false;
+      })
       .finally(() => { this.probing = null; });
     if (await this.probing && !this.nativeSafe) {
       this.nativeSafe = true;

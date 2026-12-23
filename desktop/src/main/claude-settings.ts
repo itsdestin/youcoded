@@ -29,7 +29,8 @@ function isPlainObject(v: unknown): v is Settings {
 /** Parse the file's text into a settings object, or null when it is not one. */
 function parseSettings(raw: string): Settings | null {
   try {
-    const parsed: unknown = JSON.parse(raw);
+    // Some Windows editors lead the file with a byte-order mark, which JSON.parse refuses.
+    const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''));
     return isPlainObject(parsed) ? parsed : null;
   } catch {
     return null;
@@ -110,7 +111,7 @@ export async function mutateSettings(mutate: (settings: Settings) => void,
     if (!repaired && onDisk !== null && before === after) return null;
     written = true;
     return JSON.stringify(settings, null, 2);
-  }, undefined, { maxWaitMs: opts.lockWaitMs });
+  }, undefined, { maxWaitMs: opts.lockWaitMs, followLinks: true });
   if (!locked) {
     log('WARN', 'ClaudeSettings', 'settings.json is locked by another process — write skipped', { path: p });
     return { written: false, refused: 'locked' };

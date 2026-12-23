@@ -113,6 +113,11 @@ export class OpenRouterHealth {
     this.record(ref, key, { verdict, checkedAt: this.now() });
   }
 
+  /** Moves on each time the key is replaced or removed, so a late answer about the old one can be dropped. */
+  keyGeneration(ref: string): number {
+    return this.keyEpoch.get(ref) ?? 0;
+  }
+
   /** On setKey: drop the old verdict, adopt a just-made check of the NEW key. */
   adoptOrClear(ref: string, key: string): void {
     // Tells an in-flight check of the old key to drop its result.
@@ -216,6 +221,11 @@ export function openRouterTurnFetch(
     let providerMessage: string | undefined;
     try {
       const body = await res.clone().json();
+      // Credit held by requests still running frees itself: a short wait works, so hand back a busy answer for
+      // the normal retry ladder (media/providers/common.ts reads the same field).
+      if (res.status === 402 && body?.error?.metadata?.limit_source === 'openrouter_in_flight_budget') {
+        return new Response(res.body, { status: 429, headers: res.headers });
+      }
       const m = body?.error?.message ?? body?.message;
       if (typeof m === 'string' && m.trim()) providerMessage = m.trim();
     } catch { /* non-JSON body: no provider sentence to quote */ }

@@ -1,3 +1,6 @@
+/** `errorCode` sorts these as the keychain's: the chat card then offers Settings, not Report bug. */
+export const keychainError = (message: string): Error => Object.assign(new Error(message), { errorCode: 'keychain' });
+
 // Operation-neutral: the same keychain protects saved tokens and API keys,
 // on reads as well as writes. Unavailable does not prove it is locked.
 export const SECRET_STORAGE_UNAVAILABLE_MESSAGE =

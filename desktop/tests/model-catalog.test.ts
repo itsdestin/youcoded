@@ -485,6 +485,25 @@ describe('catalog pricing', () => {
   });
 });
 
+describe('models.dev rows that cannot hold a chat', () => {
+  it('are left out of the menu: embedding, speech, picture, music and live models', () => {
+    const row = (input: string[], output: string[]) => ({ modalities: { input, output } });
+    const rows = (ModelCatalog as any).prototype.modelsdevModels.call({}, { openai: { models: {
+      'gpt-5.6': row(['text', 'image', 'pdf'], ['text']),
+      'no-modalities-listed': {},
+      'text-embedding-3-small': row(['text'], ['text']),
+      'tts-pro': row(['text'], ['audio']),
+      'gpt-image-2': row(['text', 'image'], ['image']),
+      'nano-banana': row(['text', 'image'], ['text', 'image']),
+      'lyria-3': row(['text'], ['audio', 'text']),
+      'veo-4': row(['text'], ['video']),
+      'whisper-9': row(['audio'], ['text']),
+      'old-model': { status: 'deprecated', ...row(['text'], ['text']) },
+    } } }, 'openai', 'openai');
+    expect(rows.map((r: any) => r.id)).toEqual(['gpt-5.6', 'no-modalities-listed', 'old-model']);
+  });
+});
+
 describe('custom endpoints matched to models.dev by address', () => {
   let dir: string;
   const MD = {
@@ -506,6 +525,18 @@ describe('custom endpoints matched to models.dev by address', () => {
     const rows = await make().get([custom('https://API.inceptionlabs.ai')] as any);
     expect(rows).toEqual([expect.objectContaining({ id: 'mercury-3', providerId: 'c1', contextLength: 1000000, supportsTools: true,
       pricing: { in: 0.1, out: 0.35, cacheRead: 0.01 } })]);
+  });
+  it('says which of a matched service’s models can see pictures, so a session can attach one', async () => {
+    const md = { m: { npm: '@ai-sdk/openai-compatible', api: 'https://api.moonshot.example/v1', models: {
+      eyes: { modalities: { input: ['text', 'image'], output: ['text'] } },
+      blind: { modalities: { input: ['text'], output: ['text'] } },
+      silent: {},
+    } } };
+    const cat = new ModelCatalog(dir, vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes('openrouter') ? { data: [] } : md })) as any);
+    const providers = [custom('https://api.moonshot.example/v1')] as any;
+    await cat.get(providers); // the model menu read it before any chat started
+    const rows = await cat.get(providers, { cacheOnly: true }); // as a session start reads it
+    expect(rows.map((r) => [r.id, r.supportsVision])).toEqual([['eyes', true], ['blind', false], ['silent', undefined]]);
   });
   it('two entries on one address: the one with more models wins', async () => {
     const rows = await make().get([custom('https://gw.example.com/')] as any);
