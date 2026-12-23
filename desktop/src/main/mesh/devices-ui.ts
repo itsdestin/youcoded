@@ -222,15 +222,17 @@ export class MeshDevicesUi {
     const j = this.#svc.joinStatus();
     if (j.failed) return { stage: 'failed', failure: failureFromJoin(j.failed, j.refusal) };
     if (j.done) return { stage: 'done' };
-    if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...(j.sas ? { number: j.sas } : {}) };
+    // the other device's name is only ever sent with the number the person compares
+    const shown = (sas: string | undefined) => (sas ? { number: sas, ...(j.hostName ? { hostName: j.hostName } : {}) } : {});
+    if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...shown(j.sas) };
     const p = this.#svc.joinPrompt();
     if (p) {
       // `confirm`: only the number is compared (this device has no others, or neither side holds anything to talk about). `combine`: the lists are shown too.
       const none = (c: MeshHoldings | null): boolean => !!c && !c.chats && !c.projects;
       const stage = p.mine.devices.length <= 1 || (none(p.mine.counts) && none(p.host.counts)) ? 'confirm' : 'combine';
-      return { stage, ...(p.sas ? { number: p.sas } : {}), combine: this.combineView(p.host, p.mine.counts), network: this.network(p.host.devices, p.mine.devices) };
+      return { stage, ...shown(p.sas), combine: this.combineView(p.host, p.mine.counts), network: this.network(p.host.devices, p.mine.devices) };
     }
-    if (j.sas) return { stage: 'number', number: j.sas };
+    if (j.sas) return { stage: 'number', ...shown(j.sas) };
     return { stage: 'connecting' };
   }
 

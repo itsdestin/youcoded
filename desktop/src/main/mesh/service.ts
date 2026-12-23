@@ -364,6 +364,8 @@ export class MeshService {
   #hostMeeting: { client: MeetingClient; gen: number; timer: NodeJS.Timeout } | null = null;
   #joinMeeting: MeetingClient | null = null;
   #joinState: { stage: string; sas?: string; done: boolean; failed?: string; offer?: MergeOffer; refusal?: { why: string; have: number; joining: number } } = { stage: 'none', done: false };
+  /** What the device being joined calls itself (the pairing exchange); shown beside the matching number. */
+  #joinHostName: string | undefined;
   /** Joining two sets (join-flow.ts). */
   readonly #join: JoinFlow;
   /** What this device holds, as last counted (the combine-or-cancel screen reads it). */
@@ -2980,6 +2982,7 @@ export class MeshService {
     if (!jn) return { out: [], stage: 'none', done: false };
     const out = jn.j.onMessage(bytes);
     const res = jn.j.result;
+    this.#joinHostName = jn.j.hostName;
     if (res && res.ok) {
       if (this.#merging) {
         // TWO SETS JOINING: nothing is adopted the ordinary way. The merge is made durable (prepared) here; delivering the news to the companions and committing follow in the background.
@@ -3048,6 +3051,7 @@ export class MeshService {
     await this.refreshHoldings();
     this.#joinMeeting?.close();
     this.#joinState = { stage: 'connecting', done: false };
+    this.#joinHostName = undefined;
     const first = this.joinStart({ room: utf8(meetingPart), code: secret });
     const client = new MeetingClient({ url: this.o.relayUrl, id: meetingIdFor(utf8(meetingPart)).toString('hex'), role: 'guest', log: this.o.log });
     this.#joinMeeting = client;
@@ -3084,8 +3088,8 @@ export class MeshService {
     if (await readFileIfExists(marker)) this.#k = await this.keys.update((k) => { k.identity = generateIdentity(); });
     await writeFileDurable(marker, Buffer.alloc(0));
   }
-  joinStatus(): { stage: string; sas?: string; done: boolean; failed?: string; offer?: MergeOffer; refusal?: { why: string; have: number; joining: number } } {
-    return { ...this.#joinState };
+  joinStatus(): { stage: string; sas?: string; hostName?: string; done: boolean; failed?: string; offer?: MergeOffer; refusal?: { why: string; have: number; joining: number } } {
+    return { ...this.#joinState, ...(this.#joinState.sas && this.#joinHostName ? { hostName: this.#joinHostName } : {}) };
   }
 
   private async publishRoster(entries: SignedEntry[]): Promise<void> {
