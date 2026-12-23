@@ -739,9 +739,9 @@ describe('NativeSessionHost', () => {
     await new Promise((r) => setTimeout(r, 120));
     expect(appends.length).toBe(afterResume); // the orphan wrote nothing more
 
-    // And the file is a coherent single-writer transcript, not an interleave.
+    // And the file is a coherent single-writer transcript, not an interleave. The cut-off reply is saved as ended.
     const events = store.readEvents('s-orphan', root);
-    expect(events.map((e) => e.type)).toEqual(['user-message', 'assistant-text']);
+    expect(events.map((e) => e.type)).toEqual(['user-message', 'assistant-text', 'session-error']);
     await orphanHost.destroyAll();
   });
 
@@ -1541,6 +1541,41 @@ describe('NativeSessionHost', () => {
       await h.send('full', 'again');
       expect(contexts.filter((c) => c.notSaved)).toHaveLength(1);
       await h.destroyAll().catch(() => {});
+    });
+
+    it('a reply cut off by quitting is saved as ended when reopened, once; a finished one is left alone', async () => {
+      const store = new SessionStore(new NativeHome(root));
+      const endings = () => store.readEvents('cut', root).filter((e) => e.type === 'session-error');
+      let hang = true;
+      const model = async () => new MockLanguageModelV4({
+        doStream: async () => (hang
+          ? { stream: new ReadableStream<any>({ start() { /* never answers */ } }) }
+          : { stream: simulateReadableStream({ chunks: stream(...textChunks('t', 'done'), finishChunk('stop')) }) }),
+      });
+      const make = () => new NativeSessionHost(store, model as any, contextAndSlotsFor as any, providerTypeFor as any, async () => null);
+      const first = make();
+      await first.create({ sessionId: 'cut', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+      first.send('cut', 'hello');
+      await vi.waitFor(() => expect(store.readEvents('cut', root).some((e) => e.type === 'user-message')).toBe(true));
+      await first.destroyAll();
+      expect(endings()).toHaveLength(0);
+
+      hang = false;
+      const second = make();
+      expect(await second.resume('cut', root)).toBe(true);
+      expect(endings()).toMatchObject([{ data: { errorCode: 'app-closed', errorKind: 'temporary' } }]);
+      await second.destroyAll();
+      const third = make();
+      await third.resume('cut', root);
+      expect(endings()).toHaveLength(1);
+      second.send('cut', 'ignored after destroy');
+      third.send('cut', 'again');
+      await vi.waitFor(() => expect(store.readEvents('cut', root).some((e) => e.type === 'turn-complete')).toBe(true));
+      await third.destroyAll();
+      const fourth = make();
+      await fourth.resume('cut', root);
+      expect(endings()).toHaveLength(1);
+      await fourth.destroyAll();
     });
 
     // null ("no source could answer") leaves the profile as resolved: supportsVision false.

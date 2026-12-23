@@ -1327,6 +1327,9 @@ export class NativeSessionHost extends EventEmitter {
     // A helper must never resume as a root chat: it would get the preset's prompt and the Task tool.
     if (header.sessionKind === 'specialist') return false;
     start.value.connect();
+    // Before the history is rebuilt or any screen reads it.
+    await this.history.endCutOffReply(sessionId, cwd);
+    this.assertStartup(start);
     // Unknown or legacy ids map to Assistant; the header is not rewritten.
     const preset = resolvePreset(header.harnessId);
     // Profile the model that will run, which may be the override.

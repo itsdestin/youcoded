@@ -1,5 +1,6 @@
 // How a live chat reaches disk and comes back: events queued on its one append chain, a summary committed against the
 // exact events it retired, and the saved exact history a resume restores.
+import { randomUUID } from 'node:crypto';
 import { log } from '../logger';
 import type { TranscriptEvent, EventOf } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
@@ -16,6 +17,9 @@ export const TRANSCRIPT_UNREADABLE_MESSAGE = "This conversation's saved data cou
 
 /** Events that end a turn: history is settled and the store has flushed, so a checkpoint can be published. */
 const CONTINUATION_BOUNDARY = new Set<TranscriptEvent['type']>(['turn-complete', 'user-interrupt', 'session-error']);
+
+/** What a reply in progress leaves behind: a saved line of one of these with no ending after it was cut off. */
+const REPLY_ACTIVITY = new Set<TranscriptEvent['type']>(['user-message', 'assistant-text', 'assistant-thinking', 'tool-use', 'tool-result', 'skill-invoked']);
 
 /** The events a rebuilt history is made of: everything after the last clear. */
 function persistedUuidsAfterLastClear(events: TranscriptEvent[]): string[] {
@@ -226,6 +230,26 @@ export class ChatHistory {
     const rebuilt = rebuildHistoryWithOrigins(persisted, readImage, thinking);
     session.seedHistory(rebuilt.messages, { restoreMode: 'reconstructed',
       eventUuids: persistedUuidsAfterLastClear(persisted), messageOrigins: rebuilt.origins });
+  }
+
+  /** On reopen (no reply can be in flight): a last reply with no ending was cut off by a quit or a crash, and would
+   *  read as finished. Its ending is saved as a passing failure, which every screen already knows how to replay.
+   *  Never fails the resume. */
+  async endCutOffReply(sessionId: string, cwd: string): Promise<void> {
+    try {
+      const events = await this.deps.store.readEventsAsync(sessionId, cwd);
+      let last: TranscriptEvent | undefined;
+      for (let i = events.length - 1; i >= 0 && !last; i--) {
+        const type = events[i].type;
+        if (CONTINUATION_BOUNDARY.has(type) || type === 'context-clear') return;
+        if (REPLY_ACTIVITY.has(type)) last = events[i];
+      }
+      if (!last) return;
+      await this.deps.store.append(cwd, { type: 'session-error', sessionId, uuid: randomUUID(), timestamp: last.timestamp,
+        data: { text: 'Stopped when the app closed.', errorCode: 'app-closed', errorKind: 'temporary' } });
+    } catch (error) {
+      log('WARN', 'NativeSessionHost', 'could not mark a cut-off reply', { sessionId, error: String(error) });
+    }
   }
 
   /** Queues one event on the chat's append chain (SessionStore appends are not re-entrant) and publishes at a turn
