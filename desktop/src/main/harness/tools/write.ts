@@ -3,7 +3,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { defineTool } from './registry';
 import { canonicalize, resolveP } from './guards';
-import { diffHunks, preserveFormat } from './edit';
+import { diffHunks, preserveFormat, keepBefore } from './edit';
 import { fingerprintOf } from './file-fingerprint';
 import { withPathLock } from './path-lock';
 import { officeOverwriteRefusal } from '../office-text';
@@ -107,6 +107,7 @@ async function writeLocked(args: z.infer<typeof WRITE_INPUT>, ctx: ToolContext):
     // An existing file keeps its line endings and BOM.
     const final = exists ? preserveFormat(old, args.content) : args.content;
     await fs.promises.mkdir(path.dirname(abs), { recursive: true });
+    if (oldBuf) await keepBefore(ctx, abs, oldBuf, final);
     await fs.promises.writeFile(abs, final);
     ctx.readRegistry.set(canonical, fingerprintOf(final));
     // Diff in LF/no-BOM space so CRLF files do not show whole-file churn.

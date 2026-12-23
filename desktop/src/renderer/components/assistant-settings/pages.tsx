@@ -25,11 +25,12 @@ import { useSavedNumber } from './useSavedNumber';
 import { ErrorState, FieldError, FieldRow, SettingRow, Toggle, TypeableSelect } from '../ui';
 import BrowserSettings, { BROWSER_INFO } from '../browser/BrowserSettings';
 import { GlobeIcon } from '../Icons';
+import ConnectionsSection, { CONNECTIONS_INFO } from '../ConnectionsSection';
 import { defaultRuntime, loadLastBinding } from '../RuntimeBinding';
 
 // The pages of Assistant settings, one flat list.
 
-export type PageId = 'general' | 'cloud' | 'local' | 'permissions' | 'specialists' | 'browser';
+export type PageId = 'general' | 'cloud' | 'local' | 'permissions' | 'specialists' | 'connections' | 'browser';
 
 export interface AssistantDefaults {
   skipPermissions: boolean;
@@ -305,6 +306,14 @@ export const PAGES: PageDef[] = [
     explainer: { intro: SPECIALISTS_EXPLAINER_INTRO, sections: SPECIALISTS_EXPLAINER_SECTIONS },
     icon: <Icon><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5" /><path d="M16 5.5a3 3 0 0 1 0 5.6" /><path d="M17.5 14.5c2 .6 3.5 2.4 3.5 4.5" /></Icon>,
     render: (ctx) => <div className="space-y-4"><SpecialistsSection cwd={ctx.cwd} /><LinkedAgentsSection /></div>,
+  },
+  {
+    id: 'connections',
+    label: 'Connections',
+    needsNative: true,
+    info: CONNECTIONS_INFO,
+    icon: <Icon><path d="M9 3v5M15 3v5" /><path d="M6 8h12v3a6 6 0 0 1-12 0V8z" /><path d="M12 17v4" /></Icon>,
+    render: () => <ConnectionsSection />,
   },
   {
     id: 'browser',
