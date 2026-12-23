@@ -22,7 +22,7 @@
   "renderer/components/AttentionBanner.tsx": 1,
   "renderer/components/BackgroundCommandsChip.tsx": 2,
   "renderer/components/ChatTimelineRow.tsx": 1,
-  "renderer/components/ChatView.tsx": 4,
+  "renderer/components/ChatView.tsx": 3,
   "renderer/components/InputBar.tsx": 6,
   "renderer/components/ModelPickerPopup.tsx": 1,
   "renderer/components/NewSessionForm.tsx": 5,
