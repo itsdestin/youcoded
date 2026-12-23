@@ -13,12 +13,13 @@ const POINTS = ['apply:after-journal', 'apply:after-files', 'apply:after-index',
 const DIRS = ['', 'a/', 'b/', 'a/c/'];
 
 /** One run. Returns what was done, for a failed seed. */
-async function run(seed: number, nDev: number, steps: number): Promise<void> {
+/** `large`: some files are over the large-file limit, so "not on this device" is their normal state: they must stay in every history, and someone must still hold the bytes. */
+async function run(seed: number, nDev: number, steps: number, large = false): Promise<void> {
   const r = rng(seed); const pick = <T>(xs: T[]): T => xs[Math.floor(r() * xs.length)];
   const names = 'ABC'.slice(0, nDev).split('');
-  const w = new FilesWorld(names, { seed }); await w.all();
+  const w = new FilesWorld(names, { seed, ...(large ? { extra: { largeFileBytes: 300 } } : {}) }); await w.all();
   const log: string[] = [];
-  const made = new Set<string>(); const deleted = new Set<string>();
+  const big = new Set<string>(); const made = new Set<string>(); const deleted = new Set<string>();
   const unblock: Array<() => void> = [];
   let armed: { n: string; point: string } | null = null;
   const restart = async (n: string): Promise<void> => {
@@ -27,7 +28,7 @@ async function run(seed: number, nDev: number, steps: number): Promise<void> {
   for (const n of names) await restart(n);
   let count = 0;
   const shortcutIn = (n: string, rel: string): boolean => rel.split('/').slice(0, -1).some((_, i, p) => { try { return fs.lstatSync(path.join(root(w, n), ...p.slice(0, i + 1))).isSymbolicLink(); } catch { return false; } });
-  const add = (n: string): void => { const rel = `${pick(DIRS)}f${count++}.txt`; if (shortcutIn(n, rel)) return; /* behind a shortcut is outside the project */ try { w.write(n, rel, `${rel} by ${n}\n`); made.add(rel); log.push(`${n} writes ${rel}`); } catch { /* the folder is blocked: a person could not write there either */ } };
+  const add = (n: string): void => { const rel = `${pick(DIRS)}f${count++}.txt`; if (shortcutIn(n, rel)) return; /* behind a shortcut is outside the project */ const heavy = large && count % 3 === 0; try { w.write(n, rel, `${rel} by ${n}\n${heavy ? 'x'.repeat(600) : ''}`); made.add(rel); if (heavy) big.add(rel); log.push(`${n} writes ${rel}`); } catch { /* the folder is blocked: a person could not write there either */ } };
   const step = async (): Promise<void> => { try { await w.step(); } catch (e) { if ((e as Error).message !== 'stopped') throw e; log.push('stopped mid-update'); for (const n of names) await restart(n); } };
   add(names[0]); add(names[0]); add(names[0]); for (let i = 0; i < 6; i++) await step();
 
@@ -83,7 +84,13 @@ async function run(seed: number, nDev: number, steps: number): Promise<void> {
   await w.quiesce({ cap: 80 }); await w.quiesce({ cap: 80 });
 
   const missing: string[] = [];
-  for (const rel of made) if (!deleted.has(rel)) for (const n of names) if (!fs.existsSync(path.join(root(w, n), rel))) missing.push(`${n} lacks ${rel}`);
+  const tracked = new Map(names.map((n) => [n, new Set(w.git(n, ['ls-tree', '-r', '--name-only', 'main']).split('\n'))]));
+  for (const rel of made) if (!deleted.has(rel)) {
+    if (big.has(rel)) {
+      for (const n of names) if (!tracked.get(n)!.has(rel)) missing.push(`${n} no longer lists ${rel}`);
+      if (!names.some((n) => fs.existsSync(path.join(root(w, n), rel)))) missing.push(`nobody holds ${rel}`);
+    } else for (const n of names) if (!fs.existsSync(path.join(root(w, n), rel))) missing.push(`${n} lacks ${rel}`);
+  }
   expect(missing, `seed ${seed}, ${nDev} devices:\n${log.join('\n')}`).toEqual([]);
 }
 
@@ -91,6 +98,8 @@ const SEED0 = Number(process.env.MESH_SEED ?? 1);
 const RUNS = Number(process.env.MESH_RUNS ?? 4);
 describe('no file disappears unless a person deleted it', () => {
   it.each(Array.from({ length: RUNS }, (_, i) => [SEED0 + i, 2 + (i % 2)]))('seed %i, %i devices', async (seed, nDev) => { await run(seed, nDev, 30); }, 1_200_000);
+
+  it.each(Array.from({ length: RUNS }, (_, i) => SEED0 + 40 + i))('with large files, seed %i', async (seed) => { await run(seed, 2, 30, true); }, 1_200_000);
 
   it.skipIf(!unprivileged).each(['state.json', 'index'])('a file still waiting is not deleted when %s is lost too', async (what) => {
     const w = new FilesWorld(['A', 'B']); await w.all(); w.write('A', 'sub/seed.txt', 's\n'); await w.quiesce();

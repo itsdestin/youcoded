@@ -59,6 +59,9 @@ export async function hasOriginRemote(root: string): Promise<boolean> {
   } catch { /* benign: no readable config means no remote to find */ return false; }
 }
 
+/** In `.youcoded/mesh-files/`: this history holds notes about large files (files/large.ts). */
+export const LARGE_MARK = 'large-notes';
+
 /** The newest older-sync history the Mesh set aside in this folder that still knows its GitHub repository (`sync.old-<time>.git`), or null. */
 export async function newestSetAside(root: string): Promise<string | null> {
   const dir = path.join(root, '.youcoded');
@@ -81,14 +84,16 @@ export async function takeBackFromMesh(root: string): Promise<boolean> {
   // WHY asked first: `sync.git` with an origin is the older history already back (a run that stopped before the marker moved). Only the marker is left to move; an earlier one still set aside is stale.
   const restored = await hasOriginRemote(root);
   const older = restored ? null : await newestSetAside(root);
-  if (!older && !restored) return false;
+  // WHY also with no older history to put back, when there are notes: the older sync would adopt this one and send the notes on as if they were the files
+  const notes = !older && !restored && await fs.promises.stat(path.join(dir, 'mesh-files', LARGE_MARK)).then(() => true, () => false /* benign: no notes */);
+  if (!older && !restored && !notes) return false;
   const aside = path.join(dir, `mesh-aside-${Date.now()}`);
   await fs.promises.mkdir(aside, { recursive: true });
   const move = (from: string, to: string): Promise<void> => fs.promises.rename(from, to).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });
-  if (older) {
+  if (older || notes) {
     await move(path.join(dir, 'mesh-remote.git'), path.join(aside, 'mesh-remote.git'));
     await move(path.join(dir, 'sync.git'), path.join(aside, 'sync.git'));
-    await fs.promises.rename(path.join(dir, older), path.join(dir, 'sync.git'));
+    if (older) await fs.promises.rename(path.join(dir, older), path.join(dir, 'sync.git'));
   }
   await move(path.join(dir, 'mesh-files'), path.join(aside, 'mesh-files'));
   return true;

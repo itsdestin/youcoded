@@ -19,6 +19,7 @@ import path from 'path';
 import { CarrierGit } from './git-run';
 import { conflictCopyName } from '../../sync-spaces/guards';
 import { neverSyncRule } from './inbound';
+import { Notes } from './large';
 
 const ZERO = '0000000000000000000000000000000000000000';
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -82,7 +83,8 @@ export class HistoryRepo {
   private cntCache = new Map<string, number>();
   private mc = new Map<string, MergeOutcome>();
   private originCache = new Map<string, { dev: string; at: number; iso: string }>();
-  constructor(readonly git: CarrierGit, private readonly tmpDir: string) {}
+  readonly notes: Notes;
+  constructor(readonly git: CarrierGit, private readonly tmpDir: string) { this.notes = new Notes(git); }
 
   /** Forget everything remembered (a repaired repository may have different objects). */
   reset(): void { this.haveSet.clear(); this.ancCache.clear(); this.metaCache.clear(); this.cntCache.clear(); this.mc.clear(); this.originCache.clear(); }
@@ -157,6 +159,8 @@ export class HistoryRepo {
 
   /** Text merge of one file: the merged blob id, or null when it conflicts, is binary or fails (all of which are a clash). */
   private async lineMerge(base: string, a: string, b: string): Promise<string | null> {
+    // WHY never: two large-file notes blended line by line would name a file that exists nowhere
+    for (const oid of [base, a, b]) if (await this.notes.of(oid)) return null;
     const dir = await this.tmp('mf-');
     try {
       const w = async (n: string, oid: string): Promise<string> => { const f = path.join(dir, n); await fs.promises.writeFile(f, (await this.git.bytes(['cat-file', 'blob', oid])).out); return f; };
