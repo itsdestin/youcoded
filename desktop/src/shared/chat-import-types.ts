@@ -27,7 +27,7 @@ export interface ChatImportCounts {
 export type ChatImportResult =
   | { ok: true; cancelled: false; counts: ChatImportCounts; imported: number; folder: string }
   | { ok: true; cancelled: true; imported: number; folder: string }
-  | { ok: false; error: ChatImportError; detail?: string };
+  | { ok: false; error: ChatImportError; detail?: string; /** Chats written before it failed. */ imported?: number };
 
 export interface ChatImportProgress {
   /** 0 to 100, by how much of the file has been read. */

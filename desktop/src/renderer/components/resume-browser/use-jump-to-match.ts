@@ -33,7 +33,8 @@ export function useJumpToMatch(o: {
   const older = useRef(0);
   const target = useRef<string | null>(null);
 
-  useEffect(() => { older.current = 0; }, [anchor]);
+  // A layout effect so a new match starts its count BEFORE the search below runs, not after.
+  useLayoutEffect(() => { older.current = 0; }, [anchor]);
 
   useLayoutEffect(() => {
     if (!anchor) { jumped.current = null; target.current = null; return; }
