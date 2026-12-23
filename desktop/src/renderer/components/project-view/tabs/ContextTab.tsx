@@ -10,7 +10,7 @@ import type {
 import { ContextIntroBanner } from '../ContextIntroBanner';
 // Shared with ContextEditorOverlay.
 import { timingLabel } from '../context-labels';
-import { CARD_LEVEL_1, ErrorState } from '../../ui';
+import { Button, CARD_LEVEL_1, ErrorState } from '../../ui';
 import { TabHeading } from '../TabHeading';
 import { useScrollFade } from '../../../hooks/useScrollFade';
 
@@ -22,6 +22,8 @@ interface ContextTabProps {
   /** Why the list could not be read, or null. An empty list with this set is NOT "no context files". */
   loadError?: string | null;
   onRetry?: () => void;
+  /** Writes the project's first instructions file. Absent where files cannot be saved (a paired browser). */
+  onAddInstructions?: () => void;
 }
 
 // Descriptions are exact wording with NO trailing periods. Labels name "instructions", matching
@@ -81,7 +83,7 @@ function ContextTabShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry }: ContextTabProps) {
+export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry, onAddInstructions }: ContextTabProps) {
   // Photo-only: `shoot` opens the first file's editor, or the explainer.
   useScreenOpen('projects/context/editor', () => { const f = groups?.flatMap((g) => g.files)[0]; if (f) onEditFile(f); });
   useScreenOpen('projects/context/how', () => onOpenInfo('project'));
@@ -142,7 +144,12 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry 
             </div>
 
             {group.files.length === 0 ? (
-              <p className="text-xs text-fg-muted px-1 py-1">None found</p>
+              group.scope === 'project' && onAddInstructions ? (
+                <div className="flex items-center justify-between gap-3 px-1 py-1">
+                  <p className="text-xs text-fg-muted">None yet</p>
+                  <Button variant="secondary" size="sm" className="shrink-0" onClick={onAddInstructions}>Add instructions</Button>
+                </div>
+              ) : <p className="text-xs text-fg-muted px-1 py-1">None found</p>
             ) : (
               <div className="flex flex-col gap-2">
                 {group.files.map((f) => (
