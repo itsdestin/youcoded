@@ -604,7 +604,9 @@ export class EngineManager extends EventEmitter {
   /** One model's stored settings, including `pendingApply` and `lastLoadError`.
    *  An untouched model reads as all defaults. */
   modelSettings(modelId: string): StoredModelSettings {
-    return modelSettingsFor(readEngineConfig(this.home).models, modelId);
+    const stored = modelSettingsFor(readEngineConfig(this.home).models, modelId);
+    const unread = stored.pendingApply && this.supervisor?.status() === 'running' && !this.supervisor.presetInForce();
+    return unread ? { ...stored, presetOff: true } : stored;
   }
 
   /** Save one model's settings. The preset file is NOT rewritten here: any `?reload=1` unloads a changed

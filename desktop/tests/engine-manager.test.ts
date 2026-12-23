@@ -2280,3 +2280,19 @@ describe('a model that needs a newer engine, when an update is waiting', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
   });
 });
+
+describe('a saved setting the running engine cannot read', () => {
+  it('is marked as waiting for the next start, not for a reply', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-preset-'));
+    try {
+      const home = new NativeHome(root);
+      const mgr = new EngineManager(home, path.join(root, 'userData'), 9999);
+      await updateModelSettings(home, 'm', { keepLoaded: true, pendingApply: true });
+      expect(mgr.modelSettings('m').presetOff).toBeUndefined();
+      (mgr as any).supervisor = { status: () => 'running', presetInForce: () => false };
+      expect(mgr.modelSettings('m').presetOff).toBe(true);
+      (mgr as any).supervisor = { status: () => 'running', presetInForce: () => true };
+      expect(mgr.modelSettings('m').presetOff).toBeUndefined();
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
+  });
+});

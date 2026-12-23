@@ -217,7 +217,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
       {/* A save is held until the model is idle; this says why. */}
       {settings.pendingApply && (
         <p className="text-3xs text-fg-muted pt-1" data-testid="model-settings-pending">
-          Applies after the current reply.
+          {settings.presetOff ? 'Applies the next time the engine starts.' : 'Applies after the current reply.'}
         </p>
       )}
       {saveErrors.map((message) => <FieldError as="p" key={message}>{message}</FieldError>)}

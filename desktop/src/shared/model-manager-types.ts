@@ -169,6 +169,9 @@ export interface StoredModelSettings extends ModelSettings {
   memoryWarningDismissed: { at: number; contextLength: number } | null;
   /** Saved but not yet in the engine: rewriting models.ini would unload a model mid-reply, so it waits for idle. */
   pendingApply?: true;
+  /** In the answer only, never stored: the running engine started without per-model settings, so a pending change
+   *  waits for its next start. */
+  presetOff?: true;
   /** Why it last failed to load, in the engine's words: the router's load error, or the startup rejection of its preset
    *  section (which is then dropped, so it gets no router row). Observed by the app, never set by the user. */
   lastLoadError?: string;
