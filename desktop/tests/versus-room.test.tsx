@@ -24,9 +24,10 @@ const wrapper = ({ children }: { children: React.ReactNode }) => <GameProvider>{
 beforeEach(() => { clients.length = 0; });
 
 describe.each([
-  ['chess', useChessGame],
-  ['connect four', usePartyGame],
-] as const)('%s room', (_name, useGame) => {
+  ['chess', useChessGame, { from: 'e2', to: 'e4' }, { from: 'e7', to: 'e5' }],
+  ['connect four', usePartyGame, 3, 3],
+] as const)('%s room', (_name, useGame, ours, theirs) => {
+  const wire = (move: unknown) => (typeof move === 'number' ? { column: move } : { move });
   function setup() {
     const status = vi.fn();
     const hook = renderHook(
@@ -103,5 +104,63 @@ describe.each([
     expect(hook.result.current.state.screen).toBe('game-over');
     expect(hook.result.current.state.opponentDisconnected).toBe(true);
     expect(hook.result.current.state.lobbyNotice).toBeNull();
+  });
+
+  it('a reconnect sends our last move again, numbered, under a type older apps ignore', () => {
+    const { hook, send } = setup();
+    act(() => hook.result.current.game.makeMove(ours));
+    send({ type: 'player-left', username: 'Opp' });
+    send({ type: 'player-joined', username: 'Opp', reconnect: true });
+    expect(clients[0].send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'resend', username: 'Me', n: 1, ...wire(ours) }));
+  });
+
+  it('a resent move is applied only when it is the one we are missing', () => {
+    const { hook, send } = setup();
+    act(() => hook.result.current.game.makeMove(ours));
+    const after = hook.result.current.state.play;
+    // Our own move echoed back as theirs (they reconnected and think we missed it): not the next one.
+    send({ type: 'resend', username: 'Opp', n: 1, ...wire(theirs) });
+    expect(hook.result.current.state.play).toBe(after);
+    send({ type: 'resend', username: 'Opp', n: 2, ...wire(theirs) });
+    expect(hook.result.current.state.turnSeat).toBe(0);
+    const applied = hook.result.current.state.play;
+    send({ type: 'resend', username: 'Opp', n: 2, ...wire(theirs) });
+    expect(hook.result.current.state.play).toBe(applied);
+  });
+
+  it('nothing is resent once they have answered, or in a new game', () => {
+    const { hook, send } = setup();
+    act(() => hook.result.current.game.makeMove(ours));
+    send({ type: 'move', username: 'Opp', ...wire(theirs) });
+    send({ type: 'player-joined', username: 'Opp', reconnect: true });
+    expect(clients[0].send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'resend' }));
+    send({ type: 'rematch', username: 'Opp' });
+    act(() => hook.result.current.game.requestRematch());
+    send({ type: 'player-joined', username: 'Opp', reconnect: true });
+    expect(clients[0].send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'resend' }));
+  });
+});
+
+describe('connect four: a lost winning move', () => {
+  it('a repeat after the win changes nothing', () => {
+    const hook = renderHook(
+      () => ({ game: usePartyGame(vi.fn(), () => {}), dispatch: useGameDispatch(), state: useGameState() }),
+      { wrapper },
+    );
+    act(() => hook.result.current.dispatch({ type: 'PARTY_CONNECTED', username: 'Me' } as any));
+    act(() => hook.result.current.game.challengePlayer('acct', 'x'));
+    const send = (d: any) => act(() => clients[0].onMessage(d));
+    send({ type: 'player-joined', username: 'Opp' });
+    for (let i = 0; i < 3; i++) {
+      act(() => hook.result.current.game.makeMove(0));
+      send({ type: 'move', username: 'Opp', column: 1 });
+    }
+    act(() => hook.result.current.game.makeMove(0));
+    expect(hook.result.current.state.screen).toBe('game-over');
+    send({ type: 'player-joined', username: 'Opp', reconnect: true });
+    expect(clients[0].send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'resend', n: 7, column: 0 }));
+    const final = hook.result.current.state.play;
+    send({ type: 'resend', username: 'Opp', n: 7, column: 2 });
+    expect(hook.result.current.state.play).toBe(final);
   });
 });
