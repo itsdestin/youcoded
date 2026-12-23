@@ -30,7 +30,7 @@ export class ChatModelSettings {
     private readonly isLive: (sessionId: string) => boolean,
     private readonly lookup: (binding: ModelBinding) => Promise<ReasoningFacts | null>,
     /** The chat's model popup is out of date. */
-    private readonly onChoicesChanged: (sessionId: string) => void,
+    private readonly onChoicesChanged: (sessionId: string) => void = () => {},
   ) {
     this.contextSizes = nativeHome ? new ContextSizeStore(nativeHome) : undefined;
     this.efforts = nativeHome ? new EffortStore(nativeHome) : undefined;
