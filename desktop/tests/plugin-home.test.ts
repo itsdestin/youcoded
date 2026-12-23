@@ -212,6 +212,19 @@ describe('moving plugins into the app folder', () => {
     expect(fs.readdirSync(previous).some((n) => n.startsWith('old-marketplace-folder-'))).toBe(true);
   });
 
+  it('a disk that fills while taking in a newer copy leaves the plugin that was there', async () => {
+    seedOldHome();
+    const reg = await registry();
+    reg.moveToAppHome();
+    fs.rmSync(oldRoot()); // the link
+    const newer = path.join(oldRoot(), 'plugins', 'demo');
+    w(path.join(newer, 'plugin.json'), '{"name":"demo"}');
+    fs.utimesSync(newer, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
+    failing('cpSync', (from) => from === newer, 'ENOSPC');
+    reg.moveToAppHome();
+    intact(path.join(newRoot(), 'plugins', 'demo'));
+  });
+
   it('a fresh download Claude Code put at the old address never replaces the person\'s own copy', async () => {
     seedOldHome();
     const reg = await registry();

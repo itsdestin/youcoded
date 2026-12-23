@@ -27,7 +27,8 @@ import { askedItemViews } from './asked-items';
 import { answerPageNotes, readPageNotes } from './page-notes';
 import { readRecord, writeRecord, pageNotYours as notYours, nextShareVersion, versionSeed, type ShareRecord, type ShareState } from './share-record';
 import { publishGist, deleteGist, readGistPackage, GistError, type GistDeps } from './carrier-gist';
-import { publishPublic, mayRemovePrivateLink, RegistryError, type RegistryDeps } from './carrier-registry';
+import { publishPublic, lookAtSubmitted, mayRemovePrivateLink, RegistryError, type RegistryDeps, type PublicPublishResult } from './carrier-registry';
+import { extractPRNumber } from '../../github-fork-publish';
 import { CapabilityStore, inspect as inspectPackage, makeRawFetcher, listingPackageUrl, LISTING_MAX_BYTES, InspectError, type StagedInspection, type ListingRow } from './page-inspect';
 import { addPage, slugify, AddError, type AddTarget } from './page-install';
 import { UpdateChecker, isCopyChanged, type UpdateSubject } from './page-updates';
@@ -100,7 +101,13 @@ export class PageSharingService {
   constructor(private readonly deps: SharingDeps) {
     this.checker = new UpdateChecker({
       subjects: () => this.subjects(),
-      catalogContentId: deps.catalogContentId,
+      // WHY built here from the catalog: the app passes only `catalog`, and without this a page added from the marketplace was
+      // never offered an update. An unreadable list throws (that page is skipped), so it is never mistaken for "not listed".
+      catalogContentId: deps.catalogContentId ?? (deps.catalog ? async (id) => {
+        const r = await deps.catalog!.read();
+        if (!r.ok) throw new Error('marketplace list unavailable');
+        return r.pages.find((p) => p.id === id)?.contentId ?? null;
+      } : undefined),
       lookupListing: deps.lookupListing ? async (id) => { const r = await deps.lookupListing!(id); return r ? { id: r.id, owner: r.owner, contentId: r.contentId } : null; } : undefined,
       checkGist: makeGistChecker({ fetchFn: deps.fetchFn, gist: this.gistDeps() }),
       pluginContentId: async (pluginId, part) => {
@@ -253,23 +260,35 @@ export class PageSharingService {
           : undefined;
         const r = await publishGist(this.gistDeps(), { name, bytes: built.bytes, contentId, existing });
         const share: ShareState = { ...(record?.share ?? {}), version, lastContentId: contentId, history, mode: 'link', link: { gistId: r.gistId, url: r.url }, sharedDiskId: await diskContentId(session.pageDir).catch(() => undefined /* benign: without the reference the Sharing row simply never says "changed" */) };
-        await writeRecord(session.pageDir, { ...base, share }); // record last
+        await this.saveShare(session.pageDir, base, share); // record last
         return { ok: true, mode: 'private', url: r.url, version, contentId, unchanged: !r.updated };
       }
-      // Everyone: the same content already live is "nothing new", with no pull request.
+      // Everyone: the same content already sent. A listing address means it is live: nothing new. A pull request address means it
+      // was only submitted, so look at that request again; only a rejected one is sent anew.
+      let reg: PublicPublishResult | null = null;
       if (record?.share?.mode === 'public' && record.share.lastContentId === contentId && record.share.listing) {
-        return { ok: true, mode: 'public', status: 'live', prUrl: record.share.listing.url, listingUrl: record.share.listing.url, version, contentId, unchanged: true };
+        const sent = record.share.listing.url;
+        if (!extractPRNumber(sent)) return { ok: true, mode: 'public', status: 'live', prUrl: sent, listingUrl: sent, version, contentId, unchanged: true };
+        reg = await lookAtSubmitted(this.registryDeps(client), { id: packageId, prUrl: sent, version, contentId });
+        if (reg?.status === 'submitted') return { ok: true, mode: 'public', status: 'submitted', prUrl: sent, version, contentId, unchanged: true };
       }
-      const reg = await publishPublic(this.registryDeps(client), { id: packageId, name, bytes: built.bytes, contentId, version });
+      reg ??= await publishPublic(this.registryDeps(client), { id: packageId, name, bytes: built.bytes, contentId, version });
       if (reg.status === 'rejected') return fail('REJECTED', reg.reason);
       const listing = { id: packageId, url: reg.status === 'live' ? reg.listingUrl : reg.prUrl };
       // The private link ends only once the listing is confirmed live; until then people holding it are not stranded.
-      const keepLink = !mayRemovePrivateLink(reg) ? record?.share?.link : undefined;
-      if (mayRemovePrivateLink(reg) && record?.share?.link) await deleteGist(this.gistDeps(), record.share.link.gistId).catch(() => false); // benign: a gist that could not be removed stays until its owner deletes it by hand
+      // One that GitHub would not remove is still live, so the record keeps knowing it.
+      const oldLink = record?.share?.link;
+      const removed = !!oldLink && mayRemovePrivateLink(reg) && await deleteGist(this.gistDeps(), oldLink.gistId).catch(() => false); // benign: false keeps the link in the record
+      const keepLink = removed ? undefined : oldLink;
       const share: ShareState = { version, lastContentId: contentId, history, mode: 'public', ...(keepLink ? { link: keepLink } : {}), listing, sharedDiskId: await diskContentId(session.pageDir).catch(() => undefined /* benign: without the reference the Sharing row simply never says "changed" */) };
-      await writeRecord(session.pageDir, { ...base, share });
+      await this.saveShare(session.pageDir, base, share);
       return { ok: true, mode: 'public', status: reg.status, prUrl: reg.prUrl, ...(reg.status === 'live' ? { listingUrl: reg.listingUrl } : {}), version, contentId, unchanged: false };
     } catch (e) { return this.mapError(e); }
+  }
+
+  /** WHY read again: GitHub can take minutes, and an answer about notes or programs written meanwhile must survive. */
+  private async saveShare(pageDir: string, base: ShareRecord, share: ShareState): Promise<void> {
+    await writeRecord(pageDir, { ...((await readRecord(pageDir)) ?? base), share });
   }
 
   private registryDeps(client: GithubClient): RegistryDeps {
@@ -457,6 +476,10 @@ export class PageSharingService {
     return { ok: true, pages, offline: r.offline };
   }
 
+  private async settle(pageId: string, applied: boolean): Promise<void> {
+    await this.checker.settle(pageId, applied).catch(() => {}); // benign: the person's choice already took effect; the daily check corrects the banner
+  }
+
   private applyDeps(): ApplyDeps & ChatDeps {
     return {
       fetchPackage: async (source) => {
@@ -491,13 +514,15 @@ export class PageSharingService {
     if (input.choice === 'keep-changes') {
       return this.exclusive(input.pageId, async () => {
         const r = await startKeepChanges(this.applyDeps(), { pageId: input.pageId, pageDir });
-        return r.ok ? { ok: true as const, chatMessage: r.message } : fail(r.code, r.message);
+        if (!r.ok) return fail(r.code, r.message);
+        await this.settle(input.pageId, true);
+        return { ok: true as const, chatMessage: r.message };
       }, syncing);
     }
     if (!['update', 'replace', 'keep-mine'].includes(input.choice)) return fail('BAD_CHOICE', 'That is not a choice.');
     return this.exclusive(input.pageId, async () => {
       const r = await applyUpdate(this.applyDeps(), { pageId: input.pageId, pageDir, choice: input.choice as 'update' | 'replace' | 'keep-mine', contentId: typeof input.contentId === 'string' ? input.contentId : undefined });
-      if (r.ok) void this.checker.run().catch(() => {}); // benign: the list refreshes on the next daily run anyway
+      if (r.ok) await this.settle(input.pageId, input.choice !== 'keep-mine');
       return r.ok ? { ok: true as const, contentId: r.contentId, displayVersion: r.displayVersion } : fail(r.code, r.message);
     }, syncing);
   }
@@ -518,7 +543,12 @@ export class PageSharingService {
       case 'pending': { const p = await pendingKeepChanges(deps, input.pageId); return { ok: true, pending: !!p, ...(p ? { restoreAt: p.restoreAt } : {}) }; }
       case 'check': return { ok: true, checks: await checkAfterTurn(deps, args) };
       case 'keep': { const r = await acceptKeepChanges(deps, args); return r.ok ? { ok: true } : fail('CHECKS_FAILED', 'This version cannot be kept yet.', r.problems); }
-      case 'put-back': { const r = await putBackKeepChanges(deps, args); return r.ok ? { ok: true } : fail('PUT_BACK_FAILED', r.message); }
+      case 'put-back': {
+        const r = await putBackKeepChanges(deps, args);
+        if (!r.ok) return fail('PUT_BACK_FAILED', r.message);
+        await this.settle(args.pageId, false); // the newer version is on offer again
+        return { ok: true };
+      }
       default: return fail('BAD_REQUEST', 'That is not a choice.');
     }
   }

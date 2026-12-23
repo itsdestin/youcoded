@@ -553,7 +553,8 @@ export class FirstRunManager extends EventEmitter {
     const detail = `Insufficient disk space: ${disk.availableMB} MB available (need >= 500 MB)`;
     if (row) {
       // A failed row is what gives the sign-in step its card and Try again.
-      this.updatePrereq(row, { status: 'failed', error: detail });
+      // Quiet: the word to report is 'disk' (below), not the row's name.
+      this.updatePrereq(row, { status: 'failed', error: detail }, { report: false });
       if (row !== 'git') this.updatePrereq('auth', { status: 'waiting' });
     }
     this.updateState({ lastError: detail, stopReason: 'disk', ...(row && row !== 'git' ? { authMode: 'none' as const } : {}) });
@@ -693,6 +694,7 @@ export class FirstRunManager extends EventEmitter {
       // Ollama prints its address without /v1, which is where its models are: a bare address is tried both ways.
       for (const address of isBareAddress(url) ? [url, `${url}/v1`] : [url]) {
         const existing = saved.find((p) => p.type === 'openai-compatible' && p.baseUrl === address);
+        id = null; // a failed add below must not leave the last address's provider to be removed as this one's
         created = !existing;
         id = existing?.id ?? await deps.providers.upsert({ type: 'openai-compatible', label, baseUrl: address, enabled: true });
         const check = await deps.providers.testConnection(id);
@@ -966,13 +968,14 @@ export class FirstRunManager extends EventEmitter {
   private updatePrereq(
     name: string,
     updates: Partial<{ status: string; version?: string; error?: string }>,
+    { report = true }: { report?: boolean } = {},
   ): void {
     const prereq = this.state.prerequisites.find((p) => p.name === name);
     if (!prereq) return;
 
     Object.assign(prereq, updates);
     // Only the step's name is sent, never the error text.
-    if (updates.status === 'failed') this.noteSetupFailure(name.toLowerCase().replace(/[^a-z]/g, ''));
+    if (report && updates.status === 'failed') this.noteSetupFailure(name.toLowerCase().replace(/[^a-z]/g, ''));
 
     // Capped at 90. Skipped rows don't count, or the bar stops near half full on a finished setup.
     const total = this.state.prerequisites.filter((p) => p.status !== 'skipped').length || 1;

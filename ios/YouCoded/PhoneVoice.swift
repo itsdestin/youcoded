@@ -78,7 +78,7 @@ final class PhoneVoice: NSObject, AVSpeechSynthesizerDelegate {
     func speak(readId: String, sentences: [String], from: Int, voice: String?, rate: Double) -> String? {
         halt()
         let start = max(0, from)
-        guard start < sentences.count else { return "There is nothing to read." }
+        guard start < sentences.count else { letOthersPlay(); return "There is nothing to read." }
         do {
             // Playback, so the ring switch does not silence it (and voice typing leaves the session in `.record`,
             // which makes no sound). Music is turned down while reading and comes back after.
@@ -86,6 +86,8 @@ final class PhoneVoice: NSObject, AVSpeechSynthesizerDelegate {
             try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
             try session.setActive(true)
         } catch {
+            // The reading just stopped may have left other audio turned down.
+            letOthersPlay()
             return "The phone's voice would not start."
         }
         // A voice that was removed, or none chosen, means the phone's own default.

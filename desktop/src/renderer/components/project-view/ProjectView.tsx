@@ -92,6 +92,13 @@ interface ProjectViewProps {
   settingsDangerBadge?: boolean;
 }
 
+const NEW_CONTEXT_ID = 'new:';
+/** A project's instructions file before it exists: main allows this one path to be read empty and written. */
+export function newProjectInstructions(projectPath: string): ContextFile {
+  const absolutePath = `${projectPath.replace(/[\\/]+$/, '')}/CLAUDE.md`;
+  return { id: `${NEW_CONTEXT_ID}${absolutePath}`, scope: 'project', kind: 'claude-md', label: 'CLAUDE.md', absolutePath, timing: 'always', editable: true, blastRadius: 'project' };
+}
+
 // Names the file a failure is about.
 const baseName = (p: string): string => p.replace(/\\/g, '/').split('/').pop() || p;
 
@@ -891,6 +898,7 @@ export function ProjectView(props: ProjectViewProps) {
                 onRetry={retryProjectLists}
                 onEditFile={setEditingContext}
                 onOpenInfo={setInfoScope}
+                onAddInstructions={getCapabilities().projectWrites ? () => setEditingContext(newProjectInstructions(activeProject.path)) : undefined}
               />
             )}
             {/* Memory → its page; project/global → Overview. */}
@@ -905,7 +913,9 @@ export function ProjectView(props: ProjectViewProps) {
               <ContextEditorOverlay
                 project={activeProject}
                 file={editingContext}
-                onClose={() => setEditingContext(null)}
+                startEditing={editingContext.id.startsWith(NEW_CONTEXT_ID)}
+                // A file that did not exist is now listed and counted: its project's cached list is dropped first.
+                onClose={() => { if (editingContext.id.startsWith(NEW_CONTEXT_ID)) { ctxCache.current.delete(activeProject.id); retryProjectLists(); } setEditingContext(null); }}
               />
             )}
           </div>

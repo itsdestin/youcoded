@@ -290,9 +290,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     skipDraftSaveRef.current = true;
     const saved = readComposerDraft(`composer:${sessionId}`);
     const recovered=readQueueTransferDraft(sessionId);
-    const restored = draftsRef.current.get(sessionId) ?? (saved ? {
-      text: saved.text, attachments: chipsFor(saved.attachments ?? []),
-    } : recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:chipsFor(recovered.files)} : undefined);
+    // Saved copy first, as draftOf does: the box beside a page may have typed here since.
+    const restored = (saved ? { text: saved.text, attachments: chipsFor(saved.attachments ?? []) } : draftsRef.current.get(sessionId))
+      ?? (recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:chipsFor(recovered.files)} : undefined);
     setText(restored?.text ?? '');
     setAttachments(restored?.attachments ?? []);
     draftStorageSession.current=sessionId;prevSessionRef.current = sessionId;
@@ -355,10 +355,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   /** The unsent draft of any chat: the box itself for the one on screen, else what was saved when it was left. */
   const draftOf = (id: string): { text: string; attachments: string[] } => {
-    const held = id === sessionId ? { text: inputRef.current?.value ?? text, attachments } : draftsRef.current.get(id);
-    if (held) return { text: held.text, attachments: held.attachments.map((a) => a.path) };
+    if (id === sessionId) return { text: inputRef.current?.value ?? text, attachments: attachments.map((a) => a.path) };
+    // Saved copy first: the box beside a page may have typed in that chat since this one last held it.
     const saved = readComposerDraft(`composer:${id}`);
-    return { text: saved?.text ?? '', attachments: saved?.attachments ?? [] };
+    if (saved) return { text: saved.text, attachments: saved.attachments ?? [] };
+    const held = draftsRef.current.get(id);
+    return { text: held?.text ?? '', attachments: held?.attachments.map((a) => a.path) ?? [] };
   };
   const putDraft = (id: string, draft: { text: string; attachments: string[] }): void => {
     if (id === sessionId) { setText(draft.text); setAttachments(chipsFor(draft.attachments)); return; }
@@ -1086,7 +1088,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     voiceBaseRef.current = '';
     if (voicePhaseRef.current !== 'idle') void voiceCancelRef.current();
     setText('');
-    if (sent !== 'keep-files') setAttachments([]);
+    // A skill keeps the attached files, but not a pasted card whose words just went with the command.
+    setAttachments(sent === 'keep-files' ? out.files : []);
     draftsRef.current.delete(sessionId); // Clear stored draft after sending
     clearRecoveryDraft(`composer:${sessionId}`);
     onCloseDrawer?.();

@@ -13,9 +13,10 @@
 // was. Its buttons act on the whole popup, so they sit on the pinned footer line.
 import React, { useEffect, useState } from 'react';
 import type { AutomationSummary } from '../../../shared/automation-types';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, SegmentedTabs, ErrorState } from '../ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, SegmentedTabs } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import { useScreenOpen } from '../../shoot-mode';
+import { announceFailed } from '../../utils/announce';
 import { automationsBridge, publishAutomations } from './use-automations';
 import { startWords } from './automation-words';
 import { JobGlyph } from './AutomationDetails';
@@ -32,7 +33,6 @@ function sampleDraft(): AutomationSummary {
     tools: [
       { id: 'd-read', label: 'Read this page’s information', source: 'Money', mode: 'allow' },
       { id: 'd-note', label: 'Write a note on this page', source: 'Money', mode: 'allow' },
-      { id: 'd-notify', label: 'Send you a notification', source: 'YouCoded', mode: 'allow' },
     ],
     whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
     unlisted: { sites: 'never', commands: 'never' }, devices: [{ id: 'here', name: 'This computer', here: true, runs: true }],
@@ -44,24 +44,22 @@ function sampleDraft(): AutomationSummary {
 // (a session switch) must not rebuild it closed (performance rule 2; busy-app render budget).
 export const AutomationCheckDialog = React.memo(function AutomationCheckDialog({ onOpenBuilder }: { onOpenBuilder?: (job: AutomationSummary) => void }) {
   const [draft, setDraft] = useState<AutomationSummary | null>(null);
-  const [saveFailed, setSaveFailed] = useState(false);
   useScreenOpen('chat/automation-check', () => setDraft(sampleDraft()));
   // The assistant proposed one in a chat (main/automations/propose.ts): show it. Nothing is saved until Turn on.
-  useEffect(() => automationsBridge()?.onProposed?.((proposed) => { setSaveFailed(false); setDraft(proposed); }), []);
-  const close = () => { setSaveFailed(false); setDraft(null); };
+  useEffect(() => automationsBridge()?.onProposed?.((proposed) => setDraft(proposed)), []);
+  const close = () => setDraft(null);
   const turnOn = async () => {
     if (!draft) return;
     const b = automationsBridge();
-    setSaveFailed(false);
-    // WHY caught: the popup stays open, and without the notice Turn on looked like a dead button.
-    try { if (b) publishAutomations(await b.save({ ...draft, enabled: true })); } catch { setSaveFailed(true); return; }
+    // A failure leaves the draft on screen: it exists nowhere else.
+    try { if (b) publishAutomations(await b.save({ ...draft, enabled: true })); }
+    catch (e) { announceFailed('turn on the automation', e); return; }
     close();
   };
   return (
     <Dialog screen="chat/automation-check" open={draft !== null} onClose={close} size="panel" title="Check this automation"
       footer={draft && (
         <div className="flex flex-col gap-2">
-          {saveFailed && <ErrorState variant="inline" message="Couldn’t save this automation." onRetry={() => void turnOn()} />}
           <Button variant="primary" size="footer" className="w-full" onClick={() => void turnOn()}>Turn on</Button>
           <Button variant="secondary" size="footer" className="w-full" onClick={() => { onOpenBuilder?.(draft); close(); }}>Edit all settings</Button>
         </div>
@@ -88,6 +86,8 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
           </div>
         </div>
         <div className="text-xs text-fg-2 leading-relaxed">{draft.instruction}</div>
+        {/* Said before Turn on, so a reminder is not expected to ring (notifications are not built yet). */}
+        <p className="text-xs text-fg-muted leading-relaxed">It can’t send you a notification yet. What each run did is listed under Automations.</p>
       </div>
 
       <section className="flex flex-col gap-2">

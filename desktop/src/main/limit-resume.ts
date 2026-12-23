@@ -207,6 +207,8 @@ export class LimitResume {
     this.restore();
     const now = this.now();
     for (const [sessionId, stop] of [...this.stops]) {
+      // A send or a lookup above outlasts a tick: the next one may have handled this chat already.
+      if (this.stops.get(sessionId) !== stop) continue;
       if (this.deps.engine(sessionId) === null) { this.forget(sessionId); continue; }
       if (stop.engine === 'claude' && CC_WAITS_ITSELF.test(this.deps.screen(sessionId) ?? '')) { this.drop(sessionId); continue; }
       if (!stop.phase) {

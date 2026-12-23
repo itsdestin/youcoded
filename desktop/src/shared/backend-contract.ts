@@ -496,7 +496,6 @@ export const IPC = {
   CHATGPT_SIGN_IN: 'chatgpt:sign-in',
   CHATGPT_CANCEL_SIGN_IN: 'chatgpt:cancel-sign-in',
   CHATGPT_SIGN_OUT: 'chatgpt:sign-out',
-  // Sign in with OpenRouter: status → OpenRouterSignInStatus; sign-in / cancel → boolean or a THROWN sentence.
   // Tool connections (main/ipc/mcp.ts). Saved keys are never answered back.
   MCP_LIST: 'mcp:list',
   MCP_CHECK: 'mcp:check',
@@ -507,6 +506,7 @@ export const IPC = {
   MCP_CANCEL_SIGN_IN: 'mcp:cancel-sign-in',
   MCP_SIGN_OUT: 'mcp:sign-out',
   MCP_SIGN_IN_STATUS: 'mcp:sign-in-status',
+  // Sign in with OpenRouter: status → OpenRouterSignInStatus; sign-in / cancel → boolean or a THROWN sentence.
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',

@@ -44,6 +44,20 @@ const BLOCKS = [
   { type: 'table', header: ['Item', 'Cost'], rows: [['Rent', 1200]] },
 ];
 
+describe('earlier versions', () => {
+  it('keeps what a revision replaces, as Write and Edit do', async () => {
+    const kept: Array<[string, Buffer, string]> = [];
+    const c = ctx();
+    (c.services as any).fileVersions = { keep: async (p: string, b: Buffer, id: string) => { kept.push([p, b, id]); } };
+    const args = { file_path: 'note.docx', blocks: [{ type: 'paragraph', text: 'first' }] };
+    await call(args, c);
+    expect(kept).toEqual([]);
+    const first = fs.readFileSync(path.join(dir, 'note.docx'));
+    await call({ ...args, blocks: [{ type: 'paragraph', text: 'second' }] }, c);
+    expect(kept).toEqual([[path.join(dir, 'note.docx'), first, 's']]);
+  });
+});
+
 describe('spreadsheets', () => {
   it('reopens with every sheet, a bold frozen header, number formats, dates and formulas', async () => {
     const r = await call({
