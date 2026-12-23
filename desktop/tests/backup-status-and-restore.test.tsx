@@ -132,6 +132,14 @@ describe('Restore from backup', () => {
     await Promise.resolve();
     expect(container).toBeEmptyDOMElement();
   });
+  it.each([['off', { on: false }], ['could not start', { on: true, startFailed: true }], ['not switched over', { on: true, switchBlocked: 'last-sync-failed' }]])('no row with the Mesh %s: its restore could only answer "off"', async (_name, state) => {
+    const stateRead = vi.fn(async () => state);
+    mesh({ state: stateRead, restoreFromGithub: vi.fn() });
+    const { container } = render(<BackupStatusAndRestore configured={['github']} />);
+    await waitFor(() => expect(stateRead).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(container).toBeEmptyDOMElement();
+  });
   it('the status row is absent while the device has no GitHub backup running (the state has none)', async () => {
     mesh({ state: async () => ({ on: true }), restoreFromGithub: vi.fn() });
     render(<BackupStatusAndRestore configured={['github']} />);

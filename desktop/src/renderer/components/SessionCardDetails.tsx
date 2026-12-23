@@ -54,6 +54,9 @@ export function SessionCardTags({ session: s, tagsById, className = '' }: {
  * project and model are optional, so no stray dots.
  */
 export function SessionCardMeta({ session: s, showProject, device }: { session: PastSession; showProject: boolean; /** Mesh only: the device chip. When given it takes the model's place on the row (owner deck chats C-1: the model shows only in the opened card). */ device?: React.ReactNode }) {
+  const project = s.projectPath.replace(/\\/g, '/').split('/').pop() ?? '';
+  // WHY: the Mesh's own shrink rules apply only where it adds something to the row (a device chip, or "(Not Available)"); otherwise names cut off as they do without the Mesh
+  const kept = !!device || !!s.missingProject;
   return (
     <div className="flex items-center gap-1.5 text-3xs text-fg-muted">
       {s.notSyncedYet ? (
@@ -69,11 +72,11 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
             showProject ? (
               // WHY the project gives way first (flexShrink 100 against the device's 1: the long name shortens, never below its minimum, and only then the device label; size and age never shrink) — a plain equal shrink cut the device label while the name still had room to give
               // WHY a computed minimum instead of shrink-0 (R5a, live: "323KE" and "This computer · 2" clipped on WIDE rows): shrink-0 made the project block push the size and device out of the row; now it keeps room for up to 12 letters (plus the mark, plus the folder icon) and every other segment may give way
-              <span key="project" className="flex items-center gap-1" data-meta-segment="project" style={{ flexShrink: 100, minWidth: `${Math.min((s.projectPath.replace(/\\/g, '/').split('/').pop() ?? '').length, 12) + (s.missingProject ? 16 : 0) + 2}ch` }}>
+              <span key="project" className={`flex items-center gap-1${kept ? '' : ' min-w-0'}`} data-meta-segment="project" style={kept ? { flexShrink: 100, minWidth: `${Math.min(project.length, 12) + (s.missingProject ? 16 : 0) + 2}ch` } : undefined}>
                 <svg className="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
                 </svg>
-                <ProjectName name={s.projectPath.replace(/\\/g, '/').split('/').pop() ?? ''} missing={s.missingProject} />
+                <ProjectName name={project} missing={s.missingProject} />
               </span>
             ) : null,
             // Last model this conversation actually RAN on. Rendered only when
@@ -86,7 +89,7 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
               <Tooltip key="model" text={`Last used ${s.lastUsedModel.modelId} (${s.lastUsedModel.providerLabel})`}>
                 <span
                   // overflow-hidden (D2): when the project name keeps its room, the model gives way fully instead of its icon drawing over the project's mark
-                  className="flex items-center gap-1 min-w-0 overflow-hidden"
+                  className={`flex items-center gap-1 min-w-0${kept ? ' overflow-hidden' : ''}`}
                 >
                   {/* Company mark carries the colour; the name stays muted. */}
                   {(() => {
@@ -109,7 +112,7 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
               : [<span key={`sep-${i}`} className="shrink-0">·</span>, node]))}
         </span>
       )}
-      <span className="shrink-0 ml-auto pl-3">{formatRelativeTime(s.lastModified)}</span>
+      <span className={`shrink-0 ml-auto${kept ? ' pl-3' : ''}`}>{formatRelativeTime(s.lastModified)}</span>
     </div>
   );
 }

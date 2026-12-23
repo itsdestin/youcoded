@@ -13,4 +13,11 @@ describe('SessionCardMeta shrink order', () => {
     expect(Number(project.style.flexShrink)).toBeGreaterThan(Number(device.style.flexShrink) * 10);
     expect(parseFloat(project.style.minWidth)).toBeGreaterThanOrEqual(12);
   });
+  it('with no device chip and the project here (the Mesh off), the row shrinks as it did before the Mesh', () => {
+    const s = { projectPath: '/h/a-rather-long-project-name', size: 230_000, lastModified: Date.now() - 3600_000, sessionId: 's' } as never;
+    const { container } = render(<SessionCardMeta session={s} showProject />);
+    const project = container.querySelector('[data-meta-segment="project"]') as HTMLElement;
+    expect(project.className).toBe('flex items-center gap-1 min-w-0');
+    expect(project.getAttribute('style')).toBeNull();
+  });
 });
