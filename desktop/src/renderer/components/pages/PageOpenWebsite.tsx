@@ -53,6 +53,18 @@ export function mailParts(url: URL): Array<{ label: string; value: string }> {
   return parts.filter((p) => p.value).sort((a, b) => mailRank(a.label) - mailRank(b.label));
 }
 
+/** How many get the email, when the list could hide some: any Cc or Bcc, or more than a few. Said above the box
+ *  because the box scrolls. A line kept encoded still counts its encoded commas. */
+function peopleLine(parts: Array<{ label: string; value: string }>): string | null {
+  const counts = ['To', 'Cc', 'Bcc'].map((label) => ({ label, n: parts.filter((p) => p.label === label)
+    // A comma inside a quoted name does not start another person.
+    .flatMap((p) => p.value.replace(/"[^"]*"/g, 'x').split(/,|;|%2C|%3B/i)).filter((a) => a.trim()).length }))
+    .filter((c) => c.n > 0);
+  const total = counts.reduce((sum, c) => sum + c.n, 0);
+  if (total <= 3 && !counts.some((c) => c.label !== 'To')) return null;
+  return counts.map((c) => `${c.label}: ${c.n} ${c.n === 1 ? 'person' : 'people'}`).join(' · ');
+}
+
 /** The address as it is read: the real website solid, its front dim, then the
  *  rest of the address (path and anything after it) in full, so information
  *  riding in it can be seen. A mail address is shown as its email. */
@@ -60,14 +72,18 @@ function FullAddress({ url }: { url: URL }) {
   if (url.protocol === 'mailto:') {
     const parts = mailParts(url);
     if (parts.length === 0) return null;
+    const people = peopleLine(parts);
     return (
-      <div className={`${CARD_LEVEL_2} px-3 py-2 text-sm leading-relaxed break-words select-text max-h-40 overflow-y-auto scroll-mask`} data-open-address="mailto">
-        {parts.map((p, i) => (
-          <div key={i} className="whitespace-pre-wrap">
-            <span className="text-fg-dim">{p.label}: </span><span className="text-fg">{p.value}</span>
-          </div>
-        ))}
-      </div>
+      <>
+        {people && <div data-mail-people><OneJobText>{people}</OneJobText></div>}
+        <div className={`${CARD_LEVEL_2} px-3 py-2 text-sm leading-relaxed break-words select-text max-h-40 overflow-y-auto scroll-mask`} data-open-address="mailto">
+          {parts.map((p, i) => (
+            <div key={i} className="whitespace-pre-wrap">
+              <span className="text-fg-dim">{p.label}: </span><span className="text-fg">{p.value}</span>
+            </div>
+          ))}
+        </div>
+      </>
     );
   }
   const { prefix, site } = splitAddress(url.hostname);
