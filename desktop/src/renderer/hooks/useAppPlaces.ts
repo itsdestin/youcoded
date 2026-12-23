@@ -17,11 +17,15 @@ export function useAppPlaces() {
     return () => window.removeEventListener(OPEN_REMOTE_ACCESS_EVENT, open);
   }, []);
   // The Assistant settings page a card or panel asked for.
-  const [assistantPageAutoOpen, setAssistantPageAutoOpen] = useState<'specialists' | 'assistants' | null>(null);
+  const [assistantPageAutoOpen, setAssistantPageAutoOpen] = useState<'specialists' | 'assistants' | 'local' | null>(null);
 
   // "Manage models…" deep in the model picker asks by window event.
   useEffect(() => {
-    const open = () => { setProvidersAutoOpen(true); setSettingsOpen(true); };
+    const open = (e: Event) => {
+      // The free choice lives on Local models, not on Cloud providers.
+      if ((e as CustomEvent).detail?.page === 'local') setAssistantPageAutoOpen('local'); else setProvidersAutoOpen(true);
+      setSettingsOpen(true);
+    };
     window.addEventListener('youcoded:open-model-providers', open);
     return () => window.removeEventListener('youcoded:open-model-providers', open);
   }, []);

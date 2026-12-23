@@ -1,4 +1,5 @@
 // The New session form and the Resume / New session row under the All sessions menu.
+import { openModelSettings } from '../model/ChooseHowPowered';
 import { Button, CloseButton, Toggle } from '../ui';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useArtifactDispatch } from '../../state/ArtifactContext';
@@ -46,9 +47,9 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
           // "Manage projects…" opens Project View and closes the menu behind it. The buddy (`viewer`) has no
           // Projects screen, so its picker shows no such row.
           onManageProjects={viewer ? undefined : () => { closeMenu(); artifactDispatch({ type: 'PROJECT_VIEW_OPENED' }); }}
-          onManageModels={() => {
+          onManageModels={(page) => {
             closeMenu();
-            window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
+            openModelSettings(page);
           }}
         />
         {/* Launch in new window — hidden on platforms without multi-window support, and in the buddy (`viewer`), which

@@ -1,4 +1,5 @@
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
+import { openModelSettings } from './components/model/ChooseHowPowered';
 import { nativeModelChangedHandler } from './state/session-model-update';
 import { SHOW_PROJECT_EVENT } from './state/show-project';
 import { useSessionRegistry } from './hooks/useSessionRegistry';
@@ -2531,7 +2532,7 @@ function AppInner() {
                     form={welcomeForm}
                     includeTerminal
                     onManageProjects={() => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' })}
-                    onManageModels={() => { setProvidersAutoOpen(true); setSettingsOpen(true); }}
+                    onManageModels={openModelSettings}
                   />
                   <div className="flex gap-2">
                     {/* No Cancel on the first-time screen, nor on the phone's new-chat screen, where the form is the page and reopens at once. */}
@@ -2915,7 +2916,7 @@ function AppInner() {
             const ok = await handleResumeSession(p.claudeSessionId, p.projectSlug, p.projectPath, undefined, undefined, p.launchInNewWindow, 'native', binding, p.savedName);
             if (ok) { setPendingNativeResume(null); setPendingNativeBinding(null); }
           }}
-          onManageModels={() => { setProvidersAutoOpen(true); setSettingsOpen(true); }}
+          onManageModels={openModelSettings}
         />
       )}
       <ZoomOverlay

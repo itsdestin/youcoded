@@ -1911,7 +1911,7 @@ describe('the vision catalog', () => {
       // The rest of the row is unchanged — this task adds a field, it does not
       // rebuild the mapping.
       expect(byId['SmolVLM-256M-Instruct-Q8_0']).toMatchObject({
-        providerId: 'local', label: 'SmolVLM-256M-Instruct-Q8_0', contextLength: 8192,
+        providerId: 'local', label: 'SmolVLM 256M Instruct', contextLength: 8192,
       });
     });
 

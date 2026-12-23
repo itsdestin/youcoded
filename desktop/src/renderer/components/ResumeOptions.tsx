@@ -1,5 +1,6 @@
 // The relaunch controls (model picker, launch switches, Resume), shared by the Resume browser and
 // the Projects preview so they can't drift.
+import { openModelSettings } from './model/ChooseHowPowered';
 import { useState } from 'react';
 import { Button, Toggle } from './ui';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
@@ -127,7 +128,7 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
           runsOn="host" // resume runs on the computer, which has the engine
             prefill={s.lastUsedModel}
             onPrefillMissed={() => setModelMissingFor(s.sessionId)}
-            onManageModels={() => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))}
+            onManageModels={openModelSettings}
           />
         </div>}
 

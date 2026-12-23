@@ -588,8 +588,12 @@ export class AgyManager {
   /** For a screen that shows Antigravity. Only with no saved list, start agy once to ask, without waiting. A probe leaves an empty
    *  conversation in agy's history: never with a list, never twice at once, not again for PROBE_RETRY_MS after a failure. */
   async modelsNow(): Promise<{ data: AgyModelCacheData | null; probing: boolean }> {
+    // A file lookup, awaited: the row must be greyed on this answer, not after someone picked it.
+    const here = await this.findAgy();
+    if (here && this.observed.state === 'not-installed') this.observe('unknown'); // installed since we looked
     const cache = this.deps.modelCache;
     if (!cache) return { data: null, probing: false };
+    if (!here) return { data: await cache.read(), probing: false };
     const now = (this.deps.now ?? Date.now)();
     const saved = await cache.read();
     const failedRecently = !!this.probeFailedAt && now - this.probeFailedAt < PROBE_RETRY_MS;

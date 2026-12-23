@@ -10,7 +10,6 @@ import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
 import { useFirstTimeGate, type FirstTimeGateOptions } from './FirstTimeWarning';
 import { isSmallModel } from './first-time-warnings';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
-import { useClaudeStatus, type CatalogRow, type ProviderRow } from './model/availability';
 import { claudeUnavailableReason } from '../../shared/claude-account-types';
 import { RECOMMENDED_OPENROUTER_MODELS, chatgptPlanFamily } from '../../shared/recommended-models';
 import {
@@ -19,6 +18,10 @@ import {
 } from './RuntimeBinding';
 import { useNetworkOnline } from '../hooks/useNetworkOnline';
 import { ClaudeCannotStart } from './ClaudeCannotStart';
+import { ChooseHowPowered, openModelSettings } from './model/ChooseHowPowered';
+import { useAvailabilityData, useClaudeStatus, unavailableReason, type CatalogRow, type ProviderRow } from './model/availability';
+import { useDownloadingModels } from './model/useDownloadingModels';
+import { useAgySetUp } from '../hooks/useAgySetUp';
 
 /** The saved defaults a form opens on. */
 export interface NewSessionStart {
@@ -101,7 +104,9 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   // A new chat there is refused (never moved to Home by itself). A terminal is not: it opens in Home.
   const folderMissing = !!cwd && missingPath === cwd && runtime !== 'shell';
   const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
-  const nb = useNativeBinding({ active, runtime, binding, setBinding });
+  // A model picked from the list this opening: it was usable a moment ago, so it shows while the form's lists load.
+  const [listPick, setListPick] = useState<Binding | null>(null);
+  const nb = useNativeBinding({ active, runtime, binding, setBinding, listPick });
   // Set once a person (or their saved default) has named a model: from then on it is never swapped.
   const chosen = useRef(false);
   const stoodIn = useRef(false);
@@ -147,7 +152,9 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
       setAgyModel(c.modelId);
     } else {
       setRuntime('native');
-      setBinding({ providerId: c.providerId, modelId: c.modelId });
+      const next = { providerId: c.providerId, modelId: c.modelId };
+      setBinding(next);
+      setListPick(next);
     }
   }, []);
 
@@ -163,6 +170,8 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     stoodIn.current = false;
     chosen.current = false;
     if (start.startModel) applyModelChoice(start.startModel);
+    // A saved default is not a pick from the list: its model may be gone.
+    setListPick(null);
   }, [applyModelChoice]);
 
   /** Run `proceed` with the choices, after the small-model explainer if needed. `agyGate` is the
@@ -208,6 +217,17 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
 
 export type NewSessionFormState = ReturnType<typeof useNewSessionForm>;
 
+/** Claude Code is missing: where no other model can answer either, the way in replaces "install it or pick another". */
+function NoClaudeCode({ children, onManageModels }: { children: React.ReactNode; onManageModels?: (page?: 'local') => void }) {
+  const avail = useAvailabilityData();
+  const downloading = useDownloadingModels(true);
+  const agySetUp = useAgySetUp({ fresh: false });
+  const ready = avail.providers.filter((p) => p.ready).some((p) => (p.type === 'openai-compatible' && !avail.catalog.some((m) => m.providerId === p.id))
+    || avail.catalog.some((m) => m.providerId === p.id && !unavailableReason({ runtime: 'native', providerId: p.id, modelId: m.id }, avail)));
+  if (!avail.loaded || ready || agySetUp || downloading.length > 0 || !getCapabilities().nativeSessions) return <>{children}</>;
+  return <ChooseHowPowered onChoose={(page) => (onManageModels ? onManageModels(page) : openModelSettings(page))} />;
+}
+
 /** Project folder, model, provider extras and Skip permissions, as rows of the host's own column. */
 export function NewSessionFields({ form, includeTerminal = false, onManageProjects, onManageModels }: {
   form: NewSessionFormState;
@@ -215,7 +235,7 @@ export function NewSessionFields({ form, includeTerminal = false, onManageProjec
   includeTerminal?: boolean;
   /** Omit where there is no Projects screen. */
   onManageProjects?: () => void;
-  onManageModels?: () => void;
+  onManageModels?: (page?: 'local') => void;
 }) {
   const { nb, runtime } = form;
   return (
@@ -232,7 +252,10 @@ export function NewSessionFields({ form, includeTerminal = false, onManageProjec
         <ModelPicker value={form.modelChoice} onSelect={form.applyModelChoice} includeAntigravity onManageModels={onManageModels}
           terminal={includeTerminal && getCapabilities().nativeWindows ? { selected: runtime === 'shell', onSelect: () => form.setRuntime('shell') } : undefined} />
       </div>
-      {form.claudeBlocked && <ClaudeCannotStart reason={form.claudeBlocked} onSignedIn={form.recheckClaude} onManageModels={onManageModels} />}
+      {form.claudeBlocked && (() => {
+        const why = <ClaudeCannotStart reason={form.claudeBlocked} onSignedIn={form.recheckClaude} onManageModels={onManageModels} />;
+        return form.claudeBlocked === 'Claude Code not installed' ? <NoClaudeCode onManageModels={onManageModels}>{why}</NoClaudeCode> : why;
+      })()}
       {runtime === 'native' && nb.nativeSupported && (
         <NativeExtras nb={nb} preset={form.preset} onPreset={form.setPreset} />
       )}

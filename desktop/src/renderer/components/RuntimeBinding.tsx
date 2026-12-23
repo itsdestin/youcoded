@@ -5,6 +5,7 @@ import { NO_FOLDER_CWD } from '../../shared/no-folder';
 import { ASSISTANTS_CHANGED_EVENT, type AssistantView } from '../../shared/assistant-types';
 import { ErrorState, FieldError, FoldRow, Pill, SettingRow, Toggle } from './ui';
 import { plainMessage } from '../utils/ipc-error';
+import { LOCAL_MODELS_CHANGED_EVENT } from '../../shared/model-manager-types';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 
 // A built-in preset ('assistant' | 'coder') or one of the person's own assistants, stamped on a
@@ -144,11 +145,13 @@ export interface NativeBinding {
 }
 
 // Pure derivation apart from one lazy fetch effect, so no update loop.
-export function useNativeBinding({ active, runtime, binding, setBinding }: {
+export function useNativeBinding({ active, runtime, binding, setBinding, listPick }: {
   active: boolean;              // the new-session form is open (gates the fetch)
   runtime: Runtime;
   binding: Binding | null;
   setBinding: (b: Binding) => void;
+  /** The binding the person just picked from the model list, if that is how it was set. */
+  listPick?: Binding | null;
 }): NativeBinding & { setBinding: (b: Binding) => void } {
   const nativeSupported = isNativeSupported();
   const [providersList, setProvidersList] = useState<ProviderRow[]>([]);
@@ -171,6 +174,12 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
       if (p?.state === 'done') setDownloaded((n) => n + 1);
     });
     return () => { off?.(); };
+  }, []);
+  // And after a model is deleted, which can happen in Settings with this form still on screen behind it.
+  useEffect(() => {
+    const again = () => setDownloaded((n) => n + 1);
+    window.addEventListener(LOCAL_MODELS_CHANGED_EVENT, again);
+    return () => window.removeEventListener(LOCAL_MODELS_CHANGED_EVENT, again);
   }, []);
   // And after the model runner installs: the local provider is not ready until then (setup installs it in the background).
   const runnerInstalled = useRef(false);
@@ -203,7 +212,9 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   const readyProviders = providersList.filter((p) => p.ready);
   // Never substitute: an unavailable remembered model leaves the picker empty and Create gated.
   // Only with no binding at all (first run) do we pick one.
-  const selectedProviderId = !binding
+  // Lists can take ten seconds offline. A model just picked from the model list is shown and startable meanwhile.
+  const pending = !loaded && !loadError && !!listPick && listPick === binding && !!listPick.modelId;
+  const selectedProviderId = pending ? listPick!.providerId : !binding
     ? (readyProviders[0]?.id ?? '')
     : (readyProviders.some((p) => p.id === binding.providerId) ? binding.providerId : '');
   const selectedProvider = readyProviders.find((p) => p.id === selectedProviderId);
@@ -212,7 +223,7 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   const needsFreeformModel = selectedProvider?.type === 'openai-compatible' && providerModels.length === 0;
   // A stale stored id the catalog no longer lists must not create a session; typed ids pass
   // through. An empty modelId (provider chosen at setup) takes its first model.
-  const selectedModelId = !binding?.modelId
+  const selectedModelId = pending ? listPick!.modelId : !binding?.modelId
     ? (providerModels[0]?.id ?? '')
     : ((binding.providerId === selectedProviderId && binding.modelId
         && (needsFreeformModel || providerModels.some((m) => m.id === binding.modelId)))
@@ -261,7 +272,7 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
     }
     : undefined;
 
-  const nativeCreateBlocked = runtime === 'native' && (readyProviders.length === 0 || !effectiveBinding || memBlocked);
+  const nativeCreateBlocked = runtime === 'native' && ((!pending && readyProviders.length === 0) || !effectiveBinding || memBlocked);
 
   return {
     nativeSupported, readyProviders, modelCatalog, selectedProviderId, selectedProvider,

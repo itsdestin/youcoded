@@ -5,6 +5,8 @@ import type { DownloadProgress, InstalledLocalModel } from '../../shared/model-m
 import { plainMessage } from '../utils/ipc-error';
 import { announceFailed } from '../utils/announce';
 import { stripSplitSuffix } from '../../shared/gguf-split';
+import { nativeModelLabel } from '../../shared/native-model-label';
+import { LOCAL_MODELS_CHANGED_EVENT } from '../../shared/model-manager-types';
 import { useScreenOpen } from '../shoot-mode';
 import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import { Tooltip } from './ui';
@@ -29,7 +31,7 @@ export function displayName(model: InstalledLocalModel): string {
     if (at > 0) name = name.slice(0, at);
   }
   // A model whose whole id is its quant keeps the id.
-  return name || model.id;
+  return nativeModelLabel(name) || model.id;
 }
 
 /* A problem is a notice box inside the row's card, with its options. */
@@ -126,6 +128,7 @@ export function LocalModelRow({
       }
       // main refuses if its fresh file list differs from the one shown.
       await window.claude.models.delete(model.id, model.folder && model.files ? model.files.map((f) => f.name) : undefined);
+      window.dispatchEvent(new Event(LOCAL_MODELS_CHANGED_EVENT));
       setConfirming(false);
       setPopupOpen(false);
       await onRefresh();
