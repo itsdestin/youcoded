@@ -146,7 +146,8 @@ function defaultSpawn(args: string[], opts: { cwd: string }): ClaudeProcess {
  *  refused. (Not verified on a Windows machine.) */
 export function windowsArgs(args: string[]): string[] {
   if (args.some((a) => a.includes('"'))) throw new Error('A folder or model name in this automation has a quotation mark in it.');
-  return args.map((a) => `"${a}"`);
+  // WHY the doubling: a backslash just before the closing quote (the folder `C:\`) would swallow that quote.
+  return args.map((a) => `"${a.replace(/\\+$/, '$&$&')}"`);
 }
 
 /** How many times a run is picked up after the app closed before it is given up on. */
@@ -377,7 +378,10 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
           await confirmStartOver(run);
           if (stopped) throw new Error('stopped');
           startedOver = true;
-          ended = await attemptOrClean(await freshSession(), firstMessage(run.instruction, run.eventData));
+          const fresh = await freshSession();
+          // Stopped while the new session was being set up: there was no program yet for stop() to end.
+          if (stopped) { await removeSession(); throw new Error('stopped'); }
+          ended = await attemptOrClean(fresh, firstMessage(run.instruction, run.eventData));
         } else {
           for (const wait of deps.retryDelaysMs ?? [5_000, 30_000]) {
             if (stopped || deps.isQuitting?.() === true) break;

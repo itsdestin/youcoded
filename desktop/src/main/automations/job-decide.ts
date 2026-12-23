@@ -41,7 +41,11 @@ async function realLocation(p: string): Promise<string> {
     try { return path.join(await fs.realpath(head), ...tail); } catch { /* benign: not there yet: try its folder */ }
     // A link to something that does not exist yet: a Write would create it where the link leads.
     const link = await fs.readlink(head).catch(() => null); // benign: not a link
-    if (link !== null && hops++ < 40) { head = path.resolve(path.dirname(head), link); continue; }
+    if (link !== null && hops++ < 40) {
+      // A relative link starts from where its folder really is, which may itself be reached through a link.
+      head = path.resolve(await fs.realpath(path.dirname(head)).catch(() => path.dirname(head)), link); // benign: unresolved, judged as written
+      continue;
+    }
     const up = path.dirname(head);
     if (up === head) return path.resolve(p);
     tail.unshift(path.basename(head));

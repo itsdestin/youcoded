@@ -258,5 +258,6 @@ describe('claude engine on Windows', () => {
   it('quotes each argument, and refuses one that would break out of the quotes', () => {
     expect(windowsArgs(['--add-dir', 'C:\\a & b'])).toEqual(['"--add-dir"', '"C:\\a & b"']);
     expect(() => windowsArgs(['x" & echo "'])).toThrow();
+    expect(windowsArgs(['C:\\'])).toEqual(['"C:\\\\"']);
   });
 });
