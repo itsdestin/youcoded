@@ -103,8 +103,8 @@ export async function containedIn(store: Store, chatId: string, x: StoredCopy, w
 }
 
 /**
- * The stored copy that IS the line a claim or takeover entry names, or undefined when no copy here has that line. In order: the copy the takeover itself made; the
- * named device's own copy that has the line (it kept its file and carried on in it); the copy of an entry it took over from; any device's copy that has it.
+ * The stored copy that IS the line a claim or takeover entry names, or undefined when no copy here has that line. Of the copies that have it: the one the takeover
+ * itself made, else the longest the named device wrote, else the longest of all; a later rewrite of that device's chat file then wins over it.
  */
 export async function copyFor(store: Store, chatId: string, entryId: string, entries: ReadonlyMap<string, ParsedEntry>, copies: readonly StoredCopy[]): Promise<StoredCopy | undefined> {
   const body = entries.get(entryId)?.body;
@@ -116,13 +116,7 @@ export async function copyFor(store: Store, chatId: string, entryId: string, ent
   for (const c of [...copies].sort(byLength)) if (await has(c)) holders.push(c);
   const token = `${host}:${entryId}`;
   let found = holders.find((c) => c.token === token);
-  // WHY the device's own-file copy is taken instead when it holds all of the takeover's copy and more: it kept its file and carried on in it
-  if (found) for (const c of holders) { if (c.writer === host && c.token === null && c.lines > found.lines && (await containedIn(store, chatId, found, c))) { found = c; break; } }
   found ??= holders.find((c) => c.writer === host);
-  for (const p of !found && body.kind === 'takeover' ? [...body.parent].sort() : []) {
-    const c = await copyFor(store, chatId, p, entries, copies);
-    if (c && holders.includes(c)) { found = c; break; }
-  }
   found ??= holders[0];
   // WHY a later rewrite of the device's chat file wins although it may not have the entry's line: the feed reads a rewritten file into a new copy and writes there
   // from then on (two-computer run 11: the takeover's own copy was the shorter, older one and the chat resumed without the newest turns).

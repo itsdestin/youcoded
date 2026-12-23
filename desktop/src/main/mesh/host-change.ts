@@ -159,7 +159,7 @@ export class HostChange {
       const lines: Copy[] = [];
       for (const c of found) { let held = false; for (const x of found) if (x.lines > c.lines && await containedIn(this.#d.store, chat, c, x)) { held = true; break; } if (!held) lines.push(c); }
       lines.sort((a, b) => Number(b.writer === this.#self) - Number(a.writer === this.#self) || byLength(a, b));
-      copy = lines[0] ?? all.filter((c) => c.writer === hostHex).sort(byLength)[0] ?? [...all].sort(byLength)[0];
+      copy = lines[0] ?? all.filter((c) => c.writer === hostHex).sort(byLength)[0];
     }
     // WHY the longer copy the host made by taking the chat over, when it holds all of this one (its app was killed mid-write and now follows, and names,
     // a shorter older file): the last exchange on screen must come along. Never its own older file, which is another line. A removed device's lines
