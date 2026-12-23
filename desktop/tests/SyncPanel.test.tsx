@@ -128,10 +128,21 @@ describe('Backup & sync reports only what the backend confirmed', () => {
     await waitFor(() => expect(api.pushBackend).toHaveBeenCalledTimes(2));
   });
 
-  it('an upload that was skipped offers Retry only — nothing to report', async () => {
-    const { alert } = await retryAndFindAlert(vi.fn(async () => ({ success: false, error: '' })), /upload hasn.t run yet/i);
-    expect(within(alert).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
-    expect(within(alert).queryByRole('button', { name: 'Report bug' })).toBeNull();
+  // The app keeps a skipped upload and runs it itself, so it is waiting, not failed.
+  it('an upload queued behind another says it is waiting, and stops saying so once it has run', async () => {
+    let push!: (data: any) => void;
+    const api = stub({ pushBackend: vi.fn(async () => ({ success: false, error: '' })) }, [RETRY_WARNING]);
+    (window as any).claude.on.statusData = (cb: (data: any) => void) => { push = cb; return () => {}; };
+    render(<SyncSection autoOpen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Waiting for the other backup to finish')).toBeInTheDocument();
+    expect(screen.queryByText(/hasn.t run yet|Upload failed/i)).toBeNull();
+
+    // It ran: the next status read carries the new backup time.
+    const done = await api.getStatus();
+    api.getStatus.mockResolvedValue({ ...done, backends: [{ ...DRIVE, lastPushEpoch: 1_800_000_000 }, ICLOUD] });
+    await act(async () => { push({ lastSyncEpoch: 1_800_000_000 }); });
+    await waitFor(() => expect(screen.queryByText('Waiting for the other backup to finish')).toBeNull());
   });
 
   it('an upload with no answer says it could not confirm, with Retry and Report bug', async () => {
@@ -179,13 +190,13 @@ describe('Backup & sync reports only what the backend confirmed', () => {
     expect(screen.queryByText("You're all set!")).toBeNull();
   });
 
-  it('a first backup that was skipped (another backup was running) says it has not run yet (code review F7)', async () => {
+  it('a first backup that was skipped (another backup was running) says it is waiting, not failed (code review F7)', async () => {
     // pushBackend answers { success: false, error: '' } when a push is already in flight
     // or the lock is held — nothing was attempted, so "didn't finish" would be false.
     stub({ pushBackend: vi.fn(async () => ({ success: false, error: '' })) }, [SETUP_WARNING]);
     fireEvent.click(await openSetup());
 
-    expect(await screen.findByText(/Upload hasn.t run yet/i)).toBeInTheDocument();
+    expect(await screen.findByText('Waiting for the other backup to finish')).toBeInTheDocument();
     expect(screen.queryByText(/Upload failed/i)).toBeNull();
   });
 
@@ -406,6 +417,33 @@ describe('Backup & sync — a partial status must not crash the app', () => {
   }
 
   afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  it('says it is checking, not off, until the answer arrives; a failed read offers Try again', async () => {
+    installClaudeMock([]);
+    const status = (window as any).claude.syncSpaces.status;
+    let fail!: (e: Error) => void;
+    status.mockReturnValueOnce(new Promise((_r, reject) => { fail = reject; }));
+    await renderOpen();
+    expect(screen.getByText('Checking…')).toBeInTheDocument();
+    expect(screen.queryByText('Backup & sync is off')).toBeNull();
+    expect(screen.getAllByRole('switch')[0]).toBeDisabled(); // the main backup card is first
+    await act(async () => { fail(new Error('the other computer did not answer')); });
+    expect(screen.getByText("Couldn't check whether sync is on.")).toBeInTheDocument();
+    expect(screen.queryByText('Backup & sync is off')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('All synced')).toBeInTheDocument();
+  });
+
+  it('names the files a conflict was saved in', async () => {
+    installClaudeMock([]);
+    (window as any).claude.session.browse.mockResolvedValue([{ sessionId: 'abc', name: 'Trip plan', lastModified: 1 }]);
+    (window as any).claude.syncSpaces.status.mockResolvedValue({
+      ...spacesStatus(), recentEvents: [{ type: 'conflict', spaceId: 'personal', at: Date.now(), copies: ['notes (from Laptop, 2026-09-09).md', 'chats/abc (from Laptop, 2026-09-09).jsonl'] }],
+    });
+    await renderOpen();
+    expect(await screen.findByText('notes (from Laptop, 2026-09-09).md')).toBeInTheDocument();
+    expect(screen.getByText('Trip plan (from Laptop, 2026-09-09)')).toBeInTheDocument();
+  });
 
   it('explains conflict copies and where to find them without sync jargon', async () => {
     installClaudeMock([]);

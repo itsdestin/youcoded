@@ -1,5 +1,6 @@
 // The synced device list: the "Devices" tab inside Backup & sync.
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
+import { useEscClose } from '../hooks/use-esc-close';
 import { Button, CARD_LEVEL_2, FieldError, TextInput } from './ui';
 import { deviceActivityLabel } from './device-activity-label';
 import { Tooltip } from './ui';
@@ -41,7 +42,17 @@ export function DevicesTab({ devices, onRename, onRemove, syncInProgress, lastSy
     if (failure) setRemoveNote({ id, text: failure });
   }, [onRemove]);
 
+  // Registered with the app's Escape listener, which takes the key before any input sees it and would
+  // otherwise close the whole popup. The ref stops the closing field's blur saving the dropped name.
+  const dropRename = useRef(false);
+  useEscClose(editingId !== null || confirmingId !== null, () => {
+    dropRename.current = true;
+    setEditingId(null);
+    setConfirmingId(null);
+  });
+
   const commitRename = useCallback((id: string) => {
+    if (dropRename.current) return;
     const name = draft.trim();
     setEditingId(null);
     if (!name) return;
@@ -83,10 +94,7 @@ export function DevicesTab({ devices, onRename, onRemove, syncInProgress, lastSy
                     value={draft}
                     autoFocus
                     onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') commitRename(d.id);
-                      if (e.key === 'Escape') setEditingId(null);
-                    }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') commitRename(d.id); }}
                     onBlur={() => commitRename(d.id)}
                     aria-label={`Rename ${d.name}`}
                     className="min-w-0"
@@ -95,7 +103,7 @@ export function DevicesTab({ devices, onRename, onRemove, syncInProgress, lastSy
                   <Tooltip text="Click to rename this device">
                     <button
                       type="button"
-                      onClick={() => { setEditingId(d.id); setDraft(d.name); }}
+                      onClick={() => { dropRename.current = false; setEditingId(d.id); setDraft(d.name); }}
                       className="text-xs text-fg-2 hover:text-fg truncate text-left"
                     >
                       {d.name}
@@ -120,10 +128,7 @@ export function DevicesTab({ devices, onRename, onRemove, syncInProgress, lastSy
               </div>
             </div>
             {confirmingId === d.id && (
-              <div
-                className={`mt-1.5 space-y-2 ${CARD_LEVEL_2} p-2.5`}
-                onKeyDown={(e) => { if (e.key === 'Escape') setConfirmingId(null); }}
-              >
+              <div className={`mt-1.5 space-y-2 ${CARD_LEVEL_2} p-2.5`}>
                 <p className="text-2xs text-fg-dim leading-relaxed">
                   Remove {d.name}? It stops being listed here. If this device syncs again, it comes back.
                 </p>

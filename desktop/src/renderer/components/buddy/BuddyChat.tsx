@@ -112,7 +112,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     try {
       const info = await createWithAgyNotice(buildSessionCreateArgs({
         // The buddy's forms offer Antigravity too.
-        name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : provider === 'antigravity' ? 'antigravity' : 'claude', model, skipPermissions: dangerous, binding, preset,
+        name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : provider === 'antigravity' || provider === 'shell' ? provider : 'claude', model, skipPermissions: dangerous, binding, preset,
       }));
       if (info?.id) select(info.id);
     } catch (e) {

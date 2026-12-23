@@ -339,7 +339,7 @@ export default function SessionStrip({
     );
     setMenuOpen(false);
     setShowNewForm(false);
-    form.setDangerous(defaultSkipPermissions || false);
+    form.setDangerous(false);
     form.setModel(defaultModel || 'sonnet');
     setLaunchInNewWindow(false);
     // The remembered default, not the literal 'claude': a ChatGPT-only install's default would otherwise last one chat.

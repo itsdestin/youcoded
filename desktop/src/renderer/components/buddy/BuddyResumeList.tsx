@@ -56,10 +56,10 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
   const [loadAttempt, setLoadAttempt] = useState(0);
 
   const [defaultAlias, setDefaultAlias] = useState('sonnet');
-  const [defaultDangerous, setDefaultDangerous] = useState(false);
-  // The open row's own Skip permissions switch; null = the default. Shown before it can apply, as on every Resume with the switch.
-  const [skipChoice, setSkipChoice] = useState<boolean | null>(null);
-  const skip = skipChoice ?? defaultDangerous;
+  // The switch shows only while Settings unlocks it, and always starts off (#283).
+  const [skipUnlocked, setSkipUnlocked] = useState(false);
+  const [skipSwitch, setSkipSwitch] = useState(false);
+  const skip = skipUnlocked && skipSwitch;
   const { gate, dialog: skipWarning } = useFirstTimeGate('skip-permissions');
 
   useEffect(() => {
@@ -78,7 +78,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         const d = await window.claude.defaults?.get?.();
         if (cancelled || !d) return;
         setDefaultAlias(d.model ?? 'sonnet');
-        setDefaultDangerous(d.skipPermissions ?? false);
+        setSkipUnlocked(!!d.skipPermissions);
       } catch { /* the alias falls back to sonnet */ }
     })();
     return () => { cancelled = true; };
@@ -196,7 +196,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                   disabled={!!blocked}
                   onClick={() => {
                     setChoice(null);
-                    setSkipChoice(null);
+                    setSkipSwitch(false);
                     setExpandedId(expanded ? null : s.sessionId);
                   }}
                   style={{
@@ -230,14 +230,14 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                       includeNative={s.provider === 'native'}
                       emptyLabel="Choose a model…"
                     />}
-                    {isClaudeCode(s.provider) && (
+                    {isClaudeCode(s.provider) && skipUnlocked && (
                       <>
                         <div className="flex items-center justify-between">
                           <label className="text-xs font-medium text-fg-muted inline-flex items-center">
                             Skip permissions
                             <SkipPermissionsInfoTooltip />
                           </label>
-                          <Toggle checked={skip} onChange={(on) => (on ? gate(() => setSkipChoice(true)) : setSkipChoice(false))} tone="danger" aria-label="Skip permissions" />
+                          <Toggle checked={skip} onChange={(on) => (on ? gate(() => setSkipSwitch(true)) : setSkipSwitch(false))} tone="danger" aria-label="Skip permissions" />
                         </div>
                         {skip && <SkipPermissionsCaption />}
                       </>
