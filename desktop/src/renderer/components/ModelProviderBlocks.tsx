@@ -127,7 +127,6 @@ type ProviderNotice = { tone: 'warning' | 'danger'; text: React.ReactNode; detai
 
 // ── 1. Claude Code ───────────────────────────────────────────────────────────
 
-
 export function ClaudeCodeBlock({
   onOpenClaudePreferences,
   onCloseParent,

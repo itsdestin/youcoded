@@ -81,6 +81,35 @@ describe('the ticket hand-over', () => {
   });
 });
 
+describe('a second ticket handed over', () => {
+  it('starts from the first screen, not the last download’s spinner', async () => {
+    set(claude('signed-in', { dev: {
+      setupStatus: idle,
+      setupWorkspace: vi.fn(async () => ({ ok: true, path: '/w' })),
+      openSessionIn: vi.fn(async () => ({ id: 's' })), clearSetupStatus: vi.fn(async () => {}),
+    } }));
+    const popup = (open: boolean) => <BugReportPopup open={open} onClose={() => {}} />;
+    const view = render(popup(true));
+    const handOver = async () => {
+      fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'T' } });
+      fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'D' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+      const start = 'Let your assistant try to fix it';
+      if (!screen.queryByRole('button', { name: start })) fireEvent.click(screen.getByRole('button', { name: 'Optional AI help' }));
+      fireEvent.click(screen.getByRole('button', { name: start }));
+      await act(async () => {});
+    };
+    await handOver();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Download and start' })); });
+    expect(screen.getByText(/working on a fix/)).toBeTruthy();
+    // Closed and opened again, the ticket is back at its draft.
+    view.rerender(popup(false));
+    view.rerender(popup(true));
+    await handOver();
+    expect(screen.getByRole('button', { name: 'Download and start' })).toBeTruthy();
+  });
+});
+
 describe('recent logs to review', () => {
   it('reads one line per entry in a tall box', async () => {
     const raw = JSON.stringify({ ts: '2026-12-23T14:03:02.123Z', level: 'WARN', component: 'dev', msg: 'no rewrite', pid: 42, error: 'first\n  second' }) + '\nplain line';
@@ -128,6 +157,6 @@ describe('marketplace words', () => {
     render(<ThemeShareSheet themeSlug="sunset" onClose={() => {}} />);
     await act(async () => {});
     expect(document.body.textContent).toContain('needs a free GitHub account');
-    expect(document.body.textContent).toContain('can’t be removed from the app');
+    expect(document.body.textContent).toContain('can’t take it down from inside the app');
   });
 });

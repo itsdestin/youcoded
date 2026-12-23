@@ -133,7 +133,7 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
         <p className="text-2xs text-fg-2 leading-relaxed">
           Publishing uploads your theme’s settings, every picture and other file in it (wallpaper included) and a preview
           to GitHub, under your GitHub name. <span className="font-medium">Anyone can see them there as soon as you
-          publish.</span> The theme appears in the marketplace only if it passes review. Once published, it can’t be removed from the app.
+          publish.</span> The theme appears in the marketplace only if it passes review. Once published, you can’t take it down from inside the app.
         </p>
         {githubAuthed === false && (
           <p className="text-2xs text-fg-2 leading-relaxed">
