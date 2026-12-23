@@ -66,4 +66,6 @@ export interface SetupDownloadStatus {
   runnerFailed?: boolean;
   /** The running download, so the band can offer Pause. */
   downloadId?: string;
+  /** Its model, so Cancel can delete what has arrived. */
+  modelId?: string;
 }

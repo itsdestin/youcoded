@@ -6,6 +6,7 @@ import { plainMessage } from '../utils/ipc-error';
 import { matchesQuery } from '../../shared/text-match';
 import { useGemmaTermsGate } from './GemmaTermsConfirm';
 import { quantOptionKey } from '../../shared/model-manager-types';
+import { useNetworkOnline } from '../hooks/useNetworkOnline';
 
 import { SizeAndFit, activeDownload, DownloadProgressRow, type QuantWithFit, LocalBrandMark } from './local-model-fit';
 import { LocalModelRow } from './LocalModelRow';
@@ -14,6 +15,8 @@ import { LocalModelRow } from './LocalModelRow';
 const RECOMMENDED_QUANTS = new Set(['UD-Q4_K_XL', 'Q4_K_M', 'Q8_0']);
 // Case-folded: some publishers write quants in lowercase.
 const isRecommendedQuant = (quant: string) => RECOMMENDED_QUANTS.has(quant.toUpperCase());
+
+const OFFLINE = 'You’re not connected to the internet. Downloading a model needs it once.';
 
 const key = (repo: string, quant: string) => `${repo}::${quant}`;
 
@@ -124,6 +127,7 @@ function ModelBrowser({
   // null = this query not searched yet.
   const [hfHits, setHfHits] = useState<HFSearchHit[] | null>(null);
   const [hfState, setHfState] = useState<'idle' | 'loading' | 'error'>('idle');
+  const online = useNetworkOnline();
   const [searchTry, setSearchTry] = useState(0); // Try again re-asks the same words
   const [expandedRepo, setExpandedRepo] = useState<string | null>(null);
 
@@ -238,7 +242,7 @@ function ModelBrowser({
             <div className="space-y-2">
               <SectionLabel>More on Hugging Face</SectionLabel>
               {hfState === 'loading' && <p className="text-2xs text-fg-muted px-1">Searching Hugging Face…</p>}
-              {hfState === 'error' && <ErrorState variant="inline" message="Couldn't search Hugging Face." onRetry={() => setSearchTry((n) => n + 1)} />}
+              {hfState === 'error' && <ErrorState variant="inline" message={online ? "Couldn't search Hugging Face." : OFFLINE} onRetry={() => setSearchTry((n) => n + 1)} />}
               {hfState === 'idle' && hfFiltered.length === 0 && (
                 <p className="text-2xs text-fg-muted px-1">No other models found.</p>
               )}
@@ -269,8 +273,10 @@ function ModelBrowser({
 
 // One model repo, collapsed or expanded. Exported so a test can pin its structure.
 export function RepoCard({
-  repo, label, sub, preferredQuant, autoResolve, downloads, installed, rows, quantOptsByKeyRef, expanded, onToggle,
+  repo, label, sub, preferredQuant, autoResolve, downloads, installed, rows, quantOptsByKeyRef, expanded, onToggle, offlineNotice,
 }: {
+  /** A card standing alone (setup's suggestion) says it is offline without being opened. */
+  offlineNotice?: boolean;
   installed?: InstalledLocalModel[] | null;
   /** Every row on this computer, setup included: a stopped download is resumed, not started. */
   rows?: InstalledLocalModel[] | null;
@@ -307,6 +313,14 @@ export function RepoCard({
   useEffect(() => {
     if ((autoResolve || expanded) && quants === null && loadState === 'idle') void loadQuants();
   }, [autoResolve, expanded, quants, loadState, loadQuants]);
+
+  const online = useNetworkOnline();
+  const failed = loadState === 'error' && quants === null;
+  const offline = failed && !online;
+  const failedRef = useRef(failed);
+  failedRef.current = failed;
+  // Back online: ask again, rather than leaving a failure that no longer says why.
+  useEffect(() => { if (online && failedRef.current) void loadQuants(); }, [online, loadQuants]);
 
   const chosen = quants
     ? ((preferredQuant && quants.find((o) => o.quant === preferredQuant))
@@ -359,10 +373,10 @@ export function RepoCard({
               <p className="text-3xs text-fg-muted mt-0.5">Checking size…</p>
             )}
             {chosen && (
-              <SizeAndFit q={chosen} testId="repo-size-line" />
+              <SizeAndFit q={chosen} testId="repo-size-line" eta={!dl && !stopped && !onThisComputer(rows, repo, chosen)} />
             )}
-            {loadState === 'error' && quants === null && (
-              <p className="text-3xs text-fg-muted mt-0.5">Couldn't load from Hugging Face — expand to retry</p>
+            {failed && !(offline && offlineNotice) && (
+              <p className="text-3xs text-fg-muted mt-0.5">{offline ? 'Not connected to the internet' : "Couldn't load from Hugging Face"} — expand to retry</p>
             )}
           </div>
           <svg className={`w-4 h-4 mt-0.5 text-fg-muted transition-transform shrink-0 ${expanded ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
@@ -382,14 +396,15 @@ export function RepoCard({
       {gemmaGate.dialog}
       {dl && <DownloadProgressRow dl={dl} />}
       {dlError && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={dlError} onRetry={() => void (stopped ? resume(stopped) : startDefault())} />}
+      {offline && offlineNotice && <ErrorState variant="inline" className="mt-1.5" message={OFFLINE} onRetry={() => void loadQuants()} />}
 
       {expanded && (
         <div className="mt-2 pl-5">
           {loadState === 'loading' && <p className="text-3xs text-fg-muted px-1">Loading versions…</p>}
-          {loadState === 'error' && (
+          {loadState === 'error' && !(offline && offlineNotice) && (
             <ErrorState
               variant="inline"
-              message="Couldn't load this model's versions from Hugging Face."
+              message={offline ? OFFLINE : "Couldn't load this model's versions from Hugging Face."}
               onRetry={() => void loadQuants()}
             />
           )}
@@ -442,7 +457,7 @@ function QuantDownloadRow({ repo, q, downloads, installed, rows }: { repo: strin
         <div className="min-w-0 flex-1">
           <p className="text-2xs text-fg font-medium">{q.quant}{q.variant && <span className="text-fg-muted font-normal"> · {q.variant}</span>}</p>
           <p className="text-3xs text-fg-muted">{q.description}</p>
-          <SizeAndFit q={q} />
+          <SizeAndFit q={q} eta={!dl && !stopped && !onThisComputer(rows, repo, q)} />
         </div>
         {!dl && !dlError && (onThisComputer(installed, repo, q) ? <InstalledMark /> : stopped ? (
           <Button size="sm" onClick={() => void resume(stopped)} className="shrink-0">Resume</Button>

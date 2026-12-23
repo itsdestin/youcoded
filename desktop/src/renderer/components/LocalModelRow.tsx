@@ -11,8 +11,8 @@ import { useScreenOpen } from '../shoot-mode';
 import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import { Tooltip } from './ui';
 
-import { gb, LocalBrandMark } from './local-model-fit';
-import { formatGbNumber } from '../../shared/format-bytes';
+import { gb, LocalBrandMark, cancelAndWait } from './local-model-fit';
+import { formatGbNumber, formatMbWhole } from '../../shared/format-bytes';
 import { ModelSettingsDialog } from './LocalModelSettingsDialog';
 
 // ── Local model rows ─────────────────────────────────────────────────────────
@@ -116,16 +116,7 @@ export function LocalModelRow({
     setActionError(null);
     try {
       // Events lag: cancel a live download and await 'cancelled' before removing .partial.
-      if (live) {
-        await new Promise<void>((resolve) => {
-          const off = window.claude.models.onDownloadProgress((p: DownloadProgress) => {
-            if (p.downloadId === live.downloadId && p.state === 'cancelled') { off(); resolve(); }
-          });
-          window.claude.models.downloadCancel(live.downloadId).catch(() => { off(); resolve(); });
-          // In case the event is lost.
-          setTimeout(() => { off(); resolve(); }, 5000);
-        });
-      }
+      if (live) await cancelAndWait(live.downloadId);
       // main refuses if its fresh file list differs from the one shown.
       await window.claude.models.delete(model.id, model.folder && model.files ? model.files.map((f) => f.name) : undefined);
       window.dispatchEvent(new Event(LOCAL_MODELS_CHANGED_EVENT));
@@ -150,7 +141,7 @@ export function LocalModelRow({
   const liveWord = live ? (live.state === 'verifying' ? 'Verifying' : 'Downloading') : null;
   const progressText = showBar
     ? (liveWord ? `${liveWord} · ` : '')
-      + `${pct ?? 0}% — ${formatGbNumber(onDisk)} of ${gb(total ?? 0)}`
+      + `${pct ?? 0}% — ${(total ?? 0) < 1_000_000_000 ? formatMbWhole(onDisk) : formatGbNumber(onDisk)} of ${gb(total ?? 0)}`
       + (live && live.parts > 1 ? ` · part ${live.currentPart} of ${live.parts}` : '')
     : null;
 
