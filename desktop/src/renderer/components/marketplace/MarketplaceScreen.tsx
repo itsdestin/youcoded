@@ -154,8 +154,6 @@ export default function MarketplaceScreen({
     const match = integrations.find((it) => it.slug === 'google-workspace') ?? integrations[0];
     if (match) setIntegrationDetail(match);
   });
-  // The post-install command is shown to copy, and "Open new setup session" puts it in a new chat's message box unsent:
-  // typing it into a starting terminal raced the CLI's boot and left blank sessions.
 
   // Opens once, then tells the parent to clear its state.
   useEffect(() => {
@@ -207,6 +205,7 @@ export default function MarketplaceScreen({
 
   // WHY the ordinary new-chat dialog: it starts on the person's own model, and the command waits unsent in the
   // message box. A session created here opened a Claude Code chat they may have no sign-in for, with nothing typed.
+  // The command waits unsent: typing it into a starting terminal raced Claude Code's boot and left blank chats.
   const openSetupChat = (displayName: string, command: string) => onAskAssistant?.({
     title: `Set up ${displayName}`,
     subtitle: 'Pick which model runs the setup. The command waits in the message box until you send it.',
