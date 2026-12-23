@@ -5,15 +5,37 @@
 // WHY it asks the engine and acknowledges only AFTER announcing: a notice not yet shown is listed again after a restart; one shown is never listed again. A failed
 // acknowledgement means at most one repeat, never a lost notice.
 // WHY lazy (loaded by mesh-gate.tsx only when the Mesh is on): people with it off load nothing of this.
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Button, CARD_LEVEL_2, Dialog, OneJobCard, OneJobText } from '../ui';
+import { deviceNoun } from '../../platform';
 import { announce } from '../../utils/announce';
 import { showNeedsYou, closeNeedsYou } from '../../state/floating-notices';
 import type { MeshNotice } from '../../../shared/mesh-devices-types';
-import { W, clockWords } from './mesh-words';
+import { W, clockWords, pairedWords } from './mesh-words';
 import { RepairAsk } from './RepairAsk';
 import { DirectAsk } from './DirectAsk';
 
+/** A device that followed a join (nobody touched it) says so in a window with the names (mesh deck round 3, Q-14). */
+function PairedWindow({ names, onDone }: { names: string[]; onDone: () => void }) {
+  return (
+    <Dialog open onClose={onDone} size="prompt" title={pairedWords.title} screen="settings/devices-paired">
+      <OneJobCard actions={<Button onClick={onDone}>{W.done}</Button>}>
+        <OneJobText><p>{pairedWords.lead(deviceNoun())}</p></OneJobText>
+        <ul className={`${CARD_LEVEL_2} rounded-lg px-3 py-1.5`}>{names.map((n, i) => <li key={`${i}:${n}`} className="py-1 text-xs text-fg">{n}</li>)}</ul>
+      </OneJobCard>
+    </Dialog>
+  );
+}
+
 export default function DeviceNotices() {
+  const [paired, setPaired] = useState<MeshNotice | null>(null);
+  // WHY acknowledged when the window is closed, not when it opens: an app closed with it still up shows it again
+  const pairedDone = useRef<() => void>(() => undefined);
+  pairedDone.current = () => {
+    const keys = paired?.keys ?? [];
+    setPaired(null);
+    void window.claude.mesh?.ackNotices(keys).catch((cause) => console.warn("[mesh] couldn't record that the paired window was seen:", cause instanceof Error ? cause.message : cause));
+  };
   useEffect(() => {
     const mesh = window.claude?.mesh;
     if (!mesh?.notices) return undefined;
@@ -33,6 +55,7 @@ export default function DeviceNotices() {
           const list: MeshNotice[] = await mesh.notices();
           for (const n of list) {
             if (!alive) return;
+            if (n.kind === 'followed') { setPaired(n); continue; }
             // The same floating notice `announce(..., { untilClosed: true })` draws (FloatingNotices.routeNotice), made here so its id is known.
             if (n.kind === 'removed-here') removedNotice = showNeedsYou({ message: W.noticeRemovedHere(n.by) });
             else announce(n.kind === 'added' ? W.noticeAdded(n.names, n.by) : W.noticeRemoved(n.names, n.by), { untilClosed: true });
@@ -67,5 +90,5 @@ export default function DeviceNotices() {
     return () => { alive = false; off?.(); clearInterval(t); };
   }, []);
   // design-2 S-2: the once-per-start window for a phone that must be paired again (draws nothing otherwise)
-  return <><RepairAsk /><DirectAsk /></>;
+  return <><RepairAsk /><DirectAsk />{paired && <PairedWindow names={paired.names} onDone={() => pairedDone.current()} />}</>;
 }
