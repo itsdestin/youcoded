@@ -60,7 +60,7 @@ const rehypeSafeDisclosures: Plugin<[{ disclosures?: boolean; literal?: boolean 
         const block = parent.type === 'root' || (parent as Element).tagName === 'blockquote';
         children[index] = {
           type: 'element', tagName: block ? 'p' : 'span',
-          properties: { className: block ? ['mb-3', 'last:mb-0', 'whitespace-pre-wrap'] : ['whitespace-pre-wrap'] },
+          properties: { className: block ? ['mb-3', 'last:mb-0', 'leading-relaxed', 'whitespace-pre-wrap'] : ['whitespace-pre-wrap'] },
           children: [{ type: 'text', value: child.value.replace(/\n$/, '') }],
         };
         continue;

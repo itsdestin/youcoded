@@ -75,6 +75,9 @@ export default function SpecialistsSection({ cwd }: {
   // and so only one specialists:list call runs.
   const roster = useSpecialistRoster(cwd, { ensurePersonalFolder: true });
   const [tiers, setTiers] = useState<DelegatedModelsView | null>(null);
+  // No connected provider has a default: an unset tier will not start anywhere.
+  const ready = useAvailabilityData().providers.filter((p) => p.ready && p.enabled !== false);
+  const needsModel = ready.length > 0 && !ready.some((p) => AUTOMATIC_DELEGATED_MODELS[p.id]);
   // Separate states: a load failure replaces the rows; a write failure keeps and reverts them.
   const [tierLoadError, setTierLoadError] = useState<string | null>(null);
   const [tierWriteError, setTierWriteError] = useState<string | null>(null);
@@ -235,6 +238,7 @@ export default function SpecialistsSection({ cwd }: {
                   hint="(best for searching, reading, and summarizing)"
                   value={tiers?.budget ?? null}
                   loaded={tiers !== null}
+                  needsModel={needsModel}
                   onPick={(c) => setTier('budget', c)}
                   onClear={() => setTier('budget', null)}
                 />
@@ -244,6 +248,7 @@ export default function SpecialistsSection({ cwd }: {
                   hint="(best for nuanced tasks, code reviews, and judgment calls)"
                   value={tiers?.frontier ?? null}
                   loaded={tiers !== null}
+                  needsModel={needsModel}
                   onPick={(c) => setTier('frontier', c)}
                   onClear={() => setTier('frontier', null)}
                 />
@@ -382,18 +387,16 @@ function ConfirmDelete({ name, busy, error, onCancel, onConfirm }: {
   );
 }
 
-function TierRow({ tier, title, hint, value, loaded, onPick, onClear }: {
+function TierRow({ tier, title, hint, value, loaded, needsModel, onPick, onClear }: {
   tier: 'budget' | 'frontier';
   title: string;
   hint: string;
   value: DelegatedModelsView['budget'];
   loaded: boolean;
+  needsModel: boolean;
   onPick: (c: ModelChoice) => void;
   onClear: () => void;
 }) {
-  // No connected provider has a default: an unset tier will not start anywhere.
-  const ready = useAvailabilityData().providers.filter((p) => p.ready && p.enabled !== false);
-  const needsModel = ready.length > 0 && !ready.some((p) => AUTOMATIC_DELEGATED_MODELS[p.id]);
   const choice: ModelChoice | null = value ? { runtime: 'native', providerId: value.providerId, modelId: value.modelId } : null;
   // Stacked: the dialog is too narrow for side by side.
   return (
