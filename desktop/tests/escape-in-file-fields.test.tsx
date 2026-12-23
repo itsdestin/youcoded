@@ -115,7 +115,7 @@ describe('Escape while code search is open', () => {
   it('closes the search, not the file', async () => {
     const onClose = vi.fn();
     const { container } = inOverlay(onClose, (
-      <ThemeProvider><CodeEditorView path="/p/a.txt" content="hello" projectRoot="/p" /></ThemeProvider>
+      <ThemeProvider><CodeEditorView path="/p/a.txt" absolutePath="/p/a.txt" isEditable content="hello" projectRoot="/p" /></ThemeProvider>
     ));
     await act(async () => { openEditorSearch(container); });
     await vi.waitFor(() => expect(container.querySelector('.cm-search')).not.toBeNull());
