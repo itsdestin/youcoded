@@ -59,7 +59,7 @@ function RenameForm({ id, name, onClose }: Props) {
       </>}>
         <div>
           <OneJobLabel htmlFor="session-name">Session name</OneJobLabel>
-          <TextInput id="session-name" value={draft} disabled={saving} onChange={(e) => setDraft(e.target.value)} autoFocus maxLength={160} className="w-full" />
+          <TextInput id="session-name" value={draft} disabled={saving} onChange={(e) => setDraft(e.target.value)} autoFocus onFocus={(e) => e.target.select()} maxLength={160} className="w-full" />
           <OneJobHint>{manual ? 'You named this session. Automatic naming won’t replace it.' : 'Automatic naming won’t change this name.'}</OneJobHint>
         </div>
       </OneJobCard>

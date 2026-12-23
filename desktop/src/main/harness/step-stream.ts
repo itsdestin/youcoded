@@ -211,8 +211,10 @@ export class StepStreams {
     // Separate from abort: Retry must not end the turn.
     let signalRetry!: () => void;
     const retryPromise = new Promise<'retry'>((resolve) => { signalRetry = () => resolve('retry'); });
+    let quietSince = Date.now();
     const armWatchdog = () => {
       clearTimeout(stageTimer);
+      quietSince = Date.now();
       stageTimer = setTimeout(() => {
         warned = true;
         // Silent re-run only on the first attempt with nothing countable streamed (argument fragments do not count).
@@ -226,7 +228,7 @@ export class StepStreams {
             parked = true;
             this.turnEverParked = true;
             this.resolveRetry = signalRetry;
-            this.deps.emit('assistant-thinking', { stalled: true });
+            this.deps.emit('assistant-thinking', { stalled: true, silentMs: Date.now() - quietSince });
             return;
           }
           resolveStall('stall');
