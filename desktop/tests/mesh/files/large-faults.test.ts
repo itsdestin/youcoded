@@ -25,8 +25,16 @@ describe('a large file', () => {
     await until(w, () => has(w, 'B', 'v.mp4', v1));
     w.offline.add('A'); w.offline.add('B');
     fs.writeFileSync(file(w, 'A', 'v.mp4'), a); fs.writeFileSync(file(w, 'B', 'v.mp4'), b);
+    phone(w, 'A'); phone(w, 'B');   // nothing is fetched until asked, so the order is this test's
     await run(w, 6); w.offline.clear();
     for (const n of w.names) await w.devs.get(n)!.project.hello();
+    await until(w, () => w.names.some((n) => rows(w, n).includes('v.mp4')), 100);
+    await run(w, 10);
+    // the version that takes the name is fetched first, over whatever stood there
+    for (const n of w.names) await w.devs.get(n)!.transport.large.get('p1', 'v.mp4');
+    await run(w, 30);
+    for (const n of w.names) phone(w, n, true);
+    for (const n of w.names) await w.devs.get(n)!.transport.large.refresh('p1');
     await until(w, () => ['A', 'B'].every((n) => holds(w, n, a) && holds(w, n, b)));
   }, 600_000);
 
