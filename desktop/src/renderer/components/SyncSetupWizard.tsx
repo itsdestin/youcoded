@@ -604,7 +604,6 @@ function PrereqCheckStep({
 }
 
 function IcloudMissingHelp({ onRecheck }: { onRecheck: () => void }) {
-  const claude = (window as any).claude;
   const os: DesktopOS = checkIsAndroid() ? 'other' : detectDesktopOS();
   return (
     <div className="pt-2 space-y-2">
