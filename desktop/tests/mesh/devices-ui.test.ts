@@ -642,8 +642,9 @@ describe('the Mesh switch is off', () => {
     // (+4: battery exemption status, request and the ask-once memory get and set)
     // (+3: super-host phase 2: rename this device, make it the super-host, stop being it)
     // (+1: the unsent messages of a watched chat)
+    expect(meshChannels.find((c) => c.name === 'mesh:resume-second-version')?.remoteAllowed).toBe(false);
     expect(meshChannels.find((c) => c.name === 'mesh:unsent')?.remoteAllowed).toBe(false);
-    expect(meshChannels.length).toBe(49); // +2: the cloud caching and keep-old-chats switches; +3: a project's files that are not here (list, get, stop)
+    expect(meshChannels.length).toBe(50);   // (+1: resume a second version) // +2: the cloud caching and keep-old-chats switches; +3: a project's files that are not here (list, get, stop)
     for (const n of ['mesh:rename-device', 'mesh:make-super-host', 'mesh:remove-super-host']) expect(meshChannels.find((c) => c.name === n)?.remoteAllowed, n).toBe(false);
     // (+1: back up now, the real push-only GitHub backup, once, right away)
     expect(meshChannels.find((c) => c.name === 'mesh:backup-now')?.remoteAllowed).toBe(false);

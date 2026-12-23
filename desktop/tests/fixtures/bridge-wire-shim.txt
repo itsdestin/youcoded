@@ -535,6 +535,9 @@ mesh.resetupProject#2 | mesh:resetup-project {"sessionId":"s","id":"i","toEnd":t
 mesh.restoreFromBackup#0 | mesh:restore-from-backup "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.restoreFromBackup#1 | mesh:restore-from-backup "s0" wait 30000 | = | = | reject unsupported
 mesh.restoreFromBackup#2 | mesh:restore-from-backup {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.resumeSecondVersion#0 | mesh:resume-second-version {} wait 120000 | = | = | reject unsupported
+mesh.resumeSecondVersion#1 | mesh:resume-second-version {"chatId":"s0","version":"s1"} wait 120000 | = | = | reject unsupported
+mesh.resumeSecondVersion#2 | mesh:resume-second-version {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"version":{"raw":true}} wait 120000 | = | = | reject unsupported
 mesh.setBatteryAskShown#0 | mesh:battery-ask-shown-set {} wait 30000 | = | = | reject unsupported
 mesh.setBatteryAskShown#1 | mesh:battery-ask-shown-set {"shown":"s0"} wait 30000 | = | = | reject unsupported
 mesh.setBatteryAskShown#2 | mesh:battery-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported

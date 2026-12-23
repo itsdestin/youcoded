@@ -578,6 +578,9 @@ mesh.restoreFromBackup#0 | invoke mesh:restore-from-backup  | = | = | =
 mesh.restoreFromBackup#1 | invoke mesh:restore-from-backup "s0" | = | = | =
 mesh.restoreFromBackup#2 | invoke mesh:restore-from-backup {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 mesh.restoreFromGithub | invoke mesh:restore-from-github {} | = | = | =
+mesh.resumeSecondVersion#0 | invoke mesh:resume-second-version {"chatId":"<undefined>","version":"<undefined>"} | = | = | =
+mesh.resumeSecondVersion#1 | invoke mesh:resume-second-version {"chatId":"s0","version":"s1"} | = | = | =
+mesh.resumeSecondVersion#2 | invoke mesh:resume-second-version {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"version":{"raw":true}} | = | = | =
 mesh.setBatteryAskShown#0 | invoke mesh:battery-ask-shown-set {"shown":"<undefined>"} | = | = | =
 mesh.setBatteryAskShown#1 | invoke mesh:battery-ask-shown-set {"shown":"s0"} | = | = | =
 mesh.setBatteryAskShown#2 | invoke mesh:battery-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =

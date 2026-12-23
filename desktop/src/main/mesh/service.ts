@@ -30,6 +30,8 @@
 // (meeting-client.ts). The older openPairing() / joinStart() / hostPairingMessage() / joinMessage() surface stays as the DIRECT
 // test carrier (unit tests and the rig's hostile-pipe case move the bytes themselves).
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
+import { derivedId, versionName, writeResumedChat } from './version-resume';
+import { doneFlag, doneLines, stillListed } from './version-done';
 import { StoreError } from './store/errors';
 import { holdsSame } from './side-files/place';
 import path from 'path';
@@ -2907,6 +2909,37 @@ export class MeshService {
   /** Told each time the logs start anew: the first device set, or a move into another device's set at pairing. A new set's logs begin without what this device held. */
   onLogStart(cb: () => void): () => void { this.#logStartListeners.add(cb); return () => { this.#logStartListeners.delete(cb); }; }
   onRecordChange(cb: (key: string) => void): () => void { this.#recordListeners.add(cb); return () => { this.#recordListeners.delete(cb); }; }
+  /** "Resume conversation" on another version of a chat: it becomes a chat of its own on this device (version-resume.ts), and leaves the original's list. */
+  async resumeVersion(chat: string, version: string): Promise<{ ok: true; chat: string; cwd: string; runtime: 'claude-code' | 'native'; model: string | null } | { ok: false; why: 'chat-not-found' | 'project-missing' | 'not-here' }> {
+    const row = (await this.chats(chat)).find((r) => r.chatId === chat);
+    const v = row?.versions.find((x) => x.version === version);
+    const root = this.o.chatRoots?.find((r) => r.runtime === row?.runtime);
+    if (!row || row.deleted || !v || version === row.mainVersion || !root || (row.runtime !== 'claude-code' && row.runtime !== 'native')) return { ok: false, why: 'chat-not-found' };
+    // never a half-arrived copy as if it were the whole
+    if (v.lines === 0 || (v.behindBy > 0 && (v.state === 'pulling' || v.state === 'refilling'))) return { ok: false, why: 'not-here' };
+    const cwd = (row.project ? await this.localProjectFolder(row.project) : null) ?? null;
+    const folder = cwd ? defaultProjectFolder(row.runtime, cwd) : null;
+    if (!cwd || !folder || !(await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project!))) return { ok: false, why: 'project-missing' };
+    // a press on a version already dealt with (a card a moment behind) must find the chat that press made: it was named from the line dealt with before it
+    const listed = await stillListed(row.flags, row.runtime, v, (from, to) => this.chatLines(version, from, to));
+    const newId = derivedId(version, String(doneLines(row.flags, version).at(listed ? -1 : -2) ?? 0));
+    const newChat = `${row.runtime}:${newId}`;
+    const title = row.title === null ? null : versionName(row.title, (await this.chats()).filter((c) => c.chatId !== newChat && !c.deleted).map((c) => c.title));
+    await writeResumedChat({
+      runtime: row.runtime, oldChat: chat, oldIds: this.localIdsOf(chat), oldFile: this.#chatFile.fileFor(chat) ?? (await findChatFile(this.o.chatFs ?? realFs, this.o.chatRoots!, chat)),
+      newId, title, lines: await this.chatLines(version, 0, v.lines), root, folder, cwd: { from: row.project, to: cwd }, sideDir: path.join(this.dir, 'side'),
+    });
+    await this.chatFeedPoke();
+    // the resumed chat keeps the original's settings, tags, model and provider
+    for (const [field, value] of Object.entries(await this.settingsOf(chat))) await this.setSetting(newChat, field, value);
+    for (const [name, on] of Object.entries(row.flags)) if (on && (name === 'priority' || name === 'complete' || name.startsWith('tag:'))) await this.flagChat(newChat, name, true);
+    const model = (await this.#modelChoices.get(chat)) ?? row.model; const provider = await this.#providers.get(chat);
+    if (model) await this.#modelChoices.set(newChat, model);
+    if (provider) await this.#providers.set(newChat, provider);
+    if (title !== null) await this.renameChat(newChat, title);
+    await this.flagChat(chat, doneFlag(version, v.lines), true);
+    return { ok: true, chat: newChat, cwd, runtime: row.runtime, model };
+  }
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
   /** The one name the chat has on every device, or null when it has none. */
   async nameOfChat(chatId: string): Promise<{ title: string; renamed: boolean; at: number } | null> {
