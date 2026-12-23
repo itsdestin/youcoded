@@ -102,7 +102,7 @@ npmRebuild: false
 # Pinned by tests/after-pack-permissions.test.ts.
 afterPack: scripts/after-pack-permissions.cjs
 # Fuses stop other programs starting the app as a debuggable Node or swapping in a loose app folder.
-# runAsNode stays ON: the browser installer, page programs and the askpass helper start the app as
+# runAsNode stays ON: the browser installer, page scripts and the askpass helper start the app as
 # Node. Pinned by tests/electron-fuses-config.test.ts.
 electronFuses:
   runAsNode: true
