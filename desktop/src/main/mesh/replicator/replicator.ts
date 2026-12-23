@@ -154,7 +154,7 @@ export class Replicator {
       ownRefilled: (wire, lines, hash) => self.ownRefilled(wire, lines, hash),
       localOf: (wire) => self.localOf(wire),
       bump: (c) => { self.#ctx.counters.set(c, (self.#ctx.counters.get(c) ?? 0) + 1); },
-      sendLive: (kind, body, to) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}) }),
+      sendLive: (kind, body, to, keep) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}), ...(keep ? { yields: true, keep } : {}) }),
       want: (wire, peer, opts) => self.want(wire, peer, opts),
       reconsider: (wire) => self.reconsider(wire),
       recency: (wire) => self.recency(wire),
@@ -1085,7 +1085,8 @@ export class Replicator {
     if (!dir.announce) throw new Error('this directory does not take announcements');
     const intro = await dir.announce({ ...d, writer: this.#ctx.crypto.self });
     await this.adopt(d.version);
-    this.#ctx.sendLive(KIND_INTRO, introBodyOf(intro));
+    // WHY it waits for room: taking in a whole library creates hundreds of chats in seconds, and announced at once they passed the relay's limit, which closes the connection
+    this.#ctx.sendLive(KIND_INTRO, introBodyOf(intro), undefined, `intro/${d.version.toString('hex')}`);
   }
   /** THE WRITER'S GATE, part 1: may this process append at all yet? (review 3, findings 1 and 2; design decision of the lead.)
    *  A writer restored from an old backup cannot know locally that it is behind, so this gate is best-effort and SIMPLE. It opens once EVERY roster device that is currently reachable (heard from since start, and

@@ -354,7 +354,7 @@ export async function pushNew(ctx: RepCtx, wire: Buffer): Promise<void> {
       run.pushedThrough = step.r.end;
       // WHY the announcement goes along: a device that has not heard of this chat yet would only ask about it, and then wait behind the announcements of older ones
       const intro = !run.introAlong && [...ctx.peers.values()].some((p) => !p.heads.has(wire.toString('hex'))) ? ctx.directory.intro(wire) : null;
-      if (intro) { run.introAlong = true; ctx.sendLive(KIND_INTRO, introBodyOf(intro)); }
+      if (intro) { run.introAlong = true; ctx.sendLive(KIND_INTRO, introBodyOf(intro), undefined, `intro/${wire.toString('hex')}`); }
       try { await sendBatch(ctx, wire, step.v.desc.chatId, undefined, step.from, step.r); pushFails.delete(run); }
       catch (e) {
         // WHY the position goes back and a retry is scheduled (review of the third live run, S4): the link gives a refused frame up after a bounded number of tries (HoldRefused), but `pushedThrough` had already moved past these
