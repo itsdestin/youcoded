@@ -349,8 +349,9 @@ export function RepoCard({
         </div>
         {/* Hidden while its failure shows: that notice carries Try again. */}
         {chosen && !dl && !dlError && (onThisComputer(installed, repo, chosen) ? <InstalledMark /> : (
-          <Button size="sm" onClick={() => void startDefault()} className="shrink-0">
-            Download
+          // Still offered when too large (the estimate can be wrong), but never as the easy next step.
+          <Button size="sm" variant={chosen.fit.fit === 'too-large' ? 'secondary' : 'primary'} onClick={() => void startDefault()} className="shrink-0">
+            {chosen.fit.fit === 'too-large' ? 'Download anyway' : 'Download'}
           </Button>
         ))}
       </div>
@@ -414,8 +415,8 @@ function QuantDownloadRow({ repo, q, downloads, installed }: { repo: string; q: 
           <SizeAndFit q={q} />
         </div>
         {!dl && !dlError && (onThisComputer(installed, repo, q) ? <InstalledMark /> : (
-          <Button size="sm" onClick={() => void startDownload()} className="shrink-0">
-            Download
+          <Button size="sm" variant={q.fit.fit === 'too-large' ? 'secondary' : 'primary'} onClick={() => void startDownload()} className="shrink-0">
+            {q.fit.fit === 'too-large' ? 'Download anyway' : 'Download'}
           </Button>
         ))}
       </div>

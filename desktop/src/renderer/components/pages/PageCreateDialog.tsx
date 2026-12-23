@@ -71,7 +71,10 @@ export function PageCreateDialog({ request, onCreated, onCancel, onManageProject
   if (!request) return null;
   return (
     // Layer 3: the library may be under it. `screen` is photo-only.
-    <Dialog screen={request.screen ?? (request.title.startsWith('Edit ') ? 'pages/library/edit' : 'pages/create')} open onClose={onCancel} layer={3} size="panel" title={request.title} subtitle={request.subtitle ?? 'Pick where the conversation starts and which model builds it.'}>
+    <Dialog screen={request.screen ?? (request.title.startsWith('Edit ') ? 'pages/library/edit' : 'pages/create')} open onClose={onCancel} layer={3} size="panel" title={request.title} subtitle={request.subtitle ?? (request.initialInput === '/page-builder '
+      // A new page's chat opens with only the command in the box; say what goes after it.
+      ? 'Pick a folder and a model. Then describe your page in the message box and press Enter.'
+      : 'Pick where the conversation starts and which model builds it.')}>
       <div className={`${CARD_LEVEL_1} p-3`}>
         {request.fromPage !== undefined && <PageMessagePreview text={request.initialInput} pageName={request.fromPage} />}
       <BuddyNewSessionForm

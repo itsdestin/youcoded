@@ -1858,6 +1858,7 @@ function AppInner() {
     const was = sessions.find((s) => s.id === id);
     return {
       talked: info.talked,
+      provider: was?.provider,
       said: info.said,
       onClose: () => dismissEnded(id),
       onAgain: () => {
@@ -2530,7 +2531,7 @@ function AppInner() {
                           setWelcomeFormOpen(true);
                         });
                       }, gateAgyNotice)}
-                      disabled={welcomeForm.nb.nativeCreateBlocked || welcomeForm.folderMissing}
+                      disabled={welcomeForm.createBlocked}
                       variant={welcomeForm.willSkip ? 'danger' : 'primary'}
                       size="lg"
                       className="flex-1 py-1.5"
