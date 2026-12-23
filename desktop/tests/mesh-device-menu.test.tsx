@@ -307,3 +307,16 @@ describe('the lines of the popup', () => {
     expect(all).not.toMatch(/\b(host|relay|roster|engine|folder|segment)/i);
   });
 });
+
+// a move swaps the tab under the chip (the chat shows as a watched one in a new tab): the popup that asked must not come back up over it
+describe('after the tab under the chip changes', () => {
+  it('does not ask again', async () => {
+    const view = render(<MeshDeviceChipGate sessionId={SID} />);
+    fireEvent.click((await screen.findByText('This computer')).closest('button')!);
+    fireEvent.click(row('Phone'));
+    await screen.findByRole('dialog');
+    act(() => { applyWatchState({ sessionId: 'watched', hostDevice: 'phone', version: 'ab12', state: 'live' }); });
+    view.rerender(<EscCloseProvider><MeshDeviceChipGate sessionId="watched" /></EscCloseProvider>);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+});

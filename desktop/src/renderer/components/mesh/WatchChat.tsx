@@ -60,7 +60,12 @@ export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; r
   useScreenOpen('chat/mesh-move-confirm', () => { const t = rows?.find((d) => !d.pending && (d.isThis || d.online) && d.id !== (watch ? watch.hostDevice : rows.find((x) => x.isThis)?.id)); if (t) setPicked(t); });
   // WHY (two-computer try F): an old tab of a chat that moved away has no session here and no watch yet; "This computer" would be false, and picking a device from it would move nothing
   const gone = useSyncExternalStore(subscribeEnded, () => !!sessionId && isGone(sessionId));
-  if (!sessionId || !pairedWithOthers(rows) || (gone && !watch)) return null;
+  const hidden = !sessionId || !pairedWithOthers(rows) || (gone && !watch);
+  // WHY forgotten when the chip goes or shows another tab: a move swaps the tab under this component, and a kept pick put the same "Move to" popup back up over the chat that had just moved
+  const [pickedFor, setPickedFor] = useState(sessionId);
+  if (picked && (hidden || pickedFor !== sessionId)) setPicked(null);
+  if (pickedFor !== sessionId) setPickedFor(sessionId);
+  if (hidden) return null;
   const host = watch ? rows!.find((d) => d.id === watch.hostDevice) : rows!.find((d) => d.isThis);
   const name = host?.name ?? T.otherDevice;
   const off = watch?.state === 'host-offline';

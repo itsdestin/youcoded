@@ -550,7 +550,7 @@ export class MeshService {
   /** What this device does when a chat it ran has moved to another device (move-follow.ts). */
   #handOver: HandOver | null = null;
   /** Chats this device's own window is moving away itself right now (its window ends them, not the hand-over). */
-  readonly #initiated = new Set<string>();
+  readonly #initiated = new Map<string, string>();   // chat -> the device this window is moving it to
   /** The provider each assistant chat runs on, kept in a file per chat so an on-demand start still works after this device restarts (chat-provider-record.ts). */
   readonly #providers: ChatProviderRecords;
   /** The model a person PICKED for a chat when this device lacked its own (Move popup's model picker): kept like the provider record (same small durable file) so a start after a restart uses it too. Cleared when the chat moves away. */
@@ -1657,7 +1657,7 @@ export class MeshService {
     this.#handOver = new HandOver({
       dir: path.join(this.dir, 'handover'), app: () => moveHost(),
       hold: (chat, to) => { this.#ending.set(chat, this.deviceName(to) ?? 'another device'); }, release: (chat) => { this.#ending.delete(chat); },
-      initiated: (chat) => this.#initiated.has(chat), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
+      initiated: (chat, to) => this.#initiated.get(chat) === to, setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
       hostIsHere: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === toHex(this.id.deviceId); },
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
       moved: async (chat) => { this.#leaving.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
@@ -2060,14 +2060,13 @@ export class MeshService {
   async moveChatTo(deviceHex: string, chat: string, check = false, model?: string, o: { talk?: boolean; start?: boolean; provider?: string } = {}): Promise<MoveOutcome> {
     if (!this.#mover) return { ok: false, reason: 'error' };
     // WHY `initiated`: this device's own window ends its copy and opens the other device's itself (MoveChat.tsx); nothing must do it a second time.
-    if (!check) this.#initiated.add(chat);
-    // WHY the mark is dropped at once when the move did not happen: a late hand-over must then open the other device's copy itself; it stays 60 s only after a move that worked
-    let moved = false;
+    if (!check) this.#initiated.set(chat, deviceHex);
+    // WHY the mark lasts only as long as the move: the old session ends before the move answers, so one ended later belongs to a later move, whose tab the window does not follow
     try {
       // WHY one short try for a check: the popup waits on it, and "no answer" there only means the popup says nothing about the other device; the real move asks three times
       const r = await this.#mover.move(deviceHex, chat, check, { ...o, ...(check ? { tries: 1, waitMs: 4000 } : {}), ...(model ? { model } : {}) });
-      moved = r.ok; if (!check) this.o.log('move-result', { ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }); return r;
-    } finally { if (!check) { if (moved) this.#clock.setTimeout(() => { this.#initiated.delete(chat); }, 60_000); else this.#initiated.delete(chat); } }
+      if (!check) this.o.log('move-result', { ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }); return r;
+    } finally { if (!check) this.#initiated.delete(chat); }
   }
   /** Is this project folder of this device shared with the other devices (project files)? Only a folder that was registered is. */
   /** Large files of the synced project at `folder` that are not on this device. Null: that folder is not a synced project. */

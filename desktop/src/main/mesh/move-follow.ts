@@ -29,10 +29,10 @@ export interface HandOverDeps {
   openWatch(chat: string, windowId: number | null, endedSessionId?: string): Promise<boolean>;
   /** After a `false` from openWatch: is it still trying (the other device cannot be reached just now)? */
   openPending?(chat: string): boolean;
-  /** Chats this device's own window is moving away itself right now. */
   /** This device is moving the chat itself and has no answer yet. */
   moving?(chat: string): boolean;
-  initiated(chat: string): boolean;
+  /** Is this device's own window moving the chat to `to` right now? It then opens the other copy itself. */
+  initiated(chat: string, to: string): boolean;
   /** The move is done: the chat no longer runs here (its per-chat facts on this device go). */
   moved?(chat: string): Promise<void>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -125,7 +125,7 @@ export class HandOver {
         // The window that made the move opens the other device's copy itself.
         // WHY not awaited (random moves test): opening can be retried for minutes, and while this hand-over was still "running" the news that the chat had since
         // come back here and left again was ignored (`learned`), leaving a session running a chat another device owns.
-        if (this.#d.initiated(chat)) this.#d.log?.('handover-watch-left-to-window', { chat: shortChat(chat) });
+        if (this.#d.initiated(chat, to)) this.#d.log?.('handover-watch-left-to-window', { chat: shortChat(chat) });
         else void this.#openCopy(chat, to, windowId, endedId);
       }
       await fs.promises.rm(file(this.#d, chat), { force: true });
