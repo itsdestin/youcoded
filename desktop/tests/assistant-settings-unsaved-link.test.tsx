@@ -102,6 +102,7 @@ describe('a link to Cloud providers from a page with a half-typed form', () => {
 
   it('asks before losing a half-typed other-agent command', async () => {
     await openPage('Specialists');
+    fireEvent.click(await screen.findByRole('button', { name: /Other agents/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Add a command' }));
     type('Command', 'my-agent acp');
     followLink();
