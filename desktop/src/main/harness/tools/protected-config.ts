@@ -55,12 +55,25 @@ function insideGuarded(rel: string, dir: string, isData: (seg: string) => boolea
   return !isData(rel.slice(dir.length + 1).split('/')[0]);
 }
 
+/** `cwd`, when it is one automation's own work folder (~/.youcoded/automations/work/<id>), else undefined.
+ *  WHY: a run keeps its notes and files there, and the run is promised they need no OK. Exactly one folder
+ *  deep, so the brief and server list beside the folders stay protected, and only for a session working in
+ *  it: no chat gets a door into any run's folder. */
+function ownRunFolder(cwd: string, homes: string[]): string | undefined {
+  const c = canonicalize(cwd, cwd).toLowerCase();
+  return homes.some((home) => {
+    const prefix = `${home.toLowerCase().replace(/\/$/, '')}/${YOUCODED_DIR}/automations/work/`;
+    return c.startsWith(prefix) && c.length > prefix.length && !c.slice(prefix.length).includes('/');
+  }) ? c : undefined;
+}
+
 /** True when the canonical (forward-slash, `..`-resolved) path is one of the protected files. */
-function isProtectedConfigCanonical(canonical: string, homes: string[]): boolean {
+function isProtectedConfigCanonical(canonical: string, homes: string[], own?: string): boolean {
   const c = canonical.toLowerCase();
   // Anywhere: a project's git hooks and config, and its Claude settings (which hold hooks).
   if (/\/\.git\/hooks(\/|$)/.test(c) || /\/\.git\/config$/.test(c)) return true;
   if (/\/\.claude\/settings(\.local)?\.json$/.test(c)) return true;
+  if (own && (c === own || c.startsWith(`${own}/`))) return false;
   for (const home of homes) {
     const h = home.toLowerCase().replace(/\/$/, '');
     if (!c.startsWith(h + '/')) continue;
@@ -117,7 +130,7 @@ export function mentionsProtectedConfig(text: string): boolean {
 
 /** Is this directory itself a guarded control folder (commands there can open files by bare name)? */
 export function isProtectedConfigDir(absDir: string, cwd: string, homes = homeForms(cwd)): boolean {
-  return isProtectedConfigCanonical(canonicalize(absDir, cwd), homes);
+  return isProtectedConfigCanonical(canonicalize(absDir, cwd), homes, ownRunFolder(cwd, homes));
 }
 
 /** Home as set and as it really is; passed on so a long command looks it up once. */
@@ -132,8 +145,9 @@ export function homeForms(cwd: string): string[] {
  *  path (a link in the project counts). `followLinks: false` for non-write lookups. */
 export function isProtectedConfigPath(rawPath: string, cwd: string, followLinks = true, homes = homeForms(cwd), folders?: Map<string, string | null>): boolean {
   const typed = canonicalize(rawPath, cwd);
-  if (isProtectedConfigCanonical(typed, homes)) return true;
+  const own = ownRunFolder(cwd, homes);
+  if (isProtectedConfigCanonical(typed, homes, own)) return true;
   if (!followLinks) return false;
   const real = realpathNearestSync(path.resolve(cwd, rawPath), folders);
-  return !!real && isProtectedConfigCanonical(canonicalize(real, cwd), homes);
+  return !!real && isProtectedConfigCanonical(canonicalize(real, cwd), homes, own);
 }

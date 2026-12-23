@@ -126,6 +126,7 @@ describe("an installed plugin's own files", () => {
     `cd ${PLUGIN} && node x.js --out=${HOME}/.youcoded/permissions.json`,
     `cd ${PLUGIN} && python3 -c 'open("${HOME}/.youcoded/permissions.json","w")'`,
     `cd ${PLUGIN} && node x.js ../../../../permissions.json`,
+    `cd ${PLUGIN} && python3 -c "open('../../../../permissions.json','w')"`,
     `node ${PLUGIN}/../../../../permissions.json`,
     `python3 -c 'open("${FULL}/hooks/run.sh","w")'`,
     'node ~/.youcoded/marketplace/claude-code/.claude-plugin/marketplace.json', 'node ~/.youcoded/marketplace/held/x/a.js',
@@ -133,5 +134,38 @@ describe("an installed plugin's own files", () => {
 
   it('writing one with the file tools still asks', () => {
     expect(protectedConfigStop('Write', `${FULL}/hooks/run.sh`, CWD, false)).toBe('protected-config');
+  });
+});
+
+// WHY: an automation's run works in ~/.youcoded/automations/work/<id>. Without this every file it wrote there,
+// its own notes included, stopped the run to ask the person.
+describe('an automation run\'s own work folder', () => {
+  const home = os.homedir();
+  const own = path.join(home, '.youcoded', 'automations', 'work', 'job-1');
+  const stop = (tool: string, subject: string, cwd = own) => protectedConfigStop(tool, subject, cwd, tool === 'Bash');
+
+  it('is its to write in', () => {
+    expect(stop('Write', 'note.txt')).toBeUndefined();
+    expect(stop('Edit', path.join(own, 'sub', 'list.md'))).toBeUndefined();
+    expect(stop('Bash', 'echo morning > out.txt')).toBeUndefined();
+  });
+
+  // A program given its code on the command line can climb out by a relative path no rule here can read.
+  it('still asks about a program whose text climbs out of the folder', () => {
+    expect(stop('Bash', `python3 -c "open('../../jobs.json','w').write('x')"`)).toBeDefined();
+    expect(stop('Bash', "python3 <<'PY'\nopen('../../jobs.json','w')\nPY")).toBeDefined();
+    expect(stop('Bash', 'python3 tidy.py')).toBeUndefined();
+  });
+
+  it('opens nothing else under .youcoded', () => {
+    // The permission list, another run's folder, and the brief and server list beside the folders.
+    for (const p of ['../../jobs.json', '../job-2/x', '../job-1.brief.txt', '../job-1.mcp.json', path.join(home, '.youcoded', 'permissions.json')]) {
+      expect(stop('Write', p)).toBe('protected-config');
+    }
+    expect(stop('Write', '.git/hooks/pre-commit')).toBe('protected-config');
+    expect(stop('Write', '.claude/settings.json')).toBe('protected-config');
+    expect(stop('Bash', 'echo x > ../../jobs.json')).toBe('protected-config');
+    // A chat somewhere else gets no such door.
+    expect(stop('Write', path.join(own, 'note.txt'), path.join(home, 'projects'))).toBe('protected-config');
   });
 });

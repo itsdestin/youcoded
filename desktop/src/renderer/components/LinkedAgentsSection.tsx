@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { LinkedAgentView, LinkedAgentsWriteResult } from '../../shared/linked-agents';
-import { Button, CARD_LEVEL_1, ErrorState, FieldError, LoadingState, SectionLabel, SettingRow, TextInput, Toggle } from './ui';
+import { Button, ErrorState, FieldError, FoldRow, LoadingState, SettingRow, TextInput, Toggle } from './ui';
 import { getCapabilities } from '../platform';
 
 // Settings → Specialists → Other agents: the outside agents on this computer, each OFF until switched on, plus a
@@ -53,11 +53,12 @@ export default function LinkedAgentsSection() {
 
   return (
     <section data-testid="linked-agents">
-      <SectionLabel className="mb-2">Other agents</SectionLabel>
+      {/* WHY folded: most people have none of these programs, and the block doubled the Specialists page. */}
+      <FoldRow title="Other agents" description="Hand tasks to other agent programs on this computer">
       <p className="mb-2 text-2xs text-fg-dim leading-relaxed">
         In chats with the built-in assistant (not Claude Code), you can ask it to hand a task to another agent on this computer. Each one follows its own safety rules, not YouCoded’s, and may read, change or run things without asking you.
       </p>
-      <div className={`${CARD_LEVEL_1} p-2 space-y-2`}>
+      <div className="space-y-2">
         {loadError ? (
           <ErrorState message={loadError} onRetry={() => void load()} variant="inline" />
         ) : agents === null ? (
@@ -65,7 +66,7 @@ export default function LinkedAgentsSection() {
         ) : (
           <>
             {agents.length === 0 && (
-              <p className="px-1 text-2xs text-fg-muted">None found. OpenCode, Hermes, Gemini CLI, Codex (codex-acp) and Pi (pi-acp) show up here once installed.</p>
+              <p className="px-1 text-2xs text-fg-muted">None found. OpenCode, Hermes, Gemini CLI, Codex and Pi show up here once installed.</p>
             )}
             {agents.map((a) => (
               <SettingRow
@@ -73,7 +74,10 @@ export default function LinkedAgentsSection() {
                 variant="item"
                 title={a.name}
                 truncateTitle
-                description={a.found ? <span className="font-mono break-all">{a.command}</span> : <>Not found on this computer: <span className="font-mono break-all">{a.command}</span></>}
+                // WHY the command only for one the person added: "opencode acp" meant nothing on the built-in list.
+                description={a.custom
+                  ? <>{a.found ? null : 'Not found on this computer: '}<span className="font-mono break-all">{a.command}</span></>
+                  : a.found ? 'Installed on this computer' : 'Not found on this computer'}
                 accessory={a.custom ? (
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => void write(() => window.claude.linkedAgents.remove(a.id))}>Remove</Button>
                 ) : undefined}
@@ -106,6 +110,7 @@ export default function LinkedAgentsSection() {
         )}
         {writeError && <div className="px-1"><FieldError>{writeError}</FieldError></div>}
       </div>
+      </FoldRow>
     </section>
   );
 }

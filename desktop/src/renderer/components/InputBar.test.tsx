@@ -231,7 +231,7 @@ describe('InputBar — context-menu image paste', () => {
     const box = renderComposer();
     const file = new File([new Uint8Array([1])], 'image.png', { type: 'image/png' });
     fireEvent.paste(box, { clipboardData: { items: [{ type: 'image/png', kind: 'file', getAsFile: () => file }], getData: () => '' } });
-    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file));
+    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file, expect.any(Function)));
     expect(await screen.findByRole('button', { name: 'Remove phone.png' })).toBeInTheDocument();
   });
 
@@ -404,6 +404,17 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     expect(timeline.some((e: any) => e.kind === 'user' && e.pending && e.sendId === held.sendId)).toBe(true);
     expect((window as any).claude.session.sendInput).not.toHaveBeenCalled();
     expect(input.value).toBe('');
+  });
+
+  it('on a past chat that cannot continue here, says why and keeps the words', () => {
+    const onToast = vi.fn();
+    render(<ChatProvider><SkillProvider><InputBar sessionId="past:conv-8" provider="claude" onToast={onToast}
+      onSendInstead={() => 'Project folder not on this device'} /></SkillProvider></ChatProvider>);
+    const input = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'carry on' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(onToast).toHaveBeenCalledWith('Project folder not on this device');
+    expect(input.value).toBe('carry on');
   });
 
   it('keeps a refused earlier message and its files recoverable when a newer draft already exists', async () => {
