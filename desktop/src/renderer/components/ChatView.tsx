@@ -97,9 +97,6 @@ interface Props {
   onCancelQueued?: (sessionId: string, queueId: string) => void;
   onEditQueued?: (sessionId: string, queueId: string, text: string) => void;
   onSendQueuedNow?: (sessionId: string, queueId: string) => void;
-  /** Buttons for a chat that crashed or failed to start; App passes them only for such a chat. */
-  onResumeEnded?: (sessionId: string) => void;
-  onCloseEnded?: (sessionId: string) => void;
   /** A phone is filling this conversation, or is about to. While it has no content yet the screen says it is
    *  catching up instead of drawing an empty conversation. Never set on the computer. */
   filling?: boolean;
@@ -112,6 +109,8 @@ interface Props {
   /** The buddy's chat window hosts this view. No room for a side pane, so it never opens the files drawer or a
    *  game, and a Preview card asks the main window. Spacing is the buddy's own CSS (buddy.css), not this flag. */
   compact?: boolean;
+  /** Set when this chat crashed: Close and Resume for its 'Session ended unexpectedly.' notice. */
+  ended?: React.ComponentProps<typeof AttentionBanner>['ended'];
 }
 
 // Memoised at the bottom of the file (WHY there).
@@ -126,7 +125,7 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, onResumeEnded, onCloseEnded, filling, modelLoadingDemo, model, providerType, compact }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact, ended }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -145,8 +144,6 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // input bar says "Catching up with your computer…" (ConnectionStrip.tsx) and this view does not draw
   // "Start a conversation", which would claim a conversation with history is empty.
   const waitingForFill = !!filling && state.timeline.length === 0;
-  // A chat that ended before its first message still has to say so.
-  const blank = state.timeline.length === 0 && !state.isThinking && state.attentionState !== 'session-died';
   const { showTimestamps, reducedEffects } = useTheme();
 
   // Motion on a SESSION SWITCH only.
@@ -811,7 +808,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           {visible && <ChatEdgeFade belowFindRow={findOpen} />}
           {/* Center the hint between measured chrome edges, clearing even a
               floating header's extra margin. Use the actual provider name. */}
-          {blank && !waitingForFill && (
+          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && (
             <div
               // select-none: a hint, not content; Ctrl+A must not paint it.
               className="empty-chat-hint absolute inset-x-0 flex items-center justify-center text-fg-muted text-sm pointer-events-none select-none"
@@ -862,7 +859,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         {history.hasMore && (
           <HistoryTopMarker failed={olderFailed} sentinelRef={historySentinelRef} onRetry={retryOlder} />
         )}
-        {blank ? null : (
+        {state.timeline.length === 0 && !state.isThinking ? null : (
           <>
             {(() => {
               // Entries above the last compaction are faded: the model's context is only the summary, but the user
@@ -978,6 +975,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 return (
                   <AttentionBanner
                     state={state.attentionState}
+                    ended={ended}
                     anthropicRequestId={lastTurnRequestId}
                     errorMessage={state.errorMessage}
                     errorCode={state.errorCode}
@@ -1003,8 +1001,6 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                         : undefined}
                     onSummarise={ownEngine ? () => { void summariseAndContinue({ sessionId, dispatch, getSession: getSessionForRows }); } : undefined}
                     onRestartEngine={ownEngine ? () => { void restartEngineAndContinue(sessionId); } : undefined}
-                    onResume={onResumeEnded ? () => onResumeEnded(sessionId) : undefined}
-                    onClose={onCloseEnded ? () => onCloseEnded(sessionId) : undefined}
                     // Stop is ESC: the existing interrupt path, which already
                     // ends the turn cleanly and flushes the partial text to disk.
                     onStop={state.attentionState === 'stalled'

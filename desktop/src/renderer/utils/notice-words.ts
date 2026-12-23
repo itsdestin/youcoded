@@ -71,6 +71,8 @@ export const controlFailureWords = (op: 'compact' | 'clear', why?: 'summary-fail
 // ---- A skill that could not run ----
 export const SKILL_UNREADABLE = "That skill is installed, but its instructions couldn't be read. Reinstalling it from the marketplace usually fixes this.";
 export const skillFailed = (skill: string): string => `Couldn't run /${skill}.`;
+/** One of the person's own command files that would not open. */
+export const commandUnreadable = (name: string, file: string, why?: string): string => `Couldn't run /${name}: ${file} couldn't be read${why ? ` (${why})` : ''}.`;
 /** Two skills with one name: the detail says what to do. */
 export const skillAmbiguous = (skill: string, detail: string): string => `Couldn't run /${skill}: ${detail}`;
 

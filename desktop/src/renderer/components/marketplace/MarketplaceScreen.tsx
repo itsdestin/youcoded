@@ -32,6 +32,10 @@ import type { ThemeRegistryEntryWithStatus } from "../../../shared/theme-marketp
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { useUpdates } from "../../state/updates-store";
 import UpdateCount from "./UpdateCount";
+import { OPEN_MARKETPLACE_EVENT } from "../../state/raise-notice";
+import MarketplacePages, { takePagesTabAsk, usePagesBrowse } from "./MarketplacePages";
+import { pagesOffered } from "../pages/pages-offered";
+import { PagesIcon } from "../pages/page-icons";
 import { useDrawnSlot } from '../pages/sharing/share-drawing-tray';
 
 import { IntegrationDetailOverlay, type IntegrationCardItem } from "./IntegrationDetailOverlay";
@@ -98,6 +102,17 @@ export default function MarketplaceScreen({
   const [detail, setDetail] = useState<DetailTarget | null>(null);
   // Photo-only build: a DRAWN pages-sharing design can fill the area under the band. Always null in the real app (share-drawing-tray.ts).
   const drawn = useDrawnSlot('marketplace');
+  const withPages = pagesOffered();
+  const [pagesAsked] = useState(takePagesTabAsk);
+  const [onPages, setOnPages] = useState(() => pagesAsked && withPages);
+  const pages = usePagesBrowse(withPages);
+  useScreenOpen('marketplace/pages', () => setOnPages(true));
+  // Asked for while this screen is already open (Pages raised over it on a phone).
+  useEffect(() => {
+    const onAsk = () => { if (takePagesTabAsk() && withPages) setOnPages(true); };
+    window.addEventListener(OPEN_MARKETPLACE_EVENT, onAsk);
+    return () => window.removeEventListener(OPEN_MARKETPLACE_EVENT, onAsk);
+  }, [withPages]);
   // Photo-only: `shoot` opens a tab, search or detail by name.
   useScreenOpen('marketplace/skills', () => setFilter({ ...emptyFilter(), type: 'plugin' }));
   useScreenOpen('marketplace/refresh-failed', () => { setFilter({ ...emptyFilter(), type: 'plugin' }); void mp.refresh(); });
@@ -418,6 +433,7 @@ export default function MarketplaceScreen({
       {!mp.loading && !filter.query && filter.type === 'plugin' && <ScreenMark name="marketplace/skills" />}
       {!mp.loading && !filter.query && filter.type === 'theme' && <ScreenMark name="marketplace/themes" />}
       {!mp.loading && filter.query.trim() !== '' && <ScreenMark name="marketplace/search" />}
+      {onPages && pages.browse.kind === 'ready' && <ScreenMark name="marketplace/pages" />}
       {/* Outside the scroller, so the wallpaper stays pinned. */}
       <WallpaperBackdrop />
       <ScreenBand
@@ -462,7 +478,7 @@ export default function MarketplaceScreen({
         </div>
       </div>
 
-      {mode === "discovery" && mp.featured.hero && mp.featured.hero.length > 0 && (
+      {!onPages && mode === "discovery" && mp.featured.hero && mp.featured.hero.length > 0 && (
         <div className="px-3 sm:px-4">
           <MarketplaceHero
             slots={mp.featured.hero}
@@ -473,7 +489,10 @@ export default function MarketplaceScreen({
       )}
 
       <div className="px-3 sm:px-4 mt-2">
-        <MarketplaceFilterBar value={filter} onChange={setFilter} />
+        <MarketplaceFilterBar value={filter} onChange={setFilter} pagesTab={withPages ? {
+          active: onPages, icon: <PagesIcon className="w-4 h-4" />, onPick: () => setOnPages(true), onLeave: () => setOnPages(false),
+          count: pages.browse.kind === 'ready' && pages.browse.pages ? pages.browse.pages.length : null,
+        } : undefined} />
       </div>
       {/* Our own refresh failed while an older list is showing (`registryError`, not `error`, which
           also covers installed-skills reads). */}
@@ -490,7 +509,9 @@ export default function MarketplaceScreen({
 
       {/* Small gap: each rail's pt-3/pb-6 shadow buffers already space the sections. */}
       <div className="px-3 sm:px-4 mt-2 flex flex-col gap-2 pb-12">
-        {mode === "discovery" ? (
+        {onPages ? (
+          <MarketplacePages browse={pages.browse} retry={pages.retry} query={filter.query} />
+        ) : mode === "discovery" ? (
           <>
             {/* Integrations rail, above the curated rails: connecting is the highest-value setup step. */}
             {integrations.length > 0 && (

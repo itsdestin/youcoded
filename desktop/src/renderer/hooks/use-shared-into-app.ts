@@ -41,10 +41,10 @@ export function useSharedIntoApp(opts: {
     if (!ready) return;
     const pull = () => {
       phone()?.takeShared?.()?.then((got) => {
-        if (!got) return;
+        if (!got?.files) return; // nothing shared (the workbench's stand-in answers an empty list)
         // WHY one notice: each new one replaces the last, so only the final file left out would be named.
         if (got.refused?.length) announce(got.refused.join(' '), { durationMs: 8000, tone: 'error' });
-        if (!got.text && !got.files?.length) return; // `?.`: the workbench fake answers an unknown method with []
+        if (!got.text && !got.files.length) return;
         setHeld((prev) => prev
           ? { text: [prev.text, got.text].filter(Boolean).join('\n\n'), files: [...prev.files, ...got.files] }
           : got);

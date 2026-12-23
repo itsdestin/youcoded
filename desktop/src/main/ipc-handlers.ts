@@ -328,7 +328,9 @@ export function registerIpcHandlers(
 
   // Forwarded on nextTick so SESSION_CREATE can run assignSession first; otherwise a session made in window 2 lands
   // in window 1. assignSession must stay before the handler's first await (ipc-handlers-create-ownership.test.ts).
+  const startedIn = new Map<string, string>(); // each chat's folder, for the exit below: the record is gone by then
   sessionManager.on('session-created', (info) => {
+    startedIn.set(info.id, info.cwd);
     // Synchronous, so the record exists before any of the session's events.
     runtime.records.begin(info.id);
     if (isClaudeCode(info.provider)) runtime.records.expectStopList(info.id);
@@ -394,6 +396,8 @@ export function registerIpcHandlers(
       if (refusal) throw new Error(refusal);
       checkWindow();
     }
+    // A resume, or a quick New conversation, never passes the model picker's "Claude Code not installed" row.
+    if (providerOrLegacyClaude(opts.provider) === 'claude') { await sessionManager.ensureClaudeCode?.(); checkWindow(); }
     // Snapshot BEFORE spawn (a fallback page can otherwise include new turns); then a resume naming no model reopens on the conversation's own, for every screen and both doors (resume-model.ts).
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
       ? snapshotResumeBoundary(opts.cwd, opts.resumeSessionId) : null;
@@ -630,9 +634,8 @@ export function registerIpcHandlers(
     return started ? result : { ...result, reused: true as const };
   };
 
-  // Chats whose process crashed or never started. They stay on screen, and stay in Welcome back until closed there.
-  const endedBadly = new Set<string>();
-
+  // Chats whose program ended with an error: still on screen, and theirs to close.
+  const crashedChats = new Set<string>();
   // The teardown behind session:destroy (table entry, main/ipc/session.ts): the computer's windows AND a
   // phone run this one body, so a phone's close also releases the hold and forgets it for Welcome back.
   const destroySession = async (sessionId: string): Promise<boolean> => {
@@ -670,9 +673,10 @@ export function registerIpcHandlers(
       windowRegistry?.endSession(sessionId); // the session is over: windows' AND phones' interest ends (R5-3)
       // Only this path means "the person closed it": exit and quit also destroy, and must keep it for Welcome back.
       untrackWelcomeBack(sessionId);
+    } else if (crashedChats.delete(sessionId)) {
+      // Closing a chat that already crashed: the person is done with it.
+      untrackWelcomeBack(sessionId);
     }
-    // Close on a crashed chat lands here after the manager has already dropped it: still the person closing it.
-    if (endedBadly.delete(sessionId)) untrackWelcomeBack(sessionId);
     return result;
   };
 
@@ -736,13 +740,16 @@ export function registerIpcHandlers(
 
   // Forward session exit events — exitCode is piped through to the renderer
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
-  sessionManager.on('session-exit', (sessionId: string, exitCode: number, provider?: string, cwd?: string) => {
-    if (exitCode !== 0) endedBadly.add(sessionId);
+  sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
-    // A crashed Claude Code chat stays on screen: its Resume needs which conversation it was (read before the map is cleared below).
-    const claudeId = exitCode !== 0 && provider === 'claude' ? sessionIdMap.get(sessionId) : undefined;
-    const resume = claudeId && cwd ? { claudeSessionId: claudeId, projectSlug: ccProjectSlug(cwd), projectPath: cwd } : undefined;
-    sendForSession(sessionId, IPC.SESSION_DESTROYED, resume ? [sessionId, exitCode, resume] : [sessionId, exitCode]);
+    // WHY the ids ride along on a crash: the screen keeps that chat and offers Resume, and only this process knows its
+    // conversation (a later listener drops it).
+    const conversation = sessionIdMap.get(sessionId);
+    const projectPath = startedIn.get(sessionId);
+    startedIn.delete(sessionId);
+    if (exitCode !== 0) crashedChats.add(sessionId);
+    const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
+    sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode, ...resume]);
     limitResume.forget(sessionId); // a closed chat cancels its wait
     // Before the record goes, so withdrawing the media card publishes its clear.
     mediaSupport.asks.clearChat(sessionId, 'exit');

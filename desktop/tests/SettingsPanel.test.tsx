@@ -45,6 +45,7 @@ describe('SettingsPanel — remote access panel', () => {
     expect(screen.getByRole('switch', { name: 'Remote access server enabled' })).toBeTruthy();
     const password = screen.getByLabelText('Remote access password');
     fireEvent.change(password, { target: { value: 'preview-secret' } });
+    fireEvent.change(screen.getByLabelText('Confirm remote access password'), { target: { value: 'preview-secret' } });
     fireEvent.click(screen.getByRole('button', { name: 'Set' }));
     expect(fns.onSetPassword).toHaveBeenCalled();
     for (const name of ['Off', '1h', '4h', '8h', '24h']) expect(screen.getByRole('tab', { name })).toBeTruthy();

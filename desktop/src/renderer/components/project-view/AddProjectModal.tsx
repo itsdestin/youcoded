@@ -2,9 +2,11 @@
 //   Start something new        → syncSpaces.createProject(name)
 //   Use existing → keep        → folders.add(path)
 //   Use existing → move+sync   → ImportProjectModal (consent + move)
+//   Import chats               → ImportChatsModal (computer only)
 // New or existing is asked first; the sync decision is its own step with its consequence.
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import ImportProjectModal from '../ImportProjectModal';
+import ImportChatsModal from '../ImportChatsModal';
 // "this computer" reads wrong on a phone, hence deviceNoun.
 import { deviceNoun, getCapabilities } from '../../platform';
 import { plainMessage } from '../../utils/ipc-error';
@@ -14,15 +16,28 @@ interface Props {
   onClose: () => void;
   /** Called with the project path after ANY successful add path. */
   onAdded: (path: string) => void;
+  /** Open straight on the chat import (the screen's own name, for pictures of it). */
+  startAt?: 'import-chats';
 }
 
 type Step =
   | { kind: 'choose' }
   | { kind: 'existing'; path: string; baseName: string }
-  | { kind: 'move'; path: string; baseName: string };
+  | { kind: 'move'; path: string; baseName: string }
+  | { kind: 'import-chats' };
 
-export default function AddProjectModal({ onClose, onAdded }: Props) {
-  const [step, setStep] = useState<Step>({ kind: 'choose' });
+/** A choice card's two lines. */
+function ChoiceText({ title, children }: { title: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      <div className="text-sm-tight font-semibold text-fg">{title}</div>
+      <div className="mt-0.5 text-xs text-fg-dim">{children}</div>
+    </>
+  );
+}
+
+export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
+  const [step, setStep] = useState<Step>({ kind: startAt ?? 'choose' });
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +127,10 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
     );
   }
 
+  if (step.kind === 'import-chats') {
+    return <ImportChatsModal onClose={() => setStep({ kind: 'choose' })} onDone={onAdded} />;
+  }
+
   // The second step is a page inside the popup ("Back" is its arrow). ✕ and Esc replace Cancel
   // and stay disabled while busy.
   const existing = step.kind === 'existing' ? step : null;
@@ -131,11 +150,10 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
           <>
             {/* Choice 1: start new (inline name + create) */}
             <div className={`${CARD_LEVEL_1} p-3`}>
-              <div className="text-sm-tight font-semibold text-fg">Start something new</div>
               {/* The sync promise drops where sync cannot run. */}
-              <div className="mt-0.5 text-xs text-fg-dim">
+              <ChoiceText title="Start something new">
                 {getCapabilities().cloudSync ? 'Creates an empty project in YouCoded that syncs across your devices.' : 'Creates an empty project in YouCoded.'}
-              </div>
+              </ChoiceText>
               {/* Create submits this field, so it sits inside the field. */}
               <InputGroup className="mt-2">
                 {/* No autoFocus: it would bias toward create-new and pre-arm Enter. */}
@@ -160,16 +178,24 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
                 so hide the choice elsewhere. */}
             {getCapabilities().openInOs && (
               <button onClick={() => void pickExisting()} disabled={busy} className={CHOICE}>
-                <div className="text-sm-tight font-semibold text-fg">Use a folder already on this {deviceNoun()}</div>
-                <div className="mt-0.5 text-xs text-fg-dim">Pick any folder — you'll choose whether it syncs next.</div>
+                <ChoiceText title={`Use a folder already on this ${deviceNoun()}`}>Pick any folder — you'll choose whether it syncs next.</ChoiceText>
               </button>
+            )}
+
+            {getCapabilities().openInOs ? (
+              <button onClick={() => { setError(null); setStep({ kind: 'import-chats' }); }} disabled={busy} className={CHOICE}>
+                <ChoiceText title="Import chats from ChatGPT or Claude">Bring your past chats in as files you can read and ask about.</ChoiceText>
+              </button>
+            ) : (
+              <div className={`${CARD_LEVEL_1} p-3`}>
+                <ChoiceText title="Import chats from ChatGPT or Claude">This is done in YouCoded on your computer.</ChoiceText>
+              </div>
             )}
           </>
         ) : (
           <>
             <button onClick={() => void keepInPlace()} disabled={busy} className={CHOICE}>
-              <div className="text-sm-tight font-semibold text-fg">Keep it where it is</div>
-              <div className="mt-0.5 text-xs text-fg-dim">Only on this {deviceNoun()}. The folder doesn't move and nothing changes.</div>
+              <ChoiceText title="Keep it where it is">Only on this {deviceNoun()}. The folder doesn't move and nothing changes.</ChoiceText>
             </button>
 
             <button
@@ -178,8 +204,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
               disabled={busy}
               className={CHOICE}
             >
-              <div className="text-sm-tight font-semibold text-fg">Move it into YouCoded so it syncs</div>
-              <div className="mt-0.5 text-xs text-fg-dim">The folder moves to ~/YouCoded/Projects/ and syncs across your devices. Anything pointing at the old location (shortcuts, open terminals) will need the new path.</div>
+              <ChoiceText title="Move it into YouCoded so it syncs">The folder moves to ~/YouCoded/Projects/ and syncs across your devices. Anything pointing at the old location (shortcuts, open terminals) will need the new path.</ChoiceText>
             </button>
           </>
         )}

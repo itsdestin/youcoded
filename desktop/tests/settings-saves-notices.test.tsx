@@ -25,7 +25,8 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30
 
 // A window.claude that answers every call with "nothing", so unrelated sections of the panel mount quietly.
 function claude(over: Record<string, any> = {}) {
-  const quiet = (): any => new Proxy(() => Promise.resolve(undefined), { get: (_t, k) => (k === 'then' ? undefined : quiet()), apply: () => Promise.resolve(undefined) });
+  // A subscription (…onX) answers with its unsubscribe, as the real bridge does.
+  const quiet = (name = ''): any => new Proxy(() => Promise.resolve(undefined), { get: (_t, k) => (k === 'then' ? undefined : quiet(String(k))), apply: () => (/^on[A-Z]/.test(name) ? () => {} : Promise.resolve(undefined)) });
   const base: Record<string, any> = {
     native: { supported: false },
     social: { onPresenceEvent: () => () => {} },
@@ -128,6 +129,7 @@ describe('Remote access password (desktop)', () => {
     await mount();
     await opened();
     await act(async () => { fireEvent.change(field(), { target: { value: 'correct-horse-9' } }); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Confirm remote access password'), { target: { value: 'correct-horse-9' } }); });
     await click(screen.getByRole('button', { name: 'Set' }));
   }
   it('a failed Set says "Couldn\'t set the password." and keeps the typed text', async () => {

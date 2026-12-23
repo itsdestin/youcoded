@@ -2,7 +2,7 @@
 //
 // One reducer so per-chat values cannot drift: a new one is a field plus its line in `drop`.
 // A map per field keeps unchanged identities, so a permission change does not redraw the tab strip.
-import type { PermissionMode, ResumeTarget } from '../../shared/types';
+import type { PermissionMode } from '../../shared/types';
 import { claudeAliasForModelId } from '../../shared/model-ids';
 import type { NativePermissionMode } from '../../shared/permission-types';
 import type { ModelAlias } from '../components/StatusBar';
@@ -11,6 +11,8 @@ import { withAnnouncedName } from './session-list-sync';
 export type ViewMode = 'chat' | 'terminal';
 /** What another device took over, and what Resume needs to bring it back. */
 interface MovedInfo { device?: string; claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string }
+/** A chat whose program crashed or could not start. `resume` is missing on a phone, which is not told the ids. */
+export interface EndedInfo { talked: boolean; /** Messages are on screen: the way back sits under them instead of covering them. */ readable: boolean; resume?: { claudeSessionId: string; projectSlug: string; projectPath: string } }
 
 /** A raw model id as a status-bar alias. 'unknown', never a guess: the chip says so instead of naming a model. */
 export function matchModelAlias(model?: string | null): ModelAlias | 'unknown' {
@@ -37,8 +39,7 @@ export interface SessionRegistryState {
   /** Restarted over a past chat's history: no initializing cover over it. */
   quiet: ReadonlySet<string>;
   moved: ReadonlyMap<string, MovedInfo>;
-  /** Claude Code chats that crashed or failed to start: still on screen. null = nothing saved to resume. */
-  ended: ReadonlyMap<string, ResumeTarget | null>;
+  ended: ReadonlyMap<string, EndedInfo>;
 }
 
 export const emptyRegistry: SessionRegistryState = {
@@ -76,8 +77,8 @@ export type SessionRegistryAction =
   | { type: 'started'; ids: readonly string[] }
   | { type: 'quiet'; id: string }
   | { type: 'moved'; id: string; info: MovedInfo }
-  /** Its process crashed or never started: the tab stays until Resume or Close. */
-  | { type: 'ended'; id: string; resume: ResumeTarget | null }
+  /** Crashed or failed to start: the tab stays, to say so. */
+  | { type: 'ended'; id: string; info: EndedInfo }
   /** Closed or ended: nothing about the id survives. */
   | { type: 'remove'; id: string }
   /** Now in another window of this app, still running. */
@@ -124,7 +125,6 @@ function drop(state: SessionRegistryState, id: string, keepModel = false): Parti
     models: keepModel ? state.models : without(state.models, id),
     started: exclude(state.started, id),
     quiet: exclude(state.quiet, id),
-    ended: without(state.ended, id),
   };
 }
 
@@ -184,9 +184,8 @@ export function sessionRegistryReducer(state: SessionRegistryState, action: Sess
     case 'started': return changed(state, { started: include(state.started, action.ids) });
     case 'quiet': return changed(state, { quiet: include(state.quiet, [action.id]) });
     case 'moved': return { ...state, moved: new Map(state.moved).set(action.id, action.info) };
-    // `started`: no "Initializing" cover over a chat that will never start.
-    case 'ended': return changed(state, { ended: put(state.ended, action.id, action.resume), started: include(state.started, [action.id]) });
-    case 'remove': return changed(state, { ...drop(state, action.id), sessions: unlist(state.sessions, action.id), moved: without(state.moved, action.id) });
+    case 'ended': return { ...state, ended: new Map(state.ended).set(action.id, action.info) };
+    case 'remove': return changed(state, { ...drop(state, action.id), sessions: unlist(state.sessions, action.id), moved: without(state.moved, action.id), ended: without(state.ended, action.id) });
     case 'release': return changed(state, { ...drop(state, action.id, true), sessions: unlist(state.sessions, action.id) });
     case 'takenOver': return changed(state, drop(state, action.id));
     case 'reset': return emptyRegistry;
