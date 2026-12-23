@@ -401,7 +401,7 @@ export function ProjectHero({
         <div className="flex flex-wrap gap-4 mt-3 text-xs text-fg-muted">
           <span><b className="text-fg-2 font-semibold">{formatFileCount(stats.files, stats.filesTruncated)}</b> files</span>
           <span><b className="text-fg-2 font-semibold">{formatCount(stats.conversations)}</b> conversations</span>
-          <span><b className="text-fg-2 font-semibold">{formatCount(stats.contextFiles)}</b> context files</span>
+          <span><b className="text-fg-2 font-semibold">{formatCount(stats.contextFiles)}</b> instructions &amp; memories</span>
           <span>active <b className="text-fg-2 font-semibold">{stats.activeLabel}</b></span>
         </div>
 

@@ -2,7 +2,7 @@
 // group's (i) button: a page list beside the chosen page. Timing is spelled out in words, the
 // same vocabulary ContextTab uses.
 import React, { useState } from 'react';
-import { Dialog, SectionLabel } from '../ui';
+import { Dialog, FoldRow, SectionLabel } from '../ui';
 
 // `overview` is the broad→specific stack; the other four are per-kind deep dives.
 type InfoTabId = 'overview' | 'claude' | 'agents' | 'rules' | 'memory';
@@ -86,8 +86,9 @@ function InfoIcon({ size = 16 }: IconProps) {
 // Per-tab nav metadata.
 const INFO_TABS: { id: InfoTabId; label: string; Icon: React.ComponentType<IconProps> }[] = [
   { id: 'overview', label: 'Overview', Icon: LayoutIcon },
-  { id: 'claude', label: 'CLAUDE.md', Icon: DocIcon },
-  { id: 'agents', label: 'AGENTS.md', Icon: DocIcon },
+  // Plain names; the file names sit in each page's fold.
+  { id: 'claude', label: 'Instructions', Icon: DocIcon },
+  { id: 'agents', label: 'Other AI tools', Icon: DocIcon },
   { id: 'rules', label: 'Rules', Icon: ListIcon },
   { id: 'memory', label: 'Memory', Icon: BrainIcon },
 ];
@@ -102,11 +103,12 @@ function MicroLabel({ children }: { children: React.ReactNode }) {
 // Topic page: icon header + facts strip + What/When sections + example block.
 interface TopicPageData {
   Icon: React.ComponentType<IconProps>;
-  heading: string;        // mono header (e.g. "CLAUDE.md")
+  heading: string;
   tag: string;            // one-line subtitle
   facts: [string, string][];   // [label, value] pairs in the facts strip
   secs: [string, string][];    // [heading, body] What/When sections
-  example: string;             // fenced code block content
+  files: string;               // where it is kept, inside the fold
+  example: string;             // fenced code block content, inside the fold
 }
 
 function TopicPage({ data }: { data: TopicPageData }) {
@@ -120,12 +122,12 @@ function TopicPage({ data }: { data: TopicPageData }) {
         </span>
         <div className="min-w-0">
           {/* text-base: it must not be bigger than the popup's title. */}
-          <h3 className="text-base font-medium text-fg leading-tight font-mono">{data.heading}</h3>
+          <h3 className="text-base font-medium text-fg leading-tight">{data.heading}</h3>
           <p className="text-xs text-fg-muted mt-0.5">{data.tag}</p>
         </div>
       </div>
 
-      {/* Facts strip: Scope · When it loads · Lives at */}
+      {/* Facts strip: Scope · When it loads */}
       {/* No divider: no line crosses a popup. */}
       <div className="flex flex-wrap gap-x-6 gap-y-2 mb-5">
         {data.facts.map(([label, value]) => (
@@ -144,18 +146,15 @@ function TopicPage({ data }: { data: TopicPageData }) {
         </div>
       ))}
 
-      {/* Example code block */}
-      {data.example && (
-        <>
-          <MicroLabel>Example</MicroLabel>
-          {/* The scroll fade is a mask, so the frame sits outside the <pre> or it would fade too. */}
-          <div className="bg-inset border border-edge-dim rounded-lg overflow-hidden mt-1.5">
-            <pre className="scroll-mask-x p-3 text-xs font-mono text-fg-2 overflow-x-auto whitespace-pre leading-relaxed mb-0">
-              {data.example}
-            </pre>
-          </div>
-        </>
-      )}
+      <FoldRow title="File names and an example">
+        <p className="text-xs text-fg-muted break-words">{data.files}</p>
+        {/* The scroll fade is a mask, so the frame sits outside the <pre> or it would fade too. */}
+        <div className="bg-inset border border-edge-dim rounded-lg overflow-hidden mt-1.5">
+          <pre className="scroll-mask-x p-3 text-xs font-mono text-fg-2 overflow-x-auto whitespace-pre leading-relaxed mb-0">
+            {data.example}
+          </pre>
+        </div>
+      </FoldRow>
     </div>
   );
 }
@@ -163,48 +162,43 @@ function TopicPage({ data }: { data: TopicPageData }) {
 // ── Topic page data ──────────────────────────────────────────────────────────
 const CLAUDE_PAGE: TopicPageData = {
   Icon: DocIcon,
-  heading: 'CLAUDE.md',
+  heading: 'Instructions',
   tag: 'Your standing instructions for a project.',
   facts: [
-    ['Scope', 'Project or global'],
+    ['Scope', 'Project or every project'],
     ['When it loads', 'Every conversation'],
-    ['Lives at', 'CLAUDE.md'],
   ],
   secs: [
-    ['What it is', 'Your main instructions for a project. Claude treats CLAUDE.md like standing orders — coding style, things to avoid, and how you like work done.'],
-    ['When Claude reads it', 'At the start of every conversation in that folder. A global ~/.claude/CLAUDE.md applies everywhere. It’s always loaded, so keep it focused.'],
+    ['What it is', 'Your main instructions for a project. The assistant treats them like standing orders: what you are working on, things to avoid, and how you like work done.'],
+    ['When the assistant reads them', 'At the start of every conversation in that folder. Instructions for every project apply everywhere. They are always loaded, so keep them short.'],
   ],
+  files: 'CLAUDE.md in the project folder. For every project: ~/.claude/CLAUDE.md',
   example: [
-    '# CLAUDE.md',
+    '# My thesis',
     '',
-    '## Working rules',
-    '- Never touch the live built app — test via run-dev.sh',
-    '- Use worktrees for non-trivial work',
-    '- Add a WHY comment on non-trivial edits',
+    '- Explain things in plain words first',
+    '- Give page numbers for every quote',
+    '- Ask before changing my drafts',
   ].join('\n'),
 };
 
 const AGENTS_PAGE: TopicPageData = {
   Icon: DocIcon,
-  heading: 'AGENTS.md',
-  tag: 'The cross-tool instruction standard.',
+  heading: 'Other AI tools',
+  tag: 'Instructions that other AI tools read too.',
   facts: [
     ['Scope', 'Project'],
     ['When it loads', 'Every conversation'],
-    ['Read by', 'Claude, opencode, Codex…'],
   ],
   secs: [
-    ['What it is', 'The same idea as CLAUDE.md, but the shared open standard other AI coding tools read too — opencode, Codex, Cursor, and more.'],
-    ['When to use it', 'Put cross-tool instructions here so every tool behaves consistently. Claude reads it alongside CLAUDE.md.'],
+    ['What it is', 'The same kind of instructions, in a file that other AI tools also read, such as opencode, Codex and Cursor.'],
+    ['When to use it', 'Only if you use those tools on the same folder. If a folder has both files, chats on models other than Claude Code read this one.'],
   ],
+  files: 'AGENTS.md in the project folder.',
   example: [
-    '# AGENTS.md',
-    '',
     'Build:  npm run build',
     'Test:   npm test',
     'Style:  2-space indent',
-    '',
-    '# Read by Claude, opencode, Codex, Cursor…',
   ].join('\n'),
 };
 
@@ -213,51 +207,47 @@ const RULES_PAGE: TopicPageData = {
   heading: 'Rules',
   tag: 'Instructions that load only when they’re relevant.',
   facts: [
-    ['Scope', 'Project or global'],
+    ['Scope', 'Project or every project'],
     ['When it loads', 'Only for matching files'],
-    ['Lives at', '.claude/rules/'],
   ],
   secs: [
-    ['What it is', 'Focused instruction files that apply conditionally. Each can target a path — for example, “only when editing files under app/**”.'],
-    ['Why they help', 'They keep your always-on instructions short while deep guidance stays on tap exactly when it’s needed.'],
+    ['What it is', 'Short instruction files for certain files or folders, for example “only when working on the chapters”.'],
+    ['Why they help', 'They keep your main instructions short, and the detail arrives exactly when it is needed.'],
   ],
-  // The globs: frontmatter is what makes a rule conditional — keep it in the example.
+  files: '.claude/rules/ in the project folder. The paths lines say which files a rule is for.',
+  // The paths: frontmatter is what makes a rule conditional, so the example keeps it.
   example: [
     '---',
-    'description: Android runtime constraints',
-    'globs: app/**',
-    'alwaysApply: false',
+    'paths:',
+    '  - "chapters/**"',
     '---',
     '',
-    'LD_LIBRARY_PATH is mandatory. All binaries',
-    'route through /system/bin/linker64…',
+    'Use British spelling and footnote citations.',
   ].join('\n'),
 };
 
+// WHY "Claude Code" by name: only its chats save or read these notes.
 const MEMORY_PAGE: TopicPageData = {
   Icon: BrainIcon,
   heading: 'Memory',
-  tag: 'What Claude remembers — and recalls when it helps.',
+  tag: 'What Claude Code remembers, and recalls when it helps.',
   facts: [
     ['Scope', 'This project only'],
     ['When it loads', 'Recalled when relevant'],
-    ['Index', 'MEMORY.md'],
   ],
-  // Memory is project-scoped, stored at the assistant's discretion and recalled through the
-  // MEMORY.md index loaded each conversation — not a user search.
   secs: [
-    ['What it is', 'Short notes Claude saves so it doesn’t re-learn things each time — your preferences, decisions you’ve made, and recurring gotchas. One fact per file.'],
-    ['How Claude saves them', 'Claude decides what’s worth keeping — usually something durable it couldn’t just re-read from your code or history. You don’t have to ask; it writes the note and lists it in an index (MEMORY.md).'],
-    ['How Claude recalls them', 'It doesn’t search on demand. The index loads at the start of every conversation, and the notes that look relevant to what you’re doing are pulled into context automatically.'],
-    ['Where they live', 'Saved with this project — not shared globally. What Claude learns here stays here.'],
+    ['What it is', 'Short notes saved so things are not learned twice: your preferences, decisions you have made, and recurring problems. Only Claude Code chats save and read them.'],
+    ['How they are saved', 'Claude Code decides what is worth keeping, usually something lasting that it could not just read again from your files. You don’t have to ask.'],
+    ['How they are recalled', 'It doesn’t search on demand. A list of the notes loads at the start of every conversation, and the ones that look relevant are read.'],
+    ['Where they live', 'Saved for this project only. What is learned here stays here.'],
   ],
+  files: 'MEMORY.md is the list; each note is its own file.',
   example: [
     '---',
     'type: feedback',
     '---',
     '',
-    'All runtime testing goes through run-dev.sh —',
-    'never touch the live built app.',
+    'Prefers short answers with one example.',
   ].join('\n'),
 };
 
@@ -265,15 +255,21 @@ const MEMORY_PAGE: TopicPageData = {
 interface OverviewLayer {
   Icon: React.ComponentType<IconProps>;
   label: string;
-  path: string;
   timing: string;
 }
 // Labels match the "Instructions & memories" tab.
 const OVERVIEW_LAYERS: OverviewLayer[] = [
-  { Icon: GlobeIcon, label: 'Global instructions', path: '~/.claude/CLAUDE.md', timing: 'Always · every project' },
-  { Icon: DocIcon, label: 'Project instructions', path: 'CLAUDE.md · AGENTS.md', timing: 'Always · this folder · overrides global' },
-  { Icon: ListIcon, label: 'Rules', path: '.claude/rules/', timing: 'Only when you touch matching files' },
-  { Icon: BrainIcon, label: 'Memory', path: 'MEMORY.md + saved facts', timing: 'Recalled when relevant to your message' },
+  { Icon: GlobeIcon, label: 'Global instructions', timing: 'Always · every project' },
+  { Icon: DocIcon, label: 'Project instructions', timing: 'Always · this folder · overrides global' },
+  { Icon: ListIcon, label: 'Rules', timing: 'Only when you touch matching files' },
+  { Icon: BrainIcon, label: 'Memory', timing: 'Claude Code chats · when relevant' },
+];
+
+const OVERVIEW_FILES: [string, string][] = [
+  ['Global instructions', '~/.claude/CLAUDE.md'],
+  ['Project instructions', 'CLAUDE.md or AGENTS.md'],
+  ['Rules', '.claude/rules/'],
+  ['Memory', 'MEMORY.md and the saved notes'],
 ];
 
 function OverviewPage() {
@@ -281,10 +277,10 @@ function OverviewPage() {
     <div>
       {/* No second heading: the popup title already says it. */}
       <p className="text-xs text-fg-muted mb-4">
-        Everything Claude reads before it starts — and which wins when they disagree.
+        Everything the assistant reads before it starts, and which wins when they disagree.
       </p>
       <p className="text-sm-tight text-fg-2 leading-relaxed mb-3.5">
-        Claude builds its understanding of your project from several sources, all loaded
+        The assistant learns about your project from several places, all loaded
         automatically. They stack from broad to specific:
       </p>
 
@@ -300,7 +296,6 @@ function OverviewPage() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-fg">{l.label}</div>
-                  <div className="font-mono text-2xs text-fg-muted truncate">{l.path}</div>
                 </div>
                 <div className="text-xs text-fg-dim text-right shrink-0 max-w-52.5">
                   {l.timing}
@@ -321,10 +316,16 @@ function OverviewPage() {
         </span>
         <div>
           <strong className="text-fg">When two files disagree, the more specific one wins.</strong>{' '}
-          A project’s CLAUDE.md overrides the global one; always-on instructions take priority
-          over conditional rules and recalled memory.
+          A project’s instructions override the global ones; always-on instructions take priority
+          over rules and recalled memory.
         </div>
       </div>
+
+      <FoldRow title="File names" className="mt-3">
+        {OVERVIEW_FILES.map(([name, files]) => (
+          <p key={name} className="text-xs text-fg-muted break-words"><span className="text-fg-2">{name}:</span> {files}</p>
+        ))}
+      </FoldRow>
     </div>
   );
 }

@@ -64,7 +64,7 @@ describe('Project View when a list will not load', () => {
     expect(listConversations).toHaveBeenCalledTimes(2);
   });
 
-  it('Instructions & memories: says it could not load instead of "No context files found"', async () => {
+  it('Instructions & memories: says it could not load instead of "No instructions or memories"', async () => {
     const listContext = vi.fn()
       .mockRejectedValueOnce(new Error('context read failed'))
       .mockResolvedValue({ ok: true, groups: [] });
@@ -72,10 +72,10 @@ describe('Project View when a list will not load', () => {
     const view = render(<Harness />);
     await waitFor(() => expect(listContext).toHaveBeenCalled());
     fireEvent.click(await view.findByRole('button', { name: 'Instructions & memories' }));
-    expect(await view.findByText(/Couldn.t load this project.s context files: context read failed/)).toBeTruthy();
-    expect(view.queryByText('No context files found for this project.')).toBeNull();
+    expect(await view.findByText(/Couldn.t load this project.s instructions and memories: context read failed/)).toBeTruthy();
+    expect(view.queryByText('No instructions or memories for this project yet.')).toBeNull();
     await act(async () => { fireEvent.click(view.getByText('Try again')); });
-    await waitFor(() => expect(view.getByText('No context files found for this project.')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('No instructions or memories for this project yet.')).toBeTruthy());
   });
 
   // The project list itself failing must say so too.

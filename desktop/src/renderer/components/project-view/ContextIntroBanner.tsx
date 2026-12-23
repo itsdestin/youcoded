@@ -47,7 +47,7 @@ export function ContextIntroBanner() {
         <p className="text-xs text-fg-2 leading-relaxed">
           These are the notes and rules YouCoded reads to understand how you want it to work. Some
           load every time you chat, some only in certain folders or situations. Open any file to see
-          or edit what shapes Claude&rsquo;s behavior here.
+          or edit what shapes your assistant&rsquo;s behavior here.
         </p>
       </div>
       {/* Smaller than the standard 28px button, which would crowd this compact corner. */}

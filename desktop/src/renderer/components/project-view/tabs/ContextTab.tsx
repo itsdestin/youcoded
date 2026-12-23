@@ -101,7 +101,7 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry,
     return (
       <ContextTabShell>
         <ContextIntroBanner />
-        <ErrorState variant="inline" message={`Couldn't load this project's context files: ${loadError}`} onRetry={onRetry} />
+        <ErrorState variant="inline" message={`Couldn't load this project's instructions and memories: ${loadError}`} onRetry={onRetry} />
       </ContextTabShell>
     );
   }
@@ -110,7 +110,7 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry,
     return (
       <ContextTabShell>
         <ContextIntroBanner />
-        <p className="text-sm text-fg-muted">No context files found for this project.</p>
+        <p className="text-sm text-fg-muted">No instructions or memories for this project yet.</p>
       </ContextTabShell>
     );
   }
