@@ -19,6 +19,7 @@ import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { ChipRow } from '../marketplace/FactChips';
 import { PageGlyph } from '../pages/page-icons';
 import { usePages } from '../pages/use-pages';
+import { DEFAULT_AUTOMATION_MODEL } from '../../../shared/propose-automation';
 import { LimitInput, TimeInput } from './CheckedInput';
 import { automationsBridge, publishAutomations } from './use-automations';
 import { OUTCOME, dollarWords, scheduleWords, tokenWords } from './automation-words';
@@ -38,7 +39,7 @@ export function blankAutomation(): AutomationSummary {
     id: `job-new-${Date.now()}`, name: '', instruction: '',
     links: [], start: { kind: 'schedule', every: 'day', at: '9:00' },
     // WHY runsOn from the start: the name alone runs nothing; a new automation must be able to run as created.
-    model: 'Claude Sonnet', runsOn: { runtime: 'claude', modelId: 'sonnet' }, subscription: true, tools: [],
+    model: DEFAULT_AUTOMATION_MODEL.name, runsOn: DEFAULT_AUTOMATION_MODEL.runsOn, subscription: DEFAULT_AUTOMATION_MODEL.subscription, tools: [],
     whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
     unlisted: { sites: 'never', commands: 'never' },
     devices: [{ id: 'here', name: 'This computer', here: true, runs: true }],

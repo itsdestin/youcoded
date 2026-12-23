@@ -1,4 +1,5 @@
 import { useCallback, useRef, useEffect, useState, useSyncExternalStore } from 'react';
+import { SPECIALIST_DEFAULTS_CHANGED_EVENT } from '../components/SpecialistModelUnavailable';
 import { isNotifyUserToolName } from '../../shared/notify-user';
 import { useChatStore } from '../state/chat-context';
 import type { SpecialistRunView, ToolCallState, SpecialistDefinitionView, DelegatedModelsView, SubagentSegment, SpecialistsListResult } from '../../shared/types';
@@ -408,14 +409,17 @@ export function useDelegatedModels(): [DelegatedModelsView | null, (next: Delega
   const [tiers, setTiers] = useState<DelegatedModelsView | null>(null);
   useEffect(() => {
     let live = true;
-    (async () => {
+    const load = async () => {
       try {
         const t = await window.claude.specialists.getDelegatedModels();
         // `'budget' in t`: the unsupported-host `{ok:false,error}` is truthy too and would be cast.
         if (live && t && typeof t === 'object' && 'budget' in t) setTiers(t as DelegatedModelsView);
-      } catch { /* leave null — the UI says "not set" */ }
-    })();
-    return () => { live = false; };
+      } catch { /* benign: tiers stay null, and the UI says "not set" */ }
+    };
+    void load();
+    // A hire card stays up while the person chooses a model in Settings.
+    window.addEventListener(SPECIALIST_DEFAULTS_CHANGED_EVENT, load);
+    return () => { live = false; window.removeEventListener(SPECIALIST_DEFAULTS_CHANGED_EVENT, load); };
   }, []);
   return [tiers, setTiers];
 }
