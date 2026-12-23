@@ -352,6 +352,7 @@ export class EngineSupervisor extends EventEmitter {
   private intentionalShutdown = false;
   // stop() can arrive before the child is spawned; this keeps that start from spawning anyway.
   private stopRequestedDuringStart = false;
+  private closed = false; // the app is closing: nothing may start it again
   private modelPollTimer: NodeJS.Timeout | null = null; // per-model /models state poll
   private modelPollDelayMs = 0;  // cadence of the pending timer
   private lastModelSig = '';                             // last emitted (id→state) signature
@@ -442,9 +443,17 @@ export class EngineSupervisor extends EventEmitter {
     return this.stop();
   }
 
+  /** Stop for good (app quit). */
+  close(): Promise<void> {
+    this.closed = true;
+    return this.stop();
+  }
+
   /** Start if needed; resolves the base URL. Single-flight. Errors are plain language (shown in chat). */
   ensureRunning(): Promise<string> {
     if (this.successor) return this.successor().then((s) => s.ensureRunning());
+    // WHY: a late request during quit (a title, a summary) would start an engine that outlives the app.
+    if (this.closed) return Promise.reject(new Error('The local engine was not started because YouCoded is closing.'));
     // A stopping child still holds the port and looks 'running': wait, then start cleanly.
     if (this.stopPromise) {
       return this.stopPromise.then(() => this.ensureRunning());
@@ -539,7 +548,7 @@ export class EngineSupervisor extends EventEmitter {
     this.presetActive = presetPath !== null;
 
     // A stop that arrived while preparing must win.
-    if (this.stopRequestedDuringStart) {
+    if (this.stopRequestedDuringStart || this.closed) {
       this.state = 'stopped';
       this.emit('status-changed');
       throw new Error('The local engine was stopped while it was starting.');

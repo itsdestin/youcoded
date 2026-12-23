@@ -964,6 +964,20 @@ describe('per-model settings', () => {
     });
   });
 
+  // Quit runs chat teardown beside the engine stop: a late request (a title, a summary) must not start a new engine that
+  // the closing app then leaves behind.
+  it('after stopAll() no request starts the engine again', async () => {
+    plantInstall();
+    await plantConfig();
+    mgr = makeManager(makeFetch());
+    const hook = mgr.registryHook();
+    await hook.ensureRunning();
+    await mgr.stopAll();
+    const spawns = mockSpawn.mock.calls.length;
+    await expect(hook.ensureRunning()).rejects.toThrow(/closing/);
+    expect(mockSpawn.mock.calls.length).toBe(spawns);
+  });
+
   describe('refreshModels() merges pending changes only for IDLE models', () => {
     it('lands the quiet model\'s change and leaves the busy model\'s alone', async () => {
       plantInstall();
