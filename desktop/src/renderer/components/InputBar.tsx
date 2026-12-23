@@ -856,7 +856,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // A past chat on the phone: nothing is running, so no gate or slash command applies. The bubble goes up
       // now, with a send id the restarted chat's real send reuses (submit-outgoing `sendId`); App starts the chat.
       if (onSendInstead) {
-        const outgoing = buildOutgoingMessage(expandDraftTokens(message), files.map((f) => f.path));
+        const outgoing = buildOutgoingMessage(expandDraftTokens(message), files.map((f) => f.path), provider);
         if (!outgoing) return true;
         const sendId = newSendId();
         // Refused (an earlier message is still waiting for the chat to open): no bubble, and the words stay in the box.
@@ -976,13 +976,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
       // Ref-token markers ride INSIDE effectiveMessage: Claude Code reads them as plain text and
       // UserMessage.tsx decodes them back into pills from `content`.
-      // ONE sanitized source string for BOTH the optimistic bubble and the PTY send: the transcript confirms
-      // the bubble by EXACT content match, so a bubble with newlines the send stripped stays `pending` forever
-      // and useSubmitConfirmation fires a stray \r (outgoing-message.ts).
+      // ONE source string for BOTH the optimistic bubble and the send: the transcript confirms the bubble
+      // by matching it, else it stays `pending` and useSubmitConfirmation fires a stray \r (outgoing-message.ts).
       // Draft tokens become full markers only now (compose-ref.ts "Draft tokens"); a refused send restores
       // effectiveMessage, which still holds the display tokens.
       const expandedMessage = expandDraftTokens(effectiveMessage);
-      const outgoing = buildOutgoingMessage(expandedMessage, files.map((f) => f.path));
+      const outgoing = buildOutgoingMessage(expandedMessage, files.map((f) => f.path), provider);
       // The bubble a past chat's tab drew for this message, if this is that message's send (auto-send below).
       const heldSendId = heldSendIdRef.current;
       heldSendIdRef.current = undefined;

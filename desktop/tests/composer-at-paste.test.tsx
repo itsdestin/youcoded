@@ -160,7 +160,8 @@ describe('a very long paste', () => {
     enter();
     const sendInput = (window as any).claude.session.sendInput as ReturnType<typeof vi.fn>;
     const words = () => (provider === 'native' ? String(send.mock.calls[0]?.[1] ?? '') : sendInput.mock.calls.map((c) => c[1]).join(''));
-    await waitFor(() => expect(words()).toContain('line line line'));
+    // Claude Code's terminal takes one line; the built-in assistant gets the lines as pasted.
+    await waitFor(() => expect(words()).toContain(provider === 'native' ? 'line\nline\nline' : 'line line line'));
     await waitFor(() => expect(words().match(/line/g)).toHaveLength(1001));
     expect(words()).not.toContain(PASTE_PATH);
     if (provider === 'native') expect(send.mock.calls[0][2]).toEqual([]);
@@ -193,7 +194,7 @@ describe('a very long paste', () => {
     expect(box()).toHaveValue('summarise');
     await act(async () => { done(PASTE_PATH); });
     enter();
-    await waitFor(() => expect(send).toHaveBeenCalledWith('p3', expect.stringMatching(/^summarise +line line/), [], expect.anything()));
+    await waitFor(() => expect(send).toHaveBeenCalledWith('p3', expect.stringMatching(/^summarise\s+line\nline/), [], expect.anything()));
   });
 
   it('goes into the box when it cannot be saved: nothing is lost', async () => {
