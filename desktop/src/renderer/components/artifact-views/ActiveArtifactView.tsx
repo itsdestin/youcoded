@@ -487,6 +487,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (res && res.ok) {
       if (typeof res.mtimeMs === 'number') mtimeRef.current = res.mtimeMs;
       clearDraft(draftKey(projectRoot, artifact.id));
+      // WHY now, not at the next render: the watcher's re-read of this very write can land first, would
+      // still see the old text as "unsaved typing over it", and put that old text back on screen.
+      watchRef.current = { ...watchRef.current, dirty: false, content: fileText };
       // The file now IS what was written: whole, not binary, this size. Hand back the facts too, so
       // the next editability check is right.
       if (onDiskRead) {
@@ -541,6 +544,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (res && res.ok) {
       if (typeof res.mtimeMs === 'number') mtimeRef.current = res.mtimeMs;
       setSaveError(null);
+      watchRef.current = { ...watchRef.current, content: next };
       if (onDiskRead) {
         onDiskRead({ ok: true, content: next, binary: false, truncated: false,
                      sizeBytes: new TextEncoder().encode(next).length, mtimeMs: res.mtimeMs });
