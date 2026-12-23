@@ -37,6 +37,7 @@ import {
 } from './accepted-history-capture';
 import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf, InjectedMeta, FloorStop } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
+import { CANCELED_TOOL_TEXT, DECLINED_TOOL_TEXT } from '../../shared/tool-result-words';
 import type { HarnessManifest } from '../../shared/harness-manifest';
 import type { PermissionDecision, PermissionRule } from '../../shared/permission-types';
 import { adminRuleFor } from '../../shared/admin-approval';
@@ -393,8 +394,6 @@ export function describeProviderError(err: any): string {
   // The SDK writes "Cannot connect to API: " and then an empty reason for a refused connection.
   return isUsableMessage(sdkMessage) ? sdkMessage.trim().replace(/:$/, '') : 'The model request failed.';
 }
-// Every tool call needs a result, or the saved history is rejected by providers.
-const CANCELED_TOOL_TEXT = 'Canceled: the user interrupted this action.';
 
 // States that the user took the turn back; inviting a guess kept the model working.
 const DISMISSED_TOOL_TEXT =
@@ -2334,7 +2333,7 @@ export class HarnessSession extends EventEmitter {
       // d.message carries specific copy for a deny that ISN'T a real user decline (e.g. a specialist's
       // outside-the-folder refusal, where no user was asked, must not read as "the user said no"); else the
       // real-decline copy.
-      if (d.behavior !== 'allow') return { text: d.message ?? 'The user declined this action. Ask what they would like instead, or try a different approach.', isError: true };
+      if (d.behavior !== 'allow') return { text: d.message ?? DECLINED_TOOL_TEXT, isError: true };
       // Yes on a website's first-visit card covers that site for the rest of this chat.
       if (call.toolName === 'WebFetch' && typeof subject === 'string') this.approvedSites.add(subject);
       // WHY: only the specific outside-file ask can authorize this memory-only

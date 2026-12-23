@@ -4,7 +4,7 @@ import { useChatDispatch, useChatStore } from '../state/chat-context';
 import { answerPermission } from '../state/phone-actions';
 import PendingAnswerNote from './PendingAnswerNote';
 import { useSpecialistDefinition, useSpecialistRunByChild } from '../hooks/useSpecialists';
-import { TaskConsentBlock } from './SpecialistEnvelope';
+import { TaskConsentBlock, useHireCannotStart } from './SpecialistEnvelope';
 import { AgentStepDetails, LinkedConsentBlock } from './tool-views/LinkedAgentViews';
 import { hasNestedAsk } from '../utils/specialist-cards';
 import { useArtifactSelectorOptional } from '../state/ArtifactContext';
@@ -24,6 +24,7 @@ import { describeChatsearchCall } from '../../shared/chatsearch-refs';
 import { AgyAskDetails, isAgyAsk, isAgyHelperAsk } from './tool-views/AgyAskDetails';
 import { CommandAsk } from './tool-card/CommandAsk';
 import { endedTag } from '../utils/tool-outcome';
+import { notRunKind } from '../../shared/tool-result-words';
 import { appToolDisplay } from '../utils/app-tool-words';
 import { PlanApprovalCard, NativePlanCard } from './PlanApprovalCard';
 import { ExpiredApprovalActions } from './ExpiredApprovalActions';
@@ -139,6 +140,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // the first tool card of any kind, and every card then re-renders on that cache entry (the roster hook is
   // useState + useEffect, so memo does not stop it). Non-hire cards share the empty-cwd entry.
   const hireDefinition = useSpecialistDefinition(hireAgent ? sessionCwd : undefined, hireAgent || undefined);
+  // A hire with no model to run on offers only No; the card above has the button that fixes it.
+  const hireBlocked = useHireCannotStart(!!hireAgent && tool.status === 'awaiting-approval', tool, hireDefinition);
   // A management call (SendMessage, TaskOutput, TaskStop, BashOutput, KillShell) names
   // the helper or command it acts on — look up that one name (a narrow selector; every
   // other card has no target and subscribes to nothing).
@@ -183,6 +186,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   const nothingInside = (tool.status === 'complete' || tool.status === 'failed') && !Object.keys(tool.input ?? {}).length
     && !tool.response && !tool.error && !tool.structuredPatch && !tool.subagentSegments?.length
     && !tool.specialistRun && !tool.specialistReport && !tool.shellRun && !tool.ccBackground;
+  // Stopped or refused by the person: grey, with why in a tag, never the failed mark.
+  const notRun = runIcon === null && tool.status === 'failed' ? notRunKind(tool.error) : null;
   const staticHeader = isCompactSkill || !!ask || nothingInside;
   // Same helper the header label and the body use, so all three agree.
   const isChatsearch = !!describeChatsearchCall(tool);
@@ -222,7 +227,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         )
       )}
       {runIcon === null && tool.status === 'failed' && (
-        <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
+        notRun ? <StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /> : <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
       )}
       {/* P-18: a real 1px divider instead of a typed "|" — takes the theme's
           edge colour and is silent to screen readers. */}
@@ -242,6 +247,9 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       )}
       {(runIcon === 'stopped' || runIcon === 'ended') && endedTag(ccBg) && (
         <span className="text-4xs uppercase tracking-wide text-fg-muted shrink-0">{endedTag(ccBg)}</span>
+      )}
+      {notRun && (
+        <span className="text-4xs uppercase tracking-wide text-fg-muted shrink-0">{notRun === 'refused' ? 'you said no' : 'stopped'}</span>
       )}
       {!staticHeader && (
         <span data-testid="tool-card-chevron" className="shrink-0 inline-flex">
@@ -400,6 +408,9 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             // unresolved: never shown-then-hidden, since the width being asked for is unknown.
             site={tool.toolName === 'WebFetch' ? siteKeyFor((tool.input as any)?.url) : undefined}
             floorStop={tool.floorStop}
+            blocked={hireBlocked}
+            // CommandAsk or the opened body already shows the whole command above these buttons.
+            commandShownAbove
             // `tool.floorStop`: a floor (protected-folder removal, secret file)
             // forced this ask below every rule, so a grant could never skip it.
             suppressAlwaysAllow={!!ask?.noAlways || tool.toolName === 'max_steps' || tool.toolName === 'doom_loop' || tool.external === true

@@ -273,3 +273,11 @@ describe('Ask-mode card forced by a floor', () => {
     expect(screen.getByText('Full auto still stops here — this could read a file that holds passwords or keys.')).toBeTruthy();
   });
 });
+
+describe('an admin command is printed once', () => {
+  it('the safety stop does not repeat the command the card already shows', () => {
+    renderCard(stopTool({ input: { command: 'sudo apt-get update' }, floorStop: 'admin' }));
+    expect(screen.getByText('Stopped before an admin command')).toBeTruthy();
+    expect(screen.getAllByText('sudo apt-get update')).toHaveLength(1);
+  });
+});

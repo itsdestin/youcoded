@@ -31,6 +31,25 @@ export function TaskConsentBlock({ tool, sessionId }: { tool: ToolCallState; ses
   );
 }
 
+type Tiers = DelegatedModelsView | null;
+
+// Same order as the harness (resolveRequestedModel): the call's model, else the file's, else Budget.
+function requestedModel(input: Record<string, unknown>, definition?: SpecialistDefinitionView): string {
+  return asString(input.model) || (definition ? definition.modelPreference ?? 'budget' : '');
+}
+
+/** An unset tier with nothing to fall back on for this provider: a Yes would only fail. */
+function cannotStart(requested: string, tiers: Tiers, automaticModels?: ToolCallState['automaticModels']): boolean {
+  return (requested === 'budget' || requested === 'frontier')
+    && !!tiers && !tiers[requested] && !!automaticModels && !automaticModels[requested];
+}
+
+/** For the buttons under a hire card. `hire` is false for every other card, which then reads nothing. */
+export function useHireCannotStart(hire: boolean, tool: ToolCallState, definition?: SpecialistDefinitionView): boolean {
+  const [tiers] = useDelegatedModels(hire);
+  return hire && cannotStart(requestedModel(tool.input, definition), tiers, tool.automaticModels);
+}
+
 /** Last path segment, either separator. */
 function fileName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -108,12 +127,8 @@ export function SpecialistEnvelope({ input, definition, targetTitle, targetRunni
           : <>Can edit files without asking again{tools.length > 0 ? <>, using {tools.join(', ')}</> : null}. Cannot run commands.</>)
       : null;
 
-  // Same order as the harness (resolveRequestedModel): the call's model, else the file's, else Budget.
-  const requested = asString(input.model) || (definition ? definition.modelPreference ?? 'budget' : '');
-
-  // An unset tier with nothing to fall back on for this provider.
-  const willNotStart = (requested === 'budget' || requested === 'frontier')
-    && !!tiers && !tiers[requested] && !!automaticModels && !automaticModels[requested];
+  const requested = requestedModel(input, definition);
+  const willNotStart = cannotStart(requested, tiers, automaticModels);
 
   // Amber: instructions YouCoded didn't write. Built-ins get none.
   const trust = !definition || definition.source === 'builtin'

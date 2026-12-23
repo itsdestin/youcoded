@@ -3,6 +3,7 @@ import { Button, StatusStrip } from './ui';
 
 export const SPECIALIST_SETTINGS_EVENT = 'youcoded:open-specialist-settings';
 export const SPECIALIST_DEFAULTS_CHANGED_EVENT = 'youcoded:specialist-defaults-changed';
+// Destin's wording (specialist-safe-defaults S-2); the Specialists explainer says where it holds.
 export const AUTOMATIC_SPECIALIST_MODEL_COPY = 'No Selection – Model will be chosen automatically';
 const SPECIALIST_MODEL_UNAVAILABLE_PREFIX = 'SPECIALIST_MODEL_UNAVAILABLE:';
 // Only the most recent card that opened Settings owns the next successful save.

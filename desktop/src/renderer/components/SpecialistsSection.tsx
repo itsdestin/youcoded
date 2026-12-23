@@ -35,7 +35,7 @@ export const SPECIALISTS_EXPLAINER_SECTIONS: ExplainerSection[] = [
   {
     heading: 'The two model choices',
     paragraphs: [
-      'When your assistant hires a specialist it can ask for the Budget model (fast and efficient for searching and reading) or the Frontier model (stronger for code reviews and judgment calls). If one is not set, YouCoded chooses a reviewed model that matches the conversation’s provider.',
+      'When your assistant hires a specialist it can ask for the Budget model (fast and efficient for searching and reading) or the Frontier model (stronger for code reviews and judgment calls). If one is not set, YouCoded chooses a reviewed model in ChatGPT and OpenRouter chats. With any other provider, the specialist will not start until you choose one here.',
       'A model you choose here overrides the automatic choice for every provider. If the reviewed model is unavailable, the specialist does not start and its card brings you back here. The assistant may name a specific model only when you ask it to.',
     ],
   },

@@ -7,6 +7,7 @@ import { useOnRemoteReconnect } from './useOnRemoteReconnect';
 import { needsUserAnswer } from '../utils/specialist-cards';
 import type { RunningWorkItem } from '../../shared/running-work';
 import { liveReport, specialistFacts } from '../state/native-run-facts';
+import { notRunKind } from '../../shared/tool-result-words';
 
 // Narrow selectors over the chat store for the two reads that cross Task cards (a `task_id`
 // call naming another card's child; the status chip counting every child). Both return stable
@@ -123,7 +124,8 @@ export function ccRunFromCard(
   const bg = tool.status === 'complete' ? tool.ccBackground?.status : undefined;
   const status: SpecialistRunView['status'] =
     tool.status === 'running' ? 'running'
-      : tool.status === 'failed' ? 'failed'
+      // Stopped or refused by the person is not a failure.
+      : tool.status === 'failed' ? (notRunKind(tool.error) ? 'interrupted' : 'failed')
         : bg === 'running' ? 'running'
           : bg === 'failed' ? 'failed'
             : bg === 'stopped' ? 'interrupted'
@@ -405,9 +407,10 @@ export function provenanceWithinGroup(view: SpecialistDefinitionView, folders?: 
   return definedBy(view, folders);
 }
 
-export function useDelegatedModels(): [DelegatedModelsView | null, (next: DelegatedModelsView) => void] {
+export function useDelegatedModels(enabled = true): [DelegatedModelsView | null, (next: DelegatedModelsView) => void] {
   const [tiers, setTiers] = useState<DelegatedModelsView | null>(null);
   useEffect(() => {
+    if (!enabled) return undefined;
     let live = true;
     const load = async () => {
       try {
@@ -420,6 +423,6 @@ export function useDelegatedModels(): [DelegatedModelsView | null, (next: Delega
     // A hire card stays up while the person chooses a model in Settings.
     window.addEventListener(SPECIALIST_DEFAULTS_CHANGED_EVENT, load);
     return () => { live = false; window.removeEventListener(SPECIALIST_DEFAULTS_CHANGED_EVENT, load); };
-  }, []);
+  }, [enabled]);
   return [tiers, setTiers];
 }
