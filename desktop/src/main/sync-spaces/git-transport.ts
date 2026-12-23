@@ -176,7 +176,7 @@ export class GitTransport implements SyncTransport {
   private readonly gitDirName: string;
   /** The Mesh's history never leaves the device through git: a push (or a remote at all) is impossible whatever the repository's settings say. */
   private readonly neverPush: boolean;
-  private readonly isSecret: (rel: string) => boolean;
+  private readonly secretsAmong: (rels: string[]) => string[] | Promise<string[]>;
   /** Files that are still being written (the mesh project files carrier fills this in): they are left out of THIS commit and picked up by a later one. Default: none. */
   private readonly holdBack?: () => string[] | Promise<string[]>;
   /** Mesh project files only: a TRACKED file that grows past the size limit is recorded as leaving sync (a deletion in the history, the file stays on this device) instead of silently keeping its last smaller version in the history, which the other devices would present as current for ever. The GitHub path leaves this off. */
@@ -198,11 +198,11 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean }; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[] }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; secretsAmong?: (rels: string[]) => string[] | Promise<string[]>; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean }; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[] }) {
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
-    this.isSecret = opts.isSecret ?? isNeverSyncPath;
+    this.secretsAmong = opts.secretsAmong ?? ((rels) => rels.filter(isNeverSyncPath));
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
     this.holdBack = opts.holdBack;
@@ -922,7 +922,7 @@ export class GitTransport implements SyncTransport {
     }
     const staged = await this.git(space, ['diff', '--cached', '--name-only', '-z', '--no-renames']);
     this.assertLocalOk(space, 'diff', staged);
-    const secret = staged.stdout.split('\0').filter((rel) => rel && this.isSecret(rel));
+    const secret = await this.secretsAmong(staged.stdout.split('\0').filter(Boolean));
     if (secret.length) {
       const reset = await this.git(space, ['reset', '-q', '--', ...secret]);
       // Not lock-benign: a lost race here would let the secret into the commit.

@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES } from '../../sync-spaces/guards';
 import { CarrierGit } from './git-run';
+import { keynotesOnDisk } from './keynote';
 import { cannotTravel, neverSyncRule, scanTree, type Issue, type TreeEntry } from './inbound';
 import type { Stay } from './fetch-wire';
 
@@ -31,7 +32,7 @@ export async function surveyFolder(root: string, o: { workDir: string; signal?: 
     const git = new CarrierGit({ gitDir: gd, cwd: o.workDir, timeoutMs: budget });
     await git.run(['init', '--bare', '-q']);
     await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
-    await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), DEFAULT_IGNORES.join('\n') + '\n');
+    await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), [...DEFAULT_IGNORES, '!*.key'].join('\n') + '\n');   // (which "*.key" is a secret is decided below, keynote.ts)
     const listed = await git.bytes(['ls-files', '--others', '--exclude-standard', '-z'], { workTree: root, signal: o.signal, ok: true, timeoutMs: budget });
     if (o.signal?.aborted) throw new Error('stopped');
     // a failed or cut-short listing is "too large to look at", never "nothing there"
@@ -47,7 +48,7 @@ export async function surveyFolder(root: string, o: { workDir: string; signal?: 
       // a link, or a folder that is a repository of its own, is left out of what travels (the snapshot's rule): neither counts nor stops the copy
       if (!st.isFile() || cannotTravel(rel)) continue;   // the snapshot leaves these out too
       // secrets never leave the folder; files over the cap stay behind too (staging unstages them): neither is part of the tree that is checked
-      if (neverSyncRule(rel)) { staysTotal++; if (stays.length < keep) stays.push({ path: rel, why: 'never-sync' }); continue; }
+      if (neverSyncRule(rel, await keynotesOnDisk(root, [rel]))) { staysTotal++; if (stays.length < keep) stays.push({ path: rel, why: 'never-sync' }); continue; }
       if (st.size > MAX_SYNC_FILE_BYTES) { staysTotal++; if (stays.length < keep) stays.push({ path: rel, why: 'over-cap' }); continue; }
       entries.push({ mode: (st.mode & 0o111) !== 0 ? '100755' : '100644', type: 'blob', oid: '', size: st.size, path: rel });
       files++; bytes += st.size;

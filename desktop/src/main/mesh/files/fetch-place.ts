@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { DEFAULT_IGNORED_DIR_NAMES, MAX_SYNC_FILE_BYTES, validateSyncName } from '../../sync-spaces/guards';
 import { foldComponent, neverSyncRule } from './inbound';
+import { keynoteOnDisk, keynotesOnDisk } from './keynote';
 import type { Stay } from './fetch-wire';
 
 const FALLBACK_FOLDER = 'YouCoded Projects';
@@ -108,9 +109,11 @@ export async function findStays(root: string, o: { oversize: string[]; /** also 
       if (e.isDirectory()) {
         if (e.name === '.youcoded') continue;                        // this app's own folder: not the person's
         if (DEFAULT_IGNORED_DIR_NAMES.has(e.name)) { add({ path: r, why: 'generated' }); continue; }
+        // a folder named like a key file travels only when it is a Keynote presentation
+        if (/\.key$/i.test(e.name) && !(await keynoteOnDisk(path.join(root, r)))) { add({ path: r, why: 'never-sync' }); continue; }
         queue.push(r);
       } else if (e.isFile()) {
-        if (neverSyncRule(r)) add({ path: r, why: 'never-sync' });
+        if (neverSyncRule(r, await keynotesOnDisk(root, [r]))) add({ path: r, why: 'never-sync' });
         else if (o.count) {
           const size = await fs.promises.stat(path.join(root, r)).then((st) => st.size, () => -1 /* benign: it vanished while looking */);
           if (size > (o.maxFileBytes ?? MAX_SYNC_FILE_BYTES)) add({ path: r, why: 'over-cap' }); else if (size >= 0) { files++; bytes += size; }

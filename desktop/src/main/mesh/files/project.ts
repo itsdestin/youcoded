@@ -35,6 +35,7 @@ import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, oldGitFlush, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
 import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
+import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
@@ -230,12 +231,36 @@ export class MeshProject {
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
-    this.inner = o.gitTransport ?? new GitTransport({ moreConfig: oldGitFlush, commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
-      ...(o.projectId === PERSONAL_FILES_ID ? { extraIgnores: personalExcludeLines() } : {}) });
+    this.inner = o.gitTransport ?? new GitTransport({ moreConfig: oldGitFlush, commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
+      // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
+      extraIgnores: ['!*.key', ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
   }
 
   /** WHY by the project's id and not an option: every way a project is started (first share, restart, repair) must keep the same things out. */
   private get keepOut(): ((rel: string) => boolean) | undefined { return this.o.projectId === PERSONAL_FILES_ID ? isAppPersonalPath : undefined; }
+  private async secretsStaged(rels: string[]): Promise<string[]> {
+    // WHY the saved version answers for what is gone: the removal of a presentation must travel like any other
+    const keynotes = await keynotesOnDisk(this.root, rels, async (k) => {
+      const saved = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', 'HEAD', '--', k], { ok: true })).out);
+      return (await this.keynoteBlobs(saved, this.sgit)).size > 0 || saved.some((e) => KEYNOTE_MARKS.includes(e.path.slice(k.length + 1).split('/')[0]));
+    });
+    return rels.filter((rel) => neverSyncRule(rel, keynotes) !== null || this.keepOut?.(rel) === true);
+  }
+  private readonly keynoteSeen = new Map<string, boolean>();
+  private async keynoteBlobs(entries: readonly TreeEntry[], git: CarrierGit): Promise<Set<string>> {
+    const found = new Set<string>();
+    for (const e of entries) {
+      if (e.type !== 'blob' || !/\.key$/i.test(e.path)) continue;
+      let is = this.keynoteSeen.get(e.oid);
+      if (is === undefined) {
+        // (over the cap it is refused whatever it is)
+        is = (e.size ?? 0) <= (this.o.maxFileBytes ?? MAX_SYNC_FILE_BYTES) && isKeynoteBytes((await git.bytes(['cat-file', 'blob', e.oid])).out);
+        this.keynoteSeen.set(e.oid, is);
+      }
+      if (is) found.add(e.oid);
+    }
+    return found;
+  }
   private scanOptions(): ScanOptions { return { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames, windowsNames: this.windowsNames, keepOut: this.keepOut }; }
   private get windowsNames(): boolean { return this.o.windowsNames ?? process.platform === 'win32'; }
   /** Never create, change or remove this path in the folder. WHY by name too, not only the scan of the new version: a DELETION is not in it, and on Windows "notes." would reach the file "notes". */
@@ -492,7 +517,7 @@ export class MeshProject {
 
   /** A file that does not sync (a secret, or ignored) exists nowhere else: it is never moved or replaced. */
   private async keptOnlyHere(rel: string): Promise<boolean> {
-    if (neverSyncRule(rel) !== null || this.keepOut?.(rel)) return true;
+    if (neverSyncRule(rel, await keynotesOnDisk(this.root, [rel])) !== null || this.keepOut?.(rel)) return true;
     // WHY the variable off: check-ignore refuses to run with literal pathspecs. `./` keeps a name starting with ":" a name. Anything but a clear "not ignored" (1) protects the file.
     return (await this.sgit.run(['check-ignore', '-q', '--no-index', '--', `./${rel}`], { workTree: this.root, ok: true, env: { GIT_LITERAL_PATHSPECS: '0' } })).code !== 1;
   }
@@ -674,7 +699,8 @@ export class MeshProject {
 
   private async scanOf(commit: string, git: CarrierGit): Promise<Scan> {
     const out = (await git.run(['ls-tree', '-r', '-l', '-z', commit])).out;
-    return scanTree(parseLsTree(out), { ...this.scanOptions(), setAside: new Set(this.state.aside) });
+    const entries = parseLsTree(out);
+    return scanTree(entries, { ...this.scanOptions(), setAside: new Set(this.state.aside), keynoteBlobs: await this.keynoteBlobs(entries, git) });
   }
   private async ownScanOf(commit: string): Promise<Scan> {
     await this.loadState();   // WHY: which of two same names is set aside is remembered there
@@ -800,7 +826,7 @@ export class MeshProject {
     for (const p of was) had.delete(p);
     const next = await list(to);
     const arriving = next.map((e) => e.path).filter((p) => !had.has(p));
-    const aside = scanTree(next, { ...this.scanOptions(), setAside: new Set(had.size ? [...was, ...arriving] : was) }).aside;
+    const aside = scanTree(next, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(next, this.sgit), setAside: new Set(had.size ? [...was, ...arriving] : was) }).aside;
     this.state.asideWas = was; this.state.aside = aside;
     if (was.length || aside.length) { this.ownScan.clear(); await this.saveState(); }
   }
@@ -1597,7 +1623,7 @@ export class MeshProject {
       const head = await this.head();
       if (!head) return { head: null, count: 0, files: 0, bytes: 0, historyBytes: 0, dropped: [], oversize: snap.oversize, issues: [] };
       const entries = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', head], { signal })).out);
-      const scan = scanTree(entries, this.scanOptions());
+      const scan = scanTree(entries, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(entries, this.sgit) });
       const hidden = hiddenCopies(new Map(entries.map((e) => [e.path, e.oid] as const)));
       const dropped = new Set([...scan.dropped, ...hidden]);
       const travelling = entries.filter((e) => !dropped.has(e.path));
