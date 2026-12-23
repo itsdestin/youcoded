@@ -9,7 +9,7 @@ const WATCHED_EXTS = new Set(['.json', '.svg', '.png', '.jpg', '.jpeg', '.webp',
 
 /** Watches ~/.claude/wecoded-themes/ for changes.
  *  Sends theme:reload to the renderer when a manifest.json or asset changes. */
-export function startThemeWatcher(): () => void {
+export function startThemeWatcher(alsoTell?: (slug: string) => void): () => void {
   // Runs before the app's channels register: a full disk must not leave a window with nothing behind it.
   try { fs.mkdirSync(THEMES_DIR, { recursive: true }); }
   catch (err) { console.warn('[theme-watcher] could not create the themes folder:', err); }
@@ -19,6 +19,8 @@ export function startThemeWatcher(): () => void {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('theme:reload', slug);
     }
+    // Phones and remote browsers have no window here; without this a removed theme stays in their list.
+    alsoTell?.(slug);
   };
 
   // chokidar, not fs.watch: subfolders created at runtime (theme-builder's _preview/) are missed.

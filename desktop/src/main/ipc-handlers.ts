@@ -297,7 +297,7 @@ export function registerIpcHandlers(
   };
 
   // --- Theme file watcher ---
-  const stopThemeWatcher = startThemeWatcher();
+  const stopThemeWatcher = startThemeWatcher((slug) => remoteServer?.broadcast({ type: IPC.THEME_RELOAD, payload: { slug } }));
 
   // The channels are table entries; the theme favourites and window controls act on objects built here.
   bindAppearance(skillProvider.configStore);

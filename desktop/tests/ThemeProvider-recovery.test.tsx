@@ -92,3 +92,15 @@ it('a theme folder removed while the app is open leaves the list, and the look f
   expect(view.result.current.allThemes.some((t) => t.slug === 'mine')).toBe(false);
   expect(view.result.current.theme).not.toBe('mine');
 });
+
+// A phone's readFile answers null for a file it cannot read, where the computer's rejects.
+it('a removed theme leaves the list on a phone too', async () => {
+  installed = ['mine', 'other'];
+  (window as any).claude.theme.readFile = async (slug: string) => (installed.includes(slug) ? theme(slug) : null);
+  storage.set('youcoded-theme', 'mine');
+  const view = await mount();
+  installed = ['mine'];
+  await pushReload('other');
+  await flush();
+  expect(view.result.current.allThemes.some((t) => t.slug === 'other')).toBe(false);
+});

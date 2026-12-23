@@ -569,7 +569,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const claude = (window as any).claude;
     if (!claude?.theme?.onReload) return;
     const cleanup = claude.theme.onReload((slug: string) => {
-      claude.theme.readFile(slug).then((raw: string) => {
+      claude.theme.readFile(slug).then((raw: string | null) => {
+        // A phone answers null where the computer rejects: both mean "could not read it".
+        if (typeof raw !== 'string') throw new Error('theme file could not be read');
         try {
           const theme = validateTheme(JSON.parse(raw));
           const source = (theme as any).source === 'community' ? 'community' as const : 'user' as const;
