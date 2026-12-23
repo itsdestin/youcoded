@@ -5,7 +5,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { EditorFrame, SAVE_RETRY_DELAYS_MS, autosaveDelay, savedGiveUpMessage } from '../../src/renderer/components/office/EditorFrame';
-import { closeDoc, officeDocFor, officeTabsNow, openDoc, resetOfficeStoreForTests, saveStateFor, useOfficeAlerts, useSaveState } from '../../src/renderer/components/office/office-store';
+import { closeDoc, officeDocFor, officeTabsNow, openDoc, resetOfficeStoreForTests, saveStateFor, useOfficeAlerts, useRecoverOffer, useSaveState } from '../../src/renderer/components/office/office-store';
 import type { OfficeBridge, OfficeFile } from '../../src/shared/office-types';
 
 const FILE: OfficeFile = { path: '/home/you/plan.docx', name: 'plan.docx', kind: 'document', folder: 'you', at: '2026-09-28T00:00:00Z' };
@@ -1106,5 +1106,42 @@ describe('a failed Save As or print', () => {
     act(() => markNote(FILE.path, 'All changes saved.'));
     expect(queryByRole('alert')).toBeNull();
     expect(getByRole('status').textContent).toBe('All changes saved.');
+  });
+});
+
+describe('Recover unsaved changes over an editor that was typed in', () => {
+  async function typedThenRecover(invoke: (t: string, cmd: string) => Promise<unknown>) {
+    const bridge = fakeBridge({ invoke: vi.fn(invoke) });
+    const r = await mountWithHandle();
+    const offer = renderHook(() => useRecoverOffer(FILE.path));
+    r.fromEditor({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } });
+    act(() => { void r.handle.current!.answerRecoverOffer(true); });
+    await settle();
+    const asked = () => bridge.invoke.mock.calls.map((c) => (c as unknown[])[1]).filter((c) => c === 'save_file' || c === 'recovery_accept_held');
+    // The typing is saved before the kept changes replace it: nothing is recovered yet.
+    expect(r.saves()).toBe(1);
+    expect(asked()).toEqual([]);
+    r.fromEditor({ yc: 'rpc', id: 2, cmd: 'save_file', args: {} });
+    await settle();
+    await settle();
+    return { ...r, offer, asked };
+  }
+
+  it('saves the typing first, then recovers', async () => {
+    const { asked } = await typedThenRecover(async (_t, cmd) => (cmd === 'recovery_accept_held' ? true : 'ok'));
+    expect(asked()).toEqual(['save_file', 'recovery_accept_held']);
+  });
+
+  it('recovers nothing when the typing cannot be saved, and keeps the offer', async () => {
+    const { asked, offer } = await typedThenRecover(async (_t, cmd) => { if (cmd === 'save_file') throw new Error('The disk is full.'); return 'ok'; });
+    expect(asked()).toEqual(['save_file']);
+    expect(offer.result.current).toBe(true);
+    expect(saveStateFor(FILE.path).phase).toBe('failed');
+  });
+
+  it('keeps the offer when recovering fails, so it can be tried again', async () => {
+    const { offer } = await typedThenRecover(async (_t, cmd) => (cmd === 'recovery_accept_held' ? false : 'ok'));
+    expect(offer.result.current).toBe(true);
+    expect(saveStateFor(FILE.path).note).toBe("Office couldn't recover the unsaved changes.");
   });
 });

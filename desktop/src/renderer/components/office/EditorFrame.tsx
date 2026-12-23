@@ -642,9 +642,16 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (!b || !t) return;
       // Logged, never shown: the offer simply comes back next open.
       if (!recover) { await b.invoke(t, 'recovery_discard_held', {}).catch((cause: unknown) => reportFailure({ what: 'clear the kept changes', cause, where: 'EditorFrame.answerRecoverOffer', show: 'log-only' })); return; }
+      // Typing done since the open is not in the kept changes: save it first (it stays as a version). A failed save
+      // shows its own strip, and the offer stays.
+      if (!(await flushRef.current()).ok) { noteRecoverOffer(file.path, true); return; }
       // The kept edits become this document's journal; reopening the editor replays them.
       const ok = await b.invoke(t, 'recovery_accept_held', {}).catch(() => false);
-      if (ok !== true) { markNote(file.path, "Office couldn't recover the unsaved changes.", { failed: true }); return; }
+      if (ok !== true) {
+        noteRecoverOffer(file.path, true);
+        markNote(file.path, "Office couldn't recover the unsaved changes.", { failed: true });
+        return;
+      }
       discardPending();
       replacedRef.current = true;
       setPhase('starting');
