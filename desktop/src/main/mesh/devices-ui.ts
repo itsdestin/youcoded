@@ -551,9 +551,9 @@ export class MeshDevicesUi {
     try { await svc.resetupProject(project); return { ok: true }; } catch (cause) { reportFailure({ what: 'set up sync again for a project', cause, where: 'mesh.resetupProject' }); return { ok: false, failure: { reason: 'error' } }; }
   }
   /** Turn on sync for the chat's project on this device and fetch it first. Answers a job id at once; the rest arrives as events (boot-hook.ts pushes them to the windows). */
-  async fetchProject(chatId: string): Promise<MeshFetchStartResult> {
+  async fetchProject(chatId: string, existing?: 'combine' | 'apart'): Promise<MeshFetchStartResult> {
     if (!this.#svc.inSet()) return { ok: false, failure: { reason: 'off' } };
-    return this.#svc.fetchProject(chatId);
+    return this.#svc.fetchProject(chatId, existing);
   }
   async cancelFetchProject(job: string): Promise<{ ok: boolean }> { return { ok: this.#svc.cancelFetch(job) }; }
 

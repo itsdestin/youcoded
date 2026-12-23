@@ -1833,6 +1833,7 @@ export class MeshService {
           link: { sendLive: () => false },
         }),
         syncedFolders: () => [...this.#sharedProjects.keys()],
+        joinExisting: async (folder, projectId) => this.joinExisting(projectId, path.resolve(folder)),
         noteProblem: (folder, reason) => { this.heldAt(path.resolve(folder))?.project.noteAttention(reason); this.#tellAttention(); },
         registerSync: async (folder, projectId) => { await this.registerProject({ id: `project:${projectId}`, kind: 'project', root: path.resolve(folder) }, projectId); },
       },
@@ -2013,6 +2014,20 @@ export class MeshService {
     if (!r.ok) throw new Error(`resetup-refused:${r.reason}`);
     return { ok: true };
   }
+  /** The one way two histories that share nothing are combined (set up again, and "same project"): register, then join with no common base. */
+  private async joinExisting(id: string, folder: string): Promise<{ done(): Promise<boolean>; leave(): Promise<void> }> {
+    // the mark is written by the project's own start (for THIS id only; a mark naming another project is refused there)
+    // WHY the old running copy is dropped first: its picture of a lost history (caches, open files) must not be reused; the new start builds a fresh one from the files
+    if (this.heldAt(await realOrResolved(folder))) await this.unshareFolder(folder);
+    // WHY no watcher yet: the project must be told to join unrelated histories before any round can run and refuse a peer's tip as unrelated
+    const p = await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id, { watch: false });
+    await p.rejoinWithoutBase();
+    // WHY asked now (live run 7: the join took minutes): say hello and ask each device for its history, so the exchange starts at once instead of at the next timer
+    await p.hello(); await p.askPeersNow();
+    this.startWatcher(folder);
+    this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.nudge();
+    return { done: () => p.hasJoined(), leave: () => this.unshareFolder(folder) };
+  }
   private async resetupResult(id: string): Promise<ResetupResult> {
     const ids = this.#projectIds;
     if (!ids || !this.#files) return { ok: false, reason: 'not-running' };
@@ -2023,19 +2038,12 @@ export class MeshService {
       const r = await this.lookAt(id, folder);
       if (r === 'missing' || r === 'unreadable') return { ok: false as const, reason: 'folder-not-here' as const };
       if (r === 'other') return { ok: false as const, reason: 'folder-is-another-project' as const };
-      if (r === 'ok') return { ok: false as const, reason: 'not-needed' as const };
+      const running = r === 'ok' ? this.heldAt(await realOrResolved(folder))?.project : undefined;
+      // WHY a healthy folder can still need this: its history and another device's share nothing, and the person has answered "same project"
+      if (r === 'ok' && !(running && (await running.hasDiverged()))) return { ok: false as const, reason: 'not-needed' as const };
       try {
-        // the mark is written by the project's own start (for THIS id only; a mark naming another project was refused above)
-        // WHY no watcher yet: the project must be told to join unrelated histories before any round can run and refuse a peer's tip as unrelated
-        // WHY the old running copy is dropped first: its picture of the lost history (caches, open files) must not be reused; the new start builds a fresh one from the files
-        if (this.heldAt(await realOrResolved(folder))) await this.unshareFolder(folder);
-        const p = await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id, { watch: false });
-        await p.rejoinWithoutBase();
-        // WHY asked now (live run 7: the join took minutes): say hello with the new history and ask each device for its own, so the exchange starts at once instead of at the next timer
-        await p.hello(); await p.askPeersNow();
-        this.#absent.delete(id); p.clearAttention('project-root-gone'); this.#tellAttention();
-        this.startWatcher(folder);
-        this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.nudge();
+        await this.joinExisting(id, folder);
+        this.#absent.delete(id); this.heldAt(await realOrResolved(folder))?.project.clearAttention('project-root-gone'); this.#tellAttention();
         return { ok: true as const };
       } catch (cause) {
         reportFailure({ what: 'set a project up again after its history was lost', cause, where: 'mesh.service', scope: id });
@@ -2299,9 +2307,9 @@ export class MeshService {
     return f.facts(chat);
   }
   /** Turn on sync for the chat's project on this device and fetch it first. Returns a job id now; progress, done and failed arrive through `onFetchEvent`. */
-  async fetchProject(chat: string): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
+  async fetchProject(chat: string, answer?: 'combine' | 'apart'): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
     const f = this.#fetcher; if (!f) return { ok: false, failure: { reason: 'off' } };
-    return f.start(chat);
+    return f.start(chat, answer);
   }
   cancelFetch(job: string): boolean { return this.#fetcher?.cancel(job) ?? false; }
   /** The copies going or waiting, each as its latest event; a copy waiting its turn after a restart is shown as waiting with its size. */

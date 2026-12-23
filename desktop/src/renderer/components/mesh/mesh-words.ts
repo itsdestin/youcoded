@@ -316,6 +316,7 @@ export const problemWords = {
 /** The sentence for one reason code. */
 export function problemLine(reason: string, deviceName?: string): string {
   const P = problemWords;
+  if (reason === 'diverged') return sameProjectWords.diverged;
   if (reason === 'file-over-limit') return P.overLimit;
   if (reason === 'update-never-arrived') return deviceName ? P.neverArrivedFrom(deviceName) : P.neverArrived;
   if (reason === 'repair-postponed') return P.repairPostponed;
@@ -588,4 +589,15 @@ export const stuckWords = {
   downloading: 'Downloading messages...',
   failed: 'This device couldn’t start this chat.',
   failedShort: 'Chat failed',
+};
+
+/** "Is this the same project?" (approved, project-copy P-8), asked before a copy lands on a folder that is there, and about two copies that share no history. */
+export const sameProjectWords = {
+  diverged: 'These copies have diverged',
+  title: 'Is this the same project?',
+  has: (name: string, device: string) => `This device already has a project called “${name}”, and so does ${device}.`,
+  combined: 'If they are the same project, they are combined and no file is replaced.',
+  apart: (name: string, device: string) => `If not, the copy from ${device} is kept apart as “${name} (from ${device})”.`,
+  yes: 'Yes, the same project',
+  no: 'No or not sure, keep both',
 };

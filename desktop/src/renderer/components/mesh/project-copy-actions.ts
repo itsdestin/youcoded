@@ -25,7 +25,7 @@ export function earlyRefusal(chat: string, job: string): MeshFetchFailure | null
 }
 
 /** Turn on sync for the chat's project here and start copying it. On success the strip shows at once (the first event follows). */
-export async function startCopy(chat: string | undefined, facts: { name: string; holderName: string | null; needBytes: number } | null): Promise<MeshFetchStartResult> {
+export async function startCopy(chat: string | undefined, facts: { name: string; holderName: string | null; needBytes: number } | null, existing?: 'combine' | 'apart'): Promise<MeshFetchStartResult> {
   const b = mesh();
   if (!b?.fetchProject) return failed('off');
   if (chat && facts) rememberCopyMeta(chat, { name: facts.name, holderName: facts.holderName });
@@ -33,7 +33,7 @@ export async function startCopy(chat: string | undefined, facts: { name: string;
   // WHY a bounded wait (live run 9): a start that never answers must end as the general error, never as a card that closes and a person who waits for nothing
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
-  const asked = b.fetchProject({ chatId: chat ?? '' });
+  const asked = b.fetchProject({ chatId: chat ?? '', ...(existing ? { existing } : {}) });
   // WHY a late success is cancelled (review): after the timeout the person sees the error and may press Try again; a job the engine starts LATE would be a copy no card owns. The engine itself refuses a second start for the same chat as 'busy' (fetcher.ts start), so cancelling the late one is what lets Try again work, and its late events are ignored.
   const giveUp = (late: MeshFetchStartResult): void => { if (late.ok && chat) { abandonCopy(chat, late.job); void Promise.resolve(b.cancelFetchProject?.({ job: late.job })).catch((cause) => console.warn('[project-copy] could not stop a copy that started after the wait ended', cause)); } };
   try { r = await Promise.race([asked, new Promise<MeshFetchStartResult>((res) => { timer = setTimeout(() => { timedOut = true; res(failed('error')); }, START_ANSWER_MS); })]); } catch { return failed('error'); } finally { if (timer) clearTimeout(timer); if (timedOut) asked.then(giveUp, (cause) => console.warn('[project-copy] the start answered with an error after the wait ended', cause)); }

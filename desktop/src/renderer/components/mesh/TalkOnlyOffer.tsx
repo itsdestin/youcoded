@@ -7,6 +7,8 @@
 //     passes; while the other device is mid-reply the strip says the switch waits, and it moves by itself when the reply ends (project-copy-takeover.ts). Only the Resume list (no tab) still takes the chat over first.
 //
 // Parts: `TalkOnlyOffer` / `CopyConfirmCard` only draw (the screens photograph them with made-up facts); `TalkOnlyOfferFlow` owns the calls and tells its caller how it ended.
+import { SameProjectCard } from './SameProjectCard';
+import { sameProjectWords } from './mesh-words';
 import { showWhereItRuns } from './start-failed';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, CARD_LEVEL_2, Dialog, ErrorState, OneJobCard, OneJobText, ProgressBar, Tooltip } from '../ui';
@@ -152,12 +154,12 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   }, [target, continueChat, onClose, onStarted, onFailed]);
 
   // Enable sync and download: start the copy FIRST (its refusals are known at once and show in the card, with nothing else changed), then open the chat the same way "Continue on this device" does
-  const copy = useCallback(async () => {
+  const copy = useCallback(async (existing?: 'combine' | 'apart') => {
     if (!target || facts.kind !== 'ok') return;
     setBusy(true); setError(undefined);
     // WHY the chat id comes from the facts (review M1): a popup opened from a watch strip names only a version
     const chat = facts.facts.chat;
-    const started = await startCopy(chat, facts.facts);
+    const started = await startCopy(chat, facts.facts, existing);
     if (!started.ok) { if (alive.current) { setBusy(false); setError(started.failure); } return; }
     // WHY (live run 9): the holder can refuse right after the engine accepted the job (its refusal can even arrive before the answer to "start"); a refusal already known is shown here, in the card, with its approved sentence, and nothing else is changed (no chat is opened)
     const early = earlyRefusal(chat, started.job);
@@ -196,6 +198,16 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   const reload = useCallback(() => { if (!target) return; setError(undefined); void copyFacts(target).then((r) => { if (alive.current) setFacts(r.ok ? { kind: 'ok', facts: r.facts } : { kind: 'no', failure: r.failure }); }); }, [target]);
   const open = !!target;
   if (signInStop) return <SignInHere missing={signInStop === 'claude-missing'} onClose={() => { setSignInStop(false); onClose(); }} />;
+  if (step === 'confirm' && facts.kind === 'ok' && facts.facts.existing) {
+    const f = error ? copyFailure(error, facts.facts.holderName) : null;
+    // WHY the same question and not the confirmation (P-8): a folder is already there, and only the person knows whether it is the same project
+    return (
+      <Dialog open={open} onClose={onClose} busy={busy} size="panel" title={sameProjectWords.title} screen="chat/project-copy">
+        <SameProjectCard name={facts.facts.name} device={facts.facts.holderName ?? CW.anotherDevice} copying busy={busy} onYes={() => void copy('combine')} onNo={() => void copy('apart')}
+          error={f ? (f.message ? { message: f.message, onRetry: reload } : { title: f.title!, explainer: f.explainer!, onRetry: reload }) : undefined} />
+      </Dialog>
+    );
+  }
   if (step === 'confirm' && facts.kind === 'ok') {
     return (
       <Dialog open={open} onClose={onClose} busy={busy} size="panel" title={CW.confirmTitle} screen="chat/project-copy">

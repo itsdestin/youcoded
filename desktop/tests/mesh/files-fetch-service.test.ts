@@ -94,6 +94,26 @@ describe('copy a chat\'s project through two real services', () => {
     expect(git(folderA, 'log', '--format=%s')).not.toContain('on B');
   });
 
+  it('a folder already where the copy goes, answered "same project": the two are combined, nothing replaced, and sync goes both ways', async () => {
+    folderA = path.join(path.dirname(folderA), `same-proj-${crypto.randomBytes(4).toString('hex')}`);
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'both.txt'), 'from A\n'); fs.writeFileSync(path.join(folderA, 'onlyA.txt'), 'a\n');
+    const { A, B } = await setup();
+    const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+    const first = await settle(B.svc.fetchProjectFacts(CHAT), 'where it would go'); if (!first.ok) throw new Error(first.failure.reason);
+    const dest = first.facts.destination;
+    fs.mkdirSync(dest, { recursive: true }); fs.writeFileSync(path.join(dest, 'both.txt'), 'from B\n'); fs.writeFileSync(path.join(dest, 'onlyB.txt'), 'b\n');
+    const facts = await settle(B.svc.fetchProjectFacts(CHAT), 'the question'); expect(facts.ok && facts.facts.existing).toBe(true);
+    expect((await settle(B.svc.fetchProject(CHAT, 'combine'), 'the answer')).ok).toBe(true);
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the combining ends', 120_000);
+    expect(events.find((e) => e.type === 'failed')).toBeUndefined();
+    const both = (root: string): string[] => fs.readdirSync(root).filter((f) => f.startsWith('both')).map((f) => fs.readFileSync(path.join(root, f), 'utf8')).sort();
+    for (const root of [dest, folderA]) {
+      await live(() => fs.existsSync(path.join(root, 'onlyA.txt')) && fs.existsSync(path.join(root, 'onlyB.txt')) && both(root).length === 2, `both devices have everything (${root === dest ? 'B' : 'A'})`);
+      expect(both(root)).toEqual(['from A\n', 'from B\n']);
+    }
+    expect(B.svc.projectShared(dest)).toBe(true); expect(await B.svc.localProjectFolder(folderA)).toBe(dest);
+  });
+
   it('is unavailable (holder-offline) while the only device that has the project is off', async () => {
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'x');
     const { A, B } = await setup(); await A.svc.shareFolder(folderA);

@@ -29,6 +29,9 @@ describe('the copy channels', () => {
     setActiveMeshUi({ fetchProject, fetchProjectFacts, cancelFetchProject } as never);
     await ch('mesh:fetch-project').handler({ chatId: 5 } as never, {} as never); await ch('mesh:fetch-project-facts').handler({ chatId: 'c1' } as never, {} as never); await ch('mesh:fetch-project-cancel').handler({ job: 7 } as never, {} as never);
     expect(fetchProject).toHaveBeenCalledWith(''); expect(fetchProjectFacts).toHaveBeenCalledWith('c1'); expect(cancelFetchProject).toHaveBeenCalledWith('');
+    // the person's answer to "Is this the same project?" is one of two words, or nothing
+    await ch('mesh:fetch-project').handler({ chatId: 'c1', existing: 'combine' } as never, {} as never); await ch('mesh:fetch-project').handler({ chatId: 'c2', existing: 'yes' } as never, {} as never);
+    expect(fetchProject).toHaveBeenCalledWith('c1', 'combine'); expect(fetchProject).toHaveBeenLastCalledWith('c2');
   });
   it('the Devices layer says off when this device is in no set, and otherwise hands over to the service', async () => {
     const off = new MeshDevicesUi({ inSet: () => false } as never);

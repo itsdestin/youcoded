@@ -410,6 +410,7 @@ export class MeshProject {
     this.loaded = true;
     // WHY again here: the list is memory only, but the waiting is saved; after a restart the person must still be told why local work is not being sent
     if (this.state.rejoin && !this.state.rejoined) this.noteAttention('history-rebuilt');
+    for (const sender of Object.keys(this.state.diverged)) this.noteAttention('diverged', undefined, sender.slice(0, 8));
   }
   private async saveState(): Promise<void> { await this.rootStill(); await this.gone(() => writeFileDurable(path.join(this.meshDir, 'state.json'), Buffer.from(JSON.stringify(this.state)), 0o600, true)); }
 
@@ -1227,7 +1228,8 @@ export class MeshProject {
         await this.mgit.run(['update-ref', '-d', ref]); await this.sgit.run(['update-ref', '-d', `refs/remotes/mesh/${sender}/${tip}`], { ok: true });
         continue;
       }
-      if (this.state.diverged[sender] || this.state.refused[tip]) continue;
+      // WHY only THAT tip: when the person answers "same project" on the other device, its next tip has ours inside it and must be taken, or this device would stay diverged for good
+      if (this.state.diverged[sender] === tip || this.state.refused[tip]) continue;
       // 3. the whole tree, in the carrier repository, before anything of it reaches sync.git
       let scan = this.scanCache.get(tip);
       if (!scan) { scan = await this.scanOf(tip, this.mgit); this.scanCache.set(tip, scan); }
@@ -1250,10 +1252,11 @@ export class MeshProject {
       // A device that says it is rebuilding right now is waited for the same way: it takes ours in first, and its next tip is related.
       else if (head && bases.length === 0 && this.waitsForRebuild(sender, tip)) continue;
       else if (head && bases.length === 0) {
-        this.state.diverged[sender] = tip; await this.saveState();
+        this.state.diverged[sender] = tip; await this.saveState(); this.noteAttention('diverged', undefined, sender.slice(0, 8));
         this.emit({ type: 'diverged', project: this.o.projectId, sender: sender.slice(0, 8), tip });
         continue;
       }
+      if (this.state.diverged[sender]) { delete this.state.diverged[sender]; await this.saveState(); if (!Object.keys(this.state.diverged).length) this.clearAttention('diverged'); }
       // WHY no hold for files that execute (owner, 2026-12-11: continuous sync "should literally be the same as enabling the existing sync feature for a project"): they are applied like any other file; the whole-tree scan above still refuses unsafe names and links.
       if (scan.dropped.length && !this.state.noted.includes(tip)) {
         this.state.noted.push(tip); await this.saveState();
@@ -1280,7 +1283,10 @@ export class MeshProject {
   rejoinWithoutBase(): Promise<void> { return this.serial(() => this.rejoinNow()); }
   private async rejoinNow(): Promise<void> { await this.loadState(); this.state.rejoin = true; this.state.rejoined = false; this.state.diverged = {};
     // WHY what we believed about the peers is forgotten: it named OLD heads of ours; with nothing remembered the next round says hello again, so each peer learns our new history and answers with its own
-    this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); this.noteAttention('history-rebuilt'); }
+    this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); this.clearAttention('diverged'); this.noteAttention('history-rebuilt'); }
+  /** After rejoinWithoutBase(): has another device's history been taken in yet? */
+  async hasJoined(): Promise<boolean> { await this.loadState(); return !this.state.rejoin || !!this.state.rejoined; }
+  async hasDiverged(): Promise<boolean> { await this.loadState(); return Object.keys(this.state.diverged).length > 0; }
 
   /** Refusals and divergences, for a screen to show. */
   async status(): Promise<{ refused: Record<string, string>; diverged: Record<string, string>; head: string | null; peers: Record<string, string>; attention: Array<{ reason: string; path?: string; device?: string; at: number }>; leftOut: LeftOut[] }> {
