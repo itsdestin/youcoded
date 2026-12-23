@@ -175,6 +175,15 @@ describe('never a silent overwrite', () => {
     expect(read().equals(edited)).toBe(true);
   });
 
+  it('replaces its own file when the name is close to the system limit', async () => {
+    const c = ctx();
+    const file_path = `${'a'.repeat(236)}.docx`;
+    await call({ file_path, blocks: BLOCKS }, c);
+    const again = await call({ file_path, blocks: BLOCKS }, c);
+    expect(again.text).toMatch(/^Replaced /);
+    expect(fs.readdirSync(dir)).toEqual([file_path]);
+  });
+
   // Read records a PDF's fingerprint for Write's gate; that must not count as "this chat made it".
   it('leaves a PDF the chat only read exactly as it was', async () => {
     fs.writeFileSync(path.join(dir, 'lease.pdf'), 'the signed lease');
