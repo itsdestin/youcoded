@@ -64,7 +64,7 @@ export async function readStoreFileAsync<T = any>(file: string, isShape?: (v: un
 
 // Owner-only copies (some of these files hold keys), one per distinct content. The first is
 // never pruned: it is the one most likely to hold the real data.
-export function keepDamagedCopy(file: string, raw: string | Buffer, dir: string): void {
+export function keepDamagedCopy(file: string, raw: string | Buffer, dir: string, opts: { quiet?: boolean } = {}): void {
   const prefix = `${path.basename(file)}.damaged-`;
   const bytes = Buffer.from(raw);
   fs.mkdirSync(dir, { recursive: true });
@@ -76,7 +76,8 @@ export function keepDamagedCopy(file: string, raw: string | Buffer, dir: string)
     fs.writeFileSync(copy, bytes, { mode: 0o600, flag: 'wx' });
     for (const n of older.slice(1, Math.max(1, older.length + 2 - KEEP_COPIES))) fs.rmSync(path.join(dir, n), { force: true });
   }
-  if (setAside.some((s) => s.copy === copy)) return;
+  // `quiet`: nothing has been replaced yet (the caller says so itself), so the "was reset" notice would be untrue.
+  if (opts.quiet || setAside.some((s) => s.copy === copy)) return;
   noteSetAside(file, copy);
   console.warn(`[store-file] ${file} is damaged; a copy is kept at ${copy}`);
 }

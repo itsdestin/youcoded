@@ -14,7 +14,7 @@
 // label over one card per group. Settings save as you change them, so no Save.
 import React, { useState } from 'react';
 import type { PageSummary } from '../../../shared/pages-types';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, ErrorState, SectionLabel, Tooltip } from '../ui';
+import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Chip, ErrorState, SectionLabel, Tooltip } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import { TrashIcon } from '../project-view/icons';
 import { PageGlyph } from './page-icons';
@@ -108,7 +108,7 @@ function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSumm
           <div className="text-base font-semibold text-fg leading-snug break-words">{page.name}</div>
           <div className="flex items-center gap-1.5 overflow-x-auto scroll-mask-x">
             <Chip>{homeWords(page)}</Chip>
-            <Chip>{list.length === 0 ? 'Reaches nothing outside' : list.length === 1 ? 'Reaches 1 thing' : `Reaches ${list.length} things`}</Chip>
+            {!page.broken && <Chip>{list.length === 0 ? 'Reaches nothing outside' : list.length === 1 ? 'Reaches 1 thing' : `Reaches ${list.length} things`}</Chip>}
           </div>
           {page.description && <div className="text-xs text-fg-muted leading-relaxed">{page.description}</div>}
         </div>
@@ -122,10 +122,19 @@ function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSumm
       )}
       </div>
 
+      {/* WHY not for a page whose page.json is damaged: what it asks for is unknown, so "reaches nothing" would be
+          invented, and there is nothing sound to share. */}
+      {!page.broken && <>
       <section className="flex flex-col gap-2">
         <SectionLabel>What it can reach</SectionLabel>
         <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-2`}>
-          {list.length === 0 && <div className="text-xs text-fg-muted">This page reaches nothing outside itself.</div>}
+          {/* WHY: a misspelled line in page.json was dropped in silence and the page "reached nothing". */}
+          {!!page.unreadLines && (
+            <Callout tone="warning" compact>
+              {page.unreadLines === 1 ? 'One permission line' : `${page.unreadLines} permission lines`} in page.json {page.unreadLines === 1 ? 'wasn’t' : 'weren’t'} understood, so {page.unreadLines === 1 ? 'it is' : 'they are'} off. Ask your assistant to fix {page.unreadLines === 1 ? 'it' : 'them'}.
+            </Callout>
+          )}
+          {list.length === 0 && !page.unreadLines && <div className="text-xs text-fg-muted">This page reaches nothing outside itself.</div>}
           {list.map((c) => <ReachRow key={c.id} page={page} c={c} onConnect={onConnect} />)}
           <CombinedRisk connections={all} openSites={sites} />
           {list.length > 0 && (
@@ -162,6 +171,11 @@ function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSumm
       </section>
 
       <div ref={shareTop}>{drawnSharing ?? sharing}</div>
+      </>}
+      {/* Where the entries live, said plainly: it is what a private page is judged by. */}
+      <div className="text-xs text-fg-muted leading-relaxed" data-page-entries-kept>
+        What this page saves is kept in its folder on your computer. Sync and backup copy it too, if you use them.
+      </div>
       <PageNotesSetting pageId={page.id} />
       {drawnNotes}
       <PageAutomations pageId={page.id} onOpen={onConnect} />
@@ -234,7 +248,7 @@ function DeletePage({ page }: { page: PageSummary }) {
     {problem && <ErrorState variant="inline" message="This page could not be deleted." details={problem} onRetry={() => { void remove(); }} />}
     <FootConfirm label="Delete page" confirmLabel="Delete" onConfirm={() => { void remove(); }} defaultAsking={photoView() === 'delete'}
       onAskingChange={() => setProblem(null)}>
-      <div>Delete &ldquo;{page.name}&rdquo;? The page and its earlier versions are removed. Its chats stay in Resume. This can&rsquo;t be undone.</div>
+      <div>Delete &ldquo;{page.name}&rdquo;? The page, everything you saved in it and its earlier versions are removed. Its chats stay in Resume. This can&rsquo;t be undone.</div>
       {mine.length > 0 && (
         <div className="mt-2 flex flex-col gap-1.5" data-page-delete-automations>
           <div className="text-fg-2">Its automations</div>

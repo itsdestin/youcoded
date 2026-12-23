@@ -13,7 +13,13 @@ import type { PageAssistantChat, PageSummary } from '../../../shared/pages-types
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
 import { runLeaseTakeoverGate } from '../../state/resume-lease-gate';
-import { defaultRuntime, loadLastBinding } from '../RuntimeBinding';
+import { defaultRuntime, loadLastBinding, type Binding, type Runtime } from '../RuntimeBinding';
+import { startingModel } from '../NewSessionForm';
+import { claudeStatusNow, type CatalogRow, type ProviderRow } from '../model/availability';
+import type { ModelChoice } from '../model/ModelPicker';
+import { claudeUnavailableReason } from '../../../shared/claude-account-types';
+import { getCapabilities } from '../../platform';
+import { networkOnlineNow } from '../../hooks/useNetworkOnline';
 import { pagesBridge as bridge } from './pages-bridge';
 
 export type PageAssistantStatus = 'idle' | 'starting' | 'ready' | 'failed';
@@ -21,6 +27,40 @@ export type PageAssistantStatus = 'idle' | 'starting' | 'ready' | 'failed';
 const HELD_ELSEWHERE = 'This chat is open on another device. Start a new chat here, or close it there first.';
 const NO_MODEL = 'Choose a model in Assistant settings first: new chats use the one you picked last.';
 const START_FAILED = 'The chat could not be started.';
+const CLAUDE_CANNOT: Record<string, string> = {
+  'Claude Code not installed': 'Claude Code isn’t installed. Install it, or choose another model in Assistant settings.',
+  'Needs a computer': 'Claude Code needs a computer. Choose another model in Assistant settings.',
+  'Sign in to use': 'Claude Code isn’t signed in. Sign in, or choose another model in Assistant settings.',
+};
+
+type StartChoice = { runtime: Runtime; model?: string; binding: Binding | null } | { refused: string };
+
+/** The model the new-chat form would open on: the saved default, else the runtime default; and where that is Claude
+ *  and Claude cannot answer, another model that can. A model the person named is never swapped.
+ *  WHY: a page chat read neither, so it opened Claude Code's terminal set-up for someone who had chosen another model. */
+async function startChoice(defaults: { model?: string; startModel?: ModelChoice } | null | undefined): Promise<StartChoice> {
+  const named = defaults?.startModel;
+  if (named?.runtime === 'antigravity') return { runtime: 'antigravity', model: named.modelId, binding: null };
+  if (named?.runtime === 'native') return { runtime: 'native', binding: { providerId: named.providerId, modelId: named.modelId } };
+  const runtime = named ? 'claude' : defaultRuntime();
+  if (runtime === 'antigravity') return { runtime, binding: null };
+  if (runtime !== 'claude') return { runtime, binding: loadLastBinding() };
+  const model = named?.alias ?? defaults?.model;
+  const reason = claudeUnavailableReason(await claudeStatusNow());
+  const online = networkOnlineNow();
+  if (!named && (reason || !online) && getCapabilities().nativeSessions) {
+    try {
+      const [list, catalog] = await Promise.all([window.claude.providers.list(), window.claude.providers.catalog()]);
+      if (Array.isArray(list) && Array.isArray(catalog)) {
+        const providers = (list as ProviderRow[]).filter((p) => online || p.type === 'local-engine');
+        const found = startingModel(providers, catalog as CatalogRow[], loadLastBinding());
+        if (found) return { runtime: 'native', binding: { providerId: found.providerId, modelId: found.id } };
+      }
+    } catch { /* benign: no other model is known, so Claude's own answer below stands */ }
+  }
+  if (reason) return { refused: CLAUDE_CANNOT[reason] ?? reason };
+  return { runtime: 'claude', model, binding: null };
+}
 
 /** The chat each page showed last, for this window's run: reopening a page's chat is instant, with no lookup. */
 const shownChat = new Map<string, string>();
@@ -77,16 +117,18 @@ export function usePageAssistant(page: PageSummary | null) {
     setError(null);
     try {
       const defaults = await window.claude.defaults?.get?.().catch(() => null); // benign: no saved defaults means the built-in defaults are used
-      const runtime = defaultRuntime();
-      const binding = runtime === 'native' ? loadLastBinding() : null;
-      if (runtime === 'native' && !binding) { if (mine === epoch.current) fail(NO_MODEL); return; }
+      const choice = await startChoice(defaults);
+      if (mine !== epoch.current) return;
+      if ('refused' in choice) { fail(choice.refused); return; }
+      const { runtime, binding } = choice;
+      if (runtime === 'native' && !binding) { fail(NO_MODEL); return; }
       const info = await window.claude.session.create(buildSessionCreateArgs({
         name: 'New Session',
         // Main starts a new page chat in the page's project folder whatever is sent here.
         cwd: '',
         runtime,
-        // The saved default model is Claude's; Antigravity has its own names and picks its default.
-        model: runtime === 'claude' ? defaults?.model : undefined,
+        // Claude's alias or Antigravity's own model id; Antigravity with none picks its default.
+        model: choice.model,
         // No switch here, so it asks as usual: the Settings unlock only offers the switch (#283).
         skipPermissions: false,
         binding,

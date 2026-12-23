@@ -39,6 +39,15 @@ const SAVE_ATTEMPTS = 3;
 const LIST_CONCURRENCY = 8;
 const isDataEnvelope = (v: unknown): v is Record<string, unknown> => isRecord(v) && 'data' in v;
 const anyShape = () => true;
+const PAGE_DATA_UNREADABLE = 'This page’s saved entries couldn’t be read, so it was not opened. The file has not been changed.';
+const PAGE_JSON_UNREADABLE = 'This page couldn’t be read: its page.json file is damaged.';
+/** data.json does not parse. Never served as "no data": a page given nothing saves over what is there. */
+class DamagedPageData extends Error {}
+/** A folder's real path, so one folder reached two ways is not listed twice. */
+async function realFolder(dir: string): Promise<string> {
+  // benign: a folder that is not there yet compares by its written path
+  return canonicalize(await fs.realpath(dir).catch(() => dir), null);
+}
 /** A file is from a device whose clock may run fast: a stamp this far ahead is not believed. */
 const CLOCK_SLACK_MS = 60_000;
 
@@ -124,7 +133,13 @@ export class PagesStore {
     const homes: Array<{ root: string; home: PageHome; prefix: string }> = [];
     const personal = this.deps.personalRoot();
     if (personal) homes.push({ root: path.join(personal, PAGES_DIR), home: { kind: 'personal' }, prefix: 'personal' });
+    // WHY: the Personal folder becomes a "project" too once a chat has run in it (a page's chat does), and every
+    // personal page was then listed a second time. Leaving it out here also repairs installs where it is indexed.
+    const seenHomes = new Set<string>(personal ? [await realFolder(personal)] : []);
     for (const p of await this.deps.listProjects()) {
+      const real = await realFolder(p.path);
+      if (seenHomes.has(real)) continue;
+      seenHomes.add(real);
       homes.push({ root: path.join(p.path, PAGES_DIR), home: { kind: 'project', path: p.path, name: p.name }, prefix: `project:${p.name}` });
     }
     const ctx = await this.summaryContext();
@@ -157,7 +172,7 @@ export class PagesStore {
       const rows = await mapLimit([...bySlug.values()], LIST_CONCURRENCY, async (same) => {
         for (const loc of same) {
           const r = await this.summarise(loc, ctx);
-          if (r.kind === 'page') return { loc, summary: r.summary };
+          if (r.kind === 'page') { if (r.summary.broken) incomplete = true; return { loc, summary: r.summary }; }
           if (r.kind === 'no-document') { incomplete = true; return null; }
           if (r.partial) incomplete = true;
         }
@@ -201,6 +216,8 @@ export class PagesStore {
     }
     const manifest = await this.readManifest(dir);
     if (!manifest) {
+      const broken = await this.brokenSummary(loc, pinned);
+      if (broken) return { kind: 'page', summary: broken };
       // WHY: a folder holding a page.json or page.html that did not read as a page may be mid-rewrite, not gone.
       const partial = await pathExists(path.join(dir, 'page.json')) || await pathExists(path.join(dir, 'page.html'));
       return { kind: 'not-a-page', partial };
@@ -281,6 +298,7 @@ export class PagesStore {
       updatedAt: new Date(updated).toISOString(),
       htmlStamp: Math.round(htmlStat.mtimeMs),
       ...(connections.length ? { connections } : {}),
+      ...(manifest.unreadLines ? { unreadLines: manifest.unreadLines } : {}),
       // WHY: the first-open card asks for a tick only for a page from elsewhere (main enforces it too: ACK_REQUIRED).
       ...(trust.foreign ? { foreign: true as const } : {}),
       // Sites the person told this page not to ask about (pages-finish step 1).
@@ -298,6 +316,22 @@ export class PagesStore {
         ? { codeChanged: true }
         : {}),
     } };
+  }
+
+  /** A page whose page.json does not parse, listed under the name it can still be read to have. Without this it
+   *  vanished from the library as if deleted. No connections: nothing of it may run. */
+  private async brokenSummary(loc: Located, pinned: Set<string>): Promise<PageSummary | null> {
+    // benign: absent means this is not a page at all
+    const raw = await fs.readFile(path.join(loc.dir, 'page.json'), 'utf8').catch(() => null);
+    // benign: the same; no page.html, no page
+    const htmlStat = raw === null ? null : await fs.stat(path.join(loc.dir, 'page.html')).catch(() => null);
+    if (raw === null || !htmlStat) return null;
+    try { if (isRecord(JSON.parse(raw))) return null; } catch { /* benign: that is what makes it broken */ }
+    const named = /"name"\s*:\s*"([^"\\\n]{1,80})"/.exec(raw)?.[1]?.trim();
+    return {
+      id: loc.id, name: named || loc.slug, description: PAGE_JSON_UNREADABLE, icon: 'page', home: loc.home,
+      pinned: pinned.has(loc.id), updatedAt: htmlStat.mtime.toISOString(), htmlStamp: Math.round(htmlStat.mtimeMs), broken: true,
+    };
   }
 
   /** The permissions that still stand. WHY: for a page from someone else, what was allowed was THAT code, so any change
@@ -330,7 +364,7 @@ export class PagesStore {
 
   /** page.json, with conflict copies folded by their `updatedAt` stamp. Returns
    *  null when there is no readable manifest (then the folder is not a page). */
-  private async readManifest(dir: string): Promise<{ name: string; description: string; icon: PageIcon; customIcon?: import('../../shared/page-custom-icon').PageCustomIcon; connections: PageConnection[]; programFiles: string[] } | null> {
+  private async readManifest(dir: string): Promise<{ name: string; description: string; icon: PageIcon; customIcon?: import('../../shared/page-custom-icon').PageCustomIcon; connections: PageConnection[]; unreadLines: number; programFiles: string[] } | null> {
     await this.foldJsonCopies(dir, 'page.json', 'updatedAt');
     let raw: string;
     try { raw = await fs.readFile(path.join(dir, 'page.json'), 'utf8'); } catch { return null; }
@@ -348,7 +382,10 @@ export class PagesStore {
     // an old page.json with no `connections` still reads as a page.
     // Helper files a program imports (pages sharing, design 2.2a): only plain relative names, never a path out of the folder.
     const programFiles = Array.isArray(o.programFiles) ? o.programFiles.filter((f): f is string => typeof f === 'string' && /^[A-Za-z0-9._\-/]{1,120}$/.test(f) && !f.split('/').some((s) => s === '' || s === '.' || s === '..')) : [];
-    return { name, description, icon, ...(customIcon ? { customIcon } : {}), connections: parseConnections(o.connections), programFiles };
+    const connections = parseConnections(o.connections);
+    // A line the parser dropped is off without a word, so it is counted and said.
+    const unreadLines = o.connections === undefined ? 0 : Array.isArray(o.connections) ? o.connections.length - connections.length : 1;
+    return { name, description, icon, ...(customIcon ? { customIcon } : {}), connections, unreadLines, programFiles };
   }
 
   /** Where a page's approvals are filed. Project pages use the project's canonical path, never its display name. */
@@ -432,10 +469,11 @@ export class PagesStore {
     catch { return { ok: false, failure: { kind: 'unreadable', message: 'The page file could not be read.' } }; }
     if (row.kind !== 'page') return { ok: false, failure: { kind: 'missing', message: 'This page is no longer in your library.' } };
     const summary = row.summary;
+    if (summary.broken) return { ok: false, failure: { kind: 'broken', message: PAGE_JSON_UNREADABLE } };
     let data: unknown;
     // Not "no data": a page given nothing would save over what is there.
     try { data = await this.readData(loc.dir); }
-    catch { return { ok: false, failure: { kind: 'unreadable', message: 'The page’s saved data could not be read.' } }; }
+    catch (e) { return { ok: false, failure: dataFailure(e) }; }
     return { ok: true, page: { ...summary, html, data } };
   }
 
@@ -444,7 +482,7 @@ export class PagesStore {
     const loc = await this.locate(id);
     if (!loc || !await pathExists(path.join(loc.dir, 'page.html'))) return { ok: false, failure: { kind: 'missing', message: 'This page is no longer in your library.' } };
     try { return { ok: true, page: { data: await this.readData(loc.dir) } }; }
-    catch { return { ok: false, failure: { kind: 'unreadable', message: 'The page’s saved data could not be read.' } }; }
+    catch (e) { return { ok: false, failure: dataFailure(e) }; }
   }
 
   private async locate(id: string): Promise<Located | null> {
@@ -462,7 +500,14 @@ export class PagesStore {
     let raw: string;
     try { raw = await fs.readFile(file, 'utf8'); }
     catch (e) { if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return null; throw e; }
-    const value = this.parsePageFile(file, raw, anyShape);
+    if (raw.trim() === '') return null;
+    let value: unknown;
+    try { value = JSON.parse(raw); }
+    catch {
+      // Copied now, in case something else replaces the file before the person decides.
+      keepDamagedCopy(file, raw, this.copyDir(file), { quiet: true });
+      throw new DamagedPageData();
+    }
     return isDataEnvelope(value) ? value.data ?? null : null;
   }
 
@@ -613,6 +658,12 @@ export class PagesStore {
     }
     return out;
   }
+}
+
+function dataFailure(e: unknown): PageLoadFailure {
+  return e instanceof DamagedPageData
+    ? { kind: 'damaged-data', message: PAGE_DATA_UNREADABLE }
+    : { kind: 'unreadable', message: 'The page’s saved data could not be read.' };
 }
 
 function stampOf(text: string | null, field: 'savedAt' | 'updatedAt'): number {
