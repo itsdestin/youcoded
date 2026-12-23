@@ -121,7 +121,7 @@ export class AutomationStore {
   }
   private saveUsage(): void {
     const body = JSON.stringify({ v: 1, usage: this.usage });
-    this.queue(async () => { await fs.mkdir(this.dir(), { recursive: true }); await atomicWrite(this.usageFile(), body); });
+    void this.queue(async () => { await fs.mkdir(this.dir(), { recursive: true }); await atomicWrite(this.usageFile(), body); });
   }
 
   /** Resolves once every change so far is on disk (tests, and a clean quit). */
@@ -145,17 +145,17 @@ export class AutomationStore {
     await this.load();
     this.jobs = this.jobs!.filter((j) => j.id !== id);
     delete this.usage[id];
-    this.saveJobs();
+    void this.saveJobs();
     this.saveUsage();
     if (safeId(id)) {
-      this.queue(async () => {
+      void this.queue(async () => {
         // The Claude sessions first, then the folder that remembers which session each run used.
         await this.hooks.claudeJobDropped?.(id)?.catch(() => {}); // benign: a leftover session file is only disk space
         await fs.rm(this.runsDir(id), { recursive: true, force: true });
       });
       // Its work folder and the two small files a Claude run is started with.
       const work = path.join(this.dir(), 'work');
-      this.queue(async () => {
+      void this.queue(async () => {
         await fs.rm(path.join(work, id), { recursive: true, force: true });
         await fs.rm(path.join(work, `${id}.brief.txt`), { force: true });
         await fs.rm(path.join(work, `${id}.mcp.json`), { force: true });
@@ -173,7 +173,7 @@ export class AutomationStore {
       changed = true;
       return { ...j, links };
     });
-    if (changed) this.saveJobs();
+    if (changed) void this.saveJobs();
   }
 
   // ---- counts ----------------------------------------------------------------------------------------------
@@ -216,7 +216,7 @@ export class AutomationStore {
     this.entry(jobId, run.startedAt).runsToday += 1;
     this.saveUsage();
     this.writeRun(jobId, run);
-    this.queue(() => this.trim(jobId));
+    void this.queue(() => this.trim(jobId));
   }
 
   /** Save a run's newer state (it finished, is waiting, was stopped…). */
@@ -230,7 +230,7 @@ export class AutomationStore {
 
   private writeRun(jobId: string, run: StoredRun): void {
     const body = JSON.stringify(run);
-    this.queue(async () => {
+    void this.queue(async () => {
       await fs.mkdir(this.runsDir(jobId), { recursive: true });
       await atomicWrite(path.join(this.runsDir(jobId), `${run.id}.json`), body);
     });
