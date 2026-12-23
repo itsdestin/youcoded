@@ -71,6 +71,28 @@ describe('reconnecting-ws', () => {
     expect(s.sent).toEqual([JSON.stringify({ type: 'ping' })]);
   });
 
+  // A network change can leave the socket "open" with nothing coming back; only silence shows it.
+  it('drops a socket that stops answering, and keeps one that answers', () => {
+    const { ws } = setup();
+    ws.setDesired(true);
+    const s = FakeWs.instances[0];
+    const terminate = vi.fn(() => s.emit('close', 1006, undefined));
+    (s as any).terminate = terminate;
+    s.open();
+    for (let i = 0; i < 4; i++) { vi.advanceTimersByTime(30_000); s.emit('message', '{"type":"pong"}'); }
+    expect(terminate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(90_000);
+    expect(terminate).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1000);
+    expect(FakeWs.instances.length).toBe(2);
+  });
+
+  it('gives up on a handshake that never finishes', () => {
+    const { ws } = setup();
+    ws.setDesired(true);
+    expect(FakeWs.instances[0].opts.handshakeTimeout).toBe(30_000);
+  });
+
   it('reconnects with capped backoff and resets after a successful open', () => {
     const { ws, hooks } = setup();
     ws.setDesired(true);
