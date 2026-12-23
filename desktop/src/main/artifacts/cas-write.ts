@@ -1,6 +1,6 @@
 import { promises as fs } from 'fs';
 import { basename, dirname, join } from 'path';
-import { atomicWrite } from '../atomic-write';
+import { atomicWrite, tmpStem } from '../atomic-write';
 
 export interface CasResult {
   committed: boolean;
@@ -72,11 +72,16 @@ async function acquireLock(lock: string, maxWaitMs: number = LOCK_MAX_WAIT_MS): 
 // a live write is never swept.
 const STALE_TMP_MS = 60 * 60 * 1000;
 
+/** pid+time name: two processes must not share a tmp file. */
+export function tmpPathFor(target: string): string {
+  return join(dirname(target), `${tmpStem(basename(target))}.${process.pid}.${Date.now()}.tmp`);
+}
+
 /** Never fails the write it precedes. Exported for other writers using the same tmp shape. */
 export async function sweepStaleTmp(dir: string, targetBase: string): Promise<void> {
   try {
     // Only this target's tmp files, never another's or the .lock dirs.
-    const prefix = `${targetBase}.`;
+    const prefix = `${tmpStem(targetBase)}.`;
     const now = Date.now();
     for (const name of await fs.readdir(dir)) {
       if (!name.startsWith(prefix) || !name.endsWith('.tmp')) continue;

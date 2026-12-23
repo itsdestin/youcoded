@@ -12,7 +12,7 @@ import { trackedArtifacts } from './visible-artifacts';
 import { isAbsoluteRecorded } from './write-authorization';
 import { discoverProjectFiles, discoveredFileRecord } from './project-file-discovery';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
-import { readFolders, homeIsAppPrivate, withoutPrivateHome, type SavedFolder } from '../saved-folders';
+import { readSavedList, homeIsAppPrivate, withoutPrivateHome, type SavedFolder } from '../saved-folders';
 import { isRemovedFromLists } from '../folders-service';
 import { getManagedRoots } from '../sync-spaces/service';
 import { listPastSessions } from '../session-browser';
@@ -78,8 +78,10 @@ async function countAllFiles(projectRoot: string): Promise<{ count: number; trun
 }
 
 export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promise<{ ok: true; projects: any[] }> {
-  let saved: SavedFolder[] = readFolders();
-  if (saved.length === 0 && !homeIsAppPrivate()) {
+  let stored: SavedFolder[] | undefined;
+  try { stored = readSavedList(); } catch { /* benign: unreadable right now, so shown as on first use; nothing is written */ }
+  let saved: SavedFolder[] = stored ?? [];
+  if (!stored && !homeIsAppPrivate()) {
     // Same first-use seed as the folder picker.
     saved = [{ path: os.homedir(), nickname: 'Home', addedAt: Date.now() }];
   }

@@ -8,10 +8,12 @@
 import os from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
+import { readTranscriptPage } from '../transcript-page';
+import { previewSessionKey } from '../../shared/chatsearch-refs';
 import { atomicWrite } from '../atomic-write';
-import type { AutomationRun, AutomationSummary } from '../../shared/automation-types';
+import type { AutomationRun, AutomationSummary, AutomationTranscript } from '../../shared/automation-types';
 import { AutomationStore, type StoredAutomation } from './automation-store';
-import { AutomationRunner, type RunEngine, type StartResult } from './automation-runner';
+import { AutomationRunner, RESUME_NOTE_START, type RunEngine, type StartResult } from './automation-runner';
 import { dueSince } from './schedule';
 import { removeClaudeJobSessions, removeClaudeSession } from './automation-sessions';
 import { reportFailure } from '../report-failure';
@@ -33,7 +35,7 @@ const TICK_MS = 30_000;
 
 /** The parts of a saved automation that the app works out itself; a screen can never set them. */
 function stored(job: AutomationSummary): StoredAutomation {
-  const { runsToday: _a, usage: _b, lastRun: _c, waiting: _d, next: _e, ...rest } = job;
+  const { runsToday: _a, usage: _b, lastRun: _c, waiting: _d, next: _e, going: _f, ...rest } = job;
   return rest;
 }
 
@@ -97,6 +99,37 @@ export class AutomationsService {
   async runNow(id: string): Promise<{ jobs: AutomationSummary[]; result: StartResult }> {
     const result = await this.runner.start(id, 'manual');
     return { jobs: await this.list(), result };
+  }
+
+  /** A run's conversation for "Open conversation". The app's own models save it as the run goes; Claude Code's
+   *  is copied beside the run when its session is deleted (claude-engine.ts). */
+  async transcript(id: string, runId: string, before?: number): Promise<AutomationTranscript> {
+    const missing = { ok: false as const, error: 'This run’s conversation wasn’t kept.' };
+    // WHY checked: these two name files on disk and arrive from a screen (a paired phone included).
+    if (![id, runId].every((n) => /^[A-Za-z0-9_-]{1,80}$/.test(n))) return missing;
+    const own = this.transcriptFor(id, runId);
+    const outcome = (await this.store.runs(id)).find((r) => r.id === runId)?.outcome;
+    const going = outcome === 'running' || outcome === 'waiting';
+    for (const [file, format] of [[own, 'native'], [own.replace(/\.jsonl$/, '.claude.jsonl'), 'claude']] as const) {
+      if (!await fs.stat(file).then(() => true, () => false)) continue;
+      // WHY the preview key: the screen files every event under the preview's own name, as for a past chat
+      // (chatsearch-index/transcript-reader.ts); under the run's bare id nothing was drawn.
+      const page = await readTranscriptPage({ jsonlPath: file, sessionId: previewSessionKey(runId), endOffset: before ?? null, format });
+      // The "still preparing" markers would draw cards that never finish.
+      const events = page.events
+        .filter((e) => !(e.type === 'assistant-thinking' && !e.data.text && !e.data.partId))
+        // WHY marked: the "carry on" note after a restart is the app's, and drew as words the person typed.
+        // Marked like any message the app writes into a chat, it draws as a folded "System message" line.
+        .map((e) => (e.type === 'user-message' && e.data.text?.startsWith(RESUME_NOTE_START) ? { ...e, data: { ...e.data, injected: 'automation-resume' } } : e));
+      // WHY: a step the app was closed during never got a result, and would draw as running forever.
+      const answered = new Set(events.filter((e) => e.type === 'tool-result').map((e) => e.data.toolUseId));
+      // While it is still going, only a step from before its last restart is certainly over.
+      const over = going ? events.map((e) => e.type === 'user-message' && e.data.injected === 'automation-resume').lastIndexOf(true) : events.length;
+      const cut = events.slice(0, Math.max(0, over)).flatMap((e) => (e.type === 'tool-use' && e.data.toolUseId && !answered.has(e.data.toolUseId) ? [e.data.toolUseId] : []));
+      return { ok: true, ...page, events, reconcileInterruptedToolIds: cut };
+    }
+    // Claude Code's conversation is copied beside the run only when the run ends.
+    return going ? { ok: false, error: 'This run is still going. Its conversation opens when it finishes.' } : missing;
   }
 
   async answer(id: string, allow: boolean, note?: string, fromNowOn?: boolean): Promise<AutomationSummary[]> {

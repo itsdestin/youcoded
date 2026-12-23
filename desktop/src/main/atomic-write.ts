@@ -1,12 +1,25 @@
 // A reader sees the old whole file or the new whole file, never half.
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
 // A counter as well as the pid: two overlapping writes in one process must not share a temp name.
 // pid keeps the dev instance and the installed app apart.
 let atomicWriteSeq = 0;
+// A temporary file is named after its target, cut short when the two would pass the file system's 255-byte limit.
+const TMP_STEM_MAX_BYTES = 200;
+export function tmpStem(targetBase: string): string {
+  if (Buffer.byteLength(targetBase) <= TMP_STEM_MAX_BYTES) return targetBase;
+  let head = '';
+  for (const char of targetBase) {
+    if (Buffer.byteLength(head + char) > TMP_STEM_MAX_BYTES - 9) break;
+    head += char;
+  }
+  return `${head}~${createHash('sha1').update(targetBase).digest('hex').slice(0, 8)}`;
+}
 // Ends in `.tmp` so the project watcher ignores it: a save must not show a second file.
-const tmpPathFor = (target: string) => `${target}.tmp.${process.pid}.${atomicWriteSeq++}.tmp`;
+const tmpPathFor = (target: string) =>
+  path.join(path.dirname(target), `${tmpStem(path.basename(target))}.tmp.${process.pid}.${atomicWriteSeq++}.tmp`);
 
 // Windows refuses a rename onto a file that another rename or a virus scanner has open at that
 // instant; it succeeds a few milliseconds later.

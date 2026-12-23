@@ -21,7 +21,8 @@ export function speakableFromElement(el: HTMLElement): string {
     if (n.nodeType !== Node.ELEMENT_NODE) return;
     const e = n as HTMLElement;
     // The chip, menus and collapsed tool cards are not prose.
-    if (e.hasAttribute('data-no-read') || e.tagName === 'SCRIPT' || e.tagName === 'STYLE' || e.tagName === 'BUTTON') return;
+    // A file name in a sentence is drawn as a button (FilepathToken) and is still part of the sentence.
+    if (e.hasAttribute('data-no-read') || e.tagName === 'SCRIPT' || e.tagName === 'STYLE' || (e.tagName === 'BUTTON' && !e.hasAttribute('data-prose-file'))) return;
     if (e.tagName === 'PRE') { out.push(`\n${CODE_NOTE}\n`); return; }
     if (e.tagName === 'TABLE') { out.push(`\n${TABLE_NOTE}\n`); return; }
     // A typeset formula would be read glyph by glyph. A short one inside a sentence is just named.
