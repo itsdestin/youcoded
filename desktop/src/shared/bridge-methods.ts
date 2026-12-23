@@ -585,6 +585,7 @@ export function bridgeMethods(wire: BridgeWire) {
     chatsearch: {
       resolve: (shortIds: string[]) => call('chatsearch:resolve', { shortIds }),
       read: (req: Req<'chatsearch:read'>) => call('chatsearch:read', req),
+      search: (query: string) => call('chatsearch:search', { query }),
     },
   };
 }

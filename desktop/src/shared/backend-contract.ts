@@ -804,6 +804,7 @@ export const IPC = {
   ARTIFACTS_WATCH_PROJECT: 'artifacts:watch-project',
   CHATSEARCH_READ: 'chatsearch:read',
   CHATSEARCH_RESOLVE: 'chatsearch:resolve',
+  CHATSEARCH_SEARCH: 'chatsearch:search',
   DOC_COMMENTS_ADD: 'docComments:add',
   DOC_COMMENTS_CHANGED: 'docComments:changed',
   DOC_COMMENTS_DELETE: 'docComments:delete',

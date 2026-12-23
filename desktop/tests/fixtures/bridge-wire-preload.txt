@@ -269,6 +269,9 @@ chatsearch.read#2 | invoke chatsearch:read {"sessionId":"s","id":"i","toEnd":tru
 chatsearch.resolve#0 | invoke chatsearch:resolve {"shortIds":"<undefined>"} | = | = | =
 chatsearch.resolve#1 | invoke chatsearch:resolve {"shortIds":"s0"} | = | = | =
 chatsearch.resolve#2 | invoke chatsearch:resolve {"shortIds":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+chatsearch.search#0 | invoke chatsearch:search {"query":"<undefined>"} | = | = | =
+chatsearch.search#1 | invoke chatsearch:search {"query":"s0"} | = | = | =
+chatsearch.search#2 | invoke chatsearch:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 claudeCode.cancelSignIn | invoke claude-code:cancel-sign-in  | = | = | =
 claudeCode.install | invoke claude-code:install  | = | = | =
 claudeCode.signIn | invoke claude-code:sign-in  | = | = | =

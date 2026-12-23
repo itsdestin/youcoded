@@ -258,6 +258,9 @@ chatsearch.read#2 | chatsearch:read {"sessionId":"s","id":"i","toEnd":true,"raw"
 chatsearch.resolve#0 | chatsearch:resolve {} wait 30000 | = | = | reject unsupported
 chatsearch.resolve#1 | chatsearch:resolve {"shortIds":"s0"} wait 30000 | = | = | reject unsupported
 chatsearch.resolve#2 | chatsearch:resolve {"shortIds":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+chatsearch.search#0 | chatsearch:search {} wait 30000 | = | = | reject unsupported
+chatsearch.search#1 | chatsearch:search {"query":"s0"} wait 30000 | = | = | reject unsupported
+chatsearch.search#2 | chatsearch:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 claudeCode.cancelSignIn | claude-code:cancel-sign-in "<undefined>" wait 30000 | = | = | reject unsupported
 claudeCode.install | claude-code:install "<undefined>" wait 30000 | = | reject boom | reject unsupported
 claudeCode.signIn | claude-code:sign-in "<undefined>" wait 30000 | = | = | reject unsupported
