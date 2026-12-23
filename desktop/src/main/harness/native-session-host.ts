@@ -1193,6 +1193,8 @@ export class NativeSessionHost extends EventEmitter {
   interruptSpecialist(parentId: string, childId: string): SpecialistManageOutcome { return this.delegations.interruptSpecialist(parentId, childId); }
   interruptFromUser(parentId: string, childId: string): ReturnType<Delegations['interruptFromUser']> { return this.delegations.interruptFromUser(parentId, childId); }
   resumeSpecialist(parentId: string, opts: Parameters<Delegations['resumeSpecialist']>[1]): Promise<SpecialistResumeOutcome> { return this.delegations.resumeSpecialist(parentId, opts); }
+  /** The chat a person knows: a helper's own id resolves to the chat that hired it. */
+  rootChatOf(sessionId: string): string { return this.specialistMetaByChildId.get(sessionId)?.parentId ?? sessionId; }
   spawnSpecialist(parentId: string, opts: SpecialistSpawnOpts): Promise<{ childId: string; report: string }> { return this.delegations.spawnSpecialist(parentId, opts); }
   spawnSpecialistBackground(parentId: string, opts: SpecialistSpawnOpts): ReturnType<Delegations['spawnSpecialistBackground']> { return this.delegations.spawnSpecialistBackground(parentId, opts); }
   specialistRunsFor(sessionId: string): SpecialistRunView[] { return this.delegations.specialistRunsFor(sessionId); }

@@ -96,6 +96,7 @@ function folderErrorMessage(error: string, detail: string | undefined, atRoot: b
 
 // Aliased: detail-tool-icons exports a different FolderIcon.
 // Reveal button above.
+import { HistoryGlyph } from '../../office/office-icons';
 import { FolderIcon as FolderCardIcon, DocIcon, ImageIcon, SheetIcon, CodeGlyphIcon, GridViewIcon, ListViewIcon } from '../icons';
 import { ChevronIcon, ChatIcon } from '../../Icons';
 import { EmptyState, ErrorState, SectionLabel } from '../../ui';
@@ -956,7 +957,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     useArtifactContent(project.path, artifact.id, artifact.path);
   // The header drives the viewer's edit lifecycle, which ActiveArtifactView owns.
   const viewRef = useRef<ActiveArtifactHandle>(null);
-  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean }>({ isEditable: false, editing: false });
+  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean }>({ isEditable: false, editing: false });
   // Comments button state, for the header tool row.
   const [commentsState, setCommentsState] = useState<CommentsHeaderState | null>(null);
   // Stable context value. Ask Your Assistant here opens the new-session dialog in THIS project with
@@ -1045,6 +1046,14 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           Edit
         </button>
       ))}
+      {editState.versions && (
+        <Tooltip text="Earlier versions">
+          <button type="button" className={TOOL_BTN_NEUTRAL} onClick={() => viewRef.current?.openVersions()} aria-label="Earlier versions">
+            <HistoryGlyph />
+            {!narrowViewport && 'Versions'}
+          </button>
+        </Tooltip>
+      )}
       {/* Desktop only, or the buttons render dead. */}
       {canOpenInOs && (
         <>
