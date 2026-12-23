@@ -35,7 +35,7 @@ import { ProjectHero, formatFileCount, formatCount } from './ProjectHero';
 import { ProjectsEmptyCard } from './ProjectsEmptyCard';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { RemoveProjectDialog } from './RemoveProjectDialog';
-import { syncDotFor, keepsFailing, findSpaceFor, lastSyncedLabel, type SyncStatusData } from '../sync-dot-state';
+import { syncDotFor, failingSave, findSpaceFor, lastSyncedLabel, type SyncStatusData } from '../sync-dot-state';
 import AddProjectModal from './AddProjectModal';
 import ImportProjectModal from '../ImportProjectModal';
 import { FileFilterPopover } from './FileFilterPopover';
@@ -656,12 +656,14 @@ export function ProjectView(props: ProjectViewProps) {
   const heroSync = heroDot
     ? {
         dot: heroDot,
-        spaceId: heroSpace?.id ?? (keepsFailing(activeProject!.path, syncStatus) ? `mesh:${activeProject!.path}` : null),
+        spaceId: heroSpace?.id ?? (failingSave(activeProject!.path, syncStatus) ? `mesh:${activeProject!.path}` : null),
         lastSynced: heroSpace ? lastSyncedLabel(heroSpace.id, syncStatus) : null,
-        errorMessage: heroDot.color === 'red' && !keepsFailing(activeProject!.path, syncStatus)
+        errorMessage: heroDot.color === 'red' && !failingSave(activeProject!.path, syncStatus)
           ? [...(syncStatus?.recentEvents ?? [])].reverse()
               .find((e) => e.spaceId === heroSpace?.id && e.type === 'error')?.message ?? null
           : null,
+        // for Report bug and Diagnose only: the box itself says no more than "Sync isn't working."
+        reportDetail: failingSave(activeProject!.path, syncStatus)?.why,
         // A stopped project is a permanent detach and must not re-offer "Stop syncing".
         stopped: (heroSpace as any)?.state === 'stopped',
       }

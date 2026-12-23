@@ -60,16 +60,26 @@ describe('a local save starts a round', () => {
     spy.mockRestore();
   }, 90_000);
 
-  it('says it keeps failing only after ten rounds in a row, and takes it back once a round works', async () => {
+  it('says it keeps failing only once saves have failed for a while, and takes it back at the first that works', async () => {
     let broken = true; let calls = 0; const root = fs.realpathSync(tmp('pw-')); const said: Array<[boolean, number]> = [];
     const pump = async (): Promise<void> => { calls++; if (broken) throw new Error('fatal: cannot write'); };
-    w = ProjectWatcher.start({ root, pump, ...T, retryBaseMs: 1, failingChanged: () => { said.push([w!.keepsFailing, calls]); } });
+    w = ProjectWatcher.start({ root, pump, ...T, retryBaseMs: 10, failingAfterMs: 200, failingChanged: () => { said.push([w!.keepsFailing, calls]); } });
     await vi.waitFor(() => { expect(w!.keepsFailing).toBe(true); }, { timeout: 60_000 });
-    expect(said).toEqual([[true, 10]]);
+    expect(said).toHaveLength(1);
+    expect(said[0][1]).toBeGreaterThanOrEqual(3);
+    expect(w.why).toContain('cannot write');
     broken = false;
     await w.retryNow();
     await vi.waitFor(() => { expect(w!.keepsFailing).toBe(false); });
     expect(said.map(([on]) => on)).toEqual([true, false]);
+  });
+
+  it('one failed round, or many within a moment, says nothing', async () => {
+    let calls = 0; const root = fs.realpathSync(tmp('pw-'));
+    const pump = async (): Promise<void> => { calls++; throw new Error('fatal: cannot write'); };
+    w = ProjectWatcher.start({ root, pump, ...T, retryBaseMs: 1, failingAfterMs: 600_000 });
+    await vi.waitFor(() => { expect(calls).toBeGreaterThanOrEqual(5); }, { timeout: 60_000 });
+    expect(w.keepsFailing).toBe(false);
   });
 
   it('stop ends everything: no round after it', async () => {

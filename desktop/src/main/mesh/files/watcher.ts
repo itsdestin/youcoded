@@ -54,6 +54,8 @@ export interface ProjectWatcherOptions {
   /** Told when a round finds the project folder gone (so the owner reports it once, in one place); without it the watcher reports it itself. */
   /** The rounds started failing over and over, or one worked again (`keepsFailing` says which). */
   failingChanged?: () => void;
+  /** How long saves must have been failing before the row says so (default a minute; three rounds at least, never one hiccup). */
+  failingAfterMs?: number;
   rootGone?: (why: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone') => void;
   /** A file whose time or size changed within this long is still being written and stays out of the round (default 1 s). */
   settleMs?: number;
@@ -222,7 +224,11 @@ export class ProjectWatcher {
   }
   #failStreak = 0;
   #keepsFailing = false;
-  /** Saving has failed ten rounds running and has not worked since: the project's row says so. */
+  #failedSince = 0;
+  #why = '';
+  /** The last failure's own words, for a bug report (never drawn on the row). */
+  get why(): string { return this.#why; }
+  /** Saving has been failing for a while and has not worked since: the project's row says so. */
   get keepsFailing(): boolean { return this.#keepsFailing; }
   get root(): string { return this.#o.root; }
   private setFailing(on: boolean): void { if (this.#keepsFailing === on) return; this.#keepsFailing = on; this.#o.failingChanged?.(); }
@@ -241,9 +247,11 @@ export class ProjectWatcher {
     else {
       this.bad('round', 'send this project\'s changes to the other devices (tried again at the next change)', cause);
       // WHY said again at the 10th failure in a row (review note): the first report says "tried again", and it is, by itself and about once a minute, but nothing ever said that it kept failing. The detail (not a new sentence) names what really happens.
-      if (++this.#rounds !== 10) return;
-      this.setFailing(true);
-      reportFailure({ what: 'send this project\'s changes to the other devices (tried again at the next change)', cause: new Error(`still failing after 10 rounds in a row; tried again about every minute, not only at the next change (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})`), where: 'mesh.files', scope: this.#o.root });
+      if (++this.#rounds === 1) this.#failedSince = this.now();
+      this.#why = cause instanceof Error ? cause.message.slice(0, 200) : String(cause).slice(0, 200);
+      // WHY time as well as a count: a burst of saves can fail many rounds in a few seconds
+      if (this.#rounds >= 3 && this.now() - this.#failedSince >= (this.#o.failingAfterMs ?? 60_000)) this.setFailing(true);
+      if (this.#rounds === 10) reportFailure({ what: 'send this project\'s changes to the other devices (tried again at the next change)', cause: new Error(`still failing after 10 rounds in a row; tried again about every minute, not only at the next change (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})`), where: 'mesh.files', scope: this.#o.root });
     }
   }
 

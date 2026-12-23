@@ -41,6 +41,8 @@ interface HeroSync {
   spaceId: string | null;
   lastSynced: string | null;
   errorMessage: string | null;
+  /** Handed to Report bug / Diagnose, never drawn in the box. */
+  reportDetail?: string;
   // A `stopped` tombstone: a permanent detach, unlike the global "Sync is off".
   stopped: boolean;
 }
@@ -237,8 +239,8 @@ export function ProjectHero({
           box: {
             kind: 'failed', detail: sync.errorMessage ?? null, again: retried === project.path, onStop,
             onRetry: syncNow && syncMenu.choose(() => { setRetried(project.path); onSyncNow(spaceId!); }),
-            onReport: syncMenu.choose(() => setReport({ surface: 'Projects sync' })),
-            onDiagnose: syncMenu.choose(() => setReport({ surface: 'Projects sync', diagnose: true })),
+            onReport: syncMenu.choose(() => setReport({ surface: 'Projects sync', ...(sync.reportDetail ? { error: sync.reportDetail } : {}) })),
+            onDiagnose: syncMenu.choose(() => setReport({ surface: 'Projects sync', diagnose: true, ...(sync.reportDetail ? { error: sync.reportDetail } : {}) })),
           },
         }
     : sync.spaceId && sync.stopped

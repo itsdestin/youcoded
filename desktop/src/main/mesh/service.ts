@@ -2533,7 +2533,7 @@ export class MeshService {
   /** Set by the app: told when a project starts or stops failing to save. */
   onFailingSaves: (() => void) | null = null;
   /** Shared project folders whose saves keep failing here. */
-  failingProjects(): string[] { return [...this.#projectWatchers.values()].filter((w) => w.keepsFailing).map((w) => w.root); }
+  failingProjects(): Array<{ folder: string; why: string }> { return [...this.#projectWatchers.values()].filter((w) => w.keepsFailing).map((w) => ({ folder: w.root, why: w.why })); }
   async retryProject(folder: string): Promise<void> { await this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.retryNow(); }
   /** Is a folder watched for local saves right now? */
   isWatching(folder: string): boolean { return this.#projectWatchers.has(this.foldKey(path.resolve(folder))); }
