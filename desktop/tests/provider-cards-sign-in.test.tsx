@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // Settings → Cloud providers: what a sign-in card shows while the browser is open and after it ends.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { ChatGptBlock, OpenRouterBlock } from '../src/renderer/components/ModelProviderBlocks';
+import { ChatGptBlock, ClaudeCodeBlock, OpenRouterBlock } from '../src/renderer/components/ModelProviderBlocks';
 import { ProviderSignInCard } from '../src/renderer/components/SignInNotices';
 import { cancelSignIn, markSignedIn, resetSignIn, useSignInPhase } from '../src/renderer/state/provider-sign-in-store';
 
@@ -53,6 +53,68 @@ describe('the ChatGPT card while the browser is open', () => {
     expect(screen.queryByText('Waiting for the browser…')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Details'));
     expect(screen.getByText('access_denied')).toBeInTheDocument();
+  });
+});
+
+describe('the ChatGPT card after signing out', () => {
+  it('offers Sign in again when the sign-in happened while the card was open', async () => {
+    status = { state: 'signed-in', email: 'a@example.com', plan: 'plus' };
+    chatgpt.signOut.mockImplementationOnce(async () => { status = { state: 'signed-out' }; return true; });
+    render(<ChatGptBlock />);
+    await screen.findByRole('button', { name: 'Sign out' });
+    act(() => markSignedIn('chatgpt'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('button', { name: 'Sign in with ChatGPT' })).toBeInTheDocument();
+  });
+});
+
+describe('coming back to the app during a ChatGPT sign-in', () => {
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const goAndComeBack = async () => {
+    render(<ChatGptBlock />);
+    await tick(0);
+    status = { state: 'waiting' }; // main's round, open from here on
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with ChatGPT' }));
+    await tick(9000);
+    fireEvent.focus(window);
+    await tick(3000);
+  };
+
+  it('offers Sign in again without ending the round, and shows a late finish', async () => {
+    await goAndComeBack();
+    expect(chatgpt.cancelSignIn).not.toHaveBeenCalled();
+    expect(screen.queryByText('Waiting for the browser…')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in with ChatGPT' })).toBeInTheDocument();
+    status = { state: 'signed-in', email: 'a@example.com', plan: 'plus' };
+    await tick(2000);
+    expect(screen.getByText('Signed in as a@example.com')).toBeInTheDocument();
+  });
+
+  it('pressing Sign in again goes back to the same round', async () => {
+    await goAndComeBack();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with ChatGPT' }));
+    await tick(100);
+    expect(chatgpt.signIn).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Waiting for the browser…')).toBeInTheDocument();
+  });
+});
+
+describe('the Claude Code card when the sign-in state could not be read', () => {
+  it('offers Check again, and reads again on returning to the app', async () => {
+    let answer = { state: 'unknown' } as Record<string, unknown>;
+    const read = vi.fn(async () => answer);
+    (window as any).claude = { capabilities: { openExternal: true }, claudeCode: { status: read }, on: { statusData: () => () => {} }, off: () => {}, shell: { openExternal: vi.fn() } };
+    render(<ClaudeCodeBlock onCloseParent={() => {}} />);
+    const again = await screen.findByRole('button', { name: 'Check again' });
+    const before = read.mock.calls.length;
+    await act(async () => { fireEvent.click(again); });
+    expect(read.mock.calls.length).toBe(before + 1);
+    answer = { state: 'signed-out' };
+    await act(async () => { fireEvent.focus(window); });
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
   });
 });
 

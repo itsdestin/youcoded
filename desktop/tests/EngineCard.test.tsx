@@ -219,3 +219,26 @@ describe('EngineCard — an install it did not start', () => {
     expect(install).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('EngineCard — AMD software check', () => {
+  afterEach(() => { cleanup(); });
+
+  it('a failed check says so in the box with Try again; Check again answers "Still not found"', async () => {
+    mountClaude({ ...installed('b1', 'b1'), backendOptions: [{ backend: 'rocm', state: 'needs-prereqs' }] });
+    const prereqs = vi.fn()
+      .mockRejectedValueOnce(new Error('the check did not run'))
+      .mockResolvedValue({ satisfied: false, command: 'sudo pacman -S rocm' });
+    (window as any).claude.engine.prereqs = prereqs;
+    const { getByText, queryByText } = render(<EngineCard showDetails />);
+    await flush();
+    fireEvent.click(getByText('Advanced'));
+    await act(async () => { fireEvent.click(getByText('Set up')); });
+    expect(getByText('the check did not run')).toBeTruthy();
+    expect(queryByText('Checking this computer…')).toBeNull();
+    await act(async () => { fireEvent.click(getByText('Try again')); });
+    expect(queryByText('the check did not run')).toBeNull();
+    expect(queryByText('Still not found.')).toBeNull();
+    await act(async () => { fireEvent.click(getByText('Check again')); });
+    expect(getByText('Still not found.')).toBeTruthy();
+  });
+});

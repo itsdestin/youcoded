@@ -33,19 +33,19 @@ export function ChatNoticeShell({ className, footer, children }: {
   );
 }
 
-export function ChatNoticeBubble({ tone, line, buttons, details, footer }: {
-  tone: ChatNoticeTone;
+interface NoticeBody {
   line: React.ReactNode;
   /** The card's buttons, outlined first and the one filled main action last. */
   buttons?: React.ReactNode;
   /** Machine words (a provider's raw message) — only ever under this fold. */
   details?: string | null;
-  /** Small print under the card (a request id). */
-  footer?: React.ReactNode;
-}) {
+}
+
+/** The inside of a notice card, for a bubble that draws its own shell (a reply that ended in an error). */
+export function ChatNoticeBody({ line, buttons, details }: NoticeBody) {
   const row = buttons ? <div className="ml-auto flex items-center justify-end gap-2 shrink-0" data-parts-agree="chat-notice">{buttons}</div> : null;
   return (
-    <ChatNoticeShell className={`flex flex-col gap-2 ${NOTICE_RING[tone]}`} footer={footer}>
+    <>
       {/* With Details the buttons sit below it; without, beside the sentence. */}
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-sm text-fg-2 min-w-0">{line}</span>
@@ -53,10 +53,22 @@ export function ChatNoticeBubble({ tone, line, buttons, details, footer }: {
       </div>
       {details && (
         <FoldRow title="Details" flush>
-          <p className="text-2xs text-fg-2 font-mono break-all select-text">{details}</p>
+          <p className="text-2xs text-fg-2 font-mono whitespace-pre-wrap break-all select-text">{details}</p>
         </FoldRow>
       )}
       {details && row}
+    </>
+  );
+}
+
+export function ChatNoticeBubble({ tone, footer, ...body }: NoticeBody & {
+  tone: ChatNoticeTone;
+  /** Small print under the card (a request id). */
+  footer?: React.ReactNode;
+}) {
+  return (
+    <ChatNoticeShell className={`flex flex-col gap-2 ${NOTICE_RING[tone]}`} footer={footer}>
+      <ChatNoticeBody {...body} />
     </ChatNoticeShell>
   );
 }

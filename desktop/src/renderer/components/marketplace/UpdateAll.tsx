@@ -14,7 +14,7 @@ export default function UpdateAll() {
   // Ones the computer turned back with a question during this run.
   const [asked, setAsked] = useState<string[]>([]);
   const ready = updates.filter((u) => !u.changed && !u.abilities?.length && !asked.includes(u.id));
-  const asking = updates.length - ready.length;
+  const asking = updates.filter((u) => !ready.includes(u)).map((u) => u.name);
 
   const run = async () => {
     setRunning(true);
@@ -40,7 +40,7 @@ export default function UpdateAll() {
           {running ? 'Updating…' : 'Update all'}
         </Button>
       )}
-      {asking > 0 && <p className="text-xs text-fg-dim text-right">{asking} need{asking === 1 ? 's' : ''} your OK first: use {asking === 1 ? 'its' : 'their'} Update button.</p>}
+      {asking.length > 0 && <p className="text-xs text-fg-dim text-right break-words">{asking.join(', ')} {asking.length === 1 ? 'needs' : 'need'} your OK first: use {asking.length === 1 ? 'its' : 'their'} Update button.</p>}
       {failed.length > 0 && <ErrorState variant="inline" message={`Couldn't update ${failed.join('; ')}`} onRetry={() => { void run(); }} />}
     </div>
   );

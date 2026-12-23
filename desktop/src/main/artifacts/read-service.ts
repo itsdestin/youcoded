@@ -484,9 +484,14 @@ export type BytesAuthorization =
 
 /**
  * May this path be handed out as raw bytes? Resolved first: canonicalize() is string work, so a link inside a project
- * pointing at a secret would otherwise pass. Used by read-binary and Download.
+ * pointing at a secret would otherwise pass. Used by read-binary and Download. A private file is refused whatever
+ * folder it is in.
  */
-export async function authorizeBytesRead(absolutePath: unknown): Promise<BytesAuthorization> {
+export async function authorizeBytesRead(
+  absolutePath: unknown,
+  /** Open chats' folders, passed only for this computer's own windows. */
+  sessionFolders: readonly string[] = [],
+): Promise<BytesAuthorization> {
   if (typeof absolutePath !== 'string' || absolutePath.length === 0) {
     return { ok: false, error: 'no path' };
   }
@@ -497,10 +502,10 @@ export async function authorizeBytesRead(absolutePath: unknown): Promise<BytesAu
     return { ok: false, error: e?.code === 'ENOENT' ? 'orphan' : String(e?.message ?? e) };
   }
   const canon = canonicalize(realPath, null);
-  // Saved and indexed roots only, never a mere session cwd (a phone can start one anywhere). The one other exception:
-  // the recorder's own files under ~/.youcoded/recordings.
+  // Saved and indexed roots only; a session cwd counts only for the computer's windows (a phone can start one
+  // anywhere). The one other exception: the recorder's own files under ~/.youcoded/recordings.
   if (!isSensitivePath(canon) && isOwnRecordingFile(realPath, (await recordingsRootReal(os.homedir())) ?? '')) return { ok: true, realPath };
-  const roots = await knownRoots();
+  const roots = [...await knownRoots(), ...await withRealForms(sessionFolders)];
   let verdict = evaluateBinaryRead(canon, roots, new Set());
   if (verdict === 'outside-roots') {
     verdict = evaluateBinaryRead(canon, roots, await trackedExternalPaths(roots));
@@ -510,10 +515,10 @@ export async function authorizeBytesRead(absolutePath: unknown): Promise<BytesAu
 }
 
 /** Base64 for the binary viewers; the renderer cannot fetch file:// URLs. */
-export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean; attachment?: boolean }) {
+export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean; attachment?: boolean; sessionFolders?: readonly string[] }) {
   try {
     // `attachment` is a narrower door, not a wider one: only the attached-picture folders, never a project.
-    const auth = opts?.attachment ? await authorizeAttachmentRead(absolutePath) : await authorizeBytesRead(absolutePath);
+    const auth = opts?.attachment ? await authorizeAttachmentRead(absolutePath) : await authorizeBytesRead(absolutePath, opts?.sessionFolders);
     if (!auth.ok) return auth;
     if (opts?.refusePrivate && await isPhoneDeniedFile(absolutePath as string, auth.realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
     // The phone's ceiling is the smaller one.

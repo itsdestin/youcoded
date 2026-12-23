@@ -30,6 +30,7 @@ export function createElectronPlatform(): Platform {
     isEncryptionAvailable: () => getSecretStorage().isEncryptionAvailable(),
     encryptString: (value) => getSecretStorage().encryptString(value),
     decryptString: (value) => getSecretStorage().decryptString(value),
+    unavailableReason: () => getSecretStorage().unavailableReason?.(),
   };
   return {
     // Addresses can come from server replies; only web addresses open.

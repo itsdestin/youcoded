@@ -3,6 +3,9 @@
 // Chunks are scheduled gapless, each starting where the last ends.
 import type { ReadAloudPlayer, ReadAloudBuffer } from './store';
 
+/** How long before the end a caller is told, so the next part can be fetched without a gap. */
+const NEAR_END_S = 6;
+
 export function createWebPlayer(): ReadAloudPlayer {
   let ctx: AudioContext | null = null;
   let nextAt = 0;
@@ -30,7 +33,7 @@ export function createWebPlayer(): ReadAloudPlayer {
   }
 
   return {
-    async schedule(b, onEnd) {
+    async schedule(b, onEnd, onNearEnd) {
       const c = context();
       if (c.state === 'suspended' && !paused) void c.resume().catch(() => {}); // benign: resuming an audio context the browser refuses is harmless; the next tap resumes it
       const buf = await toBuffer(c, b);
@@ -42,6 +45,15 @@ export function createWebPlayer(): ReadAloudPlayer {
       nextAt = at + buf.duration;
       live.add(src);
       src.onended = () => { live.delete(src); onEnd(); };
+      if (!onNearEnd) return;
+      if (nextAt - NEAR_END_S <= c.currentTime) { onNearEnd(); return; }
+      // WHY a silent sound and not a timer: it runs on the audio clock, so Pause holds it and stop() cancels it.
+      const mark = c.createBufferSource();
+      mark.buffer = c.createBuffer(1, 1, c.sampleRate);
+      mark.connect(c.destination);
+      mark.start(nextAt - NEAR_END_S);
+      live.add(mark);
+      mark.onended = () => { live.delete(mark); onNearEnd(); };
     },
     prime() {
       // A wake-up must never stop a reading from starting: with no sound output at all, schedule() is where that shows.

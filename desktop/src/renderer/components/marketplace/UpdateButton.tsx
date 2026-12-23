@@ -3,7 +3,7 @@
 // `{ ok: false, error }` instead of throwing.
 
 import React, { useState } from "react";
-import { useMarketplace } from "../../state/marketplace-context";
+import { useMarketplace, installTrackingKey } from "../../state/marketplace-context";
 import { Button, FieldError } from "../ui";
 import { Tooltip } from '../ui';
 import type { ItemUpdate } from '../../../shared/update-available';
@@ -23,6 +23,8 @@ interface Props {
 export default function UpdateButton({ id, kind, variant = "pill", block = false, primary = false }: Props) {
   const mp = useMarketplace();
   const [updating, setUpdating] = useState(false);
+  // Started from another button (the card under this page, Update all): show it running here too.
+  const running = updating || mp.installOps?.get(installTrackingKey(kind, id)) === "update";
   const [error, setError] = useState<string | null>(null);
 
   // The computer answers with a question when an update adds an ability or would replace the
@@ -31,7 +33,7 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
 
   const run = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (updating) return;
+    if (running) return;
     await apply();
   };
 
@@ -52,7 +54,7 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
     }
   };
 
-  const label = updating ? "Updating…" : "Update";
+  const label = running ? "Updating…" : "Update";
 
   return (
     // Clicking the error must not open the card.
@@ -67,7 +69,7 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
           variant={primary ? "primary" : "secondary"}
           size="lg"
           onClick={run}
-          disabled={updating}
+          disabled={running}
           title={error || undefined}
         >
           {label}
@@ -77,7 +79,7 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
           <button
             type="button"
             onClick={run}
-            disabled={updating}
+            disabled={running}
             className="relative z-10 shrink-0 text-3xs px-2 py-0.5 rounded-full border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             {label}
@@ -85,8 +87,9 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
         </Tooltip>
       )}
       {asking && <UpdateAskDialog update={asking} onUpdate={() => { void apply(true); }} onClose={() => setAsking(null)} />}
+      {/* A long reason wraps under the button: left wide it squeezed the buttons beside it onto two lines. */}
       {error && (
-        <FieldError as="span" size="2xs" className={block ? "break-words" : "text-right max-w-[16rem] break-words"}>
+        <FieldError as="span" size="2xs" className={block ? "break-words sm:max-w-64" : "text-right max-w-[16rem] break-words"}>
           {error}
         </FieldError>
       )}

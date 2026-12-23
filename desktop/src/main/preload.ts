@@ -1008,6 +1008,7 @@ contextBridge.exposeInMainWorld('claude', {
   tts: {
     status: () => ipcRenderer.invoke(IPC.TTS_STATUS),
     download: (lang?: string) => ipcRenderer.invoke(IPC.TTS_DOWNLOAD, { lang }),
+    cancelDownload: (lang?: string) => ipcRenderer.invoke(IPC.TTS_DOWNLOAD, { lang, cancel: true }),
     speak: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.TTS_SPEAK, req),
     stop: (readId: string) => ipcRenderer.invoke(IPC.TTS_STOP, { readId }),
     ack: (readId: string, seq: number) => ipcRenderer.send(IPC.TTS_ACK, { readId, seq }),
@@ -1143,6 +1144,7 @@ contextBridge.exposeInMainWorld('claude', {
   voice: {
     status: (): Promise<unknown> => ipcRenderer.invoke(IPC.VOICE_STATUS),
     download: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_DOWNLOAD),
+    cancelDownload: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_DOWNLOAD, { cancel: true }),
     start: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_START),
     stop: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_STOP),
     cancel: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_CANCEL),
@@ -1190,6 +1192,7 @@ contextBridge.exposeInMainWorld('claude', {
     runNow: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_RUN_NOW, { id }),
     answer: (id: string, allow: boolean, note?: string, fromNowOn?: boolean) => ipcRenderer.invoke(IPC.AUTOMATIONS_ANSWER, { id, allow, note, fromNowOn }),
     remove: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_REMOVE, { id }),
+    transcript: (id: string, runId: string, before?: number) => ipcRenderer.invoke(IPC.AUTOMATIONS_TRANSCRIPT, { id, runId, before }),
     pageStart: (pageId: string, how: { job?: string; event?: string; data?: string }) => ipcRenderer.invoke(IPC.AUTOMATIONS_PAGE_START, { pageId, ...how }),
     onChanged: (cb: (jobs: any[]) => void) => {
       const handler = (_e: any, jobs: any[]) => cb(jobs);
