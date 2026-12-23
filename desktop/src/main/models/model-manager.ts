@@ -259,7 +259,9 @@ export class ModelManager extends EventEmitter {
     const models = await this.engine.liveModels();
     const chosen = models.find((m) => m.id === modelId);
     const chosenBytes = chosen?.sizeBytes ?? 0;
-    if (chosenBytes <= 0) return { verdict: 'ok', headline: '', detail: '' };
+    // Already in memory: what is free is free AFTER it, so counting it again warns about a model that is running.
+    // A settings change unloads it first.
+    if (chosenBytes <= 0 || isResident(chosen!.state)) return { verdict: 'ok', headline: '', detail: '' };
     const settings = this.modelSettings();
     // One scan, shared with loadedBytes.
     const vision = this.visionBytesByModel();

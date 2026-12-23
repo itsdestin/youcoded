@@ -475,6 +475,14 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
     expect(after.headline).toContain('for 128k context');
   });
 
+  // Its memory is already counted in what is free: asking for it again warned about a model that was right there.
+  it('a model already in memory is not warned about', async () => {
+    plantModel('M-Q4_K_M');
+    const mm = warnMachine(['M-Q4_K_M']);
+    (mm as any).engine.liveModels = async () => [{ id: 'M-Q4_K_M', sizeBytes: 8 * GB, loaded: true, state: 'loaded' as const }];
+    expect((await mm.memoryCheck('M-Q4_K_M')).verdict).toBe('ok');
+  });
+
   it('a dismissal belongs to ONE model and does not answer for another', async () => {
     plantModel('A-Q4_K_M');
     plantModel('B-Q4_K_M');
