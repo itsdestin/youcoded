@@ -67,7 +67,7 @@ describe('reading the two export shapes', () => {
     expect(body).toContain('## ChatGPT\n\nThe Ribeira. !\\[map](https://track.example/p.png)');
     expect(body).not.toMatch(/old wording|secret system|search\(/);
     expect(body).toContain('Only the last version of edited messages');
-    expect(await read('Index.md')).toContain('Trip to Porto (`ChatGPT/2023-11-14 Trip to Porto.md`)');
+    expect(await read('Index.md')).toContain('Trip to Porto (ChatGPT/2023-11-14 Trip to Porto.md)');
   });
 
   it('ChatGPT without current_node takes the newest ending', () => {

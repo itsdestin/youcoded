@@ -24,3 +24,15 @@ export function notRunKind(error: string | undefined): NotRun | null {
   if (STOPPED.test(error)) return 'stopped';
   return REFUSED.some((words) => error.startsWith(words)) ? 'refused' : null;
 }
+
+/** A call to a tool that is not in the chat. The list after it is for the model; the person sees only the first sentence. */
+const TOOL_LIST_LEAD = ' Available: ';
+export function noSuchToolText(name: string, switchedOff: boolean, available: Iterable<string>): string {
+  const said = switchedOff ? `The ${name} tool is switched off for this assistant.` : `Unknown tool ${name}.`;
+  return `${said}${TOOL_LIST_LEAD}${[...available].join(', ')}.`;
+}
+
+export function withoutToolList(error: string): string {
+  const at = /^(Unknown tool |The \S+ tool is switched off)/.test(error) ? error.indexOf(TOOL_LIST_LEAD) : -1;
+  return at < 0 ? error : error.slice(0, at);
+}

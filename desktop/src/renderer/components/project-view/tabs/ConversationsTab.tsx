@@ -9,7 +9,6 @@ import { useTagRegistry } from '../../../hooks/useTagRegistry';
 import { useChunkedReveal } from '../../../hooks/use-chunked-reveal';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 
-// No action on the empty state: this tab has no "new conversation" callback.
 import { EmptyState, ErrorState } from '../../ui';
 import { TabHeading } from '../TabHeading';
 import { useScrollFade } from '../../../hooks/useScrollFade';
@@ -23,6 +22,9 @@ interface ConversationsTabProps {
   /** Why the list could not be read, or null. An empty list with this set is NOT "no conversations". */
   loadError?: string | null;
   onRetry?: () => void;
+  /** Chats brought in from another assistant are files here, not conversations. */
+  importedChats?: number;
+  onShowFiles?: () => void;
 }
 
 // Memoised and revealed in chunks: a project can hold 800+ conversations.
@@ -51,7 +53,7 @@ const ConversationRow = React.memo(function ConversationRow({ session: c, tagsBy
     // Only this row's own tags matter; other registry changes must not redraw it.
   && (a.session.tags ?? []).every((id) => a.tagsById.get(id) === b.tagsById.get(id)));
 
-function ConversationsTabImpl({ conversations, onOpenPreview, loadError, onRetry }: ConversationsTabProps) {
+function ConversationsTabImpl({ conversations, onOpenPreview, loadError, onRetry, importedChats, onShowFiles }: ConversationsTabProps) {
   const loading = conversations === null;
   const rows = conversations ?? [];
   // Photo-only: `shoot` opens the first preview.
@@ -82,6 +84,11 @@ function ConversationsTabImpl({ conversations, onOpenPreview, loadError, onRetry
       ) : rows.length === 0 && loadError && onRetry ? (
         // A failed read is not "no conversations".
         <ErrorState variant="inline" message={`Couldn't load this project's conversations: ${loadError}`} onRetry={onRetry} />
+      ) : rows.length === 0 && importedChats && onShowFiles ? (
+        <EmptyState
+          message={importedChats === 1 ? 'Your imported chat is under Files.' : `Your ${importedChats.toLocaleString()} imported chats are under Files.`}
+          action={{ label: 'Open Files', onClick: onShowFiles }}
+        />
       ) : rows.length === 0 ? (
         <EmptyState message="No conversations in this project yet." />
       ) : (
