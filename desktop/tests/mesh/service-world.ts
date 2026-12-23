@@ -57,7 +57,7 @@ function countFileSystemWork(): void {
   }).enable();
 }
 
-export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: boolean; headsEveryMs?: number; /** the same-wifi direct path over real loopback sockets (test fence: env flag) */ direct?: boolean; /** false: do not watch for file-system requests (a world whose file system answers at once, tests/mesh/sim-fs.ts) */ countFs?: false; /** project files over the mesh (test fence: env flag) */ files?: boolean; /** real time and real timers (a test of the folder watcher); the virtual helpers are not used */ real?: boolean; /** devices that run as a super-host (the `keeper` option) */ keepers?: string[]; /** every device speaks the keeper path (offers over the relay's live lane) */ keeperPath?: boolean; /** how often the storage policy sweeps by itself (default: the service's 6 hours) */ sweepEveryMs?: number } = {}) {
+export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: boolean; headsEveryMs?: number; /** the same-wifi direct path over real loopback sockets (test fence: env flag) */ direct?: boolean | 'told'; /** (`'told'`: devices also tell each other through the relay where they listen; with `true` a test dials by hand) */ /** false: do not watch for file-system requests (a world whose file system answers at once, tests/mesh/sim-fs.ts) */ countFs?: false; /** project files over the mesh (test fence: env flag) */ files?: boolean; /** real time and real timers (a test of the folder watcher); the virtual helpers are not used */ real?: boolean; /** devices that run as a super-host (the `keeper` option) */ keepers?: string[]; /** every device speaks the keeper path (offers over the relay's live lane) */ keeperPath?: boolean; /** how often the storage policy sweeps by itself (default: the service's 6 hours) */ sweepEveryMs?: number } = {}) {
   if (o.countFs !== false) countFileSystemWork();
   const hub = new MemoryHub();
   const clock = new Virtual();
@@ -77,7 +77,7 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
       userData: dir, sealer: insecureTestSealer({ testMode: true }), testMode: true, deviceName: n, platform: 'linux', log: (e, f) => logs.push(`${n} ${e} ${JSON.stringify(f ?? {})}`),
       carrier, ...(o.real ? {} : { clock }), replicator: true, chatRoots: [{ runtime: 'claude-code', dir: claudeDir }, { runtime: 'native', dir: nativeDir }], feedWatch: o.feedWatch ?? false,
       ...(o.files ? { files: { env: { YOUCODED_MESH_FILES: '1' } } } : {}),
-      ...(o.direct ? { direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'] } } : {}),
+      ...(o.direct ? { direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'], tell: o.direct === 'told' } } : {}),
       ...(o.keepers?.includes(n) ? { keeper: true } : {}),
       ...(o.keeperPath ? { keeperPath: true, holdingGraceMs: 2_000 } : {}),
       ...extra,

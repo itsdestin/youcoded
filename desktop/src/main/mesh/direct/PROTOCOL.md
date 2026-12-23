@@ -42,6 +42,9 @@ Then it computes `th1 = H(M1)`, `dh`, and replies.
 - `sigR`: `H(M1)` (so I's identity, time, nonce, ephI) and R's own ephR. Binds R's identity to this exchange.
 - `sigI`: `H(M1 | M2)` (both ephemerals, both identities). Binds I to this exact exchange.
 
+## Told through the relay (`where.ts`), for computers with a firewall
+A computer that drops incoming calls hears no announcement. So each device also tells each other device that is on the relay, in a sealed live frame for that device only (`direct.where`: listening addresses, listener port, a port it will call THAT device from, whether it wants an answer): when the other comes on, when its own addresses change, and again (not sooner than a minute) after a lost connection. The relay reads none of it and no address is written to a log. A device calls only an address that is private AND inside the network of one of its own listening interfaces. It does two things, once each: calls the listener (works when that side can be called), and calls the named port from the port it named, while the other does the same. A stateful firewall that drops silently then takes the other's call for the answer to its own (TCP simultaneous open); the system's re-sends cover whichever side was earlier. In that second case the device with the lower id takes the initiator's part of the handshake below, so the handshake is unchanged. A firewall that answers "refused" instead of dropping would defeat it; those pairs go on through the relay.
+
 ## Records (after M3)
 `u32be length | AEAD(key_dir, nonce = 4 zero bytes | u64be counter, aad = "", plaintext)`; counter starts at 0 per direction and advances on each success; a failed open ends the connection. Length 16..8 MiB + 64 KiB, checked before reading the body. Plaintext is one CBOR map (`messages.ts`): `hold {i,g,s,n,l,f}`, `ack {i,r}` (kept / retry / skip), `pass {g,f}`, `ping`. `f` is the sealed link frame, byte-identical to what the relay carries.
 

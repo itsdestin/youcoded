@@ -17,11 +17,12 @@
 import net from 'net';
 import { reportFailure } from '../../report-failure';
 import { peekHeader } from '../crypto/frames';
-import { u32 } from '../crypto/bytes';
+import { random, u32 } from '../crypto/bytes';
 import type { DeviceIdentity } from '../crypto/identity';
 import type { Carrier } from '../link';
 import { type Discovery, isLoopback, isPrivateAddress } from './discovery';
 import { encodeAsk, parseAsk, type Ask } from './messages';
+import { MAX_WHERE_HOSTS, sameNetworkPair, type Where } from './where';
 import { candidateSlotKeys, type Channel, HandshakeRefused, Initiator, M1_BYTES, M2_BYTES, M3_BYTES, MAX_RECORD_BYTES, ReplayCache, Responder } from './proto';
 
 export interface DirectLimits {
@@ -52,6 +53,8 @@ export interface DirectLimits {
 }
 const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000, recordMs: 20_000, newsMs: 3_000, heldBytes: 64 * 1024 * 1024, recheckMs: 5_000 };
 const MAX_INBOUND_QUEUE = 256;
+/** How long one try at calling each other lasts, and how long a named port stays the one named. */
+const PUNCH_MS = 10_000; const PUNCH_PORT_MS = 30_000;
 const SKEW_TTL_MS = 10 * 60_000;
 
 export interface DirectOptions {
@@ -116,7 +119,7 @@ export class DirectCarrier implements Carrier {
   #acceptor: Acceptor | null = null;
   readonly #pass: Array<(g: string, from: string, frame: Buffer) => void> = [];
   readonly #conn: Array<() => void> = [];
-  readonly #change: Array<() => void> = [];
+  readonly #change: Array<(what?: 'addresses') => void> = [];
   #recheck: NodeJS.Timeout | null = null;
 
   constructor(o: DirectOptions) { this.#o = o; this.#lim = { ...DEFAULT_LIMITS, ...o.limits }; }
@@ -137,7 +140,7 @@ export class DirectCarrier implements Carrier {
   onPass(cb: (g: string, from: string, frame: Buffer) => void): void { this.#pass.push(cb); }
   onConnected(cb: () => void): void { this.#conn.push(cb); }
   /** Fired when a peer connects or goes away (the path chooser re-reads who is reachable). */
-  onPeerChange(cb: () => void): void { this.#change.push(cb); }
+  onPeerChange(cb: (what?: 'addresses') => void): void { this.#change.push(cb); }
   // Nothing is stored here, so there is nothing to fetch, acknowledge or ring about: frames arrive through the acceptor.
   onRing(): void { /* intentionally nothing: a direct peer hands the frame itself over */ }
   ring(): void { /* intentionally nothing: the frame itself was delivered by hold() */ }
@@ -240,7 +243,7 @@ export class DirectCarrier implements Carrier {
   private once(ep: string, event: string, why: string): void {
     const k = `${ep}|${event}|${why}`; if (this.#said.has(k)) return;
     if (this.#said.size >= 256) this.#said.clear();
-    this.#said.add(k); this.log(`direct-${event}`, { at: ep, why });
+    this.#said.add(k); this.log(`direct-${event}`, { at: this.#told.has(ep) || ep.startsWith('told:') ? 'told' : ep, why });   // (an address a device told this one is never written to the log)
   }
   #retryAt = 0; #retryWait = 0;
   private async refreshIfAddressesChanged(): Promise<void> {
@@ -248,7 +251,7 @@ export class DirectCarrier implements Carrier {
     if (sig === this.#hostsSeen || this.now() < this.#retryAt) return;
     // WHY remembered only after a bind that worked (review): storing it first made a failed listen look done, and nothing ever tried again. A failure waits 1 s, then 2, 4 ... up to 30 s before the next try.
     const ok = await this.syncServers();
-    if (ok) { this.#hostsSeen = sig; this.#retryWait = 0; this.#retryAt = 0; return; }
+    if (ok) { this.#hostsSeen = sig; this.#retryWait = 0; this.#retryAt = 0; this.#change.forEach((cb) => cb('addresses')); return; }
     this.#retryWait = Math.min(30_000, this.#retryWait ? this.#retryWait * 2 : 1_000);
     this.#retryAt = this.now() + this.#retryWait;
     this.log('direct-refresh-failed');
@@ -391,6 +394,45 @@ export class DirectCarrier implements Carrier {
     return current === null ? [] : [...this.#o.secrets()].filter(([label]) => label !== current).map(([, s]) => s);
   }
 
+  // ---------------------------------------------------------------- told where a device is (where.ts)
+  readonly #punch = new Map<string, { port: number; at: number }>();
+  readonly #punching = new Set<string>();
+  readonly #told = new Set<string>();
+  /** What to tell `peerHex` about reaching this device; null while nothing is listening. */
+  whereFor(peerHex: string, ask: boolean): Where | null {
+    if (this.#stopped || !this.#active || !this.#port) return null;
+    const hosts = this.hostsQuiet().filter((h) => h.includes('.')).slice(0, MAX_WHERE_HOSTS);
+    if (!hosts.length) return null;
+    // WHY kept for half a minute: both devices may ask at once, and each must go on naming the same port for this round
+    let p = this.#punch.get(peerHex);
+    if (!p || this.now() - p.at > PUNCH_PORT_MS) { p = { port: 20_000 + random(2).readUInt16BE() % 40_000, at: this.now() }; this.#punch.set(peerHex, p); }
+    return { hosts, port: this.#port, punch: p.port, ask };
+  }
+  /** A device said where it is: call it (which works when its side can be called), and also call it from the port named to it, at the moment it does the same (which works when neither side can). One try each. */
+  reach(peerHex: string, w: Where): void {
+    if (this.#stopped || !this.#active || this.hasPeer(peerHex) || !this.#o.signKeyFor(Buffer.from(peerHex, 'hex'))) return;
+    const pair = sameNetworkPair(this.hostsQuiet(), w.hosts, this.#o.allowLoopback === true);
+    if (!pair) return;
+    const direct = `${pair.remote}:${w.port}`; this.#told.add(direct);
+    this.dial(pair.remote, w.port);
+    const mine = this.#punch.get(peerHex);
+    if (!mine || this.#punching.has(peerHex)) return;
+    this.#punching.add(peerHex);
+    const lower = this.#o.identity.deviceId.compare(Buffer.from(peerHex, 'hex')) < 0;
+    const sock = net.connect({ host: pair.remote, port: w.punch, localAddress: pair.local, localPort: mine.port });
+    const done = (): void => { this.#punching.delete(peerHex); };
+    sock.once('close', done);
+    // WHY long enough for several of the system's own re-sends (1 s, 3 s, 7 s): the first call of whichever side is earlier is dropped by the other's firewall
+    const give = setTimeout(() => { if (sock.connecting) sock.destroy(); }, PUNCH_MS);
+    give.unref?.();
+    sock.once('connect', () => clearTimeout(give));
+    const ep = `told:${peerHex.slice(0, 8)}`;
+    if (lower) { this.initiate(sock, ep, undefined, PUNCH_MS + this.#lim.handshakeMs); return; }
+    sock.on('error', () => { /* benign: nobody called back; the relay carries on */ });
+    this.#sockets.add(sock); sock.once('close', () => this.#sockets.delete(sock));   // (so that switching off ends a call still being made)
+    sock.once('connect', () => this.accept(sock));
+  }
+
   /** Offer an address to try. Called by discovery. Does nothing for an address we are connected to, dialling, or recently failed on. */
   /** `older`: the device there holds only an earlier secret. It is connected to just long enough to be told of the removals (`greet`); nothing else goes to it. */
   dial(host: string, port: number, older?: Uint8Array): void {
@@ -400,7 +442,7 @@ export class DirectCarrier implements Carrier {
     // retry (about every 15 s). That filled the log with refusals and hid whether the OTHER device was ever heard. Own = one of the addresses we listen on, at the port we listen on.
     if (port === this.#port && this.hostsQuiet().includes(host)) return;
     // WHY logged once per address (so a rig can see discovery working): "heard <address>" is the first sign of another device; the id is only known after the handshake ("direct-connected").
-    if (!this.#heard.has(ep)) { if (this.#heard.size >= 64) this.#heard.clear(); this.#heard.add(ep); this.log('direct-heard', { at: ep }); }
+    if (!this.#heard.has(ep)) { if (this.#heard.size >= 64) this.#heard.clear(); this.#heard.add(ep); this.log('direct-heard', { at: this.#told.has(ep) ? 'told' : ep }); }
     // WHY every reason for NOT dialling is said once (two-computer run 8c): after "heard" nothing more was logged, so a rig could not tell "decided not to" from "tried and the network ate it". There is no "dial only when needed" rule:
     // an address that is heard is dialled unless one of these holds.
     for (const p of this.#peers.values()) if (p.endpoint === ep) { this.once(ep, 'not-dialling', 'already-connected'); return; }
@@ -411,10 +453,16 @@ export class DirectCarrier implements Carrier {
     this.#dialing.add(ep);
     const newest = older ? Buffer.from(older) : this.newestSecret()[0];
     if (!newest) { this.#dialing.delete(ep); this.once(ep, 'not-dialling', 'no-set-secret-yet'); return; }
+    this.initiate(net.connect({ host, port }), ep, older, this.#lim.handshakeMs);
+  }
+  /** The calling side of the handshake on a connection being made. */
+  private initiate(sock: net.Socket, ep: string, older: Uint8Array | undefined, limitMs: number): void {
+    const newest = older ? Buffer.from(older) : this.newestSecret()[0];
+    if (!newest) { sock.destroy(); this.#dialing.delete(ep); return; }
     let why = 'no-answer';   // the reason this try ends with, if it fails: the socket's own error code, or what the handshake refused
     this.once(ep, 'dialling', 'started');
     const ini = new Initiator(this.deps(), newest, this.now());
-    const sock = net.connect({ host, port });
+    const r = this.#retry.get(ep);
     this.track(sock);
     let buf = Buffer.alloc(0);
     let m3: Buffer | null = null;
@@ -427,7 +475,7 @@ export class DirectCarrier implements Carrier {
       this.#retry.set(ep, { until: this.now() + wait, wait });
       sock.destroy();
     };
-    const deadline = setTimeout(() => end(false), this.#lim.handshakeMs);
+    const deadline = setTimeout(() => end(false), limitMs);
     deadline.unref?.();
     sock.on('error', (e) => { why = (e as NodeJS.ErrnoException).code ?? 'error'; });
     sock.on('connect', () => { try { sock.write(ini.m1()); } catch { end(false); } });
