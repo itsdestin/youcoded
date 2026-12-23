@@ -973,6 +973,9 @@ session.handoff.status#2 | handoff:status {"id":{"sessionId":"s","id":"i","toEnd
 session.handoff.wait#0 | handoff:wait {} wait 30000 | = | reject boom | reject unsupported
 session.handoff.wait#1 | handoff:wait {"id":"s0"} wait 30000 | = | reject boom | reject unsupported
 session.handoff.wait#2 | handoff:wait {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+session.limitResume#0 | session:limit-resume {} wait 30000 | = | = | reject unsupported
+session.limitResume#1 | session:limit-resume {"sessionId":"s0","action":"s1"} wait 30000 | = | = | reject unsupported
+session.limitResume#2 | session:limit-resume {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"action":{"raw":true}} wait 30000 | = | = | reject unsupported
 session.list#0 | session:list "<undefined>" wait 30000 | "<undefined>" | = | reject unsupported
 session.list#12 | session:list "<undefined>" wait 30000 | = | = | reject unsupported
 session.menuLock#0 | session:menu-lock {} wait 30000 | = | = | reject unsupported

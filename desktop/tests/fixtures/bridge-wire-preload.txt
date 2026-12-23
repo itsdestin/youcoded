@@ -1039,6 +1039,9 @@ session.handoff.status#2 | invoke handoff:status {"id":{"sessionId":"s","id":"i"
 session.handoff.wait#0 | invoke handoff:wait {"id":"<undefined>"} | = | = | =
 session.handoff.wait#1 | invoke handoff:wait {"id":"s0"} | = | = | =
 session.handoff.wait#2 | invoke handoff:wait {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+session.limitResume#0 | invoke session:limit-resume {"sessionId":"<undefined>","action":"<undefined>"} | = | = | =
+session.limitResume#1 | invoke session:limit-resume {"sessionId":"s0","action":"s1"} | = | = | =
+session.limitResume#2 | invoke session:limit-resume {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"action":{"raw":true}} | = | = | =
 session.list | invoke session:list  | = | = | =
 session.menuLock#0 | invoke session:menu-lock {"sessionId":"<undefined>","holder":"<undefined>","action":"<undefined>"} | = | = | =
 session.menuLock#1 | invoke session:menu-lock {"sessionId":"s0","holder":"s1","action":"s2"} | = | = | =
