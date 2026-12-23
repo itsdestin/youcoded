@@ -320,13 +320,14 @@ describe('pairing a box with no screen', () => {
   describe('setup leaves nothing behind when it does not finish', () => {
     /** A box that answers over a fake control line, so no relay or real Mesh is needed. */
     const fake = (o: { status?: Partial<{ inSet: boolean; alone: boolean; keeper: boolean; canPair: boolean }>; join?: { ok: boolean; error?: string }; claude?: string | null; up?: boolean; comesUp?: boolean } = {}) => {
-      const root = tmp('fk-'); let up = o.up ?? false; const seen = { quits: 0, kills: 0, starts: 0, interrupt: null as null | (() => void) };
+      const root = tmp('fk-'); let up = o.up ?? false; const seen = { gaveUp: 0, quits: 0, kills: 0, starts: 0, interrupt: null as null | (() => void) };
       const target = () => ({
         status: async () => { if (!up) throw new Error('superhost-not-running'); return { inSet: true, alone: true, keeper: false, canPair: true, deviceId: 'x', ...o.status }; },
         join: async () => o.join ?? { ok: false, error: 'could-not-join' },
         joinStatus: async () => ({ stage: 'idle', done: false }),
         joinDecide: async () => {},
         makeSuperHost: async () => ({ ok: true }),
+        stopSuperHost: async () => { seen.gaveUp++; return { ok: true }; },
         claude: async () => ({ refusal: o.claude ?? null }),
         quit: async () => { seen.quits++; up = false; return { ok: true }; },
       });
@@ -404,6 +405,20 @@ describe('pairing a box with no screen', () => {
       expect(b[0]).toContain('run: ~/.local/bin/YouCoded.AppImage --super-host setup');
       b.length = 0; await runCli(['nonsense'], mine, io([], b));
       expect(b[0]).toContain('Usage: ~/.local/bin/YouCoded.AppImage --super-host setup | status');
+    });
+
+    it('stop on a running box gives the role up before turning it off, so the other devices do not go on naming it', async () => {
+      const f = fake({ up: true }); const out: string[] = [];
+      await installUnit(f.p.configDir, IN);
+      expect(await runCli(['stop'], f.cli, io([], out))).toBe(0);
+      expect(f.seen.gaveUp).toBe(1);
+    });
+
+    it('setup turns the role back on for a box that runs but is no longer the one named (it was stopped)', async () => {
+      const f = fake(); let took = 0;
+      const target = () => ({ ...f.cli.target!(''), status: async () => { if (!f.seen.starts) throw new Error('superhost-not-running'); return { inSet: true, alone: false, keeper: true, holds: false, holder: null, online: true, deviceId: 'x' }; }, makeSuperHost: async () => { took++; return { ok: true }; } });
+      await runCli(['setup'], { ...f.cli, target }, io([], []));
+      expect(took).toBe(1);
     });
 
     it('status and stop on a set-up box that is stopped say it is stopped and how to start it', async () => {

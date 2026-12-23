@@ -196,12 +196,17 @@ const isSetUp = (configDir: string): Promise<boolean> => fs.promises.access(path
 /** systemd's word for the unit: active, activating, inactive, failed... */
 const unitState = async (c: CliEnv): Promise<string> => (await c.run!('systemctl', ['--user', 'is-active', UNIT_NAME])).out.trim();
 
+const ROLE_SEND_MS = 3_000;
+
 /** `stop`: off until someone turns it back on (owner, 2026-12-21). WHY disable and not only stop: a stopped unit that stays enabled comes back at the next
  *  restart or login. Nothing else turns it on again: the nightly update and the rollback run inside the super-host. Linger is left alone (other things may use it). */
 async function stopSuperHost(c: CliEnv, io: PairIo): Promise<number> {
   const p = superHostPaths(c);
   const [state, setUp] = [await unitState(c), await isSetUp(p.configDir)];
-  const running = state === 'active' || state === 'activating' || (await isUp(c, p.socket)) !== null;
+  const before = await isUp(c, p.socket);
+  const running = state === 'active' || state === 'activating' || before !== null;
+  // WHY the role is given up first: a stopped box that stays named is still shown as the super-host, and the others warn about it an hour later. The wait lets the word leave before the process ends.
+  if (before && (await before.stopSuperHost().catch(() => ({ ok: false /* benign: it is still turned off below */ }))).ok) await io.sleep(ROLE_SEND_MS);
   // asked even when it is already off: one stopped by hand would otherwise still start at the next boot
   const off = setUp || running ? await c.run!('systemctl', ['--user', 'disable', '--now', UNIT_NAME], STOP_MS) : { code: 0 };
   const t = await isUp(c, p.socket); // one started by hand, outside systemd
@@ -358,7 +363,7 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
   // WHY (review F5): a box that was off has old news. Before saying who the super-host is, wait to hear from the other devices.
   if (wasSetUp) st = await caughtUp(t, io);
   const offline = wasSetUp && st.online === false;
-  let holds = st.keeper;
+  let holds = st.holds ?? st.keeper;
   if (offline) io.print("Can't reach your other devices, so the super-host role was left as it was.");
   else if (!holds) {
     if (wasSetUp && st.holder && !(await askToMove(io, st.holder))) {
