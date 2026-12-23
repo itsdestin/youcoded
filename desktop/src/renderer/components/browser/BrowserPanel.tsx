@@ -263,6 +263,8 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
   const [menu, setMenu] = useState<{ x: number; y: number; text: string } | null>(null);
   const onContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
+    // A finger's hold is the menu; its lift must not also click the page.
+    touch.current = null;
     const at = { x: e.clientX, y: e.clientY };
     void bridge().selection(sessionId).catch(() => '').then((text: string) => setMenu({ ...at, text }));
   };
