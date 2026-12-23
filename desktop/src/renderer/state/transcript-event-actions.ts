@@ -261,6 +261,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         message: ev.data.text ?? 'The model request failed.',
         errorCode: ev.data.errorCode,
         errorKind: ev.data.errorKind,
+        ...(ev.data.model ? { errorFrom: { model: ev.data.model, providerType: ev.data.providerType } } : {}),
         // Completed steps' spend, counted once by uuid.
         uuid,
         usage: ev.data.usage,

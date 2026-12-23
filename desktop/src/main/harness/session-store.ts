@@ -176,7 +176,7 @@ export class SessionStore {
     // Persisted so a reopened chat shows why it ended. A turn boundary, so the open part is flushed
     // first. Whitelisted fields only: never headers, request bodies or keys.
     if (event.type === 'session-error') {
-      const { text, errorCode, errorKind, usage } = event.data ?? ({} as typeof event.data);
+      const { text, errorCode, errorKind, usage, model, providerType } = event.data ?? ({} as typeof event.data);
       // A provider body can be huge.
       const capped = typeof text === 'string' && text.length > SAVED_ERROR_TEXT_MAX
         ? text.slice(0, SAVED_ERROR_TEXT_MAX - 1) + '…' : text;
@@ -186,6 +186,8 @@ export class SessionStore {
           text: capped,
           ...(errorCode ? { errorCode } : {}),
           ...(errorKind ? { errorKind } : {}),
+          ...(model ? { model } : {}),
+          ...(providerType ? { providerType } : {}),
           ...(usage ? { usage } : {}),
         },
       };

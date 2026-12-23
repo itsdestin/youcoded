@@ -259,6 +259,9 @@ interface SessionErrorData {
    *  temporary | account | too-long | blocked | unknown), so the card offers the
    *  right way forward. Native only, optional: an older host sends none. */
   errorKind?: string;
+  /** The model and provider type that failed. Native only, absent on older saves. */
+  model?: string;
+  providerType?: string;
   /** The abandoned turn's usage, when any tokens were measured. */
   usage?: TranscriptUsage;
 }

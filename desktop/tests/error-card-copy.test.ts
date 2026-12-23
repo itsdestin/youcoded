@@ -129,3 +129,11 @@ describe('the card for a local model that could not load (card #333 round 3)', (
     expect(errorCardCopy('temporary', 'load-busy', 'x', 'local-engine')!.line).toMatch(/wasn't ready\. The app tried again/);
   });
 });
+
+describe('after the model is switched', () => {
+  it('an account or blocked card also offers Try again', () => {
+    expect(errorCardCopy('account', 'out-of-credits', 'no funds', 'openai')!.actions).not.toContain('try-again');
+    expect(errorCardCopy('account', 'out-of-credits', 'no funds', 'openai', true)!.actions.at(-1)).toBe('try-again');
+    expect(errorCardCopy('blocked', 'refused', 'no', 'openai', true)!.actions).toContain('try-again');
+  });
+});

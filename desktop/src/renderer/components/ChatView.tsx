@@ -978,7 +978,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     errorMessage={state.errorMessage}
                     errorCode={state.errorCode}
                     errorKind={state.errorKind}
-                    providerType={activeProviderType}
+                    // An error card keeps naming the provider that failed, not the one switched to since.
+                    providerType={(state.attentionState === 'error' && state.errorFrom?.providerType) || activeProviderType}
+                    modelChanged={!!state.errorFrom && !!model && model !== state.errorFrom.model}
                     stalledSince={state.stalledSince}
                     // Native sessions get the stuck line without the
                     // "check Terminal view" pointer — they have no Terminal.

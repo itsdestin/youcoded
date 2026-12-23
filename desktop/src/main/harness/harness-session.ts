@@ -1390,6 +1390,7 @@ export class HarnessSession extends EventEmitter {
     // Price and model fixed at turn start, so a mid-stream swap cannot re-price tokens already produced.
     const turnFree = this.opts.free;
     const turnModelId = this.binding.modelId;
+    const turnProviderType = this.profile.providerType;
     const turnContextLength = this.opts.contextLength;   // same reason: the gauge is for the window this turn ran in
     const meter = this.meter = new TurnUsageMeter(this.opts.pricing, turnFree);
     const turnPricing = this.opts.pricing; // WHY: per-step automation cost uses the same price the meter fixed for this turn
@@ -1870,7 +1871,9 @@ export class HarnessSession extends EventEmitter {
         const errorCode = sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
         const words = describeProviderError(failure);
         const text = sorted.code === 'long-wait' ? `${longWaitLine(sorted.retryAfterSec!)}\n${words}` : words;
-        this.emitEvent('session-error', { text, ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...meter.abandoned() });
+        // Who failed: the card must still name it after the person switches model.
+        this.emitEvent('session-error', { text, ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind,
+          model: turnModelId, ...(turnProviderType ? { providerType: turnProviderType } : {}), ...meter.abandoned() });
       }
     } finally {
       this._currentUsageProgress = null;

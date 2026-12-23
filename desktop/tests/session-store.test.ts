@@ -179,14 +179,14 @@ describe('SessionStore', () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('session-error', {
       text: 'Key rejected', errorCode: 'openrouter-key-rejected', errorKind: 'account',
-      usage: { inputTokens: 3, outputTokens: 1 },
+      model: 'gpt-x', providerType: 'openai', usage: { inputTokens: 3, outputTokens: 1 },
       authorization: 'Bearer sk-SECRET', requestHeaders: { 'x-api-key': 'sk-SECRET' },
     }, 'e1') as any);
     const events = store.readEvents('s-1', HEADER.cwd);
     expect(events.map((e: any) => e.type)).toEqual(['session-error']);
     expect((events[0] as any).data).toEqual({
       text: 'Key rejected', errorCode: 'openrouter-key-rejected', errorKind: 'account',
-      usage: { inputTokens: 3, outputTokens: 1 },
+      model: 'gpt-x', providerType: 'openai', usage: { inputTokens: 3, outputTokens: 1 },
     });
     expect(JSON.stringify(events)).not.toContain('sk-SECRET');
   });

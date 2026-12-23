@@ -46,7 +46,14 @@ export function billingUrl(providerType: string | null | undefined): string | nu
  * The card for a native error with a known kind. Null when there is no kind (an
  * older host) or the card already handles the code itself.
  */
-export function errorCardCopy(kind: string | null | undefined, code: string | null | undefined, message: string, providerType: string | null | undefined): ErrorCardCopy | null {
+export function errorCardCopy(kind: string | null | undefined, code: string | null | undefined, message: string, providerType: string | null | undefined, modelChanged = false): ErrorCardCopy | null {
+  const card = cardFor(kind, code, message, providerType);
+  // Cards with no Try again omit it because the same request would fail again; a different model is not that request.
+  if (card && modelChanged && !card.actions.includes('try-again')) return { ...card, actions: [...card.actions, 'try-again'] };
+  return card;
+}
+
+function cardFor(kind: string | null | undefined, code: string | null | undefined, message: string, providerType: string | null | undefined): ErrorCardCopy | null {
   if (!kind) return null;
   // These have their own cards.
   if (code && (code.startsWith('openrouter-') || code.startsWith('chatgpt-'))) return null;

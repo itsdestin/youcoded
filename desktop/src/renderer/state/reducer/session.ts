@@ -113,6 +113,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
         errorMessage: action.message,
         errorCode: action.errorCode ?? null,
         errorKind: action.errorKind ?? null,
+        errorFrom: action.errorFrom,
       });
       return next;
     }
