@@ -1,6 +1,7 @@
 // Copy for Full auto's safety-stop footer. Classifies with the SAME deny list and matcher the
 // engine used, so the card can never give a different reason. First match in list order wins.
 import { DESTRUCTIVE_DENY_LIST } from '../../../shared/permission-types';
+import { singleCommands } from '../../../shared/shell-words';
 import { ruleMatches } from '../../../shared/subject-glob';
 import { withinLimit } from '../../../shared/work-limit';
 import type { FloorStop } from '../../../shared/types';
@@ -72,14 +73,23 @@ export function floorAskNote(floorStop: FloorStop): string {
   return FLOOR_NOTES[floorStop];
 }
 
-/** What a dangerous command does, in one sentence, for any assistant's ask. Null when the deny list does not name it. */
+/** Marked on the card, but not on the always-asks list: adding them there would make Full auto stop more often. */
+const ALSO_MARKED: Array<{ match: RegExp; clause: string }> = [
+  { match: /^(\S*\/)?(mkfs(\.\w+)?|wipefs|mkswap) /, clause: CLAUSES.formatting },
+  { match: /^(\S*\/)?dd (.* )?of=\/dev\/(?!null)/, clause: CLAUSES.formatting },
+  { match: /^git clean (?!(.* )?(-\w*n|--dry-run))/, clause: CLAUSES.deleting },
+  { match: /^git (checkout (.* )?(--|\.)( |$)|restore (?!(--staged|-S) ))/, clause: 'This permanently discards unsaved changes.' },
+];
+
+/** What a dangerous command does, in one sentence, for any assistant's ask. Null when nothing dangerous is named. */
 export function dangerClause(command: string): string | null {
   return withinLimit(() => {
     // Removing files is said first: it is the part that cannot be taken back.
     for (const { family, match } of FAMILY_TESTS) {
       if (DESTRUCTIVE_DENY_LIST.some((rule) => match(rule.pattern ?? '') && ruleMatches(rule, command))) return CLAUSES[family];
     }
-    return null;
+    const parts = singleCommands(command);
+    return ALSO_MARKED.find(({ match }) => parts.some((part) => match.test(part)))?.clause ?? null;
   }, () => null);
 }
 

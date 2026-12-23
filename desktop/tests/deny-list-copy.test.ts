@@ -1,7 +1,7 @@
 // Full-auto safety-stop copy: every DESTRUCTIVE_DENY_LIST family maps to its header and consequence, and
 // anything unclassifiable gets the generic pair rather than an invented consequence.
 import { describe, it, expect } from 'vitest';
-import { floorAskNote, fullAutoStopCopy } from '../src/renderer/components/permissions/deny-list-copy';
+import { floorAskNote, fullAutoStopCopy, dangerClause } from '../src/renderer/components/permissions/deny-list-copy';
 
 describe('fullAutoStopCopy', () => {
   it('classifies each family, compounds included', () => {
@@ -61,5 +61,16 @@ describe('fullAutoStopCopy for a floor below the rules', () => {
   });
   it('a deny-list family still wins, since it names what the command does', () => {
     expect(fullAutoStopCopy('sudo cat /root/.ssh/id_rsa', 'secret-path').header).toBe('Stopped before an admin command');
+  });
+});
+
+describe('dangers the card marks beyond the always-asks list', () => {
+  it.each([
+    ['mkfs.ext4 /dev/sdb1', /erases everything/], ['cd a && dd if=x.iso of=/dev/sdb', /erases everything/],
+    ['git clean -f my-notes', /removes files/], ['git clean -fd', /removes files/], ['git checkout -- .', /unsaved changes/], ['git checkout src/a.ts -- b', /unsaved changes/],
+    ['git checkout .', /unsaved changes/], ['git restore src/a.ts', /unsaved changes/],
+  ])('%s', (command, says) => { expect(dangerClause(command)).toMatch(says); });
+  it.each(['git clean -n', 'git clean -nd', 'git checkout main', 'git checkout -b x', 'git restore --staged a.ts', 'dd if=a of=b.img', 'echo "git clean -fd"', 'dd if=a of=/dev/null'])('leaves %s alone', (command) => {
+    expect(dangerClause(command)).toBeNull();
   });
 });
