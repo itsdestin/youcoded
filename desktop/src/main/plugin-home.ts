@@ -77,8 +77,10 @@ function pinOutsideLinks(root: string, dir = root): void {
   }
 }
 
+// WHY the pass-everything filter: without one Node copies a folder in native code, which on Windows crashes the
+// whole app when a path has non-English letters (a user called "Zoë"). With one it copies in JavaScript.
 const copyTree = (from: string, to: string) =>
-  fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+  fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, filter: () => true });
 
 /** The move when the two folders are on different disks: copy whole, then swap the old one for the link. */
 function copyAndLink(old: string, dest: string): void {

@@ -76,7 +76,8 @@ export function keepCopySync(dir: string, label: string): void {
   try {
     fs.renameSync(dir, dest);
   } catch {
-    fs.cpSync(dir, dest, { recursive: true, verbatimSymlinks: true });
+    // filter: see copyTree in plugin-home.ts (Node's native folder copy crashes on non-English paths on Windows).
+    fs.cpSync(dir, dest, { recursive: true, verbatimSymlinks: true, filter: () => true });
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
