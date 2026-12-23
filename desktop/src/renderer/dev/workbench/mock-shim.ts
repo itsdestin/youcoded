@@ -56,7 +56,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   const { artifacts, project, folders, fs, git, chatsearch } = filesMocks;
   const { syncSpaces, sync, remote } = syncMocks;
   const { session, permissions, detach, tags, windowNs } = sessionsMocks;
-  const { native, on, specialists, summarySubs, modes } = liveMocks;
+  const { native, on, specialists, linkedAgents, summarySubs, modes } = liveMocks;
   const { defaults, firstRun, shell, buddy, perfMock, update, devMock } = systemMocks;
   const { providers, models, engine } = modelsMocks;
   const { theme, appearance, skills, marketplace, integrations } = marketMocks;
@@ -90,7 +90,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // Only behind ?shared=photo|text: something another phone app shared in (there is no Share menu here).
     ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('shared') ? { android: createSharedMock(new URLSearchParams(location.search).get('shared') === 'text') } : {}),
     session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun, alerts: createAlertsMock(),
-    artifacts, syncSpaces, sync, project, account, social, appearance, specialists, shell,
+    artifacts, syncSpaces, sync, project, account, social, appearance, specialists, linkedAgents, shell,
     // Only the buddy chat view: it draws every dot from main's merged summary; the main window computes its
     // own.
     ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'buddy-chat' ? { attention: { presence: () => {}, getSummary: async () => {

@@ -20,7 +20,7 @@ export function TokenPill({ ref_, onJump, tone = 'default' }: Props) {
   // Hover lights the source text in an open viewer and deepens the fill.
   const [hover, setHover] = useState(false);
   return (
-    <Tooltip text={ref_.fileName ? `${ref_.label} · ${ref_.fileName}` : ref_.label}>
+    <Tooltip text={ref_.url ?? (ref_.fileName ? `${ref_.label} · ${ref_.fileName}` : ref_.label)}>
       <span
         className={`rounded-sm px-1 py-0.5 select-none whitespace-nowrap ${tone === 'on-accent' ? 'text-on-accent' : 'text-fg'}`}
         style={{
