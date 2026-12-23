@@ -45,17 +45,10 @@ export function IntegrationDetailOverlay({
   const finishNote = finishes && s.installed && !s.connected && !unavailable;
   const [confirming, setConfirming] = useState(false);
   const uninstall = <Button variant="secondary" size="lg" onClick={() => setConfirming(true)}>Uninstall</Button>;
-  if (!unavailable) {
-    if (confirming && s.installed) {
-      actions = (
-        <RemoveConfirm
-          message={`Uninstall "${item.displayName}"? You can install it again from the Marketplace.`}
-          label="Uninstall"
-          onCancel={() => setConfirming(false)}
-          onConfirm={() => { setConfirming(false); void onUninstall(); }}
-        />
-      );
-    } else if (!s.installed) {
+  // While asking, the question replaces the buttons. It sits below: beside the name it squeezes the name.
+  const asking = confirming && s.installed && !unavailable;
+  if (!unavailable && !asking) {
+    if (!s.installed) {
       // While failed, the notice below carries Try again.
       if (!s.error) actions = <DetailActions><Button size="lg" onClick={() => { void onInstall(); }} {...offlineInstall}>Install</Button></DetailActions>;
     } else if (!s.connected) {
@@ -98,6 +91,14 @@ export function IntegrationDetailOverlay({
           Finish setup opens a chat where your assistant does the rest with you.
           {isRemoteMode() && ' If it asks you to sign in, that page opens on your computer.'}
         </Callout>
+      )}
+      {asking && (
+        <RemoveConfirm
+          message={`Uninstall "${item.displayName}"? You can install it again from the Marketplace.`}
+          label="Uninstall"
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => { setConfirming(false); void onUninstall(); }}
+        />
       )}
     </DetailIdentity>
   );
