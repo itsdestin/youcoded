@@ -5,6 +5,9 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LocalModelDownloadStrip, type SetupDownloadStatus } from '../src/renderer/components/LocalModelDownloadStrip';
 import { OnScreenContext } from '../src/renderer/state/on-screen-context';
+import { announceFailed } from '../src/renderer/utils/announce';
+
+vi.mock('../src/renderer/utils/announce', () => ({ announceFailed: vi.fn() }));
 
 let answer: SetupDownloadStatus | null;
 let read: ReturnType<typeof vi.fn>;
@@ -94,4 +97,13 @@ it('a runner that could not be installed offers Try again', async () => {
   answer = { state: 'stopped', modelLabel: 'Qwen', percent: 100, minutesLeft: null, problem: 'Download stalled', runnerFailed: true };
   render(strip()); await settle();
   expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+});
+
+it('a Pause that fails says so', async () => {
+  answer = { ...downloading(10), downloadId: 'd1' };
+  (window as any).claude.models = { downloadCancel: vi.fn(async () => { throw new Error('gone'); }) };
+  render(strip()); await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  await settle();
+  expect(announceFailed).toHaveBeenCalledWith('pause the download', expect.any(Error));
 });
