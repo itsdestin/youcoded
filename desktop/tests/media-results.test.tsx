@@ -343,3 +343,24 @@ describe('the maybe-charged line', () => {
     expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
   });
 });
+
+describe('a load the connection dropped', () => {
+  it('says it could not be loaded, not that it is missing, and Try again loads it', async () => {
+    media.info.mockRejectedValueOnce(new Error('timed out'));
+    const first = draw(tool({ response: SAVED }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This picture couldn’t be loaded.');
+    expect(screen.queryByText(/on this computer/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('img')).toBeInTheDocument();
+    first.unmount();
+  });
+  it('the same when the bytes are what did not arrive, and the failure is not remembered', async () => {
+    media.read.mockRejectedValueOnce(new Error('timed out'));
+    const first = draw(tool({ response: SAVED }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    first.unmount();
+    draw(tool({ response: SAVED }));
+    expect(await screen.findByRole('img')).toBeInTheDocument();
+  });
+});
+

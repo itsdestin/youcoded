@@ -105,4 +105,29 @@ class PhoneVoiceTest {
         assertEquals("device-error", PhoneVoiceEvent.Error("x").wireType())
         assertNull(PhoneVoiceEvent.None.wireType())
     }
+
+    @Test fun `a speaking engine that failed to start is tried again on the next call, and the old one is let go`() {
+        val made = mutableListOf<String>()
+        val gone = mutableListOf<String>()
+        var started: (Boolean) -> Unit = {}
+        val gate = EngineGate({ cb -> started = cb; "e${made.size}".also { made.add(it) } }, { e: String -> gone.add(e) })
+        val got = mutableListOf<String?>()
+        gate.whenReady { got.add(it) }
+        started(false)
+        gate.whenReady { got.add(it) }
+        started(true)
+        gate.whenReady { got.add(it) }
+        assertEquals(listOf(null, "e1", "e1"), got)
+        assertEquals(listOf("e0"), gone)
+    }
+
+    @Test fun `an engine that reports failure before it is even handed back still answers its caller`() {
+        var tries = 0
+        val gate = EngineGate({ cb -> tries++; cb(tries > 1); "e$tries" }, { _: String -> })
+        val got = mutableListOf<String?>()
+        gate.whenReady { got.add(it) }
+        gate.whenReady { got.add(it) }
+        assertEquals(listOf(null, "e2"), got)
+    }
 }
+
