@@ -185,7 +185,7 @@ export class GitTransport implements SyncTransport {
   private readonly extraIgnores: string[];
   /** Mesh project files only: links and nested repositories are kept out of the history, so they never stop everything else (the other devices refuse an update that holds one). `repositories`: the folders already
    *  left out, which stay out while they are still repositories even once files arriving from another device put entries under them. The GitHub path leaves this off. */
-  private readonly leaveOut?: { repositories: () => string[] };
+  private readonly leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean };
   /** The two-way GitHub sync only: a folder the Mesh had taken over gets its older history back before this touches it. */
   private readonly takeBack: boolean;
   /** What the last push left out (only with `leaveOut`). */
@@ -194,7 +194,7 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[] }; takeBackFromMesh?: boolean }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean }; takeBackFromMesh?: boolean }) {
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
@@ -920,7 +920,9 @@ export class GitTransport implements SyncTransport {
     const known: string[] = [];
     for (const dir of this.leaveOut!.repositories()) if (await fs.promises.lstat(path.join(space.root, dir, '.git')).then(() => true, () => false /* benign: no longer a repository */)) known.push(dir);
     const repos = [...new Set([...found, ...known])];
-    if (repos.length) await fs.promises.writeFile(file, [...base, ...repos.map((r) => `${excludeLineFor(r)}/`)].join('\n') + '\n');
+    // WHY here and not after the add: git itself refuses some of these names ("git~1"), which fails the whole add; and the other devices refuse an update that holds one
+    const unsafe = others.stdout.split('\0').filter((p) => p && !p.endsWith('/') && this.leaveOut!.unsafe?.(p));
+    if (repos.length || unsafe.length) await fs.promises.writeFile(file, [...base, ...repos.map((r) => `${excludeLineFor(r)}/`), ...unsafe.map(excludeLineFor)].join('\n') + '\n');
     return repos;
   }
 

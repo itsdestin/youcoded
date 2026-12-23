@@ -35,7 +35,7 @@ import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
 import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
-import { neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -152,9 +152,10 @@ type Why = 'blocked' | 'unwritable' | 'unreadable';
 type Held = Record<string, { base: string; why: Why }>;
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
-/** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask, and the least gap between two re-sends to one peer. */
+/** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask in quick succession (then only every WANT_SLOW_MS), and the least gap between two re-sends to one peer. */
 const WANT_AFTER_MS = 30_000;
 const WANT_TRIES = 5;
+const WANT_SLOW_MS = 10 * 60_000;
 const RESEND_EVERY_MS = 20_000;
 /** A transfer that has heard nothing for this long is offered again from what the receiver last said it holds (a piece or an answer was lost, or the other device went away and came back). */
 const IDLE_RESEND_MS = 20_000;
@@ -170,6 +171,11 @@ const ACK_MIN_MS = 250; const ACK_LATE_MS = 250;
 const MERGE_BLOCK_MAX_MS = 30_000;
 /** The longest a large deletion is held back, however the folder keeps changing underneath it (the hold compared only counts, so constant churn restarted it for ever). */
 const BRAKE_MAX_MS = 10 * 60_000;
+/** Things that end by themselves: a screen hears of one only once it has lasted this long (the first word of the reason code). Anything not listed is shown at once. */
+const SHOWN_ONLY_AFTER_MS: Record<string, number> = {
+  'large-deletion': 15 * 60_000, 'file-kept-changing': 15 * 60_000, 'transfer-stopped': 30 * 60_000,
+  'history-rebuilt': 30 * 60_000, 'repair-postponed': 60 * 60_000, 'update-never-arrived': 60 * 60_000,
+};
 /** A stopped transfer is cut again after this long without the receiver's hello (the watcher's slow round brings the call). */
 const STOPPED_RETRY_MS = 5 * 60_000;
 
@@ -205,7 +211,7 @@ export class MeshProject {
   private readonly stopReported = new Set<string>();
   private readonly owe = new Set<string>();
   /** Tips peers told us about that we did not hold when told: key `${sender}:${tip}` -> when first seen and how many times we asked. Memory only (a restart simply starts waiting again). */
-  private readonly unheldTips = new Map<string, { sender: string; tip: string; since: number; asked: number; lastAsk: number }>();
+  private readonly unheldTips = new Map<string, { sender: string; tip: string; since: number; asked: number; lastAsk: number; told?: boolean }>();
   /** When each peer last asked us to send again (rate limit for onWant). */
   private readonly lastResend = new Map<string, number>();
   private readonly warnedOutgoing = new Set<string>();
@@ -221,7 +227,7 @@ export class MeshProject {
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
-    this.inner = o.gitTransport ?? new GitTransport({ oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
+    this.inner = o.gitTransport ?? new GitTransport({ oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
       ...(o.projectId === PERSONAL_FILES_ID ? { extraIgnores: personalExcludeLines() } : {}) });
   }
 
@@ -532,13 +538,23 @@ export class MeshProject {
     return now - this.mergeBlockedSince >= MERGE_BLOCK_MAX_MS;
   }
   /** What needs the person's attention, for a screen to read later (review S2): a reason code, the file when there is one, and when. Memory only; no sentence. */
-  private readonly attention = new Map<string, { reason: string; path?: string; device?: string; at: number }>();
+  private readonly attention = new Map<string, { reason: string; path?: string; device?: string; at: number; since: number }>();
   // WHY a callback on a real change only: the screens ask again when the list changes (service.onProjectAttention); a repeat of the same note must not wake them.
   /** `device` (the first 8 hex digits of another device's id) is for entries about a device, never a file: screens must not show it as a file name. */
-  noteAttention(reason: string, file?: string, device?: string): void { const k = `${reason}|${file ?? device ?? ''}`; const had = this.attention.has(k); this.attention.set(k, { reason, ...(file ? { path: file } : {}), ...(device ? { device } : {}), at: had ? this.attention.get(k)!.at : Date.now() }); if (!had) this.o.onAttention?.(); }
+  noteAttention(reason: string, file?: string, device?: string): void {
+    const k = `${reason}|${file ?? device ?? ''}`; if (this.attention.has(k)) return;
+    this.attention.set(k, { reason, ...(file ? { path: file } : {}), ...(device ? { device } : {}), at: Date.now(), since: this.now() });
+    const wait = SHOWN_ONLY_AFTER_MS[reason];
+    if (wait === undefined) { this.o.onAttention?.(); return; }
+    // WHY a timer: nothing else changes when the wait ends, and the screens only look again when told
+    setTimeout(() => { if (!this.ackStopped && this.attention.has(k)) this.o.onAttention?.(); }, wait).unref?.();
+  }
   clearAttention(reasonPrefix: string, file?: string): void { let n = 0; for (const k of [...this.attention.keys()]) if (k.startsWith(reasonPrefix) && (file === undefined || k.endsWith(`|${file}`))) { this.attention.delete(k); n++; } if (n) this.o.onAttention?.(); }
   /** The list as it is now, with no look at the folder or the history (status() runs git, which fails while the folder is away). */
-  attentionNow(): Array<{ reason: string; path?: string; device?: string; at: number }> { return [...this.attention.values()]; }
+  attentionNow(): Array<{ reason: string; path?: string; device?: string; at: number }> {
+    const t = this.now();
+    return [...this.attention.values()].filter((a) => t - a.since >= (SHOWN_ONLY_AFTER_MS[a.reason] ?? 0)).map(({ since: _since, ...a }) => a);
+  }
   /** `transfer-stopped` is shown exactly while some outgoing transfer is stopped (it clears itself when the transfer is dropped or restarted). */
   private syncStoppedAttention(): void { if ([...this.out.values()].some((t) => t.stopped)) this.noteAttention('transfer-stopped'); else this.clearAttention('transfer-stopped'); }
   private readonly overReported = new Set<string>();
@@ -915,7 +931,7 @@ export class MeshProject {
     this.log(`asked to send again by ${sender.slice(0, 8)}`);
   }
 
-  /** Ask for every tip we were told about, do not hold, and have waited long enough for (its bundle may simply be late). At most WANT_TRIES asks per tip, spaced out. */
+  /** Ask for every tip we were told about, do not hold, and have waited long enough for (its bundle may simply be late). WANT_TRIES asks spaced out, then one now and then until it arrives or the device has a newer one. */
   private async askForMissing(): Promise<void> {
     // WHY it clears here: `update-never-arrived` ends when that device's latest announced head is in our history (the update came another way, or a later one did)
     for (const a of [...this.attention.values()]) if (a.reason === 'update-never-arrived' && a.device) {
@@ -924,18 +940,22 @@ export class MeshProject {
       if (!tip || /^0+$/.test(tip) || (head && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head)))) this.clearAttention('update-never-arrived', a.device);
     }
     for (const [key, u] of [...this.unheldTips]) {
+      const cur = this.state.peerHeads[u.sender];
+      if (cur && cur !== u.tip) { this.unheldTips.delete(key); continue; }   // superseded: the newer one is waited for on its own
+      // WHY: nothing can arrive from a device that is off, so asking it would only use up the tries
+      if (this.o.online && !this.o.online(u.sender)) continue;
       if (this.now() - u.since < WANT_AFTER_MS || this.now() - u.lastAsk < WANT_AFTER_MS) continue;
       const held = (await this.hist.has(u.tip))
         || (await this.mgit.run(['rev-parse', '--verify', '--quiet', `refs/mesh/${u.sender}/${u.tip}`], { ok: true })).out.trim() !== ''
         || !!this.state.refused[u.tip] || this.state.diverged[u.sender] === u.tip;
       if (held) { this.unheldTips.delete(key); continue; }
-      if (u.asked >= WANT_TRIES) {
-        // WHY loud (review of the live content change): a device told of an update it never received asks a bounded number of times; when that has not helped it must say so, not drop the matter silently
-        this.unheldTips.delete(key);
+      if (u.asked >= WANT_TRIES && !u.told) {
+        // WHY loud (review of the live content change): when the quick asks have not helped this device must say so, not drop the matter silently
+        u.told = true;
         this.noteAttention('update-never-arrived', undefined, u.sender.slice(0, 8));
         reportFailure({ what: `get an update another device announced (it never arrived after ${WANT_TRIES} requests): update-never-arrived ${u.sender.slice(0, 8)}`, where: 'mesh.files', scope: this.o.projectId });
-        continue;
       }
+      if (u.asked >= WANT_TRIES && this.now() - u.lastAsk < WANT_SLOW_MS) continue;
       u.asked++; u.lastAsk = this.now();
       this.o.link.sendLive({ group: this.o.group, kind: KIND_WANT, body: wantBody({ project: this.o.projectId, tip: u.tip }), to: Buffer.from(u.sender, 'hex') });
     }
@@ -1181,7 +1201,7 @@ export class MeshProject {
     await this.loadState();
     return {
       refused: { ...this.state.refused }, diverged: { ...this.state.diverged }, head: await this.head(), peers: { ...this.state.peerHeads },
-      attention: [...this.attention.values()], leftOut: [...(this.state.leftOut ?? [])],
+      attention: [...this.attention.values()].map(({ since: _since, ...a }) => a), leftOut: [...(this.state.leftOut ?? [])],
     };
   }
 
