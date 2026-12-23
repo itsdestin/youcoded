@@ -1,8 +1,10 @@
 import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 import { asString } from '../utils/tool-input';
 import { useDelegatedModels, useSpecialistDefinition, useSpecialistRunByChild } from '../hooks/useSpecialists';
-import type { SpecialistDefinitionView, ToolCallState } from '../../shared/types';
-import { Callout } from './ui';
+import type { DelegatedModelsView, SpecialistDefinitionView, ToolCallState } from '../../shared/types';
+import { Button, Callout } from './ui';
+import { nativeModelLabel } from './native-model-label';
+import { SPECIALIST_SETTINGS_EVENT } from './SpecialistModelUnavailable';
 
 /** ToolCard's entry for the awaiting Task card. cwd is read here because
  *  useSpecialistDefinition is keyed per cwd; without it project specialists are missed. */
@@ -22,6 +24,7 @@ export function TaskConsentBlock({ tool, sessionId }: { tool: ToolCallState; ses
         targetTitle={target?.title}
         targetRunning={target ? target.status === 'running' : undefined}
         cwd={cwd}
+        automaticModels={tool.automaticModels}
       />
     </div>
   );
@@ -37,13 +40,15 @@ function fileName(path: string): string {
  * rendered from the definition the child will get, never the model's prose. A `task_id` call
  * (note, resume, stop) grants nothing new.
  */
-export function SpecialistEnvelope({ input, definition, targetTitle, targetRunning, cwd }: {
+export function SpecialistEnvelope({ input, definition, targetTitle, targetRunning, cwd, automaticModels }: {
   input: Record<string, unknown>;
   definition?: SpecialistDefinitionView;
   targetTitle?: string;
   targetRunning?: boolean;
   /** The caller's cwd. */
   cwd?: string;
+  /** See ToolCallState.automaticModels; absent = not said (an older computer). */
+  automaticModels?: ToolCallState['automaticModels'];
 }) {
   const folder = cwd ? cwd.split(/[\\/]/).filter(Boolean).pop() : undefined;
   const workDir = asString(input.work_dir);
@@ -97,18 +102,12 @@ export function SpecialistEnvelope({ input, definition, targetTitle, targetRunni
           : <>Can edit files without asking again{tools.length > 0 ? <>, using {tools.join(', ')}</> : null}. Cannot run commands.</>)
       : null;
 
-  const modelReq = asString(input.model);
-  const modelLine = modelReq === 'budget' || modelReq === 'frontier'
-    ? (tiers?.[modelReq]
-        ? `Runs on the ${modelReq} model from Settings (${tiers[modelReq]!.label}).`
-        : `Runs on the ${modelReq} model — none is set in Settings, so it uses this conversation's model.`)
-    : modelReq
-      ? `Runs on ${modelReq}, which the assistant chose.`
-      : definition?.modelPreference && definition.modelPreference !== 'parent'
-        ? (tiers?.[definition.modelPreference]
-            ? `Runs on the ${definition.modelPreference} model from Settings (${tiers[definition.modelPreference]!.label}) — this specialist prefers it.`
-            : `Runs on this conversation's model (it prefers the ${definition.modelPreference} tier, which is not set).`)
-        : "Runs on this conversation's model.";
+  // Same order as the harness (resolveRequestedModel): the call's model, else the file's, else Budget.
+  const requested = asString(input.model) || (definition ? definition.modelPreference ?? 'budget' : '');
+
+  // An unset tier with nothing to fall back on for this provider.
+  const willNotStart = (requested === 'budget' || requested === 'frontier')
+    && !!tiers && !tiers[requested] && !!automaticModels && !automaticModels[requested];
 
   // Amber: instructions YouCoded didn't write. Built-ins get none.
   const trust = !definition || definition.source === 'builtin'
@@ -127,11 +126,36 @@ export function SpecialistEnvelope({ input, definition, targetTitle, targetRunni
       <div className="text-fg-dim">{lead}</div>
       <ul className="list-disc pl-4 space-y-0.5 text-fg-dim">
         {capability && <li>{capability}</li>}
-        <li>{modelLine}</li>
+        {requested && !willNotStart && <li><ModelLine requested={requested} tiers={tiers} automaticModels={automaticModels} /></li>}
       </ul>
+      {/* A warning is a box of its own, not a bullet. */}
+      {willNotStart && <ModelLine requested={requested} tiers={tiers} automaticModels={automaticModels} />}
       {/* Run caveat as a warning notice. */}
       {trust && <Callout tone="warning" compact>{trust}</Callout>}
       <div className="text-fg-muted">{footer}</div>
     </div>
+  );
+}
+
+/** Which model Yes spends on. A tier with no model says so, with the way to choose one, BEFORE the person approves. */
+function ModelLine({ requested, tiers, automaticModels }: {
+  requested: string;
+  tiers: DelegatedModelsView | null;
+  automaticModels?: ToolCallState['automaticModels'];
+}) {
+  if (requested === 'parent') return <>Runs on this conversation's model.</>;
+  if (requested !== 'budget' && requested !== 'frontier') return <>Runs on {requested}, which the assistant chose.</>;
+  // Still reading Settings: name the tier and claim nothing else.
+  if (!tiers) return <>Runs on the {requested} model.</>;
+  const chosen = tiers[requested];
+  if (chosen) return <>Runs on the {requested} model from Settings ({chosen.label}).</>;
+  const automatic = automaticModels?.[requested];
+  if (automatic) return <>Runs on {nativeModelLabel(automatic) || automatic}, the {requested} model for this chat's provider.</>;
+  if (!automaticModels) return <>Runs on the {requested} model. None is chosen in Settings, so YouCoded picks one for this chat's provider if it can.</>;
+  return (
+    <Callout tone="warning" compact>
+      No {requested} model is chosen, and there is none for this chat's provider, so it will not start.{' '}
+      <Button variant="secondary" size="sm" onClick={() => window.dispatchEvent(new CustomEvent(SPECIALIST_SETTINGS_EVENT))}>Choose specialist models</Button>
+    </Callout>
   );
 }

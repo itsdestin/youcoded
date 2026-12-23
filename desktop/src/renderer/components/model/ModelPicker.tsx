@@ -37,6 +37,8 @@ import { nativeChoiceNeedsApiKey, unavailableReason, useClaudeStatus, type Catal
 import { useDownloadingModels } from './useDownloadingModels';
 
 import { getCapabilities } from '../../platform';
+import { KNOWN_LINKED_AGENTS } from '../../../shared/linked-agents';
+import { showOtherAgents } from '../linked-agents-nav';
 
 export type ModelChoice =
   | { runtime: 'claude'; alias: string }
@@ -163,6 +165,34 @@ function loadFavorites(): Set<string> {
 
 function saveFavorites(next: Set<string>): void {
   try { localStorage.setItem(FAV_KEY, JSON.stringify([...next])); } catch { /* storage blocked */ }
+}
+
+// The last few models picked, this device only: switching away from one must not mean searching for it again.
+const RECENT_KEY = 'youcoded-model-recent';
+const RECENT_KEPT = 3;
+
+function loadRecent(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch { return []; }
+}
+
+/** Newest first; the model switched away from counts too, since it may have been chosen elsewhere. */
+function rememberRecent(...keys: string[]): string[] {
+  const next = [...new Set([...keys, ...loadRecent()])].slice(0, RECENT_KEPT);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* benign: storage blocked, so the list only forgets */ }
+  return next;
+}
+
+/** The outside agent a search names, when it names one: a model search shows only models, so someone looking for
+ *  the Codex or OpenCode PROGRAM would take a model for it. A short fragment ("code", "gemini") is not a name. */
+function agentSearched(q: string): string | null {
+  const hit = KNOWN_LINKED_AGENTS.find(({ name }) => {
+    const n = name.toLowerCase();
+    return q === n || (q.length >= 5 && n.startsWith(q) && n !== 'gemini cli');
+  });
+  return hit?.name ?? null;
 }
 
 function StarGlyph({ filled }: { filled: boolean }) {
@@ -301,6 +331,7 @@ export default function ModelPicker({
   const [sources, setSources] = useState<Set<string>>(new Set());
   const [localOnly, setLocalOnly] = useState(false);
   const [favorites, setFavorites] = useState<Set<string>>(loadFavorites);
+  const [recent, setRecent] = useState<string[]>(loadRecent);
   // WHY re-read on open: a settings toggle can change this while the picker stays mounted.
   const readRecommendedHidden = () => {
     try { return localStorage.getItem(RECOMMENDED_MODELS_HIDDEN_KEY) === '1'; } catch { return false; }
@@ -464,6 +495,7 @@ export default function ModelPicker({
     if (open) {
       setSearch(''); setFilterOpen(false); setFreeformFor(null);
       setRecommendedHidden(readRecommendedHidden());
+      setRecent(loadRecent());
     }
   }, [open]);
   // A finished check belongs to the search it ran on; a new search offers it again.
@@ -627,15 +659,18 @@ export default function ModelPicker({
     const pool = (searching || activeFilter)
       ? entries
       // The terminal is not a recommendation, so hiding those keeps it.
-      : entries.filter((e) => favorites.has(e.key) || downloadedHere(e) || e.choice.runtime === 'shell' || (e.band !== undefined && !recommendedHidden));
+      : entries.filter((e) => favorites.has(e.key) || downloadedHere(e) || e.choice.runtime === 'shell' || (e.band !== undefined && !recommendedHidden)
+        || (recent.includes(e.key) && !e.unavailable));
     const filtered = pool.filter((e) => {
       if (localOnly && !e.local) return false;
       if (sources.size && !sources.has(e.sourceId)) return false;
       if (!matchesQuery(q, e.label, e.sourceLabel)) return false;
       return true;
     });
-    // Favourites, then models downloaded here, then bands in order.
-    const rank = (e: Entry) => (favorites.has(e.key) ? 0 : downloadedHere(e) ? 1 : 2);
+    // Favourites, then models downloaded here or used lately, then bands in order. A row a band already shows
+    // stays in its band.
+    const usedLately = (e: Entry) => recent.includes(e.key) && !e.unavailable && (e.band === undefined || recommendedHidden);
+    const rank = (e: Entry) => (favorites.has(e.key) ? 0 : downloadedHere(e) || usedLately(e) ? 1 : 2);
     const sorted = filtered.slice().sort((a, b) => {
       const byRank = rank(a) - rank(b);
       if (byRank !== 0) return byRank;
@@ -662,7 +697,7 @@ export default function ModelPicker({
       ...ordered.filter((e) => e.unavailable === undefined),
       ...ordered.filter((e) => e.unavailable !== undefined),
     ];
-  }, [entries, favorites, searching, localOnly, sources, q, pinSelectedToTop, value, recommendedHidden]);
+  }, [entries, favorites, recent, searching, localOnly, sources, q, pinSelectedToTop, value, recommendedHidden]);
 
   // WHY: reset on the query VALUES, not `rows` identity, so starring a row mid-scroll does not
   // collapse the window.
@@ -712,7 +747,10 @@ export default function ModelPicker({
 
   const pick = (c: RowChoice, label?: { provider: string; model: string }) => {
     if (c.runtime === 'shell') terminal?.onSelect();
-    else onSelect(c, label);
+    else {
+      onSelect(c, label);
+      setRecent(rememberRecent(choiceKey(c), ...(value ? [choiceKey(value)] : [])));
+    }
     setOpen(false); setFilterOpen(false);
   };
 
@@ -936,6 +974,13 @@ export default function ModelPicker({
                       <span className="ml-auto shrink-0 pl-2 text-3xs text-fg-muted">Downloading {d.percent}%</span>
                     </div>
                   ))}
+                  {/* Only where a chat's model is chosen, on the computer that runs those programs. */}
+                  {onManageModels && includeNative && getCapabilities().openInOs && agentSearched(q) && (
+                    <div className="px-4 py-2 flex items-center gap-2 text-xs text-fg-dim">
+                      <span className="flex-1 min-w-0">Looking for the {agentSearched(q)} program? Your assistant can hand it tasks.</span>
+                      <Button variant="secondary" size="sm" onClick={() => { setOpen(false); showOtherAgents(); }}>Set up</Button>
+                    </div>
+                  )}
                   {visibleRows.map(row)}
                   {/* Rendered only while rows remain, so the observer is torn down once the list is whole. */}
                   {hasMore && <div ref={sentinelRef} aria-hidden className="h-px" />}
