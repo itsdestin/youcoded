@@ -1,8 +1,9 @@
-// The keyboard's place while a popup is up: it moves in on open, Tab stays inside, and it returns to whatever
-// opened the popup. Without it Tab walked the covered controls behind.
+// The keyboard's place while a popup is up: it moves in on open, Tab stays inside, and a keyboard user is returned to
+// whatever opened it. Without it Tab walked the covered controls behind.
 import { useCallback, useEffect, useRef } from 'react';
 import { fingerSized } from '../../device';
 import { isTypingTarget } from '../../utils/is-typing-target';
+import { lastInputWasPointer } from '../../utils/input-modality';
 
 const TABBABLE = 'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable="true"]';
 
@@ -17,9 +18,13 @@ export function useDialogFocus(open: boolean, isTop: () => boolean, external?: R
   // Read while rendering: by the time an effect runs, a field's autoFocus has already moved focus in.
   const opener = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
+  const openedByPointer = useRef(false);
   if (open !== wasOpen.current) {
     wasOpen.current = open;
-    if (open) opener.current = document.activeElement as HTMLElement | null;
+    if (open) {
+      opener.current = document.activeElement as HTMLElement | null;
+      openedByPointer.current = lastInputWasPointer();
+    }
   }
 
   useEffect(() => {
@@ -46,8 +51,12 @@ export function useDialogFocus(open: boolean, isTop: () => boolean, external?: R
       queueMicrotask(() => {
         if (panel.isConnected || !back?.isConnected) return;
         if (document.activeElement && document.activeElement !== document.body) return;
-        // On a phone, focusing a text box again raises the keyboard.
-        if (fingerSized() && isTypingTarget(back)) return;
+        if (isTypingTarget(back)) {
+          // On a phone, focusing a text box again raises the keyboard.
+          if (fingerSized()) return;
+        // WHY: a button given focus back after a mouse click swallows the next words typed, and Space reopens
+        // the popup. With the focus left alone, typing goes to the message box as before.
+        } else if (openedByPointer.current || lastInputWasPointer()) return;
         back.focus({ preventScroll: true });
       });
     };

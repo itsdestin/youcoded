@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Shift+Tab changes the permission mode from the chat, never from inside a popup.
 import { it, expect, vi, afterEach } from 'vitest';
-import { renderHook, cleanup, act } from '@testing-library/react';
+import { renderHook, cleanup, act, fireEvent } from '@testing-library/react';
 import { usePermissionCycling } from '../src/renderer/hooks/usePermissionCycling';
 import { EscCloseProvider, useEscClose } from '../src/renderer/hooks/use-esc-close';
 import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
@@ -146,4 +146,25 @@ it('leaves the key to a focused button, which is how a keyboard goes back one', 
   expect(press(document.body).defaultPrevented).toBe(true);
   expect(cycleClaudeNow).toHaveBeenCalledTimes(1);
   button.remove();
+});
+
+it('keeps the key for the mode after a mouse click leaves focus on a button, until Tab moves the focus', () => {
+  (window as any).claude = { session: { sendInput: vi.fn() } };
+  const cycleClaudeNow = vi.fn(() => true);
+  const registry = claudeChat();
+  renderHook(() => usePermissionCycling({ sessionId: 's', registry, showBlockedSend: vi.fn(), cycleNativeNow: vi.fn(), cycleClaudeNow }),
+    { wrapper: ({ children }) => <EscCloseProvider><ChatProvider>{children}</ChatProvider></EscCloseProvider> });
+  const press = (on: EventTarget) => { const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }); act(() => { on.dispatchEvent(e); }); return e; };
+  const first = document.body.appendChild(document.createElement('button'));
+  const second = document.body.appendChild(document.createElement('button'));
+  first.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  act(() => { first.focus(); });
+  expect(press(first).defaultPrevented).toBe(true);
+  expect(press(first).defaultPrevented).toBe(true);
+  expect(cycleClaudeNow).toHaveBeenCalledTimes(2);
+  fireEvent.keyDown(first, { key: 'Tab' });
+  act(() => { second.focus(); });
+  expect(press(second).defaultPrevented).toBe(false);
+  expect(cycleClaudeNow).toHaveBeenCalledTimes(2);
+  first.remove(); second.remove();
 });

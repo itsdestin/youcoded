@@ -26,6 +26,7 @@ function Page({ auto = false }: { auto?: boolean }) {
 const tick = () => act(async () => { await Promise.resolve(); });
 const tab = (shiftKey = false) => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Tab', shiftKey });
 const btn = (name: string) => screen.getByRole('button', { name });
+const click = (el: Element) => { fireEvent.pointerDown(el); fireEvent.click(el); };
 
 describe('Dialog focus', () => {
   it('moves focus in on open and back to the opener on close', async () => {
@@ -60,5 +61,18 @@ describe('Dialog focus', () => {
     fireEvent.click(btn('Close Ask'));
     await tick();
     expect(document.activeElement).toBe(btn('Open it'));
+  });
+
+  // Given back to a clicked button, the focus swallowed the next words typed and Space reopened the popup.
+  it('does not hand a mouse user back to the button, whether it is closed by mouse or by Escape', async () => {
+    render(<Page />);
+    for (const close of [() => click(btn('Close Ask')), () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' })]) {
+      btn('Open it').focus();
+      click(btn('Open it'));
+      close();
+      await tick();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(document.activeElement).toBe(document.body);
+    }
   });
 });
