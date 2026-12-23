@@ -25,9 +25,9 @@ export const Icon = ({ name, className = 'w-4 h-4' }: { name: Glyph; className?:
 
 const GAP = 10;
 const OUTER = `calc(var(--radius-control) + ${GAP}px)`;
-export const Bubble = ({ children, width = 470, behind = 0 }: { children: ReactNode; width?: number; behind?: number }) => (
+export const Bubble = ({ children, width = 470, behind = 0, fit }: { children: ReactNode; width?: number; behind?: number; fit?: boolean }) => (
   <div className="in-view flex justify-start px-4 py-1">
-    <div className="relative max-w-[94%]" style={{ width, marginBottom: behind * 7 }}>
+    <div className="relative max-w-[94%]" style={{ width: fit ? 'fit-content' : width, marginBottom: behind * 7 }}>
       {Array.from({ length: behind }, (_, i) => (
         <div key={i} aria-hidden="true" className="absolute bg-panel border border-edge-strong" style={{ left: 12 * (i + 1), right: 12 * (i + 1), bottom: -7 * (i + 1), height: 40, borderRadius: OUTER, opacity: 0.95 - i * 0.2 }} />
       )).reverse()}

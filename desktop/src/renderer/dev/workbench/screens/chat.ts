@@ -253,7 +253,7 @@ export const CHAT: readonly ScreenEntry[] = [
   ]),
   { ...chat('chat#questions-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-questions-native' } },
   // Proposed chat cards (mockups/CardLooks.tsx), removed once the design is built.
-  ...['ask-count', 'ask-next', 'ask-stack', 'ask-menu', 'ask-no', 'startup-foot', 'startup-top', 'startup-wide', 'steps-pill', 'steps-line', 'steps-counts', 'steps-base', 'question-top', 'question-press', 'question-fold', 'question-arrows', 'question-long'].flatMap((cards) => [false, true].map((phone) => ({
+  ...['ask-count', 'ask-menu', 'ask-no', 'startup-colors', 'steps-list', 'steps-problems', 'steps-kinds', 'steps-fold', 'steps-outline', 'long-closed', 'long-open', 'task-today', 'question-top', 'question-bar', 'question-base', 'question-entry', 'startup-snug', 'startup-stack', 'startup-tiles'].flatMap((cards) => [false, true].map((phone) => ({
     ...chat(`chat#look-${cards}${phone ? '-phone' : ''}`, 'view'), session: 'wb-2', viewport: phone ? { width: 390, height: 844 } : { width: 680, height: 760 },
     params: { seed: `bubbles-look-${cards.split('-')[0]}`, cards, ...(phone ? { platform: 'android' } : {}) } as Record<string, string>,
   }))),
