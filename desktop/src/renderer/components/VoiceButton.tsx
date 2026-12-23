@@ -33,11 +33,10 @@ const noticeCopy = (): Record<VoiceNotice, { title: string; body: string }> => (
   },
 });
 import { ErrorState, FoldRow, Tooltip } from './ui';
-import { getCapabilities, deviceNoun } from '../platform';
-import { featureWorks } from '../feature-gate';
+import { deviceNoun } from '../platform';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import { useNetworkOnline } from '../hooks/useNetworkOnline';
-import VocabularyPanel from './voice/VoiceVocabulary';
+import VocabularyPanel, { voiceVocabularyBridge } from './voice/VoiceVocabulary';
 
 /**
  * `feedback`: where meter and clock live while listening. `motion`: how the button moves. Alternatives stay
@@ -160,13 +159,8 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
   const panelRef = useRef<HTMLDivElement>(null);
   const wasDownloading = useRef(false);
   const [vocabularyOpen, setVocabularyOpen] = useState(false);
-  // Right-click opens the voice hints editor directly when there is nothing to record. featureWorks: the phone app's
-  // speech engine cannot use custom words; the capability check can only hide more.
-  const preview = featureWorks('voice-words')
-    && getCapabilities().nativeWindows
-    && typeof window.claude?.voiceVocabulary?.get === 'function'
-    && typeof window.claude?.voiceVocabulary?.save === 'function'
-    ? window.claude.voiceVocabulary : null;
+  // Right-click opens the voice hints editor directly when there is nothing to record.
+  const preview = voiceVocabularyBridge();
   const openMenu = () => { setOpen(false); setMenu(true); };
   useScreenOpen('chat/voice/menu', openMenu, undefined, !!onAttachRecording && !disabled);
   useScreenOpen('chat/voice/recording', () => onAttachRecording?.(), undefined, !!onAttachRecording && !disabled);
