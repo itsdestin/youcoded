@@ -345,3 +345,45 @@ describe('a browser download started while the assistant waits on "no browser"',
     start.mockRestore(); answered.mockRestore();
   });
 });
+
+describe('the browser itself crashing', () => {
+  function running() {
+    const made = setup();
+    const contexts: Array<{ newPage: () => Promise<any> }> = [];
+    const launch = () => {
+      const ctx = { newPage: async () => fakePage('about:blank'), close: async () => {} };
+      contexts.push(ctx);
+      return ctx;
+    };
+    const svc = made.service as any;
+    svc.context = launch();
+    svc.run = 'running';
+    svc.ensureContext = async () => {
+      if (!svc.context) { svc.context = launch(); svc.run = 'running'; }
+      return svc.context;
+    };
+    return { ...made, svc, contexts };
+  }
+
+  it('opens the pages again once, then says so and keeps them for Try again', async () => {
+    const { service, svc, contexts } = running();
+    svc.onContextClosed(svc.context);
+    await vi.waitFor(() => expect(service.pages('s')).toHaveLength(1));
+    expect(contexts).toHaveLength(2);
+    expect((service.pages('s')[0] as any).goto).toHaveBeenCalledWith('https://shop.example/', expect.anything());
+    expect(service.takeNotes('s').join(' ')).toContain('started again');
+    // Again straight away: no loop.
+    (service.pages('s')[0] as any).url = () => 'https://shop.example/';
+    svc.onContextClosed(svc.context);
+    expect(contexts).toHaveLength(2);
+    expect(service.state('s')).toMatchObject({ run: 'error', error: 'The browser stopped unexpectedly.' });
+    expect(service.state('s').tabs.map((t) => t.url)).toEqual(['https://shop.example/']);
+  });
+
+  it('is not reopened after a stop on purpose', async () => {
+    const { service, svc, contexts } = running();
+    await service.stop();
+    expect(contexts).toHaveLength(1);
+    expect(svc.run).toBe('stopped');
+  });
+});

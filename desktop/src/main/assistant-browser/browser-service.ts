@@ -18,6 +18,8 @@ const SESSION_IDLE_MS = 30 * 60_000;
 /** How long a website's "are you sure?" waits for the person before it is answered Cancel. */
 const DIALOG_MS = 60_000;
 const BROWSER_IDLE_MS = 5 * 60_000;
+/** A second crash within this long is not reopened again: a page that kills the browser would loop. */
+const CRASH_AGAIN_MS = 5 * 60_000;
 /** Bounded wait for in-flight calls before a restart proceeds anyway. */
 const RESTART_DRAIN_MS = 10_000;
 /** A hidden browser renders a common laptop-sized page so sites serve desktop
@@ -205,6 +207,7 @@ export class BrowserService extends EventEmitter {
   private readonly owner = new WeakMap<Page, string>();
   private browserIdleTimer: NodeJS.Timeout | null = null;
   private closingOnPurpose = false;
+  private crashReopenedAt = -Infinity;
   private readonly cachedVersions = new Map<string, string | null>();
   private readonly watchers = new Map<string, LiveView>();
   private readonly blankToClose = new Set<Page>();
@@ -237,10 +240,14 @@ export class BrowserService extends EventEmitter {
 
   state(sessionId: string): BrowserSessionState {
     const e = this.sessions.get(sessionId);
-    const tabs = e ? e.pages.map((p, index) => {
+    // After a crash that was not reopened, the lost tabs stay named so Try again can bring them back.
+    const lost = e && this.run === 'error' && !e.pages.length
+      ? e.lastUrls.map((url, index) => ({ index, title: hostOf(url), url, active: false, loading: false, canGoBack: false, canGoForward: false }))
+      : [];
+    const tabs = e && e.pages.length ? e.pages.map((p, index) => {
       const n = navInfo.get(p);
       return { index, title: tabTitle(p), url: p.url(), active: p === e.active, crashed: n?.crashed, loading: n?.loading ?? false, canGoBack: n?.back ?? false, canGoForward: n?.forward ?? false };
-    }) : [];
+    }) : lost;
     return {
       sessionId,
       run: this.run,
@@ -538,11 +545,14 @@ export class BrowserService extends EventEmitter {
     this.connected = null;
     this.stopAllWatchers();
     const recent = Date.now() - 3000;
+    // The app's own hidden browser ending by itself is a crash.
+    const crashed = !wasPurpose && !wasMyChrome && !personClosedWindow;
+    let lostPages = false;
     for (const [id, e] of this.sessions) {
-      if (e.pages.length) e.lastUrls = e.pages.map((p) => p.url()).filter(isReopenable);
+      if (e.pages.length) { e.lastUrls = e.pages.map((p) => p.url()).filter(isReopenable); lostPages ||= e.lastUrls.length > 0; }
       else if (!wasPurpose) {
         const lost = e.justClosed.filter((c) => c.at >= recent).map((c) => c.url);
-        if (lost.length) e.lastUrls = lost;
+        if (lost.length) { e.lastUrls = lost; lostPages = true; }
       }
       e.justClosed = [];
       e.pages = [];
@@ -559,8 +569,26 @@ export class BrowserService extends EventEmitter {
     }
     this.run = 'stopped';
     this.clearBrowserIdle();
+    // Reopened once; if it dies again soon the panel says so and offers Try again.
+    const reopen = crashed && lostPages && Date.now() - this.crashReopenedAt >= CRASH_AGAIN_MS;
+    if (crashed && lostPages && !reopen) {
+      this.run = 'error';
+      this.noBrowser = false;
+      this.lastError = 'The browser stopped unexpectedly.';
+    }
     this.emitAll();
     if (personClosedWindow) void this.reopenHidden();
+    else if (reopen) void this.reopenAfterCrash();
+  }
+
+  private async reopenAfterCrash(): Promise<void> {
+    this.crashReopenedAt = Date.now();
+    try {
+      await this.ensureContext();
+      await this.reopenAll('The browser stopped unexpectedly and was started again. Pages were reopened at the same addresses; take a new outline before acting — earlier element refs no longer work.');
+    } catch (err) {
+      this.log('WARN', 'Browser: could not start again after it stopped unexpectedly', { error: firstLine(err) });
+    }
   }
 
   /** After the person closed the window: record hidden as their choice, then
