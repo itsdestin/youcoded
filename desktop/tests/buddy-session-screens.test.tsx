@@ -161,4 +161,15 @@ describe('the buddy floater empty screen', () => {
     // proof the form switched runtimes off the saved default.
     await waitFor(() => expect(screen.queryByLabelText('Skip permissions')).not.toBeInTheDocument());
   });
+
+  it('a chat that fails to start shows the reason without the bridge\'s wrapper text', async () => {
+    create.mockRejectedValue(new Error("Error invoking remote method 'session:create': Error: The folder is gone."));
+    render(<BuddyWelcome onSessionCreated={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /New Session/i }));
+    const createButton = await screen.findByRole('button', { name: /^Create/i });
+    await waitFor(() => expect(createButton).not.toBeDisabled());
+    fireEvent.click(createButton);
+    expect(await screen.findByText('The folder is gone.')).toBeInTheDocument();
+    expect(screen.queryByText(/invoking remote method/)).toBeNull();
+  });
 });

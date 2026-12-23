@@ -105,6 +105,8 @@ describe('applyGitTreatment', () => {
 // The handler runs ensureProject + applyGitTreatment per tracked tool call, ~1,000 at once on replay; the
 // coalesced versions answer a burst with one real call.
 describe('ensureProjectCoalesced / applyGitTreatmentCoalesced', () => {
+  // An index write is the rename that puts it in place, however its bytes were written.
+  const indexWrites = (calls: unknown[][]) => calls.filter((c) => String(c[1]).endsWith('youcoded-projects-index.json')).length;
   let claudeDir: string;
   let projectRoot: string;
   beforeEach(() => {
@@ -115,13 +117,12 @@ describe('ensureProjectCoalesced / applyGitTreatmentCoalesced', () => {
   afterEach(() => { vi.restoreAllMocks(); resetProjectMemosForTests(); });
 
   it('a burst of 200 concurrent ensureProject calls for one (project, session) rewrites the index once', async () => {
-    const writes = vi.spyOn(fsPromises, 'writeFile');
+    const writes = vi.spyOn(fsPromises, 'rename');
     const results = await Promise.all(
       Array.from({ length: 200 }, () => ensureProjectCoalesced(claudeDir, projectRoot, 'sess-1'))
     );
     expect(new Set(results.map((r) => r.project.id)).size).toBe(1);
-    const indexWrites = writes.mock.calls.filter((c) => String(c[0]).includes('.tmp')).length;
-    expect(indexWrites).toBe(1);
+    expect(indexWrites(writes.mock.calls)).toBe(1);
     const idx = await readIndex(claudeDir);
     expect(idx.projects).toHaveLength(1);
   });
@@ -136,11 +137,11 @@ describe('ensureProjectCoalesced / applyGitTreatmentCoalesced', () => {
   it('after the TTL the real call runs again', async () => {
     const t0 = 1_000_000;
     await ensureProjectCoalesced(claudeDir, projectRoot, 'sess-1', t0);
-    const spy = vi.spyOn(fsPromises, 'writeFile');
+    const spy = vi.spyOn(fsPromises, 'rename');
     await ensureProjectCoalesced(claudeDir, projectRoot, 'sess-1', t0 + 1_000);
     expect(spy).not.toHaveBeenCalled();
     await ensureProjectCoalesced(claudeDir, projectRoot, 'sess-1', t0 + 60_000);
-    expect(spy.mock.calls.filter((c) => String(c[0]).includes('.tmp')).length).toBe(1);
+    expect(indexWrites(spy.mock.calls)).toBe(1);
   });
 
   it('a failure is not cached — the next caller retries', async () => {

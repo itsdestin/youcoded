@@ -5,7 +5,9 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { helperAsksOf } from '../src/renderer/utils/specialist-cards';
+import { HelperAsksBelowContext } from '../src/renderer/state/helper-asks-below-context';
 import type { ToolCallState } from '../src/shared/types';
+import { __resetRememberedOpenForTests } from '../src/renderer/hooks/useExpandAllToggle';
 
 afterEach(cleanup);
 
@@ -15,7 +17,8 @@ const call = (over: Partial<ToolCallState>): ToolCallState => ({
   status: 'complete', ...over,
 } as ToolCallState);
 
-const draw = (tool: ToolCallState) => render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>).container;
+// Each draw is a different card under the same id, so it starts closed.
+const draw = (tool: ToolCallState) => { __resetRememberedOpenForTests(); return render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>).container; };
 const open = () => fireEvent.click(screen.getByTestId('tool-card-chevron').closest('button')!);
 
 describe('AskAgent card', () => {
@@ -54,5 +57,17 @@ describe('AskAgent card', () => {
     const c = draw(ask);
     expect(c.textContent).toContain('rm -rf build');
     expect(c.textContent).not.toMatch(/always allow/i);
+  });
+
+  // A chat repeats the ask at its bottom, so the helper's own card must not offer a second Yes / No.
+  it('inside a chat, the agent’s card shows the step without a second pair of buttons', () => {
+    const step = { type: 'tool' as const, id: 'x', toolUseId: 'acp:1:t', toolName: 'AgentStep', input: { title: 'Clear the build', command: 'rm -rf build' }, status: 'awaiting-approval' as const, requestId: 'native-2', askedBy: { childId: 'acp:1', agentType: 'opencode', title: 'OpenCode' } };
+    const card = call({ status: 'running', subagentSegments: [step] });
+    const { unmount } = render(<ChatProvider><ToolCard tool={card} sessionId="s1" /></ChatProvider>);
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeTruthy();
+    unmount();
+    render(<HelperAsksBelowContext.Provider value><ChatProvider><ToolCard tool={card} sessionId="s1" /></ChatProvider></HelperAsksBelowContext.Provider>);
+    expect(document.body.textContent).toContain('rm -rf build');
+    expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
   });
 });

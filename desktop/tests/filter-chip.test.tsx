@@ -5,6 +5,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import { FilterChip } from '../src/renderer/components/ui/FilterChip';
+import { FileFilterPopover } from '../src/renderer/components/project-view/FileFilterPopover';
 
 vi.mock('../src/renderer/state/marketplace-context', () => ({
   useMarketplace: () => ({ skillEntries: [], themeEntries: [] }),
@@ -21,7 +22,8 @@ afterEach(cleanup);
 
 // The Marketplace's pre-extraction Chip recipe, verbatim — except the corner, which is now the
 // theme's control corner instead of a fixed pill (decisions "Control shape follows the theme").
-const ACTIVE = 'px-3 py-1 rounded-control text-sm transition-colors bg-accent text-on-accent';
+// The lit chip's border is see-through, not absent: without it a lit chip stood 2px shorter (card #135).
+const ACTIVE = 'px-3 py-1 rounded-control text-sm transition-colors bg-accent text-on-accent border border-transparent';
 const INACTIVE = 'px-3 py-1 rounded-control text-sm transition-colors bg-inset text-fg-2 hover:text-fg border border-edge hover:border-edge-dim';
 
 describe('FilterChip', () => {
@@ -49,6 +51,15 @@ describe('FilterChip', () => {
   it('takes an aria-label for chips whose visible text carries a glyph', () => {
     render(<FilterChip active={false} onClick={() => {}} aria-label="Favorites only">★ Favorites only</FilterChip>);
     expect(screen.getByRole('checkbox', { name: 'Favorites only' })).toBeTruthy();
+  });
+});
+
+// Card #135: the files filter panel drew its own smaller chip.
+describe('the files filter panel', () => {
+  it('draws the shared filter pill', () => {
+    render(<FileFilterPopover types={new Set()} onTypesChange={() => {}} sortBy="recent" onSortBy={() => {}} showDeletedAvailable={false} onClose={() => {}} />);
+    expect(screen.getByRole('radio', { name: 'Recent' }).className).toBe(ACTIVE);
+    expect(screen.getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'false')[0].className).toBe(INACTIVE);
   });
 });
 

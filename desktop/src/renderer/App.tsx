@@ -51,6 +51,7 @@ import HeaderBar, { BareHeaderBar } from './components/HeaderBar';
 import InputBar, { type InputBarHandle } from './components/InputBar';
 import { LocalModelDownloadStrip } from './components/LocalModelDownloadStrip';
 import { addToStoredDraft, moveStoredDraft } from './components/composer-draft-recovery';
+import { expandDraftTokens } from './components/context-menu/compose-ref';
 import StatusBar from './components/StatusBar';
 import { type ModelAlias } from './components/StatusBar';
 import { modelChipFor } from './components/model-chip';
@@ -1022,7 +1023,8 @@ function AppInner() {
   }, [takeFirstList]);
 
   useWindowOwnershipFeed({ registry, firstPages, setSessionId, setMyWindowId, setWindowDirectory, setLeaderWindowId,
-    onChatLeft: (sid) => forgetPendingSwitch(sid) });
+    onChatLeft: (sid, draftMoved) => { forgetPendingSwitch(sid); inputBarRef.current?.releaseDraft(sid, draftMoved); },
+    onWordsArrived: (sid, words, paths) => returnWords(sid, { words, paths }) });
 
   // Flush and reload session state when connection mode changes (local ↔ remote).
   // On Android, switching to remote means the WebSocket now talks to the desktop server —
@@ -1394,7 +1396,7 @@ function AppInner() {
     } : undefined);
     // WHY: only the admitted non-reused writer may move. Carry the unsent
     // draft in the ownership payload before this source window can be closed.
-    if (detach) window.claude?.detach?.openDetached?.({ sessionId: info.id, draft });
+    if (detach) window.claude?.detach?.openDetached?.({ sessionId: info.id, draft: { ...draft, text: expandDraftTokens(draft.text) } });
   };
 
   // An open page blocks the chat's global shortcuts, except while Settings, the library or the create dialog is over it
@@ -2362,14 +2364,17 @@ function AppInner() {
                  inert disables focus/keyboard/paste when hidden so keystrokes
                  reach xterm instead of the buried textarea. */}
               <div ref={bottomBarRef} className={`chrome-wrapper chrome-wrapper--bottom bg-canvas${currentViewMode === 'chat' ? ' bottom-float' : isTerminalTouch ? ' bottom-float bottom-docked' : ''}`} {...(currentViewMode !== 'chat' && !phoneTerminalLayout() ? { inert: true, style: { position: 'absolute', width: 0, height: 0, overflow: 'hidden' } as React.CSSProperties } : {})}>
-                {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker). The wrapper stays mounted because
+                {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker), except on a phone: the terminal
+                    there is look-only, so the box and its keys are the only way to type. The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
-                {!isShellSession && (<>
-                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} covered={activeView === 'marketplace' || activeView === 'library' || artifactState.projectViewOpen || artifactState.pageViewOpen} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} onDrawerKey={drawerFilterStore.key} disabled={composerDisabled({ moved: !!movedGate || !!endedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} disabledReason={composerDisabledReason({ ended: !!endedGate, moved: !!movedGate, started: sessionInitialized, promptWaiting: pendingPromptActive })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
+                {(!isShellSession || isTerminalTouch) && (
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} covered={activeView === 'marketplace' || activeView === 'library' || artifactState.projectViewOpen || artifactState.pageViewOpen} onOpenDrawer={isShellSession ? undefined : handleOpenDrawer /* "/usr/bin" is a path there, not a command */} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} onDrawerKey={drawerFilterStore.key} disabled={composerDisabled({ moved: !!movedGate || !!endedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} disabledReason={composerDisabledReason({ ended: !!endedGate, moved: !!movedGate, started: sessionInitialized, promptWaiting: pendingPromptActive })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
                   // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);
                 }} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} folder={pastTab && sessionId === pastTab.tabId ? pastTab.chat.projectPath : currentSession?.cwd} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
+                )}
+                {!isShellSession && (
                 <StatusBar
                   statusData={statusBarData}
                   onOpenSync={handleOpenSync}
@@ -2403,7 +2408,7 @@ function AppInner() {
                   turnsWithUsage={turnsWithUsage}
                   nativeTotals={sessionTotals}
                 />
-                </>)}
+                )}
               </div>
           </>
         ) : (
@@ -2913,7 +2918,7 @@ function AppInnerProfiler({ children }: { children: React.ReactNode }) {
 }
 
 // The launch path for the buddy, extracted from the effect below so it is testable.
-export async function bootBuddyOnLaunch(): Promise<void> {
+export async function bootBuddyOnLaunch(triesLeft = 3): Promise<void> {
   if (buddyMode) return;
   // Gated on window.claude.window: the remote shim's buddy.show() throws (optional chaining does not help), and getPlatform()
   // is not one value on remote screens.
@@ -2926,7 +2931,11 @@ export async function bootBuddyOnLaunch(): Promise<void> {
     if ((await window.claude.buddy?.getStatus?.())?.dismissed) return;
     // Floating mascot or taskbar icon — whichever Settings last saved.
     const res = await window.claude.buddy?.show?.(readBuddyStyle());
-    if (res && res.ok === false) localStorage.setItem('youcoded-buddy-enabled', '0');
+    if (res && res.ok === false) {
+      // KDE not answering (slow just after login) is no verdict: keep it on and ask again shortly.
+      if (!res.unanswered) localStorage.setItem('youcoded-buddy-enabled', '0');
+      else if (triesLeft > 0) setTimeout(() => void bootBuddyOnLaunch(triesLeft - 1), 8000);
+    }
   } catch { /* a throwing bridge is not a refusal — leave the preference alone */ }
 }
 

@@ -19,6 +19,7 @@ import { useScreenOpen } from '../../shoot-mode';
 import { automationsBridge, publishAutomations } from './use-automations';
 import { startWords } from './automation-words';
 import { JobGlyph } from './AutomationDetails';
+import { NO_CONNECTED_SERVICES } from './AutomationPermissions';
 import { LimitInput } from './CheckedInput';
 
 /** The draft the assistant hands over in the workbench: the morning money check, before it is on. */
@@ -88,6 +89,7 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
 
       <section className="flex flex-col gap-2">
         <SectionLabel>Permissions</SectionLabel>
+        <p className="text-2xs text-fg-muted">{NO_CONNECTED_SERVICES}</p>
         <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-2`}>
           <div className={`${CARD_LEVEL_2} flex flex-col py-1`}>
             {draft.tools.map((t) => (

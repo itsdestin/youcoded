@@ -75,10 +75,10 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
     return () => { cancelled = true; };
   }, [loadAttempt]);
 
-  const visible = useMemo(() => (rows ?? [])
+  const open = useMemo(() => (rows ?? [])
     .filter((s) => !s.flags?.complete)
-    .sort((a, b) => b.lastModified - a.lastModified)
-    .slice(0, MAX_ROWS), [rows]);
+    .sort((a, b) => b.lastModified - a.lastModified), [rows]);
+  const visible = open.slice(0, MAX_ROWS);
 
   const askTakeover = useCallback((device: string, phase: TakeoverDialogPhase) =>
     new Promise<boolean>((resolve) => {
@@ -235,6 +235,13 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
             );
           })}
         </div>
+      )}
+
+      {open.length > MAX_ROWS && (
+        <Button variant="secondary" size="sm" className="w-full shrink-0"
+          onClick={() => { void window.claude.buddy.openMain({ show: 'resume' }); onCancel(); }}>
+          All conversations in YouCoded
+        </Button>
       )}
 
       {warning && <FieldError as="p">{warning}</FieldError>}

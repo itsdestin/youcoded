@@ -119,3 +119,24 @@ describe('Project View when a list will not load', () => {
     expect(view.queryByText("Couldn't load your projects.")).toBeNull();
   });
 });
+
+// Card #134: a pressed button that fails must say so.
+describe('Project View "Sync now"', () => {
+  it('says it could not sync when the request fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setup(() => Promise.resolve({ ok: true, conversations: [] }), () => Promise.resolve({ ok: true, groups: [] }));
+    (window as any).claude.syncSpaces = {
+      status: () => Promise.resolve({ enabled: true, recentEvents: [], spaces: [{ id: 'project:p1', kind: 'project', root: '/proj' }] }),
+      onEvent: () => () => {},
+      syncNow: vi.fn().mockRejectedValue(new Error('engine not running')),
+    };
+    const notices: string[] = [];
+    const hear = (e: Event) => notices.push((e as CustomEvent).detail.message);
+    window.addEventListener('youcoded:notice', hear);
+    const view = render(<Harness />);
+    fireEvent.click((await view.findAllByRole('button', { name: /^Sync status: Synced/ }))[0]);
+    await act(async () => { fireEvent.click(view.getByText('Sync now')); });
+    window.removeEventListener('youcoded:notice', hear);
+    expect(notices).toEqual(['Couldn\'t sync this project.']);
+  });
+});

@@ -5,7 +5,7 @@
 import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL } from '../src/shared/chatgpt-types';
 import { OPENROUTER_CREDITS_URL } from '../src/shared/provider-types';
 import { beforeEach, describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, fireEvent } from '@testing-library/react';
+import { render, cleanup, fireEvent, act } from '@testing-library/react';
 
 import AttentionBanner from '../src/renderer/components/AttentionBanner';
 import { CHATGPT_APP_LIMIT_MESSAGE } from '../src/shared/chatgpt-types';
@@ -281,6 +281,18 @@ describe('AttentionBanner — the sorted error card (error-card.questions)', () 
   });
 
   // While a summary runs the computer refuses these, and Try again is fire-and-forget: it looked broken.
+  // The engine takes up to half a minute to boot, and presses meanwhile are ignored: the card has to show it.
+  it('"Restart engine" says it is restarting, and is held until it is done', async () => {
+    let ready!: () => void;
+    const onRestartEngine = vi.fn(() => new Promise<void>((res) => { ready = res; }));
+    const { getByRole } = render(
+      <AttentionBanner state="error" errorCode="engine-stopped" errorKind="unknown" errorMessage="it stopped" onRestartEngine={onRestartEngine} />);
+    fireEvent.click(getByRole('button', { name: 'Restart engine' }));
+    expect((getByRole('button', { name: 'Restarting…' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { ready(); });
+    expect((getByRole('button', { name: 'Restart engine' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('while a summary runs, the card drops the buttons that would do nothing', () => {
     const all = { onRetry: vi.fn(), onSummarise: vi.fn(), onRestartEngine: vi.fn(), onSwitchProviders: vi.fn() };
     const { container } = render(<AttentionBanner state="error" errorKind="temporary" errorCode="overloaded" errorMessage="x" {...all} summarising />);

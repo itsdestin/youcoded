@@ -36,14 +36,18 @@ export function usePageAssistant(page: PageSummary | null) {
   /** The request now starting a chat, so a second open() does not start another. */
   const starting = useRef<{ page: string; epoch: number } | null>(null);
 
-  useEffect(() => {
-    epoch.current += 1;
+  // WHY during the render, not in an effect: PageHost opens the chat from an effect in the same commit, and it must
+  // not read the last page's chat as this one's (that left the next page on "Starting the chat" for good).
+  const [forPage, setForPage] = useState(pageId);
+  if (forPage !== pageId) {
     const known = pageId ? shownChat.get(pageId) ?? null : null;
+    setForPage(pageId);
     setSessionId(known);
     setStatus(known ? 'ready' : 'idle');
     setError(null);
     setChats([]);
-  }, [pageId]);
+  }
+  useEffect(() => { epoch.current += 1; }, [pageId]);
 
   const show = useCallback((id: string) => {
     if (pageId) shownChat.set(pageId, id);

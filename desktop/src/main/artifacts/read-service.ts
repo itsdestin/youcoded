@@ -16,6 +16,7 @@ import { discoveredFileRecord } from './project-file-discovery';
 import { listProjects } from './central-index';
 import { countArtifacts, projectAllFiles, isGatedRoot } from './projects-index';
 import { evaluateBinaryRead, isSensitivePath } from './read-binary-access';
+import { authorizeAttachmentRead } from './attachment-read';
 import { isOwnRecordingFile, recordingsRootReal } from '../media/recording-store';
 import { authorizeArtifactRead, isAbsoluteRecorded, judgeRelativeRecord } from './write-authorization';
 import { trackedArtifacts } from './visible-artifacts';
@@ -514,9 +515,10 @@ export async function authorizeBytesRead(
 }
 
 /** Base64 for the binary viewers; the renderer cannot fetch file:// URLs. */
-export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean; sessionFolders?: readonly string[] }) {
+export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean; attachment?: boolean; sessionFolders?: readonly string[] }) {
   try {
-    const auth = await authorizeBytesRead(absolutePath, opts?.sessionFolders);
+    // `attachment` is a narrower door, not a wider one: only the attached-picture folders, never a project.
+    const auth = opts?.attachment ? await authorizeAttachmentRead(absolutePath) : await authorizeBytesRead(absolutePath, opts?.sessionFolders);
     if (!auth.ok) return auth;
     if (opts?.refusePrivate && await isPhoneDeniedFile(absolutePath as string, auth.realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
     // The phone's ceiling is the smaller one.

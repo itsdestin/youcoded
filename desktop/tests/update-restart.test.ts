@@ -95,6 +95,16 @@ describe('Restart to update', () => {
     expect(t.deps.quitForUpdate).toHaveBeenCalledWith([], false);
   });
 
+  // Unsaved files can hold the quit after the package is in: installing again would answer "already running".
+  it('Linux package already installed: a second press only restarts', async () => {
+    const t = setup({ plan: { kind: 'linux-package' } });
+    await t.restart();
+    expect(await t.restart()).toEqual({ restarting: true });
+    expect(t.svc.launchInteractive).toHaveBeenCalledTimes(1);
+    expect(t.deps.quitForUpdate).toHaveBeenLastCalledWith([], false);
+    expect(t.deps.quitForUpdate).toHaveBeenCalledTimes(2);
+  });
+
   it('a cancelled administrator prompt keeps the app running with the installer\'s own error', async () => {
     const t = setup({ plan: { kind: 'linux-package' }, launch: { success: false, error: 'install-cancelled' } });
     await expect(t.restart()).rejects.toMatchObject({ code: 'install-cancelled' });

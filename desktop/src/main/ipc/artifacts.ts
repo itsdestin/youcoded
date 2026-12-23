@@ -189,7 +189,7 @@ export const artifactsChannels: MainChannelDef[] = [
     remoteGuard: async (p, ctx) => (await refuseUnseenRecording(p?.absolutePath, ctx, (k) => getMediaSupport()?.chatKeys.sessionsOf(k) ?? [])) ?? undefined,
     // `raw` (bytes, not base64) for computer windows and phones that accept binary frames.
     // `sessionFolders`: on the computer a chat's own folder counts, as it does for text. Never for a phone.
-    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true), sessionFolders: ctx.door === 'remote' ? undefined : ctx.desktop?.sessionRoots?.() }),
+    handler: ({ absolutePath, maxBytes, raw, attachment }, ctx) => readArtifactBytes(absolutePath, { ...(attachment === true ? { attachment: true } : {}), maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true), sessionFolders: ctx.door === 'remote' ? undefined : ctx.desktop?.sessionRoots?.() }),
   }),
 
   defineChannel({
@@ -411,8 +411,10 @@ export const artifactsChannels: MainChannelDef[] = [
       try {
         // Copy the original's mode: a fresh temp file would drop the executable bit or privacy.
         const origMode = await fs.promises.stat(realPath).then((s) => s.mode & 0o7777).catch(() => null); // benign: no original file yet, keep default mode
-        await fs.promises.writeFile(tmpPath, newContent, 'utf8');
-        if (origMode !== null) await fs.promises.chmod(tmpPath, origMode);
+        // Mode at creation too (as atomic-write.ts): a folder that refuses chmod must not widen a private file.
+        await fs.promises.writeFile(tmpPath, newContent, { encoding: 'utf8', mode: origMode ?? undefined });
+        // benign: a network or FUSE folder can refuse chmod; the mode was only being kept.
+        if (origMode !== null) await fs.promises.chmod(tmpPath, origMode).catch(() => {});
         await renameReplacing(tmpPath, realPath);
       } catch (e) {
         try { await fs.promises.unlink(tmpPath); } catch { /* already gone */ }

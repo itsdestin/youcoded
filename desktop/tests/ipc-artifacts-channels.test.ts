@@ -169,6 +169,14 @@ describe('what each door forces on a read', () => {
     expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: true, raw: false });
   });
 
+  it('read-binary: the attached-picture read is asked for only by an exact true', async () => {
+    const c = chan(IPC.ARTIFACTS_READ_BINARY);
+    await c.handler({ absolutePath: '/x', attachment: 'yes' }, remoteCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: true, raw: false });
+    await c.handler({ absolutePath: '/x', attachment: true }, remoteCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { attachment: true, maxBytes: undefined, refusePrivate: true, raw: false });
+  });
+
   it('list-folder and search-content: refusePrivate only for a phone', async () => {
     await chan(IPC.ARTIFACTS_LIST_FOLDER).handler({ projectId: 'p', relDir: 'd', opts: { limit: 2 } }, remoteCtx());
     expect(m.listFolder).toHaveBeenLastCalledWith('p', 'd', { limit: 2, refusePrivate: true });
@@ -424,6 +432,15 @@ describe('save', () => {
     fs.chmodSync(f, 0o600);
     await save({ artifactId: 'run.sh', content: 'newer' });
     expect(fs.statSync(f).mode & 0o777).toBe(0o600);
+  });
+
+  // Network and FUSE folders can refuse chmod: the mode was only being kept, so the save still happens.
+  it('saves where the folder refuses to set permissions', async () => {
+    fs.writeFileSync(path.join(root, 'n.md'), 'old');
+    vi.spyOn(fs.promises, 'chmod').mockRejectedValueOnce(Object.assign(new Error('not supported'), { code: 'ENOTSUP' }));
+    expect((await save({ artifactId: 'n.md', content: 'new' })).ok).toBe(true);
+    expect(fs.readFileSync(path.join(root, 'n.md'), 'utf8')).toBe('new');
+    vi.restoreAllMocks();
   });
 
   it('reports a written file as saved even when its history cannot be updated', async () => {

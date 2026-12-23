@@ -1,6 +1,7 @@
 // The four built-in specialists, pure data: each pairs a narrow tool allowlist with
 // a prompt for one job.
 import { type SpecialistDefinition } from './registry';
+import { BUILTIN_SPECIALIST_SUMMARIES } from '../../../shared/specialist-summaries';
 
 // Every specialist prompt starts with the SAME literal text so the provider's KV
 // cache reuses the prefix.
@@ -104,6 +105,7 @@ ${SHARED_SUFFIX}`;
 // Researcher's report budget is largest of the read-only roles: citations take words.
 const EXPLORER: SpecialistDefinition = {
   id: 'explorer',
+  plainDescription: BUILTIN_SPECIALIST_SUMMARIES.explorer,
   displayName: 'Explorer',
   description: 'Use when the answer needs a sweep of many files and you only want the conclusion — never for one symbol or file you already know.',
   systemPrompt: EXPLORER_PROMPT,
@@ -116,6 +118,7 @@ const EXPLORER: SpecialistDefinition = {
 
 const RESEARCHER: SpecialistDefinition = {
   id: 'researcher',
+  plainDescription: BUILTIN_SPECIALIST_SUMMARIES.researcher,
   displayName: 'Researcher',
   description: 'Use for outside facts that need sources and citations — not for something one WebSearch would answer.',
   systemPrompt: RESEARCHER_PROMPT,
@@ -128,6 +131,7 @@ const RESEARCHER: SpecialistDefinition = {
 
 const REVIEWER: SpecialistDefinition = {
   id: 'reviewer',
+  plainDescription: BUILTIN_SPECIALIST_SUMMARIES.reviewer,
   displayName: 'Reviewer',
   description: 'Use for a fresh-eyes check of a change before you call it done; findings come back as file:line. It cannot run tests.',
   systemPrompt: REVIEWER_PROMPT,
@@ -140,6 +144,7 @@ const REVIEWER: SpecialistDefinition = {
 
 const WORKER: SpecialistDefinition = {
   id: 'worker',
+  plainDescription: BUILTIN_SPECIALIST_SUMMARIES.worker,
   displayName: 'Worker',
   description: 'Use for one bounded change you have already scoped and are not blocked on; it edits code and runs the relevant tests. You stay responsible for checking its report.',
   systemPrompt: WORKER_PROMPT,
