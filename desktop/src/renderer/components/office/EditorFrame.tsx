@@ -447,7 +447,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       // Give back this share. An Office tab keeps the file: bring it forward.
       const giveWay = (keep: string | null) => {
         if (token) { releaseOfficeToken(token, mine); token = null; }
-        void b.close(r.token).catch(() => {});
+        void b.close(r.token).catch(() => {}); // benign: a share main still holds is dropped with the window.
         mergeDuplicateTab(file.path, keep);
         giveWayCb.current?.(keep !== null);
       };
