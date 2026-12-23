@@ -13,6 +13,7 @@ import { listPastSessions, SAFE_ID_RE } from '../session-browser';
 import type { Publish } from '../publish';
 import type { SessionLiveFacts } from '../session-live';
 import type { SessionScreens } from '../session-screens';
+import type { LimitResume } from '../limit-resume';
 import { openSession, openPtyOnly, type NativeLive } from '../session-open';
 import { isSendId, SEND_OUTCOMES_MAX_IDS } from '../../shared/send-outcome-types';
 import { autoCompactSizes } from '../claude-auto-compact';
@@ -31,6 +32,7 @@ import type { WelcomeBackStore } from '../welcome-back-store';
 import { loadPeerTitles } from '../peer-sessions';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
+import { detectTerminalPrograms } from '../terminal-programs';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
  *  its private state. A phone and the computer's windows reach the same ones. */
@@ -58,12 +60,15 @@ export interface SessionOps {
   transcriptPage(req: TranscriptPageRequest): Promise<TranscriptPageResult>;
   /** The phantom-record gate: may a write reach the conversation store for this id? */
   canWriteStoreRecord(sessionId: string): boolean;
+  /** The id a chat's record is saved under; null when it ended before it had one (nothing may be written). */
+  storeIdOf(sessionId: string): string | null;
   /** The one way a session-scoped push leaves the core: the session's windows, every phone, and its record. */
   publish: Publish;
   /** The computer's reading of a Claude Code session's live facts. */
   liveFacts?: SessionLiveFacts;
   /** The computer's own copy of each Claude Code terminal: told what is typed and the terminal's size. */
   screens?: SessionScreens;
+  limitResume?: LimitResume;
   /** Give one window the last status payload (plan limits, updates, announcements): its page has just loaded. */
   handStatusTo?(windowId: number): void;
   naming: {
@@ -187,7 +192,8 @@ const sessionEntries: MainChannelDef[] = [
       // The folder list orders by last use: only a new session the person starts counts (not a resume),
       // and only once it exists, so a failed start moves no folder.
       const started = boundOps.createSession(ctx.sender ?? null, opts);
-      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteMilestone('setup_ready'); }, () => {});
+      // A plain terminal has no assistant, so it does not show setup worked.
+      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id && info.provider !== 'shell') noteMilestone('setup_ready'); }, () => {});
       if (typeof opts?.cwd === 'string' && opts.cwd && !opts.resumeSessionId) {
         const cwd = opts.cwd;
         void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteFolderUsed(cwd); }, () => {});
@@ -248,6 +254,7 @@ const sessionEntries: MainChannelDef[] = [
       if (newSize !== null && (records?.facts(sessionId)?.working || o.liveFacts?.isCompacting(sessionId))) return { status: 'rejected', message: AUTO_COMPACT_BUSY };
       // WHY: rejecting a conflicting reuse of an ID must not erase the original operation's uncertainty.
       const newPending = request.kind === 'send-text' ? records?.noteSendPending(sessionId, request.sendId) : false;
+      if (request.kind === 'send-text') o.limitResume?.noteTyped(sessionId);
       if (request.kind === 'command' && o.sessionManager.isControlReady(sessionId)) o.liveFacts?.directCommandStarted(sessionId, request);
       let result: ClaudeControlResult;
       try { result = await o.sessionManager.control(sessionId, request); }
@@ -272,6 +279,7 @@ const sessionEntries: MainChannelDef[] = [
         // A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not.
         if (typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text)) noteMilestone('first_message');
         o.screens?.noteInput(sessionId, text);
+        o.limitResume?.noteInput(sessionId, text);
         // Recorded so a phone that lost its connection can learn the send arrived.
         if (sendId !== undefined) ctx.runtime?.records.noteSend(sessionId, sendId);
       }
@@ -428,8 +436,9 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_SET_FLAG, kind: 'handle',
     handler: async ({ sessionId, flag, value }) => {
       if (!SESSION_FLAG_NAMES.includes(flag as SessionFlagName)) return { ok: false as const, error: `unknown flag: ${flag}` };
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       try {
         // Flags are STORE-ONLY. Phantom-record gate: only write when `resolved` is a CLAUDE id (the mapping
         // is known) or the id is not a live desktop session (Resume Browser rows pass claude ids for past
@@ -448,8 +457,9 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_SET_TAG, kind: 'handle',
     handler: async ({ sessionId, tagId, value }) => {
       if (typeof tagId !== 'string' || !tagId.startsWith('tag_')) return { ok: false as const, error: `invalid tag id: ${tagId}` };
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       const key = tagFlagKey(tagId);
       try {
         // Same phantom-record gate as set-flag. Tags are stored as `tag:<id>` flags; the provider is derived,
@@ -466,8 +476,9 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({
     name: IPC.SESSION_SET_NOTE, kind: 'handle',
     handler: async ({ sessionId, note }) => {
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       const text = String(note ?? '');
       if (text.length > 8000) return { ok: false as const, error: 'note exceeds 8000 characters' };
       try {
@@ -486,7 +497,8 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_GET_META, kind: 'handle',
     handler: async ({ sessionId }) => {
       const store = getConversationStore();
-      const resolved = ops().sessionIdMap.get(sessionId) || sessionId;
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { tags: [], note: '', supported: false, unsupportedReason: "This session ended before anything was saved, so it can't be tagged." };
       // `unreadable` is not "none": a blank would become the baseline for a note write and lose the
       // real note. An absent record is a real "none".
       if (!store) return { tags: [], note: '', supported: true, unreadable: "conversation storage isn't available" };
@@ -539,7 +551,18 @@ const sessionEntries: MainChannelDef[] = [
       }
     },
   }),
+  // "Continue when my limit resets". The computer holds the timer, so a phone presses and cancels the same one.
+  defineChannel({
+    name: IPC.SESSION_LIMIT_RESUME, kind: 'handle',
+    handler: async ({ sessionId, action }) => (await ops().limitResume?.action(String(sessionId ?? ''), action)) ?? { ok: false },
+  }),
   defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', handler: ({ sessionId, title }) => ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as any }),
+
+  // Which assistant programs the new-chat form's Terminal can offer. Only this computer's windows offer a terminal.
+  defineChannel({
+    name: IPC.SESSION_TERMINAL_PROGRAMS, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: [] },
+    handler: () => detectTerminalPrograms(),
+  }),
 
   // ── Welcome back (the computer's own screen) ─────────────────────────────────
   defineChannel({

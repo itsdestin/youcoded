@@ -5,6 +5,7 @@ import { spawn } from 'child_process';
 import { StringDecoder } from 'string_decoder';
 import { SENSITIVE_SEGMENTS, SENSITIVE_BASENAMES, SENSITIVE_SUBPATHS } from '../../shared/artifacts/editable-path-policy';
 import { resolveRgPath } from '../harness/tools/grep';
+import { log } from '../logger';
 import { PHONE_DENY_SEARCH_GLOBS } from '../harness/tools/credential-paths';
 
 export interface ContentHit {
@@ -19,13 +20,18 @@ export interface ContentSearchResult {
   ok: boolean;
   hits: ContentHit[];
   truncated: boolean;
+  /** A line too long to read was passed over. Separate from `truncated`: searching again cannot reach it. */
+  skippedLongLines?: boolean;
+  /** Plain words: the Files tab shows it. */
   error?: string;
 }
 
 export const MAX_HITS = 200;
 const MAX_PER_FILE = 20;
-/** Kill rather than buffer unbounded output. */
-const MAX_STDOUT_BYTES = 1_000_000;
+/** Kill rather than parse unbounded output. */
+const MAX_OUTPUT_CHARS = 8_000_000;
+/** rg --json prints the whole matched line; a longer one (data export, minified script) is skipped, not counted. */
+const MAX_LINE_CHARS = 1_048_576;
 /** So a hung mount cannot hang the UI. */
 const TIMEOUT_MS = 5000;
 const SNIPPET_MAX_CHARS = 200;
@@ -37,6 +43,9 @@ const SENSITIVE_GLOBS: readonly string[] = [
   '!.env', '!.env.*', '!.envrc',
   ...SENSITIVE_SUBPATHS.map((sub) => `!**${sub}**`),
 ];
+
+// rg's stderr form for one file or folder it could not read: "rg: ./name: Permission denied (os error 13)".
+const UNREADABLE_PATH = /^(?:rg: )?(.+?): .*\(os error \d+\)\s*$/;
 
 /** One line of rg --json; null for non-match events and bad lines. */
 export function parseRgJsonLine(line: string): ContentHit | null {
@@ -84,15 +93,18 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
     try {
       child = spawn(resolveRgPath(), rgArgs, { cwd: projectRoot, windowsHide: true });
     } catch (e: any) {
-      // The renderer shows this verbatim.
-      resolve({ ok: false, hits: [], truncated: false, error: `could not start ripgrep (${e?.message ?? e})` });
+      log('WARN', 'ContentSearch', 'the search tool could not start', { error: String(e?.message ?? e) });
+      resolve({ ok: false, hits: [], truncated: false, error: 'the search tool could not start' });
       return;
     }
 
     const hits: ContentHit[] = [];
     let truncated = false;
-    let bytes = 0;
+    let skippedLong = false;
+    let kept = 0;
     let buffer = '';
+    // Inside an over-long line: drop everything up to its newline.
+    let skipping = false;
     // A chunk can end mid-character.
     const decoder = new StringDecoder('utf8');
     let settled = false;
@@ -101,7 +113,10 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(error ? { ok: false, hits, truncated, error } : { ok: true, hits, truncated });
+      const res: ContentSearchResult = { ok: !error, hits, truncated };
+      if (skippedLong) res.skippedLongLines = true;
+      if (error) res.error = error;
+      resolve(res);
     };
     const timer = setTimeout(() => {
       truncated = true;
@@ -110,12 +125,21 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
     }, TIMEOUT_MS);
 
     child.stdout.on('data', (d: Buffer) => {
-      bytes += d.length;
-      buffer += decoder.write(d);
+      let text = decoder.write(d);
+      if (skipping) {
+        const end = text.indexOf('\n');
+        if (end === -1) return;
+        text = text.slice(end + 1);
+        skipping = false;
+      }
+      buffer += text;
       let nl: number;
       while ((nl = buffer.indexOf('\n')) !== -1) {
-        const hit = parseRgJsonLine(buffer.slice(0, nl));
+        const line = buffer.slice(0, nl);
         buffer = buffer.slice(nl + 1);
+        if (line.length > MAX_LINE_CHARS) { skippedLong = true; continue; }
+        kept += line.length;
+        const hit = parseRgJsonLine(line);
         if (hit) {
           if (hits.length >= MAX_HITS) {
             truncated = true;
@@ -126,19 +150,49 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
           hits.push(hit);
         }
       }
-      if (bytes > MAX_STDOUT_BYTES) {
+      if (buffer.length > MAX_LINE_CHARS) {
+        buffer = '';
+        skipping = true;
+        skippedLong = true;
+      }
+      if (kept > MAX_OUTPUT_CHARS) {
         truncated = true;
         child.kill('SIGKILL');
         finish();
       }
     });
-    child.on('error', (e: any) => finish(`ripgrep failed to run (${e?.message ?? e})`));
+    // rg exits 2 for any single file or folder it may not read, after searching everything else. Reading
+    // stderr also keeps a long list of those from filling the pipe and stalling rg.
+    let errText = '';
+    let unreadable = false;
+    let rootRefused = false;
+    let otherError = '';
+    const judgeErrorLine = (line: string) => {
+      if (!line.trim()) return;
+      const path = UNREADABLE_PATH.exec(line)?.[1];
+      if (path === undefined) otherError ||= line;
+      else if (/^\.[/\\]?$/.test(path)) rootRefused = true;
+      else unreadable = true;
+    };
+    child.stderr?.on('data', (d: Buffer) => {
+      const lines = (errText + d.toString('utf8')).split('\n');
+      errText = (lines.pop() ?? '').slice(0, 4096);
+      lines.forEach(judgeErrorLine);
+    });
+    child.on('error', (e: any) => {
+      log('WARN', 'ContentSearch', 'the search tool could not run', { error: String(e?.message ?? e) });
+      finish('the search tool could not run');
+    });
     child.on('close', (code) => {
       const tail = parseRgJsonLine(buffer);
       if (tail && hits.length < MAX_HITS) hits.push(tail);
-      // rg exits 2 on any error even with matches: fail only when there are none.
-      if (code !== null && code !== 0 && code !== 1 && hits.length === 0) finish(`ripgrep exited with code ${code}`);
-      else finish();
+      judgeErrorLine(errText);
+      // 0 and 1 are "matched" and "no match"; with hits, or only unreadable paths, the search did its job.
+      const searched = code === null || code === 0 || code === 1 || hits.length > 0
+        || (code === 2 && unreadable && !rootRefused && !otherError);
+      if (searched || settled) { finish(); return; }
+      log('WARN', 'ContentSearch', 'search inside files failed', { code, rootRefused, error: otherError });
+      finish(rootRefused ? 'the project folder could not be read' : 'the search tool stopped with an error');
     });
   });
 }

@@ -5,7 +5,7 @@ import FloatingNotices from '../../src/renderer/components/FloatingNotices';
 import React, { useRef } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { ArtifactProvider } from '../../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../../src/renderer/state/artifact-tracker';
 import { PageHost } from '../../src/renderer/components/pages/PageHost';
@@ -408,9 +408,24 @@ describe('quitting, closing or reloading with an Office document not saved yet',
     act(() => openDoc(FILE));
     render(<OfficeView />);
     fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('t1', 'recovery_discard_held', {}));
     await waitFor(() => expect(screen.queryByText(/were kept, but this file has changed since/)).toBeNull());
     expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  // It deletes the only copy of that typing, so one stray click must not do it.
+  it('Discard on that offer asks first, and Cancel keeps the changes and the offer', async () => {
+    const invoke = vi.fn(async () => null);
+    withOffice({ open: vi.fn(async () => ({ ok: true as const, token: 't1', origin: 'office://t1', recoverOffer: true as const })), invoke } as Partial<OfficeBridge>);
+    act(() => openDoc(FILE));
+    render(<OfficeView />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    expect(screen.getByText('Discard unsaved changes?')).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('Discard unsaved changes?')).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith('t1', 'recovery_discard_held', {});
+    expect(screen.getByText(/were kept, but this file has changed since/)).toBeInTheDocument();
   });
 
   it('a reload saves first, and reloads whether or not the save made it (the journal keeps the rest)', async () => {

@@ -162,6 +162,10 @@ export async function readContextFile(projectPath: string, absolutePath: string)
 
 export async function writeContextFile(projectPath: string, absolutePath: string, content: string): Promise<{ ok: boolean; error?: string }> {
   if (!await notYetWritten(absolutePath) && !await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
+  // A link that points nowhere (an unplugged drive) would be replaced by a plain file. Said outright:
+  // Windows lets such a link past the checks above.
+  const own = await fs.promises.lstat(absolutePath).catch(() => null); // benign: no file yet is a normal write
+  if (own?.isSymbolicLink() && !await fs.promises.stat(absolutePath).then(() => true, () => false)) return { ok: false, error: 'not-a-context-file' }; // benign: the refusal is the report
   // atomicWrite keeps a linked CLAUDE.md a link.
   try { await atomicWrite(absolutePath, content); return { ok: true }; }
   catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }

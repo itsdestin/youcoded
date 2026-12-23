@@ -202,6 +202,13 @@ describe('SessionDrawer while a tapped file is being looked up', () => {
     expect(screen.queryByText(/^Opening /)).toBeNull();
   });
 
+  it('says so when the computer refuses to list the files, instead of showing none', async () => {
+    listSession.mockResolvedValue({ ok: false, error: 'not-allowed' });
+    mocks.state = baseState(null);
+    renderDrawer();
+    await screen.findByText('Couldn’t load this chat’s files: not-allowed');
+  });
+
   it('a file already open stays open with no note over it while the next tap is looked up', async () => {
     setViewport(false);
     const tracked = {

@@ -10,7 +10,7 @@ import { localTimingsExtractor, compatibleCacheExtractor } from '../harness/pric
 import { reasoningFieldFor, renameReasoningContentField } from '../harness/reasoning-history';
 import { withPrefillProgress, type PrefillProgress } from './prefill-progress';
 import type { LanguageModel } from 'ai';
-import { checksKey, type DirectProviderType, type ProviderConfig, type ProviderStatus, type ModelBinding } from '../../shared/provider-types';
+import { checksKey, isDirectProvider, type DirectProviderType, type ProviderConfig, type ProviderStatus, type ModelBinding } from '../../shared/provider-types';
 import type { LocalEngineHook } from '../engine/engine-manager';
 import { slotField } from '../engine/slot-pins';
 import { NativeHome } from '../native-home';
@@ -21,6 +21,7 @@ import { chatGptMiddleware } from './chatgpt-model';
 import { promptCacheMiddleware, type PromptCacheProvider } from './prompt-cache';
 import { anthropicBodyFixup } from '../harness/reasoning/wire';
 import { openRouterTurnFetch, type OpenRouterHealth } from './openrouter-health';
+import { isGoogleBadKey } from './provider-failure';
 
 const DIRECT_PROBES: Record<DirectProviderType, (key: string) => [url: string, headers?: Record<string, string>]> = {
   // Anthropic takes x-api-key, not a bearer header, and requires a version header.
@@ -60,7 +61,7 @@ const CHATGPT_ORIGINATOR = 'youcoded';
 // OpenRouter asks apps to identify themselves and shows these on its app leaderboard
 // (see docs/provider-dependencies.md).
 const OPENROUTER_HEADERS = { 'HTTP-Referer': 'https://youcoded.ai', 'X-Title': 'YouCoded' };
-const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 // fetch() throws before sending a key with a line break or a pasted '…' in it, which would read as
 // "could not be checked" and let a key that can never work be saved.
 const UNSENDABLE_KEY = /[^\x20-\x7e]/;
@@ -160,17 +161,21 @@ export class ProviderRegistry {
       }
       // Callable by the renderer and a paired phone, and the saved key is sent to the row's baseUrl. So
       // secretRef never comes from the caller, built-ins keep their address, and moving a row to a
-      // different host drops its key. Omitted fields keep the on-disk value (partial updates).
+      // different host or service drops its key. Omitted fields keep the on-disk value (partial updates).
       const builtIn = BUILT_IN_IDS.has(id);
-      const nextBaseUrl = builtIn ? existing?.baseUrl : (input.baseUrl ?? existing?.baseUrl);
+      const type = input.type ?? existing?.type;
+      // A direct service has its own fixed address, so a custom one must not carry over to it.
+      const nextBaseUrl = builtIn ? existing?.baseUrl : isDirectProvider(type) ? undefined : (input.baseUrl ?? existing?.baseUrl);
       let nextSecretRef = existing?.secretRef;
-      if (existing?.secretRef && nextBaseUrl !== existing.baseUrl && hostOf(nextBaseUrl) !== hostOf(existing.baseUrl)) {
+      if (existing?.secretRef && (type !== existing.type
+        // A direct service never reads the address, so an old one left on its row moves nothing.
+        || (!isDirectProvider(type) && nextBaseUrl !== existing.baseUrl && hostOf(nextBaseUrl) !== hostOf(existing.baseUrl)))) {
         droppedKeyRef = existing.secretRef;
         nextSecretRef = undefined;
       }
       const next: ProviderConfig = {
         id,
-        type: input.type ?? existing?.type,
+        type,
         label: input.label ?? existing?.label,
         baseUrl: nextBaseUrl,
         secretRef: nextSecretRef,
@@ -576,24 +581,36 @@ export class ProviderRegistry {
         return { ok: true, message: 'Connected.', ...(usedKey || typed ? { verdict: remember('verified') } : {}),
           ...(p.type === 'openai-compatible' ? { models: await modelCount(res) } : {}) };
       }
-      // Google answers a wrong key with 400, not 401.
-      const badGoogleKey = p.type === 'google' && res.status === 400 && (await res.text().catch(() => '')).includes('API_KEY_INVALID'); // benign: an unreadable body falls through to the status line
+      // A custom address also reports its status, so setup can tell "something else answered" from "nothing did".
       const answered = p.type === 'openai-compatible' ? { status: res.status } : {};
+      // benign: a body that is not JSON is not Google's bad-key shape; the status message below covers it
+      const badGoogleKey = p.type === 'google' && res.status === 400 && isGoogleBadKey(await res.json().catch(() => null));
       if (res.status === 401 || res.status === 403 || badGoogleKey) {
         return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}), ...answered };
       }
-      // Rate limit or outage: says nothing about the key, so setup keeps it (as for no answer at all). Not recorded.
-      if ((usedKey || typed) && (res.status === 408 || res.status === 429 || res.status >= 500)) {
-        return { ok: false, message: 'The service did not answer properly. Try again in a moment.', verdict: 'unchecked' };
+      if (res.status === 408 || res.status === 429 || res.status >= 500) {
+        // Says nothing about the key, so setup keeps a typed or saved one (as when nothing answers). Not recorded.
+        return { ok: false, message: `${p.label} couldn't be checked just now (HTTP ${res.status}). Try again in a moment.`,
+          ...(usedKey || typed ? { verdict: 'unchecked' as const } : {}), ...answered };
+      }
+      // A mistyped path answers 404 too, so this must not read as connected.
+      if (res.status === 404 && p.type === 'openai-compatible') {
+        return { ok: false, message: `${p.label} returned no model list (HTTP 404). Check the address.`, ...answered };
       }
       return { ok: false, message: `The provider responded with HTTP ${res.status}.`, ...answered };
     } catch (e: any) {
       // Never throw. Only a check that sent a saved key counts as "unchecked"; recordCheck never
       // lets that overwrite a real answer.
       if (usedKey && p?.secretRef) this.health?.recordCheck(p.secretRef, usedKey, 'unchecked');
-      // fetch's own words for a lost or silent connection ("fetch failed") tell the person nothing.
-      const silent = e?.message === 'fetch failed' || e?.name === 'TimeoutError';
-      return { ok: false, message: `Could not reach ${p?.label ?? id}: ${silent ? 'nothing answered.' : e?.message ?? String(e)}`,
+      // "fetch failed" and abort texts say nothing; other errors (a locked keychain) carry their own sentence.
+      const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+      const silent = timedOut || e?.message === 'fetch failed';
+      const name = p?.label ?? id;
+      const advice = p?.type === 'openai-compatible' ? 'Check that it is running and the address is right.' : 'Check your internet connection.';
+      const message = timedOut ? `${name} didn't answer in time. ${advice}`
+        : e?.message === 'fetch failed' ? `Couldn't reach ${name}. ${advice}`
+        : `Couldn't check ${name}: ${e?.message ?? String(e)}`;
+      return { ok: false, message,
         // A typed key is "unchecked" (and so saved when offline) only if nothing answered at all.
         ...(usedKey || (typed && silent) ? { verdict: 'unchecked' as const } : {}) };
     }

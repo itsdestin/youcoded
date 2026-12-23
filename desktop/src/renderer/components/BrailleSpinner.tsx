@@ -1,70 +1,10 @@
-import { useSyncExternalStore } from 'react';
 import { useOnScreen } from '../state/on-screen-context';
-
-const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-
-// One palette descriptor, so the cycle cannot address a missing colour. The signal stops at fg-muted.
-const THEME_COLORS = [
-  ['--fg-dim', '#B0B0B0'], ['--fg-2', '#D0D0D0'],
-  ['--accent', '#85C1E9'], ['--fg-muted', '#A8D8A8'],
-] as const;
-
-// The browser resolves the variable: reading it back here (getComputedStyle) forced a style pass on every draw.
-const themeColor = (i: number): string => `var(${THEME_COLORS[i][0]}, ${THEME_COLORS[i][1]})`;
-
-// ONE timer for all on-screen spinners: a 40ms interval, not rAF, which wakes at the display's refresh rate.
-let frameIndex = 0;
-let colorIndex = 0;
-let version = 0;
-let lastFrameTick = 0;
-let lastColorTick = 0;
-let timerId: ReturnType<typeof setInterval> | null = null;
-const listeners = new Set<() => void>();
-
-function tick() {
-  const now = performance.now();
-  let changed = false;
-  if (now - lastFrameTick >= 80) {
-    frameIndex = (frameIndex + 1) % FRAMES.length;
-    lastFrameTick = now;
-    changed = true;
-  }
-  if (now - lastColorTick >= 600) {
-    colorIndex = (colorIndex + 1) % THEME_COLORS.length;
-    lastColorTick = now;
-    changed = true;
-  }
-  if (changed) {
-    version++;
-    listeners.forEach((cb) => cb());
-  }
-}
-
-function subscribe(cb: () => void): () => void {
-  listeners.add(cb);
-  if (timerId === null) {
-    const now = performance.now();
-    lastFrameTick = now;
-    lastColorTick = now;
-    timerId = setInterval(tick, 40);
-  }
-  return () => {
-    listeners.delete(cb);
-    if (listeners.size === 0 && timerId !== null) {
-      clearInterval(timerId);
-      timerId = null;
-    }
-  };
-}
-
-const getVersion = () => version;
-const subscribeIdle = () => () => {};
-const getIdleVersion = () => 0;
+import { alignToSharedClock } from '../utils/shared-animation-clock';
 
 interface Props {
   size?: 'xs' | 'sm' | 'base' | 'lg' | '3xl';
   colorCycle?: boolean;
-  /** For a colour the theme cycle lacks. A className also turns off the inline colour and fixed width; colorCycle is ignored. */
+  /** For a colour the theme cycle lacks. A className also turns off the theme colour and fixed width; colorCycle is ignored. */
   className?: string;
 }
 
@@ -76,21 +16,22 @@ const sizeClass: Record<string, string> = {
   '3xl': 'text-3xl',
 };
 
+/** The frames, colours and timing are CSS (`.braille-spinner`, globals.css): a moving strip, so a spinner costs no
+ *  timer, render or layout while it turns. */
 export default function BrailleSpinner({ size = 'sm', colorCycle = true, className }: Props) {
   const onScreen = useOnScreen();
-  // Hidden chats stay mounted but must not subscribe to the clock.
-  useSyncExternalStore(onScreen ? subscribe : subscribeIdle, onScreen ? getVersion : getIdleVersion);
+  const theme = className ? '' : ` braille-spinner--themed${colorCycle ? ' braille-spinner--cycle' : ''}`;
 
   return (
     <span
-      className={`${sizeClass[size]} leading-none shrink-0 inline-block text-center${className ? ` ${className}` : ''}`}
-      // Fixed 1em width: braille glyphs vary and would reflow.
-      style={className ? undefined : {
-        color: themeColor(colorCycle ? colorIndex : 0),
-        width: '1em',
-      }}
+      aria-hidden="true"
+      className={`braille-spinner${theme} ${sizeClass[size]} leading-none shrink-0 text-center${className ? ` ${className}` : ''}`}
+      // Hidden chats stay mounted; their spinners hold still.
+      data-still={onScreen ? undefined : ''}
+      onAnimationStart={alignToSharedClock}
     >
-      {FRAMES[frameIndex]}
+      {/* Not a span: callers and tests pick their own words out with span selectors. */}
+      <b className="braille-spinner__strip"><i /><i /><i /><i /></b>
     </span>
   );
 }

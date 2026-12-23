@@ -30,7 +30,8 @@ export function describeAsk(event: unknown): string {
   if (tool === 'AskUserQuestion') {
     const q = Array.isArray(input.questions) ? input.questions[0] : null;
     text = typeof q?.question === 'string' ? q.question : 'Has a question for you';
-  } else if (typeof input.command === 'string') text = `Wants to run: ${input.command}`;
+  } else if (tool === 'ExitPlanMode') text = 'Has a plan for you to approve';
+  else if (typeof input.command === 'string') text = `Wants to run: ${input.command}`;
   // Split on both separators (Windows) so only the file name shows.
   else if (typeof input.file_path === 'string') text = `Wants to change ${input.file_path.split(/[\\/]/).pop()}`;
   else if (tool) text = `Wants to use ${tool}`;

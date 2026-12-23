@@ -113,8 +113,10 @@ export interface SessionInfo {
   provider: SessionProvider;
   /** provider='shell' only: the spawned shell ('fish', 'zsh', …), used as the session's label. */
   shellName?: string;
-  /** Native only: the RESOLVED preset id ('assistant' | 'coder'; a stored 'chat' resolves to 'assistant'). */
+  /** Native only: the RESOLVED preset id ('assistant' | 'coder' or one of the person's own; a stored 'chat' resolves to 'assistant'). */
   harnessId?: string;
+  /** Native only, for one of the person's own assistants: its name, for the labels. */
+  harnessName?: string;
   /** Model alias the session was started with (e.g. 'claude-sonnet-4-6') */
   model?: string;
   /** The saved conversation this session resumed, so a pending handoff tab recognises its own creation push. */
@@ -210,8 +212,8 @@ export interface CcBackgroundRun {
 }
 
 /**
- * "The page before this one": `offset` is the byte where its page STARTS (native sessions carry an array index; the
- * renderer never looks). `sizeAtRead` notices a /clear or /compact rewrite.
+ * "The page before this one": `offset` is the byte where its page STARTS (built-in chats with helpers carry an array
+ * index instead, and `path` says which; the renderer never looks). `sizeAtRead` notices a /clear or /compact rewrite.
  */
 /** Payload for the TRANSCRIPT_PAGE request. `beforeCursor: null` = newest page. */
 export interface TranscriptPageRequest {
@@ -298,7 +300,7 @@ export type SubagentSegment =
       denyListed?: boolean;
       external?: boolean;
       floorStop?: FloorStop;
-      permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+      permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
       chainsHonoured?: boolean;
       /** Who asks, as the ask itself said (a card can hold several helpers, and only our own engine's carries a run record). */
       askedBy?: { childId: string; agentType: string; title: string };
@@ -468,7 +470,7 @@ export interface ToolCallState {
    *  `requestId`, so gates must use `needsUserAnswer()` (specialist-cards.ts), not `!!requestId`. */
   passwordAsk?: PasswordAsk;
   /** Native only: permission mode when the ask fired. 'full-auto' + denyListed shows the safety-stop footer. */
-  permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+  permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
   chainsHonoured?: boolean;
   /** On a TOP-LEVEL card only when a child's ask could not be nested, to label who asked. */
   specialist?: { childId: string; agentType: string; title: string };
@@ -747,6 +749,8 @@ export interface SkillEntry {
   longDescription?: string;
   lifeArea?: string[];
   audience?: 'general' | 'developer';
+  // When the listing first appeared in the store.
+  publishedAt?: string;
 
   // Component inventory. `null` = extraction failed (hide "What's inside"); {} = no components.
   components?: SkillComponents | null;
@@ -836,6 +840,16 @@ export interface PackageInfo {
   filesHash?: string;
   // Themes: the files the install wrote, so an update can remove the ones the new version dropped.
   themeFiles?: string[];
+  // What the listing said it could do at install (abilityList), so an update that adds one asks first.
+  abilities?: string[];
+  // It was already marked Caution when installed, so the person saw that: no warning later.
+  cautionAtInstall?: boolean;
+  // Only these parts were installed (plugin-parts.ts); absent = all of it. Kept through updates.
+  parts?: string[];
+  // "Create your own": what this copy was made from.
+  basedOn?: { id: string; name: string; version: string; contentId?: string };
+  // The display name of a plugin the person made here.
+  name?: string;
   // Plugin off-switch: turned off as unsafe; folder held aside and settings kept (plugin-blocklist.ts).
   turnedOff?: boolean;
   // 'pending': synced in config but not installed on this device.
@@ -845,6 +859,8 @@ export interface PackageInfo {
 export interface UserSkillConfig {
   version: 1 | 2;
   favorites: string[];
+  /** The person's own named lists of listing ids (a part has its own id; themes are "theme:<slug>"). */
+  lists?: Record<string, string[]>;
   /** Starred theme slugs: the Appearance panel (favorites-only) and the Library's favorites. */
   themeFavorites?: string[];
   /** Built-ins already starred once (offerNewBuiltinThemes, skill-config-store.ts). */
@@ -1001,6 +1017,14 @@ export interface BuddyShowResult {
   reason?: string;
 }
 
+/** A screen only the main window has, asked for from a buddy button. */
+type BuddyScreen = 'resume' | 'providers' | 'model';
+/** `keyBox`: open the OpenRouter key box too ("Paste a new key").
+ *  @public (app-channel-types.ts and preload.ts, by import()) */
+export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean };
+/** What main forwards to the main window for `show`. */
+export type BuddyShowRequest = { type: '_BUDDY_SHOW'; show: BuddyScreen; keyBox?: boolean; sessionId: string | null };
+
 /** @public (backend-contract.ts, by import()) */
 export interface BuddyApi {
   // The Linux/KDE helper. Optional because this screen also runs in remote browsers and Android, where `?.()` should
@@ -1023,7 +1047,8 @@ export interface BuddyApi {
   onAttentionSummary(cb: (summary: AttentionSummary) => void): () => void;
   // Main hides, captures, restores and pushes the PNG path on BUDDY_ATTACH_FILE.
   captureDesktop(): Promise<string | null>;
-  onAttachFile(cb: (filePath: string) => void): () => void;
+  /** Null: the capture failed. */
+  onAttachFile(cb: (filePath: string | null) => void): () => void;
   // ── Buddy upgrades (action bar, dismiss, dock/peek) ──
   /** Fire-and-forget: mascot renderer signals drag release (edge-snap check). */
   dragEnded(): void;
@@ -1032,7 +1057,7 @@ export interface BuddyApi {
    *  through to whatever is behind (Windows/macOS). */
   mascotHit(over: boolean): void;
   /** Restore + focus main; a buddy resume is re-resolved through main's admission flow. */
-  openMain(request?: { resume: string }): Promise<void>;
+  openMain(request?: BuddyOpenMainRequest): Promise<void>;
   /** Hide the buddy for this app run only (preference stays enabled). */
   dismiss(): Promise<void>;
   getStatus(): Promise<{ dismissed: boolean; visible: boolean }>;

@@ -17,6 +17,7 @@ import { randomBytes as nodeRandomBytes, randomUUID } from 'crypto';
 import { SECRET_STORAGE_UNAVAILABLE_MESSAGE } from './secret-storage-errors';
 import type { CatalogModel } from '../../shared/provider-types';
 import type { ChatGptAccountStatus, ChatGptUsage, ChatGptUsageWindow } from '../../shared/chatgpt-types';
+import type { ChatGptUsageExtras } from '../../shared/usage-types';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
 import type { SecretsStore } from './secrets-store';
 import {
@@ -116,6 +117,8 @@ export interface ChatGptAccountFile {
   plan: string;
   blocked?: { reason: string; at: string };
   usage?: ChatGptUsage & { at: string };
+  /** Extra credits and per-model limits from the last usage poll (usage view). */
+  usageExtras?: ChatGptUsageExtras;
   models?: { rows: CatalogModel[]; at: string; format?: number };
   // Durable identity for OpenAI continuation state, new on every sign-in (`generation` restarts per
   // process). Optional: older rows lack it.
@@ -250,6 +253,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
+const NO_REASON_BLOCK = "OpenAI refused this account's requests (HTTP 403).";
+
 /** The account file, or null. One that cannot name its secret reads as absent. */
 function parseAccountFile(raw: string | null): ChatGptAccountFile | null {
   if (raw === null) return null;
@@ -258,7 +263,10 @@ function parseAccountFile(raw: string | null): ChatGptAccountFile | null {
     if (!isRecord(parsed)) return null;
     if (typeof parsed.secretRef !== 'string' || !parsed.secretRef) return null;
     if (typeof parsed.accountId !== 'string' || !parsed.accountId) return null;
-    return parsed as unknown as ChatGptAccountFile;
+    const account = parsed as unknown as ChatGptAccountFile;
+    // Older builds saved this stand-in for a 403 that gave no reason (a firewall page); it was never a block.
+    if (account.blocked?.reason === NO_REASON_BLOCK) delete account.blocked;
+    return account;
   } catch {
     return null;
   }
@@ -438,10 +446,17 @@ export class ChatGptAuth {
     // Phase flag first, so the card does not flash "Not signed in" mid-exchange.
     if (this.round && !this.round.timedOut) return { state: 'waiting' };
     const a = this.account;
-    if (!a || !this.secrets.has(a.secretRef)) return this.expiredByRefusal ? { state: 'signed-out', expired: true } : { state: 'signed-out' };
-    if (!this.onThisRoute(a)) return { state: 'signed-out', reauth: true };
+    if (!a || !this.secrets.has(a.secretRef)) return { state: 'signed-out', ...(this.expiredByRefusal ? { expired: true } : {}), ...this.signInFailure() };
+    if (!this.onThisRoute(a)) return { state: 'signed-out', reauth: true, ...this.signInFailure() };
     if (a.blocked) return { state: 'blocked', email: a.email, reason: a.blocked.reason };
     return { state: 'signed-in', email: a.email, plan: a.plan, usage: this.usageForStatus(), route: this.route };
+  }
+
+  /** How the last browser round failed. Settings and the chat card poll status, not waitForSignIn. */
+  private signInFailure(): { signInFailed?: string } {
+    const o = this.lastOutcome;
+    if (o === 'timed-out') return { signInFailed: 'The sign-in timed out.' };
+    return o && typeof o === 'object' ? { signInFailed: o.error } : {};
   }
 
   /** A row from the other route is kept but never used: it reads as "sign in again". */
@@ -480,6 +495,18 @@ export class ChatGptAuth {
     return Object.keys(out).length ? out : null;
   }
 
+  /** Extra credits and per-model limits, minus limits that have reset. Null when ChatGPT reported neither. */
+  extrasForStatus(): ChatGptUsageExtras | null {
+    const x = this.account?.usageExtras;
+    if (!x || !this.isSignedIn()) return null;
+    const modelLimits = x.modelLimits?.filter((w) => windowIsLive(w, this.now()));
+    const out: ChatGptUsageExtras = {
+      ...(x.credits ? { credits: x.credits } : {}),
+      ...(modelLimits?.length ? { modelLimits } : {}),
+    };
+    return out.credits || out.modelLimits ? out : null;
+  }
+
   // ----- the sign-in round --------------------------------------------------
 
   /** Returns true once the browser is asked to open, not when sign-in finishes. Throws only for keychain
@@ -500,6 +527,7 @@ export class ChatGptAuth {
   private async startRound(opts?: { timeoutMs?: number }): Promise<boolean> {
     const generation = this.generation;
     if (this.disposed) return false;
+    this.lastOutcome = null; // an earlier round's failure is not this one's
     // Check the keychain BEFORE opening a browser. Ask the store: a direct Electron probe can keep Linux's
     // "unavailable at startup" after the wallet unlocks.
     if (this.isEncryptionAvailable) {
@@ -592,6 +620,7 @@ export class ChatGptAuth {
   async cancelSignIn(): Promise<boolean> {
     const round = this.round;
     if (!round || round.timedOut) {
+      this.lastOutcome = null;
       if (this.starting) this.generation += 1;
       return true;
     }
@@ -606,6 +635,7 @@ export class ChatGptAuth {
     // Official route: revoke too. Read BEFORE the secret is deleted; best-effort, never blocks sign-out.
     const revoke = await this.revocationFor().catch(() => null);
     this.expiredByRefusal = false; // deliberate, not an expiry
+    this.lastOutcome = null;
     const cleared = this.clearAccount();
     // Observe deletion failures even while the callback listener is closing.
     void cleared.catch(() => undefined);
@@ -962,7 +992,10 @@ export class ChatGptAuth {
     if (!r.ok || !isRecord(json) || typeof json.access_token !== 'string') {
       const detail = isRecord(json) && typeof json.error_description === 'string' ? json.error_description : `HTTP ${r.status}`;
       this.log('warn', 'token refresh failed', { status: r.status, detail });
-      throw new Error(`ChatGPT could not renew the sign-in (${detail}). Try again in a moment.`);
+      const failure = new Error(`ChatGPT could not renew the sign-in (${detail}). Try again in a moment.`);
+      // Busy or broken on their side passes by itself: the status lets the reply wait and retry.
+      if (r.status === 429 || r.status >= 500) Object.assign(failure, { statusCode: r.status, responseHeaders: Object.fromEntries(r.headers) });
+      throw failure;
     }
     const next: TokenBlob = {
       access_token: json.access_token,
@@ -1143,7 +1176,7 @@ export class ChatGptAuth {
     await this.mutate((cur) => {
       if (!cur || generation !== this.generation) return null;
       const usage = { ...toChatGptUsage(parsed), at: new Date(this.now()).toISOString() };
-      return { ...cur, usage, ...(parsed.plan ? { plan: parsed.plan } : {}) };
+      return { ...cur, usage, ...(parsed.extras ? { usageExtras: parsed.extras } : {}), ...(parsed.plan ? { plan: parsed.plan } : {}) };
     });
   }
 
@@ -1213,10 +1246,11 @@ export class ChatGptAuth {
   }
 
   /** GET /codex/models. 401/403 are silent: cached rows stand. One in flight. */
-  refreshModels(): Promise<void> {
+  refreshModels(opts?: { asked?: boolean }): Promise<void> {
     if (this.modelsRefresh) return this.modelsRefresh;
     if (this.disposed || !this.isSignedIn()) return Promise.resolve();
-    if (this.now() - this.lastModelsAttemptAt < MODELS_RETRY_MS) return Promise.resolve();
+    // The spacing is for background reads; a button press must ask.
+    if (!opts?.asked && this.now() - this.lastModelsAttemptAt < MODELS_RETRY_MS) return Promise.resolve();
     this.lastModelsAttemptAt = this.now();
     const p = this.doRefreshModels().finally(() => { if (this.modelsRefresh === p) this.modelsRefresh = null; });
     this.modelsRefresh = p;

@@ -498,7 +498,7 @@ export class FirstRunManager extends EventEmitter {
 
     if (!oauth || !url) {
       this.stopOAuth = null; // openClaudeLogin already ended the process
-      this.updateState({ lastError: NO_LOGIN_LINK_MESSAGE });
+      this.updateState({ authMode: 'none', lastError: NO_LOGIN_LINK_MESSAGE });
       this.noteSetupFailure('claudenolink');
       this.updatePrereq('auth', { status: 'failed', error: 'No login URL' });
       return { url: null };
@@ -509,6 +509,7 @@ export class FirstRunManager extends EventEmitter {
 
     // The caller opens the URL; auth completion is polled in the background.
     void pollAuthStatus(CLAUDE_FIRST_RUN_TIMEOUT_MS, 2000, () => round !== this.authRound).then((success) => {
+      linked = false; // from here an exit is our own kill, not a failed login
       oauth.kill();
       if (round !== this.authRound) return; // cancelled meanwhile — the buttons are already back
       this.stopOAuth = null;
@@ -527,6 +528,7 @@ export class FirstRunManager extends EventEmitter {
       }
     }).catch((err: unknown) => {
       // The poll itself failed: report the real reason, never an endless spinner or an unhandled rejection.
+      linked = false;
       oauth.kill();
       if (round !== this.authRound) return;
       const detail = err instanceof Error ? err.message : String(err);
@@ -726,8 +728,10 @@ export class FirstRunManager extends EventEmitter {
   /** A download from the local setup card finishes setup: the app opens and keeps downloading (the band
    *  reads the record written here). Only on the sign-in step, and only the first download. */
   async handleSetupDownloadProgress(p: DownloadProgress, deps: FirstRunNativeDeps): Promise<void> {
-    // 'done' with no 'downloading' first: the model was already on the computer, and Download must still finish setup.
-    if (this.setupDownloadClaimed || this.state.currentStep !== 'AUTHENTICATE' || (p.state !== 'downloading' && p.state !== 'done')) return;
+    // Bytes, not the start event: a download the server refuses must leave setup where it is. 'done' alone means the
+    // model was already on the computer, and Download must still finish setup.
+    const arriving = p.state === 'done' || (p.state === 'downloading' && p.receivedBytes > 0);
+    if (this.setupDownloadClaimed || this.state.currentStep !== 'AUTHENTICATE' || !arriving) return;
     this.setupDownloadClaimed = true;
     this.noteSetupChoice('download');
     let label = p.repo.split('/').pop() ?? p.repo;

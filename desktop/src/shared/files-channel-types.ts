@@ -1,6 +1,7 @@
 // Request/response rows of the artifacts:*, project:*, git:*, chatsearch:*, pages:*, fs:read-head and file:upload channels.
 // ChannelTypes extends this. Push channels are not rows: they have no request.
 // Answers are derived from the handler functions so they cannot drift; those are TYPE imports only (shared/ never loads main/).
+import type { FileRestoreResult, FileVersionList } from './artifacts/file-versions-types';
 import type * as ReadService from '../main/artifacts/read-service';
 import type * as ProjectRead from '../main/project-read-service';
 import type * as GitService from '../main/git/git-service';
@@ -15,6 +16,7 @@ import type { ensureProjectCoalesced } from '../main/artifacts/project-manager';
 import type { readFileHead } from '../main/fs-read-head';
 import type { findFiles } from '../main/artifacts/find-files';
 import type { ChatsearchReadRequest } from './chatsearch-refs';
+import type { ContentSearchResponse } from './content-search-types';
 import type { AutomationRun, AutomationSummary } from './automation-types';
 import type { PageFetchRequest, PageFileEntry, PageFilesRequest, PageFilesResult, PageProgramResult, PlaidResult, PageSocketCall, PageSocketOpenResult, PageSocketCallResult, PageVideoStartRequest, PageVideoCall, PageVideoStartResult } from './pages-types';
 
@@ -55,6 +57,8 @@ export interface FilesChannelTypes {
   'artifacts:append-version': { request: { projectRoot: string; sessionId: string; args: AppendVersionArgs }; response: { ok: boolean; project: Awaited<ReturnType<typeof ensureProjectCoalesced>>['project'] } | { ok: false; error: 'not-a-file' } };
   'artifacts:rename': { request: { projectRoot: string; artifactId: string; newName: string }; response: Answer<typeof renameArtifact> };
   'artifacts:remove-record': { request: { projectRoot: string; artifactId: string }; response: Answer<typeof removeArtifactRecord> };
+  'artifacts:versions': { request: { projectRoot: string; artifactId: string }; response: FileVersionList };
+  'artifacts:restore-version': { request: { projectRoot: string; artifactId: string; versionId: string; confirmed?: boolean }; response: FileRestoreResult };
   'artifacts:save': {
     request: { projectRoot: string; projectId: string; projectName: string; artifactId: string; content: string; sessionId: string; baseMtimeMs?: number; confirmed?: boolean };
     response: { ok: true; mtimeMs?: number } | Exclude<Answer<typeof authorizeArtifactWrite>, { ok: true }> | { ok: false; error: string };
@@ -75,6 +79,7 @@ export interface FilesChannelTypes {
   // ── Chat references ──
   'chatsearch:resolve': { request: { shortIds: string[] }; response: Answer<typeof resolveConversations> };
   'chatsearch:read': { request: ChatsearchReadRequest; response: Answer<typeof readConversation> };
+  'chatsearch:search': { request: { query: string }; response: ContentSearchResponse };
   // ── Git (the computer's windows only) ──
   'git:file-status': { request: { projectRoot: string; relPath: string }; response: Answer<typeof GitService.gitFileStatus> };
   'git:file-review': { request: { projectRoot: string; relPath: string; logSkip?: number }; response: Answer<typeof GitService.gitFileReview> };
@@ -87,7 +92,7 @@ export interface FilesChannelTypes {
   'git:unwatch': { request: { projectRoot: string }; response: { ok: boolean } };
   // ── Pages ──
   'pages:list': { request: void; response: PagesAnswer<'listAndWatch'> };
-  'pages:get': { request: { id: string }; response: unknown };
+  'pages:get': { request: { id: string; dataOnly?: boolean }; response: unknown };
   'pages:set-pinned': { request: { id: string; pinned: boolean }; response: unknown };
   'pages:set-data': { request: { id: string; data: unknown; edit?: unknown }; response: unknown };
   'pages:approve': { request: { id: string; keys: Record<string, string>; addresses?: Record<string, string>; folders?: Record<string, string>; acknowledgedPrograms?: string[] }; response: PagesAnswer<'approve'> | { ok: false; message: string } };

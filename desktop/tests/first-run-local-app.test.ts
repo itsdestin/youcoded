@@ -97,7 +97,7 @@ describe('an address typed without /v1', () => {
   it('says nothing answered when nothing does', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
     expect((await connect('http://localhost:5555')).message)
-      .toBe("Couldn't connect to Local endpoint: Could not reach Local endpoint: nothing answered.");
+      .toBe("Couldn't connect to Local endpoint: Couldn't reach Local endpoint. Check that it is running and the address is right.");
     expect(await saved()).toEqual([]);
   });
 });

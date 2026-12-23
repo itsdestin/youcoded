@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getCapabilities } from '../platform';
 import { PRESETS } from '../../shared/harness-manifest';
 import { NO_FOLDER_CWD } from '../../shared/no-folder';
+import type { AssistantView } from '../../shared/assistant-types';
 import { ErrorState, FieldError, FoldRow, Pill, SettingRow, Toggle } from './ui';
 import { plainMessage } from '../utils/ipc-error';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 
-// The built-in native harness presets (personality, not capability tiers), stamped on a
+// A built-in preset ('assistant' | 'coder') or one of the person's own assistants, stamped on a
 // session at create.
-export type PresetId = 'assistant' | 'coder';
+export type PresetId = string;
 
 /** A project folder picked → Coder, else Assistant. "No folder" is a non-empty sentinel that
  *  still counts as no folder. */
@@ -51,8 +52,8 @@ export function usePreset({ active, cwd }: { active: boolean; cwd: string }): {
 // Runtime selector and native binding logic, shared by both new-session forms (SessionStrip
 // dropdown and welcome screen) so they cannot drift. The parent owns `runtime`.
 
-// 'antigravity' runs Antigravity's own agent; the form carries no binding for it.
-export type Runtime = 'claude' | 'native' | 'antigravity';
+// 'antigravity' runs Antigravity's own agent; the form carries no binding for it. 'shell' is a plain terminal.
+export type Runtime = 'claude' | 'native' | 'antigravity' | 'shell';
 export interface Binding { providerId: string; modelId: string }
 
 interface ProviderRow { id: string; type: string; label: string; ready: boolean }
@@ -252,6 +253,25 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   };
 }
 
+// The person's own assistants, for the picker. A computer too old to have them, or a failed read, leaves the
+// two built-ins; Settings is where a failed read is shown.
+function useOwnAssistants(): AssistantView[] {
+  const [own, setOwn] = useState<AssistantView[]>([]);
+  const [reloads, setReloads] = useState(0);
+  useOnRemoteReconnect(() => setReloads((n) => n + 1));
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const res = await window.claude.assistants?.list();
+        if (live && Array.isArray(res?.assistants)) setOwn(res.assistants.filter((a) => !a.builtin));
+      } catch { /* benign: the built-in choices still work, and Settings shows why the list did not load */ }
+    })();
+    return () => { live = false; };
+  }, [reloads]);
+  return own;
+}
+
 // Native-only extras (preset, memory warning), so <ModelPicker> can host them without the
 // Runtime toggle. The only place this UI lives.
 export function NativeExtras({ nb, preset, onPreset }: {
@@ -259,6 +279,28 @@ export function NativeExtras({ nb, preset, onPreset }: {
   preset: PresetId;
   onPreset: (p: PresetId) => void;
 }) {
+  const own = useOwnAssistants();
+  const available = (b: Binding) => nb.readyProviders.some((p) => p.id === b.providerId
+    && (p.type === 'openai-compatible' || nb.modelCatalog.some((m) => m.providerId === b.providerId && m.id === b.modelId)));
+  // The model an assistant brought with it, and what was picked before, so leaving it puts that back.
+  const brought = useRef<{ model: Binding; before: Binding } | null>(null);
+  const pick = (id: PresetId) => {
+    const current = nb.effectiveBinding;
+    const last = brought.current;
+    const stillIts = !!last && current?.providerId === last.model.providerId && current.modelId === last.model.modelId;
+    const before = stillIts ? last.before : current;
+    const model = own.find((a) => a.id === id)?.defaultModel;
+    if (model && available(model)) {
+      nb.setBinding(model);
+      brought.current = before ? { model, before } : null;
+    } else {
+      if (stillIts) nb.setBinding(last.before);
+      brought.current = null;
+    }
+    onPreset(id);
+  };
+  const chosenModel = own.find((a) => a.id === preset)?.defaultModel;
+
   return (
     <>
       {/* Create is greyed out while the lists are missing: say why and offer retry. */}
@@ -273,20 +315,23 @@ export function NativeExtras({ nb, preset, onPreset }: {
           permission posture. */}
       <div>
         <label className="text-xs font-medium text-fg-muted mb-1 block">Preset</label>
-        <div className="flex gap-2">
-          {PRESETS.map((p) => (
+        <div className="grid grid-cols-2 gap-2 max-h-72 overflow-y-auto scroll-mask">
+          {[...PRESETS, ...own].map((p) => (
             <button
               key={p.id}
               type="button"
-              onClick={() => onPreset(p.id as PresetId)}
+              onClick={() => pick(p.id)}
               aria-pressed={preset === p.id}
-              className={`flex-1 text-left rounded border px-2 py-1.5 ${preset === p.id ? 'border-accent bg-inset' : 'border-edge bg-panel hover:bg-inset'}`}
+              className={`min-w-0 text-left rounded border px-2 py-1.5 ${preset === p.id ? 'border-accent bg-inset' : 'border-edge bg-panel hover:bg-inset'}`}
             >
-              <div className="text-xs text-fg">{p.name}</div>
+              <div className="text-xs text-fg truncate">{p.name}</div>
               <div className="text-3xs text-fg-muted leading-snug">{p.description}</div>
             </button>
           ))}
         </div>
+        {chosenModel && nb.readyProviders.length > 0 && !available(chosenModel) && (
+          <p className="text-3xs text-fg-muted mt-1">Its usual model isn’t set up here, so the model above is used.</p>
+        )}
       </div>
 
       {/* Local models only. 'too-large' blocks and has no "don't warn me" toggle. */}

@@ -11,10 +11,12 @@ import { BugReportPopup } from './development/BugReportPopup';
 import { BetaChannelRow, useAutoInstall } from './BetaChannelToggle';
 import { plainMessage, stripInvokeWrapper } from '../utils/ipc-error';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 // Error codes where a fresh download may succeed; for the rest the browser link is the way out.
 // verify-failed: main deleted the bad file. install-cancelled: retry raises the password prompt.
-const RETRIABLE_ERROR_CODES = new Set(['network-failed', 'disk-full', 'file-missing', 'verify-failed', 'install-cancelled']);
+const RETRIABLE_ERROR_CODES = new Set(['network-failed', 'disk-full', 'file-missing', 'verify-failed', 'install-cancelled', 'unconfirmed']);
 function isRetriableErrorCode(code: string): boolean {
   return RETRIABLE_ERROR_CODES.has(code);
 }
@@ -38,9 +40,16 @@ function updateErrorMessage(code: string): string {
   // Not "damaged": a real signed release, just older than one already run here.
   if (code === 'older-than-installed') return "This update is older than a version you've already run on this computer, so it wasn't installed.";
   if (code === 'disk-full') return "There isn't enough free space on this computer for the update.";
+  // Usually offline, but the release's signed file can also answer with an error: say the cause only as an "if".
+  if (code === 'unconfirmed') return "Couldn't check the update, so it wasn't installed. If you're offline, reconnect and try again.";
   // Linux packages need an administrator password.
   if (code === 'install-cancelled') return 'The password prompt was closed, so nothing was installed.';
   if (code === 'install-failed') return "Your package manager wouldn't install the update.";
+  if (code === 'appimage-not-writable') return "YouCoded is in a folder it can't change, so the update couldn't be installed.";
+  // Only that it did not open is known, not that the file is corrupt.
+  if (code === 'dmg-corrupt') return "macOS couldn't open the installer.";
+  if (code === 'file-missing') return 'The downloaded update is no longer on this computer.';
+  if (code === 'unsupported-platform') return "This copy of YouCoded can't install updates itself.";
   return 'Launch failed';
 }
 
@@ -179,11 +188,9 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
     : undefined;
 
   const copyFinishCommand = useCallback(async (command: string) => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopiedCommand(true);
-      setTimeout(() => setCopiedCommand(false), 1500);
-    } catch { /* clipboard blocked — the command is on screen and selectable */ }
+    if (!(await copyText(command))) { announceFailed('copy'); return; }
+    setCopiedCommand(true);
+    setTimeout(() => setCopiedCommand(false), 1500);
   }, []);
 
   const runFinishCommand = useCallback(async (command: string) => {
@@ -316,7 +323,8 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
       const code = downloadErrorCode(e);
       const known = updateErrorMessage(code) !== 'Launch failed' || code === 'busy';
       setInstallState(known
-        ? { kind: 'error', code, stage: 'launch' }
+        // 'unconfirmed' keeps the step, so Try again restarts.
+        ? { kind: 'error', code, stage: code === 'unconfirmed' ? 'restart' : 'launch' }
         : { kind: 'error', code: 'restart-failed', stage: 'restart', output: plainMessage(e) });
     }
   }, [onClose]);
@@ -463,6 +471,11 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
                   </span>
                 </Button>
               </div>
+            ) : installState.kind === 'error' && installState.code === 'unconfirmed' ? (
+              // No bug report: there is nothing to report about being offline.
+              <ErrorState mode="recoverable" message={updateErrorMessage('unconfirmed')}
+                onRetry={installState.stage === 'restart' ? handleRestart : handleUpdate}
+                moreActions={[{ label: 'Open in browser instead', onClick: handleFallbackBrowser }]} />
             ) : installState.kind === 'error' && installState.stage === 'restart' ? (
               <ErrorState
                 title="Couldn't restart to update."

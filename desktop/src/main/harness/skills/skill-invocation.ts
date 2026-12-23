@@ -3,14 +3,12 @@
 * just acknowledges them, so the wording names the invocation and asks for work.
 * The wording is the entire mechanism.
 */
-export function frameSkillInvocation(skillId: string, instructions: string, args?: string): string {
+export function frameSkillInvocation(skillId: string, instructions: string): string {
   // Echo what the user typed (the bare name, not the namespaced id).
   const bare = skillId.includes(':') ? skillId.split(':').slice(-1)[0] : skillId;
-  const parts = [
+  // What the user typed after the name is added after this, by runSkill, so it is freshest.
+  return [
     `<skill-instructions name="${skillId}">\n${instructions}\n</skill-instructions>`,
     `The user ran /${bare}. Begin following these instructions now — do not summarize them back.`,
-  ];
-  // The user's own words go LAST so they are freshest.
-  if (args) parts.push(args);
-  return parts.join('\n\n');
+  ].join('\n\n');
 }

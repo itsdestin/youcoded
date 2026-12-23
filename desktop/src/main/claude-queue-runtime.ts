@@ -7,7 +7,7 @@ import { retainQueueAttachments, MissingAttachment } from './claude-queue-attach
 import { prepareClaudeQueueInput } from './claude-queue-input';
 import { ClaudeQueueTransport } from './claude-queue-transport';
 import type { QueueJournal } from '../shared/conversation-queue-types';
-import type { ConversationQueueAction, ConversationQueueReply } from '../shared/conversation-queue-channel-types';
+import type { ConversationQueueAction, ConversationQueueReply, QueueRefusalReason } from '../shared/conversation-queue-channel-types';
 import type { SessionLiveBody } from '../shared/session-live-types';
 import { log } from './logger';
 
@@ -330,7 +330,11 @@ export class ClaudeQueueRuntime {
     }
    }
    return { status: 'rejected', message: 'Unsupported queue operation.' };
-  } catch (error) { this.note(id, 'Queue action refused', error); return { status: 'rejected', message: error instanceof Error ? error.message : 'Queue action could not be confirmed.', ...(error instanceof MissingAttachment ? { missingFile: error.missingFile } : {}) }; }
+  } catch (error) {
+   this.note(id, 'Queue action refused', error);
+   const reason = (error as { reason?: QueueRefusalReason } | null)?.reason;
+   return { status: 'rejected', message: error instanceof Error ? error.message : 'Queue action could not be confirmed.', ...(reason ? { reason } : {}), ...(error instanceof MissingAttachment ? { missingFile: error.missingFile } : {}) };
+  }
  }
  async forget(id: string): Promise<void> {
   const b = this.bindings.get(id); if (!b) return;

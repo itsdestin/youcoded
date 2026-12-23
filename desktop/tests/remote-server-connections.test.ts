@@ -523,6 +523,22 @@ describe('RemoteServer — readiness', () => {
   const tick = () => new Promise((r) => setImmediate(r));
   afterEach(() => { vi.resetModules(); });
 
+  // A big file from a phone on a slow link is one message that takes minutes to arrive, and the phone's answer to
+  // the liveness check waits behind it: bytes coming in are the sign of life.
+  it('keeps a phone whose bytes are still arriving, and drops one that has gone silent', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      const server = await makeServer();
+      const sending = Object.assign(new FakeSocket(), { _socket: { bytesRead: 0 }, terminate: vi.fn() });
+      const gone = Object.assign(new FakeSocket(), { _socket: { bytesRead: 500 }, terminate: vi.fn() });
+      server.addClient(sending, 'dev-1', '100.64.0.2');
+      server.addClient(gone, 'dev-2', '100.64.0.3');
+      for (let i = 0; i < 12; i++) { sending._socket.bytesRead += 400_000; vi.advanceTimersByTime(20_000); }
+      expect(sending.terminate).not.toHaveBeenCalled();
+      expect(gone.terminate).toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
   // A phone counts only a whole frame as a sign of life, so a multi-MB conversation load over a slow relay read as a dead
   // computer and was asked for again, forever. A page that says it can is sent a large answer in pieces it puts back together.
   it('sends a large answer in pieces to a page that can put them back together, and whole to one that cannot', async () => {

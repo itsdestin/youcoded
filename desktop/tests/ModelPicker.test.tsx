@@ -77,6 +77,50 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
+  it('blames the connection only when the computer says it is offline', async () => {
+    const list = vi.fn().mockResolvedValue([{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', ready: true }]);
+    bridge(list, vi.fn().mockResolvedValue([]));
+    (window.claude as any).network = { check: vi.fn(async () => ({ online: false })) };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+    expect(await screen.findByText(/Models load when you are back online/)).toBeInTheDocument();
+    cleanup();
+
+    bridge(list, vi.fn().mockResolvedValue([]));
+    const check = vi.fn(async () => ({ online: true }));
+    (window.claude as any).network = { check };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+    await screen.findByText(/list of models could not be loaded\./);
+    await waitFor(() => expect(check).toHaveBeenCalled());
+    expect(screen.queryByText(/back online/)).toBeNull();
+  });
+
+  it('Try again asks for the lists again, not only the saved copy', async () => {
+    const catalog = vi.fn().mockResolvedValue([]);
+    bridge(vi.fn().mockResolvedValue([{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', ready: true }]), catalog);
+    const refreshCatalog = vi.fn(async () => {
+      catalog.mockResolvedValue([{ id: 'm1', providerId: 'openrouter', label: 'Model One' }]);
+      return { added: 1, failed: [] };
+    });
+    (window.claude.providers as any).refreshCatalog = refreshCatalog;
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(/could not be loaded/)).toBeNull());
+    expect(refreshCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers to type a model name without searching first when nothing else can be picked', async () => {
+    bridge(
+      vi.fn().mockResolvedValue([{ id: 'mine', type: 'openai-compatible', label: 'Mine', ready: true }]),
+      vi.fn().mockResolvedValue([]),
+    );
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+    expect(await screen.findByRole('button', { name: /Type a model name.*Mine/ })).toBeInTheDocument();
+  });
+
   it('Retry loads again, and a real empty result may then say none are set up', async () => {
     const list = vi.fn().mockRejectedValueOnce(new Error('not readable')).mockResolvedValue([]);
     bridge(list, vi.fn().mockResolvedValue([]));

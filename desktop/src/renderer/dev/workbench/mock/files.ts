@@ -1,4 +1,5 @@
 import { APP_VERSION } from '../../../app-version';
+import { createContentMatcher } from '../../../../main/chatsearch-index/search-core';
 import { rankFiles } from '../../../../shared/file-mention';
 import { FULL_READ_MAX_BYTES } from '../../../../shared/artifacts/editable-path-policy';
 import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../../../../shared/remote-file-limits';
@@ -180,7 +181,23 @@ export function createFileMocks(ctx: MockContext) {
     ['ask about the demand curve on Thursday',
      'Added to your note for this conversation, so it shows under All Sessions.'],
   ];
+  // `?contentSearch=building` keeps saying older chats are still being read. Matches come from the same lines the
+  // fake previews show, so opening a result lands on them.
   const chatsearch = {
+    search: async (query: string) => {
+      const building = new URLSearchParams(window.location.search).get('contentSearch') === 'building';
+      const matcher = createContentMatcher(query);
+      const turns = studentSwitch ? STUDENT_TURNS : CHAT_TURNS;
+      const past = store.getState().past;
+      if (matcher) {
+        turns.forEach(([ask], i) => {
+          // A spread of rows, not the first ones, so results from inside chats visibly sit below name matches.
+          const row = past[(i * 2 + 1) % past.length];
+          if (row) matcher.add('claude', { conversationId: row.sessionId, turn: i + 1, ts: new Date(row.lastModified).toISOString(), text: ask });
+        });
+      }
+      return { ok: true as const, hits: matcher?.results() ?? [], building };
+    },
     resolve: async (shortIds: string[]) => ({ ok: true as const, results: shortIds.map(resolveFixture) }),
     read: async (req: { provider: string; id: string; before?: number }) => {
       if (req.id === CS_ERR_READ) return { ok: false as const, error: "EACCES: permission denied, open '/home/destin/YouCoded/Personal/Conversations/claude/transcripts/youcoded/ee0011aa.jsonl'" };
@@ -370,6 +387,10 @@ export function createFileMocks(ctx: MockContext) {
     },
     get: async (_projectRoot: string, artifactId: string, opts?: { full?: boolean }) => {
       if (filesRefused()) return refuseAsToday('artifacts:get');
+      // `?versions=missing`: the file is gone from disk, and its earlier versions are still kept.
+      if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('versions') === 'missing') {
+        return { ok: true, content: null, orphan: true, binary: false, sizeBytes: 0 };
+      }
       // An in-session edit wins over the seeded body, or Save would appear to do nothing.
       const edited = EDITED_ARTIFACTS.get(artifactId);
       if (edited !== undefined) {
@@ -417,6 +438,21 @@ export function createFileMocks(ctx: MockContext) {
       return { ok: true, mtimeMs };
     },
     checkExistence: async () => ({ ok: true, missingIds: [] as string[] }),
+    // `?versions=none|missing` for the other two states; a restore only answers.
+    versions: async () => {
+      const mode = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('versions');
+      const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
+      return {
+        ok: true as const, missing: mode === 'missing', excluded: false,
+        versions: mode === 'none' ? [] : [
+          { id: 'v3', at: ago(0.5), reason: 'assistant' as const, bytes: 4_200, chatName: 'Tighten the launch brief' },
+          { id: 'v2', at: ago(26), reason: 'before-restore' as const, bytes: 4_050 },
+          { id: 'v1', at: ago(75), reason: 'assistant' as const, bytes: 24 * 1024 * 1024, tooLarge: true, chatName: 'Draft the launch plan for the spring community garden open day' },
+          { id: 'v0', at: ago(200), reason: 'assistant' as const, bytes: 3_900 },
+        ],
+      };
+    },
+    restoreVersion: async () => ({ ok: true as const }),
     // Real shape: { ok, base64, mime } or { ok:false, reason }. Every image gets the sample PNG; non-images
     // are refused so the glyph fallback shows.
     readBinary: async (absolutePath: string) => {
@@ -548,5 +584,18 @@ export function createFileMocks(ctx: MockContext) {
       return { ok: true as const, text: text.slice(0, cap), truncated: text.length > cap };
     },
   };
-  return { chatsearch, artifacts, project, folders, fs, git };
+  // `?chatImport=wrong|found|importing`: the states of "Import chats from ChatGPT or Claude".
+  const importSwitch = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('chatImport') : null;
+  const importCounts = { source: 'chatgpt' as const, found: 420, already: 8, unreadable: 3, empty: 0 };
+  const chatImport = {
+    pick: async () => '/home/you/Downloads/chatgpt-export.zip',
+    run: (_path: string, dryRun: boolean) => {
+      if (importSwitch === 'wrong') return Promise.resolve({ ok: false as const, error: 'not-export' as const });
+      if (!dryRun && importSwitch === 'importing') return new Promise<never>(() => {});
+      return Promise.resolve({ ok: true as const, cancelled: false as const, counts: importCounts, imported: dryRun ? 0 : 412, folder: '/home/you/YouCoded/Imported chats' });
+    },
+    progress: async () => ({ percent: 41, chats: 170 }),
+    cancel: async () => {},
+  };
+  return { chatsearch, artifacts, project, folders, fs, git, chatImport };
 }

@@ -38,6 +38,14 @@ async function start() {
 }
 
 describe('BuddyResumeList admission', () => {
+  it('has no Skip permissions switch, so the Settings unlock does not turn it on for a resume', async () => {
+    window.claude.defaults.get = vi.fn().mockResolvedValue({ model: 'sonnet', skipPermissions: true });
+    create.mockResolvedValue({ id: 'opened', status: 'active' });
+    await start();
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0][0].skipPermissions).toBe(false);
+  });
+
   it('shows retry after backend denial and only opens after a successful retry', async () => {
     create.mockResolvedValueOnce({ status: 'lease-denied', device: 'laptop' }).mockResolvedValueOnce({ id: 'opened', status: 'active' });
     const { onResumed } = await start();
@@ -81,6 +89,12 @@ describe('BuddyResumeList admission', () => {
     await waitFor(() => expect(onResumed).toHaveBeenCalledWith('opened'));
     expect(create.mock.calls[1][0]).toMatchObject({ resumeSessionId: 'past', agyNoticeAccepted: true });
     resetAgyNotice();
+  });
+
+  it('says why a resume failed, in the computer\'s own words', async () => {
+    create.mockRejectedValue(new Error("Error invoking remote method 'session:create': Error: This conversation's project folder isn't on this device."));
+    await start();
+    expect(await screen.findByText("Couldn't resume this conversation: This conversation's project folder isn't on this device.")).toBeInTheDocument();
   });
 
   it('does not create while the user is deciding whether to hand off', async () => {

@@ -30,7 +30,9 @@ android.openTailscale |  | {"opened":false} | {"opened":false} | {"opened":false
 android.removePairedDevice |  | "<undefined>" | "<undefined>" | "<undefined>"
 android.savePairedDevice |  | "<undefined>" | "<undefined>" | "<undefined>"
 android.scanQr |  | null | null | null
+android.sharedPaths |  | [] | [] | []
 android.tailscaleStatus |  | {"on":null} | {"on":null} | {"on":null}
+android.takeShared |  | null | null | null
 antigravity.cancelSignIn | antigravity:cancel-sign-in "<undefined>" wait 30000 | = | = | reject unsupported
 antigravity.install#0 | antigravity:install "<undefined>" wait 30000 | = | = | reject unsupported
 antigravity.install#1 | antigravity:install "s0" wait 30000 | = | = | reject unsupported
@@ -121,6 +123,9 @@ artifacts.rename#2 | artifacts:rename {"projectRoot":{"sessionId":"s","id":"i","
 artifacts.resolvePath#0 | artifacts:resolve-path {} wait 30000 | = | = | reject unsupported
 artifacts.resolvePath#1 | artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2"} wait 30000 | = | = | reject unsupported
 artifacts.resolvePath#2 | artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3} wait 30000 | = | = | reject unsupported
+artifacts.restoreVersion#0 | artifacts:restore-version {} wait 30000 | = | = | reject unsupported
+artifacts.restoreVersion#1 | artifacts:restore-version {"projectRoot":"s0","artifactId":"s1","versionId":"s2","confirmed":"s3"} wait 30000 | = | = | reject unsupported
+artifacts.restoreVersion#2 | artifacts:restore-version {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true},"versionId":3,"confirmed":true} wait 30000 | = | = | reject unsupported
 artifacts.save#0 | artifacts:save {} wait 30000 | = | = | reject unsupported
 artifacts.save#1 | artifacts:save {"projectRoot":"s0","projectId":"s1","projectName":"s2","artifactId":"s3"} wait 30000 | = | = | reject unsupported
 artifacts.save#2 | artifacts:save {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectId":{"raw":true},"projectName":3,"artifactId":true} wait 30000 | = | = | reject unsupported
@@ -130,9 +135,19 @@ artifacts.searchContent#2 | artifacts:search-content {"projectRoot":{"sessionId"
 artifacts.unwatchProject#0 | artifacts:unwatch-project {} wait 30000 | = | = | reject unsupported
 artifacts.unwatchProject#1 | artifacts:unwatch-project {"projectRoot":"s0"} wait 30000 | = | = | reject unsupported
 artifacts.unwatchProject#2 | artifacts:unwatch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+artifacts.versions#0 | artifacts:versions {} wait 30000 | = | = | reject unsupported
+artifacts.versions#1 | artifacts:versions {"projectRoot":"s0","artifactId":"s1"} wait 30000 | = | = | reject unsupported
+artifacts.versions#2 | artifacts:versions {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true}} wait 30000 | = | = | reject unsupported
 artifacts.watchProject#0 | artifacts:watch-project {} wait 30000 | = | = | reject unsupported
 artifacts.watchProject#1 | artifacts:watch-project {"projectRoot":"s0"} wait 30000 | = | = | reject unsupported
 artifacts.watchProject#2 | artifacts:watch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+assistants.list | assistants:list "<undefined>" wait 30000 | = | = | reject unsupported
+assistants.remove#0 | assistants:remove {} wait 30000 | = | = | reject unsupported
+assistants.remove#1 | assistants:remove {"id":"s0"} wait 30000 | = | = | reject unsupported
+assistants.remove#2 | assistants:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+assistants.save#0 | assistants:save "<undefined>" wait 30000 | = | = | reject unsupported
+assistants.save#1 | assistants:save "s0" wait 30000 | = | = | reject unsupported
+assistants.save#2 | assistants:save {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
 attention.getSummary |  | {"anyNeedsAttention":false,"perSession":{}} | {"anyNeedsAttention":false,"perSession":{}} | {"anyNeedsAttention":false,"perSession":{}}
 attention.presence#0 | attention:presence "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
 attention.presence#1 | attention:presence "s0" | "<undefined>" | "<undefined>" | "<undefined>"
@@ -233,6 +248,12 @@ buddy.setSession |  | throw Error | throw Error | throw Error
 buddy.show |  | throw Error | throw Error | throw Error
 buddy.toggleChat |  | throw Error | throw Error | throw Error
 buddy.toggleChatSize |  | throw Error | throw Error | throw Error
+chatImport.cancel | chat-import:cancel "<undefined>" wait 30000 | = | = | reject unsupported
+chatImport.pick | chat-import:pick "<undefined>" wait 30000 | = | = | reject unsupported
+chatImport.progress | chat-import:progress "<undefined>" wait 30000 | = | = | reject unsupported
+chatImport.run#0 | chat-import:run {} wait 30000 | = | = | reject unsupported
+chatImport.run#1 | chat-import:run {"filePath":"s0","dryRun":"s1"} wait 30000 | = | = | reject unsupported
+chatImport.run#2 | chat-import:run {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"dryRun":{"raw":true}} wait 30000 | = | = | reject unsupported
 chatgpt.cancelSignIn | chatgpt:cancel-sign-in "<undefined>" wait 30000 | = | = | reject unsupported
 chatgpt.signIn | chatgpt:sign-in "<undefined>" wait 30000 | = | = | reject unsupported
 chatgpt.signOut | chatgpt:sign-out "<undefined>" wait 30000 | = | = | reject unsupported
@@ -243,6 +264,9 @@ chatsearch.read#2 | chatsearch:read {"sessionId":"s","id":"i","toEnd":true,"raw"
 chatsearch.resolve#0 | chatsearch:resolve {} wait 30000 | = | = | reject unsupported
 chatsearch.resolve#1 | chatsearch:resolve {"shortIds":"s0"} wait 30000 | = | = | reject unsupported
 chatsearch.resolve#2 | chatsearch:resolve {"shortIds":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+chatsearch.search#0 | chatsearch:search {} wait 30000 | = | = | reject unsupported
+chatsearch.search#1 | chatsearch:search {"query":"s0"} wait 30000 | = | = | reject unsupported
+chatsearch.search#2 | chatsearch:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 claudeCode.cancelSignIn | claude-code:cancel-sign-in "<undefined>" wait 30000 | = | = | reject unsupported
 claudeCode.install | claude-code:install "<undefined>" wait 30000 | = | reject boom | reject unsupported
 claudeCode.signIn | claude-code:sign-in "<undefined>" wait 30000 | = | = | reject unsupported
@@ -436,6 +460,16 @@ integrations.status#2 | integrations:status {"slug":{"sessionId":"s","id":"i","t
 integrations.uninstall#0 | integrations:uninstall {} wait 30000 | = | = | reject unsupported
 integrations.uninstall#1 | integrations:uninstall {"slug":"s0"} wait 30000 | = | = | reject unsupported
 integrations.uninstall#2 | integrations:uninstall {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+linkedAgents.add#0 | linked-agents:add {} wait 30000 | = | = | reject unsupported
+linkedAgents.add#1 | linked-agents:add {"name":"s0","command":"s1"} wait 30000 | = | = | reject unsupported
+linkedAgents.add#2 | linked-agents:add {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"command":{"raw":true}} wait 30000 | = | = | reject unsupported
+linkedAgents.list | linked-agents:list "<undefined>" wait 30000 | = | = | reject unsupported
+linkedAgents.remove#0 | linked-agents:remove {} wait 30000 | = | = | reject unsupported
+linkedAgents.remove#1 | linked-agents:remove {"id":"s0"} wait 30000 | = | = | reject unsupported
+linkedAgents.remove#2 | linked-agents:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+linkedAgents.setEnabled#0 | linked-agents:set-enabled {} wait 30000 | = | = | reject unsupported
+linkedAgents.setEnabled#1 | linked-agents:set-enabled {"id":"s0","enabled":"s1"} wait 30000 | = | = | reject unsupported
+linkedAgents.setEnabled#2 | linked-agents:set-enabled {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"enabled":{"raw":true}} wait 30000 | = | = | reject unsupported
 marketplace.getPackages | marketplace:get-packages "<undefined>" wait 30000 | = | = | reject unsupported
 marketplace.readComponent#0 | marketplace:read-component "<undefined>" wait 30000 | = | = | reject unsupported
 marketplace.readComponent#1 | marketplace:read-component "s0" wait 30000 | = | = | reject unsupported
@@ -458,6 +492,27 @@ marketplaceApi.reportItem#2 | marketplace:report-item {"sessionId":"s","id":"i",
 marketplaceApi.thumb#0 | marketplace:thumb "<undefined>" wait 30000 | = | = | reject unsupported
 marketplaceApi.thumb#1 | marketplace:thumb "s0" wait 30000 | = | = | reject unsupported
 marketplaceApi.thumb#2 | marketplace:thumb {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mcp.cancelSignIn | mcp:cancel-sign-in "<undefined>" wait 30000 | = | = | reject unsupported
+mcp.check#0 | mcp:check {} wait 60000 | = | = | reject unsupported
+mcp.check#1 | mcp:check {"id":"s0"} wait 60000 | = | = | reject unsupported
+mcp.check#2 | mcp:check {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 60000 | = | = | reject unsupported
+mcp.list | mcp:list "<undefined>" wait 30000 | = | = | reject unsupported
+mcp.remove#0 | mcp:remove {} wait 30000 | = | = | reject unsupported
+mcp.remove#1 | mcp:remove {"id":"s0"} wait 30000 | = | = | reject unsupported
+mcp.remove#2 | mcp:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mcp.save#0 | mcp:save "<undefined>" wait 30000 | = | = | reject unsupported
+mcp.save#1 | mcp:save "s0" wait 30000 | = | = | reject unsupported
+mcp.save#2 | mcp:save {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mcp.setEnabled#0 | mcp:set-enabled {} wait 30000 | = | = | reject unsupported
+mcp.setEnabled#1 | mcp:set-enabled {"id":"s0","enabled":"s1"} wait 30000 | = | = | reject unsupported
+mcp.setEnabled#2 | mcp:set-enabled {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"enabled":{"raw":true}} wait 30000 | = | = | reject unsupported
+mcp.signIn#0 | mcp:sign-in {} wait 120000 | = | = | reject unsupported
+mcp.signIn#1 | mcp:sign-in {"id":"s0"} wait 120000 | = | = | reject unsupported
+mcp.signIn#2 | mcp:sign-in {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 120000 | = | = | reject unsupported
+mcp.signInStatus | mcp:sign-in-status "<undefined>" wait 30000 | = | = | reject unsupported
+mcp.signOut#0 | mcp:sign-out {} wait 30000 | = | = | reject unsupported
+mcp.signOut#1 | mcp:sign-out {"id":"s0"} wait 30000 | = | = | reject unsupported
+mcp.signOut#2 | mcp:sign-out {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 media.answer#0 | media:answer "<undefined>" wait 30000 | = | = | reject unsupported
 media.answer#1 | media:answer "s0" wait 30000 | = | = | reject unsupported
 media.answer#2 | media:answer {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
@@ -691,6 +746,10 @@ openrouter.status | openrouter:sign-in-status "<undefined>" wait 30000 | = | = |
 pageShare.add#0 | pageshare:add {} wait 30000 | = | = | reject unsupported
 pageShare.add#1 | pageshare:add {"0":"s","1":"2","inspectId":"s0","mode":"s1"} wait 30000 | = | = | reject unsupported
 pageShare.add#2 | pageshare:add {"inspectId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true}} wait 30000 | = | = | reject unsupported
+pageShare.answerNotes#0 | pageshare:answer-notes {} wait 30000 | = | = | reject unsupported
+pageShare.answerNotes#1 | pageshare:answer-notes {"pageId":"s0","allow":"s1","hash":"s2"} wait 30000 | = | = | reject unsupported
+pageShare.answerNotes#2 | pageshare:answer-notes {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"allow":{"raw":true},"hash":3} wait 30000 | = | = | reject unsupported
+pageShare.browse | pageshare:browse "<undefined>" wait 30000 | = | = | reject unsupported
 pageShare.chooseFile | pageshare:choose-file "<undefined>" wait 30000 | = | = | reject unsupported
 pageShare.discard#0 | pageshare:discard {} wait 30000 | = | = | reject unsupported
 pageShare.discard#1 | pageshare:discard {"prepId":"s0"} wait 30000 | = | = | reject unsupported
@@ -704,6 +763,9 @@ pageShare.keepChanges#2 | pageshare:keep-changes {"pageId":{"sessionId":"s","id"
 pageShare.listing#0 | pageshare:listing {} wait 30000 | = | = | reject unsupported
 pageShare.listing#1 | pageshare:listing {"pageId":"s0"} wait 30000 | = | = | reject unsupported
 pageShare.listing#2 | pageshare:listing {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+pageShare.notes#0 | pageshare:notes {} wait 30000 | = | = | reject unsupported
+pageShare.notes#1 | pageshare:notes {"pageId":"s0"} wait 30000 | = | = | reject unsupported
+pageShare.notes#2 | pageshare:notes {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 pageShare.onUpdateChanged |  | fn | fn | fn
 pageShare.packageBytes#0 | pageshare:package-bytes {} wait 30000 | = | = | reject unsupported
 pageShare.packageBytes#1 | pageshare:package-bytes {"prepId":"s0"} wait 30000 | = | = | reject unsupported
@@ -934,6 +996,9 @@ session.handoff.status#2 | handoff:status {"id":{"sessionId":"s","id":"i","toEnd
 session.handoff.wait#0 | handoff:wait {} wait 30000 | = | reject boom | reject unsupported
 session.handoff.wait#1 | handoff:wait {"id":"s0"} wait 30000 | = | reject boom | reject unsupported
 session.handoff.wait#2 | handoff:wait {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+session.limitResume#0 | session:limit-resume {} wait 30000 | = | = | reject unsupported
+session.limitResume#1 | session:limit-resume {"sessionId":"s0","action":"s1"} wait 30000 | = | = | reject unsupported
+session.limitResume#2 | session:limit-resume {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"action":{"raw":true}} wait 30000 | = | = | reject unsupported
 session.list#0 | session:list "<undefined>" wait 30000 | "<undefined>" | = | reject unsupported
 session.list#12 | session:list "<undefined>" wait 30000 | = | = | reject unsupported
 session.menuLock#0 | session:menu-lock {} wait 30000 | = | = | reject unsupported
@@ -981,6 +1046,7 @@ session.stopWorkflow#2 | session:workflow-stop {"sessionId":{"sessionId":"s","id
 session.switch#0 | session:switch {} wait 30000 | = | = | reject unsupported
 session.switch#1 | session:switch {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
 session.switch#2 | session:switch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+session.terminalPrograms | session:terminal-programs "<undefined>" wait 30000 | = | = | reject unsupported
 session.unwatch#0 | session:unwatch {} wait 30000 | = | = | reject unsupported
 session.unwatch#1 | session:unwatch {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
 session.unwatch#2 | session:unwatch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
@@ -1012,13 +1078,17 @@ shell.openExternal |  | reject window.open is not a function | reject window.ope
 shell.openPath |  | "" | "" | ""
 shell.pictureAction |  | {"ok":false,"reason":"not-on-this-device"} | {"ok":false,"reason":"not-on-this-device"} | {"ok":false,"reason":"not-on-this-device"}
 shell.showItemInFolder |  | "<undefined>" | "<undefined>" | "<undefined>"
+skills.createOwn#0 | skills:create-own {} wait 300000 | = | = | reject unsupported
+skills.createOwn#1 | skills:create-own {"id":"s0","name":"s1"} wait 300000 | = | = | reject unsupported
+skills.createOwn#2 | skills:create-own {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true}} wait 300000 | = | = | reject unsupported
 skills.getChips | skills:get-chips "<undefined>" wait 30000 | = | = | reject unsupported
 skills.getCuratedDefaults | skills:get-curated-defaults "<undefined>" wait 30000 | = | = | reject unsupported
 skills.getFavorites | skills:get-favorites "<undefined>" wait 30000 | = | = | reject unsupported
 skills.getFeatured | skills:get-featured "<undefined>" wait 30000 | = | = | reject unsupported
+skills.getLists | skills:get-lists "<undefined>" wait 30000 | = | = | reject unsupported
 skills.install#0 | skills:install {} wait 300000 | = | = | reject unsupported
-skills.install#1 | skills:install {"id":"s0"} wait 300000 | = | = | reject unsupported
-skills.install#2 | skills:install {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+skills.install#1 | skills:install {"id":"s0","part":"s1"} wait 300000 | = | = | reject unsupported
+skills.install#2 | skills:install {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"part":{"raw":true}} wait 300000 | = | = | reject unsupported
 skills.list | skills:list "<undefined>" wait 30000 | = | = | reject unsupported
 skills.listMarketplace#0 | skills:list-marketplace "<undefined>" wait 30000 | = | = | reject unsupported
 skills.listMarketplace#1 | skills:list-marketplace "s0" wait 30000 | = | = | reject unsupported
@@ -1035,12 +1105,16 @@ skills.setChips#2 | skills:set-chips {"chips":{"sessionId":"s","id":"i","toEnd":
 skills.setFavorite#0 | skills:set-favorite {} wait 30000 | = | = | reject unsupported
 skills.setFavorite#1 | skills:set-favorite {"id":"s0","favorited":"s1"} wait 30000 | = | = | reject unsupported
 skills.setFavorite#2 | skills:set-favorite {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"favorited":{"raw":true}} wait 30000 | = | = | reject unsupported
+skills.setList#0 | skills:set-list {} wait 30000 | = | = | reject unsupported
+skills.setList#1 | skills:set-list {"name":"s0","ids":"s1"} wait 30000 | = | = | reject unsupported
+skills.setList#2 | skills:set-list {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"ids":{"raw":true}} wait 30000 | = | = | reject unsupported
 skills.uninstall#0 | skills:uninstall {} wait 30000 | = | = | reject unsupported
 skills.uninstall#1 | skills:uninstall {"id":"s0"} wait 30000 | = | = | reject unsupported
 skills.uninstall#2 | skills:uninstall {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 skills.update#0 | skills:update {} wait 300000 | = | = | reject unsupported
-skills.update#1 | skills:update {"id":"s0"} wait 300000 | = | = | reject unsupported
-skills.update#2 | skills:update {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+skills.update#1 | skills:update {"id":"s0","confirmed":"s1"} wait 300000 | = | = | reject unsupported
+skills.update#2 | skills:update {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"confirmed":{"raw":true}} wait 300000 | = | = | reject unsupported
+skills.updates | skills:updates "<undefined>" wait 30000 | = | = | reject unsupported
 social.acceptRequest#0 | social:accept-request {} wait 30000 | = | = | reject unsupported
 social.acceptRequest#1 | social:accept-request {"id":"s0"} wait 30000 | = | = | reject unsupported
 social.acceptRequest#2 | social:accept-request {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
@@ -1216,8 +1290,8 @@ theme.marketplace.uninstall#0 | theme-marketplace:uninstall {} wait 30000 | = | 
 theme.marketplace.uninstall#1 | theme-marketplace:uninstall {"slug":"s0"} wait 30000 | = | = | reject unsupported
 theme.marketplace.uninstall#2 | theme-marketplace:uninstall {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 theme.marketplace.update#0 | theme-marketplace:update {} wait 300000 | = | = | reject unsupported
-theme.marketplace.update#1 | theme-marketplace:update {"slug":"s0"} wait 300000 | = | = | reject unsupported
-theme.marketplace.update#2 | theme-marketplace:update {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+theme.marketplace.update#1 | theme-marketplace:update {"slug":"s0","confirmed":"s1"} wait 300000 | = | = | reject unsupported
+theme.marketplace.update#2 | theme-marketplace:update {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"confirmed":{"raw":true}} wait 300000 | = | = | reject unsupported
 theme.onReload |  | fn | fn | fn
 theme.readFile#0 | theme:read-file {} wait 30000 | = | = | null
 theme.readFile#1 | theme:read-file {"slug":"s0"} wait 30000 | = | = | null
@@ -1255,6 +1329,8 @@ update.setAutoInstall#2 | update:set-auto-install {"enabled":{"sessionId":"s","i
 update.setBetaChannel#0 | update:set-beta-channel {} wait 30000 | = | = | reject unsupported
 update.setBetaChannel#1 | update:set-beta-channel {"enabled":"s0"} wait 30000 | = | = | reject unsupported
 update.setBetaChannel#2 | update:set-beta-channel {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+usage.accounts | usage:accounts "<undefined>" wait 30000 | = | = | reject unsupported
+usage.history | usage:history "<undefined>" wait 30000 | = | = | reject unsupported
 voiceVocabulary.get |  | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop.
 voiceVocabulary.save |  | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop.
 wall.close#0 | wall:close {} wait 30000 | = | = | reject unsupported

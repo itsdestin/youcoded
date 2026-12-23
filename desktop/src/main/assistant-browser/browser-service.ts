@@ -14,6 +14,8 @@ import type { FoundBrowser } from '../../shared/browser-types';
 import { normalUserAgent, readBrowserVersion } from './browser-version';
 
 const SESSION_IDLE_MS = 30 * 60_000;
+/** How long a website's "are you sure?" waits for the person before it is answered Cancel. */
+const DIALOG_MS = 60_000;
 const BROWSER_IDLE_MS = 5 * 60_000;
 /** Bounded wait for in-flight calls before a restart proceeds anyway. */
 const RESTART_DRAIN_MS = 10_000;
@@ -42,7 +44,7 @@ const MIN_FRAME_GAP_MS = 100;
  *  picture trail their hands). */
 const PERSON_FAST_MS = 3000;
 
-import type { BrowserCapture, BrowserFrame, BrowserInputEvent, BrowserPrompt, BrowserRunState, BrowserSessionState, PromptAnswer } from '../../shared/browser-types';
+import type { BrowserCapture, BrowserDownload, BrowserFrame, BrowserInputEvent, BrowserPrompt, BrowserRunState, BrowserSessionState, PromptAnswer } from '../../shared/browser-types';
 export type { BrowserPrompt, BrowserSessionState, PromptAnswer, BrowserRunState } from '../../shared/browser-types';
 export type FrameEvent = BrowserFrame;
 
@@ -55,6 +57,8 @@ interface LaunchConfig {
 export interface BrowserServiceOptions {
   /** userData/assistant-browser — profile, shots, downloads live under it. */
   rootDir: string;
+  /** The computer's Downloads folder, for files the PERSON downloads in the panel. */
+  downloadsDir?: string;
   chromium: typeof ChromiumType;
   /** Read at every (re)start. */
   getLaunchConfig: () => Promise<LaunchConfig>;
@@ -75,6 +79,7 @@ export interface BrowserServiceOptions {
   onWindowClosedByPerson?: () => Promise<void>;
   /** Test seams. */
   sessionIdleMs?: number;
+  dialogMs?: number;
   browserIdleMs?: number;
   forceHeadless?: boolean;
   /** The screens' pixel density (1–2): the hidden browser draws at it. */
@@ -117,6 +122,11 @@ interface SessionEntry {
   active: Page | null;
   used: boolean;
   busy: number;
+  /** Who drove this conversation's browser last: decides whose a download is. */
+  lastBy: 'person' | 'assistant';
+  download: BrowserDownload | null;
+  /** A website's question left for the person: in the panel, or in the box a shown window draws itself. */
+  dialog: PageQuestion | null;
   prompt: BrowserPrompt | null;
   promptResolve: ((answer: PromptAnswer | 'cancelled' | 'timeout') => void) | null;
   completedHandoff?: { message: string; answer: 'done' | 'cant' };
@@ -142,6 +152,9 @@ interface SessionEntry {
 }
 
 let promptSeq = 0;
+let downloadSeq = Date.now(); // not 0: the panel remembers dismissed ids across a restart of this process
+let dialogSeq = 0;
+interface PageQuestion { id: number; message: string; inPanel: boolean; page: Page; settle(ok: boolean): void }
 
 /** The text Chromium prints when it cannot build its sandbox on this computer. */
 const SANDBOX_START_FAILURE = /no usable sandbox|sandbox is not supported|failed to move to new namespace|namespace.*(not permitted|operation not permitted)|setuid sandbox|zygote.*sandbox|running as root without --no-sandbox/i;
@@ -173,6 +186,7 @@ export class BrowserService extends EventEmitter {
   private starting: Promise<BrowserContext> | null = null;
   private run: BrowserRunState = 'stopped';
   private lastError: string | null = null;
+  private noBrowser = false;
   private windowShown = false;
   private myChrome = false;
   private browserLabel: string | null = null;
@@ -192,6 +206,7 @@ export class BrowserService extends EventEmitter {
    *  is opening right now (see installRequestGuard). */
   private lastActor: { sessionId: string; at: number } | null = null;
   downloadPercent: number | null = null;
+  installError: string | null = null;
   /** While a hand-off asked for a window, the browser runs shown regardless of settings. */
   private windowOverride: boolean | null = null;
 
@@ -205,7 +220,7 @@ export class BrowserService extends EventEmitter {
   private entry(sessionId: string): SessionEntry {
     let e = this.sessions.get(sessionId);
     if (!e) {
-      e = { pages: [], active: null, used: false, busy: 0, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
+      e = { pages: [], active: null, used: false, busy: 0, lastBy: 'assistant', download: null, dialog: null, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
       this.sessions.set(sessionId, e);
     }
     return e;
@@ -215,7 +230,7 @@ export class BrowserService extends EventEmitter {
     const e = this.sessions.get(sessionId);
     const tabs = e ? e.pages.map((p, index) => {
       const n = navInfo.get(p);
-      return { index, title: tabTitle(p), url: p.url(), active: p === e.active, loading: n?.loading ?? false, canGoBack: n?.back ?? false, canGoForward: n?.forward ?? false };
+      return { index, title: tabTitle(p), url: p.url(), active: p === e.active, crashed: n?.crashed, loading: n?.loading ?? false, canGoBack: n?.back ?? false, canGoForward: n?.forward ?? false };
     }) : [];
     return {
       sessionId,
@@ -230,6 +245,10 @@ export class BrowserService extends EventEmitter {
       used: e?.used ?? false,
       busy: (e?.busy ?? 0) > 0,
       downloadPercent: this.downloadPercent,
+      installError: this.installError,
+      errorCode: this.run === 'error' && this.noBrowser ? 'no-browser' : null,
+      download: e?.download ?? null,
+      dialog: e?.dialog?.inPanel ? { id: e.dialog.id, message: e.dialog.message } : null,
       zoom: this.canZoom() ? { percent: Math.round((e ? this.zoomOf(e) : 1) * 100), auto: (e?.zoom ?? null) === null } : null,
     };
   }
@@ -295,6 +314,8 @@ export class BrowserService extends EventEmitter {
         if (expired()) { interrupt('deadline'); return; }
         admitted = true;
         e.busy++;
+        e.lastBy = 'assistant';
+        e.dialog?.settle(false); // a question still open would freeze the assistant's step
         e.used = true;
         this.lastActor = { sessionId, at: Date.now() };
         this.clearSessionIdle(e);
@@ -319,7 +340,8 @@ export class BrowserService extends EventEmitter {
     if (!e.pages.length) return;
     e.idleTimer = setTimeout(() => {
       e.idleTimer = null;
-      if (e.busy || e.prompt) return this.armSessionIdle(sessionId, e);
+      // Tabs the person can see (the panel, or a shown window) are not idle.
+      if (e.busy || e.prompt || this.watchers.has(sessionId) || this.windowShown) return this.armSessionIdle(sessionId, e);
       e.notes.push('This conversation\'s browser tabs were closed after 30 minutes without use.');
       void this.closeSession(sessionId, false, true);
     }, this.opts.sessionIdleMs ?? SESSION_IDLE_MS);
@@ -385,6 +407,7 @@ export class BrowserService extends EventEmitter {
       if (half) await half.close().catch(() => undefined);
       this.run = 'error';
       const known = err instanceof BrowserUnavailableError;
+      this.noBrowser = known && err.code === 'no-browser';
       this.lastError = known ? err.message : startFailureMessage(err);
       this.log('ERROR', 'Browser failed to start', { error: firstLine(err) });
       this.emitAll();
@@ -675,13 +698,21 @@ export class BrowserService extends EventEmitter {
     page.on('dialog', (d) => {
       const kind = d.type();
       const msg = d.message().slice(0, 300);
-      // An unanswered dialog freezes the page. Alerts are accepted; confirm and prompt are declined.
+      // The person's own use: ask them. A shown window draws the real box itself (and takes the answer there); a
+      // hidden page's "are you sure?" is asked in the panel, if the panel is up.
+      const visible = this.windowShown || this.myChrome;
+      if (!e.busy && kind !== 'beforeunload' && (visible || (kind === 'confirm' && e.lastBy === 'person' && this.watchers.has(sessionId)))) {
+        this.askPerson(sessionId, page, d, msg, !visible);
+        return;
+      }
+      // Otherwise it is answered at once (an unanswered dialog freezes the page): alerts are accepted; confirm
+      // and prompt are declined.
       if (kind === 'alert' || kind === 'beforeunload') void d.accept().catch(() => undefined);
       else void d.dismiss().catch(() => undefined);
       e.notes.push(kind === 'alert' ? `The page showed a message: "${msg}"` : `The page asked "${msg}" — it was answered No (Cancel).`);
     });
     page.on('download', (dl) => { void this.saveDownload(sessionId, dl); });
-    page.on('crash', () => { e.notes.push('A tab crashed. Reopen the page to continue.'); });
+    page.on('crash', () => { void this.onPageCrashed(sessionId, page).catch((err) => this.log('WARN', 'Browser: a crashed tab could not be reopened', { error: firstLine(err) })); });
     // The panel's address, title and buttons follow the page, whoever moved it.
     page.on('framenavigated', (f) => {
       if (f !== page.mainFrame()) return;
@@ -700,6 +731,33 @@ export class BrowserService extends EventEmitter {
     this.fitToPanel(e, page);
     this.emitState(sessionId);
     this.retargetWatcher(sessionId);
+  }
+
+  private askPerson(sessionId: string, page: Page, d: import('playwright-core').Dialog, message: string, inPanel: boolean): void {
+    const e = this.entry(sessionId);
+    e.dialog?.settle(false);
+    const id = ++dialogSeq;
+    // A box in a shown window waits as long as the person likes; the panel's is cancelled so the page unfreezes.
+    const timer = inPanel ? setTimeout(() => e.dialog?.settle(false), this.opts.dialogMs ?? DIALOG_MS) : null;
+    timer?.unref?.();
+    e.dialog = {
+      id, message, inPanel, page,
+      settle: (ok) => {
+        if (timer) clearTimeout(timer);
+        e.dialog = null;
+        void (ok ? d.accept() : d.dismiss()).then(
+          () => e.notes.push(`The page asked "${message}" — it was answered ${ok ? 'OK' : 'No (Cancel)'}.`),
+        ).catch(() => undefined); // benign: already answered in the window itself, or the page is gone
+        this.emitState(sessionId);
+      },
+    };
+    this.emitState(sessionId);
+  }
+
+  /** OK or Cancel from the panel, for the question it is showing. */
+  answerDialog(sessionId: string, id: number, ok: boolean): void {
+    const q = this.sessions.get(sessionId)?.dialog;
+    if (q?.id === id) q.settle(ok);
   }
 
   // ── the panel: its size, and the person browsing ─────────────────────────
@@ -750,11 +808,18 @@ export class BrowserService extends EventEmitter {
     void page.setViewportSize(size).catch(() => undefined);
   }
 
+  private byPerson(sessionId: string): void {
+    const e = this.entry(sessionId);
+    e.lastBy = 'person';
+    if (e.idleTimer) this.armSessionIdle(sessionId, e); // their use starts the quiet time again
+  }
+
   /** The person typed an address in the panel. Returns quickly; the assistant's permission cards do not
    *  apply to the person. */
   async personOpen(sessionId: string, url: string): Promise<void> {
     const page = await this.activePage(sessionId, true);
     if (!page) return;
+    this.byPerson(sessionId);
     this.markUsed(sessionId);
     this.addNote(sessionId, `The person opened ${url} themselves in this conversation's browser.`);
     this.lastActor = { sessionId, at: Date.now() };
@@ -763,10 +828,22 @@ export class BrowserService extends EventEmitter {
     await page.goto(url, { waitUntil: 'commit', timeout: 20_000 });
   }
 
+  /** The person's page didn't load: nothing else will end the tab's spinner. */
+  personLoadFailed(sessionId: string): void {
+    const page = this.sessions.get(sessionId)?.active;
+    if (page) setNav(page, { loading: false });
+    this.emitState(sessionId);
+  }
+
   async personNav(sessionId: string, nav: 'back' | 'forward' | 'reload' | 'stop'): Promise<void> {
     const page = await this.activePage(sessionId, false);
     if (!page) return;
+    this.byPerson(sessionId);
     this.lastActor = { sessionId, at: Date.now() };
+    if (navInfo.get(page)?.crashed) {
+      if (nav === 'reload') await this.replacePage(sessionId, page);
+      return;
+    }
     if (nav === 'stop') {
       await page.evaluate(() => window.stop()).catch(() => undefined);
       setNav(page, { loading: false });
@@ -782,6 +859,7 @@ export class BrowserService extends EventEmitter {
   /** The panel's tab strip: a new empty tab, switching tabs, or closing one.
    *  The assistant hears about it with its next result, as with addresses. */
   async personTab(sessionId: string, action: 'new' | 'select' | 'close', index?: number): Promise<void> {
+    this.byPerson(sessionId);
     this.markUsed(sessionId);
     if (action === 'new') {
       await this.newPage(sessionId);
@@ -804,7 +882,7 @@ export class BrowserService extends EventEmitter {
     const e = this.sessions.get(sessionId);
     const page = e?.active;
     if (!e || !page || page.isClosed()) return;
-    if (ev.type !== 'wheel' && !(ev.type === 'mouse' && ev.action === 'move')) this.lastActor = { sessionId, at: Date.now() };
+    if (ev.type !== 'wheel' && !(ev.type === 'mouse' && ev.action === 'move')) { this.byPerson(sessionId); this.lastActor = { sessionId, at: Date.now() }; }
     this.watchers.get(sessionId)?.goFast(PERSON_FAST_MS);
     // A touchpad sends a step per screen refresh, faster than the browser takes them: a step joins the one
     // already waiting.
@@ -899,6 +977,7 @@ export class BrowserService extends EventEmitter {
   private onPageClosed(sessionId: string, page: Page): void {
     const e = this.sessions.get(sessionId);
     if (!e) return;
+    if (e.dialog?.page === page) e.dialog.settle(false);
     if (!this.closingOnPurpose && !this.closingPages.has(page) && isReopenable(page.url())) {
       e.justClosed = [...e.justClosed.slice(-9), { url: page.url(), at: Date.now() }];
     }
@@ -910,12 +989,53 @@ export class BrowserService extends EventEmitter {
     this.armBrowserIdle();
   }
 
+  /** A crashed page stays a frozen picture: reopen it once; if that one crashes too, say so and wait to be asked. */
+  private async onPageCrashed(sessionId: string, page: Page): Promise<void> {
+    const e = this.sessions.get(sessionId);
+    if (!e) return;
+    e.dialog?.page === page && e.dialog.settle(false);
+    const before = reopenedAfterCrash.get(page);
+    // Same address, or again within a minute: a page that redirects somewhere new on each load would loop.
+    if (before && (before.url === page.url() || Date.now() - before.at < 60_000)) {
+      setNav(page, { crashed: true, loading: false });
+      e.notes.push('A tab crashed again. Open the page again to continue.');
+      this.emitState(sessionId);
+      return;
+    }
+    e.notes.push('A tab crashed and was reopened at the same address. Take a new outline before acting.');
+    await this.replacePage(sessionId, page);
+  }
+
+  /** A fresh tab at the same address, in the same place, instead of a dead one. */
+  private async replacePage(sessionId: string, dead: Page): Promise<void> {
+    const e = this.entry(sessionId);
+    const url = dead.url();
+    const before = e.active;
+    const page = await this.newPage(sessionId);
+    reopenedAfterCrash.set(page, { url, at: Date.now() });
+    e.pages = e.pages.filter((p) => p !== page);
+    const at = e.pages.indexOf(dead);
+    e.pages.splice(at < 0 ? e.pages.length : at, 0, page);
+    if (before && before !== dead) { e.active = before; this.retargetWatcher(sessionId); }
+    this.closingPages.add(dead);
+    await dead.close().catch(() => undefined); // benign: a dead tab that will not close is already gone
+    if (!isReopenable(url)) return;
+    setNav(page, { loading: true });
+    this.emitState(sessionId);
+    await page.goto(url, { waitUntil: 'commit', timeout: 20_000 }).catch(() => { setNav(page, { loading: false }); this.emitState(sessionId); });
+  }
+
   /** The conversation's active tab, opening one when `create` and none exists. */
   async activePage(sessionId: string, create: boolean): Promise<Page | null> {
     const e = this.entry(sessionId);
-    if (e.active && !e.active.isClosed()) return e.active;
+    // A crashed tab can't be driven: going somewhere starts a fresh one in its place.
+    const dead = e.active && navInfo.get(e.active)?.crashed ? e.active : null;
+    if (e.active && !e.active.isClosed() && !(create && dead)) return e.active;
     if (!create) return null;
-    return this.newPage(sessionId);
+    const page = await this.newPage(sessionId);
+    // benign: a dead tab that will not close is already gone
+    if (dead) { this.closingPages.add(dead); await dead.close().catch(() => undefined); }
+    return page;
   }
 
   pages(sessionId: string): Page[] { return this.sessions.get(sessionId)?.pages ?? []; }
@@ -982,17 +1102,35 @@ export class BrowserService extends EventEmitter {
 
   private async saveDownload(sessionId: string, dl: import('playwright-core').Download): Promise<void> {
     const e = this.entry(sessionId);
+    // The person's own download goes where their browser would put it, and the panel says so. In a shown window
+    // their clicks are not seen here, so anything between assistant calls is theirs.
+    const theirs = !!this.opts.downloadsDir && !e.busy && (this.windowShown || e.lastBy === 'person');
+    const name = sanitizeFileName(dl.suggestedFilename() || 'download');
+    const id = ++downloadSeq;
+    const show = (status: BrowserDownload['status'], file?: string) => {
+      if (!theirs || (status !== 'saving' && e.download?.id !== id)) return; // a newer one owns the line
+      e.download = { id, name, status, ...(file ? { path: file } : {}) };
+      this.emitState(sessionId);
+    };
     let reserved: string | undefined;
     try {
-      const name = sanitizeFileName(dl.suggestedFilename() || 'download');
-      const dir = path.join(this.opts.rootDir, 'downloads', safeId(sessionId));
+      show('saving');
+      const dir = theirs ? this.opts.downloadsDir! : path.join(this.opts.rootDir, 'downloads', safeId(sessionId));
       const target = await uniquePath(dir, name);
       reserved = target;
       await dl.saveAs(target);
-      await this.capDownloads(dir);
+      if (!theirs) await this.capDownloads(dir); // never prune the person's own folder
+      show('done', target);
       const program = /\.(exe|msi|bat|cmd|com|scr|ps1|vbs|js|jar|app|dmg|pkg|sh|run|appimage|deb|rpm)$/i.test(name);
-      e.notes.push(`Downloaded a file to ${target}${program ? ' — this is a program; do not open or run it, and warn the person before handing it over' : ''}. Hand it to the person with the file-sharing tool if they want it.`);
+      const warning = program ? ' — this is a program; do not open or run it, and warn the person before handing it over' : '';
+      // Clicks in a shown window are not seen here: a late download after the assistant's step may be the page's own.
+      const who = e.lastBy === 'person' ? 'The person downloaded a file themselves' : 'A file was downloaded (by the person in the browser window, or by the page after your step)';
+      e.notes.push(theirs
+        ? `${who} to ${target}${warning}.`
+        : `Downloaded a file to ${target}${warning}. Hand it to the person with the file-sharing tool if they want it.`);
     } catch (err) {
+      show('failed');
+      this.log('WARN', 'Browser: a download did not finish', { error: firstLine(err) });
       e.notes.push(`A download didn't finish: ${firstLine(err)}`);
     } finally {
       // WHY: the file exists on disk now (or the download failed), so the name no longer needs holding.
@@ -1117,6 +1255,11 @@ export class BrowserService extends EventEmitter {
     return true;
   }
 
+  /** A download started anywhere (the panel's button, Settings) is the yes every waiting "no browser" card asks for. */
+  answerDownloadOffers(): void {
+    for (const [sessionId, e] of this.sessions) if (e.prompt?.kind === 'no-browser') this.answerPrompt(sessionId, e.prompt.id, 'download');
+  }
+
   private settlePrompt(sessionId: string, answer: 'cancelled'): void {
     const e = this.sessions.get(sessionId);
     if (!e) return;
@@ -1212,6 +1355,7 @@ class LiveView {
       await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: PICTURE_MAX, maxHeight: PICTURE_MAX, everyNthFrame: 1 });
     } catch (err) {
       this.warn('Browser: the live picture could not start', err);
+      if (gen === this.generation) await this.detach(); // or the next attach takes this one for a working picture
     }
   }
 
@@ -1350,8 +1494,11 @@ export function firstLine(err: unknown): string {
 const titleCache = new WeakMap<Page, string>();
 
 /** Per tab: loading, and whether Back / Forward can go anywhere. */
-const navInfo = new WeakMap<Page, { loading: boolean; back: boolean; forward: boolean }>();
-function setNav(p: Page, patch: Partial<{ loading: boolean; back: boolean; forward: boolean }>): void {
+interface NavInfo { loading: boolean; back: boolean; forward: boolean; crashed?: boolean }
+const navInfo = new WeakMap<Page, NavInfo>();
+/** The address a tab was opened at to replace a crashed one: crashing there again is not retried. */
+const reopenedAfterCrash = new WeakMap<Page, { url: string; at: number }>();
+function setNav(p: Page, patch: Partial<NavInfo>): void {
   navInfo.set(p, { loading: false, back: false, forward: false, ...navInfo.get(p), ...patch });
 }
 /** Ask the page whether its history goes back/forward (the Navigation API;

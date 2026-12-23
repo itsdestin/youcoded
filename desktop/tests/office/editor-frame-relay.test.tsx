@@ -958,3 +958,153 @@ describe('one tab per real file', () => {
     expect(officeDocFor(FILE.path)).not.toBeNull();
   });
 });
+
+// Design §4a: a change made outside Office reloads an untouched document. With unsaved typing nothing changes (the
+// save goes ahead and main keeps their version, Destin's Q-6).
+describe('a change made outside Office to the open file', () => {
+  function outsideBridge() {
+    let push: (p: { path: string; token: string; outside?: boolean }) => void = () => {};
+    const bridge = { ...fakeBridge(), onChanged: vi.fn((cb: typeof push) => { push = cb; return () => {}; }) };
+    (window as unknown as { claude: unknown }).claude = { office: bridge };
+    return { bridge, changed: () => act(async () => { push({ path: FILE.path, token: 't1', outside: true }); }) };
+  }
+
+  it('reloads an untouched document, dropping its journal first', async () => {
+    const { bridge, changed } = outsideBridge();
+    const { fromEditor } = await mountFrame();
+    fromEditor({ type: 'yc:office-loaded' });
+    await changed();
+    await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(2));
+    expect(bridge.close).toHaveBeenCalledWith('t1');
+    expect(bridge.invoke).toHaveBeenCalledWith('t1', 'recovery_discard', {});
+  });
+
+  it('leaves a document with unsaved typing alone, and its save still goes to the file', async () => {
+    const { bridge, changed } = outsideBridge();
+    const { fromEditor, queryByRole } = await mountFrame();
+    fromEditor({ type: 'yc:office-loaded' });
+    fromEditor({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } });
+    await changed();
+    fromEditor({ yc: 'rpc', id: 2, cmd: 'save_file', args: {} });
+    await settle();
+    expect(bridge.open).toHaveBeenCalledTimes(1);
+    expect(bridge.invoke).not.toHaveBeenCalledWith('t1', 'recovery_discard', {});
+    expect(bridge.invoke).toHaveBeenCalledWith('t1', 'save_file', {});
+    expect(queryByRole('alert')).toBeNull();
+  });
+
+  it('lets a background tab go at once but opens it again only when shown', async () => {
+    const { bridge, changed } = outsideBridge();
+    const { fromEditor, rerender } = await mountFrame();
+    fromEditor({ type: 'yc:office-loaded' });
+    rerender(<EditorFrame file={FILE} hidden />);
+    await changed();
+    await waitFor(() => expect(bridge.close).toHaveBeenCalledWith('t1'));
+    await settle();
+    expect(bridge.open).toHaveBeenCalledTimes(1);
+    rerender(<EditorFrame file={FILE} />);
+    await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(2));
+  });
+
+  // The reloaded document may have been read before this second write, so it has to be looked at again.
+  it('follows a second change that arrives while the reload is still opening', async () => {
+    const { bridge, changed } = outsideBridge();
+    const { fromEditor } = await mountFrame();
+    fromEditor({ type: 'yc:office-loaded' });
+    await changed();
+    await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(2));
+    await settle();
+    await changed();
+    expect(bridge.open).toHaveBeenCalledTimes(2);
+    fromEditor({ type: 'yc:office-loaded' });
+    await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(3));
+  });
+
+  // Replayed changes are only in this editor and its journal until the first save lands.
+  it('does not drop a replayed recovery for a change that arrived while opening', async () => {
+    const { bridge, changed } = outsideBridge();
+    const { fromEditor } = await mountFrame();
+    fromEditor({ yc: 'rpc', id: 1, cmd: 'recovery_load', args: { id: 'k' } });
+    await settle();
+    await changed();
+    fromEditor({ type: 'yc:office-loaded' });
+    await settle();
+    expect(bridge.open).toHaveBeenCalledTimes(1);
+    expect(bridge.invoke).not.toHaveBeenCalledWith('t1', 'recovery_discard', {});
+  });
+
+  it('keeps typing held through a Save As whose dialog is left open past its time limit', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { bridge, changed } = outsideBridge();
+    vi.mocked(bridge.invoke).mockImplementation(async (_t, cmd) => (cmd === 'save_dialog' ? new Promise(() => {}) : 'ok'));
+    const { fromEditor } = await mountFrame();
+    fromEditor({ type: 'yc:office-loaded' });
+    fromEditor({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } });
+    fromEditor({ yc: 'rpc', id: 2, cmd: 'set_document_modified', args: { modified: false } });
+    fromEditor({ yc: 'rpc', id: 3, cmd: 'save_dialog', args: {} });
+    await act(async () => { await vi.advanceTimersByTimeAsync(11 * 60_000); });
+    await changed();
+    await settle();
+    expect(bridge.open).toHaveBeenCalledTimes(1);
+    expect(bridge.invoke).not.toHaveBeenCalledWith('t1', 'recovery_discard', {});
+  });
+});
+
+// The sealed frame is where main's reason lands; the person only sees what the host shows.
+describe('a document that will not open', () => {
+  async function failToOpen(reason: string) {
+    fakeBridge({ invoke: vi.fn(async () => { throw new Error(`Error invoking remote method 'office:invoke': Error: ${reason}`); }) });
+    const r = await mountFrame();
+    r.fromEditor({ yc: 'rpc', id: 1, cmd: 'open_file', args: {} });
+    await settle();
+    r.fromEditor({ type: 'yc:office-failed' });
+    return r;
+  }
+
+  it('says the reason main gave, with Try again', async () => {
+    const { getByText, getByRole, queryByRole } = await failToOpen("The disk is full, so Office couldn't open this file.");
+    getByText("The disk is full, so Office couldn't open this file.");
+    getByRole('button', { name: 'Try again' });
+    expect(queryByRole('button', { name: 'Report bug' })).toBeNull();
+  });
+
+  it('offers Report bug and Diagnose when the cause is not known', async () => {
+    const { getByText, getByRole } = await failToOpen("Office couldn't open this file.");
+    getByText("Office couldn't open this file.");
+    getByRole('button', { name: 'Try again' });
+    getByRole('button', { name: 'Report bug' });
+    getByRole('button', { name: 'Diagnose with the assistant' });
+  });
+});
+
+// A failed export or print looked like nothing happened: small grey cut-off text, gone after 8 seconds.
+describe('a failed Save As or print', () => {
+  it('stays until the next export or print, not on a timer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = true;
+    fakeBridge({ invoke: vi.fn(async (_t: string, cmd: string) => { if (cmd === 'print_document' && fail) throw new Error("Office couldn't print this document."); return cmd === 'save_dialog' ? null : {}; }) });
+    const { fromEditor } = await mountFrame();
+    fromEditor({ yc: 'rpc', id: 1, cmd: 'print_document', args: {} });
+    await settle();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(saveStateFor(FILE.path)).toMatchObject({ note: "Office couldn't print this document.", noteFailed: true });
+    fail = false;
+    fromEditor({ yc: 'rpc', id: 2, cmd: 'save_dialog', args: {} });
+    await settle();
+    expect(saveStateFor(FILE.path).note).toBeUndefined();
+  });
+
+  it('is an alert with a dismiss button on the Office strip', async () => {
+    const { markNote } = await import('../../src/renderer/components/office/office-store');
+    const { OfficeNote } = await import('../../src/renderer/components/office/OfficeNote');
+    function Strip() { return <OfficeNote path={FILE.path} state={useSaveState(FILE.path)} />; }
+    const { getByRole, queryByRole } = render(<Strip />);
+    act(() => markNote(FILE.path, "Office couldn't save this file.", { failed: true }));
+    expect(getByRole('alert').textContent).toContain("Office couldn't save this file.");
+    act(() => { getByRole('button', { name: 'Dismiss' }).click(); });
+    expect(queryByRole('alert')).toBeNull();
+    act(() => markNote(FILE.path, 'All changes saved.'));
+    expect(queryByRole('alert')).toBeNull();
+    expect(getByRole('status').textContent).toBe('All changes saved.');
+  });
+});

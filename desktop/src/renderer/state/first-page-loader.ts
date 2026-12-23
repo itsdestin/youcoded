@@ -20,7 +20,7 @@ interface PageLocator { claudeSessionId: string; projectSlug: string }
 /** What a caller knows about where this session's first page comes from: the
  *  resume locator, and/or `toEnd` — this renderer was rebuilt while the session
  *  kept running, so the page must read to EOF (TranscriptPageRequest.toEnd). */
-export type PageHint = Partial<PageLocator> & { toEnd?: boolean };
+export type PageHint = Partial<PageLocator> & { toEnd?: boolean; /** Reopened, so it has a history to show. */ resumed?: boolean };
 
 /** Whole load runs (each up to decideFirstPage's attempt budget) per session,
  *  counting the first. Bounded so a session that never gets a transcript (a
@@ -56,6 +56,8 @@ export interface FirstPageLoader {
   /** Drops a fill in flight after the phone sent `session:unwatch`: its answer is applied to
    *  nothing, so the next `watch` must start a new open instead of joining it. */
   abandon: (sessionId: string) => void;
+  /** The person's Try again: asks even after the automatic runs are used up. */
+  retry: (sessionId: string) => Promise<FillOutcome>;
   /** A live transcript event arrived: re-ask if this session's load failed. */
   noteLiveActivity: (sessionId: string) => void;
   /** Forget every session not in `liveIds` (closed sessions; a native id can
@@ -85,7 +87,9 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
   };
 
   const fail = (sid: string): FillOutcome => {
-    deps.dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId: sid });
+    // WHY only a reopened chat: a new chat or a terminal has no transcript yet, which is not a failure to show.
+    const h = hints.get(sid);
+    deps.dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId: sid, ...(h?.claudeSessionId || h?.resumed ? { lost: true } : {}) });
     busyOrDone.delete(sid);
     failed.add(sid);
     return 'failed';
@@ -207,6 +211,7 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
     refill,
     watch,
     abandon,
+    retry: (sid) => { if (!busyOrDone.has(sid)) runs.delete(sid); return load(sid); },
     // One Set lookup per live event — the hot path pays nothing else.
     noteLiveActivity: (sid) => { if (failed.has(sid)) void load(sid); },
     retainOnly: (liveIds) => {
