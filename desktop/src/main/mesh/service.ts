@@ -1838,7 +1838,7 @@ export class MeshService {
    * The model and provider this chat runs on, for starting it here: what was picked for it on this device, else what its own record says, else what is remembered about it.
    * `version`: read that copy's record (another version of the chat).
    */
-  async #chatModel(chat: string, row: Awaited<ReturnType<MeshService['chats']>>[number], version?: string): Promise<{ model: string | null; provider: string | null }> {
+  async #chatModel(chat: string, row: Awaited<ReturnType<MeshService['chats']>>[number], version?: string): Promise<{ model: string | null; provider: string | null; unsure?: true }> {
     const picked = version ? null : await this.#modelChoices.get(chat);
     const saved = await this.#providers.get(chat);
     if (!picked && byKind(row.runtime, { 'claude-code': false, native: true, antigravity: false })) {
@@ -1847,7 +1847,8 @@ export class MeshService {
       // benign when the lines are not here yet: what is remembered below answers
       const lines = v ? await this.chatLines(v.version, 0, v.lines).catch(() => [] as Buffer[]) : [];
       const rec = recordedPick(lines);
-      if (rec) return rec;
+      // (what is remembered came from the device that ran it, while it ran, so it may stand in for a provider the record does not name)
+      if (rec) return rec.provider || saved ? { model: rec.model, provider: rec.provider ?? saved } : { model: rec.model, provider: null, unsure: true };
     }
     return { model: picked ?? row.model, provider: saved };
   }
@@ -1858,7 +1859,7 @@ export class MeshService {
     const app = moveHost();
     if (!row || !byKind(row.runtime, { 'claude-code': false, native: true, antigravity: false }) || !app?.nativeBinding) return { state: 'unknown' };
     const want = pick ? { model: pick.modelId, provider: pick.providerId } : await this.#chatModel(chat, row, version);
-    if (!want.model || !want.provider) return { state: 'unknown' };
+    if (!want.model || !want.provider) return { state: 'unsure' in want ? 'missing' : 'unknown' };
     const binding = await app.nativeBinding(want.model, want.provider);
     return binding ? { state: 'ok', binding } : { state: 'missing' };
   }

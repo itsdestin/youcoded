@@ -92,4 +92,15 @@ describe('a built-in chat moved between two computers with different folders', (
     await d.B.svc.chooseModel(CHAT, { providerId: 'p', modelId: 'm-9' });
     expect(await d.B.svc.bindingHere(CHAT)).toEqual({ state: 'ok', binding: { providerId: 'p', modelId: 'm-9' } });
   }, 600_000);
+
+  it('a chat whose record switched model without naming the provider is asked about, never started on the first one', async () => {
+    const d = await two();
+    await storeOf(d.A).create({ v: 1, sessionId: SID, cwd: HOME.A, createdAt: 1, harnessId: 'assistant', binding: { providerId: 'p', modelId: 'm-0' } } as never);
+    await storeOf(d.A).append(HOME.A, event('model-switch', { model: 'm-1' }));
+    await d.A.svc.chatFeedPoke();
+    await W.until(async () => (await d.B.svc.chats()).some((r) => r.chatId === CHAT && r.lines === 2), 'B holds the chat', 30_000);
+    // this device has the new model on the chat's FIRST provider, which may bill a different account: still asked
+    bindMoveHost({ nativeBinding: async (model: string, provider: string) => ({ providerId: provider, modelId: model }) } as unknown as MoveHostApp);
+    expect(await d.B.svc.bindingHere(CHAT)).toEqual({ state: 'missing' });
+  }, 600_000);
 });
