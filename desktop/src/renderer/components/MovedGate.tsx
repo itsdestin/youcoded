@@ -62,7 +62,7 @@ export function EndedGate({ talked, said, onClose, onAgain }: { talked: boolean;
       // The cover hides the terminal, so the program's own reason is carried onto it.
       below={said && (
         <FoldRow className="mt-4 w-full max-w-sm" title="Details">
-          <p className="text-2xs text-fg-2 font-mono whitespace-pre-wrap break-all select-text max-h-40 overflow-y-auto">{said}</p>
+          <p className="text-2xs text-fg-2 font-mono whitespace-pre-wrap break-all select-text max-h-40 overflow-y-auto scroll-mask">{said}</p>
         </FoldRow>
       )}
     >
