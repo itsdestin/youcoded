@@ -2,6 +2,7 @@
 // Off unless asked: MESH_MEASURE=<chats> MESH_MEASURE_FULL=host|joiner [MESH_MEASURE_MINUTES=20] npx vitest run tests/mesh/join-measure
 // `full` is the side that has the chats: the one showing the code, or the one typing it (whose whole group moves).
 import fs from 'node:fs';
+import inspector from 'node:inspector';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cc } from './support/store/fixtures';
@@ -82,6 +83,14 @@ describe.runIf(N > 0 && !(DEVICES > 1))('measure a join', () => {
     say(`own import ${t(t0)}; load ${fs.readFileSync('/proc/loadavg', 'utf8').split(' ')[0]}`);
     await sleep(35_000); // one full announcement round, so the join starts from a quiet device
 
+    // MESH_MEASURE_PROFILE=<file>: a CPU profile of the first minute and a half from the join on
+    const profile = process.env.MESH_MEASURE_PROFILE;
+    if (profile) {
+      const s = new inspector.Session(); s.connect();
+      const post = (m: string): Promise<any> => new Promise((res, rej) => s.post(m, (e: Error | null, r?: unknown) => (e ? rej(e) : res(r))));
+      await post('Profiler.enable'); await post('Profiler.start');
+      setTimeout(() => { void post('Profiler.stop').then((r) => fs.writeFileSync(profile, JSON.stringify(r.profile))); }, 90_000);
+    }
     let queue = 0;
     const sampler = setInterval(() => { for (const n of ['A', 'B']) queue = Math.max(queue, W.get(n).outboxFrames()); }, 500);
     t0 = performance.now();
