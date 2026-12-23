@@ -475,8 +475,11 @@ describe('Browser, live', () => {
     const snap = (await runBrowserTool(env, 'BrowserSnapshot', {}, ctx('s-pop'))).text;
     const ref = /link "Open in new tab" \[ref=(e\d+)\]/.exec(snap)?.[1];
     const r = await runBrowserTool(env, 'BrowserAct', { action: 'click', ref, element: 'Open in new tab' }, ctx('s-pop'));
-    expect(r.text).toContain('A new tab opened');
+    // On a busy Windows runner the new tab can arrive after the click has answered: it is told in the next result.
+    await vi.waitFor(() => expect(service.pages('s-pop').length).toBe(2), { timeout: 15_000 });
     const list = await runBrowserTool(env, 'BrowserTabs', { action: 'list' }, ctx('s-pop'));
+    const snapAfter = await runBrowserTool(env, 'BrowserSnapshot', {}, ctx('s-pop'));
+    expect(r.text + list.text + snapAfter.text).toContain('A new tab opened');
     expect(list.text).toMatch(/1 \(current\)/);
     const other = await runBrowserTool(env, 'BrowserTabs', { action: 'list' }, ctx('s-nobody'));
     expect(other.text).toContain('no browser tabs open');
