@@ -6,6 +6,8 @@ import { MenuIcon } from './context-menu/menu-icons';
 import { CheckIcon } from './Icons';
 import { buttonClasses } from './ui/Button';
 import { announceFailed } from '../utils/announce';
+import { readAloud } from './read-aloud/instance';
+import { speakableFromElement } from './read-aloud/speakable';
 
 /** The reply as Markdown, the way the model wrote it. '' = nothing to copy (a reply of tool work only). */
 export function replyText(segments: readonly AssistantTurnSegment[]): string {
@@ -16,7 +18,7 @@ export function replyText(segments: readonly AssistantTurnSegment[]): string {
     .join('\n\n');
 }
 
-export function ReplyCopyButton({ segments }: { segments: readonly AssistantTurnSegment[] }) {
+export function ReplyCopyButton({ segments, readable }: { segments: readonly AssistantTurnSegment[]; readable: boolean }) {
   const [copied, setCopied] = useState(false);
   // Cleared on unmount, so a late timer never sets state on a gone row.
   const reset = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -29,6 +31,15 @@ export function ReplyCopyButton({ segments }: { segments: readonly AssistantTurn
     reset.current = setTimeout(() => setCopied(false), 2000);
   };
 
+  // Read aloud is a right-click choice, which a keyboard or screen reader cannot make on a reply.
+  const read = (from: HTMLElement) => {
+    const reply = from.closest<HTMLElement>('[data-read-key]');
+    if (!reply) return;
+    const key = reply.dataset.readKey!;
+    if (readAloud().readingKey() === key) void readAloud().stop();
+    else void readAloud().start(key, speakableFromElement(reply), reply.dataset.readSession ?? null);
+  };
+
   const label = copied ? 'Copied' : 'Copy reply';
   return (
     // In the bubble's own corner padding, so it adds no height and covers no words. Hidden until the reply is
@@ -38,8 +49,16 @@ export function ReplyCopyButton({ segments }: { segments: readonly AssistantTurn
       data-message-find-ignore
       data-no-read
       // The tick is never faint or hidden: it is the answer to the tap.
-      className={`absolute bottom-1 right-1 ${copied ? '' : 'opacity-0 focus-within:opacity-100 touch-faint'}`}
+      className={`absolute bottom-1 right-1 flex ${copied ? '' : 'opacity-0 focus-within:opacity-100 touch-faint'}`}
     >
+      {/* Shown only while the keyboard is on it: with a pointer, Read aloud stays in the right-click menu. */}
+      {readable && (
+        <span className="sr-only focus-within:not-sr-only focus-within:rounded-md focus-within:bg-inset">
+          <button type="button" className={buttonClasses('ghost', 'icon-sm')} aria-label="Read aloud" onClick={(e) => read(e.currentTarget)}>
+            <MenuIcon name="speak" className="w-3 h-3" />
+          </button>
+        </span>
+      )}
       {/* Not <Button>: it builds a hover hint even with none to show, and this sits on every reply in the chat. */}
       <button type="button" className={buttonClasses('ghost', 'icon-sm')} aria-label={label} onClick={() => void copy()}>
         {copied ? <CheckIcon className="w-3 h-3" /> : <MenuIcon name="copy" className="w-3 h-3" />}

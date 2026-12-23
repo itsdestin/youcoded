@@ -49,6 +49,8 @@ export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visib
   const pos = useCardPosition(showing ? s.key : null);
   // Escape closes the card like Not now / Close do (every dialog answers Escape).
   useEscClose(showing, () => { if (s.phase === 'failed') store.dismissFailure(); else store.dismissOffer(); }, { floating: true });
+  // Escape stops the voice. It covers nothing, so chat shortcuts and Enter carry on as before.
+  useEscClose(mine && s.phase === 'reading', () => { void store.stop(); }, { notPopup: true });
   const card = !showing || !pos ? null : createPortal(
     <OverlayPanel layer={4} role="dialog" aria-label="Read aloud" className="fixed p-3 text-left w-72" style={{ left: pos.x, top: pos.y, maxWidth: 'calc(100vw - 1.5rem)' /* WHY style: the design lint ratchet counts arbitrary class values */ }}>
       {s.phase === 'offer' && !s.downloadFailed && (

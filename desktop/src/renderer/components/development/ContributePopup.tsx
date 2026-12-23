@@ -109,6 +109,8 @@ export function ContributePopup({ open, onClose, handover, onChatStarted, screen
   const facts: ReactNode[] = [
     'The first time, this downloads YouCoded’s code — about 1 GB, so a few minutes. After that, the same copy is reused.',
     'Your installed app and your own files don’t change.',
+    // Said before the download: otherwise the fix reads as though it lands in the app you are using.
+    'A change reaches your app only if you send it in and it ships in a YouCoded update.',
     forTicket ? 'Then a new conversation opens with your ticket already in it.' : 'Then you can open it as a new conversation and describe your idea.',
   ];
   const back = forTicket
