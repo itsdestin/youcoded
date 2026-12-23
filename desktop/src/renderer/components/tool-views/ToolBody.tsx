@@ -1,4 +1,6 @@
 import { isAgyAsk } from './AgyAskDetails';
+import { DECLINED_RESULT } from '../../../shared/declined-result';
+import { didNotRun } from '../../utils/tool-outcome';
 import React, { useContext, useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { announceFailed } from '../../utils/announce';
 import { AdminRefusedNote } from '../permissions/AdminRefusedNote';
@@ -262,6 +264,8 @@ function CopyButton({ text }: { text: string }) {
 }
 
 function ErrorBlock({ error }: { error: string }) {
+  // The person's own No is not an error, and the words stored for it are written to the assistant.
+  if (error.startsWith(DECLINED_RESULT)) return <div className="text-xs text-fg-muted">You said no, so this did not run.</div>;
   return (
     <div>
       {/* Words in the text colour; the red is the box's tint and outline (small-fixes-3#SF3-10). */}
@@ -482,7 +486,7 @@ function ShellView({ tool, commandField, sessionId }: {
     chips.push(<Chip key="exit" tone={run.exitCode === 0 ? 'add' : 'remove'}>Exit {run.exitCode ?? '?'}{elapsed ? ` · ${elapsed}` : ''}</Chip>);
   } else if (run?.status === 'stopped') {
     chips.push(<Chip key="stopped" tone="warn">{STOP_REASON[run.stopReason ?? 'user']}{elapsed ? ` · after ${elapsed}` : ''}</Chip>);
-  } else if (failed) chips.push(<Chip key="failed" tone="remove">Failed</Chip>);
+  } else if (failed && !didNotRun(tool)) chips.push(<Chip key="failed" tone="remove">Failed</Chip>);
   // The output shown is the run's own tail once a run record exists (it keeps
   // growing while the command runs); the tool result only for foreground calls.
   const output = run ? run.tail : response;
