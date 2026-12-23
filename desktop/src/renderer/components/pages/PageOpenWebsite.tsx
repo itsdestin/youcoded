@@ -24,6 +24,9 @@ import { OneJobCard, OneJobText } from '../ui/OneJobCard';
 import { splitAddress } from './page-connections';
 
 const MAIL_LABELS: Record<string, string> = { to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', body: 'Message' };
+// Everyone who gets it comes first and the message last: a long one would otherwise push a Bcc out of sight.
+const MAIL_ORDER = ['To', 'Cc', 'Bcc', 'Subject'];
+const mailRank = (label: string) => (label === 'Message' ? MAIL_ORDER.length + 1 : MAIL_ORDER.indexOf(label) >= 0 ? MAIL_ORDER.indexOf(label) : MAIL_ORDER.length);
 
 /** Decoded for reading; kept as written when it cannot be decoded, or would hide characters. */
 function readable(part: string): string {
@@ -44,7 +47,7 @@ export function mailParts(url: URL): Array<{ label: string; value: string }> {
     const label = MAIL_LABELS[name.toLowerCase()] ?? name;
     if (label === 'To' && !parts[0].value) parts[0].value = value; else parts.push({ label, value });
   }
-  return parts.filter((p) => p.value);
+  return parts.filter((p) => p.value).sort((a, b) => mailRank(a.label) - mailRank(b.label));
 }
 
 /** The address as it is read: the real website solid, its front dim, then the

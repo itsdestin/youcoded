@@ -633,6 +633,15 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     return () => { cancelled = true; };
   }, [pages, load.state, pageId, supersededSaves]);
 
+  // The page chat may have repaired damaged entries: a change to the list is the cue to look again.
+  useEffect(() => {
+    if (load.state !== 'failed' || load.failure.kind !== 'damaged-data' || pageId === null) return;
+    let cancelled = false;
+    // benign: still unreadable or unreachable, and the screen already says so
+    void pagesBridge()?.get(pageId, { dataOnly: true }).then((r) => { if (!cancelled && r.ok) setReloadTick((n) => n + 1); }, () => {});
+    return () => { cancelled = true; };
+  }, [pages, load, pageId]);
+
   // The page's own automation buttons (page-automations-host.ts): the page is told the state of the
   // automations linked to it whenever one starts, waits or ends, so its button can show it.
   useEffect(() => {
@@ -953,10 +962,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {load.state === 'failed' && (
             <div className="p-6 max-w-xl mx-auto">
               <ErrorState message={load.failure.message} onRetry={reload} moreActions={chatAvailable ? [
-                ...(failedKind === 'damaged-data' ? [{ label: 'Start empty', onClick: startEmpty }] : []),
                 { label: 'Fix in chat', onClick: () => askInChat(failedKind === 'damaged-data'
                   ? 'This page’s saved entries (data.json) can’t be read. Please repair the file without losing any entries.'
                   : 'This page’s page.json file can’t be read. Please fix it.') },
+                // Last: it is the one that gives the entries up.
+                ...(failedKind === 'damaged-data' ? [{ label: 'Start empty', onClick: startEmpty }] : []),
               ] : undefined} />
             </div>
           )}

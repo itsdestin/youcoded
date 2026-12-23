@@ -7,10 +7,10 @@ describe('a mail address, read', () => {
   it('splits and decodes it, keeping a plus sign and every other part', () => {
     expect(mailParts(new URL('mailto:maya+maths@x.test?subject=Invoice&body=INVOICE%0A%0ATo%3A%20Maya&bcc=a@b.test&priority=high'))).toEqual([
       { label: 'To', value: 'maya+maths@x.test' },
-      { label: 'Subject', value: 'Invoice' },
-      { label: 'Message', value: 'INVOICE\n\nTo: Maya' },
       { label: 'Bcc', value: 'a@b.test' },
+      { label: 'Subject', value: 'Invoice' },
       { label: 'priority', value: 'high' },
+      { label: 'Message', value: 'INVOICE\n\nTo: Maya' },
     ]);
   });
   it('has no To line without an address, and keeps a part encoded when decoding would hide characters', () => {

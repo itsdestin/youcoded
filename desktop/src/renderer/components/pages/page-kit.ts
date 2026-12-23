@@ -145,8 +145,11 @@ p { margin: 0; }
 .yc-button--sm { font-size: 11px; padding: 4px 10px; }
 .yc-button--full { width: 100%; }
 a.yc-button { text-decoration: none; }
-/* Beside full-width fields a button kept shrinking until its words wrapped. */
-.yc-row > .yc-button:not(.yc-button--full) { flex-shrink: 0; max-width: 100%; }
+/* Beside full-width fields a button kept shrinking until its words wrapped: the field gives way instead. A row of
+   several buttons breaks onto a second line rather than running off a narrow screen. */
+.yc-row > .yc-button { white-space: nowrap; }
+.yc-row > .yc-input, .yc-row > .yc-select, .yc-row > .yc-textarea { min-width: 0; }
+.yc-row:has(> .yc-button ~ .yc-button):not(:has(> .yc-input, > .yc-select, > .yc-textarea)) { flex-wrap: wrap; }
 .yc-button--icon { width: 28px; height: 28px; padding: 0; }
 /* WHY no longer a full pill (K-4; guide principle 2: never write a fixed pill on a control): the
    class still works and takes the theme's control corner like every other button. */
