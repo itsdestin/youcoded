@@ -274,6 +274,14 @@ describe('the one-at-a-time job', () => {
     expect(importProgress()).toBeNull();
   });
 
+  it('lists the folder when a later part is damaged after chats were written', async () => {
+    const zip = await zipOf({ 'conversations.json': JSON.stringify([gpt('c1')]), 'conversations-2.json': '[{"a":' });
+    const listed: string[] = [];
+    const options = { folder, spawn: fake([]), register: (f: string) => { listed.push(f); } };
+    expect(await startImport(zip, false, options)).toMatchObject({ ok: false, error: 'damaged', imported: 1 });
+    expect(listed).toEqual([folder]);
+  });
+
   it('a second request stops the first before it starts', async () => {
     const zip = await zipOf({ 'conversations.json': JSON.stringify([gpt('c1')]) });
     const spawned: ImportJob[] = [];
