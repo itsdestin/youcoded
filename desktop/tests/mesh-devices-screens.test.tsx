@@ -3,7 +3,7 @@
 // shows what the engine says, each button calls the engine's own method with the right arguments, "devices it added" start UNTICKED,
 // a yes names the question the person saw, nothing asks for a second confirmation, and every named failure is shown in words (never a guessed cause, never "[object Object]").
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { MeshDevicesRow, MeshStaleOffer } from '../src/renderer/components/mesh/DevicesFlow';
 import { takeOpenDevices, takeOpenJoin } from '../src/renderer/components/mesh/open-devices';
@@ -30,7 +30,10 @@ const calls: Array<[string, ...unknown[]]> = [];
 let answers: Partial<Record<string, unknown>> = {};
 const ok: MeshAck = { ok: true };
 let noticesNow: MeshNotice[] = [];
+// several parts of the app listen at once: one push reaches them all, and `pushNotice` is null when none does
+const listeners = new Set<() => void>();
 let pushNotice: (() => void) | null = null;
+const pushAll = (): void => { for (const l of listeners) l(); };
 const bridge: MeshBridge = {
   state: async () => current,
   addOpen: async () => { calls.push(['addOpen']); return (answers.addOpen as MeshAck) ?? ok; },
@@ -50,9 +53,9 @@ const bridge: MeshBridge = {
   notices: async () => noticesNow,
   ackNotices: async (keys) => { calls.push(['ackNotices', keys]); noticesNow = noticesNow.filter((n) => !n.keys.every((k) => keys.includes(k))); return ok; },
   chats: async () => [], openChat: async () => ({ ok: false, reason: 'not-available' }), continueHere: async () => ({ ok: false, failure: { reason: 'error' } }), moveFacts: async () => ({ ok: false, failure: { reason: 'error' } }), moveChat: async () => ({ ok: false, failure: { reason: 'error' } }),
-  onNoticesChanged: (cb) => { pushNotice = cb; return () => { pushNotice = null; }; },
+  onNoticesChanged: (cb) => { listeners.add(cb); pushNotice = pushAll; return () => { listeners.delete(cb); if (!listeners.size) pushNotice = null; }; },
 };
-beforeEach(() => { forgetMeshAnswer(); noticesNow = []; pushNotice = null; resetFloatingNotices(); calls.length = 0; answers = {}; (window as unknown as { claude: unknown }).claude = { mesh: bridge }; });
+beforeEach(() => { forgetMeshAnswer(); noticesNow = []; listeners.clear(); pushNotice = null; resetFloatingNotices(); calls.length = 0; answers = {}; (window as unknown as { claude: unknown }).claude = { mesh: bridge }; });
 afterEach(() => { cleanup(); delete (window as unknown as { claude?: unknown }).claude; });
 
 /** Show the row and open the popup. */
@@ -224,6 +227,16 @@ describe('the first same-wifi window (design-2 S-5, needsAsk)', () => {
     render(<MeshNoticeGate />);
     await new Promise((r) => setTimeout(r, 30)); // settle: nothing is expected to appear a second time
     expect(screen.queryByText('Allow YouCoded on your network?')).toBeNull();
+  });
+  it('appears right after pairing: not while there is nothing to ask, then at the change that brings a second device', async () => {
+    forgetDirectAsk();
+    current = state([DESKTOP], { direct: { enabled: true, available: true } });
+    render(<MeshNoticeGate />);
+    await new Promise((r) => setTimeout(r, 30)); // settle: nothing is expected to appear
+    expect(screen.queryByText('Allow YouCoded on your network?')).toBeNull();
+    current = needs();
+    act(() => pushAll());
+    expect(await screen.findByText('Allow YouCoded on your network?')).toBeInTheDocument();
   });
   it('is not shown when nothing is waiting for the answer', async () => {
     forgetDirectAsk();
