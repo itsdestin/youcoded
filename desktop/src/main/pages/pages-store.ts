@@ -190,8 +190,10 @@ export class PagesStore {
       const partial = await pathExists(path.join(dir, 'page.json')) || await pathExists(path.join(dir, 'page.html'));
       return { kind: 'not-a-page', partial };
     }
+    // benign: a missing page.html is the answer, returned below
     const htmlStat = await fs.stat(path.join(dir, 'page.html')).catch(() => null);
     if (!htmlStat) return { kind: 'no-document' }; // not a page yet (maybe only for a moment)
+    // benign: it only dates the page; without it the page.html time is used
     const jsonStat = await fs.stat(path.join(dir, 'page.json')).catch(() => null);
     const updated = Math.max(htmlStat.mtimeMs, jsonStat?.mtimeMs ?? 0);
     let approvals = saved.pages[approvalKey(home, slug)] ?? {};

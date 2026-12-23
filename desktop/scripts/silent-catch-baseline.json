@@ -762,7 +762,6 @@
     "finish": 1
   },
   "main/pages/page-program.ts": {
-    "kill": 1,
     "run": 1
   },
   "main/pages/page-socket.ts": {
@@ -781,7 +780,7 @@
     "stop": 2
   },
   "main/pages/pages-store.ts": {
-    "list": 3,
+    "list": 1,
     "inForce": 1,
     "codeMovedSince": 1,
     "setPinned": 1,
