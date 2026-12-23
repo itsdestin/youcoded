@@ -28,6 +28,9 @@ export type ScreenEntry = {
   newIn?: 'after';
   /** Why Escape steps back inside the popup; `shoot --check` then expects every layer to stay open. */
   escapeStepsBack?: string;
+  /** Escape puts another popup on top: `top` is its name. It lands over every layer (a confirm), or with
+   * `replaces` takes the place of the top one (the popup this one was opened from). */
+  escapeShows?: { top: string; replaces?: boolean; why: string };
   /** Another screen this one is EXPECTED to look identical to, and why. */
   sameAs?: { name: string; why: string };
 };

@@ -21,7 +21,7 @@
       "do": "click",
       "target": {
         "role": "button",
-        "label": "Appearance Meadow Mist",
+        "labelStarts": "Appearance",
         "nth": 1
       }
     },

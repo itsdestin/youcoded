@@ -48,6 +48,8 @@ const TICKET_STATES: readonly ScreenEntry[] = [
 ];
 
 // The wizard's ✕ and Escape return to Backup & sync's main view; the popup stays open.
+const PHONE_BACK = 'on a phone each settings page is its own step; Escape goes back one, as ‹ does';
+const DISCARD = { top: 'dialog "Discard your changes?"', why: 'something was typed, so Escape asks before throwing it away' };
 const WIZARD_ESCAPE = 'the add-a-backup wizard returns to Backup & sync';
 
 export const SETTINGS: readonly ScreenEntry[] = [
@@ -71,8 +73,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/connections#computer-only', 'dialog'), params: { connections: 'remote' }, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
   settings('settings/assistant/connections/add', 'dialog'),
   settings('settings/assistant/connections/add-program', 'dialog'),
-  { ...settings('settings/assistant/connections#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
-  { ...settings('settings/assistant/connections/add#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
+  { ...settings('settings/assistant/connections#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, escapeStepsBack: PHONE_BACK },
+  { ...settings('settings/assistant/connections/add#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, escapeStepsBack: PHONE_BACK },
   { ...settings('settings/assistant', 'dialog'), sameAs: { name: 'settings/assistant/general', why: 'the panel opens on its General page' } },
   settings('settings/assistant/general', 'dialog'),
   { ...settings('settings/assistant/general#read-aloud-voice', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 1 }] },
@@ -90,6 +92,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/general#read-aloud-voice-android', 'dialog'), params: { readAloudDemo: 'phone', platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 1 }] },
   ...(['', '-device', '-cloud', '-android', '-windows', '-basic-offer'] as const).map((k) => ({
     ...settings(`settings/assistant/general#read-aloud-voice${k}-phone`, 'dialog', 'narrow'),
+    escapeStepsBack: PHONE_BACK,
     params: (k === '-device' ? { readAloudDemo: 'device' } : k === '-cloud' ? { readAloudDemo: 'cloud' } : k === '-android' ? { readAloudDemo: 'phone', platform: 'android' } : k === '-windows' ? { readAloudOs: 'windows' } : k === '-basic-offer' ? { readAloudDemo: 'basic-offer' } : {}) as Record<string, string>,
     viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }],
     // On a phone the device voice IS the phone's voice, so the two demos match.
@@ -114,7 +117,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/cloud/add-provider', 'dialog') },
   { ...settings('settings/assistant/cloud/add-provider#search', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }] },
   { ...settings('settings/assistant/cloud/add-provider#picked', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }] },
-  { ...settings('settings/assistant/cloud/add-provider#models', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'click', target: { role: 'button', labelStarts: '4 supported models' } }] },
+  { ...settings('settings/assistant/cloud/add-provider#models', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, { do: 'click', target: { role: 'button', labelStarts: '4 supported models' } }] },
   { ...settings('settings/assistant/cloud/add-provider#other', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'other' }, { do: 'key', key: 'Enter' }] },
   { ...settings('settings/assistant/cloud/add-provider#added', 'dialog'), mark: 'settings/assistant/cloud', open: [TO_ADD_FORM, { do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-inception-123' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
   { ...settings('settings/assistant/cloud/add-provider#refused', 'dialog', 'error-state'), mark: 'settings/assistant/cloud', open: [TO_ADD_FORM, { do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-fake-key' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
@@ -145,15 +148,15 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/specialists#other-agents-add', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }, { do: 'scroll', dir: 'down', times: 6 }, 'Add a command', { do: 'scroll', dir: 'down', times: 4 }] },
   { ...settings('settings/assistant/specialists#other-agents-none', 'dialog'), params: { linked: 'none' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
   { ...settings('settings/assistant/specialists#other-agents-failed', 'dialog', 'error-state'), params: { fail: 'linkedAgents.list' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
-  { ...settings('settings/assistant/specialists#other-agents-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll', dir: 'down', times: 6 }, { do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll', dir: 'down', times: 6 }, { do: 'scroll', dir: 'down', times: 6 }], escapeStepsBack: PHONE_BACK },
   { ...settings('settings/assistant/specialists#load-failed', 'dialog', 'error-state'), params: { fail: 'specialists.getDelegatedModels' } },
   // The editor. The buttons sit under the tier rows, so scroll to them first.
   { ...settings('settings/assistant/specialists#list', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 4 }] },
-  { ...settings('settings/assistant/specialists#new', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist'] },
-  { ...settings('settings/assistant/specialists#edit', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 3 }, 'Edit'] },
-  { ...settings('settings/assistant/specialists#delete-confirm', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 3 }, 'Delete'] },
-  { ...settings('settings/assistant/specialists#name-taken', 'dialog', 'error-state'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist', { do: 'type', target: { role: 'textbox', label: 'Name' }, text: 'Worker' }, { do: 'scroll', dir: 'down', times: 6 }, { do: 'click', target: { role: 'button', label: 'Add specialist' } }] },
-  { ...settings('settings/assistant/specialists#save-failed', 'dialog', 'error-state'), params: { fail: 'specialists.save' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist', { do: 'type', target: { role: 'textbox', label: 'Name' }, text: 'Editor' }, { do: 'scroll', dir: 'down', times: 6 }, { do: 'click', target: { role: 'button', label: 'Add specialist' } }] },
+  { ...settings('settings/assistant/specialists#new', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist'], escapeStepsBack: 'Escape closes the new-specialist form; the window stays' },
+  { ...settings('settings/assistant/specialists#edit', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Edit'], escapeStepsBack: 'Escape closes the specialist form; the window stays' },
+  { ...settings('settings/assistant/specialists#delete-confirm', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Delete'] },
+  { ...settings('settings/assistant/specialists#name-taken', 'dialog', 'error-state'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist', { do: 'type', target: { role: 'textbox', label: 'Name' }, text: 'Worker' }, { do: 'scroll', dir: 'down', times: 6 }, { do: 'click', target: { role: 'button', label: 'Add specialist' } }], escapeShows: DISCARD },
+  { ...settings('settings/assistant/specialists#save-failed', 'dialog', 'error-state'), params: { fail: 'specialists.save' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist', { do: 'type', target: { role: 'textbox', label: 'Name' }, text: 'Editor' }, { do: 'scroll', dir: 'down', times: 6 }, { do: 'click', target: { role: 'button', label: 'Add specialist' } }], escapeShows: DISCARD },
   { ...settings('settings/assistant/permissions#load-failed', 'dialog', 'error-state'), params: { fail: 'permissions.list' }, open: [{ do: 'scroll', dir: 'down', times: 3 }] },
   { ...settings('settings/assistant/general#step-guard-failed', 'dialog', 'error-state'), params: { fail: 'native.getStepGuard' }, open: [{ do: 'scroll', dir: 'down', times: 2 }] },
   { ...settings('settings/assistant/general#spending-pause', 'dialog', 'fold'), params: { spendPause: '2' }, open: [{ do: 'scroll', dir: 'down', times: 2 }] },
