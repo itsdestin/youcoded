@@ -227,7 +227,7 @@ describe('entries that cannot be read', () => {
     const get = vi.fn(async () => ({ ok: false, failure: { kind: 'damaged-data', message: 'could not be read' } }) as any);
     (window as any).claude.pages.get = get;
     const view = render(<Host />);
-    await waitFor(() => expect(view.getByText('could not be read')).toBeInTheDocument());
+    await waitFor(() => expect(view.getByText(/could not be read/)).toBeInTheDocument());
     get.mockImplementation(async () => ({ ok: true, page: doc }));
     // The list changes (the chat rewrote the file); the screen is not asked to Try again.
     snapshot.current.pages = [...snapshot.current.pages];

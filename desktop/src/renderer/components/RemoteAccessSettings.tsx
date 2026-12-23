@@ -54,7 +54,10 @@ const KEEP_AWAKE_OPTIONS = [
   { label: '24h', value: 24 },
 ];
 
-export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue }: {
+export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue, autoOpen, onAutoOpenHandled }: {
+  /** Opens the popup at once: a page asked for it. */
+  autoOpen?: boolean;
+  onAutoOpenHandled?: () => void;
   /** The Settings panel is open (the row stays mounted while it is closed). */
   open: boolean;
   /** Both actions of a general error open the app's bug report, which also collects the logs. */
@@ -84,6 +87,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   } = useRemoteAccess(settingsOpen);
   const [open, setOpen] = useState(false);
   useScreenOpen('settings/remote', () => setOpen(true)); // photo-only build: `shoot` opens it by name
+  useEffect(() => { if (autoOpen) { setOpen(true); onAutoOpenHandled?.(); } }, [autoOpen, onAutoOpenHandled]);
   const [revoking, setRevoking] = useState<string | null>(null);
   // Swaps the popup body to the explainer; reset on each open.
   const [showInfo, setShowInfo] = useState(false);

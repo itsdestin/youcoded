@@ -42,6 +42,8 @@ export interface SettingsBodyProps {
   onPublishTheme?: (slug: string) => void;
   onOpenClaudePreferences?: () => void;
   syncAutoOpen?: boolean;
+  remoteAutoOpen?: boolean;
+  onRemoteAutoOpenHandled?: () => void;
   onSyncAutoOpenHandled?: () => void;
   providersAutoOpen?: boolean;
   onProvidersAutoOpenHandled?: () => void;
@@ -50,7 +52,7 @@ export interface SettingsBodyProps {
   onShowMeAround?: () => void;
 }
 
-export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround }: SettingsBodyProps) {
+export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, remoteAutoOpen, onRemoteAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround }: SettingsBodyProps) {
   // Phone apps have no sound, remote access or shortcuts of their own.
   const phoneApp = isAndroid();
   const { defaults, setDefaults, loaded } = useEditableSessionDefaults(open);
@@ -116,7 +118,7 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
 
         {phoneApp
           ? <ConnectToDesktopButton />
-          : <RemoteAccessSettings open={open} onReportIssue={(c) => setReportContext(c ?? {})} />}
+          : <RemoteAccessSettings open={open} autoOpen={remoteAutoOpen} onAutoOpenHandled={onRemoteAutoOpenHandled} onReportIssue={(c) => setReportContext(c ?? {})} />}
 
         {/* Computer only: the export is read and saved here. */}
         {getCapabilities().openInOs && (

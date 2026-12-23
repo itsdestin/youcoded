@@ -1,3 +1,4 @@
+import { useCompactSurface } from '../../state/compact-surface-context';
 import { isAgyAsk } from './AgyAskDetails';
 import { didNotRun } from '../../utils/tool-outcome';
 import React, { useContext, useMemo, useState, useRef, useEffect, useCallback } from 'react';
@@ -156,6 +157,7 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   // not redraw this card.
   const sessionArts = useArtifactSelectorOptional((s) => s.sessionArtifacts?.[sessionId ?? '']);
   const artifactDispatch = useArtifactDispatchOptional();
+  const onOpenFile = useCompactSurface()?.onOpenFile;
   // WHY: the session folder lets the matcher reject same-named files elsewhere.
   const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   const artifact = useMemo(
@@ -184,6 +186,7 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
 
   const open = () => {
     if (!sessionId) return; // per-session drawer needs a session to scope to
+    onOpenFile?.();
     artifactDispatch?.({ type: 'DRAWER_OPENED', sessionId });
     // An Office edit open in the panel saves first, so switching never drops its newest typing.
     whenEditsSaved(() => artifactDispatch?.({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: artifact.id }));

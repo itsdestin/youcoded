@@ -5,6 +5,7 @@
 // A click in chat ALWAYS opens the artifact viewer, NEVER Project View (artifacts rule).
 import { useCallback } from 'react';
 import { useArtifactStoreOptional } from '../state/ArtifactContext';
+import { useCompactSurface } from '../state/compact-surface-context';
 import type { ArtifactState } from '../state/artifact-tracker';
 import type { ArtifactAction } from '../state/artifact-actions';
 import type { ArtifactRecord } from '../../shared/artifacts/types';
@@ -309,8 +310,10 @@ export function useOpenFilepath(sessionId: string): (path: string, options?: Ope
   // Optional: the buddy window and sandbox have no ArtifactProvider (click is a no-op). Read
   // the store at click time, so file pills do not redraw on every artifact change.
   const store = useArtifactStoreOptional();
+  const onOpenFile = useCompactSurface()?.onOpenFile;
   return useCallback(async (path: string, options?: OpenFilepathOptions) => {
     if (!store) return;
+    if (options?.drawerOpensImmediately !== false) onOpenFile?.();
     await openFilepath({ state: store.getState(), dispatch: store.dispatch }, sessionId, path, options);
-  }, [store, sessionId]);
+  }, [store, sessionId, onOpenFile]);
 }

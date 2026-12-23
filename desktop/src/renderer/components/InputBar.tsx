@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useContext } from 'react';
+import { mayTakeFocus } from '../hooks/use-focus-composer-after-switch';
 import { globalShortcutsBlocked } from '../utils/shortcut-gate';
 import { announce, announceFailed } from '../utils/announce';
 import { NARROW_VIEWPORT_QUERY } from '../hooks/use-narrow-viewport';
@@ -91,8 +92,9 @@ export interface InputBarHandle {
   // Queue edits check the live draft before taking ownership; initialInput is one-shot.
   /** True when the composer holds typed words or attached files. */
   hasDraft: () => boolean;
-  /** Take focus after the user switched session — only when that is safe (see the method). */
-  focusAfterSwitch: () => void;
+  /** Take focus after the user switched session — only when that is safe (see the method). `asked`: the person
+   *  pressed a button for this box, so focus still on a button is taken too (never out of a field or a page). */
+  focusAfterSwitch: (asked?: boolean) => void;
   /** Any chat's unsent words and files. */
   readDraftPayload: (sessionId?: string) => { text: string; attachments: string[] };
   /** Carry text and attachments to an admitted session without submitting either. Joined with what is already in that box. */
@@ -414,14 +416,14 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // See hooks/use-focus-composer-after-switch.ts. Each refusal below is a case where taking focus would
     // surprise: touch (raises the keyboard), narrow screen, a dialog on top, an unusable box, or focus in
     // another field or editor. Focus on the pill just clicked, or on nothing, is replaced. No layout read.
-    focusAfterSwitch: () => {
+    focusAfterSwitch: (asked) => {
       const el = inputRef.current;
       if (!el || disabled || el.disabled) return;
       if (isAndroid() || lastPointerWasTouch.current || window.matchMedia?.('(pointer: coarse)')?.matches === true
         || window.matchMedia?.(NARROW_VIEWPORT_QUERY)?.matches === true) return;
       if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
       const active = document.activeElement;
-      if (active && active !== document.body && active !== el && !active.closest('[data-session-strip]')) return;
+      if (active !== el && !mayTakeFocus(active, asked)) return;
       el.focus({ preventScroll: true });
     },
     readDraftPayload: (id = sessionId) => draftOf(id),
