@@ -316,6 +316,16 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
   }
  },
  {
+  "id": "skill-waiting",
+  "text": "Your earlier messages are still waiting to be sent. Send or remove them, then start the skill again.",
+  "button": null,
+  "strip": {
+   "tone": "warn",
+   "leave": "next-action",
+   "buttons": []
+  }
+ },
+ {
   "id": "skill-not-live",
   "text": "This session isn't running, so there's nothing to run the skill in.",
   "button": null,
