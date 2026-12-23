@@ -25,6 +25,7 @@ import { isBundledPlugin } from '../../shared/bundled-plugins';
 import { isHiddenMaker, useHiddenMakers } from './hidden-makers';
 import { themeFingerprint, themeFilesChanged } from '../../shared/theme-fingerprint';
 import { hasUpdate } from '../../shared/update-available';
+import { refreshUpdates } from './updates-store';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -63,12 +64,13 @@ interface MarketplaceState {
 
 interface MarketplaceActions {
   // Install/uninstall for any content type
-  installSkill: (id: string) => Promise<void>;
+  // `part` installs one part of a bundle ("skill:<name>"), or "*" for the rest of it.
+  installSkill: (id: string, part?: string) => Promise<void>;
   uninstallSkill: (id: string) => Promise<void>;
   installTheme: (slug: string) => Promise<void>;
   uninstallTheme: (slug: string) => Promise<void>;
   // Update an installed entry to the latest version
-  update: (id: string, type: 'skill' | 'theme') => Promise<any>;
+  update: (id: string, type: 'skill' | 'theme', confirmed?: boolean) => Promise<any>;
   // Favorites
   setFavorite: (id: string, favorited: boolean) => Promise<void>;
   favoriteTheme: (slug: string, favorited: boolean) => Promise<void>;
@@ -179,7 +181,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     return [...listed, ...builtins];
   }, [themeEntries, allThemes, hiddenMakers]);
   const visibleSkillEntries = useMemo(
-    () => (hiddenMakers.length === 0 ? skillEntries : skillEntries.filter(e => !!packages[e.id] || !isHiddenMaker(e.author, hiddenMakers))),
+    // Also left out: listings that can be neither installed nor looked at (no source named).
+    () => skillEntries.filter(e => !!packages[e.id] || (
+      !((e.sourceType as string) === 'mcp-registry' && !e.repoUrl) && !(hiddenMakers.length > 0 && isHiddenMaker(e.author, hiddenMakers)))),
     [skillEntries, packages, hiddenMakers],
   );
   // SkillContext owns the installed list and favourites. Each mutator awaits refreshInstalled()
@@ -271,6 +275,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       setThemeFavoritesState(arr(themeFavs));
       if (pkgs !== PACKAGES_UNREAD) setPackages((pkgs as Record<string, PackageInfo>) || {});
       setFeatured((feat && typeof feat === 'object') ? feat : { hero: [], rails: [] });
+      void refreshUpdates(true); // the counts follow whatever this load saw
+      loadedAt.current = Date.now();
     } catch (err: any) {
       if (gen !== fetchGeneration.current) return;
       setError(err?.message || 'Failed to load marketplace data');
@@ -278,6 +284,14 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       if (gen === fetchGeneration.current) setLoading(false);
     }
   }, []);
+
+  // An open app looks again when its window comes back, at most hourly.
+  const loadedAt = useRef(0);
+  useEffect(() => {
+    const onFocus = () => { if (demanded.current && Date.now() - loadedAt.current > 60 * 60 * 1000) void fetchAll(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [fetchAll]);
 
   const ensureLoaded = useCallback(() => {
     if (demanded.current) return;
@@ -324,11 +338,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   // Every mutation below: read the ANSWER (these channels mostly resolve their failures), and
   // refresh AFTER the mutation's own try, or a failed refresh reads as a failed install.
-  const installSkill = useCallback(async (id: string) => {
+  const installSkill = useCallback(async (id: string, part?: string) => {
     const key = installTrackingKey('skill', id);
     markInstalling(key, 'install');
     try {
-      const failure = answeredFailure(await window.claude.skills.install(id));
+      const failure = answeredFailure(await (part ? window.claude.skills.install(id, part) : window.claude.skills.install(id)));
       if (failure) throw new Error(failure);
       // Install telemetry: only when signed in, and never fails the install.
       try {
@@ -437,14 +451,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   }, [fetchAll, reloadUserThemes, refreshDrawerSkills, markInstalling, clearInstalling, recordInstallError]);
 
   // Re-downloads over the same install path; ~/.claude/youcoded-config/<id>.json is untouched.
-  const update = useCallback(async (id: string, type: 'skill' | 'theme') => {
+  const update = useCallback(async (id: string, type: 'skill' | 'theme', confirmed?: boolean) => {
     const key = installTrackingKey(type, id);
     markInstalling(key, 'update');
     let result: any;
     try {
       result = type === 'theme'
-        ? await claude().theme.marketplace.update(id)
-        : await window.claude.skills.update(id);
+        ? await (confirmed ? claude().theme.marketplace.update(id, true) : claude().theme.marketplace.update(id))
+        : await (confirmed ? window.claude.skills.update(id, true) : window.claude.skills.update(id));
+      // A question, not a failure: nothing was touched.
+      if (result?.needsOk) { clearInstalling(key); return result; }
       // Rejecting hands UpdateButton the reason to show.
       const failure = answeredFailure(result);
       if (failure) throw new Error(failure);
