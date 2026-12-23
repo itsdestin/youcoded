@@ -176,7 +176,7 @@ class BackendService : Service() {
         ))
         val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up
         // Before the process starts: this can throw, and must not leave a backend waiting on stdin.
-        val key = SecretKeyStore.key(applicationContext) // before the start too: it can refuse
+        val key = SecretKeyStore.key(applicationContext) // null: left out of the line below
         val pb = ProcessBuilder(File(installer.bin, "node").path, "dist/main/headless/headless-main.js")
             .directory(installer.backend)
             .redirectErrorStream(true)

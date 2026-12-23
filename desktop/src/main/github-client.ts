@@ -44,6 +44,9 @@ export interface SafeStorageLike {
   isEncryptionAvailable(): boolean | Promise<boolean>;
   encryptString(plainText: string): Buffer | Promise<Buffer>;
   decryptString(encrypted: Buffer): string | Promise<string>;
+  unavailableReason?(): string | undefined;
+  /** The phone: refuse to save rather than fall back to an unprotected file. */
+  neverPlaintext?: boolean;
 }
 
 export interface GithubClientOpts {
@@ -152,6 +155,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
 
   async function setToken(token: string, login?: string): Promise<{ degraded: boolean }> {
     const canEncrypt = !!opts.safeStorage && await opts.safeStorage.isEncryptionAvailable();
+    if (!canEncrypt && opts.safeStorage?.neverPlaintext) throw new Error(opts.safeStorage.unavailableReason?.());
     const payload: StoredTokenFile = canEncrypt
       ? { v: 1, encrypted: true, data: (await opts.safeStorage!.encryptString(token)).toString('base64'), login }
       : { v: 1, encrypted: false, data: Buffer.from(token, 'utf8').toString('base64'), login };

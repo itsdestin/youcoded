@@ -7,7 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What the phone does when its assistant cannot start: a full phone, a lost secure store, the crash log. */
+/** What the phone does when its assistant cannot start: a full phone, the crash log. */
 class StartFailureTest {
     private val roomy = 2L * 1024 * 1024 * 1024
 
@@ -16,16 +16,6 @@ class StartFailureTest {
         assertTrue(RuntimeInstaller.isOutOfSpace(IllegalStateException("unpack", IOException("No space left on device")), roomy))
         assertTrue(RuntimeInstaller.isOutOfSpace(IOException("Broken pipe"), 1024L))
         assertFalse(RuntimeInstaller.isOutOfSpace(IOException("Broken pipe"), roomy))
-    }
-
-    @Test fun `a new key is not made while the encrypted one is out of reach`() {
-        assertTrue(SecretKeyStore.refusesStandIn(encrypted = false, hadEncryptedKey = true, refusedBefore = false))
-        assertFalse(SecretKeyStore.refusesStandIn(encrypted = false, hadEncryptedKey = false, refusedBefore = false))
-        assertFalse(SecretKeyStore.refusesStandIn(encrypted = true, hadEncryptedKey = true, refusedBefore = false))
-    }
-
-    @Test fun `a secure store that stays broken never locks the app out`() {
-        assertFalse(SecretKeyStore.refusesStandIn(encrypted = false, hadEncryptedKey = true, refusedBefore = true))
     }
 
     @Test fun `a page that keeps dying stops being rebuilt`() {

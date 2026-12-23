@@ -141,8 +141,13 @@ export function holdSecretKey(hex: string | undefined): void {
 function secretKey(): Buffer | null {
   return heldSecretKey;
 }
+// The app sends no key while the phone's secure storage will not open (SecretKeyStore.kt).
+const LOCKED_MESSAGE = 'The phone’s secure storage did not open, so saved keys and sign-ins can’t be used or changed right now. They have not been deleted. Restart your phone, then try again.';
 export const safeStorage = {
   isEncryptionAvailable: (): boolean => secretKey() !== null,
+  unavailableReason: (): string => LOCKED_MESSAGE,
+  // A sign-in saved unprotected would replace the protected one (github-client.ts).
+  neverPlaintext: true,
   encryptString(value: string): Buffer {
     const key = secretKey();
     if (!key) throw new Error('Secret storage is not available.');
