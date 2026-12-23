@@ -508,6 +508,9 @@ export const IPC = {
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
+  // What was used, by day, provider and model (usage view, computer only): history and the limits/balances now.
+  USAGE_HISTORY: 'usage:history',
+  USAGE_ACCOUNTS: 'usage:accounts',
   // Antigravity's Google sign-in (main/agy/account.ts). status ({refresh?: true} re-asks) → AgyAccountStatus; verbs → boolean or a
   // THROWN sentence. sign-in answers true once the browser was asked for; its end is read from status.
   ANTIGRAVITY_STATUS: 'antigravity:status',
@@ -592,6 +595,8 @@ export const IPC = {
   PAGESHARE_STATE: 'pageshare:state', // read: is this page shared, with a link or in the marketplace, and has it changed since
   PAGESHARE_UPDATE_APPLY: 'pageshare:update-apply',
   PAGESHARE_KEEP_CHANGES: 'pageshare:keep-changes',
+  PAGESHARE_NOTES: 'pageshare:notes', // read: the notes for the assistant that came with someone else's page
+  PAGESHARE_ANSWER_NOTES: 'pageshare:answer-notes', // Allow / Don't use for exactly those notes
   PAGESHARE_UPDATE_CHANGED: 'pageshare:update-changed', // push: the list of pages with a newer version changed
   // ---- The walled-off address (pages sharing task 18) — shared/wall-types.ts WallBridge; main/ipc/wall.ts ----
   WALL_OPEN: 'wall:open',
@@ -1149,6 +1154,8 @@ interface ClaudeApi {
   chatgpt: { supported: boolean; status: () => Promise<import('./chatgpt-types').ChatGptAccountStatus>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean>; signOut: () => Promise<boolean> };
   mcp: McpBridge;
   openrouter: { supported: boolean; status: () => Promise<any>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean> };
+  /** The usage view. `supported` false on a phone or browser: its chips keep their website links. */
+  usage: { supported: boolean; history: () => Promise<import('./usage-types').UsageHistory | null>; accounts: () => Promise<import('./usage-types').UsageAccounts | null> };
   zoom: { zoomIn: () => Promise<number>; zoomOut: () => Promise<number>; reset: () => Promise<number>; get: () => Promise<number> };
   getPlatform: () => Promise<'darwin' | 'win32' | 'linux' | 'android'>;
   getIncognito: () => Promise<boolean>;

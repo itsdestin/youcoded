@@ -25,6 +25,8 @@ export function createRemotePageShareBridge(invoke: Invoke, addListener: Listen,
     browse: () => invoke('pageshare:browse'),
     updateApply: (pageId, choice, contentId) => invoke('pageshare:update-apply', { pageId, choice, contentId }),
     keepChanges: (pageId, action) => invoke('pageshare:keep-changes', { pageId, action }),
+    notes: (pageId) => invoke('pageshare:notes', { pageId }),
+    answerNotes: (pageId, allow, hash) => invoke('pageshare:answer-notes', { pageId, allow, hash }),
     onUpdateChanged: (cb) => {
       const handler = addListener('pageshare:update-changed', (list: any) => cb(list));
       return () => removeListener('pageshare:update-changed', handler);
