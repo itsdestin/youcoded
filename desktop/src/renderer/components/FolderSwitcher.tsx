@@ -33,6 +33,8 @@ interface Props {
   /** Assistant settings only: the list matches the control's width and rows are
    *  one line. Elsewhere a fixed 320px, centred and overhanging its host. */
   panelMatchesTrigger?: boolean;
+  /** Told the chosen folder while it is missing, else null, so a form can hold back Create. */
+  onMissing?: (path: string | null) => void;
 }
 
 // Status colours are theme-independent.
@@ -42,7 +44,7 @@ const DOT_CLASS: Record<'green' | 'red' | 'gray', string> = {
   gray: 'bg-fg-faint',
 };
 
-export default function FolderSwitcher({ value, onChange, autoSelect = true, onManageProjects, panelMatchesTrigger = false }: Props) {
+export default function FolderSwitcher({ value, onChange, autoSelect = true, onManageProjects, panelMatchesTrigger = false, onMissing }: Props) {
   const [folders, setFolders] = useState<SavedFolder[]>([]);
   // The last read failed. Shown only when there is no list to show (see the panel below).
   const [loadFailed, setLoadFailed] = useState(false);
@@ -175,6 +177,8 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
 
   // Find nickname for current value
   const currentFolder = folders.find(f => f.path === value);
+  const missingPath = currentFolder?.exists === false ? value : null;
+  useEffect(() => { onMissing?.(missingPath); }, [missingPath, onMissing]);
   const displayLabel = currentFolder
     ? currentFolder.nickname
     : value === NO_FOLDER_CWD
