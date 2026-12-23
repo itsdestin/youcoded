@@ -329,7 +329,7 @@ describe('dev, update and account: every channel is in the table, and phones are
   it('the dev-only session opener needs the computer\'s session manager and refuses without it', async () => {
     const def = CHANNEL_TABLE.find((d) => d.name === 'dev:open-session-in')!;
     expect(def.desktopOnly).toBe(true);
-    expect(() => def.handler({ cwd: '/x' }, { door: 'remote', runtime: null, broadcast: () => {} })).toThrow('session manager');
+    await expect(def.handler({ cwd: '/x' }, { door: 'remote', runtime: null, broadcast: () => {} })).rejects.toThrow('session manager');
   });
 });
 
