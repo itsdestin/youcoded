@@ -7,7 +7,6 @@ import { resetAgyNotice } from '../src/renderer/state/agy-notice';
 import { formatAgyError } from '../src/shared/agy-errors';
 import { AGY_NOTICE_TITLE } from '../src/shared/agy-notice';
 import { BuddyResumeList } from '../src/renderer/components/buddy/BuddyResumeList';
-import { markAcknowledged } from '../src/renderer/components/first-time-warnings';
 
 // Model catalog is unrelated to admission; keep the real gate, row and buttons.
 vi.mock('../src/renderer/components/model/ModelPicker', () => ({ default: () => null }));
@@ -99,7 +98,6 @@ describe('BuddyResumeList admission', () => {
   });
 
   it('the Settings unlock offers a switch that starts off; switched on, the button is red and it skips', async () => {
-    markAcknowledged('skip-permissions');
     (window.claude.defaults.get as any).mockResolvedValue({ model: 'sonnet', skipPermissions: true });
     create.mockResolvedValue({ id: 'opened', status: 'active' });
     render(<BuddyResumeList onResumed={vi.fn()} onCancel={vi.fn()} />);
@@ -107,10 +105,12 @@ describe('BuddyResumeList admission', () => {
     const toggle = await screen.findByRole('switch', { name: 'Skip permissions' });
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole('button', { name: 'Resume (dangerous)' }));
+    // The first-time warning, answered.
+    const box = screen.queryByRole('checkbox');
+    if (box) { fireEvent.click(box); fireEvent.click(screen.getByRole('button', { name: 'Turn it on' })); }
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume (dangerous)' }));
     await waitFor(() => expect(create).toHaveBeenCalled());
     expect(create.mock.calls[0][0]).toMatchObject({ skipPermissions: true });
-    localStorage.clear();
   });
 
   it('does not create while the user is deciding whether to hand off', async () => {
