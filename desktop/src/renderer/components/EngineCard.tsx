@@ -547,6 +547,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                 variant="item"
                 title="Engine build"
                 description={status.cacheDir}
+                descriptionClassName="text-fg-muted break-all"
                 value={`${status.installedVersion ?? '—'} · ${BACKEND_WORDS[status.backend ?? ''] ?? status.backend ?? ''}`}
               />
             </div>

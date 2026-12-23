@@ -159,7 +159,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
 
   const destructive = DESTRUCTIVE.includes(state);
   // attention-bubble: a hook for the buddy's small window, which wraps the buttons under the sentence (buddy.css).
-  const bubbleBase = 'attention-bubble flex items-center gap-2';
+  const bubbleBase = 'attention-bubble flex flex-wrap items-center gap-2';
   const bubbleClasses = destructive
     ? `${bubbleBase} ${NOTICE_RING.danger}`
     : bubbleBase;
