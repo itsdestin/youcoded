@@ -47,4 +47,10 @@ describe('Android builds tell the truth about themselves', () => {
     expect(workflow).toMatch(/versionCode = \$\{CODE\}/);
     expect(workflow).toMatch(/100 \+ \$\{\{ github\.run_number \}\}/);
   });
+
+  it('answers, not crashes, on a phone with no "Save as" screen', () => {
+    // launch() throws there, and it runs on the main thread: uncaught, the whole app closes.
+    const activity = read('app', 'src', 'main', 'kotlin', 'com', 'youcoded', 'app', 'MainActivity.kt');
+    expect(activity).toMatch(/try \{\s*documentSaver\.launch\(name\)\s*\} catch \(\w+: android\.content\.ActivityNotFoundException\) \{\s*pendingSave = null\s*done\(false, "/);
+  });
 });

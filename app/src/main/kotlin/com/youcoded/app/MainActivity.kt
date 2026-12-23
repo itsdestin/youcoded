@@ -404,7 +404,12 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         if (isFinishing || isDestroyed) { done(false, null); return }
         pendingSave?.second?.invoke(false, null)
         pendingSave = text to done
-        documentSaver.launch(name)
+        try {
+            documentSaver.launch(name)
+        } catch (e: android.content.ActivityNotFoundException) {
+            pendingSave = null
+            done(false, "this phone has no screen for choosing where to save a file")
+        }
     }
 
     override fun setBackStackEmpty(empty: Boolean) { backCallback.isEnabled = !empty }
