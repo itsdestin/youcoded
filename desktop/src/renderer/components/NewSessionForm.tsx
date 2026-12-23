@@ -10,6 +10,9 @@ import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
 import { useFirstTimeGate, type FirstTimeGateOptions } from './FirstTimeWarning';
 import { isSmallModel } from './first-time-warnings';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
+import { useClaudeStatus, type CatalogRow, type ProviderRow } from './model/availability';
+import { claudeUnavailableReason } from '../../shared/claude-account-types';
+import { RECOMMENDED_OPENROUTER_MODELS, chatgptPlanFamily } from '../../shared/recommended-models';
 import {
   NativeExtras, defaultRuntime, loadLastBinding, persistLastBinding, useNativeBinding, usePreset,
   type Binding, type PresetId, type Runtime,
@@ -33,6 +36,44 @@ export interface NewSessionPick {
   model: string | undefined;
 }
 
+/** A model to open on when the person has named none. Never just the catalog's first row, which can be a costly one:
+ *  the last one used, then one with no per-use charge (ChatGPT plan, this computer), then the curated picks. */
+export function startingModel(providers: ProviderRow[], catalog: CatalogRow[], last: Binding | null): CatalogRow | undefined {
+  const type = new Map(providers.filter((p) => p.ready).map((p) => [p.id, p.type]));
+  const usable = catalog.filter((m) => type.has(m.providerId));
+  return usable.find((m) => m.providerId === last?.providerId && m.id === last?.modelId)
+    ?? usable.find((m) => type.get(m.providerId) === 'chatgpt' && chatgptPlanFamily(m.id))
+    ?? usable.find((m) => type.get(m.providerId) === 'local-engine')
+    ?? RECOMMENDED_OPENROUTER_MODELS.map((id) => usable.find((m) => m.id === id && type.get(m.providerId) === 'openrouter')).find(Boolean)
+    ?? usable[0];
+}
+
+/** With nothing chosen the form opens on Claude Code. Where that cannot start (signed out, not installed) and
+ *  another provider can, open on the other one instead: a preselection that cannot be used is a dead end. */
+function useUsableStartModel({ active, runtime, chosen, setRuntime, setBinding }: {
+  active: boolean;
+  runtime: Runtime;
+  chosen: React.RefObject<boolean>;
+  setRuntime: (r: Runtime) => void;
+  setBinding: (b: Binding) => void;
+}) {
+  const { status } = useClaudeStatus();
+  const claudeUnusable = !!claudeUnavailableReason(status);
+  useEffect(() => {
+    if (!active || !claudeUnusable || runtime !== 'claude' || chosen.current || !getCapabilities().nativeSessions) return;
+    let cancelled = false;
+    void Promise.all([window.claude.providers.list(), window.claude.providers.catalog()]).then(([list, cat]) => {
+      if (cancelled || chosen.current || !Array.isArray(list) || !Array.isArray(cat)) return;
+      const model = startingModel(list as ProviderRow[], cat as CatalogRow[], loadLastBinding());
+      if (!model) return;
+      setBinding({ providerId: model.providerId, modelId: model.id });
+      setRuntime('native');
+      // benign: nothing is chosen, Create stays off, and the list says why Claude cannot start
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [active, claudeUnusable, runtime, chosen, setRuntime, setBinding]);
+}
+
 export function useNewSessionForm({ active, warning }: { active: boolean; warning?: FirstTimeGateOptions }) {
   const [cwd, setCwd] = useState('');
   const [skipSwitch, setDangerous] = useState(false);
@@ -50,6 +91,15 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   const folderMissing = !!cwd && missingPath === cwd && runtime !== 'shell';
   const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
   const nb = useNativeBinding({ active, runtime, binding, setBinding });
+  // Set once a person (or their saved default) has named a model: from then on it is never swapped.
+  const chosen = useRef(false);
+  useUsableStartModel({ active, runtime, chosen, setRuntime, setBinding });
+  // A Claude model this computer cannot run (signed out, not installed) is left unchosen, as an unusable model
+  // of any other provider is: never a chat that is dead on arrival, and a model the person named is never
+  // swapped. Read again on each open, so signing in is noticed.
+  const { status: claudeStatus } = useClaudeStatus(`${active}:${runtime}:${model}`);
+  const claudeBlocked = runtime === 'claude' && claudeUnavailableReason(claudeStatus) !== null;
+  const createBlocked = nb.nativeCreateBlocked || claudeBlocked || folderMissing;
   const { preset, setPreset } = usePreset({ active, cwd });
   const { gate: gateSkip, dialog: skipDialog } = useFirstTimeGate('skip-permissions', warning);
   const { gate: gateSmallModel, dialog: smallModelDialog } = useFirstTimeGate('small-model', warning);
@@ -64,10 +114,11 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
       ? (nb.effectiveBinding
           ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
           : null)
-      : { runtime: 'claude', alias: model };
+      : claudeBlocked ? null : { runtime: 'claude', alias: model };
 
   // Stable: only setters.
   const applyModelChoice = useCallback((c: ModelChoice) => {
+    chosen.current = true;
     if (c.runtime === 'claude') {
       setRuntime('claude');
       setModel(c.alias);
@@ -80,21 +131,6 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     }
   }, []);
 
-  // WHY: with no default chosen the form opened on Claude even when Claude cannot start, marked "Sign in to use".
-  // Then it opens on the model last used here. A default saved in Settings is left alone.
-  const savedDefault = useRef(false);
-  useEffect(() => {
-    if (!active || runtime !== 'claude' || savedDefault.current || !getCapabilities().nativeSessions) return;
-    const last = loadLastBinding();
-    if (!last) return;
-    let alive = true;
-    void Promise.resolve((window as any).claude?.claudeCode?.status?.()).then((s: { state?: string } | undefined) => {
-      const out = s?.state === 'signed-out' || s?.state === 'not-installed' || s?.state === 'not-possible';
-      if (alive && out && !savedDefault.current) { setBinding(last); setRuntime('native'); }
-    }).catch(() => { /* benign: not known, so the form stays as it was */ });
-    return () => { alive = false; };
-  }, [active, runtime]);
-
   /** Open on saved defaults. `model` is only ever a Claude alias. */
   const load = useCallback((start: NewSessionStart) => {
     setCwd(start.cwd);
@@ -102,7 +138,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     setDangerous(false);
     setStartWith('');
     setModel(start.model || 'sonnet');
-    savedDefault.current = !!start.startModel;
+    chosen.current = false;
     if (start.startModel) applyModelChoice(start.startModel);
   }, [applyModelChoice]);
 
@@ -110,7 +146,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
    *  host's Antigravity notice, asked before the form closes. */
   const create = (proceed: (pick: NewSessionPick) => void, agyGate?: (go: () => void) => void) => {
     const picked = runtime === 'native' ? nb.effectiveBinding : null;
-    if (folderMissing || (runtime === 'native' && !picked)) return; // Create is disabled for these too
+    if (folderMissing || claudeBlocked || (runtime === 'native' && !picked)) return; // Create is disabled for these too
     const go = () => {
       // Remembered only once the create goes ahead.
       if (picked) persistLastBinding(picked);
@@ -138,7 +174,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     cwd, setCwd, dangerous, setDangerous, skipUnlocked, setSkipUnlocked, model, setModel, agyModel, runtime, setRuntime, setBinding,
     startWith, setStartWith,
     folderMissing, setMissingPath,
-    nb, preset, setPreset, modelChoice, applyModelChoice, load, create, gateSkip, gateSmallModel,
+    nb, preset, setPreset, modelChoice, applyModelChoice, load, create, createBlocked, gateSkip, gateSmallModel,
     /** Skip permissions is in force: the Create button says so. */
     willSkip: dangerous && runtime === 'claude',
     /** The two first-time dialogs. Render outside anything a warning hides. */

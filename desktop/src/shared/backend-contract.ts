@@ -1434,7 +1434,7 @@ interface ClaudeApi {
     // /clear appends a marker so the model stops seeing prior turns; the log is never rewritten.
     clear: (sessionId: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
     // /skill-name: loads a skill's instructions as a turn, which works on every model (small windows get no Skill tool).
-    // `reason`: not-a-skill | unreadable | turn-in-flight | not-live | queue-full | error.
+    // `reason`: not-a-skill | unreadable | turn-in-flight | messages-waiting | not-live | queue-full | error.
     invokeSkill: (sessionId: string, skill: string, args?: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string; file?: string }>;
     setBinding: (sessionId: string, binding: { providerId: string; modelId: string }) => Promise<boolean>;
     // Switches only if the chat fits the model; else 'needs-summary' (nothing changed) until summarize=true.

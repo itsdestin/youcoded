@@ -434,6 +434,15 @@ describe('save', () => {
     expect(fs.statSync(f).mode & 0o777).toBe(0o600);
   });
 
+  // Network and FUSE folders can refuse chmod: the mode was only being kept, so the save still happens.
+  it('saves where the folder refuses to set permissions', async () => {
+    fs.writeFileSync(path.join(root, 'n.md'), 'old');
+    vi.spyOn(fs.promises, 'chmod').mockRejectedValueOnce(Object.assign(new Error('not supported'), { code: 'ENOTSUP' }));
+    expect((await save({ artifactId: 'n.md', content: 'new' })).ok).toBe(true);
+    expect(fs.readFileSync(path.join(root, 'n.md'), 'utf8')).toBe('new');
+    vi.restoreAllMocks();
+  });
+
   it('reports a written file as saved even when its history cannot be updated', async () => {
     fs.writeFileSync(path.join(root, 'a.md'), 'old');
     m.readSidecarShared.mockResolvedValue({ artifacts: [{ id: 'rec1', kind: 'internal', path: 'a.md', absolutePath: null }] });

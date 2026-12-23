@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SessionInfo } from '../../../shared/types';
 import type { SessionStatusColor } from '../StatusDot';
-import InputBar, { type InputBarHandle } from '../InputBar';
+import InputBar from '../InputBar';
 import ChatView from '../ChatView';
 import SessionStrip from '../SessionStrip';
 import { CloseChatPrompt } from '../CloseChatPrompt';
@@ -18,14 +18,14 @@ import { useMessageTimes, useSessionSummaries } from '../../hooks/useSessionSumm
 import { usePresenceReport } from '../../hooks/usePresenceReport';
 import { useStaleSends } from '../../hooks/useStaleSends';
 import { CompactSurfaceContext, type CompactSurface } from '../../state/compact-surface-context';
-import { useBlockedSend } from '../../hooks/useBlockedSend';
-import { useChatDispatch, useChatStore } from '../../state/chat-context';
-import { createConversationQueueActions } from '../../state/conversation-queue-actions';
+import { useSideChat } from '../../hooks/use-side-chat';
+import { useChatStore } from '../../state/chat-context';
 import { showRoutineToast } from '../../state/floating-notices';
 import { announce, announceFailed } from '../../utils/announce';
 import { takeOpenRouterKeyRequest } from '../../openrouter-key-request';
 import { OPEN_TERMINAL_VIEW_EVENT } from '../../utils/open-terminal-view';
-import type { SessionChatState } from '../../state/chat-types';
+import { SPECIALIST_SETTINGS_EVENT } from '../SpecialistModelUnavailable';
+import { takeOtherAgentsRequest } from '../linked-agents-nav';
 import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
 import { withReason } from '../../utils/ipc-error';
 
@@ -159,6 +159,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     window.addEventListener('youcoded:open-model-providers', openProviders);
     return () => window.removeEventListener('youcoded:open-model-providers', openProviders);
   }, [openProviders]);
+  // A hire card's "Choose specialist models" and the model list's "Set up": Settings is the main window's.
+  useEffect(() => {
+    const open = () => { void window.claude.buddy?.openMain?.({ show: takeOtherAgentsRequest() ? 'agents' : 'specialists' }); };
+    window.addEventListener(SPECIALIST_SETTINGS_EVENT, open);
+    return () => window.removeEventListener(SPECIALIST_SETTINGS_EVENT, open);
+  }, []);
   // A card's "Open terminal view": there is no terminal here, so the main window opens it.
   useEffect(() => {
     const open = () => { void window.claude.buddy?.openMain?.({ show: 'terminal' }); };
@@ -182,30 +188,10 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
 
   const current = sessions.find((s) => s.id === viewedSession);
 
-  // The same blocked-send gate as App.tsx: never type into a Claude Code menu. With no terminal
-  // here, the toast's terminal action opens the main window.
-  const chatStateRef = useRef<Map<string, SessionChatState>>(chatStore.getState());
-  useEffect(() => {
-    chatStateRef.current = chatStore.getState();
-    return chatStore.subscribeAll(() => { chatStateRef.current = chatStore.getState(); });
-  }, [chatStore]);
-  const { showBlockedSend } = useBlockedSend({
-    openTerminal: () => { void window.claude.buddy?.openMain?.(); },
-  });
-  const onSendBlocked = useCallback((retry: () => void, block: Parameters<typeof showBlockedSend>[1]) => {
-    if (viewedSession) showBlockedSend(viewedSession, block, retry);
-  }, [viewedSession, showBlockedSend]);
-  const getSessionState = useCallback((sid: string) => chatStateRef.current.get(sid), []);
-
-  // Cancel / Edit / Send now on a queued message, the main window's own actions.
-  const dispatch = useChatDispatch();
-  const inputBarRef = useRef<InputBarHandle>(null);
-  const sessionsRef = useRef(sessions);
-  sessionsRef.current = sessions;
-  const [queueActions] = useState(() => createConversationQueueActions({
-    provider: (sid) => sessionsRef.current.find((s) => s.id === sid)?.provider,
-    composer: () => inputBarRef.current, session: (sid) => chatStore.getState().get(sid), dispatch, toast: showRoutineToast,
-  }));
+  // The main window's own blocked-send gate and queued-message buttons. With no terminal here, the notice's
+  // terminal action opens the main window.
+  const { inputBarRef, getSessionState, onSendBlocked, queueActions } = useSideChat(viewedSession, current?.provider,
+    () => { void window.claude.buddy?.openMain?.(); });
 
   if (!viewedSession) {
     return (

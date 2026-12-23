@@ -9,6 +9,7 @@ import AssistantSettingsRow from '../src/renderer/components/assistant-settings/
 import { useAppPlaces } from '../src/renderer/hooks/useAppPlaces';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
+import { forgetSpecialistForm } from '../src/renderer/components/SpecialistsSection';
 
 const DEFAULTS = { skipPermissions: false, model: 'sonnet', projectFolder: '' };
 
@@ -59,6 +60,9 @@ const question = () => screen.queryByText('Discard your changes?');
 const onCloud = () => screen.getByRole('button', { name: 'Cloud providers' }).getAttribute('aria-current') === 'page';
 
 describe('a link to Cloud providers from a page with a half-typed form', () => {
+  // A typed specialist form outlives its panel on purpose, so one test's form must not reach the next.
+  afterEach(() => forgetSpecialistForm());
+
   it('asks before losing a new assistant, and Keep editing keeps it', async () => {
     await openPage('Your assistants');
     fireEvent.click(await screen.findByRole('button', { name: 'New assistant' }));
@@ -80,6 +84,17 @@ describe('a link to Cloud providers from a page with a half-typed form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(onCloud()).toBe(true);
     expect(screen.queryByLabelText('Instructions')).toBeNull();
+  });
+
+  it('a discarded specialist stays discarded', async () => {
+    await openPage('Specialists');
+    fireEvent.click(await screen.findByRole('button', { name: 'New specialist' }));
+    type('Instructions', 'Find typos.');
+    followLink();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Specialists' }));
+    await screen.findByRole('button', { name: 'New specialist' });
+    expect(screen.queryByDisplayValue('Find typos.')).toBeNull();
   });
 
   it('switches at once when the form is untouched', async () => {
@@ -130,5 +145,28 @@ describe('a link to Cloud providers from a page with a half-typed form', () => {
     followLink();
     expect(question()).toBeNull();
     expect(onCloud()).toBe(true);
+  });
+
+  it('asks before the side list leaves a half-typed assistant', async () => {
+    await openPage('Your assistants');
+    fireEvent.click(await screen.findByRole('button', { name: 'New assistant' }));
+    type('Instructions', 'Quiz me.');
+    fireEvent.click(screen.getByRole('button', { name: 'Specialists' }));
+    expect(question()).not.toBeNull();
+    expect(screen.getByLabelText('Instructions')).toHaveValue('Quiz me.');
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByLabelText('Instructions')).toBeNull();
+  });
+
+  it('asks before the phone back arrow leaves a half-typed assistant', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width: 519'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    await openPage('Your assistants');
+    fireEvent.click(await screen.findByRole('button', { name: 'New assistant' }));
+    type('Instructions', 'Quiz me.');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(question()).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.getByRole('button', { name: 'Specialists' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Instructions')).toBeNull();
   });
 });

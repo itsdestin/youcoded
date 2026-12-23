@@ -1299,7 +1299,7 @@
     "MarketplaceCard": 1
   },
   "renderer/components/marketplace/MarketplaceDetailOverlay.tsx": {
-    "MarketplaceDetailOverlay": 4
+    "MarketplaceDetailOverlay": 3
   },
   "renderer/components/marketplace/MarketplaceScreen.tsx": {
     "MarketplaceScreen": 2
@@ -1436,9 +1436,6 @@
   },
   "renderer/hooks/useSessionTasks.ts": {
     "writeInactive": 1
-  },
-  "renderer/hooks/useSpecialists.ts": {
-    "useDelegatedModels": 1
   },
   "renderer/hooks/useVoiceInput.ts": {
     "useVoiceInput": 3,

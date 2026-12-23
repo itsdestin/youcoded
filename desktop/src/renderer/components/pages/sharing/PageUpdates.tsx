@@ -46,7 +46,14 @@ function usePageHasUpdate(pageId: string): boolean {
 }
 
 /** The banner for the open page, its popup and what pressing each button does. Returns null when there is nothing to say. */
-export function PageUpdateBanner({ pageId, name, onKeepChanges }: { pageId: string; name: string; onKeepChanges: (message: string) => void }) {
+export function PageUpdateBanner(props: BannerProps) {
+  // WHY keyed: an open popup, a running press and its error belong to one page, never the next one shown.
+  return <Banner key={props.pageId} {...props} />;
+}
+
+type BannerProps = { pageId: string; name: string; onKeepChanges: (message: string) => void };
+
+function Banner({ pageId, name, onKeepChanges }: BannerProps) {
   const entry = useUpdateList().find((u) => u.pageId === pageId);
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -102,16 +109,19 @@ export function usePageBannerShown(pageId: string | null): boolean {
 // ── Keep my changes, in the page's chat ────────────────────────────────────
 /** Whether a keep-my-changes version is waiting for the person's answer (started in this run or before the app was closed). */
 export function useKeepPending(pageId: string | null, bump: number): [boolean, (v: boolean) => void] {
-  const [pending, setPending] = useState(false);
+  // WHY the answer carries its page: it must never show on the next page, and it must stay up while the same page is asked again.
+  const [waiting, setWaiting] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     const b = pageShareBridge();
-    if (!pageId || !b) { setPending(false); return; }
+    if (!pageId || !b) return;
     // benign: no answer means no controls; main's own refusal at the next press still protects the person's files
-    b.keepChanges(pageId, 'pending').then((a) => { if (live) setPending(a.ok && !!a.pending); }).catch(() => {});
+    b.keepChanges(pageId, 'pending').then((a) => { if (live) setWaiting(a.ok && !!a.pending ? pageId : null); }).catch(() => {});
     return () => { live = false; };
   }, [pageId, bump]);
-  return [pending, setPending];
+  // A press that finishes after another page is shown may only take down its own page's controls.
+  const setPending = useCallback((v: boolean) => setWaiting((cur) => (v ? pageId : cur === pageId ? null : cur)), [pageId]);
+  return [pageId !== null && waiting === pageId, setPending];
 }
 
 /** Keep this version / Put back, held above the chat's message box while an updated copy waits for an answer. */

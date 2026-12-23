@@ -64,6 +64,8 @@ export class OpenRouterHealth {
   private records: Record<string, StoredRecord> | null = null;
   // Counts key replacements/removals per ref so an in-flight check can tell its key is stale.
   private keyEpoch = new Map<string, number>();
+  /** The fingerprint each ref holds since it was last written; '' once removed. */
+  private current = new Map<string, string>();
   /** Checks of keys not yet saved, by fingerprint. */
   private pending = new Map<string, { health: ProviderHealth; at: number }>();
 
@@ -113,9 +115,11 @@ export class OpenRouterHealth {
     this.record(ref, key, { verdict, checkedAt: this.now() });
   }
 
-  /** Moves on each time the key is replaced or removed, so a late answer about the old one can be dropped. */
-  keyGeneration(ref: string): number {
-    return this.keyEpoch.get(ref) ?? 0;
+  /** True once another key was saved under this ref, or the key was removed: answers about `key` no longer
+   *  say anything. Saving the same key again is not a replacement. */
+  isReplaced(ref: string, key: string): boolean {
+    const now = this.current.get(ref);
+    return now !== undefined && now !== keyFingerprint(key);
   }
 
   /** On setKey: drop the old verdict, adopt a just-made check of the NEW key. */
@@ -123,6 +127,7 @@ export class OpenRouterHealth {
     // Tells an in-flight check of the old key to drop its result.
     this.keyEpoch.set(ref, (this.keyEpoch.get(ref) ?? 0) + 1);
     const fp = keyFingerprint(key);
+    this.current.set(ref, fp);
     const hit = this.pending.get(fp);
     this.pending.delete(fp);
     if (hit && this.now() - hit.at <= PENDING_TTL_MS) {
@@ -135,6 +140,7 @@ export class OpenRouterHealth {
 
   /** The key was removed. */
   clear(ref: string): void {
+    this.current.set(ref, '');
     this.keyEpoch.set(ref, (this.keyEpoch.get(ref) ?? 0) + 1); // as in adoptOrClear
     if (!(ref in this.load())) return;
     delete this.load()[ref];

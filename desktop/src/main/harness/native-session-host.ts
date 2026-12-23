@@ -50,7 +50,7 @@ import { DelegationLedger, type DelegationRecord } from './specialists/delegatio
 import { LinkedAgents } from '../acp/linked-agents';
 import { LinkedRuns } from '../acp/linked-run';
 import { LinkedOrphans, LINKED_GROUPS_DIR } from '../acp/linked-orphans';
-import { DelegatedModels, delegatedModelsView, type DelegatedTier } from './specialists/delegated-models';
+import { DelegatedModels, delegatedModelsView, automaticDelegatedModels, type DelegatedTier } from './specialists/delegated-models';
 import type { NativeHome } from '../native-home';
 import { PermissionModeStore, PlanReturnMemory, parseSavedMode, type SavedPermissionMode } from './permission-mode-store';
 import type { ReasoningFacts } from '../../shared/reasoning-types';
@@ -844,7 +844,8 @@ export class NativeSessionHost extends EventEmitter {
       decide: this.buildDecide(sessionId, cwd, preset.presetRules),
       // The mode is read at ask time: the Full Auto footer keys on it.
       // A plan ask carries the mode Approve goes back to, which its card names.
-      askUser: (req) => this.broker.ask({ ...req, permissionMode: req.toolName === 'ExitPlanMode' ? this.planReturn.returnTo(sessionId) : this.getPermissionMode(sessionId), chainsHonoured: getShell().label !== 'PowerShell' }),
+      askUser: (req) => this.broker.ask({ ...req, permissionMode: req.toolName === 'ExitPlanMode' ? this.planReturn.returnTo(sessionId) : this.getPermissionMode(sessionId), chainsHonoured: getShell().label !== 'PowerShell',
+        ...(req.toolName === 'Task' ? { automaticModels: automaticDelegatedModels(this.getBinding(sessionId)?.providerId) } : {}) }),
       plan: { active: () => this.getPermissionMode(sessionId) === 'plan', approve: () => this.approvePlan(sessionId) },
       // `specialists` is always present; the session itself decides whether the Task tool is attached.
       toolServices: {
@@ -1774,13 +1775,18 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // Refuse rather than queue: the instructions would land after work started without them.
-    if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
+    const busy = () => (entry.inFlight || entry.compacting ? 'turn-in-flight'
+      // Held after a failed reply: nothing is running, so there is no reply to wait for or stop.
+      : entry.queue.length > 0 ? (entry.queueHeld ? 'messages-waiting' : 'turn-in-flight') : null);
+    const before = busy();
+    if (before) return { ok: false, reason: before };
 
     // Finding the file yields; the chat may have closed or started a turn meanwhile.
     const changed = (): { ok: false; reason: string; detail?: string } | null => {
       if (this.live.get(sessionId) !== entry || entry.quiescing) return { ok: false, reason: 'not-live' };
       if (!this.entryReady(entry)) return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
-      return entry.inFlight || entry.compacting || entry.queue.length > 0 ? { ok: false, reason: 'turn-in-flight' } : null;
+      const reason = busy();
+      return reason ? { ok: false, reason } : null;
     };
     let loaded;
     try {

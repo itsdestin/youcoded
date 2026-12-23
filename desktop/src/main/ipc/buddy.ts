@@ -4,6 +4,7 @@
 //
 // All `desktopOnly`: the buddy has no Android or remote presence (a phone's shim refuses first). main.ts binds
 // the window manager and registry, ipc-handlers.ts the helper.
+import { bringForward } from '../live-window';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -30,6 +31,8 @@ interface BuddyDeps {
   /** Which windows are subscribed to a session's events (the buddy chat window follows a session without owning it). */
   windowRegistry: { subscribe(sessionId: string, windowId: number): void; unsubscribe(sessionId: string, windowId: number): void };
   getMainWindow(): BrowserWindow | null;
+  /** The window a chat lives in, when one does (a torn-off chat is not in the main window). */
+  ownerWindow?(sessionId: string): BrowserWindow | null;
   /** The Linux/KDE helper: what the settings popup and the consent gate read and change. */
   helper: {
     refresh(): Promise<{ needed: boolean; supported: boolean; installed: boolean; reason?: string; unanswered?: boolean }>;
@@ -61,6 +64,9 @@ async function sweepOldCaptures(dir: string): Promise<void> {
     }
   } catch { /* benign: folder unreadable; sweeping is best-effort */ }
 }
+
+// Taken before the buddy chat was ever opened: handed over when it first asks which chat it shows.
+let heldCapture: string | null = null;
 
 // No path: the buddy chat says the screenshot failed (the bar that asked has nowhere to say it).
 function captureFailed(): null {
@@ -113,7 +119,9 @@ async function captureDesktop(): Promise<string | null> {
     await fs.promises.writeFile(tmpPath, pngBuffer, { mode: 0o600 });
 
     // Only the buddy chat window auto-attaches it; never broadcast.
-    manager().chatWebContents()?.send(IPC.BUDDY_ATTACH_FILE, tmpPath);
+    const chat = manager().chatWebContents();
+    if (chat) chat.send(IPC.BUDDY_ATTACH_FILE, tmpPath);
+    else heldCapture = tmpPath;
     return tmpPath;
   } catch (err) {
     log('ERROR', 'Buddy', 'capture-desktop failed', { error: String(err) });
@@ -147,7 +155,15 @@ export const buddyChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.BUDDY_TOGGLE_CHAT, kind: 'handle', desktopOnly: true, handler: () => manager().toggleChat() }),
   defineChannel({ name: IPC.BUDDY_SET_SESSION, kind: 'handle', desktopOnly: true, handler: ({ sessionId }) => { manager().setViewedSession(sessionId); } }),
   defineChannel({ name: IPC.BUDDY_TOGGLE_CHAT_SIZE, kind: 'handle', desktopOnly: true, handler: () => manager().toggleChatSize() }),
-  defineChannel({ name: IPC.BUDDY_GET_VIEWED_SESSION, kind: 'handle', desktopOnly: true, handler: () => manager().getViewedSession() }),
+  defineChannel({
+    name: IPC.BUDDY_GET_VIEWED_SESSION, kind: 'handle', desktopOnly: true,
+    handler: () => {
+      // Only the chat asks this, and it listens for pictures first.
+      const chat = manager().chatWebContents();
+      if (heldCapture && chat) { chat.send(IPC.BUDDY_ATTACH_FILE, heldCapture); heldCapture = null; }
+      return manager().getViewedSession();
+    },
+  }),
   // One event per pointermove, so `on`. Not CSS app-region drag: on Windows the OS eats pointerup and click
   // never fires. Payload is window-local, since a renderer's screen coordinates are wrong on Wayland.
   defineChannel({ name: IPC.BUDDY_MOVE_MASCOT, kind: 'on', desktopOnly: true, handler: (target) => manager().moveMascotFromPointer(target.localDx, target.localDy) }),
@@ -162,25 +178,25 @@ export const buddyChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.BUDDY_OPEN_MAIN, kind: 'handle', desktopOnly: true,
     handler: (request) => {
-      const main = deps.getMainWindow?.();
+      const sid = manager().getViewedSession();
+      // Resuming and providers are the main window's; anything about the viewed chat goes to where it lives.
+      const own = !request?.resume && request?.show !== 'resume' && request?.show !== 'providers' && sid ? deps.ownerWindow?.(sid) : null;
+      const main = own && !own.isDestroyed() ? own : deps.getMainWindow?.();
       const win = main && !main.isDestroyed() ? main : null;
       if (!win) {
         if (request?.resume) throw new Error('Main window unavailable for handoff.');
         return;
       }
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
+      bringForward(win);
       // A handoff goes through main's read/draft flow (focusing the old writer would skip the freshness check).
       if (typeof request?.resume === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(request.resume)) {
         win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_RESUME', sessionId: request.resume });
         return;
       }
-      const sid = manager().getViewedSession();
       if (sid) win.webContents.send(IPC.SESSION_FOCUS_REQUEST, sid);
       // A buddy button whose screen only the main window has. Renderer input: only known screens get through.
       const show = request?.show;
-      if (show === 'resume' || show === 'providers' || show === 'model' || show === 'terminal') {
+      if (show === 'resume' || show === 'providers' || show === 'model' || show === 'terminal' || show === 'specialists' || show === 'agents') {
         win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_SHOW', show, keyBox: request?.keyBox === true, sessionId: sid });
       }
     },

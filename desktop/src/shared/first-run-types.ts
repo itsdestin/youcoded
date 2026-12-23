@@ -64,4 +64,6 @@ export interface SetupDownloadStatus {
   problem?: string;
   /** The model is downloaded; the runner is what failed. */
   runnerFailed?: boolean;
+  /** The running download, so the band can offer Pause. */
+  downloadId?: string;
 }
