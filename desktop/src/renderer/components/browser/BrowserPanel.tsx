@@ -866,7 +866,7 @@ function ChatBrowserPanel({ sessionId, chatHidden, canAsk = true }: {
         )}
       </div>
       {/* The short error line (FieldError), never grey text that reads as a hint. */}
-      {openError && openError !== state?.error && <div className="px-3 py-1.5"><FieldError as="p">{openError}</FieldError></div>}
+      {(state?.blocked || (openError && openError !== state?.error)) && <div className="px-3 py-1.5"><FieldError as="p">{state?.blocked || openError}</FieldError></div>}
       {state?.download && <DownloadNotice download={state.download} />}
       {info && !info.settings.explainerSeen && !explainerDismissed && (
         // The notice's button goes inside it through the shared box's actions.

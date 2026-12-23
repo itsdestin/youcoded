@@ -743,7 +743,7 @@ async function askUser(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserA
  *  metadata/link-local never. A tab no conversation owns yet gets no private
  *  address at all. Requests a page's scripts and images make are not covered
  *  (stated in the spec): only documents, which carry readable page text. */
-export async function navigationVerdict(env: RunnerEnv, sessionId: string | null, url: string): Promise<'allow' | 'block'> {
+export async function navigationVerdict(env: RunnerEnv, sessionId: string | null, url: string): Promise<'allow' | 'block' | 'block-home'> {
   if (!/^https?:/i.test(url)) {
     // An allow-list of non-web addresses: anything else would let file:, data: and browser pages load.
     if (/^(about:blank|about:srcdoc|blob:|chrome-error:)/i.test(url.trim())) return 'allow';
@@ -759,7 +759,8 @@ export async function navigationVerdict(env: RunnerEnv, sessionId: string | null
       ? `The browser stopped the page (or a part of it) from loading ${key}, a special network address that is never opened.`
       : `The browser stopped the page (or a part of it) from loading ${key}, an address on this computer or the home network. To open it, use BrowserNavigate with that address — the user will be asked.`);
   }
-  return 'block';
+  // Told apart so the panel can say why, and what to do, to a person who followed the link.
+  return cls === 'private' ? 'block-home' : 'block';
 }
 
 /** My Chrome only: the same check for one of the assistant's tabs, through CDP

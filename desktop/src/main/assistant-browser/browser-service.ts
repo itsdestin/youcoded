@@ -72,7 +72,7 @@ export interface BrowserServiceOptions {
   /** Decides whether a page or embedded page may load an address (home network /
    *  metadata, browser-tool-runners.ts navigationVerdict). `sessionId` is null for
    *  a tab no conversation owns yet. */
-  requestGuard?: (sessionId: string | null, url: string) => Promise<'allow' | 'block'>;
+  requestGuard?: (sessionId: string | null, url: string) => Promise<'allow' | 'block' | 'block-home'>;
   /** My Chrome only: guard one of the assistant's tabs (CDP, per tab — a
    *  browser-wide route there would also touch the person's own tabs). Awaited
    *  before the tab loads anything. */
@@ -134,6 +134,8 @@ interface SessionEntry {
   picker: PagePicker | null;
   /** The press opened the drop-down list, so its release is not the page's. */
   swallowUp: boolean;
+  /** Why this tab shows a blocked page, when the person went there. */
+  blocked: { page: Page; line: string } | null;
   prompt: BrowserPrompt | null;
   promptResolve: ((answer: PromptAnswer | 'cancelled' | 'timeout') => void) | null;
   completedHandoff?: { message: string; answer: 'done' | 'cant' };
@@ -232,7 +234,7 @@ export class BrowserService extends EventEmitter {
   private entry(sessionId: string): SessionEntry {
     let e = this.sessions.get(sessionId);
     if (!e) {
-      e = { pages: [], active: null, used: false, busy: 0, lastBy: 'assistant', download: null, dialog: null, picker: null, swallowUp: false, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
+      e = { pages: [], active: null, used: false, busy: 0, lastBy: 'assistant', download: null, dialog: null, picker: null, swallowUp: false, blocked: null, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
       this.sessions.set(sessionId, e);
     }
     return e;
@@ -258,6 +260,7 @@ export class BrowserService extends EventEmitter {
       tabs,
       prompt: e?.prompt ?? null,
       error: this.run === 'error' ? this.lastError : null,
+      blocked: e?.blocked && e.blocked.page === e.active ? e.blocked.line : null,
       used: e?.used ?? false,
       busy: (e?.busy ?? 0) > 0,
       downloadPercent: this.downloadPercent,
@@ -523,6 +526,12 @@ export class BrowserService extends EventEmitter {
       sid = (page && this.owner.get(page)) ?? this.recentActor();
       const verdict = await guard(sid, req.url()).catch(() => 'block' as const);
       if (verdict === 'allow') return route.continue().catch(() => undefined);
+      // The person followed a link there themselves: the blocked page alone gives no reason.
+      const e = sid ? this.sessions.get(sid) : undefined;
+      if (verdict === 'block-home' && sid && e && page && !e.busy && e.lastBy === 'person' && req.frame() === page.mainFrame()) {
+        e.blocked = { page, line: `That link goes to ${new URL(req.url()).host}, an address on this computer or your home network. Type it in the address box to open it.` };
+        this.emitState(sid);
+      }
       return route.abort('blockedbyclient').catch(() => undefined);
     });
   }
@@ -759,6 +768,8 @@ export class BrowserService extends EventEmitter {
       if (f !== page.mainFrame()) return;
       const e2 = this.sessions.get(sessionId);
       if (e2?.picker?.page === page) e2.picker = null;
+      // (The blocked page itself arrives as chrome-error: and keeps its line.)
+      if (e2?.blocked?.page === page && !page.url().startsWith('chrome-error:')) e2.blocked = null;
       setNav(page, { loading: true });
       this.emitState(sessionId);
       // An in-page address change fires with no load after it.

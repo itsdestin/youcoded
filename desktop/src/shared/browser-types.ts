@@ -44,6 +44,8 @@ export interface BrowserSessionState {
   prompt: BrowserPrompt | null;
   /** A plain, verified sentence when run === 'error'. */
   error: string | null;
+  /** Why the tab on screen was stopped from loading where the person sent it. */
+  blocked?: string | null;
   /** This conversation has used the browser since the app started. */
   used: boolean;
   /** The assistant is in the middle of a browser call. */

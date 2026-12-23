@@ -50,6 +50,7 @@ const PAGES: Record<string, string> = {
     <select id="m" multiple size="3" style="position:absolute;left:20px;top:80px;width:200px"><option>one</option><option>two</option></select>
     <iframe src="/frame-select" style="position:absolute;left:300px;top:100px;width:300px;height:200px;border:5px solid;padding:10px"></iframe></body>`,
   '/frame-select': `<!doctype html><body style="margin:0"><select id="f" style="position:absolute;left:10px;top:10px;width:150px;height:30px"><option>red</option><option>blue</option></select></body>`,
+  '/home-link': `<!doctype html><title>Links</title><body style="margin:0"><a href="http://127.0.0.1:9/" style="display:block;width:300px;height:60px">Router</a></body>`,
   '/keys': `<!doctype html><title>Keys</title><input type="checkbox" id="c" autofocus><input id="t" aria-label="Note">
     <script>window.keys=[];addEventListener('keydown',(e)=>keys.push(e.key))</script>`,
   '/slow': `<!doctype html><title>Slow</title><p id="x">waiting</p><script>setTimeout(()=>{document.getElementById('x').textContent='READY NOW'},800)</script>`,
@@ -588,6 +589,16 @@ describe('Browser, live', () => {
     await page.focus('#t');
     for (const text of ['A', '€', '漢', 'pasted words']) service.personInput('s-keys', { type: 'text', text });
     await vi.waitFor(async () => expect(await page.inputValue('#t')).toBe('A€漢pasted words'));
+  }, 60_000);
+
+  live()('a person who follows a link to a home address is told why it was stopped', async () => {
+    await openForPerson(env, 's-home', `${base}/home-link`);
+    const page = (await service.activePage('s-home', false))!;
+    await page.waitForLoadState('load');
+    service.personInput('s-home', { type: 'click', x: 40, y: 30, clickCount: 1, button: 'left' });
+    await vi.waitFor(() => expect(service.state('s-home').blocked).toBe('That link goes to 127.0.0.1:9, an address on this computer or your home network. Type it in the address box to open it.'));
+    await openForPerson(env, 's-home', `${base}/home-link`);
+    await vi.waitFor(() => expect(service.state('s-home').blocked).toBeNull());
   }, 60_000);
 
   live()('invalid input is a clear error, never a crash', async () => {

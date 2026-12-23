@@ -803,3 +803,12 @@ describe('switching chats', () => {
     expect(box()).toHaveValue('');
   });
 });
+
+describe('a link the browser would not follow', () => {
+  it('says why in the panel\'s error line', () => {
+    installBrowserBridge();
+    setBrowserState(browserState({ blocked: 'That link goes to 192.168.1.1, an address on this computer or your home network. Type it in the address box to open it.' }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText(/192\.168\.1\.1/)).toBeInTheDocument();
+  });
+});
