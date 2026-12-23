@@ -208,6 +208,9 @@ function skillLabel(id: string): string {
   return id.includes(':') ? id.slice(id.lastIndexOf(':') + 1) : id;
 }
 
+/** Messages a person is still waiting on; held ones do not keep the chat busy. */
+const hasUnheld = (entry: { queue: ReadonlyArray<{ held?: boolean }> }): boolean => entry.queue.some((q) => !q.held);
+
 export class NativeSessionHost extends EventEmitter {
   private live = new Map<string, LiveEntry>();
   // modelId to the sessions using it; when a set empties the engine frees the model at once.
@@ -382,8 +385,6 @@ export class NativeSessionHost extends EventEmitter {
     this.saveHeld(sessionId, entry);
     this.announceQueue(sessionId);
   }
-  /** Messages a person is still waiting on; held ones do not keep the chat busy. */
-  private hasWaiting(entry: LiveEntry): boolean { return entry.queue.some((q) => !q.held); }
   private restoreHeld(sessionId: string, entry: LiveEntry): void {
     void this.heldStore?.load(sessionId).then((rows) => {
       const back = rows.filter((r) => !entry.queue.some((q) => q.id === r.id)).map((r) => ({ ...r, ready: true, held: true }));
@@ -1535,7 +1536,7 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down: nothing may append after the flush.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // A refused request must not publish start/end, which would cancel the real one on other screens.
-    if (entry.inFlight || entry.compacting || this.hasWaiting(entry)) return { ok: false, reason: 'turn-in-flight' };
+    if (entry.inFlight || entry.compacting || hasUnheld(entry)) return { ok: false, reason: 'turn-in-flight' };
     // Claimed before any await, so a simultaneous send is refused.
     entry.compacting = true;
     // So quiesce() can wait for a summary like a turn.
@@ -1574,7 +1575,7 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // A summary owns the history.
-    if (entry.inFlight || entry.compacting || this.hasWaiting(entry)) return { ok: false, reason: 'turn-in-flight' };
+    if (entry.inFlight || entry.compacting || hasUnheld(entry)) return { ok: false, reason: 'turn-in-flight' };
     const result = entry.session.clearHistory();
     if (result.ok) this.history.publish(sessionId, entry, 'clear');
     return result;
@@ -1589,7 +1590,7 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // Refuse rather than queue: the instructions would land after work started without them.
-    if (entry.inFlight || entry.compacting || this.hasWaiting(entry)) return { ok: false, reason: 'turn-in-flight' };
+    if (entry.inFlight || entry.compacting || hasUnheld(entry)) return { ok: false, reason: 'turn-in-flight' };
 
     let loaded;
     try {
@@ -1598,7 +1599,7 @@ export class NativeSessionHost extends EventEmitter {
       // Discovery yields; the chat may have closed.
       if (this.live.get(sessionId) !== entry || entry.quiescing) return { ok: false, reason: 'not-live' };
       if (!this.entryReady(entry)) return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
-      if (entry.inFlight || entry.compacting || this.hasWaiting(entry)) return { ok: false, reason: 'turn-in-flight' };
+      if (entry.inFlight || entry.compacting || hasUnheld(entry)) return { ok: false, reason: 'turn-in-flight' };
       loaded = catalog.load(skill);
     } catch (err: any) {
       // Usually a Claude Code command or a skill not installed, so a coded refusal.
@@ -1857,7 +1858,7 @@ export class NativeSessionHost extends EventEmitter {
     const entry = this.live.get(sessionId);
     if (!entry) return false;
     // A summary counts as busy.
-    return !entry.inFlight && !entry.compacting && !this.hasWaiting(entry);
+    return !entry.inFlight && !entry.compacting && !hasUnheld(entry);
   }
 
   /** Waits for pending appends. */

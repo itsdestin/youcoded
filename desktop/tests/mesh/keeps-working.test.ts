@@ -85,20 +85,31 @@ describe('a device that is out of the Mesh uses its own chats as if it had none'
 
 describe('first pairing with an old chat both devices already had', () => {
   for (const [name, mine, theirs] of [['identical', 2, 2], ['B holds less', 2, 1], ['B holds more', 1, 2]] as const) {
-    it(`${name}: a chat open on either device is never muted while the copies are compared`, async () => {
+    it(`${name}: a chat open on both devices is not muted while the copies are compared; then exactly one asks "Continue here?"`, async () => {
       W = serviceWorld(['A', 'B']);
       const A = await W.boot('A', { chatInUse: () => true }); const B = await W.boot('B', { chatInUse: () => true });
       const all = [...done(1), ...done(2)];
       fs.writeFileSync(fileOf(A), Buffer.concat(all.slice(0, mine * 3)));
       fs.writeFileSync(fileOf(B), Buffer.concat(all.slice(0, theirs * 3)));
       await A.svc.createSet(); await B.svc.createSet();
-      const muted: string[] = [];
-      const look = () => { for (const d of [A, B]) { const h = d.svc.sendHeld(CHAT); if (h !== null) muted.push(`${d.name}:${h}`); } };
+      const early: string[] = []; let muted: string[] = [];
+      const look = async () => {
+        muted = [];
+        for (const d of [A, B]) {
+          const h = d.svc.sendHeld(CHAT);
+          if (h === null) continue;
+          muted.push(`${d.name}:${h}`);
+          const dec = await (d.svc as unknown as { hostChange: { decision(c: string): Promise<{ main: string; versions: Record<string, { host: unknown }> }> } }).hostChange.decision(CHAT);
+          if (typeof dec.versions[dec.main]?.host !== 'string') early.push(d.name);
+        }
+        expect(muted.length, 'both muted').toBeLessThan(2);
+      };
       await W.pair('A', 'B');
-      await W.until(() => { look(); return [A, B].every((d) => d.svc.status().rosterCount >= 3); }, 'known', 90_000);
+      await W.until(() => [A, B].every((d) => d.svc.status().rosterCount >= 3), 'known', 90_000);
       await A.svc.chatFeedPoke(); await B.svc.chatFeedPoke();
-      for (let i = 0; i < 200; i++) { await W.elapse(500, 500); look(); }
-      expect([...new Set(muted)]).toEqual([]);
+      for (let i = 0; i < 200; i++) { await W.elapse(500, 500); await look(); }
+      expect(early, 'muted before it was settled').toEqual([]);
+      expect(muted).toEqual([expect.stringMatching(/^[AB]:$/)]);
     }, 180_000);
   }
 });
