@@ -546,7 +546,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
               <SettingRow
                 variant="item"
                 title="Engine build"
-                description={status.cacheDir}
+                // A long folder path has no spaces to wrap at.
+                description={<span className="break-all">{status.cacheDir}</span>}
                 value={`${status.installedVersion ?? '—'} · ${BACKEND_WORDS[status.backend ?? ''] ?? status.backend ?? ''}`}
               />
             </div>

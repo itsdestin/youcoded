@@ -37,6 +37,7 @@ import { SkillProvider } from '../src/renderer/state/skill-context';
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
 import { REVEAL_CHUNK } from '../src/renderer/hooks/use-chunked-reveal';
 import { NARROW_VIEWPORT_QUERY } from '../src/renderer/hooks/use-narrow-viewport';
+import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { SkillEntry } from '../src/shared/types';
 import { hideMaker, resetHiddenMakersForTests } from '../src/renderer/state/hidden-makers';
 // WHY ArtifactProvider: the screen's band (ScreenBand, decisions "Full-screen titles") holds the
@@ -164,6 +165,36 @@ describe('MarketplaceScreen', () => {
       await act(async () => { fireEvent.click(getByRole('button', { name: 'Show items from T again' })); });
       expect(cards(container)).toBeGreaterThan(0);
     } finally { resetHiddenMakersForTests(); }
+  });
+
+  // "16 more" once counted coding items that stay behind "Show everything" and added only 10.
+  it('promises on Include coding exactly as many results as pressing it adds', async () => {
+    const coding = (i: number, listed: boolean) => ({ ...entries[0], id: `code-${i}`, displayName: `Code ${i}`, audience: 'developer',
+      description: listed ? 'A description long enough to clear the bar for browsing.' : 'short' });
+    (window as any).claude.skills.listMarketplace.mockResolvedValue([...entries.slice(0, 3), coding(0, true), coding(1, true), coding(2, false)]);
+    await renderScreen();
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: /^Plugins/ })); });
+    expect(screen.getByText('3 results')).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Include coding (2 more)' })); });
+    expect(screen.getByText('5 results')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show everything (1 more)' })).toBeTruthy();
+  });
+
+  // Its only coding matches are below the bar: no number to promise, but still a way to them.
+  it('keeps Include coding, without a number, when every hidden coding item is below the bar', async () => {
+    (window as any).claude.skills.listMarketplace.mockResolvedValue([...entries.slice(0, 3),
+      { ...entries[0], id: 'code-0', displayName: 'Code 0', audience: 'developer', description: 'short' }]);
+    await renderScreen();
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: /^Plugins/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Include coding' })); });
+    expect(screen.getByRole('button', { name: 'Show everything (1 more)' })).toBeTruthy();
+  });
+
+  it('points a search for the Codex program to Other agents', async () => {
+    (window as any).claude.capabilities = DESKTOP_WINDOW_CAPABILITIES;
+    const { getByRole, getByText } = await renderScreen();
+    await act(async () => { fireEvent.change(getByRole('textbox'), { target: { value: 'Codex' } }); });
+    expect(getByText('Looking for the Codex program? Your assistant can hand it tasks.')).toBeTruthy();
   });
 
   // Built-in themes alone are not a catalog: "All 6 / Themes 6" above an empty page is a count of nothing.

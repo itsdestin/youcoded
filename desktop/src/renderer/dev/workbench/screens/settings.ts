@@ -141,6 +141,9 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // Scrolls first: the backup warning pushes the folder rows below the fold at 1440×900.
   { ...settings('settings/assistant/permissions#folder-open-hover', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 3 }, 'youcoded /home/destin/youcoded-dev/youcoded 7 ▸', { do: 'hover', target: { role: 'button', label: 'youcoded /home/destin/youcoded-dev/youcoded 7 ▾' } }] },
   { ...settings('settings/assistant/permissions#never-ask-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 2 }, 'Look-only commands Used in Ask first and Auto edit. Checking things ne'] },
+  // Full auto's automatic check switch, under the modes card.
+  { ...settings('settings/assistant/permissions#auto-check', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }] },
+  { ...settings('settings/assistant/permissions#auto-check-on', 'dialog', 'fold'), params: { autoCheck: '1' }, open: [{ do: 'scroll', dir: 'down', times: 1 }] },
   settings('settings/assistant/permissions/skip-confirm', 'dialog'),
   settings('settings/assistant/specialists', 'dialog'),
   // Other agents sit under the specialists, so each of these scrolls down to them. It opens by itself once an agent is found.

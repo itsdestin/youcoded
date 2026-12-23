@@ -7,10 +7,10 @@ export const KNOWN_LINKED_AGENTS = [
   { id: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'] },
   { id: 'hermes', name: 'Hermes', command: 'hermes', args: ['acp'] },
   { id: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
-  { id: 'codex', name: 'Codex', command: 'codex-acp', args: [], adds: { to: 'codex', from: 'https://github.com/agentclientprotocol/codex-acp' } },
-  { id: 'pi', name: 'Pi', command: 'pi-acp', args: [], adds: { to: 'pi', from: 'https://github.com/svkozak/pi-acp' } },
-// `adds`: the command is a separate connector for the program `to`, got `from` that page.
-] as const satisfies ReadonlyArray<{ id: string; name: string; command: string; args: readonly string[]; adds?: { to: string; from: string } }>;
+  { id: 'codex', name: 'Codex', command: 'codex-acp', args: [], adds: { to: 'codex', install: 'npm install -g @agentclientprotocol/codex-acp' } },
+  { id: 'pi', name: 'Pi', command: 'pi-acp', args: [], adds: { to: 'pi', install: 'npm install -g pi-acp' } },
+// `adds`: the command is a separate connector for the program `to`; `install` is the line its README gives.
+] as const satisfies ReadonlyArray<{ id: string; name: string; command: string; args: readonly string[]; adds?: { to: string; install: string } }>;
 
 /** A built-in's id is short; an added command's id IS the name the person gave it. */
 export function linkedAgentName(id: string): string {
@@ -27,8 +27,8 @@ export interface LinkedAgentView {
   custom: boolean;
   /** False = an added command whose program is not on this computer now, or a program missing its connector. */
   found: boolean;
-  /** The program is here but its connector is not: what to get, and where. */
-  needs?: { piece: string; url: string };
+  /** The program is here but its connector is not: what to get, and the command that gets it. */
+  needs?: { piece: string; install: string };
 }
 export type LinkedAgentsWriteResult = { ok: true; agents: LinkedAgentView[] } | { ok: false; error: string };
 

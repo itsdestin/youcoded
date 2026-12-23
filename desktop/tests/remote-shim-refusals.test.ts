@@ -66,6 +66,7 @@ describe('remote-shim — rejecting failures', () => {
     const nativeEntries = read('../src/main/ipc/native.ts');
     for (const [c, constant] of [['native:get-step-guard', 'NATIVE_GET_STEP_GUARD'], ['native:set-step-guard', 'NATIVE_SET_STEP_GUARD'],
       ['native:get-spend-pause', 'NATIVE_GET_SPEND_PAUSE'], ['native:set-spend-pause', 'NATIVE_SET_SPEND_PAUSE'],
+      ['native:get-auto-check', 'NATIVE_GET_AUTO_CHECK'], ['native:set-auto-check', 'NATIVE_SET_AUTO_CHECK'],
       ['native:get-context-preferences', 'NATIVE_GET_CONTEXT_PREFERENCES'], ['native:set-context-preferences', 'NATIVE_SET_CONTEXT_PREFERENCES']])
       if (nativeEntries.includes(`IPC.${constant}`)) out.add(c);
     // Engine and model-manager channels: a throwing table handler answers { ok:false, error } with the
@@ -131,9 +132,11 @@ describe('remote-shim — rejecting failures', () => {
         'models:set-download-folder',
         'models:set-settings',
         'models:settings',
+        'native:get-auto-check',
         'native:get-context-preferences',
         'native:get-spend-pause',
         'native:get-step-guard',
+        'native:set-auto-check',
         'native:set-context-preferences',
         'native:set-spend-pause',
         'native:set-step-guard',

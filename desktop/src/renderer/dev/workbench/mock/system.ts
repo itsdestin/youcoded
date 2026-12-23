@@ -182,7 +182,7 @@ export function createSystemMocks(ctx: MockContext) {
     localDownload: async () => (localDownloadPin === 'downloading'
       ? { state: 'downloading', modelLabel: 'Qwen3.5 9B', percent: 42, minutesLeft: 6, downloadId: 'wb-dl', modelId: 'wb-setup' }
       : localDownloadPin === 'stopped'
-        ? { state: 'stopped', modelLabel: 'Qwen3.5 9B', percent: 42, minutesLeft: null }
+        ? { state: 'stopped', modelLabel: 'Qwen3.5 9B', percent: 42, minutesLeft: null, problem: 'The download is paused.', modelId: 'wb-setup' }
         : null),
     resumeLocalDownload: async () => true,
     continueWithoutGit: async () => {},

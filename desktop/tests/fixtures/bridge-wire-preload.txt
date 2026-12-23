@@ -672,6 +672,7 @@ native.compact#2 | invoke native:compact {"sessionId":{"sessionId":"s","id":"i",
 native.continueTurn#0 | invoke native:continue-turn {"sessionId":"<undefined>"} | = | = | =
 native.continueTurn#1 | invoke native:continue-turn {"sessionId":"s0"} | = | = | =
 native.continueTurn#2 | invoke native:continue-turn {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+native.getAutoCheck | invoke native:get-auto-check  | = | = | =
 native.getContextPreferences | invoke native:get-context-preferences  | = | = | =
 native.getPermissionMode#0 | invoke native:get-permission-mode {"sessionId":"<undefined>"} | = | = | =
 native.getPermissionMode#1 | invoke native:get-permission-mode {"sessionId":"s0"} | = | = | =
@@ -706,6 +707,9 @@ native.sessionContextText#0 | invoke native:session-context-text {"sessionId":"<
 native.sessionContextText#1 | invoke native:session-context-text {"sessionId":"s0","kind":"s1","id":"s2"} | = | = | =
 native.sessionContextText#2 | invoke native:session-context-text {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"kind":{"raw":true},"id":3} | = | = | =
 native.sessionsList | invoke native:sessions-list  | = | = | =
+native.setAutoCheck#0 | invoke native:set-auto-check {"value":"<undefined>"} | = | = | =
+native.setAutoCheck#1 | invoke native:set-auto-check {"value":"s0"} | = | = | =
+native.setAutoCheck#2 | invoke native:set-auto-check {"value":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 native.setBinding#0 | invoke native:set-binding {"sessionId":"<undefined>","binding":"<undefined>"} | = | = | =
 native.setBinding#1 | invoke native:set-binding {"sessionId":"s0","binding":"s1"} | = | = | =
 native.setBinding#2 | invoke native:set-binding {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"binding":{"raw":true}} | = | = | =

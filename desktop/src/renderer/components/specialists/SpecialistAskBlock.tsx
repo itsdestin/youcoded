@@ -92,6 +92,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
       // An outside agent's step is never remembered: one Yes, one step.
       suppressAlwaysAllow={segment.external === true || !!segment.floorStop || segment.toolName === 'AgentStep'}
       floorStop={segment.floorStop}
+      checkNote={segment.checkNote}
       onResponded={onResponded}
       onFailed={onFailed}
       bare={compact}

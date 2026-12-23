@@ -156,6 +156,7 @@ import { deferredScreen } from './components/deferred-screen';
 import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
 import FloatingNotices from './components/FloatingNotices';
+import { ThemePreviewBar } from './components/ThemePreviewBar';
 import HostFilePicker from './components/HostFilePicker';
 import { showRoutineToast, showNeedsYou, closeNeedsYou } from './state/floating-notices';
 import { plainMessage, withReason } from './utils/ipc-error';
@@ -178,7 +179,7 @@ import { forgetNativeStartup } from './state/native-startup-store';
 
 /** Remote access batch 2: where a phone's copy of the conversation stands. */
 type ConversationStatus = 'reconnecting' | 'restoring' | 'incomplete' | 'complete';
-import { ThemeProvider } from './state/theme-context';
+import { ThemeProvider, noteThemeBuild } from './state/theme-context';
 import { SkillProvider } from './state/skill-context';
 import { AccountProvider } from './state/account-context';
 import HandlePrompt from './components/HandlePrompt';
@@ -1152,11 +1153,14 @@ function AppInner() {
     onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStore.getState().get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
   }), [getUsageSnapshot, handleModelSwitchCommand]);
   // One way to run a slash command from outside the message box (drawer, skill, Settings). True = consumed here.
-  const runSlash = (sid: string, raw: string): boolean => runSlashResult(sid, dispatchSlashCommand({
-    raw, sessionId: sid, view: viewModes.get(sid) || 'chat', files: [], dispatch, timeline: [], callbacks: slashCallbacks,
-    // Native /clear is durable-first — see deferUiEffectsToRuntime.
-    deferUiEffectsToRuntime: registry.find(sid)?.provider === 'native',
-  }));
+  const runSlash = (sid: string, raw: string): boolean => {
+    noteThemeBuild(raw);
+    return runSlashResult(sid, dispatchSlashCommand({
+      raw, sessionId: sid, view: viewModes.get(sid) || 'chat', files: [], dispatch, timeline: [], callbacks: slashCallbacks,
+      // Native /clear is durable-first — see deferUiEffectsToRuntime.
+      deferUiEffectsToRuntime: registry.find(sid)?.provider === 'native',
+    }));
+  };
 
   const handleSelectCommand = useCallback(
     (entry: CommandEntry) => {
@@ -1432,7 +1436,7 @@ function AppInner() {
 
   const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string): Promise<StartAnswer> => {
     const epoch = sessionEpochRef.current;
-    markKeyboardStartOrClose(openSessionIdRef.current);
+    const stayedHere = markKeyboardStartOrClose(openSessionIdRef.current);
     // Use the explicitly chosen model; fall back to the current session's model.
     // realModelAlias guards against sending the literal 'unknown' sentinel to CC.
     // WHY no fallback for Antigravity: the open tab's model is a Claude alias or a native id; agy's model is its own id, and none means agy's default.
@@ -1462,6 +1466,7 @@ function AppInner() {
         initialInput,
       }));
     } catch (err: any) {
+      stayedHere();
       if (epoch !== sessionEpochRef.current) return;
       // Never a silent return to the empty screen.
       setStartingSession(false);
@@ -1480,8 +1485,9 @@ function AppInner() {
       }
       return;
     }
-    if (epoch !== sessionEpochRef.current) return;
+    if (epoch !== sessionEpochRef.current) { stayedHere(); return; }
     if (info?.id) adoptCreatedSession(info);
+    else stayedHere();
     setStartingSession(false);
     // WHY patch from the reply: session:created runs before nativeHost.resume
     // resolves the header-derived harnessId, so a resumed pill's announcement
@@ -1492,6 +1498,7 @@ function AppInner() {
     // Launch-in-new-window: hand the freshly-created session off to a peer
     // window via the same ownership-transfer path used by drag-detach.
     if (launchInNewWindow && info?.id) {
+      stayedHere();
       window.claude?.detach?.openDetached?.({ sessionId: info.id });
     }
   }, [currentModel]);
@@ -2540,7 +2547,8 @@ function AppInner() {
                   {sharedNote}
                   <NewSessionFields
                     form={welcomeForm}
-                    includeTerminal
+                    // A newcomer with no assistant yet must not be able to start a blank command window instead.
+                    includeTerminal={!firstTimeWelcome}
                     onManageProjects={() => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' })}
                     onManageModels={openModelSettings}
                   />
@@ -2916,6 +2924,7 @@ function AppInner() {
       )}
       <StartupNotices />
       <FloatingNotices />
+      <ThemePreviewBar />
       <HostFilePicker />
       {/* "Report bug" on a model switch that failed twice (memoWhileClosed would be overkill: it renders nothing while closed). */}
       {modelReportOpen && <BugReportPopup open onClose={() => setModelReportOpen(false)} context={{ surface: 'Model switch' }} />}

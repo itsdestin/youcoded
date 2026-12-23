@@ -292,6 +292,9 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.NATIVE_SET_STEP_GUARD, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.update(value) : null }),
   defineChannel({ name: IPC.NATIVE_GET_SPEND_PAUSE, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.readSpendPause() : null }),
   defineChannel({ name: IPC.NATIVE_SET_SPEND_PAUSE, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.updateSpendPause(value) : null }),
+  defineChannel({ name: IPC.NATIVE_GET_AUTO_CHECK, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.readAutoCheck() : null }),
+  // Only a literal true switches the check on: a garbled value from another build leaves it off.
+  defineChannel({ name: IPC.NATIVE_SET_AUTO_CHECK, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.updateAutoCheck(value === true) : null }),
 
   defineChannel({ name: IPC.NATIVE_SESSIONS_LIST, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.nativeHost.listAsync() : [] }),
   defineChannel({ name: IPC.NATIVE_KILL_SHELL, kind: 'handle', handler: ({ sessionId, shellId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.killShell(sessionId, shellId) : { ok: false as const, reason: 'not-live' } }),

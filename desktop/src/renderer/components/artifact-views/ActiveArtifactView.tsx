@@ -41,7 +41,7 @@ import { draftKey, stashDraft, takeDraft, clearDraft, settleDraft, rememberDraft
 import { ScreenMark } from '../../shoot-mode';
 import { isOfficeEditable } from '../office/office-files';
 import { useOfficeAvailable } from '../office/office-availability';
-import { flushOffice } from '../office/office-store';
+import { flushOffice, useSaveState } from '../office/office-store';
 import { holdUnsavedEditor } from '../../state/unsaved-editors';
 import { formatBytes } from '../../../shared/format-bytes';
 // Office files edit in the Office editor; lazy, so its code loads only on Edit.
@@ -202,7 +202,8 @@ export interface ActiveArtifactViewProps {
   sessionId: string;
   onContentChange: (content: string | null) => void;
   // Fires whenever editability / edit-mode changes so the host header can update.
-  onEditStateChange?: (s: { isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean }) => void;
+  /** `banner`: a bar floats over the bottom of the file, so the host lifts its own floating buttons. */
+  onEditStateChange?: (s: { isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean; banner?: boolean }) => void;
   /** Fires when the Comments button's state changes; the host draws the
    *  button (and the floating actions, unless commentsActionsInPane). */
   onCommentsStateChange?: (s: CommentsHeaderState) => void;
@@ -625,6 +626,22 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       }, (e: unknown) => { if (scope.active) announceFailed('load the whole file', e); });
   }, [projectRoot, artifact.id, onDiskRead, fileKey]);
 
+  // Office saves a hand edit by itself, so the file's list is told here or the line under it still reads "viewed".
+  // Once at the first save and once on leaving, not at every autosave.
+  const officeSavedAt = useSaveState(absolutePath).savedAt;
+  const officeRecorded = useRef<{ path: string; at?: string; first: boolean }>({ path: absolutePath, at: officeSavedAt, first: true });
+  useEffect(() => {
+    const seen = officeRecorded.current;
+    if (seen.path !== absolutePath) { officeRecorded.current = { path: absolutePath, at: officeSavedAt, first: true }; return; }
+    if (!officeSavedAt || officeSavedAt === seen.at || (editing && !seen.first) || artifact.discovered) return;
+    officeRecorded.current = { path: absolutePath, at: officeSavedAt, first: !editing };
+    Promise.resolve(window.claude.artifacts?.appendVersion?.(projectRoot, sessionId, {
+      path: artifact.path, kind: artifact.kind, absolutePath: artifact.absolutePath, type: 'edit', author: 'user',
+    }))
+      .then(() => onRestored?.())
+      .catch((e: unknown) => console.warn('[artifacts] saved, but the file history could not be updated:', e));
+  }, [officeSavedAt, editing, absolutePath]);
+
   const dispatch = useArtifactDispatchOptional();
   const drawerExpanded = useArtifactSelectorOptional((s) => s.drawerExpanded);
   // Expose edit control to the host header (SessionDrawer).
@@ -666,14 +683,6 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     const release = holdUnsavedEditor({ name: artifact.path.split(/[\\/]/).pop() || artifact.path, save: () => saveRef.current(), discard: () => cancelRef.current() });
     return () => { window.removeEventListener('beforeunload', handler); release(); };
   }, [dirty]);
-
-  // Tells the host header so it can swap pencil and save/cancel.
-  // Text files only. A PDF the assistant remade has a copy, offered only once the file is gone. Office files have their own history, and during
-  // an edit a restore would fight the draft.
-  const textFile = !office && !rendersFromBytesOnly(artifact.path) && !contentInfo?.binary;
-  useEffect(() => {
-    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && canSeeVersions() });
-  }, [isEditable, editing, office, textFile, onEditStateChange]);
 
   // Read mode routes by file type (heavy viewers are lazy). Edit mode always routes to an
   // editor: most read viewers have no edit UI.
@@ -805,19 +814,27 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // The partial-file bar takes the same spot and already means no editing.
   const showOlderEncodingNote = !editing && !showPartialBanner && contentInfo?.olderEncoding === true
     && isTextContentViewer(ViewerComponent);
+  // Tells the host header so it can swap pencil and save/cancel.
+  // Text files only. A PDF the assistant remade has a copy, offered only once the file is gone. Office files have their own history, and during
+  // an edit a restore would fight the draft.
+  const textFile = !office && !rendersFromBytesOnly(artifact.path) && !contentInfo?.binary;
+  useEffect(() => {
+    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && canSeeVersions(), banner: showPartialBanner || showOlderEncodingNote });
+  }, [isEditable, editing, office, textFile, showPartialBanner, showOlderEncodingNote, onEditStateChange]);
+
   // A missing file offers its earlier versions only when there is one to bring back.
   const [canRecreate, setCanRecreate] = useState(false);
   const missing = !editing && readState.phase === 'missing';
   useEffect(() => {
     setCanRecreate(false);
-    if (!missing || office || !canSeeVersions()) return;
+    if (!missing || !canSeeVersions()) return;
     let current = true;
     Promise.resolve(window.claude.artifacts?.versions?.(projectRoot, artifact.id))
       .then((r) => { if (current && r?.ok) setCanRecreate(r.versions.some((v) => !v.tooLarge)); })
       // benign: without the list the pane still says the file is gone, and the header button still opens it.
       .catch(() => {});
     return () => { current = false; };
-  }, [missing, office, projectRoot, artifact.id]);
+  }, [missing, projectRoot, artifact.id]);
   const versionsDialog = (
     <FileVersionsDialog
       open={versionsOpen}
@@ -844,8 +861,12 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (onRetryRead) {
       return (
         <div className="p-4">
-          <ErrorState message="This file is no longer on disk." onRetry={onRetryRead}
-            moreActions={canRecreate ? [{ label: 'Earlier versions', onClick: () => setVersionsOpen(true) }] : undefined} />
+          {/* With a copy to bring back, Try again could not help. */}
+          {canRecreate
+            ? <Callout tone="danger" role="alert" actions={<Button size="sm" variant="primary" onClick={() => setVersionsOpen(true)}>Earlier versions</Button>}>
+                This file is no longer on disk.
+              </Callout>
+            : <ErrorState message="This file is no longer on disk." onRetry={onRetryRead} />}
           {versionsDialog}
         </div>
       );

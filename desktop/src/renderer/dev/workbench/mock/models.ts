@@ -203,7 +203,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
           modelBytes, contextBytes: 1_744_830_464, contextLength: ctx,
           ...(vision ? { visionBytes: vision } : {}),
           // Main attaches this to every non-fits verdict.
-          ...(fit === 'fits' ? {} : { advice: "Lower this model's context length in its Settings to shrink this." }),
+          ...(fit === 'fits' ? {} : { advice: "To use less memory, lower Context length (how much of a chat it remembers) in this model's Settings." }),
           // A 32 GB laptop with an 8 GB card; `why` mirrors main's wording per tier.
           memory: {
             needBytes: modelBytes + (vision ?? 0) + 1_744_830_464 + 536_870_912,

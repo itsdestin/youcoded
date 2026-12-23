@@ -184,7 +184,7 @@ describe('a chat with your own assistant', () => {
     await expect.poll(() => seen.results.length, { timeout: 10_000 }).toBeGreaterThan(1);
     expect(seen.tools[0]).toEqual(expect.arrayContaining(['Read', 'Grep', 'AskUserQuestion']));
     for (const off of ['Bash', 'Write', 'Edit', 'WebFetch', 'WebSearch']) expect(seen.tools[0]).not.toContain(off);
-    expect(seen.results[1]).toContain('Unknown tool Bash');
+    expect(seen.results[1]).toContain('The Bash tool is switched off for this assistant');
     expect(fs.existsSync(path.join(cwd, 'made-by-bash'))).toBe(false);
     expect(seen.system[0]).toContain('Only ever answer in French.');
     expect(seen.system[0]).toContain('Switched off for this assistant: change files, run commands');

@@ -329,7 +329,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // WHY automations count: a phone shows either the list or the welcome card, and the list is the only way to
   // Automations, so someone with automations but no pages of their own gets the list.
   const automationJobs = useAutomations().jobs;
-  const listOnTop = phoneLayout && asideShown && (!emptyPages || automationJobs.length > 0) && (pageId === null || phoneListOpen);
+  // With nothing of their own the welcome card comes first; the list (Office, Automations) is behind the band's button.
+  const welcomeFirst = emptyPages && automationJobs.length === 0;
+  const [listAsked, setListAsked] = useState(false);
+  useEffect(() => { setListAsked(false); }, [open, pageId]);
+  const listOnTop = phoneLayout && asideShown && (welcomeFirst ? listAsked : pageId === null || phoneListOpen);
   const phoneSlide = listOnTop || !asideShown ? 'translateX(0)' : 'translateX(calc(-100% - var(--frame-edge, 10px)))';
   const frameRef = useRef<HTMLIFrameElement>(null);
   // The frame that said it listens for the refresh button.
@@ -884,11 +888,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         active={pageFocus ? null : 'pages'}
         onBack={backToChat}
         // The phone's list ↔ page switch lives in the band so it never covers page content.
-        extra={phoneLayout && asideShown && pageId !== null ? (
+        extra={phoneLayout && asideShown && (pageId !== null || welcomeFirst) ? (
           <div className="bg-inset rounded-md p-0.5">
             <Tooltip text={listOnTop ? 'Show the page' : 'Show the page list'} placement="bottom">
               <button type="button" aria-label={listOnTop ? 'Show the page' : 'Show the page list'} aria-pressed={listOnTop}
-                onClick={() => setPhoneListOpen(!listOnTop)}
+                onClick={() => { setPhoneListOpen(!listOnTop); setListAsked(!listOnTop); }}
                 className={`px-2 py-1 rounded-[var(--radius-toggle)] transition-colors flex items-center ${listOnTop ? 'bg-accent text-on-accent' : ON_INSET_CONTROL}`}>
                 <RailToggleGlyph collapsed={!listOnTop} />
               </button>

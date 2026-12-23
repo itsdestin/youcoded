@@ -25,6 +25,8 @@ import { ai } from './ai-sdk';
 import { SessionTools } from './session-tools';
 import { ModelHistory } from './model-history';
 import { TurnUsageMeter } from './turn-usage';
+import { AutoCheckGate, personWords, recentActions, repliesToOffer, type CheckOutcome } from './auto-check-context';
+import { CHECK_MAX_OUTPUT_TOKENS, CHECK_TIMEOUT_LOCAL_MS, CHECK_TIMEOUT_MS, writtenFiles, type CheckedAction, type CheckGenerate, type CheckUsage } from './auto-check';
 import { CompactionSummary } from './compaction-summary';
 import { openAIContinuationBinding, openAIContinuationMessages } from './openai-continuation';
 import {
@@ -39,7 +41,8 @@ import {
 } from './accepted-history-capture';
 import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf, InjectedMeta, FloorStop } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
-import { CANCELED_TOOL_TEXT } from '../../shared/tool-result-words';
+import { CallIds, withCallIds } from './unique-call-ids';
+import { CANCELED_TOOL_TEXT, noSuchToolText } from '../../shared/tool-result-words';
 import type { HarnessManifest } from '../../shared/harness-manifest';
 import type { PermissionDecision, PermissionRule } from '../../shared/permission-types';
 import { adminRuleFor } from '../../shared/admin-approval';
@@ -193,7 +196,7 @@ export interface HarnessSessionOpts {
   takeReadyBusyMessage?: () => ({ id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore?: () => void } | undefined);
   /** Pure permission decision for (tool, subject) — the configured layers
    *  (preset/mode/deny-list/remembered). Absent → every gated tool asks. */
-  decide?: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => Promise<PermissionDecision>;
+  decide?: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance; input?: unknown }) => Promise<PermissionDecision>;
   /** Plan mode, for a root chat: whether it is on, and leaving it when the person approves the plan. */
   plan?: { active: () => boolean; approve: () => void };
   /** Set ONLY for an automation's run (main/automations): its `decide` compares every file's real location
@@ -239,6 +242,11 @@ export interface HarnessSessionOpts {
   isSpecialistChild?: boolean;
   /** A helper reads the sites its parent chat already approved. */
   parentApprovedSites?: () => ReadonlySet<string>;
+  /** A helper's automatic check judges against what the person told the PARENT chat, never the helper's brief. */
+  parentPersonWords?: () => string[];
+  parentAnswering?: () => boolean;
+  /** Files written anywhere in this chat, shared with its helpers, for the automatic check. */
+  chatWrites?: CheckedAction[];
   /** Folders readable without an outside-folder prompt. Security: only the spilled-report folder, never the whole
    *  session folder, which holds other chats. */
   internalReadRoots?: string[];
@@ -463,6 +471,15 @@ export class HarnessSession extends EventEmitter {
   private lastAttempt: AttemptId | undefined;
 
   private readRegistry = new Map<string, string>();  // canonical path → content fingerprint at last Read (tools/file-fingerprint.ts)
+  /** Ids of the calls this chat has shown; compaction can drop them from the history. */
+  private usedCallIds = new Set<string>();
+  private takenCallIds(): Set<string> {
+    const taken = new Set(this.usedCallIds);
+    for (const m of this.history) {
+      if (m.role === 'assistant' && Array.isArray(m.content)) for (const p of m.content) if (p.type === 'tool-call') taken.add(p.toolCallId);
+    }
+    return taken;
+  }
   /** What Read served. Clear wherever history is cut or replaced, or Read vouches for text the model no longer sees. */
   private servedReads = new Map<string, ServedRead>();
   /** Cleared wherever servedReads is. */
@@ -516,6 +533,7 @@ export class HarnessSession extends EventEmitter {
   private meter: TurnUsageMeter | null = null;
   /** Estimated money spent in this turn outside the meter: finished helpers and conversation summaries. */
   private sideSpendUsd = 0;
+  private readonly autoCheck = new AutoCheckGate();
   /** Options for the step being requested (set by recovery). */
   private stepOptions: StepOptions = {};
   /** Thinking used the whole allowance: Keep going starts with thinking off and a bigger cap. */
@@ -543,6 +561,12 @@ export class HarnessSession extends EventEmitter {
   }
   /** Null when nothing knows the window. */
   get contextWindowTokens(): number | null { return this.opts.contextLength ?? null; }
+
+  /** What the person typed in this chat, for its helpers' automatic check. */
+  personWords(): string[] { return personWords(this.history); }
+  answeringOffer(): boolean { return repliesToOffer(this.history); }
+  private ownWrites: CheckedAction[] = [];
+  get chatWrites(): CheckedAction[] { return this.opts.chatWrites ?? this.ownWrites; }
 
   /** Picks the thinking options for every request. */
   private reasoningPolicy: SessionReasoning;
@@ -1747,6 +1771,7 @@ export class HarnessSession extends EventEmitter {
 
         for (const call of step.toolCalls) {
           // Lets the store cite the transcript instead of copying.
+          this.usedCallIds.add(call.toolCallId);
           const uuid = this.emitEvent('tool-use', { toolUseId: call.toolCallId, toolName: call.toolName, toolInput: call.input });
           this.capture.recordEvent(uuid);
           if (assistantOriginIndex >= 0) this.modelHistory.addOrigin(assistantOriginIndex, uuid);
@@ -2071,7 +2096,9 @@ export class HarnessSession extends EventEmitter {
     }
     const result = ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
 
+    const callIds = new CallIds(this.takenCallIds());
     const read = await this.stream.read(result, {
+      callIds,
       messages: streamArgs.messages as ModelMessage[], systemText: this.systemText,
       abortSignal: this.abort!.signal, isFirstAttempt, signed: !!chatGptBinding,
       reportPartial, registerRetraction,
@@ -2109,7 +2136,8 @@ export class HarnessSession extends EventEmitter {
     if (!chatGptBinding && acceptanceBinding === dispatchBinding) {
       try { rawResponseMessages = (await result.response).messages as ModelMessage[]; } catch { /* benign: a failed read only means this step keeps no thinking; the step itself already succeeded */ }
     }
-    const responseMessages = openAIContinuationMessages(sdkResponseMessages, reasoningTokens);
+    const responseMessages = withCallIds(openAIContinuationMessages(sdkResponseMessages, reasoningTokens), callIds.pairs);
+    rawResponseMessages = withCallIds(rawResponseMessages, callIds.pairs);
     // Keep the SDK's metadata on calls and results, so Responses can rebuild the group.
     const responseParts = responseMessages.flatMap(message => Array.isArray(message.content) ? message.content as any[] : []);
     for (const call of toolCalls) {
@@ -2172,11 +2200,55 @@ export class HarnessSession extends EventEmitter {
     if (!tool || !parsed?.success || !this.opts.decide) return false;
     const site = tool.permissionSubject(parsed.data);
     try {
-      const d = await this.opts.decide(call.toolName, site);
+      const d = await this.opts.decide(call.toolName, site, { input: parsed.data });
+      // A call the automatic check must judge may end in a card.
+      if (d.needsCheck) return false;
       return d.action === 'allow' || (d.action === 'ask' && !d.denyListed && this.isApprovedSite(site));
     } catch {
       return false; // benign: the call's own permission check runs next and reports the failure
     }
+  }
+
+  private async runAutoCheck(call: ToolCall, args: unknown): Promise<CheckOutcome> {
+    const local = this.profile.providerType === 'local-engine';
+    const generate: CheckGenerate = async (prompt, signal) => {
+      // The chat's own model, so the person's words go nowhere new. No cache key: it must not move the chat's cache.
+      const model = await this.modelFactory(this.binding, { helper: true });
+      const providerOptions = await this.reasoningPolicy.optionsFor({ model, maxOutputTokens: CHECK_MAX_OUTPUT_TOKENS, helper: true });
+      const result = withChatGptRequest(this.opts.sessionId, 'unknown', () => ai().streamText({
+        model, system: prompt.system, messages: [{ role: 'user', content: prompt.prompt }],
+        maxOutputTokens: CHECK_MAX_OUTPUT_TOKENS, abortSignal: signal,
+        // Some hosted models refuse a temperature outright.
+        ...(local ? { temperature: 0 } : {}),
+        ...(Object.keys(providerOptions).length > 0 ? { providerOptions } : {}),
+        onError: () => { /* thrown below */ },
+      }));
+      let text = '';
+      for await (const part of result.fullStream as AsyncIterable<any>) {
+        if (part.type === 'error') throw part.error;
+        if (part.type === 'text-delta') text += part.text;
+      }
+      const [u, meta] = await Promise.all([result.usage, result.providerMetadata]);
+      return { text, usage: { inputTokens: u?.inputTokens ?? 0, outputTokens: u?.outputTokens ?? 0, ...cacheTokensForStep(u, meta) } };
+    };
+    const startedAt = Date.now();
+    const own = recentActions(this.history, call.toolCallId);
+    const seen = new Set(own.map((c) => JSON.stringify([c.tool, c.input])));
+    const outcome = await this.autoCheck.check({
+      personSaid: this.opts.parentPersonWords?.() ?? (this.opts.isSpecialistChild ? [] : this.personWords()),
+      // Helpers' and the parent's writes are not in this history.
+      earlier: [...this.chatWrites.filter((c) => !seen.has(JSON.stringify([c.tool, c.input]))), ...own],
+      action: { tool: call.toolName, input: args },
+      cwd: this.opts.cwd, home: os.homedir(),
+      ...(call.toolName === 'Bash' && this.shellCwd ? { shellCwd: this.shellCwd } : {}),
+    }, generate, {
+      timeoutMs: local ? CHECK_TIMEOUT_LOCAL_MS : CHECK_TIMEOUT_MS, signal: this.abort!.signal,
+      onUsage: (u: CheckUsage) => this.meter?.addSideCall(u),
+      answering: this.opts.isSpecialistChild ? this.opts.parentAnswering?.() ?? false : this.answeringOffer(),
+    });
+    // Never the reason or the arguments: both can quote the person's files.
+    log('INFO', 'HarnessSession', 'automatic check', { sessionId: this.opts.sessionId, tool: call.toolName, outcome: outcome.kind, ms: Date.now() - startedAt });
+    return outcome;
   }
 
   /** Run one tool call through the EXACT permission sequence (spec §2.1/§2.4):
@@ -2187,7 +2259,10 @@ export class HarnessSession extends EventEmitter {
    *  question which returns EndTurnResult — both let the loop unwind. */
   private async runOneTool(call: ToolCall, recentCalls: string[]): Promise<ToolResultPayload | 'interrupted' | EndTurnResult> {
     const tool = this.toolByName.get(call.toolName);
-    if (!tool) return { text: `Unknown tool ${call.toolName}. Available: ${[...this.toolByName.keys()].join(', ')}.`, isError: true };
+    if (!tool) {
+      const off = !!this.opts.blockedTools?.has(call.toolName) || (!!this.opts.noConnectedServices && call.toolName.startsWith('mcp__'));
+      return { text: noSuchToolText(call.toolName, off, this.toolByName.keys()), isError: true };
+    }
 
     // 1. Validate (zod) — invalid args are a RESULT the model repairs from, not
     //    a crash, and precede permissions (never ask about garbage).
@@ -2325,12 +2400,13 @@ export class HarnessSession extends EventEmitter {
       return { text: refuseMessage(adminVerdict.word), isError: true };
     }
     const isAdmin = adminVerdict?.kind === 'admin';
+    const askRules = () => this.opts.decide?.(call.toolName, subject, { shellCwd: this.shellCwd ?? undefined, envChanged: this.shellEnv !== null && Object.keys(this.shellEnv).length > 0, work: judged?.work, input: args }) ?? Promise.resolve<PermissionDecision>({ action: 'ask', denyListed: false });
     // 4. Re-read configured rules (including mode-scoped admin consent) on every call.
     // A path outside the folder is always asked about, so rules are not read for it, except while
     // planning: there the answer is a refusal, not a question.
     const ruled: PermissionDecision = externalAsk && !this.opts.plan?.active()
       ? { action: 'ask', denyListed: false }
-      : await permissionCallback(() => this.opts.decide?.(call.toolName, subject, { shellCwd: this.shellCwd ?? undefined, envChanged: this.shellEnv !== null && Object.keys(this.shellEnv).length > 0, work: judged?.work }) ?? Promise.resolve<PermissionDecision>({ action: 'ask', denyListed: false }));
+      : await permissionCallback(askRules);
     const decidedBase: PermissionDecision = externalAsk && ruled.action !== 'deny' ? { action: 'ask', denyListed: false } : ruled;
     // Ask first, websites: a site already approved in this chat (here, or by the parent
     // chat for a helper) turns the first-visit ask into an allow. Only an ASK is
@@ -2344,7 +2420,7 @@ export class HarnessSession extends EventEmitter {
     if (floorStop) log('INFO', 'HarnessSession', 'a floor below the permission rules forced an ask', { sessionId: this.opts.sessionId, floor: floorStop });
     // denyListed: true so Full auto shows its stop band (worded per floorStop —
     // deny-list-copy.ts) like any deny-list stop, instead of silently running.
-    const decision: PermissionDecision = floorStop && configured.action !== 'deny'
+    let decision: PermissionDecision = floorStop && configured.action !== 'deny'
       ? { action: 'ask', denyListed: true }
       // A tool that always asks (handing work to an outside agent): no mode or saved rule allows it silently.
       : tool.alwaysAsk && configured.action !== 'deny' ? { action: 'ask', denyListed: false }
@@ -2359,6 +2435,23 @@ export class HarnessSession extends EventEmitter {
     // retries the identical call until its step budget is gone. The generic
     // sentence stays the default for every decide() that supplies no message.
     if (decision.action === 'deny') return { text: decision.message ?? `The ${call.toolName} call was blocked by a permission rule.`, isError: true };
+    // The automatic check only ever sees an allow, so it can add a question or a block and never remove one.
+    let check: Extract<CheckOutcome, { kind: 'ask' }> | undefined;
+    if (decision.action === 'allow' && decision.needsCheck) {
+      const outcome = await this.runAutoCheck(call, args);
+      if (outcome.kind === 'stopped') return 'interrupted';
+      // The mode or the rules may have changed while the check ran: its answer then belongs to the old ones.
+      const now = await permissionCallback(askRules);
+      if (now.action !== 'allow' || !now.needsCheck) {
+        if (now.action === 'deny') return { text: now.message ?? `The ${call.toolName} call was blocked by a permission rule.`, isError: true };
+        decision = now;
+      } else if (outcome.kind === 'blocked') {
+        return { text: outcome.text, isError: true };
+      } else if (outcome.kind === 'ask') {
+        check = outcome;
+        decision = { action: 'ask', denyListed: true };
+      }
+    }
     // Q-2: the person already said "for this conversation" to file edits. Only an ordinary ask is softened: a deny, a
     // deny-list stop and every forced ask (outside the project, secrets floor, saved-permissions floor) still happen.
     const editsPreApproved = decision.action === 'ask' && !decision.denyListed && !forcedAsk && this.editsAllowedForChat
@@ -2379,7 +2472,7 @@ export class HarnessSession extends EventEmitter {
       // as `pattern` — threaded through so a routed CHILD ask (child-ask-
       // router.ts, which has no other way to reach it) can persist the exact
       // same rule a root session's own remember-rule listener would.
-      const d = await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: call.toolName, toolInput: call.input as any, denyListed: decision.denyListed, external: externalAsk, ...(floorStop ? { floorStop } : {}), subject }));
+      const d = await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: call.toolName, toolInput: call.input as any, denyListed: decision.denyListed, external: externalAsk, ...(floorStop ? { floorStop } : {}), ...(check ? { checkNote: check.note } : {}), subject }));
       if (d.behavior === 'canceled') return 'interrupted';
       // d.message carries specific copy for a deny that ISN'T a real user decline (e.g. a specialist's
       // outside-the-folder refusal, where no user was asked, must not read as "the user said no"); else the
@@ -2446,6 +2539,9 @@ export class HarnessSession extends EventEmitter {
 
     // 5. Execute (defineTool owns truncation + the actionable-error catch).
     await this.opts.onToolRuns?.(call.toolCallId);
+    const wrote: CheckedAction = { tool: call.toolName, input: args };
+    // Bounded: only the newest writes can fit in a check anyway.
+    if (writtenFiles(wrote) && this.chatWrites.push(wrote) > 200) this.chatWrites.shift();
     this.toolCallCount += 1;
     return tool.execute(execArgs, {
       sessionId: this.opts.sessionId,

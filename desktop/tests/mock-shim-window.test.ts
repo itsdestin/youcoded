@@ -150,7 +150,7 @@ describe('engine states', () => {
       const rows = await shimFor('/').models.quants('unsloth/Qwen3.5-4B-GGUF');
       for (const r of rows) {
         if (r.fit.fit === 'fits') expect(r.fit.breakdown.advice).toBeUndefined();
-        else expect(r.fit.breakdown.advice).toBe("Lower this model's context length in its Settings to shrink this.");
+        else expect(r.fit.breakdown.advice).toBe("To use less memory, lower Context length (how much of a chat it remembers) in this model's Settings.");
       }
     });
 

@@ -537,7 +537,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
           value={value}
           onCommit={pick}
           filter={(o, q) => o.value === OTHER_VALUE || o.label.toLowerCase().includes(q)}
-          placeholder="Search, for example DeepSeek or Inception"
+          placeholder="Search, for example DeepSeek"
           aria-label="Provider"
           disabled={busy}
         />

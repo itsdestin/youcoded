@@ -174,6 +174,8 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     expect(stallWarnings(events)).toHaveLength(1);
     expect(stallWarnings(events)[0].data.stallWarning!.willRetry).toBe(false);
     expect(stalledCards(events)).toHaveLength(1);
+    // The card counts from the last words, so it is told how long that has been.
+    expect(stalledCards(events)[0].data.silentMs).toBeGreaterThanOrEqual(STALL_MS);
     expect(types(events)).not.toContain('session-error');
     expect(types(events)).not.toContain('turn-complete');
 

@@ -38,8 +38,9 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { siteKeyFor } from '../../shared/site-key';
+import { CLAUDE_CODE_OUTDATED } from '../../shared/automation-types';
 import { killTree } from '../agy/kill-tree';
-import { confirmStartOver, resumeMessage, type EngineHandle, type EngineRun, type RunEngine } from './automation-runner';
+import { confirmStartOver, PlainRunFailure, resumeMessage, type EngineHandle, type EngineRun, type RunEngine } from './automation-runner';
 import { automationProjectDir, claudeSessionFile, parseRunNote, READ_ONLY_TOOLS, removeClaudeSession, savedClaudeRun, type RunNote } from './automation-sessions';
 import { buildJobDecide } from './job-decide';
 import { firstMessage, readEnding, runBrief } from './run-brief';
@@ -154,6 +155,9 @@ export function windowsArgs(args: string[]): string[] {
 const MAX_RESUMES = 3;
 /** What Claude Code prints when the session to resume is gone (as opposed to offline, signed out, rate limited). */
 const SESSION_MISSING = /no (conversation|session) found|session .*(not found|does not exist|missing)|could not find .*(conversation|session)/i;
+
+/** An older Claude Code rejects one of the flags that protect a run. It is never run without them. */
+const TOO_OLD = /unknown option ['"]?--(restricted|strict-mcp-config|settings|tools|permission-prompts|permission-prompt-tool|append-system-prompt-file)\b/;
 
 export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
   const spawnClaude = deps.spawnClaude ?? defaultSpawn;
@@ -373,7 +377,7 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
       // resume is tried again in place after a short wait (the run stays "running"), up to the 3-try cap. If the
       // last try also fails the run fails with Claude Code's own words and its session is deleted like any other
       // failed run's: nothing is kept for a run recorded as failed.
-      if (saved && !ended.result && !ended.progressed && !stopped) {
+      if (saved && !ended.result && !ended.progressed && !stopped && !TOO_OLD.test(ended.errors)) {
         if (SESSION_MISSING.test(ended.errors)) {
           await confirmStartOver(run);
           if (stopped) throw new Error('stopped');
@@ -399,6 +403,7 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
       if (!cutOffByQuit) await removeSession();
       if (ended.result?.ok) return { ...readEnding(ended.result.text), ...(startedOver ? { startedOver: true } : {}) };
       if (ended.result) throw new Error(ended.result.text || 'Claude Code ended the run with an error.');
+      if (TOO_OLD.test(ended.errors)) throw new PlainRunFailure(CLAUDE_CODE_OUTDATED);
       // Never an invented cause: what Claude Code itself printed, or only the fact that it stopped.
       throw new Error(ended.errors.trim().split('\n').slice(-1)[0] || `Claude Code stopped before finishing (code ${ended.code ?? 'unknown'}).`);
     })();

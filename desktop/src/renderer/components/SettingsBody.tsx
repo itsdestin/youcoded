@@ -52,9 +52,11 @@ export interface SettingsBodyProps {
   onShowMeAround?: () => void;
   /** A new conversation opened from Help's ticket or Contribute screen. */
   onChatStarted?: () => void;
+  /** Closes Settings: Remote access opened from a page goes back to it. */
+  onLeave?: () => void;
 }
 
-export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, remoteAutoOpen, onRemoteAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround, onChatStarted }: SettingsBodyProps) {
+export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, remoteAutoOpen, onRemoteAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround, onChatStarted, onLeave }: SettingsBodyProps) {
   // Phone apps have no sound, remote access or shortcuts of their own.
   const phoneApp = isAndroid();
   const { defaults, setDefaults, loaded } = useEditableSessionDefaults(open);
@@ -120,7 +122,7 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
 
         {phoneApp
           ? <ConnectToDesktopButton />
-          : <RemoteAccessSettings open={open} autoOpen={remoteAutoOpen} onAutoOpenHandled={onRemoteAutoOpenHandled} onReportIssue={(c) => setReportContext(c ?? {})} />}
+          : <RemoteAccessSettings open={open} autoOpen={remoteAutoOpen} onAutoOpenHandled={onRemoteAutoOpenHandled} onLeave={onLeave} onReportIssue={(c) => setReportContext(c ?? {})} />}
 
         {/* Computer only: the export is read and saved here. */}
         {getCapabilities().openInOs && (
