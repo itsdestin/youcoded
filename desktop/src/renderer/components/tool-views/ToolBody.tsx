@@ -267,11 +267,17 @@ function ErrorBlock({ error }: { error: string }) {
   // A Stop or a No is not an error: one quiet line, plus anything the person typed with their No.
   const notRun = notRunKind(error);
   if (notRun) {
-    const said = /the user said:\n([\s\S]+)$/.exec(error)?.[1]?.trim();
+    // What the person typed with a No; after a Stop, what a command had printed or whether anything was charged.
+    const said = /the user said:\n([\s\S]+)$/.exec(error)?.[1]?.trim()
+      ?? (/^Canceled: the user [^.\n]*\./.test(error)
+        ? error.replace(/^Canceled: the user [^.\n]*\./, '').replace(/\[cwd: [^\n]*\]\s*$/, '').trim()
+        : '');
     return (
       <div className="text-xs text-fg-muted">
         {notRun === 'stopped' ? 'You stopped this.' : 'You said no, so this didn’t run.'}
-        {said && <div className="mt-1 whitespace-pre-wrap text-fg-dim">{said}</div>}
+        {said && (notRun === 'stopped'
+          ? <CollapsibleBlock maxLines={20} className="mt-1 bg-canvas">{said}</CollapsibleBlock>
+          : <div className="mt-1 whitespace-pre-wrap text-fg-dim">{said}</div>)}
       </div>
     );
   }
@@ -454,8 +460,8 @@ function ShellView({ tool, commandField, sessionId }: {
   // Memoised: a split/map/join over the whole output on every render of the card.
   const response = useMemo(() => (tool.response ? stripCarriageReturns(tool.response) : ''), [tool.response]);
   const kind = run ? shellEndKind(run) : undefined;
-  // A signal kill or an unknown exit is not a failure (native-run-facts.ts).
-  const failed = tool.status === 'failed' || kind === 'failed';
+  // A signal kill or an unknown exit is not a failure (native-run-facts.ts), nor is the person's Stop or No.
+  const failed = (tool.status === 'failed' && !notRunKind(tool.error)) || kind === 'failed';
   // A rebuilt record (app quit) has no start time — show no timer rather than "0s".
   const elapsed = useElapsed(run?.startedAt || undefined, run?.endedAt);
   const [stopping, setStopping] = useState(false);

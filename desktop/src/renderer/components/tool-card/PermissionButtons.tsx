@@ -488,7 +488,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
         ref={el => { buttonsRef.current[noIdx] = el; }}
         disabled={responding}
         onClick={() => handleRespond({ decision: { behavior: 'deny' } })}
-        className={`px-3 ${pad} text-xs font-medium rounded-lg bg-red-400/60 hover:bg-red-400/80 text-red-100 transition-colors disabled:opacity-50 ${focusIdx === noIdx ? ring : ''}`}
+        className={`px-3 ${pad} text-xs font-medium rounded-lg bg-red-400/60 hover:bg-red-400/80 text-red-100 transition-colors disabled:opacity-50 ${!blocked && focusIdx === noIdx ? ring : ''}`}
       >
         No
       </button>
