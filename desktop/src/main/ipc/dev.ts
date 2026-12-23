@@ -11,8 +11,9 @@ import { defineChannel, type MainChannelDef } from './channel-def';
 const defaultsPath = () => path.join(os.homedir(), '.claude', 'youcoded-defaults.json');
 
 /** The person's own model, for a ticket rewrite Claude Code cannot do; ipc-handlers.ts binds it. Null = none. */
-let ownModel: ((prompt: string) => Promise<string | null>) | undefined;
-export function bindDev(next: { ownModel: (prompt: string) => Promise<string | null> }): void { ownModel = next.ownModel; }
+type OwnModel = (prompt: string, onlyDefault: boolean) => Promise<string | null>;
+let ownModel: OwnModel | undefined;
+export function bindDev(next: { ownModel: OwnModel }): void { ownModel = next.ownModel; }
 
 /** Register a finished workspace as a saved project folder (NOT a sync space — see setup below). */
 function registerWorkspaceFolder(absPath: string, why: string): void {

@@ -169,6 +169,17 @@ describe('summarizeIssue', () => {
     }
   });
 
+  // The ticket goes no further than the person's chosen default when Claude Code is there but fails.
+  it('asks only the default model when Claude Code fails, and any own model when it is missing', async () => {
+    const ownModel = vi.fn(async (_prompt: string, _onlyDefault: boolean) => null);
+    vi.mocked(spawn).mockImplementationOnce((..._args: any[]) => makeFakeSpawn({ exitCode: 1 }));
+    await summarizeIssue({ kind: 'bug', description: 'something' }, ownModel);
+    expect(ownModel.mock.calls[0][1]).toBe(true);
+    vi.mocked(spawn).mockImplementationOnce((..._args: any[]) => { throw new Error('spawn claude ENOENT'); });
+    await summarizeIssue({ kind: 'bug', description: 'something' }, ownModel);
+    expect(ownModel.mock.calls[1][1]).toBe(false);
+  });
+
   it('falls back (does not crash) when stdin emits an async error', async () => {
     const stdinHandlers: Record<string, (e: Error) => void> = {};
     const proc: any = {

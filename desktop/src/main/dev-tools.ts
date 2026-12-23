@@ -242,8 +242,10 @@ export interface SummaryResult {
  * Ask `claude -p` to summarise a report. The prompt goes via stdin (Windows escaping and the
  * ~32KB arg cap). No Claude Code CLI is a normal state: `ownModel` (the person's own model, null when
  * they have none) is asked instead. Any failure returns their text with `assisted: false`.
+ * When Claude Code is there but fails, `onlyDefault`: the ticket goes no further than the model they chose as
+ * their default, never to whatever else happens to be open (cost, and where their words travel).
  */
-export async function summarizeIssue(args: SummarizeArgs, ownModel?: (prompt: string) => Promise<string | null>): Promise<SummaryResult> {
+export async function summarizeIssue(args: SummarizeArgs, ownModel?: (prompt: string, onlyDefault: boolean) => Promise<string | null>): Promise<SummaryResult> {
   const prompt = buildSummarizerPrompt(args);
   try {
     const { command, shell } = resolveCmd('claude');
@@ -271,7 +273,7 @@ export async function summarizeIssue(args: SummarizeArgs, ownModel?: (prompt: st
     if (!missing) log('WARN', 'dev', 'Claude Code could not rewrite a ticket', { error: String(e?.message || e) });
     const failed = 'The assistant couldn’t rewrite it just now, so your wording is unchanged.';
     try {
-      const text = await ownModel?.(prompt);
+      const text = await ownModel?.(prompt, !missing);
       if (text != null) return parseSummary(text, args.description);
     } catch (err) {
       log('WARN', 'dev', 'the chosen model could not rewrite a ticket', { error: String(err) });
@@ -598,7 +600,8 @@ export function setupManagedWorkspace(
       step = 'download';
       target = freeWorkspacePath();
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      await runStreamed('git', ['clone', '--depth', '50', WORKSPACE_REPO, target], keep);
+      // autocrlf off: Git for Windows would otherwise write setup.sh with line endings bash cannot run.
+      await runStreamed('git', ['clone', '-c', 'core.autocrlf=false', '--depth', '50', WORKSPACE_REPO, target], keep);
       step = 'setup';
       await runStreamed(bash, ['setup.sh'], keep, { cwd: target });
       registerFolder(target);

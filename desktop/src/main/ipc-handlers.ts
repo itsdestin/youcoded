@@ -942,11 +942,12 @@ export function registerIpcHandlers(
   }
 
   // Ticket rewording without Claude Code: the default model, else an open chat's, else the one that names chats.
-  // Never a provider the person has not picked for something.
+  // Never a provider the person has not picked for something; `onlyDefault` stops at the first of the three.
   bindDev({
-    ownModel: async (prompt) => {
+    ownModel: async (prompt, onlyDefault) => {
       const start = (await readDefaults()).startModel;
       const binding = start?.runtime === 'native' ? { providerId: start.providerId, modelId: start.modelId }
+        : onlyDefault ? null
         : sessionManager.listSessions().map((s) => (s.provider === 'native' ? runtime.nativeHost.getBinding(s.id) : null)).reverse().find((b) => !!b)
           ?? runtime.namingSettings.read().model;
       return binding ? runtime.generateOnce(binding, prompt, 30_000) : null;

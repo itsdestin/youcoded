@@ -174,6 +174,12 @@ describe('a computer missing a tool setup needs', () => {
     expect(runs.find(r => r[1] === 'setup.sh')?.[0]).toBe('/opt/Git/bin/bash.exe');
   });
 
+  // Windows line endings in setup.sh would stop bash.
+  it('downloads the code with its line endings left alone', async () => {
+    await setupManagedWorkspace(() => {});
+    expect(runs.find(r => r[1] === 'clone')?.slice(2, 4)).toEqual(['-c', 'core.autocrlf=false']);
+  });
+
   it('says whether the download or the setup after it failed', async () => {
     failOn = 'clone';
     expect(await setupManagedWorkspace(() => {})).toMatchObject({ ok: false, step: 'download' });
