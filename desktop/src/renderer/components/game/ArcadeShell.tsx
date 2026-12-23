@@ -179,7 +179,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
 
   // A challenge lands on the game it is FOR (`challengeGame`). Routed once per challenge (keyed on the sender), or
   // pressing Back with it unanswered reopens the game at once. It counts as routed only when a lobby can show it:
-  // during a solo game or a match it stays pending, so Back or the end of the match still gets there.
+  // during a solo game or a match it stays pending, so a match that ends into its lobby still gets there.
   const routedChallengeFrom = useRef<string | null>(null);
   useEffect(() => {
     const from = state.challengeFrom?.id ?? null;
@@ -246,6 +246,8 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
       activeConnection.leaveGame();
       dispatch({ type: 'RETURN_TO_LOBBY' });
     }
+    // Back goes to the Games list, which shows the challenge: it must not jump on to the challenged game.
+    routedChallengeFrom.current = state.challengeFrom?.id ?? null;
     setOpenGame(null);
     setPlaying(false);
   };

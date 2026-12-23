@@ -54,14 +54,16 @@ function open(name: string, c4 = conn(), chess = conn()) {
 }
 
 describe('a challenge while a solo game is open', () => {
-  it('is shown on that screen, and Back then lands on the challenged game', () => {
+  it('is shown on that screen, and Back still goes to the Games list', () => {
     const u = open('2048');
     challenge('chess');
     u.again();
     expect(screen.getByText('wants to play!', { exact: false })).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(/back/i));
     u.again();
-    expect(screen.getByText('LOBBY chess')).toBeInTheDocument();
+    expect(screen.getByText('FRIENDS')).toBeInTheDocument();
+    expect(screen.queryByText(/^LOBBY/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument();
   });
 
   it('Accept there joins with the challenged game’s own room client', () => {
@@ -86,6 +88,19 @@ describe('a challenge while a solo game is open', () => {
 });
 
 describe('a challenge during a match', () => {
+  it('leaves Back going to the Games list', () => {
+    const u = open('Chess');
+    Object.assign(gameState, { screen: 'playing' });
+    u.again();
+    challenge('connect-four');
+    u.again();
+    fireEvent.click(screen.getByLabelText(/back/i));
+    Object.assign(gameState, { screen: 'lobby' });
+    u.again();
+    expect(screen.getByText('FRIENDS')).toBeInTheDocument();
+    expect(screen.queryByText(/^LOBBY/)).not.toBeInTheDocument();
+  });
+
   it('moves to the challenged lobby once the match is over', () => {
     Object.assign(gameState, { screen: 'lobby' });
     const u = open('Chess');
