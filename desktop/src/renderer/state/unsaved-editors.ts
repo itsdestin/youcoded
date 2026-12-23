@@ -17,6 +17,8 @@ export interface UnsavedEdit {
   name: string;
   /** Parked drafts only (no editor on screen). */
   parked?: { available(): Promise<DraftFileStatus>; save(o?: ParkedSaveOptions): Promise<ParkedSaveResult> };
+  /** An editor still on screen that can save from the quit prompt; false = it needs an answer there first. */
+  save?: () => Promise<boolean>;
   /** Page data that could not be saved (pages/page-saves.ts): nothing to save it to, so it can be copied. */
   copyData?: () => void;
   /** Office: go to the document (it has no Save button, so the quit prompt offers this instead). */

@@ -189,7 +189,7 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
     if (!dirty) return;
     const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', handler);
-    const release = holdUnsavedEditor({ name: fileName, discard: () => guardRef.current.cancelEdit() });
+    const release = holdUnsavedEditor({ name: fileName, save: () => guardRef.current.saveEdit(), discard: () => guardRef.current.cancelEdit() });
     return () => { window.removeEventListener('beforeunload', handler); release(); };
   }, [dirty, fileName]);
   const close = () => guard(onClose);

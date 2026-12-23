@@ -82,6 +82,8 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
       <div
         // Below 640px a full-screen page; on a phone it comes in from the right.
         data-tab-scope
+        // Closed, it is only slid off screen: inert keeps its buttons out of the Tab order.
+        inert={!open}
         className={`fixed top-0 left-0 h-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${
           phone ? `w-full phone-page-shell phone-page ${open ? 'translate-x-0' : 'translate-x-full'}` : `w-80 max-sm:w-full ${open ? 'translate-x-0' : '-translate-x-full'}`
         }`}

@@ -297,6 +297,30 @@ describe('edit and save guards', () => {
     });
 
     // Editors hand text back with LF only: a Windows-style file must not be rewritten line by line.
+    // The watcher hears our own write. Its re-read can land after the save answered but before the screen
+    // redrew; it must not put the old text back (the size moved on while the words stayed old).
+    it('a change notice for our own save cannot put the old text back', async () => {
+      const onContentChange = vi.fn();
+      const onDiskRead = vi.fn();
+      let answerSave!: (v: unknown) => void;
+      let answerRead: ((v: unknown) => void) | null = null;
+      save.mockImplementation(() => new Promise((r) => { answerSave = r; }));
+      const { ref, utils } = mountView({ onContentChange, onDiskRead });
+      await act(async () => { ref.current!.startEdit(); });
+      act(() => { fireEvent.change(utils.container.querySelector('textarea')!, { target: { value: 'hello and more' } }); });
+      let saving!: Promise<boolean>;
+      await act(async () => { saving = ref.current!.saveEdit(); });
+      get.mockImplementation(() => new Promise((r) => { answerRead = r; }));
+      await act(async () => { changedCb({ projectRoot: '/proj', artifactId: 'a1', kind: 'change' }); });
+      await act(async () => {
+        answerSave({ ok: true, mtimeMs: 100 });
+        await saving;
+        answerRead!({ ok: true, content: 'hello and more', orphan: false, mtimeMs: 100 });
+        await Promise.resolve();
+      });
+      expect(onDiskRead.mock.calls.at(-1)![0].content).toBe('hello and more');
+    });
+
     it('keeps a Windows file’s line endings, and undoing the typing is not an unsaved change', async () => {
       get.mockResolvedValue({ ok: true, content: 'a\r\nb\r\n', orphan: false, mtimeMs: 42 });
       const { ref, utils } = mountView({ content: 'a\r\nb\r\n' });

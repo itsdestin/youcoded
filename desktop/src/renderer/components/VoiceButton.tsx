@@ -426,7 +426,7 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
           <ScreenMark name="chat/voice/menu" />
           <MenuItem icon={<PanelIcon name="pencil" size={14} />} label="Speech to text" onPick={() => { setMenu(false); handleClick(true); }} />
           <MenuItem icon={<span className="w-3.5 h-3.5 inline-flex"><SpeakerGlyph /></span>} label="Attach a recording" disabled={phase !== 'idle'} onPick={() => { setMenu(false); onAttachRecording(); }} />
-          {preview && <MenuItem icon={<PanelIcon name="editdoc" size={14} />} label="Voice hints" onPick={openVocabulary} />}
+          {preview && <MenuItem icon={<PanelIcon name="editdoc" size={14} />} label="Voice vocabulary" onPick={openVocabulary} />}
         </OverlayPanel>,
         document.body,
       )}
