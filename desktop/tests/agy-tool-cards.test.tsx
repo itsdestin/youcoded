@@ -478,9 +478,9 @@ describe('a sub-agent once it is over', () => {
   });
 
   it.each<[string, Bg[], string]>([
-    ['never heard of', [UNHEARD, UNHEARD], 'Ran 2 sub-agents'],
-    ['no report, and partly run', [NO_REPORT, PARTLY], 'Ran 2 sub-agents'],
-    ['one refused', [UNHEARD, NOT_RUN], 'Ran 2 sub-agents — 1 stopped'],
+    ['never heard of', [UNHEARD, UNHEARD], 'Ran 2 specialists'],
+    ['no report, and partly run', [NO_REPORT, PARTLY], 'Ran 2 specialists'],
+    ['one refused', [UNHEARD, NOT_RUN], 'Ran 2 specialists — 1 stopped'],
   ])('the closed group (%s)', (_name, all, headline) => {
     const { container } = render(<ChatProvider><CollapsedToolGroup tools={all.map((bg, i) => card(bg, `c${i}`))} sessionId={S} /></ChatProvider>);
     expect(container.querySelector('button')!.textContent).toBe(`|${headline}`);

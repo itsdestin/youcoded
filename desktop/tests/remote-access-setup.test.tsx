@@ -263,7 +263,7 @@ describe('a switched-off server has no QR code to scan', () => {
     await click('Sign in');
     await tick(10);
     expect((fake.remote as any).setConfig).toHaveBeenCalledWith({ enabled: true });
-    expect(screen.getByText(`This computer is listening at ${address}.`)).toBeTruthy();
+    expect(screen.getByText(`This computer is ready for connections at ${address}.`)).toBeTruthy();
   });
 });
 
