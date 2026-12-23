@@ -268,10 +268,14 @@ export function createFileVersions(
             else kept.push({ ...e, dir });
           }
           const listed = new Set(entries.map((e) => `${e.id}.json`));
-          for (const file of await fsp.readdir(dir)) {
-            if (listed.has(file) || listed.has(file.replace(/\.bin$/, '.json'))) continue;
+          const files = await fsp.readdir(dir);
+          for (const file of files) {
+            const its = file.replace(/\.bin$/, '.json');
+            if (listed.has(its)) continue;
             const st = await fsp.stat(path.join(dir, file)).catch(orNull);
-            if (st && now() - st.mtimeMs > STRAY_AGE_MS) await fsp.rm(path.join(dir, file), { force: true });
+            // A record that is there but could not be read just now is not a leftover: it and its copy only age out.
+            const limit = files.includes(its) ? limits.keepMs : STRAY_AGE_MS;
+            if (st && now() - st.mtimeMs > limit) await fsp.rm(path.join(dir, file), { force: true });
           }
           if ((await fsp.readdir(dir)).length === 0) await fsp.rmdir(dir);
         });
