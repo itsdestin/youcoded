@@ -27,12 +27,17 @@ export const commandRefused = (command: string): string => didntGoThrough(comman
 
 /** A queued message action the computer did not confirm. */
 export const QUEUE_ACTION_UNSURE = cantTell('that change to your queued message went through', 'Check the chat before trying again.');
+/** Edit on a queued message with no answer. Not "still waiting": if only the answer was lost, the words are already in the box. */
+export const QUEUE_EDIT_UNSURE = cantTell('your queued message moved to the box', 'Check the box and the waiting list before sending.');
+export const QUEUE_EDIT_DONE = 'Your queued message is in the box.';
 
 // ---- Stop ----
 const STOP_AGAIN = 'If Claude is still working, press Stop again.';
 /** Every unconfirmed Stop. */
 export const STOP_UNSURE = cantTell('Stop went through', STOP_AGAIN);
 export const STOP_REFUSED = didntGoThrough('Stop', 'Press it again.');
+/** A press that must not wait for the connection to come back. */
+export const NOT_CONNECTED = 'Not connected — try again when you reconnect.';
 /** Offline changes what you do: reconnect first. */
 export const STOP_OFFLINE = "Stop wasn't sent: you're offline. Press it again once you reconnect.";
 

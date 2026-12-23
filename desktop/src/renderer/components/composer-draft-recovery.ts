@@ -38,3 +38,18 @@ export function moveStoredDraft(from: string, to: string): void {
   if (saved) addToStoredDraft(to, { text: saved.text, attachments: saved.attachments ?? [] });
   clearRecoveryDraft(`composer:${from}`);
 }
+
+// A chat moving to another window takes its unsent words: the computer asks this window for them
+// (main/ipc/detach.ts). The main message box offers its own, which is newer than the stored copy.
+type Draft = { text: string; attachments: string[] };
+let box: ((sessionId: string) => Draft) | null = null;
+export function offerMovingDraft(read: (sessionId: string) => Draft): () => void {
+  box = read;
+  return () => { if (box === read) box = null; };
+}
+function movingDraft(sessionId: string): Draft {
+  const saved = box ? box(sessionId) : readComposerDraft(`composer:${sessionId}`);
+  // Sent form: chip tokens mean nothing to another window.
+  return { text: expandDraftTokens(saved?.text ?? ''), attachments: saved?.attachments ?? [] };
+}
+if (typeof window !== 'undefined') (window as { __youcodedMovingDraft?: typeof movingDraft }).__youcodedMovingDraft = movingDraft;

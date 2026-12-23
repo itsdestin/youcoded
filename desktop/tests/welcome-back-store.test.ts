@@ -1,6 +1,10 @@
 // Welcome back store on an in-memory fs, asserting the write sequence (every write is temp
 // file + rename).
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { promises as realFs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { takeSetAsideFile } from '../src/main/store-file';
 import { createWelcomeBackStore, type WelcomeBackFs } from '../src/main/welcome-back-store';
 
 const FILE = '/fake/userData/welcome-back.json';
@@ -12,7 +16,7 @@ const TMP = `${FILE}.${process.pid}.tmp`;
  *  resolves, so races between two queued writes can be exercised on purpose. */
 function createFakeFs(initial?: string) {
   let content: string | null = initial ?? null;
-  let readError: unknown = initial === undefined ? new Error('ENOENT') : null;
+  let readError: unknown = initial === undefined ? Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) : null;
   const calls: string[] = [];
   let gate: Promise<void> | null = null;
 
@@ -217,6 +221,20 @@ describe('createWelcomeBackStore', () => {
       expect(parsedNow().open).toEqual({});
     });
 
+    // A leftover entry must not bring a chat back with approvals skipped after it was last used with them on.
+    it('the newest entry for a conversation decides Skip permissions', async () => {
+      const skip = { conversationId: 'conv-1', provider: 'claude', skipPermissions: true };
+      const careful = { conversationId: 'conv-1', provider: 'claude' };
+      for (const seeded of [
+        { version: 1, offer: [skip], open: { 'desktop-2': careful } },
+        { version: 1, offer: [], open: { 'desktop-1': skip, 'desktop-2': careful } },
+      ]) {
+        const store = createWelcomeBackStore(FILE, createFakeFs(JSON.stringify(seeded)).fs);
+        await store.startup();
+        expect(store.offerEntries()).toEqual([{ id: 'conv-1', skipPermissions: false }]);
+      }
+    });
+
     it('startup persists before resolving, with no separate flush() needed', async () => {
       const { fs, calls } = createFakeFs();
       const store = createWelcomeBackStore(FILE, fs);
@@ -380,5 +398,61 @@ describe('createWelcomeBackStore', () => {
       });
       expect(calls.filter((c) => c.startsWith('write:')).length).toBe(2);
     });
+  });
+});
+
+// The list of chats to reopen must survive a launch that could not read it.
+describe('a list that cannot be read is never written over', () => {
+  const saved = JSON.stringify({ version: 1, open: { d1: { conversationId: 'c1', provider: 'claude' } }, offer: [] });
+  const busy = () => Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+
+  it('leaves a locked file alone for the whole run', async () => {
+    const { fs, calls } = createFakeFs(saved);
+    fs.readFile = async () => { throw busy(); };
+    const store = createWelcomeBackStore(FILE, fs);
+    await store.startup();
+    store.track('d2', 'c2', 'claude');
+    await store.flush();
+    expect(calls.filter((c) => c.startsWith('write:'))).toEqual([]);
+  });
+
+  it('reads a file that was locked only briefly, and offers its chats', async () => {
+    const { fs } = createFakeFs(saved);
+    const read = fs.readFile;
+    let tries = 0;
+    fs.readFile = async (p, e) => { if (tries++ === 0) throw busy(); return read(p, e); };
+    const store = createWelcomeBackStore(FILE, fs);
+    await store.startup();
+    expect(store.offerIds()).toEqual(['c1']);
+  });
+
+  it('keeps a copy of a damaged file before starting fresh, and says so', async () => {
+    const dir = await realFs.mkdtemp(path.join(os.tmpdir(), 'welcome-back-'));
+    try {
+      const file = path.join(dir, 'welcome-back.json');
+      await realFs.writeFile(file, '{"version":1,"off');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await createWelcomeBackStore(file, realFs).startup();
+      const copy = (await realFs.readdir(dir)).find((n) => n.startsWith('welcome-back.json.damaged-'))!;
+      expect(await realFs.readFile(path.join(dir, copy), 'utf8')).toBe('{"version":1,"off');
+      expect(takeSetAsideFile('window')).toMatchObject({ file });
+    } finally { await realFs.rm(dir, { recursive: true, force: true }); vi.restoreAllMocks(); }
+  });
+
+  // The app only ever writes an object, so anything else must not keep the reopen offer off for good.
+  it('sets aside a file holding some other kind of value, and saves again', async () => {
+    const dir = await realFs.mkdtemp(path.join(os.tmpdir(), 'welcome-back-'));
+    try {
+      const file = path.join(dir, 'welcome-back.json');
+      await realFs.writeFile(file, '[]');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const store = createWelcomeBackStore(file, realFs);
+      await store.startup();
+      store.track('d1', 'c1', 'claude');
+      await store.flush();
+      expect(JSON.parse(await realFs.readFile(file, 'utf8')).open.d1.conversationId).toBe('c1');
+      const copy = (await realFs.readdir(dir)).find((n) => n.startsWith('welcome-back.json.damaged-'))!;
+      expect(await realFs.readFile(path.join(dir, copy), 'utf8')).toBe('[]');
+    } finally { await realFs.rm(dir, { recursive: true, force: true }); vi.restoreAllMocks(); }
   });
 });

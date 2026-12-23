@@ -19,7 +19,7 @@ function previewReducer(state: ChatState, action: ChatAction | typeof RESET): Ch
   return action.type === RESET.type ? new Map() : chatReducer(state, action as ChatAction);
 }
 
-export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, backdrop = true, topInset = 0, onTopReserved, active = true, matchAnchor, matchWords }: {
+export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, backdrop = true, topInset = 0, onTopReserved, active = true, readPage, subtitle, matchAnchor, matchWords }: {
   provider: ChatsearchProvider;
   id: string;
   title: string;
@@ -35,6 +35,10 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
   onTopReserved?: (reserved: boolean) => void;
   /** False while mounted but hidden: no resize observer, no layout reads. */
   active?: boolean;
+  /** For a conversation that is not a chat (an automation's run): read it from here instead. Keep it stable. */
+  readPage?: (before?: number) => Promise<{ ok: boolean; error?: string } & Partial<TranscriptPageResult>>;
+  /** Replaces the "<assistant> · read-only" line. */
+  subtitle?: string;
   /** A search hit: open at the message holding this text, with these words highlighted. */
   matchAnchor?: string;
   matchWords?: string;
@@ -65,12 +69,12 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
       ...(before === undefined ? {} : { before }),
       ...(projectSlug ? { projectSlug } : {}),
     };
-    const res = await window.claude.chatsearch.read(req);
+    const res = readPage ? await readPage(before) : await window.claude.chatsearch.read(req);
     // Never invent a cause: an empty message gives the general Report-bug card.
     if (!res?.ok) throw new Error(res?.error);
     if (!Array.isArray(res.events)) throw new Error();
     return res as TranscriptPageResult;
-  }, [provider, id, projectSlug]);
+  }, [provider, id, projectSlug, readPage]);
 
   // A ref, so an inline callback does not rebuild loadNewest and re-read.
   const onSettledRef = useRef(onSettled);
@@ -85,7 +89,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
     return read().then((page) => {
       if (genRef.current !== myGen) return;
       dispatch({ type: 'SESSION_INIT', sessionId: key });
-      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore });
+      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore, reconcileInterruptedToolIds: page.reconcileInterruptedToolIds });
       jumpToEnd.current = true;
       setPhase({ kind: 'ready' });
       onSettledRef.current?.(id);
@@ -115,7 +119,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
       if (genRef.current !== myGen) return;
       const el = scrollRef.current;
       keepFromBottom.current = el ? el.scrollHeight - el.scrollTop : null;
-      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore });
+      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore, reconcileInterruptedToolIds: page.reconcileInterruptedToolIds });
     } catch (e) {
       if (genRef.current !== myGen) return;
       dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId: key });
@@ -196,7 +200,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
       {/* NO .scroll-mask: a mask would stop the frosted bubbles blurring what is behind them. */}
       <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto py-3" style={{ overflowAnchor: 'none' }}>
         {/* No header or close here: each host's top bar has them. */}
-        <div className="mb-2 px-4 text-xs text-fg-muted">{COPY.paneSubtitle(provider)}</div>
+        <div className="mb-2 px-4 text-xs text-fg-muted">{subtitle ?? COPY.paneSubtitle(provider)}</div>
         {phase.kind === 'loading' && <p className="px-4 text-sm text-fg-muted">{COPY.loading}</p>}
         {phase.kind === 'error' && (
           <div className="px-4">

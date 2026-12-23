@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { ReadAloudChip, useIsReading } from './read-aloud/ReadAloudChip';
 import { ReplyCopyButton, replyText } from './ReplyCopyButton';
 import { AssistantTurn, abnormalStopReason } from '../state/chat-types';
@@ -18,13 +18,15 @@ import BrailleSpinner from './BrailleSpinner';
 import { formatBubbleTime } from '../utils/format-time';
 import { useCompactSurface } from '../state/compact-surface-context';
 import { useTheme } from '../state/theme-context';
-import { useExpandAllToggle, getInitialExpanded } from '../hooks/useExpandAllToggle';
+import { useCardOpen, useRememberedOpen } from '../hooks/useExpandAllToggle';
 import { isPlaceholderModelId } from '../../shared/model-ids';
 import { resolveModelBrand } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
 import { toolOutcome } from '../utils/tool-outcome';
 import { Tooltip } from './ui';
 import { ClaudeSignInNotice, ClaudeConnectionNotice } from './SignInNotices';
+import { ClaudeErrorNotice } from './ClaudeErrorNotice';
+import { NOTICE_RING } from './ChatNoticeBubble';
 import { formatUsd } from './media/media-copy';
 
 interface Props {
@@ -68,14 +70,13 @@ function stopReasonCopy(reason: string, provider: SessionProvider | undefined, s
 
 
 // The model's reasoning, collapsed by default so it does not dominate the chat.
-function ReasoningSection({ content }: { content: string }) {
-  const [expanded, setExpanded] = useState(() => getInitialExpanded());
-  useExpandAllToggle(() => setExpanded(true), () => setExpanded(false));
+function ReasoningSection({ content, id }: { content: string; id: string }) {
+  const [expanded, toggle] = useCardOpen(`reasoning:${id}`);
   return (
     <div className="mb-2">
       <Tooltip text="Show the model's reasoning">
         <button
-          onClick={() => setExpanded((v) => !v)}
+          onClick={toggle}
           className="flex items-center gap-1 text-2xs text-fg-muted hover:text-fg-dim select-none"
         >
           <ChevronIcon className="w-3 h-3" expanded={expanded} />
@@ -136,8 +137,8 @@ function TurnMetadataStrip({ turn }: { turn: AssistantTurn }) {
 
 /** Collapsed summary for 2+ tools. Exported for the workbench tool gallery. */
 export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: ToolCallState[]; sessionId: string; slim?: boolean }) {
-  const [expanded, setExpanded] = useState(() => getInitialExpanded());
-  useExpandAllToggle(() => setExpanded(true), () => setExpanded(false));
+  // Named by the first call: a group keeps its identity as later calls join it.
+  const [expanded, toggle] = useCardOpen(`group:${sessionId}:${tools[0]?.toolUseId}`);
 
   // The work's own record (toolOutcome), not the launch receipt's `status`, says whether a helper is running, failed
   // or stopped. tool-group-summary.ts reads the same function, so icon, suffix and headline agree.
@@ -155,7 +156,7 @@ export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: 
     // slim: the buddy's small window draws the group as one borderless line.
     <div className={slim ? 'overflow-hidden' : 'border border-edge rounded-lg overflow-hidden'}>
       <button
-        onClick={() => setExpanded(!expanded)}
+        onClick={toggle}
         className={`w-full flex items-center gap-1.5 text-left transition-colors ${slim ? 'py-0.5 rounded-md hover:text-fg' : 'px-3 py-1.5 hover:bg-inset/50'}`}
       >
         {askingCount > 0 ? (
@@ -423,7 +424,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
       {shown.map(({ bubble, sentFiles, media }, i) => {
         // A reply Claude Code wrote when sign-in expired becomes the sign-in card, chosen by CC's label, never its words.
         if (bubble.text?.apiError === 'authentication_failed' && bubble.toolGroupIds.length === 0) {
-          return <ClaudeSignInNotice key={bubble.key} latest={!!latest} />;
+          return <ClaudeSignInNotice key={bubble.key} latest={!!latest} words={bubble.text.content} />;
         }
         // A notifications-only group draws nothing, so it must not change spacing.
         const hasTools = bubble.toolGroupIds.some((g) => toolGroups.get(g)?.toolIds.some((id) => !isNotifyUserToolName(toolCalls.get(id)?.toolName ?? '')) ?? true);
@@ -460,13 +461,18 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
             </div>
           )}
         </>);
-        const normal = (
+        // Claude Code's other error replies on the LATEST turn get the error card: nothing else offers a way on. A plan
+        // limit is left to LimitResumeRow.
+        const apiError = bubble.text?.apiError;
+        const failed = !!latest && isLastBubble && !hasTools && !!apiError && apiError !== 'rate_limit' && !/^you.ve hit your\b/i.test(bubble.text!.content);
+        const reply = (errorCard: boolean) => (
           <div key={bubble.key} className="flex justify-start px-4 py-0.5">
-            <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
+            <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text && !errorCard} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${errorCard ? `${NOTICE_RING.danger} ` : ''}${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
               {bubble.reasoning && (
-                <ReasoningSection content={bubble.reasoning.content} />
+                <ReasoningSection id={`${sessionId}:${bubble.key}`} content={bubble.reasoning.content} />
               )}
-              {bubble.text && (
+              {errorCard && <ClaudeErrorNotice sessionId={sessionId} words={bubble.text!.content} findIndex={bubble.text!.findIndex} />}
+              {bubble.text && !errorCard && (
                 // This is the ONE place a `conversations` fence becomes live Preview/Resume rows; elsewhere the ids could be from
                 // another device and resolve to nothing.
                 <SessionRefsEnabled.Provider value={true}>
@@ -478,13 +484,14 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
               )}
               {bubble.plan && (
                 <PlanBubbleContent
+                  id={`${sessionId}:${bubble.key}`}
                   content={bubble.plan.content}
                   planFilePath={bubble.plan.planFilePath}
                   allowedPrompts={bubble.plan.allowedPrompts}
                 />
               )}
               {toolMode === 'summary'
-                ? <ReplySteps steps={bubbleSteps(bubble.toolGroupIds, toolGroups, toolCalls)} fileCount={sentFiles.length} skillCount={isLastBubble ? turnSkills.length : 0}>{extras}</ReplySteps>
+                ? <ReplySteps id={`${sessionId}:${bubble.key}`} steps={bubbleSteps(bubble.toolGroupIds, toolGroups, toolCalls)} fileCount={sentFiles.length} skillCount={isLastBubble ? turnSkills.length : 0}>{extras}</ReplySteps>
                 : toolMode !== 'hidden' && extras}
               {isLastBubble && showTurnMetadata && <TurnMetadataStrip turn={turn} />}
               {isLastBubble && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />}
@@ -498,12 +505,12 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
             </ReadAloudShell>
           </div>
         );
-        // Claude Code's own connection-error reply on the LATEST turn becomes the No internet card only if the connection
-        // check confirms offline.
-        const connectionError = bubble.text?.apiError === 'server_error' || bubble.text?.apiError === 'unknown';
-        return connectionError && latest
-          ? <ClaudeConnectionNotice key={bubble.key} fallback={normal} />
-          : normal;
+        if (!failed) return reply(false);
+        const card = reply(true);
+        // A connection error becomes the No internet card only if the connection check confirms offline.
+        return apiError === 'server_error' || apiError === 'unknown'
+          ? <ClaudeConnectionNotice key={bubble.key} fallback={card} />
+          : card;
       })}
     </>
   );
@@ -523,8 +530,8 @@ function bubbleSteps(groupIds: string[], toolGroups: Map<string, ToolGroupState>
 }
 
 /** The buddy's 'summary' mode: a reply's steps as ONE status-pill-styled row that opens the usual cards in place. */
-function ReplySteps({ steps, fileCount, skillCount, children }: { steps: ToolCallState[]; fileCount: number; skillCount: number; children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
+function ReplySteps({ id, steps, fileCount, skillCount, children }: { id: string; steps: ToolCallState[]; fileCount: number; skillCount: number; children: React.ReactNode }) {
+  const [open, toggle] = useRememberedOpen(`steps:${id}`);
   const toolCount = steps.length;
   if (!toolCount && !fileCount && !skillCount) return null;
   const outcomes = steps.map(toolOutcome);
@@ -543,7 +550,7 @@ function ReplySteps({ steps, fileCount, skillCount, children }: { steps: ToolCal
     <div className="mt-1.5">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggle}
         aria-expanded={open}
         className="reply-steps w-full flex items-center gap-1.5 rounded-full border border-edge-dim bg-well px-2.5 py-0.5 text-left text-2xs text-fg-dim hover:text-fg-2 hover:border-edge transition-colors"
       >
@@ -558,16 +565,17 @@ function ReplySteps({ steps, fileCount, skillCount, children }: { steps: ToolCal
 
 /** A plan-mode plan inside a bubble, with its allowedPrompts collapsed. */
 function PlanBubbleContent({
+  id,
   content,
   planFilePath,
   allowedPrompts,
 }: {
+  id: string;
   content: string;
   planFilePath?: string;
   allowedPrompts?: unknown;
 }) {
-  const [showPrompts, setShowPrompts] = useState(() => getInitialExpanded());
-  useExpandAllToggle(() => setShowPrompts(true), () => setShowPrompts(false));
+  const [showPrompts, togglePrompts] = useCardOpen(`plan:${id}`);
   const prompts = Array.isArray(allowedPrompts) ? allowedPrompts : [];
   const fileName = planFilePath
     ? planFilePath.replace(/\\/g, '/').split('/').pop()
@@ -585,7 +593,7 @@ function PlanBubbleContent({
       {prompts.length > 0 && (
         <div className="mt-2 pt-2 border-t border-edge-dim">
           <button
-            onClick={() => setShowPrompts((v) => !v)}
+            onClick={togglePrompts}
             className="text-2xs text-fg-muted hover:text-fg-dim flex items-center gap-1"
           >
             <ChevronIcon className="w-3 h-3" expanded={showPrompts} />

@@ -21,14 +21,24 @@ export { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-li
 export const MAX_UPLOAD_FOLDER_BYTES = 200 * 1024 * 1024;
 export const UPLOAD_FOLDER_FULL_SENTENCE = 'The computer’s space for attachments is full right now. Try again in a little while, or attach fewer files.';
 
-/** Total size of the regular files directly inside the upload folder. */
-export async function uploadFolderBytes(dir = uploadDir()): Promise<number> {
-  let total = 0;
+/** Make room for `incoming` bytes by removing the oldest files over `keepMs` old, and no more than it takes: an
+ *  earlier attachment can still be waiting in an unsent message. False when that is not enough. */
+export async function makeUploadRoom(incoming: number, dir = uploadDir(), keepMs = 3600_000, now = Date.now()): Promise<boolean> {
+  const files: Array<{ full: string; size: number; mtimeMs: number }> = [];
+  // benign: a folder that cannot be listed holds nothing to remove; the write that follows reports the real error
   for (const name of await fs.promises.readdir(dir).catch(() => [] as string[])) {
-    const st = await fs.promises.lstat(path.join(dir, name)).catch(() => null);
-    if (st?.isFile()) total += st.size;
+    const full = path.join(dir, name);
+    // benign: a file that vanished takes no room
+    const st = await fs.promises.lstat(full).catch(() => null);
+    if (st?.isFile()) files.push({ full, size: st.size, mtimeMs: st.mtimeMs });
   }
-  return total;
+  let total = files.reduce((n, f) => n + f.size, 0);
+  for (const file of files.sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+    if (total + incoming <= MAX_UPLOAD_FOLDER_BYTES || now - file.mtimeMs <= keepMs) break;
+    // benign: a file that cannot be removed still counts, so the upload is refused rather than over the cap
+    try { await fs.promises.unlink(file.full); total -= file.size; } catch { /* kept */ }
+  }
+  return total + incoming <= MAX_UPLOAD_FOLDER_BYTES;
 }
 
 /** A file name that is safe to use inside the upload folder: no separators, no control characters, bounded. */

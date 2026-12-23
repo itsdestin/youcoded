@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { fetchToFile, type DownloadFetch } from '../src/main/download-stream';
 import { diskFullRig } from './helpers/disk-full-writer';
+import { Writable } from 'stream';
 
 let dir: string;
 let dest: string;
@@ -148,6 +149,22 @@ describe('fetchToFile', () => {
     const rig = diskFullRig(mode);
     await expect(fetchToFile({ fetchImpl: async () => rig.response(), url: 'u', dest, errors, openWrite: rig.openWrite }))
       .rejects.toThrow('Not enough free space to finish the download.');
+  });
+});
+
+// A drive pulled mid-download ended the row with "EIO: i/o error, write".
+describe('a write that fails', () => {
+  const broken = (code: string) => () => new Writable({ write: (_c, _e, done) => done(Object.assign(new Error(`${code}: i/o error, write`), { code })) });
+
+  it.each(['EIO', 'EROFS', 'EACCES'])('%s names the folder and says the part is kept', async (code) => {
+    await expect(fetchToFile({ fetchImpl: serving().fetchImpl, url: 'u', dest, errors, openWrite: broken(code) }))
+      .rejects.toThrow(`Couldn't write to ${dir}. The part already downloaded is kept.`);
+  });
+
+  it('says the folder is gone only when it is', async () => {
+    const far = path.join(dir, 'drive', 'f.partial');
+    await expect(fetchToFile({ fetchImpl: serving().fetchImpl, url: 'u', dest: far, errors, openWrite: broken('ENOENT') }))
+      .rejects.toThrow(`${path.join(dir, 'drive')} isn't there any more, so the download stopped.`);
   });
 });
 

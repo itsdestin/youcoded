@@ -11,6 +11,8 @@
          microphone at runtime if the app also declares it here up front; without
          this line the request silently fails and the voice button is dead. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- WHY: Android 9 refuses a download into Downloads without it; Android 10 and later need no permission. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- WHY: declaring RECORD_AUDIO makes Google Play assume the app REQUIRES a
          microphone and hide it from any device without one. Saying required=false

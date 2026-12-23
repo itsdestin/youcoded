@@ -360,5 +360,6 @@ describe('the built-in Automations page', () => {
     expect((await store.list()).find((p) => p.id === AUTOMATIONS_PAGE_ID)).toMatchObject({ name: 'Automations', home: { kind: 'builtin' }, pinned: false });
     expect((await store.setPinned(AUTOMATIONS_PAGE_ID, true)).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(true);
     expect((await store.list()).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(true);
+    expect((await store.setPinned(AUTOMATIONS_PAGE_ID, false)).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(false);
   });
 });

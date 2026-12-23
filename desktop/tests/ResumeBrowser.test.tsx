@@ -687,6 +687,26 @@ describe('organizing', () => {
       window.removeEventListener('youcoded:notice', hear);
     });
 
+    // The row reverts to the old note, so the typed words must survive somewhere: the notice's Try again.
+    it('keeps a refused note and saves it again from the notice', async () => {
+      const setNote = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true });
+      (window as any).claude.session.setNote = setNote;
+      const notices: any[] = [];
+      const hear = (e: Event) => notices.push((e as CustomEvent).detail);
+      window.addEventListener('youcoded:notice', hear);
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: 'Organize CC Chat' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Add a note' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), { target: { value: 'call them back' } });
+      fireEvent.blur(screen.getByRole('textbox', { name: 'Note' }));
+      await waitFor(() => expect(notices.map((n) => n.message)).toEqual(["Couldn't save the note."]));
+      expect(notices[0]).toMatchObject({ untilClosed: true, action: { label: 'Try again' } });
+      act(() => notices[0].action.onClick());
+      await waitFor(() => expect(setNote).toHaveBeenLastCalledWith('cc-1', 'call them back'));
+      expect(await screen.findByText(/call them back/)).toBeInTheDocument();
+      window.removeEventListener('youcoded:notice', hear);
+    });
+
     it('offers to undo once complete', async () => {
       mockWindowClaude([row({ flags: { complete: true } })]);
       mount();

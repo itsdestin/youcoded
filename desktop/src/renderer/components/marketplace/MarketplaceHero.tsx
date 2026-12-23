@@ -56,7 +56,7 @@ export default function MarketplaceHero({ slots, lookup, onOpen }: Props) {
     >
       <div className="relative z-10">
         <p className="text-xs text-fg-dim">Featured</p>
-        <h2 className="text-base sm:text-2xl font-semibold text-fg">
+        <h2 className="text-base sm:text-2xl font-semibold text-fg break-words line-clamp-2">
           {entry?.displayName || slot.id}
         </h2>
         <p className="text-sm text-fg-2 max-w-xl mt-1 line-clamp-1 sm:line-clamp-none">{slot.blurb}</p>

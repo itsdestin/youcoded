@@ -46,6 +46,9 @@ export interface Capabilities {
   /** This screen belongs to the backend it talks to, so it may open made media's files and change the Read-aloud voice; a
    *  paired phone or browser may not. Separate from openInOs: Android can open a file but cannot show its folder. */
   mediaOwner: boolean;
+  /** This screen's files are on a phone with no other way out, so it offers Share (Android's share sheet). The Android app
+   *  on its own backend only. */
+  shareFiles: boolean;
   /** This device can start other programs (Claude Code, terminal, git, shell, local models). False ONLY on the iPhone's own
    *  backend: iOS forbids it. Default TRUE, unlike the others: a silent host is older than the iPhone app, so it can.
    *  (Backend twin: headless/host-bridge.ts canRunPrograms.) */
@@ -87,6 +90,7 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   sessionRecord: true,
   assistantBrowser: true,
   mediaOwner: true,
+  shareFiles: false,
   programs: true,
   claudeCode: true,
   cloudSync: true,
@@ -117,6 +121,7 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   sessionRecord: false,
   assistantBrowser: false,
   mediaOwner: false,
+  shareFiles: false,
   // TRUE on purpose (see the key): an older host is never an iPhone.
   programs: true,
   claudeCode: true,
@@ -146,6 +151,7 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   sessionRecord: true,
   assistantBrowser: false,
   mediaOwner: true,
+  shareFiles: true,
   programs: true,
   claudeCode: true,
   cloudSync: true,
@@ -179,6 +185,7 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   pages: false,
   // Media making and Read-aloud voices are not offered on the iPhone backend.
   mediaOwner: false,
+  shareFiles: false,
   pageFiles: false,
   wall: false,
 };

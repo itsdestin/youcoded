@@ -57,6 +57,12 @@ function saveErrorMessage(res: any): string {
   }
   // A `../` record refused at save time says the same as when it is opened.
   if (err === 'outside-projects' || err === 'not-in-home-project' || err === 'record-unreadable') return describeReadError(err, res?.code);
+  if (err === 'not-writable') return 'Not saved: this file can’t be changed. It may be locked as read-only. Copy your text before closing.';
+  if (err === 'artifact-not-found') {
+    return res.folderMissing
+      ? 'Not saved: the folder this file was in was moved or deleted. Copy your text before closing.'
+      : 'Not saved: YouCoded couldn’t find where this file belongs. Copy your text before closing.';
+  }
   return `Save failed: ${String(err ?? 'unknown error')}`;
 }
 
@@ -344,21 +350,38 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const readDisk = useCallback((): Promise<any> => (wholeFileRef.current === fileKey
     ? window.claude.artifacts.get(projectRoot, artifact.id, { full: true })
     : window.claude.artifacts.get(projectRoot, artifact.id)), [fileKey, projectRoot, artifact.id]);
-  const watchRef = useRef({ dirty, draft, content, onContentChange, onDiskRead });
+  const watchRef = useRef({ dirty, draft, content, onContentChange, onDiskRead, onRetryRead });
   const [fileChanges, setFileChanges] = useState(0);
-  watchRef.current = { dirty, draft, content, onContentChange, onDiskRead };
+  watchRef.current = { dirty, draft, content, onContentChange, onDiskRead, onRetryRead };
   useEffect(() => {
     const scope = readScope.current;
     // artifacts.onChanged is optional — gracefully skip if IPC not wired yet
+    let removedCheck: ReturnType<typeof setTimeout> | undefined;
     const unsubFn = window.claude.artifacts?.onChanged?.((evt: any) => {
       if (!scope.active || evt.projectRoot !== projectRoot || evt.artifactId !== artifact.id) return;
-      if (evt.kind === 'remove') return; // orphan handling is the host's concern
+      clearTimeout(removedCheck);
+      // Some programs save by removing and re-adding: look a moment later before calling it gone.
+      // A 'user' removal drops only the list entry, and pictures and Office files read themselves.
+      if (evt.kind === 'remove') {
+        if (evt.by !== 'user' && !rendersFromBytesOnly(artifact.path)) removedCheck = setTimeout(() => refresh(true), 300);
+        return;
+      }
+      refresh(false);
+    });
+    function refresh(removed: boolean) {
+      if (!scope.active) return;
       setFileChanges((n) => n + 1);
       // These render from their own bytes. artifacts:get would set an image's content to ''
       // and make it look like an editable text file.
       if (rendersFromBytesOnly(artifact.path)) return;
       readDisk().then((res: any) => {
-        if (!scope.active || !res || !res.ok || res.orphan) return;
+        if (!scope.active || !res || !res.ok) return;
+        if (res.orphan) {
+          // Re-run the host's read, which says the file is gone. Never over unsaved typing.
+          const { dirty, onRetryRead } = watchRef.current;
+          if (removed && !dirty) { setEditing(false); onRetryRead?.(); }
+          return;
+        }
         // Read state on DELIVERY: typing may have started. Advancing the base text/token
         // would erase that draft; metadata still travels (truncation blocks saving).
         const { dirty, draft, content, onContentChange, onDiskRead } = watchRef.current;
@@ -374,11 +397,11 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
           if (onDiskRead) onDiskRead(res);
           else if (disk !== content) onContentChange(disk);
         }
-      // WHY silent: a background refresh; the next change event or Save re-checks the disk. Without this catch it would
+      // benign: a background refresh; the next change event or Save re-checks the disk. Without this catch it would
       // only become an unhandled rejection.
       }).catch(() => {});
-    });
-    return typeof unsubFn === 'function' ? unsubFn : undefined;
+    }
+    return () => { clearTimeout(removedCheck); if (typeof unsubFn === 'function') unsubFn(); };
   }, [artifact.id, projectRoot, artifact.path, onDiskRead]);
 
   // ── Edit lifecycle callbacks (passed down to MarkdownView as controlled props) ──

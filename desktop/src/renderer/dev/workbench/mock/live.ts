@@ -219,6 +219,8 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
           // An Antigravity chat's files are whole: its panel never shows a cut.
           : (kind === 'project' || kind === 'user') && /\/(GEMINI|AGENTS)\.md$/.test(id ?? '')
             ? { path: id!, text: `# ${id!.split('/').slice(-2).join('/')}\n\n- Answer briefly.\n- Ask before deleting anything.`, full: `# ${id!.split('/').slice(-2).join('/')}\n\n- Answer briefly.\n- Ask before deleting anything.`, truncated: false }
+          // `?contextImports=1`: each named file shows its own short text.
+          : id && /\/(global\.md|style\.md|repo\/CLAUDE\.md)$/.test(id) ? { path: id, text: `# ${id.split('/').pop()}\n\nAnswer briefly.`, full: '', truncated: false }
           : kind === 'project' ? CONTEXT_TEXT.project
         : kind === 'user' ? CONTEXT_TEXT.user
           : CONTEXT_TEXT.skills[id ?? ''];

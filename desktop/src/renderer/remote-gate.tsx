@@ -179,7 +179,8 @@ function GateConnecting({ label }: { label: string }) {
 /** The saved key is signing in. No password box. Also the Android app returning to its last
 *  computer (`computerName` set; the way out is the phone). */
 function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerName, otherLabel = 'Enter password instead' }: {
-  trouble: Trouble | null;
+  /** 'paused': the computer is holding off password checks for a while. */
+  trouble: Trouble | 'paused' | null;
   /** "Try now" was pressed and that attempt has not finished. */
   attempting: boolean;
   onTryNow: () => void;
@@ -189,7 +190,9 @@ function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerNam
   otherLabel?: string;
 }) {
   if (!trouble) return <GateConnecting label={computerName ? `Connecting to ${computerName}…` : 'Connecting to your computer…'} />;
-  const heading = attempting ? 'Trying to connect…' : computerName ? `Can't reach ${computerName}` : signInFailureText({ kind: trouble }).replace(/\.$/, '');
+  const heading = attempting ? 'Trying to connect…'
+    : trouble === 'paused' ? `${computerName} isn’t taking sign-ins right now`
+      : computerName ? `Can't reach ${computerName}` : signInFailureText({ kind: trouble }).replace(/\.$/, '');
   return (
     <GateShell>
       <GateCard heading={heading} line="It keeps trying by itself every few seconds." role="status">
@@ -265,7 +268,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   // Android only: returning to the last computer. The app waits for the answer, or it would
   // show the phone's own conversations and could send a message to the wrong place.
   const [resume, setResume] = useState<'pending' | 'none' | SavedComputer>(isAndroid ? 'pending' : 'none');
-  const [computerTrouble, setComputerTrouble] = useState(false);
+  const [computerTrouble, setComputerTrouble] = useState<'unreachable' | 'paused' | null>(null);
   const [computerAttempting, setComputerAttempting] = useState(false);
   const computerRetry = useRef<{ timer: ReturnType<typeof setTimeout> | null; n: number; cancelled: boolean }>({ timer: null, n: 0, cancelled: false });
 
@@ -287,7 +290,8 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         window.setTimeout(() => announce(String(err.message), { durationMs: 8000, untilClosed: true }), 1500);
         return;
       }
-      if (err?.signInFailure?.kind === 'refused') {
+      const paused = err?.signInFailure?.reason === 'too-many-attempts';
+      if (err?.signInFailure?.kind === 'refused' && !paused) {
         // A changed password will not fix itself.
         setResume('none');
         const { announce } = await import('./utils/announce');
@@ -295,7 +299,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         window.setTimeout(() => announce(savedPasswordRefusedNotice(c.name, String(err.signInFailure.reason)), { durationMs: 8000, untilClosed: true }), 1500);
         return;
       }
-      setComputerTrouble(true);
+      setComputerTrouble(paused ? 'paused' : 'unreachable');
       const delay = COMPUTER_RETRY_MS[Math.min(r.n++, COMPUTER_RETRY_MS.length - 1)];
       r.timer = setTimeout(() => { void tryComputer(s, c); }, delay);
     } finally {
@@ -381,8 +385,8 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   if (isAndroid && shim && typeof resume === 'object') {
     return (
       <SavedKeyScreen
-        trouble={computerTrouble ? 'unreachable' : null}
-        attempting={computerAttempting && computerTrouble}
+        trouble={computerTrouble}
+        attempting={computerAttempting && !!computerTrouble}
         computerName={resume.name}
         otherLabel="Use this phone only"
         onTryNow={() => { void tryComputer(shim, resume); }}

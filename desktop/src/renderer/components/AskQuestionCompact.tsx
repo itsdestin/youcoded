@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Button, Textarea, Tooltip } from './ui';
 import { OTHER, OTHER_LABEL, OTHER_DESCRIPTION, textPlaceholder, type AskQuestion } from './ask-question-normalize';
 import { UnconfirmedNote } from './tool-card/use-permission-respond';
+import { keepTypedTextOnEsc } from '../utils/is-typing-target';
 
 /**
  * The question card for the buddy's small window, where a single prompt must not need scrolling. State and
@@ -89,7 +90,7 @@ export function AskQuestionCompact({
             e.target.style.height = 'auto';
             e.target.style.height = `${e.target.scrollHeight}px`;
           }}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onSubmit(); } }}
+          onKeyDown={(e) => { keepTypedTextOnEsc(e); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onSubmit(); } }}
           className="w-full text-xs"
         />
       ) : (

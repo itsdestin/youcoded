@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { log } from '../../logger';
 import { mapLimit } from '../../map-limit';
+import { expandImports, importRoots } from './instruction-imports';
 
 export interface PathTrigger {
   /** Stable identity, so a trigger is injected at most once per session. */
@@ -97,6 +98,12 @@ async function readTrigger(cwd: string, dir: string, file: string, kind: string)
   try { body = (await fs.promises.readFile(file, 'utf8')).trim(); } catch { return null; }
   // An empty file is not a trigger.
   if (!body) return null;
+  // A nested instructions file brings what it `@`-imports, under the same limits as the root one. Rules do not.
+  if (kind === 'instructions') {
+    const seen = new Set([await fs.promises.realpath(file).catch(() => file)]);
+    const { files } = await expandImports({ path: file, full: body }, { trusted: false, roots: await importRoots(cwd, file), seen });
+    body = [body, ...files.map((f) => `<imported source="${path.relative(cwd, f.path)}">\n${f.full.trim()}\n</imported>`)].join('\n\n');
+  }
   return { dir, trigger: { id: `${kind}:${file}`, source: path.relative(cwd, file), body } };
 }
 

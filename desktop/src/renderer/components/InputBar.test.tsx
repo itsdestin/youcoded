@@ -231,7 +231,7 @@ describe('InputBar — context-menu image paste', () => {
     const box = renderComposer();
     const file = new File([new Uint8Array([1])], 'image.png', { type: 'image/png' });
     fireEvent.paste(box, { clipboardData: { items: [{ type: 'image/png', kind: 'file', getAsFile: () => file }], getData: () => '' } });
-    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file));
+    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file, expect.any(Function)));
     expect(await screen.findByRole('button', { name: 'Remove phone.png' })).toBeInTheDocument();
   });
 
@@ -404,6 +404,47 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     expect(timeline.some((e: any) => e.kind === 'user' && e.pending && e.sendId === held.sendId)).toBe(true);
     expect((window as any).claude.session.sendInput).not.toHaveBeenCalled();
     expect(input.value).toBe('');
+  });
+
+  // A chat moved to another window: the computer asks this box for the unsent words, then tells it the chat left.
+  it('hands an unsent message to a moving chat, and shows the returned one when the chat comes back', async () => {
+    const ref = React.createRef<InputBarHandle>();
+    const tree = (id: string, initialInput?: string) => <ChatProvider><SkillProvider><InputBar ref={ref} sessionId={id} provider="native" initialInput={initialInput} /></SkillProvider></ChatProvider>;
+    const { rerender } = render(tree('moving', 'opening words'));
+    const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'half typed' } });
+    const ask = (window as any).__youcodedMovingDraft as (id: string) => unknown;
+    expect(ask('moving')).toEqual({ text: 'half typed', attachments: [] });
+    act(() => ref.current!.releaseDraft('moving', true));
+    rerender(tree('stays'));
+    expect(box().value).toBe('');
+    expect(ask('stays')).toEqual({ text: '', attachments: [] });
+    expect(ask('moving')).toEqual({ text: '', attachments: [] });
+    rerender(tree('moving', 'typed over there'));
+    expect(box().value).toBe('typed over there');
+  });
+
+  it('keeps the box when the words could not be carried', () => {
+    const ref = React.createRef<InputBarHandle>();
+    const tree = (id: string) => <ChatProvider><SkillProvider><InputBar ref={ref} sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+    const { rerender } = render(tree('kept'));
+    const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'still here' } });
+    act(() => ref.current!.releaseDraft('kept', false));
+    rerender(tree('other'));
+    rerender(tree('kept'));
+    expect(box().value).toBe('still here');
+  });
+
+  it('on a past chat that cannot continue here, says why and keeps the words', () => {
+    const onToast = vi.fn();
+    render(<ChatProvider><SkillProvider><InputBar sessionId="past:conv-8" provider="claude" onToast={onToast}
+      onSendInstead={() => 'Project folder not on this device'} /></SkillProvider></ChatProvider>);
+    const input = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'carry on' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(onToast).toHaveBeenCalledWith('Project folder not on this device');
+    expect(input.value).toBe('carry on');
   });
 
   it('keeps a refused earlier message and its files recoverable when a newer draft already exists', async () => {

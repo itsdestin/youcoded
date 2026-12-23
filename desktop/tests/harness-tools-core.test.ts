@@ -236,6 +236,19 @@ describe('Read: image delivery', () => {
     expect(r.text).toContain('Assistant settings → Local models');
   });
 
+  // Card #368: the person is told the one button that fixes it, when there is one.
+  it.each([
+    [{ state: 'available', bytes: 931_000_000 }, '"Add vision (0.9 GB)"'],
+    [{ state: 'ready', bytes: 1 }, 'was started without vision'],
+    [{ state: 'none', bytes: null }, 'no vision file was found'],
+  ] as const)('says what a local model with vision %o can do about a picture', async (vision, words) => {
+    const p = path.join(dir, 'shot4.png');
+    fs.writeFileSync(p, Buffer.from([1]));
+    const r = await ReadTool.execute({ file_path: p }, { ...makeCtx(dir), supportsVision: false, localEngine: true, localVision: async () => vision });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain(words);
+  });
+
   it('refuses an undeliverable image format by name, never promising it', async () => {
     const p = path.join(dir, 'vector.svg');
     fs.writeFileSync(p, '<svg/>');

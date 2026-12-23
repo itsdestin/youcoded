@@ -349,7 +349,8 @@ export class RemoteServer {
     }
     this.clearTailscaleWait();
     this.bindAddress = ts.ip;
-    return this.listen(this.config.port, '/ws');
+    // A port busy for a moment, or an address not ready yet, gets the same next look.
+    return this.listen(this.config.port, '/ws').catch((err) => { this.waitForTailscale(); throw err; });
   }
 
   private listen(port: number, wsPath: string | undefined): Promise<void> {
@@ -658,6 +659,12 @@ export class RemoteServer {
 
     fs.readFile(filePath, (err, data) => {
       if (err) {
+        // A gone script (the computer updated) must fail as one, not arrive as the page with a 200.
+        if (path.relative(staticDir, filePath).startsWith(`assets${path.sep}`)) {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
         // SPA fallback.
         fs.readFile(path.join(staticDir, 'index.html'), (err2, html) => {
           if (err2) {
