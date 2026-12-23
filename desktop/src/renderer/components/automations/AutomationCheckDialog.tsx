@@ -16,6 +16,7 @@ import type { AutomationSummary } from '../../../shared/automation-types';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, SegmentedTabs } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import { useScreenOpen } from '../../shoot-mode';
+import { announceFailed } from '../../utils/announce';
 import { automationsBridge, publishAutomations } from './use-automations';
 import { startWords } from './automation-words';
 import { JobGlyph } from './AutomationDetails';
@@ -50,7 +51,9 @@ export const AutomationCheckDialog = React.memo(function AutomationCheckDialog({
   const turnOn = async () => {
     if (!draft) return;
     const b = automationsBridge();
-    if (b) publishAutomations(await b.save({ ...draft, enabled: true }));
+    // A failure leaves the draft on screen: it exists nowhere else.
+    try { if (b) publishAutomations(await b.save({ ...draft, enabled: true })); }
+    catch (e) { announceFailed('turn on the automation', e); return; }
     close();
   };
   return (
