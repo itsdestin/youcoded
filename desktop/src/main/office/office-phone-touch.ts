@@ -1,0 +1,97 @@
+// TRIAL (never merge as is): press-and-hold in the phone's editor. The pages are drawn on a canvas, so the phone has no
+// text to select there; this drives the editor's own selection and offers Cut, Copy and Paste in place of its desktop menu.
+export const PHONE_TOUCH_SCRIPT = `(function(){
+  var HOLD=450, SLOP=10, CANVAS=/^(id_viewer_overlay|id_target_cursor|ws-canvas-graphic-overlay)$/;
+  function find(w){ try { var a=(w.Asc&&w.Asc.editor)||w.editor; if(a&&a.asc_registerCallback) return {w:w,a:a}; for(var i=0;i<w.frames.length;i++){var r=find(w.frames[i]); if(r) return r;} } catch(e){} return null; }
+  function manager(a){ return (a.WordControl&&a.WordControl.MobileTouchManager)||(a.wb&&a.wb.MobileTouchManager)||null; }
+  function install(w,a,m){
+    var d=w.document, bar=null, timer=null, later=null, held=false, start=null, last=null, picking=false, kept=null;
+    var cell=!!a.wb, clip=function(){ return w.AscCommon.g_clipboardBase; };
+    /* The editor's own version right-clicks after a long press; true also stops its tap when the finger lifts. */
+    m.checkDesktopModeContextMenuEnd=function(){ return held; };
+    function text(){ try{ return (a.asc_GetSelectedText&&a.asc_GetSelectedText())||''; }catch(e){ return ''; } }
+    function hide(){ if(later){clearTimeout(later);later=null;} if(bar){bar.remove();bar=null;} }
+    /* Text documents can say whether a point is on the picked words; elsewhere, picked words count as under the finger. */
+    function onPicked(t){ if(!text()) return false; try{ var at=a.WordControl.m_oDrawingDocument.ConvertCoordsFromCursor2(t.clientX,t.clientY);
+      return a.WordControl.m_oLogicDocument.CheckPosInSelection(at.X,at.Y,at.Page); }catch(e){ return true; } }
+    /* The app crops this frame from another origin, so the window's size overstates what is on screen.
+       An intersection observer is the one thing that sees through that. */
+    function seen(then){ var probe=d.createElement('div'); probe.style.cssText='position:fixed;inset:0;pointer-events:none'; d.body.appendChild(probe);
+      new w.IntersectionObserver(function(e,o){ o.disconnect(); probe.remove(); var v=e[0].intersectionRect;
+        then(v.width&&v.height?v:{left:0,top:0,right:w.innerWidth,bottom:w.innerHeight,height:w.innerHeight}); }).observe(probe); }
+    function mouse(t,times,right){ var g=w.AscCommon, md=m.delegate;
+      if(right) g.global_mouseEvent.ButtonOverride=g.g_mouse_button_right;
+      for(var i=0;i<times;i++){ md.Drawing_OnMouseDown(t); md.Drawing_OnMouseUp(t); }
+      if(right) g.global_mouseEvent.ButtonOverride=-1; }
+    /* Plain http gives a page no way to read the phone's clipboard, so what is copied here is also kept here. */
+    function remember(e){ var cd=e.clipboardData; if(!cd) return; var set=cd.setData.bind(cd), got=[], F=w.AscCommon.c_oAscClipboardDataFormat;
+      cd.setData=function(type,data){ var f=type==='text/plain'?F.Text:type==='text/x-custom'?F.Internal:0; if(f){ got.push({type:f,data:data}); kept=got; } return set(type,data); }; }
+    w.addEventListener('copy',remember,true); w.addEventListener('cut',remember,true);
+    function paste(){ var c=clip(), F=w.AscCommon.c_oAscClipboardDataFormat, got={};
+      (kept||c.LastCopyBinary||[]).forEach(function(i){ got[i.type]=i.data; });
+      if(got[F.Internal]!=null) a.asc_PasteData(F.Internal,got[F.Internal],null,got[F.Text]);
+      else if(got[F.Text]!=null) a.asc_PasteData(F.Text,got[F.Text]); else c.Button_Paste(); }
+    /* The editor's full menu, for everything else it holds (rows, comments, links). It opens at the finger and never
+       flips, so it is pushed back inside the screen. */
+    function more(t){ mouse(t,1,true); setTimeout(function(){ seen(function(v){
+      [].forEach.call(d.querySelectorAll('.dropdown-menu'),function(el){ var r=el.getBoundingClientRect(); if(!r.width||!el.parentElement) return;
+        var dx=Math.max(v.left+8-r.left,Math.min(0,v.right-8-r.right)), dy=Math.max(v.top+8-r.top,Math.min(0,v.bottom-8-r.bottom));
+        if(dx||dy) el.style.translate=dx+'px '+dy+'px';
+        if(r.height>v.height-16){ el.style.maxHeight=(v.height-16)+'px'; el.style.overflowY='auto'; } }); }); },120); }
+    function show(x,y){ hide();
+      var selected=cell||!!text(), at={identifier:0,target:last&&last.target,pageX:x,pageY:y,clientX:x,clientY:y};
+      var items=[];
+      if(selected) items.push(['Cut',function(){ clip().Button_Cut(); }],['Copy',function(){ clip().Button_Copy(); }]);
+      if(w.isSecureContext||kept) items.push(['Paste',paste]);
+      if(a.asc_EditSelectAll) items.push(['Select all',function(){ a.asc_EditSelectAll(); setTimeout(function(){ show(x,y); },50); }]);
+      items.push(['More',function(){ more(at); }]);
+      bar=d.createElement('div'); bar.id='yc-touch-bar'; bar.setAttribute('role','menu');
+      bar.style.cssText='position:fixed;z-index:100000;display:flex;padding:4px;border-radius:12px;white-space:nowrap;font:14px system-ui,sans-serif;'
+        +'background:var(--background-normal,#fff);color:var(--text-normal,#222);border:1px solid var(--border-toolbar,#ccc);box-shadow:0 6px 20px rgba(0,0,0,.3);-webkit-user-select:none;user-select:none';
+      items.forEach(function(it){ var b=d.createElement('button'); b.type='button'; b.setAttribute('role','menuitem'); b.textContent=it[0];
+        b.style.cssText='border:0;background:none;color:inherit;font:inherit;height:40px;padding:0 11px;border-radius:8px';
+        b.addEventListener('mousedown',function(e){ e.preventDefault(); });
+        b.addEventListener('click',function(e){ e.preventDefault(); hide(); try{ it[1](); }catch(x){ console.warn('[yc-phone] '+it[0]+' failed: '+x); } });
+        bar.appendChild(b); });
+      d.body.appendChild(bar);
+      var r=bar.getBoundingClientRect(), top=y-r.height-56, spot=null;
+      /* Above the picked words and their handles, where the editor would put its own. */
+      if(!cell&&text()) try{ spot=m.delegate.GetContextMenuPosition(); }catch(e){}
+      if(spot&&spot.Y>0){ x=spot.X; top=spot.Y-r.height-16; }
+      var el=bar; el.style.visibility='hidden';
+      seen(function(v){ if(top<v.top+8) top=y+48;
+        el.style.left=Math.max(v.left+8,Math.min(x-r.width/2,v.right-r.width-8))+'px';
+        el.style.top=Math.max(v.top+8,Math.min(top,v.bottom-r.height-8))+'px'; el.style.visibility=''; }); }
+    function stop(){ if(timer){clearTimeout(timer);timer=null;} }
+    d.addEventListener('touchstart',function(e){ if(bar&&bar.contains(e.target)) return; stop(); hide(); held=false; picking=false; start=null;
+      if(e.touches.length!==1||!CANVAS.test(e.target.id)) return;
+      var t=e.changedTouches[0]; start=last={identifier:t.identifier,target:t.target,pageX:t.pageX,pageY:t.pageY,clientX:t.clientX,clientY:t.clientY};
+      var had=onPicked(start);
+      timer=setTimeout(function(){ timer=null;
+        /* A finger resting on a selection handle is about to drag it. */
+        if(m.Mode===w.AscCommon.MobileTouchMode.Select) return;
+        held=true;
+        /* One click picks a cell (two would start typing in it); two pick the word, unless words are already picked. */
+        /* The redraw gives a selection made here the handles a double tap would. */
+        try{ if(cell) mouse(start,1); else if(!had){ mouse(start,2); a.WordControl.OnUpdateOverlay(); } }catch(x){ console.warn('[yc-phone] hold failed: '+x); }
+        later=setTimeout(function(){ later=null; show(start.clientX,start.clientY); },80); },HOLD);
+    },{capture:true,passive:true});
+    d.addEventListener('touchmove',function(e){ if(!start) return; var t=e.touches[0]; if(!t) return;
+      last.clientX=t.clientX; last.clientY=t.clientY;
+      if(m.Mode===w.AscCommon.MobileTouchMode.Select) picking=true;
+      if(Math.abs(t.clientX-start.clientX)>SLOP||Math.abs(t.clientY-start.clientY)>SLOP) stop(); },{capture:true,passive:true});
+    d.addEventListener('touchcancel',function(){ stop(); start=null; },{capture:true,passive:true});
+    /* A double tap or a dragged handle leaves words or cells picked: offer the bar for those too. */
+    d.addEventListener('touchend',function(){ stop(); if(!start||held) return; var from=start; start=null;
+      later=setTimeout(function(){ later=null; if(!text()&&!(cell&&picking)) return; show(last.clientX||from.clientX,last.clientY||from.clientY); },350); },{capture:true,passive:true});
+    /* The keyboard rising over a fresh selection would hide it and leave the bar where the words used to be. */
+    var again=null;
+    w.addEventListener('resize',function(){ if(!bar) return; clearTimeout(again); again=setTimeout(function(){ if(!bar) return;
+      try{ if(!cell&&text()){ var s=m.delegate.GetSelectionRectsBounds().Start; a.WordControl.ScrollToPosition(s.X,s.Y,s.Page,s.H); } }catch(x){}
+      setTimeout(function(){ if(bar) show(last.clientX,last.clientY); },80); },250); });
+    d.addEventListener('keydown',hide,true);
+    d.addEventListener('contextmenu',function(e){ if(e.pointerType!=='mouse') e.preventDefault(); },true);
+  }
+  var done=null;
+  setInterval(function(){ var f=find(window); if(!f||done===f.a) return; var m=manager(f.a); if(!m||!f.w.AscCommon||!f.w.AscCommon.g_clipboardBase) return; done=f.a; install(f.w,f.a,m); },400);
+})();`;

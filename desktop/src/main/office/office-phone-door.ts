@@ -6,6 +6,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { PHONE_TOUCH_SCRIPT } from './office-phone-touch';
 
 const zip = promisify(gzip);
 type Handler = (req: Request) => Promise<Response>;
@@ -155,7 +156,7 @@ async function answer(token: string, door: Door, req: http.IncomingMessage, res:
   const chunks: Buffer[] = [];
   let size = 0;
   if (req.method === 'POST') for await (const c of req) { size += (c as Buffer).length; if (size > MAX_BODY) { res.writeHead(413).end(); return; } chunks.push(c as Buffer); }
-  if (url.pathname === '/yc-phone.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end(PHONE_SCRIPT); return; }
+  if (url.pathname === '/yc-phone.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end(PHONE_SCRIPT + '\n' + PHONE_TOUCH_SCRIPT); return; }
   const answered = await handler(new Request(`office://${token}${url.pathname}${url.search}`, {
     method: req.method === 'POST' ? 'POST' : 'GET',
     ...(req.method === 'POST' ? { body: Buffer.concat(chunks), headers: { 'content-type': req.headers['content-type'] ?? 'application/octet-stream' } } : {}),
