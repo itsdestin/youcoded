@@ -128,7 +128,35 @@ const PlanBox = () => {
 };
 const Denied = () => { const p = <Pill tone="danger">Permission denied</Pill>; return <><AppBubble><p>I’ll leave the old build alone.</p><RowCard mark={Stopped} words="Clear the old build" end={p} /></AppBubble><AppBubble><p>I’ll leave the old build alone.</p><RowCard mark={Stopped} words="Clear the old build" end={p}><div className="px-1.5 pb-1.5"><div className={`${WELL} px-2.5 py-2`}><div className="font-mono text-[11.5px]"><Code text="rm -rf dist" lang="bash" /></div></div><p className="px-2 pt-2 pb-1 text-xs text-fg-2">You wrote: “Keep it until Friday.”</p></div></RowCard></AppBubble></>; };
 
+/* ---- The opened step: output is one more line of the command ---- */
+const OutLine = ({ open }: { open?: boolean }) => <div className="flex gap-2.5 text-fg-dim"><span className="w-3 flex items-center justify-end"><Chevron open={open} /></span><span>48 lines of output</span></div>;
+const OpenStep = ({ out }: { out?: boolean }) => <div className="bg-inset/70 px-2.5 py-2 font-mono text-[11.5px] leading-[1.7]"><Parts /><OutLine open={out} />{out && <div className="pt-1 pl-[22px]"><div className="text-fg-dim">{OUT.map((l) => <div key={l}>{l}</div>)}</div><div className="-ml-[32px] pl-[32px] -mr-2.5 pr-2.5 bg-destructive/15 whitespace-pre-wrap text-fg">{ERR}</div></div>}</div>;
+const StepBoxes = ({ rows, out }: { rows: number[]; out?: boolean }) => <Shell><div className="px-1.5 pb-1.5 space-y-1">{rows.map((n) => <div key={n} className={`${PANEL} overflow-hidden`}><div className="px-2.5"><Step r={ROWS[n]} pills open={n === 6} /></div>{n === 6 && <OpenStep out={out} />}</div>)}</div></Shell>;
+const LineOut = () => <StepBoxes rows={[2, 3, 4, 5, 6, 7, 8]} />;
+const LineOutOpen = () => <StepBoxes rows={[5, 6, 7]} out />;
+
+/* ---- Risky cards beside the approved ordinary one ---- */
+const Plain = () => <Bubble><Head icon="terminal" title="Build the app?" /><Command text="npm run build" /><Foot><Always /><No /><Yes /></Foot></Bubble>;
+const Beside = ({ card }: { card: Parameters<typeof Two>[0]['card'] }) => <><Plain /><Two card={card} /></>;
+const RedHead = ({ title, note }: { title: string; note: string }) => <div className="flex items-start gap-2 min-w-0"><Icon name="warning" className="w-[17px] h-[17px] mt-[1.5px] text-fg" /><Lines title={title} note={note} /></div>;
+const RiskHead = () => <Beside card={(t, n, c, _a, w) => <Bubble key={t}><div className="px-3 py-2 mb-2.5 rounded-control border bg-destructive/15 border-destructive/40"><RedHead title={t} note={n} /></div><Command text={c} /><Answer always={w} /></Bubble>} />;
+const RiskTop = () => <Beside card={(t, n, c, _a, w) => <Bubble key={t}><div className="px-4 py-2.5 mb-2.5 bg-destructive/20" style={{ margin: '-10px -10px 10px', borderRadius: 'calc(var(--radius-control) + 10px) calc(var(--radius-control) + 10px) 0 0' }}><RedHead title={t} note={n} /></div><Command text={c} /><Answer always={w} /></Bubble>} />;
+const RiskLabel = () => <Beside card={(t, _n, c, _a, w) => <Bubble key={t}><PillHead title={w ? t : 'Show the sign-in key?'} pill={w ? 'Permanently removes files' : 'Holds passwords or keys'} /><Command text={c} /><Answer always={w} /></Bubble>} />;
+const RiskWhole = () => <Beside card={(t, n, c, _a, w) => <Bubble key={t}><div className="bg-destructive/15 border border-destructive/40" style={{ margin: -10, padding: 9, borderRadius: 'calc(var(--radius-control) + 10px)', borderBottomLeftRadius: 6 }}><div className="pl-1.5 pb-2.5 pt-0.5"><RedHead title={t} note={n} /></div><Command text={c} /><Answer always={w} /></div></Bubble>} />;
+
+/* ---- Something that costs money ---- */
+const WISH = 'A quiet mountain valley at sunset, purple hills and a low orange sun';
+const ForChat = () => <StatusButton tone="always" solid={false} grow>Allow for this chat</StatusButton>;
+const Wish = () => <div className={`${PANEL} px-3 py-2 text-[13px] leading-relaxed text-fg`}>{WISH}</div>;
+const Maker = () => <span className="inline-flex items-center gap-1.5 text-fg">Nano Banana 2.1, from Google <Chevron /></span>;
+const MoneyRow = ({ k, children }: { k: string; children: ReactNode }) => <div className="flex gap-3 px-3 py-1.5 text-[13px] leading-snug"><span className="w-[68px] shrink-0 text-fg-dim">{k}</span><span className="min-w-0 flex-1 text-fg">{children}</span></div>;
+const MoneyFacts = () => <Bubble><Head icon="palette" title="Make this picture?" /><div className={`${PANEL} py-1`}><MoneyRow k="Picture">{WISH}</MoneyRow><Rule /><MoneyRow k="Made by"><Maker /></MoneyRow><Rule /><MoneyRow k="Cost">About $0.03, charged to your Google account</MoneyRow><Rule /><MoneyRow k="Limit">Up to $5.00 if you allow it for this chat</MoneyRow></div><Foot><ForChat /><No /><Yes /></Foot></Bubble>;
+const MoneyLabel = () => <Bubble><Head icon="palette" title="Make this picture?" actions={<Pill tone="warning" className="mr-1">About $0.03</Pill>} /><Wish /><div className="flex flex-wrap items-center justify-between gap-x-3 px-1.5 pt-2 text-xs text-fg-dim [&>span]:whitespace-nowrap"><Maker /><span>Charged to Google, $5.00 chat limit</span></div><Foot><ForChat /><No /><Yes /></Foot></Bubble>;
+const MoneyButton = () => <Bubble><Head icon="palette" title="Make this picture?" /><Wish /><div className="flex flex-wrap items-center justify-between gap-x-3 px-1.5 pt-2 text-xs text-fg-dim [&>span]:whitespace-nowrap"><Maker /><span>Charged to Google, $5.00 chat limit</span></div><Foot><ForChat /><No /><StatusButton tone="yes" solid={false} grow>Yes, about $0.03</StatusButton></Foot></Bubble>;
+
 export const REST_VIEWS: Record<string, () => ReactNode> = {
+  'steps-outrow': LineOut, 'steps-outrowopen': LineOutOpen, 'more-riskhead': RiskHead, 'more-risktop': RiskTop, 'more-risklabel': RiskLabel, 'more-riskwhole': RiskWhole,
+  'more-moneyfacts': MoneyFacts, 'more-moneylabel': MoneyLabel, 'more-moneybutton': MoneyButton,
   'steps-lineboxes': LinesBoxes, 'steps-linefade': LinesFade, 'steps-linetiles': LinesTiles, 'steps-linetwo': LinesTwo,
   'steps-looksoft': LookSoft, 'steps-lookdark': LookDark, 'steps-looktabs': LookTabs,
   'more-risktile': RiskTile, 'more-riskband': RiskBand, 'more-riskblock': RiskBlock, 'more-riskaction': RiskAction, 'more-planbox': PlanBox, 'more-denied': Denied,
