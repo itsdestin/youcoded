@@ -24,6 +24,8 @@ const L = (o: MediaOutcomeLine) => formatMediaLine(o);
 const MID = 'm_a1b2c3d4e5f60718';
 const CH = 'ch_0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9';
 beforeEach(() => {
+  // A cleared charge is remembered on the device: without this one test hides the next one's line (CI's Node 22).
+  window.localStorage?.clear();
   platform.openInOs = true; platform.android = false; platform.mediaOwner = false; blobN = 0;
   // WHY blob addresses (R5): jsdom has no object URLs, so they are stubbed and counted.
   (URL as any).createObjectURL = vi.fn(() => `blob:media-${blobN++}`);
