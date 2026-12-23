@@ -2474,6 +2474,7 @@ function AppInner() {
               />
             </div>
           <div
+            data-empty-screen=""
             // WHY scrolls, centred only while it fits: the new-chat form must stay reachable on a sideways phone. Invisible under Welcome
             // back, which takes this screen's place.
             className={`scroll-mask flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center-safe gap-3${firstTimeWelcome ? ' max-sm:justify-start max-sm:pt-2' : ''}${welcomeBackMode ? ' invisible' : ''}`}
