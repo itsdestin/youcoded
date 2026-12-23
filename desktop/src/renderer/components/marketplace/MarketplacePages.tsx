@@ -9,6 +9,7 @@ import { AddFlow } from '../pages/sharing/PageAdd';
 import { signInName } from '../pages/sharing/SharePieces';
 import { pageShareBridge } from '../pages/sharing/use-page-share';
 import { useScreenOpen } from '../../shoot-mode';
+import { useNetworkOnline } from '../../hooks/useNetworkOnline';
 import type { ListingView } from '../../../shared/page-share-types';
 import type { SkillEntry } from '../../../shared/types';
 
@@ -43,10 +44,13 @@ export default function MarketplacePages({ browse, retry, query }: { browse: Pag
   const [open, setOpen] = useState<ListingView | null>(null);
   const [adding, setAdding] = useState<{ listingId: string; own?: boolean } | null>(null);
   const [added, setAdded] = useState<string | null>(null);
+  // The marketplace screen already says "You're offline" above this tab.
+  const online = useNetworkOnline();
   const pages = browse.kind === 'ready' ? browse.pages : null;
   useScreenOpen('marketplace/pages/detail', () => { if (pages?.[0]) setOpen(pages[0]); }, undefined, !!pages?.length);
 
   if (browse.kind === 'loading') return <LoadingState what="pages" />;
+  if (browse.kind === 'failed' && !online) return <EmptyState message="Pages show when you're back online." />;
   if (browse.kind === 'failed') return <ErrorState variant="inline" message="Couldn't load pages." onRetry={retry} />;
   if (!pages) return <EmptyState message="The marketplace has no list of pages yet." />;
   if (pages.length === 0) return <EmptyState message="No pages have been published yet." />;
@@ -56,7 +60,7 @@ export default function MarketplacePages({ browse, retry, query }: { browse: Pag
   return (
     <section>
       {added && <div className="mb-2"><Callout tone="info">Added {added}. It&apos;s in your Pages.</Callout></div>}
-      {browse.offline && <p className="text-xs text-fg-dim px-1 mb-2">The marketplace couldn&apos;t be reached, so this is the last list saved on this computer.</p>}
+      {browse.offline && online && <p className="text-xs text-fg-dim px-1 mb-2">The marketplace couldn&apos;t be reached, so this is the last list saved on this computer.</p>}
       {shown.length === 0 ? <EmptyState message="No pages match your search." /> : (
         <MarketplaceGrid>
           {shown.map((p) => {

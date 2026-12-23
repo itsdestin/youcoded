@@ -49,9 +49,8 @@ export const modelSwitchFailed = (model: string): string => `Couldn't switch to 
 export const modelSwitchFailedAgain = (model: string): string => `Couldn't switch to ${model} again.`;
 
 // ---- Can't be done here or now ----
-export const commandNotInNativeChat = (command: string): string => `${command} doesn't work in chats with YouCoded's own assistant yet.`;
+export const commandNotInNativeChat = (command: string): string => `${command} only works in Claude Code chats.`;
 export const commandNeedsEmptyBox = (command: string): string => `Send or clear your message first, then choose ${command}.`;
-export const SKILL_CANT_START_NATIVE = "That skill can't be started from here in a chat with YouCoded's own assistant yet.";
 export const SKILL_CANT_START = "That skill can't be started from here in this chat yet.";
 const WAIT_OR_STOP = 'Stop the current reply (or wait for it to finish) and try again.';
 /** `doing` is "summarize", "clear" or "start a skill". */
@@ -64,7 +63,7 @@ export const NOTHING_TO_COMPACT = 'Nothing to summarize yet — there needs to b
 export const NOTHING_OLDER_TO_SUMMARISE = 'There’s nothing older left to summarise. Send a shorter message, or pick a model with more room.';
 /** /skill while messages sit held after a failed reply. */
 export const MESSAGES_WAITING = 'Your earlier messages are still waiting to be sent. Send or remove them, then start the skill again.';
-export const NOT_AN_INSTALLED_SKILL = "That isn't an installed skill, and it isn't a command YouCoded's own assistant supports yet. Browse the marketplace to install skills.";
+export const NOT_AN_INSTALLED_SKILL = "That isn't an installed skill, or it only works in Claude Code chats. Browse the marketplace to install skills.";
 
 // ---- /compact or /clear failed after it ran (the in-chat card) ----
 /** A recognised reason gets its own sentence; else the plain line with the reason under Details. */
@@ -85,8 +84,8 @@ export const commandUnreadable = (name: string, file: string, why?: string): str
 export const skillAmbiguous = (skill: string, detail: string): string => `Couldn't run /${skill}: ${detail}`;
 
 // ---- What can't start in this chat (drawer and skills list) ----
-/** Greyed skill: a YouCoded-runtime chat starts skills only by name. */
-export const SKILL_NOT_HERE_NATIVE = 'Not available with YouCoded\'s own assistant yet.';
+/** Greyed skill: a chat without Claude Code starts skills only by name. */
+export const SKILL_NOT_HERE_NATIVE = 'Only works in Claude Code chats.';
 /** A skill whose instructions can't be opened. */
 export const SKILL_UNREADABLE_MARK = "Its instructions can't be read. Reinstall it from the marketplace.";
 /** Two installed skills share a name. */

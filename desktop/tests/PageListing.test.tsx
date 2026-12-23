@@ -49,3 +49,13 @@ describe('the listing page', () => {
     expect(screen.queryByText('What changed')).toBeNull();
   });
 });
+
+// Both buttons download the page, so neither looks usable with no internet.
+it('greys Install and Create your own while offline', () => {
+  vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+  render(<ListingDetails facts={{ ...base, onInstall: () => {}, onCreateOwn: () => {} }} onClose={() => {}} screen="pages/library/settings" />);
+  for (const name of ['Install', 'Create your own']) {
+    expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+  }
+  vi.restoreAllMocks();
+});

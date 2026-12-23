@@ -19,7 +19,7 @@ import WallpaperBackdrop from "../WallpaperBackdrop";
 import InstallingFooterStrip from "./InstallingFooterStrip";
 import { showMaker, useHiddenMakers } from "../../state/hidden-makers";
 import MarketplaceAuthChip from "./MarketplaceAuthChip";
-import { Button, Dialog, EmptyState, ErrorState, LoadingState, ScreenError, SettingRow } from "../ui";
+import { Button, Callout, Dialog, EmptyState, ErrorState, LoadingState, ScreenError, SettingRow } from "../ui";
 import { useMarketplaceStats } from "../../state/marketplace-stats-context";
 import { plainMessage } from "../../utils/ipc-error";
 import { ScreenBand } from "../ScreenBand";
@@ -39,6 +39,7 @@ import { PagesIcon } from "../pages/page-icons";
 import { useDrawnSlot } from '../pages/sharing/share-drawing-tray';
 
 import { IntegrationDetailOverlay, type IntegrationCardItem } from "./IntegrationDetailOverlay";
+import { useNetworkOnline } from "../../hooks/useNetworkOnline";
 import { announceFailed } from '../../utils/announce';
 import { startedHere } from '../../state/screen-place';
 
@@ -92,6 +93,9 @@ export default function MarketplaceScreen({
   useEffect(() => { if (mp.registryError) console.warn('[marketplace] refresh failed:', plainMessage(mp.registryError)); }, [mp.registryError]);
   useEffect(() => { if (stats.error) console.warn('[marketplace] counts failed to load:', plainMessage(stats.error)); }, [stats.error]);
   const statsFailed = !!stats.error && Object.keys(stats.plugins).length === 0 && Object.keys(stats.themes).length === 0;
+  // Offline, one line says so and the per-part errors it would explain stay hidden.
+  const offline = !useNetworkOnline();
+  const wasOffline = useRef(false);
   const currentPlatform = useCurrentPlatform();
   const isPhoneDevice = deviceNoun() === 'phone';
   const [filter, setFilter] = useState<FilterState>(() => {
@@ -106,6 +110,15 @@ export default function MarketplaceScreen({
   const [pagesAsked] = useState(takePagesTabAsk);
   const [onPages, setOnPages] = useState(() => pagesAsked && withPages);
   const pages = usePagesBrowse(withPages);
+  // Back online: read again what failed or was held back while offline.
+  useEffect(() => {
+    if (offline) { wasOffline.current = true; return; }
+    if (!wasOffline.current) return;
+    wasOffline.current = false;
+    void mp.refresh();
+    void stats.refresh();
+    pages.retry();
+  }, [offline]); // eslint-disable-line react-hooks/exhaustive-deps
   useScreenOpen('marketplace/pages', () => setOnPages(true));
   // Asked for while this screen is already open (Pages raised over it on a phone).
   useEffect(() => {
@@ -425,6 +438,8 @@ export default function MarketplaceScreen({
   const registryEmpty = mp.skillEntries.length === 0 && !mp.themeEntries.some(t => !t.isBuiltin);
   const registryState = registryEmpty && mp.loading
     ? <LoadingState what="the marketplace" />
+    : registryEmpty && offline
+      ? <EmptyState message="Nothing is saved to browse offline yet." />
     : registryEmpty && mp.error
       // Full-screen error when nothing loaded; the raw message goes under Details.
       ? <ScreenError title="The marketplace couldn't load" message="Your installed plugins and themes still work." details={mp.error} onRetry={() => { void mp.refresh(); }} />
@@ -502,12 +517,20 @@ export default function MarketplaceScreen({
       </div>
       {/* Our own refresh failed while an older list is showing (`registryError`, not `error`, which
           also covers installed-skills reads). */}
-      {!!mp.registryError && !registryEmpty && (
+      {offline && (
+        <div className="px-3 sm:px-4 mt-2">
+          {/* The panel behind: on a wallpaper theme the notice's tint alone leaves its words on the picture. */}
+          <div className="layer-surface">
+            <Callout tone="info">You&apos;re offline. Browsing shows what was saved; installing needs the internet.</Callout>
+          </div>
+        </div>
+      )}
+      {!offline && !!mp.registryError && !registryEmpty && (
         <div className="px-3 sm:px-4 mt-2">
           <ErrorState variant="inline" message="Couldn't refresh the marketplace, so this list may be out of date." onRetry={() => { void mp.refresh(); }} />
         </div>
       )}
-      {statsFailed && (
+      {!offline && statsFailed && (
         <div className="px-3 sm:px-4 mt-2">
           <ErrorState variant="inline" message="Couldn't load the install and like counts, so they are hidden." onRetry={() => { void stats.refresh(); }} />
         </div>

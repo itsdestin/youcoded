@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { fetchWithIdleLimit } from './fetch-idle';
+import { offlineOr } from './network-check';
 import crypto from 'crypto';
 import path from 'path';
 import os from 'os';
@@ -154,6 +155,11 @@ export class ThemeMarketplaceProvider {
   }
 
   async installTheme(slug: string): Promise<ThemeInstallResult & { keptCopy?: string }> {
+    const result = await this.installThemeOnce(slug);
+    return result.status === 'failed' && result.error ? { ...result, error: await offlineOr(result.error) } : result;
+  }
+
+  private async installThemeOnce(slug: string): Promise<ThemeInstallResult & { keptCopy?: string }> {
     const first = await this.downloadTheme(slug);
     if (!first.error?.endsWith(STALE_LIST)) return first;
     // The fingerprints come from a list cached for 15 minutes while files come from the store as it is now, so a

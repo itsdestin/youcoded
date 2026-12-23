@@ -1510,6 +1510,30 @@ describe('Welcome back tracking hooks', () => {
     expect(remote.announceClosed).toHaveBeenCalledWith('desktop-c9');
   });
 
+  it('closing a crashed chat reaches a second window that holds it, not only the leader', async () => {
+    const { webContents } = await import('electron');
+    const second = { send: vi.fn(), isDestroyed: () => false };
+    const leader = { send: vi.fn(), isDestroyed: () => false };
+    vi.mocked(webContents.fromId).mockReset();
+    vi.mocked(webContents.fromId).mockImplementation((id: number) => (id === 7 ? leader : second) as any);
+    const ipc = { handle: vi.fn(), on: vi.fn() };
+    const manager: any = {
+      createSession: vi.fn(), getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []),
+      destroySession: vi.fn(() => false), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+    };
+    // The exit already dropped who owned it.
+    const registry = {
+      on: vi.fn(), getWindowIds: vi.fn(() => [7, 8]), getLeaderId: vi.fn(() => 7), endSession: vi.fn(),
+      resolveAudience: vi.fn(() => ({ windowIds: new Set<number>() })), getKind: vi.fn(() => 'main'),
+    };
+    registerWithRuntime(registerIpcHandlers, ipc as any, manager, mainWindow(), skillProvider(),
+      undefined as any, undefined, undefined, undefined, registry as any);
+    for (const [event, listener] of manager.on.mock.calls) if (event === 'session-exit') listener('desktop-c8', 1);
+    second.send.mockClear();
+    await findChannel('session:destroy')!.handler({ sessionId: 'desktop-c8' }, { door: 'remote', runtime: null, broadcast: () => {} } as any);
+    expect(second.send).toHaveBeenCalledWith('session:destroyed', 'desktop-c8', 0);
+  });
+
   it('the first user-message transcript event tracks a brand-new session, once', async () => {
     const { TranscriptWatcher } = await import('../src/main/transcript-watcher');
     const listeners: Record<string, Array<(...args: any[]) => void>> = {};

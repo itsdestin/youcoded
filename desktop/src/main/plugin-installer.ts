@@ -1,6 +1,7 @@
 import { canRunPrograms } from './headless/host-bridge';
 import { gitFromSnapshots } from './git-snapshot';
 import { STALLED_DOWNLOAD } from './fetch-idle';
+import { offlineOr } from './network-check';
 import { GIT_MISSING_MESSAGE } from './git-on-demand';
 import { gitWouldOpenInstallWindow } from './git/mac-git-stub';
 import fs from 'fs';
@@ -463,7 +464,10 @@ export function upgradePluginFromGit(entry: MarketplaceEntry, installedHash?: st
 async function oneAtATime(id: string, run: () => Promise<InstallResult>): Promise<InstallResult> {
   if (installsInProgress.has(id)) return { status: 'installing' };
   installsInProgress.add(id);
-  try { return await run(); } finally { installsInProgress.delete(id); }
+  try {
+    const result = await run();
+    return result.status === 'failed' ? { ...result, error: await offlineOr(result.error) } : result;
+  } finally { installsInProgress.delete(id); }
 }
 
 async function upgradeFromGit(entry: MarketplaceEntry, installedHash?: string): Promise<InstallResult> {
@@ -718,7 +722,10 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
     }
 
     // A half-written folder with a plugin.json would read as "installed" on every retry.
-    if (result.status === 'failed') await discardFailedInstall();
+    if (result.status === 'failed') {
+      await discardFailedInstall();
+      return { ...result, error: await offlineOr(result.error) };
+    }
 
     if (result.status === 'installed') {
       ensurePluginJson(id, entry, staging);
