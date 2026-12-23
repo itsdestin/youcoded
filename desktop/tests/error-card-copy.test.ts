@@ -111,7 +111,7 @@ describe('the card for a local model that could not load (card #333 round 3)', (
     ['file-missing', "The model file couldn't be opened.", ['switch-model']],
     ['drive-away', "This model is on a drive that isn't connected.", ['switch-model', 'try-again']],
     ['damaged', 'This model file looks damaged or incomplete.', ['switch-model']],
-    ['out-of-memory', "There isn't enough memory to load this model.", ['switch-model', 'try-again']],
+    ['out-of-memory', "There isn't enough memory to load this model. A shorter context length in its settings (Assistant settings → Local models) often helps.", ['switch-model', 'try-again']],
   ])('%s says one plain line, keeps the engine words under Details, and offers no pointless retry', (code, line, actions) => {
     const c = errorCardCopy('model-load', code, "engine's own words", 'local-engine')!;
     expect(c.line).toBe(line);
