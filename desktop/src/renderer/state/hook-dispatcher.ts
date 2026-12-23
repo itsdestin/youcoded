@@ -65,6 +65,7 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
         chainsHonoured: typeof payload.chainsHonoured === 'boolean' ? payload.chainsHonoured : undefined,
         automaticModels: payload.automaticModels && typeof payload.automaticModels === 'object'
           ? payload.automaticModels as { budget?: string; frontier?: string } : undefined,
+        blockedTools: Array.isArray(payload.blockedTools) ? payload.blockedTools.filter((t): t is string => typeof t === 'string') : undefined,
         specialist,
       };
     }

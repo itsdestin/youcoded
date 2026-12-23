@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { NativeExtras, type Binding } from '../src/renderer/components/RuntimeBinding';
 import { builtinAssistantViews, seedAssistants } from '../src/renderer/dev/workbench/fixtures/assistants';
+import { ASSISTANTS_CHANGED_EVENT } from '../src/shared/assistant-types';
 
 const usual: Binding = { providerId: 'p', modelId: 'usual' };
 const own: Binding = { providerId: 'p', modelId: 'own' };
@@ -54,6 +55,19 @@ describe('choosing an assistant for a new chat', () => {
     choose('Recipe editor');
     expect(picked).toEqual(usual);
     expect(screen.getByText(/usual model isn’t set up here/)).toBeTruthy();
+  });
+
+  it('offers an assistant saved while the form is already on screen', async () => {
+    const [recipe, study] = seedAssistants();
+    const list = vi.fn()
+      .mockResolvedValueOnce({ assistants: [...builtinAssistantViews(), recipe], skipped: [] })
+      .mockResolvedValue({ assistants: [...builtinAssistantViews(), recipe, study], skipped: [] });
+    (window as any).claude = { assistants: { list } };
+    render(<Form catalog={['usual']} />);
+    await screen.findByRole('button', { name: /^Recipe editor/ });
+    expect(screen.queryByRole('button', { name: /^Study helper/ })).toBeNull();
+    window.dispatchEvent(new CustomEvent(ASSISTANTS_CHANGED_EVENT));
+    expect(await screen.findByRole('button', { name: /^Study helper/ })).toBeTruthy();
   });
 
   it('shows the built-in two when the list cannot be read', async () => {

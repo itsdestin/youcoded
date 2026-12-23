@@ -2,6 +2,7 @@
 // The project picker must not stay empty after one failed load (a phone asleep): that looks like having no
 // projects.
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import FolderSwitcher from '../src/renderer/components/FolderSwitcher';
 import { REMOTE_RECONNECTED_EVENT } from '../src/renderer/remote-events';
@@ -41,6 +42,22 @@ describe('the project picker never stays silently empty', () => {
     await openList();
     expect(list).toHaveBeenCalledTimes(2);
     expect(screen.getAllByText('proj').length).toBeGreaterThan(0);
+  });
+
+  // The new-chat popups load saved defaults (often no folder) while the list loads; drawn together, the
+  // popup sat on "Select folder..." and Create said to pick one.
+  it('a defaults answer landing with the list does not leave the picker empty', async () => {
+    let release!: (v: unknown) => void;
+    list.mockReturnValue(new Promise((r) => { release = r; }));
+    let setValue!: (v: string) => void;
+    function Host() {
+      const [value, set] = useState('');
+      setValue = set;
+      return <><output>{value}</output><FolderSwitcher value={value} onChange={set} /></>;
+    }
+    render(<Host />);
+    await act(async () => { release(folders); await new Promise((r) => setTimeout(r, 0)); setValue(''); });
+    expect(screen.getByRole('status').textContent).toBe('/home/me/proj');
   });
 
   it('a remote reconnect asks again', async () => {

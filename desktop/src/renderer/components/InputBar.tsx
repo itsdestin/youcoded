@@ -84,6 +84,7 @@ export interface InputBarHandle {
   fillQueuedDraftIfCurrent: (before: import('../state/queued-edit-actions').QueueDraftSnapshot, text: string, files: string[]) => boolean;
   /** Empties a "/" search after its command was picked from the list. Anything else in the box, and attached files, stay. */
   clearSlashSearch: () => void;
+  clearLoneSlash: () => void;
   // Queue edits check the live draft before taking ownership; initialInput is one-shot.
   /** True when the composer holds typed words or attached files. */
   hasDraft: () => boolean;
@@ -397,6 +398,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       return true;
     },
     clearSlashSearch: () => { if (textValue.current.startsWith('/')) setText(''); },
+    // A dismissed list leaves no stray "/" for the next message to start with.
+    clearLoneSlash: () => { if (textValue.current === '/') setText(''); },
     // Read the LIVE DOM value, not the `text` closure (as send()'s currentText does): stale closure.
     hasDraft: () => (inputRef.current?.value ?? text).trim().length > 0 || filesValue.current.length > 0,
     // See hooks/use-focus-composer-after-switch.ts. Each refusal below is a case where taking focus would
