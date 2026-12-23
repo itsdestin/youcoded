@@ -1,5 +1,8 @@
-// The Preview / Resume pair shared by every surface, so disabled states read alike.
+// The details / Preview / Resume buttons shared by every search-result surface, so disabled states read alike.
+import { useState } from 'react';
 import { Button } from '../ui';
+import { TagGlyph } from '../tags/glyphs';
+import SessionRefDetails from './SessionRefDetails';
 import { COPY, type ResolvedConversation } from '../../../shared/chatsearch-refs';
 import type { ModelBinding } from '../../../shared/provider-types';
 
@@ -28,11 +31,24 @@ export function requestResume(c: Ok, opts?: ResumeOptions): void {
   }));
 }
 
-export default function SessionRefActions({ conversation, size = 'sm' }: { conversation: Ok; size?: 'sm' | 'md' }) {
+export default function SessionRefActions({ conversation, size = 'sm', onTags }: { conversation: Ok; size?: 'sm' | 'md'; onTags?: (labels: string[]) => void }) {
+  // Mounted on first press: a card of ten rows must not read ten sets of tags and notes.
+  const [details, setDetails] = useState<'open' | 'closed' | null>(null);
   const blocked = resumeBlockedReason(conversation);
   const native = conversation.provider === 'native';
   return (
     <div className="flex items-center gap-1.5 shrink-0">
+      <Button
+        variant="ghost"
+        size={size === 'md' ? 'icon' : 'icon-sm'}
+        aria-label={`Organize ${conversation.title || COPY.untitled}`}
+        aria-haspopup="dialog"
+        title="Session details"
+        onClick={() => setDetails('open')}
+      >
+        <TagGlyph className="w-4 h-4" />
+      </Button>
+      {details && <SessionRefDetails conversation={conversation} open={details === 'open'} onClose={() => setDetails('closed')} onTags={onTags} />}
       <Button
         variant="secondary"
         size={size}

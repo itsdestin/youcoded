@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+// The theme you chose must survive a theme file that cannot be read, a preview that came and went,
+// an abandoned preview, and a theme folder removed while the app is open.
+import React from 'react';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ThemeProvider, useTheme } from '../src/renderer/state/theme-context';
+import midnight from '../src/renderer/themes/builtin/midnight.json';
+
+const theme = (slug: string) => JSON.stringify({ ...midnight, slug, name: slug });
+let installed: string[];
+let broken: Set<string>;
+let storage: Map<string, string>;
+let reload: Array<(slug: string) => void>;
+let persist: ReturnType<typeof vi.fn>;
+const wrapper = ({ children }: { children: React.ReactNode }) => <ThemeProvider>{children}</ThemeProvider>;
+const flush = async () => { await act(async () => {}); };
+const mount = async () => { const view = renderHook(() => useTheme(), { wrapper }); await flush(); return view; };
+const pushReload = async (slug: string) => { await act(async () => { reload.forEach((cb) => cb(slug)); }); };
+const themeWrites = () => persist.mock.calls.map((c) => c[0]).filter((p) => 'theme' in p);
+
+beforeEach(() => {
+  storage = new Map();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => storage.set(k, v), removeItem: (k: string) => storage.delete(k) });
+  installed = []; broken = new Set(); reload = []; persist = vi.fn();
+  (window as any).claude = {
+    theme: {
+      list: async () => [...installed],
+      readFile: async (slug: string) => {
+        if (!installed.includes(slug)) throw new Error('missing');
+        return broken.has(slug) ? '{ half a file' : theme(slug);
+      },
+      onReload: (cb: (s: string) => void) => { reload.push(cb); return () => { reload = reload.filter((x) => x !== cb); }; },
+    },
+    appearance: { get: async () => null, set: persist, broadcast: vi.fn() },
+  };
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it('a theme that fails to read at launch keeps your choice, and comes back once fixed', async () => {
+  installed = ['mine']; broken.add('mine');
+  storage.set('youcoded-theme', 'mine');
+  const view = await mount();
+  expect(view.result.current.theme).toBe('mine');
+  expect(themeWrites()).toEqual([]);
+  broken.clear();
+  await pushReload('mine');
+  expect(view.result.current.activeTheme.slug).toBe('mine');
+});
+
+it('a second preview reverts to the theme you picked in between, not an older one', async () => {
+  installed = ['first', 'second'];
+  storage.set('youcoded-theme', 'first');
+  const view = await mount();
+  installed.push('_preview');
+  await pushReload('_preview');
+  act(() => view.result.current.setTheme('second'));
+  await pushReload('_preview');
+  installed = ['first', 'second'];
+  await pushReload('_preview');
+  expect(view.result.current.theme).toBe('second');
+});
+
+it('an abandoned preview stops taking over once you pick another theme, until it changes again', async () => {
+  installed = ['mine', '_preview'];
+  storage.set('youcoded-theme', 'mine');
+  const first = await mount();
+  expect(first.result.current.theme).toBe('_preview');
+  act(() => first.result.current.setTheme('mine'));
+  first.unmount();
+
+  const second = await mount();
+  expect(second.result.current.theme).toBe('mine');
+  await pushReload('_preview');
+  expect(second.result.current.theme).toBe('_preview');
+  second.unmount();
+  expect((await mount()).result.current.theme).toBe('_preview');
+});
+
+it('a theme folder removed while the app is open leaves the list, and the look falls back', async () => {
+  installed = ['mine', 'other'];
+  storage.set('youcoded-theme', 'mine');
+  const view = await mount();
+  installed = ['mine'];
+  await pushReload('other');
+  expect(view.result.current.allThemes.some((t) => t.slug === 'other')).toBe(false);
+  expect(view.result.current.theme).toBe('mine');
+  installed = [];
+  await pushReload('mine');
+  await flush();
+  expect(view.result.current.allThemes.some((t) => t.slug === 'mine')).toBe(false);
+  expect(view.result.current.theme).not.toBe('mine');
+});

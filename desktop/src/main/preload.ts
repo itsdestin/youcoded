@@ -925,14 +925,14 @@ contextBridge.exposeInMainWorld('claude', {
     captureDesktop: (): Promise<string | null> =>
       ipcRenderer.invoke(IPC.BUDDY_CAPTURE_DESKTOP),
     // Paths to attach (screenshots).
-    onAttachFile: (cb: (filePath: string) => void) => {
-      const listener = (_: unknown, filePath: string) => cb(filePath);
+    onAttachFile: (cb: (filePath: string | null) => void) => {
+      const listener = (_: unknown, filePath: string | null) => cb(filePath);
       ipcRenderer.on(IPC.BUDDY_ATTACH_FILE, listener);
       return () => ipcRenderer.removeListener(IPC.BUDDY_ATTACH_FILE, listener);
     },
     dragEnded: () => ipcRenderer.send(IPC.BUDDY_DRAG_ENDED),
     mascotHit: (over: boolean) => ipcRenderer.send(IPC.BUDDY_MASCOT_HIT, { over }),
-    openMain: (request?: { resume: string }): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_OPEN_MAIN, request),
+    openMain: (request?: import('../shared/types').BuddyOpenMainRequest): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_OPEN_MAIN, request),
     dismiss: (): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_DISMISS),
     getStatus: (): Promise<{ dismissed: boolean; visible: boolean }> =>
       ipcRenderer.invoke(IPC.BUDDY_GET_STATUS),
@@ -1302,6 +1302,7 @@ contextBridge.exposeInMainWorld('claude', {
     commentsChanged: (token: string) => ipcRenderer.send(IPC.OFFICE_COMMENTS_CHANGED, { token }),
   },
   project: shared.project,
+  chatImport: shared.chatImport,
   chatsearch: shared.chatsearch,
   // `satisfies` (erased at build) keeps this shape in step with remote-shim.ts.
 } satisfies PreloadBridge);

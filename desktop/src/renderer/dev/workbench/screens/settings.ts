@@ -204,6 +204,14 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/remote#save-failed', 'dialog', 'error-state'), params: { fail: 'remote.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Remote access server enabled' } }], mark: 'settings/remote' },
   { ...settings('settings/remote#devices', 'dialog'), params: { remoteDevices: 'paired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   { ...settings('settings/remote#devices-expired', 'dialog'), params: { remoteDevices: 'expired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
+  { ...settings('settings/remote#password-mismatch', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remoteDevices: 'paired' }, open: [
+    { do: 'type', target: { role: 'textbox', label: 'Remote access password' }, text: 'correct-horse-9' }, { do: 'type', target: { role: 'textbox', label: 'Confirm remote access password' }, text: 'correct-mouse' }, { do: 'click', target: { role: 'button', label: 'Show password' } }] },
+  { ...settings('settings/remote#password-failed', 'dialog', 'error-state'), newIn: 'after' as const, mark: 'settings/remote', params: { remoteDevices: 'paired', fail: 'remote.setPassword' }, open: [
+    { do: 'type', target: { role: 'textbox', label: 'Remote access password' }, text: 'correct-horse-9' }, { do: 'type', target: { role: 'textbox', label: 'Confirm remote access password' }, text: 'correct-horse-9' }, { do: 'click', target: { role: 'button', label: 'Set' } }] },
+  { ...settings('settings/remote#device-removed', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remoteDevices: 'paired' }, open: [
+    { do: 'scroll', dir: 'down', times: 8 }, { do: 'click', target: { role: 'button', labelStarts: 'Unpair ' } }, { do: 'click', target: { role: 'button', label: 'Confirm unpair' } }] },
+  { ...settings('settings/remote#remove-failed', 'dialog', 'error-state'), newIn: 'after' as const, mark: 'settings/remote', params: { remoteDevices: 'paired', fail: 'remote.devices.unpair' }, open: [
+    { do: 'scroll', dir: 'down', times: 8 }, { do: 'click', target: { role: 'button', labelStarts: 'Unpair ' } }, { do: 'click', target: { role: 'button', label: 'Confirm unpair' } }, { do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/help', 'dialog'),
   { ...settings('settings/help#updates', 'dialog'), open: [{ do: 'scroll', target: { role: 'button', labelStarts: 'Contribute to YouCoded' }, dir: 'down', times: 3 }] },
   settings('settings/development/bug-report', 'dialog'),
@@ -229,6 +237,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/about#licenses-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Open-source libraries'] },
   // Phone-app-only rows (SettingsBody draws Connect to Desktop where isAndroid()).
   { ...settings('settings/android/connect-desktop', 'dialog'), params: { platform: 'android' } },
+  { ...settings('settings/android/connect-desktop#manual', 'dialog'), newIn: 'after' as const, mark: 'settings/android/connect-desktop', params: { platform: 'android' }, open: ['Enter manually', { do: 'type', target: { role: 'textbox', label: 'Remote access password' }, text: 'correct-horse-9' }] },
   // Page-level marks, so a before side without the card can still be captured.
   { ...settings('settings/assistant/cloud#android-chatgpt', 'dialog', 'sign-in'), params: { platform: 'android', chatgpt: 'signed-out' } },
   { ...settings('settings/assistant/cloud#remote-chatgpt', 'dialog', 'sign-in'), params: { connection: 'remote', chatgpt: 'signed-out' } },

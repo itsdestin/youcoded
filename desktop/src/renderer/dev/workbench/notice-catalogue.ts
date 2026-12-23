@@ -292,6 +292,18 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
   }
  },
  {
+  "id": "command-unreadable",
+  "text": "Couldn't run /review: /home/me/.claude/commands/review.md couldn't be read (EACCES).",
+  "button": null,
+  "strip": {
+   "tone": "error",
+   "leave": "next-action",
+   "buttons": [
+    "Try again"
+   ]
+  }
+ },
+ {
   "id": "skill-busy",
   "text": "Can't start a skill while your assistant is still working. Stop the current turn (or wait for it to finish) and try again.",
   "button": null,
