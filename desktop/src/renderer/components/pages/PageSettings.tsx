@@ -22,6 +22,7 @@ import { CombinedRisk, ConnectionLine, FolderField, splitAddress } from './page-
 import { getCapabilities } from '../../platform';
 import { publishPages } from './use-pages';
 import { SettingRow, Toggle } from '../ui';
+import { PageNotesSetting } from './sharing/PageNotes';
 import { automationsBridge, publishAutomations, useAutomations } from '../automations/use-automations';
 import { startWords } from '../automations/automation-words';
 import { ChoicePill } from '../automations/AutomationPermissions';
@@ -149,6 +150,7 @@ function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSumm
       </section>
 
       <div ref={shareTop}>{drawnSharing ?? sharing}</div>
+      <PageNotesSetting pageId={page.id} />
       {drawnNotes}
       <PageAutomations pageId={page.id} onOpen={onConnect} />
       <div ref={foot}><DeletePage page={page} /></div>

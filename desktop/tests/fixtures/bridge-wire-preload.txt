@@ -803,6 +803,9 @@ openrouter.status | invoke openrouter:sign-in-status  | = | = | =
 pageShare.add#0 | invoke pageshare:add {"inspectId":"<undefined>","mode":"<undefined>"} | = | = | =
 pageShare.add#1 | invoke pageshare:add {"0":"s","1":"2","inspectId":"s0","mode":"s1"} | = | = | =
 pageShare.add#2 | invoke pageshare:add {"inspectId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true}} | = | = | =
+pageShare.answerNotes#0 | invoke pageshare:answer-notes {"pageId":"<undefined>","allow":"<undefined>","hash":"<undefined>"} | = | = | =
+pageShare.answerNotes#1 | invoke pageshare:answer-notes {"pageId":"s0","allow":"s1","hash":"s2"} | = | = | =
+pageShare.answerNotes#2 | invoke pageshare:answer-notes {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"allow":{"raw":true},"hash":3} | = | = | =
 pageShare.browse | invoke pageshare:browse  | = | = | =
 pageShare.chooseFile | invoke pageshare:choose-file  | = | = | =
 pageShare.discard#0 | invoke pageshare:discard {"prepId":"<undefined>"} | = | = | =
@@ -817,6 +820,9 @@ pageShare.keepChanges#2 | invoke pageshare:keep-changes {"pageId":{"sessionId":"
 pageShare.listing#0 | invoke pageshare:listing {"pageId":"<undefined>"} | = | = | =
 pageShare.listing#1 | invoke pageshare:listing {"pageId":"s0"} | = | = | =
 pageShare.listing#2 | invoke pageshare:listing {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pageShare.notes#0 | invoke pageshare:notes {"pageId":"<undefined>"} | = | = | =
+pageShare.notes#1 | invoke pageshare:notes {"pageId":"s0"} | = | = | =
+pageShare.notes#2 | invoke pageshare:notes {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 pageShare.onUpdateChanged |  | fn | fn | fn
 pageShare.packageBytes#0 | invoke pageshare:package-bytes {"prepId":"<undefined>"} | = | = | =
 pageShare.packageBytes#1 | invoke pageshare:package-bytes {"prepId":"s0"} | = | = | =

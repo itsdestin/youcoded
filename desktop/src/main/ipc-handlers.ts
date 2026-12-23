@@ -447,13 +447,15 @@ export function registerIpcHandlers(
     // Antigravity chats have no PTY worker either: start `agy acp` through AgyManager now that createSession minted the SessionInfo.
     // A resume re-attaches through AgyManager.resume (saved header -> session/resume -> session/load -> re-seed); a fresh chat creates.
     if (info.provider === 'antigravity') {
+      // A page chat's note: Antigravity takes it as instructions when it makes a conversation.
+      const told = prepared.page ? { instructions: prepared.page.note } : {};
       try {
         // WHY announced before the first event: noteTranscriptEvent needs the cwd to build the record's project and transcript path.
         if (opts.resumeSessionId) {
           // An effort level picked on an unopened chat applies as it reopens.
-          const resumed = await runtime.agy.resume(info.id, { ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
+          const resumed = await runtime.agy.resume(info.id, { ...told, ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
           info.cwd = resumed.cwd; // the saved chat's own folder wins over whatever the Resume row passed
-        } else await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
+        } else await runtime.agy.create(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         noteSessionStarted(info.id, info.cwd, 'antigravity');
         sessionIdMap.set(info.id, info.id);
         runtime.records.followOwnTasks(info.id);
@@ -1089,6 +1091,8 @@ export function registerIpcHandlers(
   void runtime.agy.sweepToolFiles();
   runtime.agy.bindPublishers({
     transcript: (sessionId, event) => {
+      notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
+      noteAutomationProposal(event);
       publish(sessionId, IPC.TRANSCRIPT_EVENT, event);
       // WHY the conversation record is fed from this one line, like native's: it is what makes the chat a Conversation Store row (Resume list,
       // search metadata, sync). The desktop id IS the record id (identity-mapped, like native), so no id lookup is needed.

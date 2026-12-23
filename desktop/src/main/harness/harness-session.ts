@@ -223,6 +223,8 @@ export interface HarnessSessionOpts {
   /** Path-indexed project rules; absent = no injection. */
   triggers?: TriggerIndex;
   mcpServers?: ReadyServer[];
+  /** A page's own chat (pages-finish step 3): it keeps the page tools even on a small model. */
+  pageChat?: boolean;
   /** Second gate against helpers hiring helpers: createChild also leaves Task out of their tools. */
   isSpecialistChild?: boolean;
   /** A helper reads the sites its parent chat already approved. */

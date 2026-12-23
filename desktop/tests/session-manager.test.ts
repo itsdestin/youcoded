@@ -528,6 +528,17 @@ describe('SessionManager', () => {
     expect(told).not.toMatch(/["'{}]/); // Windows re-joins the command line
   });
 
+  // Claude Code keeps only the LAST --append-system-prompt (measured on 2.1.356: the first is not sent at all), so a
+  // page chat's note and the app's own sentence must travel in one.
+  it('sends a page chat’s opening note and the app’s own instructions in ONE --append-system-prompt', () => {
+    manager.createSession({ name: 'page', cwd: tmpDir, skipPermissions: false, appendSystemPrompt: 'NOTE ABOUT THE PAGE' });
+    const args: string[] = mockWorker.send.mock.calls[0][0].args;
+    expect(args.filter((a) => a === '--append-system-prompt')).toHaveLength(1);
+    const told = args[args.indexOf('--append-system-prompt') + 1];
+    expect(told).toContain('NOTE ABOUT THE PAGE');
+    expect(told).toContain('NotifyUser');
+  });
+
   // The "System prompt" box writes settings.json `systemPrompt`, which Claude Code itself never reads.
   it('passes the System prompt preference to a new Claude Code chat, in the one --append-system-prompt', async () => {
     const settings = path.join(os.homedir(), '.claude', 'settings.json');
@@ -546,6 +557,18 @@ describe('SessionManager', () => {
       if (before === null) fs.rmSync(settings, { force: true }); else fs.writeFileSync(settings, before);
       await manager.primeStartMode(tmpDir);
     }
+  });
+
+  it('keeps a page’s note on one line on Windows too, and short enough to start the chat', () => {
+    const platform = process.platform;
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      manager.createSession({ name: 'page', cwd: tmpDir, skipPermissions: false, appendSystemPrompt: 'The page "Money".\n\n' + 'x'.repeat(40_000) });
+      const args: string[] = mockWorker.send.mock.calls[0][0].args;
+      const told = args[args.indexOf('--append-system-prompt') + 1];
+      expect(told).not.toMatch(/[\r\n"]/);
+      expect(told.length).toBeLessThanOrEqual(28_000);
+    } finally { Object.defineProperty(process, 'platform', { value: platform }); }
   });
 
   // Windows re-joins the arguments, and an npm-installed claude.cmd cuts the line at a break.
