@@ -675,6 +675,8 @@ export type ChatAction =
       permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
       /** See ToolCallState.chainsHonoured. */
       chainsHonoured?: boolean;
+      /** See ToolCallState.automaticModels. */
+      automaticModels?: { budget?: string; frontier?: string };
     }
   | {
       type: 'PERMISSION_EXPIRED';

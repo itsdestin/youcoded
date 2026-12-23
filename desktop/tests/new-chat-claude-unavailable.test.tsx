@@ -9,7 +9,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const LOCAL = { providerId: 'local', modelId: 'qwen' };
 
-function bridge({ claude = 'signed-out', last, saved }: { claude?: string; last?: object; saved?: object } = {}) {
+function bridge({ claude = 'signed-out', last, saved, others = true }: { claude?: string; last?: object; saved?: object; others?: boolean } = {}) {
   const store = new Map<string, string>(last ? [['youcoded-last-binding', JSON.stringify(last)]] : []);
   Object.defineProperty(window, 'localStorage', { configurable: true, writable: true, value: {
     getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); },
@@ -21,7 +21,7 @@ function bridge({ claude = 'signed-out', last, saved }: { claude?: string; last?
     defaults: { get: async () => ({ projectFolder: '/p', skipPermissions: false, model: 'sonnet', ...(saved ? { startModel: saved } : {}) }) },
     folders: { list: async () => [{ path: '/p', nickname: 'p' }] }, dialog: {}, syncSpaces: {}, tags: { list: async () => [] }, on: { tagsChanged: () => () => {} },
     providers: {
-      list: async () => [{ id: 'local', type: 'local-engine', label: 'On this computer', ready: true }, { id: 'or', type: 'openrouter', label: 'OpenRouter', ready: true }],
+      list: async () => others ? [{ id: 'local', type: 'local-engine', label: 'On this computer', ready: true }, { id: 'or', type: 'openrouter', label: 'OpenRouter', ready: true }] : [],
       catalog: async () => [{ id: 'gpt', providerId: 'or', label: 'GPT' }, { id: 'qwen', providerId: 'local', label: 'Qwen' }],
     },
     claudeCode: { status: async () => ({ state: claude }) }, models: {},
@@ -39,8 +39,8 @@ const createButton = () => screen.getByRole('button', { name: 'Create session' }
 const offline = () => vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
 
 describe('a new chat while Claude cannot answer', () => {
-  it('signed out with nothing else used: Create is off, with why and a Sign in button', async () => {
-    bridge();
+  it('signed out with no other model set up: Create is off, with why and a Sign in button', async () => {
+    bridge({ others: false });
     await open();
     expect(await screen.findByText("Claude Code isn't signed in. Sign in, or choose another model.")).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
@@ -68,7 +68,8 @@ describe('a new chat while Claude cannot answer', () => {
     bridge({ last: LOCAL, saved: { runtime: 'claude', alias: 'sonnet' } });
     await open();
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('Sonnet');
+    // Shown as nothing chosen, not as the model that cannot start, and not swapped for the local one.
+    expect(screen.getByRole('button', { name: 'Model' }).textContent).not.toMatch(/Sonnet|Qwen/);
     expect(createButton().disabled).toBe(true);
   });
 });

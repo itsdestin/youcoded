@@ -58,13 +58,14 @@ export function FitPill({ fit }: { fit: FitEstimate }) {
   );
 }
 
-/** A model's one size (with vision file), breakdown on hover or tap. Exported for tests. */
+/** A model's one size (with vision file), breakdown on hover or tap. No compression code here ("UD-Q4_K_XL"
+ *  means nothing to most people); the expanded list still names each one. Exported for tests. */
 export function SizeLine({ q }: { q: { totalSizeBytes: number; quant: string; fit: FitEstimate; visionBytes?: number | null } }) {
   const b = q.fit.breakdown;
   const vision = b?.visionBytes ?? q.visionBytes ?? 0;
   const download = q.totalSizeBytes + vision;
   const number = <span className="underline decoration-dotted decoration-fg-faint underline-offset-2 cursor-help">{gb(download)}</span>;
-  if (!b) return <span className="text-fg-dim">{number} · {q.quant}</span>;
+  if (!b) return <span className="text-fg-dim">{number}</span>;
   const ctxK = Math.round(b.contextLength / 1024);
   // A ceiling estimate reads "up to", on the total too.
   const upTo = b.contextBytesIsUpperBound ? 'up to ' : '';
@@ -81,7 +82,6 @@ export function SizeLine({ q }: { q: { totalSizeBytes: number; quant: string; fi
           {b.advice && <dt className="text-fg-2 col-span-2 pt-1">{b.advice}</dt>}
         </dl>
       </AnchorTip>
-      {' · '}{q.quant}
     </span>
   );
 }

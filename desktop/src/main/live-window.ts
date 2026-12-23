@@ -16,7 +16,7 @@ export function pickLiveWindow(sender?: unknown, main?: BrowserWindow | null): B
 }
 
 /** Raise a window the person asked for. focus() alone leaves a minimized one in the taskbar. */
-export function bringForward(win: BrowserWindow): void {
+export function bringForward(win: Pick<BrowserWindow, 'isMinimized' | 'restore' | 'show' | 'focus'>): void {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();

@@ -16,6 +16,7 @@ import { onePaneLayout } from '../device';
 import { onConnectionModeChange } from '../platform';
 import SessionPreviewPane from './SessionPreviewPane';
 import { previewLaneFor, type ChatsearchProvider } from '../../shared/chatsearch-refs';
+import { IMPORTED_CHATS_FOLDER } from '../../shared/chat-import-types';
 import { ResumeFilterPopover } from './ResumeFilterPopover';
 import {
   applyFilters,
@@ -204,6 +205,20 @@ interface PastSession {
   // `message.model`. Absent when the transcript records no real model (`<synthetic>` lines are skipped). Do NOT
   // fall back to the app default: that would print a guess as history.
   lastUsedModel?: import('../../shared/types').PortableModelRef;
+}
+
+/** Says where imported chats are, only if there are some. */
+function ImportedChatsHint() {
+  const [has, setHas] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve(window.claude?.folders?.list?.())
+      .then((rows) => { if (alive && Array.isArray(rows)) setHas(rows.some((r) => r?.nickname === IMPORTED_CHATS_FOLDER && r.exists !== false)); })
+      .catch(() => { /* benign: not known, so nothing is claimed */ });
+    return () => { alive = false; };
+  }, []);
+  if (!has) return null;
+  return <p className="px-4 -mt-4 pb-6 text-center text-xs text-fg-muted">Chats you imported are in Projects, under Imported chats.</p>;
 }
 
 interface Props {
@@ -1688,11 +1703,15 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                 // Nor while older chats are still being read: the line above already says so.
                 null
               ) : filtered.length === 0 ? (
-                <EmptyState
-                  message={hiddenComplete ? `${hiddenComplete} completed ${hiddenComplete === 1 ? 'session is' : 'sessions are'} hidden.`
-                    : search.trim() || filtersActive ? 'No matching sessions' : 'No previous sessions found'}
-                  action={emptyAction}
-                />
+                <>
+                  <EmptyState
+                    message={hiddenComplete ? `${hiddenComplete} completed ${hiddenComplete === 1 ? 'session is' : 'sessions are'} hidden.`
+                      : search.trim() || filtersActive ? 'No matching sessions' : 'No previous sessions found'}
+                    action={emptyAction}
+                  />
+                  {/* Chats brought in from another app are files, not sessions, so this search never finds them. */}
+                  {search.trim() && <ImportedChatsHint />}
+                </>
               ) : (
                 // ONE list for both modes — grouped (project header + its rows,
                 // only when the Projects filter is active) and flat chronological
