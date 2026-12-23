@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useContext } from 'react';
+import { globalShortcutsBlocked } from '../utils/shortcut-gate';
 import { announce, announceFailed } from '../utils/announce';
 import { NARROW_VIEWPORT_QUERY } from '../hooks/use-narrow-viewport';
 import { useChatDispatch } from '../state/chat-context';
@@ -552,6 +553,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         // Never blur during a space-hold dictation: the hold releases on blur, and the key-repeat delay is a
         // system setting that can exceed this timer (or be off).
         if (holdingSpace()) return;
+        // Beside a full-screen page the shortcuts this frees are off, and so is type-anywhere: a box that let
+        // go there lost every later key, Enter included.
+        if (globalShortcutsBlocked()) return;
         // Reading the "@" list is not idling: blurred, Enter and the arrows would act on the chat instead.
         if (mentionOpenRef.current) return;
         if (lastPointerWasTouch.current) return;

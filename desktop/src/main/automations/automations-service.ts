@@ -100,6 +100,13 @@ export class AutomationsService {
     return { jobs: await this.list(), result };
   }
 
+  /** Stop what is going now. The automation stays on, with its run listed as stopped. */
+  async stopRuns(id: string): Promise<AutomationSummary[]> {
+    this.runner.stop(id, 'Stopped by you.');
+    this.changed();
+    return this.list();
+  }
+
   /** A run's conversation for "Open conversation". The app's own models save it as the run goes; Claude Code's
    *  is copied beside the run when its session is deleted (claude-engine.ts). */
   async transcript(id: string, runId: string, before?: number): Promise<AutomationTranscript> {

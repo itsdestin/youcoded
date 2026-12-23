@@ -10,7 +10,8 @@ export function wasTrimmed(ctx: SessionContext): boolean {
     || ctx.userInstructions?.truncated
     || ctx.projectInstructionFiles?.some(f => f.truncated)
     || ctx.globalInstructionFiles?.some(f => f.truncated)
-    || ctx.skillsOffered === false
+    // A small model with no skills at all had none left out.
+    || (ctx.skillsOffered === false && (ctx.skills?.length ?? 0) > 0)
     || (ctx.droppedMcpServers && ctx.droppedMcpServers.length > 0)
   );
 }

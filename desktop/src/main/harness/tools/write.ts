@@ -58,12 +58,26 @@ export const WriteTool = defineTool({
   shortDescription: 'Create a new file or completely overwrite an existing one with new content.',
   inputSchema: WRITE_INPUT,
   permissionSubject: (a) => a.file_path,
-  refuseBeforeAsking: (a, ctx) => officeRefusal(a.file_path, ctx.cwd),
+  refuseBeforeAsking: async (a, ctx) => {
+    const office = await officeRefusal(a.file_path, ctx.cwd);
+    if (office || ctx.readRegistry.has(canonicalize(a.file_path, ctx.cwd))) return office;
+    const exists = await fs.promises.access(resolveP(a.file_path, ctx.cwd)).then(() => true, () => false);
+    return exists ? unreadWrite(a.file_path) : null;
+  },
   async execute(args, ctx) {
     // Parallel Writes of ONE file must queue (path-lock.ts).
     return withPathLock(canonicalize(args.file_path, ctx.cwd), () => writeLocked(args, ctx));
   },
 });
+
+function unreadWrite(filePath: string): string {
+  // The registry resets on resume, so name resume as a cause (as Edit does).
+  return `Write rejected: ${filePath} already exists and you have not Read it in this session `
+    + '(this also happens after a session resume — earlier reads are forgotten), '
+    + 'so you would be replacing content you have not seen. Read it first (a cat/grep does not count '
+    + '— the Read tool records the file\'s contents, which is what detects a later change), '
+    + 'then retry.';
+}
 
 async function officeRefusal(filePath: string, cwd: string): Promise<string | null> {
   const office = await officeOverwriteRefusal(resolveP(filePath, cwd));
@@ -77,17 +91,7 @@ async function writeLocked(args: z.infer<typeof WRITE_INPUT>, ctx: ToolContext):
     const office = await officeRefusal(args.file_path, ctx.cwd);
     if (office) return { text: office, isError: true };
     const readFingerprint = ctx.readRegistry.get(canonical);
-    if (exists && readFingerprint === undefined) {
-      // The registry resets on resume, so name resume as a cause (as Edit does).
-      return {
-        text: `Write rejected: ${args.file_path} already exists and you have not Read it in this session `
-          + '(this also happens after a session resume — earlier reads are forgotten), '
-          + 'so you would be replacing content you have not seen. Read it first (a cat/grep does not count '
-          + '— the Read tool records the file\'s contents, which is what detects a later change), '
-          + 'then retry.',
-        isError: true,
-      };
-    }
+    if (exists && readFingerprint === undefined) return { text: unreadWrite(args.file_path), isError: true };
     // Same freshness check as Edit, by content fingerprint, not mtime (file-fingerprint.ts):
     // having Read the file once is not enough if it changed since.
     const oldBuf = exists ? await fs.promises.readFile(abs) : null;
