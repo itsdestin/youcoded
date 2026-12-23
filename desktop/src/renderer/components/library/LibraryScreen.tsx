@@ -172,12 +172,14 @@ export default function LibraryScreen({
   // A list holds anything, installed or not.
   function renderListCard(item: SkillEntry | (typeof mp.themeEntries)[number]) {
     const isTheme = "slug" in item && !("id" in item);
+    const installed = isTheme ? !!(item as any).installed : mp.installedSkills.some((s) => s.id === (item as SkillEntry).id || s.pluginName === (item as SkillEntry).id);
     return (
       <MarketplaceCard
         key={isTheme ? `theme:${(item as any).slug}` : (item as SkillEntry).id}
         item={isTheme ? { kind: "theme", entry: item as any } : { kind: "skill", entry: item as SkillEntry }}
-        installed={isTheme ? !!(item as any).installed : mp.installedSkills.some((s) => s.id === (item as SkillEntry).id || s.pluginName === (item as SkillEntry).id)}
-        updateAvailable={!!mp.updateAvailable[isTheme ? (item as any).slug : (item as SkillEntry).id]}
+        installed={installed}
+        // Never "Update" beside an Install mark (the installed list can fail to load on its own).
+        updateAvailable={installed && !!mp.updateAvailable[isTheme ? (item as any).slug : (item as SkillEntry).id]}
         onOpen={openLibraryEntry}
       />
     );
