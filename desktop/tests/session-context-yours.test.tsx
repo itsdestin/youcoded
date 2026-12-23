@@ -46,7 +46,7 @@ describe('no every-project file yet', () => {
   it('offers nothing where files cannot be saved', async () => {
     caps.projectWrites = false;
     show({});
-    expect(screen.getByText('No every-project rules')).toBeInTheDocument();
+    expect(screen.getByText('No rules yet')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add your instructions' })).toBeNull();
   });
 

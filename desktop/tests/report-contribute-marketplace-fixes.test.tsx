@@ -111,7 +111,7 @@ describe('a second ticket handed over', () => {
 });
 
 describe('recent logs to review', () => {
-  it('reads one line per entry in a tall box', async () => {
+  it('reads one line per entry, in a box that fits them and stops growing', async () => {
     const raw = JSON.stringify({ ts: '2026-12-23T14:03:02.123Z', level: 'WARN', component: 'dev', msg: 'no rewrite', pid: 42, error: 'first\n  second' }) + '\nplain line';
     set({ dev: { logTail: vi.fn().mockResolvedValue(raw) } });
     toReview();
@@ -121,7 +121,11 @@ describe('recent logs to review', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Recent logs/ }));
     const box = screen.getByLabelText('Logs to review') as HTMLTextAreaElement;
     expect(box.value).toBe('2026-12-23 14:03:02 WARN dev: no rewrite · error=first second\nplain line');
-    expect(box.className).toContain('h-72');
+    // Sized by its text where the browser can, by its line count where it cannot; never past max-h-72.
+    expect(box.className).toContain('field-sizing-content');
+    expect(box.className).toContain('max-h-72');
+    expect(box.className).not.toMatch(/(^| )h-72/);
+    expect(box.rows).toBe(2);
   });
 });
 

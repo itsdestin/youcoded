@@ -167,6 +167,29 @@ describe('MarketplaceScreen', () => {
     } finally { resetHiddenMakersForTests(); }
   });
 
+  // "16 more" once counted coding items that stay behind "Show everything" and added only 10.
+  it('promises on Include coding exactly as many results as pressing it adds', async () => {
+    const coding = (i: number, listed: boolean) => ({ ...entries[0], id: `code-${i}`, displayName: `Code ${i}`, audience: 'developer',
+      description: listed ? 'A description long enough to clear the bar for browsing.' : 'short' });
+    (window as any).claude.skills.listMarketplace.mockResolvedValue([...entries.slice(0, 3), coding(0, true), coding(1, true), coding(2, false)]);
+    await renderScreen();
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: /^Plugins/ })); });
+    expect(screen.getByText('3 results')).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Include coding (2 more)' })); });
+    expect(screen.getByText('5 results')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show everything (1 more)' })).toBeTruthy();
+  });
+
+  // Its only coding matches are below the bar: no number to promise, but still a way to them.
+  it('keeps Include coding, without a number, when every hidden coding item is below the bar', async () => {
+    (window as any).claude.skills.listMarketplace.mockResolvedValue([...entries.slice(0, 3),
+      { ...entries[0], id: 'code-0', displayName: 'Code 0', audience: 'developer', description: 'short' }]);
+    await renderScreen();
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: /^Plugins/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Include coding' })); });
+    expect(screen.getByRole('button', { name: 'Show everything (1 more)' })).toBeTruthy();
+  });
+
   it('points a search for the Codex program to Other agents', async () => {
     (window as any).claude.capabilities = DESKTOP_WINDOW_CAPABILITIES;
     const { getByRole, getByText } = await renderScreen();

@@ -328,13 +328,14 @@ export default function MarketplaceScreen({
   const showcased = useCallback((s: SkillEntry) => isInstalled(s) || isShowcased(s, isInstallableSource(s), pickSlugs.has(s.id)), [installedIds, pickSlugs]);
 
   const filtered = useMemo(() => {
-    if (mode !== "search") return { list: [] as Listed[], hidden: 0, otherAudience: 0 };
+    if (mode !== "search") return { list: [] as Listed[], hidden: 0, otherAudience: 0, codingBelowBar: 0 };
     const q = filter.query.trim().toLowerCase();
     const picksOnly = filter.view === "picks";
     // Typed words search the whole store; only the dropdowns narrow it.
     const narrowed = !q && !picksOnly;
     let hidden = 0;
     let otherAudience = 0;
+    let codingBelowBar = 0;
 
     const skillPass = (s: SkillEntry): boolean => {
       // A type tab or typed search shows bundle members too; chips alone keep the grouped view.
@@ -351,7 +352,10 @@ export default function MarketplaceScreen({
       if (q) {
         if (!matchesName(s.displayName, q) && !startsAWord(`${s.description} ${s.tagline || ""}`, q)) return false;
       } else if (filter.audience !== "all" && filter.job !== "Coding tools" && topics.coding !== (filter.audience === "coding")) {
-        if (filter.audience === "everyday") otherAudience += 1;
+        // Only what "Include coding" will list: the rest stays behind "Show everything".
+        if (filter.audience === "everyday") {
+          if (!narrowed || everything || showcased(s)) otherAudience += 1; else codingBelowBar += 1;
+        }
         return false;
       }
       if (narrowed && !showcased(s)) { hidden += 1; if (!everything) return false; }
@@ -381,7 +385,7 @@ export default function MarketplaceScreen({
     ];
     const compare = compareBy(filter.sort);
     combined.sort((a, b) => compare(facts(a), facts(b)));
-    return { list: combined, hidden, otherAudience };
+    return { list: combined, hidden, otherAudience, codingBelowBar };
   }, [mode, filter, mp.skillEntries, mp.themeEntries, pickSlugs, facts, showcased, everything]);
 
   const open = (t: DetailTarget) => setDetail(t);
@@ -654,10 +658,10 @@ export default function MarketplaceScreen({
           </>
         ) : (
           <section>
-            {filtered.otherAudience > 0 && (
+            {filtered.otherAudience + filtered.codingBelowBar > 0 && (
               <div className="flex justify-center pb-2">
                 <Button variant="secondary" size="sm" onClick={() => setFilter({ ...filter, audience: "all" })}>
-                  Include coding ({filtered.otherAudience} more)
+                  Include coding{filtered.otherAudience > 0 ? ` (${filtered.otherAudience} more)` : ""}
                 </Button>
               </div>
             )}
