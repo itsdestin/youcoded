@@ -17,7 +17,7 @@ type LargeState = 'not-here' | 'downloading' | 'cant-now' | 'no-room';
 export interface LargeRow { path: string; size: number; state: LargeState; /** bytes here so far */ done: number; /** an older version of the file is here and still opens */ hasOld: boolean; /** with `no-room`: bytes still needed */ need?: number }
 
 /** `stopped`: a person said stop; it stays so until asked for, on computers too. `again`: a failed one is due another try (what it shows changes only when it gets somewhere). */
-interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number; blocked: boolean; again?: boolean }
+interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number; blocked: boolean; again?: boolean; /** devices that said they have no such file */ no?: Set<string>; misses?: number; notBefore?: number }
 interface Active { item: Item; peer: string; asked: Map<number, number>; got: Map<number, Buffer>; wake: () => void; gone: boolean }
 
 export interface LargeOptions {
@@ -26,6 +26,8 @@ export interface LargeOptions {
   project(id: string): MeshProject | null;
   /** Devices that are on. */
   peers(): string[];
+  /** Every other device in the group, on or off. */
+  members(): string[];
   group(projectId: string): string;
   log?: (m: string) => void;
   /** Test seams. */
@@ -116,7 +118,8 @@ export class LargeTransfers {
   rows(projectId: string): LargeRow[] {
     const rows: LargeRow[] = [];
     for (const it of this.items.values()) {
-      if (it.project !== projectId) continue;
+      // WHY no row once every other device has said it has no such file (or there is no other device): waiting would be for ever. Nothing is deleted; it shows again when a device can send it
+      if (it.project !== projectId || (it.state === 'cant-now' && !it.blocked && this.o.members().every((p) => it.no?.has(p)))) continue;
       const state: LargeState = it.state === 'not-here' && !it.stopped && (this.o.auto || it.tapped) ? 'downloading' : it.state;
       for (const p of it.paths) rows.push({ path: p, size: it.size, state, done: it.done, hasOld: it.hasOld, ...(it.need !== undefined ? { need: it.need } : {}) });
     }
@@ -129,7 +132,7 @@ export class LargeTransfers {
     const it = [...this.items.values()].find((i) => i.project === projectId && i.paths.includes(rel));
     const p = this.o.project(projectId);
     if (!it || !p) return false;
-    it.tapped = true; it.stopped = false; it.again = true;
+    it.tapped = true; it.stopped = false; it.again = true; delete it.misses; delete it.notBefore;
     for (const at of it.paths) await fs.promises.rm(path.join(p.largeDir, stopMark(at)), { force: true });
     // WHY an empty partial now: it is what says "this one was asked for" after a restart
     await ensureDirOne(p.largeDir).catch(() => fs.promises.mkdir(p.largeDir, { recursive: true }));
@@ -149,7 +152,7 @@ export class LargeTransfers {
 
   private run(): void {
     if (this.busy || this.stopped) return;
-    const next = [...this.items.values()].filter((i) => (this.o.auto || i.tapped) && !i.stopped && (i.state === 'not-here' || i.state === 'downloading' || i.again)).sort((a, b) => Number(b.tapped) - Number(a.tapped))[0];
+    const next = [...this.items.values()].filter((i) => (this.o.auto || i.tapped) && !i.stopped && (i.state === 'not-here' || i.state === 'downloading' || i.again) && (i.notBefore ?? 0) <= Date.now()).sort((a, b) => Number(b.tapped) - Number(a.tapped))[0];
     if (!next) return;
     this.busy = this.download(next).catch((cause) => { next.state = 'cant-now'; reportFailure({ what: 'fetch a large project file (it is tried again)', cause, where: 'mesh.files' }); })
       .finally(() => {
@@ -172,22 +175,27 @@ export class LargeTransfers {
     if (have !== it.size) {
       if (have > it.size) have = 0;
       have -= have % LARGE_PIECE_BYTES;
+      const free = await (this.o.freeBytes ?? freeBytesNear)(p.largeDir);
+      if (free < it.size - have + SPARE_BYTES) { it.state = 'no-room'; it.need = it.size - have + SPARE_BYTES - free; return; }
+      // room was found: a row that said otherwise is downloading again
+      if (it.state === 'no-room') it.state = 'downloading';
+      delete it.need;
       if (await p.largeCopyHere(it.sha, part)) have = it.size;
       else {
-        const free = await (this.o.freeBytes ?? freeBytesNear)(p.largeDir);
-        if (free < it.size - have + SPARE_BYTES) { it.state = 'no-room'; it.need = it.size - have + SPARE_BYTES - free; return; }
-        // room was found: a row that said otherwise is downloading again
-        if (it.state === 'no-room') it.state = 'downloading';
-        delete it.need;
         await (await fs.promises.open(part, 'a')).close();
         await fs.promises.truncate(part, have); it.done = have;
         for (const peer of this.o.peers()) { have = await this.pull(it, peer, part, have); if (have === it.size || this.stopped) break; }
-        if (have !== it.size) { it.state = it.stopped ? 'not-here' : 'cant-now'; return; }
       }
+      if (have !== it.size) { it.state = it.stopped ? 'not-here' : 'cant-now'; return; }
     }
     it.done = it.size;
     const got = await fingerprint(part);
-    if (got?.sha !== it.sha) { await fs.promises.rm(part, { force: true }); it.done = 0; it.state = 'cant-now'; this.o.log?.('a fetched large file did not match its fingerprint: thrown away'); return; }
+    if (got?.sha !== it.sha) {
+      await fs.promises.rm(part, { force: true }); it.done = 0; it.state = 'cant-now'; this.o.log?.('a fetched large file did not match its fingerprint: thrown away');
+      // WHY longer each time: a file that is wrong at its source would otherwise be fetched whole, over and over
+      it.misses = (it.misses ?? 0) + 1; it.notBefore = Date.now() + Math.min((this.o.retryMs ?? 30_000) * 2 ** it.misses, 3_600_000);
+      return;
+    }
     await syncFile(part);
     await p.placeLarge(it.sha, part);
     await this.refresh(it.project);
@@ -228,8 +236,9 @@ export class LargeTransfers {
     const a = this.active;
     if (!a || a.peer !== sender || a.item.sha !== b.sha || a.item.project !== b.project || !a.asked.has(b.index)) return;
     // a piece must be exactly as long as its place in the file says
-    if (!b.bytes || b.bytes.length !== Math.min(LARGE_PIECE_BYTES, a.item.size - b.index * LARGE_PIECE_BYTES)) a.gone = true;
-    else a.got.set(b.index, b.bytes);
+    if (!b.bytes) { (a.item.no ??= new Set()).add(sender); a.gone = true; }
+    else if (b.bytes.length !== Math.min(LARGE_PIECE_BYTES, a.item.size - b.index * LARGE_PIECE_BYTES)) a.gone = true;
+    else { a.item.no?.delete(sender); a.got.set(b.index, b.bytes); }
     a.wake();
   }
 

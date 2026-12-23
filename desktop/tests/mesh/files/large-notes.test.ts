@@ -30,7 +30,7 @@ describe('a large file', () => {
     expect(w.read('B', 'notes.txt')).toBe('n\n');
     expect(bytes(w, 'B', 'v.mp4')).toBeNull();
     expect(inHistory(w, 'A', v)).toBe(false); expect(inHistory(w, 'B', v)).toBe(false);
-    expect(await w.devs.get('B')!.project.arriving()).toEqual([{ path: 'v.mp4', size: v.length }]);
+    expect(await w.devs.get('B')!.project.largeWanted()).toMatchObject([{ path: 'v.mp4', size: v.length }]);
     expect((await w.devs.get('B')!.project.status()).leftOut ?? []).toEqual([]);
     w.write('B', 'from-b.txt', 'b\n'); await round(w);
     for (const n of ['A', 'B']) expect(tracked(w, n)).toContain('v.mp4');
@@ -45,7 +45,7 @@ describe('a large file', () => {
     const grown = randomBytes(150_000); fs.writeFileSync(file(w, 'A', 'v.mp4'), grown); await round(w);
     expect(bytes(w, 'A', 'v.mp4')!.equals(grown)).toBe(true); expect(bytes(w, 'B', 'v.mp4')!.equals(small)).toBe(true);
     for (const n of ['A', 'B']) expect(tracked(w, n)).toContain('v.mp4');
-    expect(await w.devs.get('B')!.project.arriving()).toEqual([{ path: 'v.mp4', size: grown.length }]);
+    expect(await w.devs.get('B')!.project.largeWanted()).toMatchObject([{ path: 'v.mp4', size: grown.length }]);
   }, 900_000);
 
   it('a folder holding nothing but files still on their way is not "emptied"', async () => {
@@ -59,7 +59,7 @@ describe('a large file', () => {
     const w = await world(); const v = big();
     fs.writeFileSync(file(w, 'A', 'v.mp4'), v); await round(w);
     fs.writeFileSync(file(w, 'B', 'v.mp4'), v); await round(w);
-    expect(await w.devs.get('B')!.project.arriving()).toEqual([]);
+    expect(await w.devs.get('B')!.project.largeWanted()).toEqual([]);
     // small again: it arrives as an ordinary file, and B's large old version is not simply overwritten
     w.write('A', 'v.mp4', 'short\n'); await round(w);
     expect(w.read('B', 'v.mp4')).toBe('short\n');

@@ -80,6 +80,8 @@ export interface FetcherOptions {
   port: FetcherPort; client: FetchClient; ids: ProjectIds; home: string; selfHex: string;
   /** The journal of copies in progress (so a crash can be cleaned up). */
   journal: string;
+  /** False where large files are fetched only when asked for (a phone). */
+  autoLarge?: boolean;
   emit(e: FetchEvent): void;
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
@@ -149,10 +151,12 @@ export class ProjectFetcher {
     const existing = state === 'exists' && (await fs.promises.lstat(destination).then((s) => s.isDirectory(), () => false /* benign: gone again */));
     if (state === 'exists' && !existing) return fail('destination-exists');
     const freeBytes = await (this.#o.freeBytes ?? freeBytesNear)(destination);
-    const needBytes = bytesNeeded({ bytes: info.bytes!, historyBytes: info.historyBytes! });
+    const copyBytes = bytesNeeded({ bytes: info.bytes!, historyBytes: info.historyBytes! });
+    // what is shown includes the large files where they are fetched by themselves (a computer). WHY `enough` does not: they follow the copy and wait for room on their own
+    const needBytes = copyBytes + (this.#o.autoLarge === false ? 0 : Math.ceil((info.largeBytes ?? 0) * 1.1));
     return { ok: true, facts: {
       ...(existing ? { existing } : {}), holder, holderName: this.#o.port.nameOf(holder), project: info.project!, name: info.name!, destination, sourceFolder: info.folder!, tip: info.tip!, files: info.files!, bytes: info.bytes!, historyBytes: info.historyBytes!,
-      stays: info.stays ?? [], staysTotal: info.staysTotal ?? 0, staysCut: info.staysCut === true, needBytes, freeBytes, enough: freeBytes >= needBytes, approx: info.approx === true,
+      stays: info.stays ?? [], staysTotal: info.staysTotal ?? 0, staysCut: info.staysCut === true, needBytes, freeBytes, enough: freeBytes >= copyBytes, approx: info.approx === true,
     } };
   }
 
