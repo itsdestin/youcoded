@@ -106,7 +106,9 @@ type TaskArgs = z.infer<ReturnType<typeof buildSchema>>;
 // hires a helper with no Bash to "run" something.
 function charterLabel(s: { charter: string; allowedTools: readonly string[] }): string {
   const hasShell = s.allowedTools.includes('Bash');
-  if (s.charter === 'read-write') return hasShell ? 'can edit files and run commands' : 'can edit files';
+  // An assistant with "Change files" off leaves a read-write definition without Write or Edit.
+  const canEdit = s.allowedTools.includes('Write') || s.allowedTools.includes('Edit');
+  if (s.charter === 'read-write' && canEdit) return hasShell ? 'can edit files and run commands' : 'can edit files';
   return hasShell ? 'read-only, can run commands' : 'read-only';
 }
 function describeSpecialists(roster: SpecialistRoster): string {

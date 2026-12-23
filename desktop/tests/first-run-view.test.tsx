@@ -135,6 +135,24 @@ describe('the Installing Antigravity screen', () => {
   });
 });
 
+describe('a failed Antigravity install', () => {
+  it('says why above the ways to sign in, with Try again', async () => {
+    const install = vi.fn(async () => ({ success: false, error: 'Disk full.' }));
+    await view({});
+    cleanup();
+    (window as any).claude.antigravity = { status: async () => ({ state: 'not-installed', installHere: true }), install };
+    render(<FirstRunView onComplete={() => {}} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: /A plan you already pay for/ }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Google Antigravity/ })); });
+    const reason = screen.getByText('Antigravity couldn\'t be installed. Disk full.');
+    const firstChoice = screen.queryByRole('button', { name: /A plan you already pay for/ }) ?? screen.getByRole('button', { name: /Google Antigravity/ });
+    expect(reason.compareDocumentPosition(firstChoice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    expect(install).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('signing in again on an existing install', () => {
   const line = 'Nothing is ready to answer you. Choose one to keep chatting.';
 

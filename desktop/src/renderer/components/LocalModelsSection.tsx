@@ -1,5 +1,5 @@
 // Settings → Local Models: engine, model folders, Models card and other local apps. Desktop only.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import EngineCard from './EngineCard';
 import { ModelFoldersCard } from './ModelFoldersCard';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, FieldError } from './ui';
@@ -54,6 +54,8 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
     }
     finally { setDetecting(false); }
   };
+  // Looked for as the page opens: a running app should not need finding by hand.
+  useEffect(() => { void detect(); }, []);
 
   const addEndpoint = async (hit: DetectedEndpoint) => {
     setAddError((prev) => { const n = { ...prev }; delete n[hit.baseUrl]; return n; });
@@ -73,7 +75,7 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
       // benign: the row already says Added
       await window.claude.models.detectEndpoints().then((next) => setHits(next as DetectedEndpoint[]), () => {});
     } catch (e) {
-      setAddError((prev) => ({ ...prev, [hit.baseUrl]: plainMessage(e, 'Could not add this app.') }));
+      setAddError((prev) => ({ ...prev, [hit.baseUrl]: plainMessage(e, 'Could not connect to this app.') }));
     } finally {
       setAdding((prev) => ({ ...prev, [hit.baseUrl]: false }));
     }
@@ -90,7 +92,7 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
           disabled={detecting}
           className="shrink-0"
         >
-          {detecting ? 'Detecting…' : 'Detect'}
+          {detecting ? 'Looking…' : 'Check again'}
         </Button>
       </div>
 
@@ -111,10 +113,10 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
                     <div className="min-w-0 flex-1">
                       <p className="text-xs text-fg">
                         {APP_NAME[hit.kind]} is running on this computer
-                        {hit.modelCount != null ? ` (${hit.modelCount} models)` : ''}
+                        {hit.modelCount != null ? ` (${hit.modelCount} ${hit.modelCount === 1 ? 'model' : 'models'})` : ''}
                       </p>
                       {isAdded && (
-                        <p className="text-3xs text-fg-muted mt-0.5">Added — manage it below.</p>
+                        <p className="text-3xs text-fg-muted mt-0.5">Connected — manage it below.</p>
                       )}
                       {addError[hit.baseUrl] && (
                         <FieldError as="p" className="mt-0.5">{addError[hit.baseUrl]}</FieldError>
@@ -122,7 +124,7 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
                     </div>
                     {!isAdded && (
                       <Button size="sm" onClick={() => void addEndpoint(hit)} disabled={adding[hit.baseUrl]} className="shrink-0">
-                        Add
+                        Connect
                       </Button>
                     )}
                   </div>

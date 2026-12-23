@@ -40,7 +40,7 @@ import { timeSessionSetup } from '../session-setup-timing';
 import { createSkillCatalog, SkillNotFound, type SkillCatalog } from './skills/skill-catalog';
 import { canonicalize, resolveP } from './tools/guards';
 import { isUnderRoot } from '../artifacts/read-binary-access';
-import type { SpecialistDefinition } from './specialists/registry';
+import { withoutTools, type SpecialistDefinition } from './specialists/registry';
 import { SpecialistCatalog } from './specialists/catalog';
 import { buildChildDecide } from './specialists/child-permissions';
 import { childAskRouter } from './specialists/child-ask-router';
@@ -834,7 +834,7 @@ export class NativeSessionHost extends EventEmitter {
       blockedTools: preset.blockedTools,
       noConnectedServices: preset.noConnectedServices,
       // Read live from the catalog; the caller must have awaited ensureFresh(cwd) first.
-      specialistRoster: this.specialistCatalog.roster(cwd),
+      specialistRoster: withoutTools(this.specialistCatalog.roster(cwd), preset.blockedTools),
       triggers,
       // The one folder a root chat may read without an outside-folder prompt: this project's spilled helper reports,
       // not the transcripts beside them. Helpers never get it.
@@ -845,7 +845,8 @@ export class NativeSessionHost extends EventEmitter {
       // The mode is read at ask time: the Full Auto footer keys on it.
       // A plan ask carries the mode Approve goes back to, which its card names.
       askUser: (req) => this.broker.ask({ ...req, permissionMode: req.toolName === 'ExitPlanMode' ? this.planReturn.returnTo(sessionId) : this.getPermissionMode(sessionId), chainsHonoured: getShell().label !== 'PowerShell',
-        ...(req.toolName === 'Task' ? { automaticModels: automaticDelegatedModels(this.getBinding(sessionId)?.providerId) } : {}) }),
+        ...(req.toolName === 'Task' ? { automaticModels: automaticDelegatedModels(this.getBinding(sessionId)?.providerId),
+          ...(preset.blockedTools.size ? { blockedTools: [...preset.blockedTools] } : {}) } : {}) }),
       plan: { active: () => this.getPermissionMode(sessionId) === 'plan', approve: () => this.approvePlan(sessionId) },
       // `specialists` is always present; the session itself decides whether the Task tool is attached.
       toolServices: {
@@ -940,7 +941,7 @@ export class NativeSessionHost extends EventEmitter {
       ready: () => {
         try {
           // The size choice is on every copy of the record, so an unchanged one sends nothing.
-          const context = { ...this.buildSessionContext(entry), contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
+          const context = { ...this.buildSessionContext(sessionId, entry), contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
           if (JSON.stringify(context) !== JSON.stringify(entry.sessionContext)) {
             entry.sessionContext = context; this.emit('session-context', { sessionId, context });
           }
@@ -1031,7 +1032,7 @@ export class NativeSessionHost extends EventEmitter {
     // Every chat carries the "what the assistant was given" line: after the listeners, before held messages run. Never
     // fatal.
     try {
-      entry.sessionContext = { ...this.buildSessionContext(entry), contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
+      entry.sessionContext = { ...this.buildSessionContext(sessionId, entry), contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
       this.emit('session-context', { sessionId, context: entry.sessionContext });
       // Loads without blocking the open.
       void this.refreshEffort(sessionId, entry);
@@ -1044,8 +1045,10 @@ export class NativeSessionHost extends EventEmitter {
 
   /** The "what the assistant was given" record, built once per root session. No file bodies (hundreds of KB);
    *  sessionContextText fetches each when opened. */
-  private buildSessionContext(entry: LiveEntry): SessionContext {
+  private buildSessionContext(sessionId: string, entry: LiveEntry): SessionContext {
     const session = entry.session;
+    // Here, not at one caller: the record is rebuilt when tools finish starting.
+    const assistantName = this.getHarnessName(sessionId);
     const inv = session.contextInventory();
     const ruleFiles = inv.ruleFiles.map((r) => ({
       name: path.basename(r.path), path: r.path, scope: 'project' as const,
@@ -1059,6 +1062,7 @@ export class NativeSessionHost extends EventEmitter {
         scope: e.definition.grantScope === 'project' ? 'project' as const : 'global' as const,
       }));
     return {
+      ...(assistantName ? { assistantName } : {}),
       modelLabel: session.binding.modelId,
       contextWindowTokens: session.contextWindowTokens,
       summary: null,

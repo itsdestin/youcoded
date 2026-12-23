@@ -12,6 +12,7 @@ import { CuratedCatalog } from './curated-catalog';
 import { HfClient, hfResolveUrl } from './hf-client';
 import { ModelDownloader } from './model-downloader';
 import { addVisionToModel, type AddVisionTiming } from './add-vision';
+import { quantDescription } from './quant-parser';
 import {
   estimateFit, checkDiskSpace, checkMemoryForLoad, kvCacheBytes, contextLengthFor,
   poolFromDevices, availableMemoryBytes, isResident, type MemoryVerdict, type KvCacheTypes, type MemoryPool,
@@ -416,7 +417,7 @@ export class ModelManager extends EventEmitter {
       if (row) row.download = p;
       // Nothing on disk yet: the download still has a row, with its Pause.
       else rows.push({
-        id: modelId, sizeBytes: p.receivedBytes, quant: p.quant, quantDescription: null, parts: p.parts,
+        id: modelId, sizeBytes: p.receivedBytes, quant: p.quant, quantDescription: p.quant ? quantDescription(p.quant) : null, parts: p.parts,
         status: 'unfinished', partsPresent: 0, totalSizeBytes: p.totalBytes, repo: p.repo, download: p,
       });
     }

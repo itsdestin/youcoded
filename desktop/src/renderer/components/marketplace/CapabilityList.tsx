@@ -53,7 +53,7 @@ export function CapabilityList({ catalog }: { catalog: CatalogMeta }) {
         </Callout>
       )}
       {/* The badge's words, readable where there is no hover. */}
-      <p className="text-xs text-fg-dim">{scanExplainer(catalog.scan)}</p>
+      <p className="text-xs text-fg-dim">{scanExplainer(catalog.scan, true)}</p>
     </div>
   );
 }

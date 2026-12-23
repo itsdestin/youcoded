@@ -33,6 +33,10 @@ const EDGE = /^[─━]{10,}\s*$/;
  *  box as a pop-up, so the queue never presses Enter. */
 const MORE_EDGE = /^[─━]+ [↑↓] \d+ more(?: · ↓ \d+ more)? [─━]{10,}\s*$/;
 const isEdge = (row: string) => EDGE.test(row) || MORE_EDGE.test(row);
+/** The box's TOP edge once the chat has a name: `──────── my-chat-name ─`. Only ever a top edge, and only counted with
+ *  the input row under it (or as the edge above a box), so a titled rule elsewhere changes nothing. */
+const NAMED_EDGE = /^[─━]{2,} \S(?:.*\S)? [─━]+\s*$/;
+const isTopEdge = (row: string) => isEdge(row) || NAMED_EDGE.test(row);
 
 /** The first row inside the box: prompt glyph, or bash mode's "!". A Windows launch without a Unicode terminal
  *  draws `>`. The enclosing rules still have to establish a box; a bare quote or menu arrow is not enough. */
@@ -74,7 +78,7 @@ function boxAt(rows: string[]): number {
   // A tall multi-line draft sits between the rules : look well up.
   for (let i = last - 1; i >= Math.max(0, last - 200); i--) {
     // An "↑ N more" top edge has scrolled the input row away; it is still the box.
-    if (isEdge(rows[i])) return i + 1 < last && (INPUT_ROW.test(rows[i + 1]) || rows[i].includes('↑')) ? last : -1;
+    if (isTopEdge(rows[i])) return i + 1 < last && (INPUT_ROW.test(rows[i + 1]) || rows[i].includes('↑')) ? last : -1;
   }
   return -1;
 }
@@ -98,7 +102,7 @@ function headingOf(rows: string[]): string {
  */
 function questionBehindDraft(rows: string[], bottom: number): string | null {
   let top = bottom - 1;
-  while (top >= 0 && !isEdge(rows[top])) top--;
+  while (top >= 0 && !isTopEdge(rows[top])) top--;
   if (top <= 0) return null;
   const above = rows.slice(Math.max(0, top - QUESTION_BEHIND_DRAFT_ROWS), top);
   if (above.some((r) => PLAN_BEHIND_DRAFT.test(r))) return '';
@@ -137,7 +141,7 @@ export function messageBoxText(screen: string): string | null {
   const bottom = boxAt(rows);
   if (bottom < 0) return null;
   let top = bottom - 1;
-  while (top >= 0 && !isEdge(rows[top])) top--;
+  while (top >= 0 && !isTopEdge(rows[top])) top--;
   const inside = rows.slice(top + 1, bottom);
   if (!inside.length || !/^(❯|>)(\s|$)/.test(inside[0])) return null;
   return inside.map((l, k) => (k === 0 ? l.replace(/^(❯|>)\s?/, '') : l)).join('\n').trim();

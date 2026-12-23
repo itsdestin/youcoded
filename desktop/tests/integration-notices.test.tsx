@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// The marketplace's "Couldn't connect <name>." and "Couldn't open a setup session." notices: each has a real-failure and
-// a no-false-alarm test.
+// The marketplace's "Couldn't connect <name>." notices (real failures and no false alarms), and how setup is started.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -24,6 +23,7 @@ import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 
 const toasts = () => { const got: string[] = []; const on = (e: Event) => got.push((e as CustomEvent).detail.message); window.addEventListener(APP_NOTICE_EVENT, on); return { got, off: () => window.removeEventListener(APP_NOTICE_EVENT, on) }; };
 let t: ReturnType<typeof toasts>;
+const ask = vi.fn();
 const unsupported = Object.assign(new Error('remote-unsupported: integrations:connect'), { code: 'REMOTE_UNSUPPORTED' });
 // settle: for negative assertions, let any late toast arrive first.
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
@@ -62,7 +62,7 @@ async function openGmail() {
     render(
       <AccountProvider pollIntervalMs={10}><SkillProvider><MarketplaceProvider>
         <ArtifactProvider value={{ state: initialArtifactState, dispatch: () => {} }}>
-          <MarketplaceScreen onExit={() => {}} settingsOpen={false} onToggleSettings={() => {}} />
+          <MarketplaceScreen onExit={() => {}} settingsOpen={false} onToggleSettings={() => {}} onAskAssistant={ask} />
         </ArtifactProvider>
       </MarketplaceProvider></SkillProvider></AccountProvider>,
     );
@@ -72,6 +72,7 @@ async function openGmail() {
 }
 
 beforeEach(() => {
+  ask.mockClear();
   t = toasts();
   (window as any).matchMedia = (q: string) => ({ matches: false /* wide viewport declared: the integration rail renders */, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   installFiringIntersectionObserver();
@@ -113,38 +114,22 @@ describe('Connect on an integration page', () => {
   });
 });
 
-describe('"Open new setup session" after an install', () => {
-  // Install answers with a follow-up command, which shows the setup hint holding the button.
-  const withHint = (create: any) => claude({ state: { installed: false, connected: false }, install: vi.fn().mockResolvedValue({ postInstallCommand: '/setup-gmail' }), create });
-  async function toHint() {
+describe('finishing an integration\'s setup', () => {
+  // The command goes into the ordinary new-chat dialog, unsent: the person's own model, never a fixed one.
+  const setup = expect.objectContaining({ title: 'Set up Gmail', initialInput: '/setup-gmail' });
+  it('"Open new setup session" after an install asks for that chat and creates none itself', async () => {
+    const create = vi.fn();
+    claude({ state: { installed: false, connected: false }, install: vi.fn().mockResolvedValue({ postInstallCommand: '/setup-gmail' }), create });
     await openGmail();
     fireEvent.click(await screen.findByRole('button', { name: 'Install' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Open new setup session' }));
-  }
-  it('a rejected create says "Couldn\'t open a setup session."', async () => {
-    withHint(vi.fn().mockRejectedValue(new Error('no slots')));
-    await toHint();
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't open a setup session."]));
+    expect(ask).toHaveBeenCalledWith(setup);
+    expect(create).not.toHaveBeenCalled();
   });
-  it('an answer with no session id says so too', async () => {
-    withHint(vi.fn().mockResolvedValue({ error: 'nope' }));
-    await toHint();
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't open a setup session."]));
-  });
-  it('a created session says nothing', async () => {
-    const create = vi.fn().mockResolvedValue({ id: 's9' });
-    withHint(create);
-    await toHint();
-    await vi.waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Set up Gmail' })));
-    await settle();
-    expect(t.got).toEqual([]);
-  });
-  it('an "unsupported here" rejection says nothing', async () => {
-    const create = vi.fn().mockRejectedValue(unsupported);
-    withHint(create);
-    await toHint();
-    await vi.waitFor(() => expect(create).toHaveBeenCalled());
-    await settle();
-    expect(t.got).toEqual([]);
+  it('Connect opens the same chat rather than only showing the hint again', async () => {
+    claude({ connect: vi.fn().mockResolvedValue({ postInstallCommand: '/setup-gmail' }) });
+    await openGmail();
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(setup));
   });
 });

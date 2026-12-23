@@ -60,3 +60,28 @@ describe('the new-chat form relists models', () => {
     expect(list.mock.calls.length).toBe(before + 1);
   });
 });
+
+describe('the new-chat form relists models', () => {
+  it('when the model picked was connected after the form read its list (LM Studio from Settings)', async () => {
+    const mine = { id: 'mine', ready: true, type: 'openai-compatible' };
+    const added = { id: 'lms', ready: true, type: 'openai-compatible' };
+    let connected = false;
+    (window as any).claude = {
+      capabilities: { ...REMOTE_SCREEN_CAPABILITIES, nativeSessions: true },
+      providers: {
+        list: async () => (connected ? [mine, added] : [mine]),
+        catalog: async () => [{ providerId: 'mine', id: 'm' }, ...(connected ? [{ providerId: 'lms', id: 'qwen' }] : [])],
+      },
+      engine: { onStatusChanged: () => () => {} },
+    };
+    const { result, rerender } = renderHook(
+      ({ binding }) => useNativeBinding({ active: true, runtime: 'native', binding, setBinding: () => {} }),
+      { initialProps: { binding: { providerId: 'mine', modelId: 'm' } } },
+    );
+    await act(async () => {});
+    connected = true;
+    await act(async () => { rerender({ binding: { providerId: 'lms', modelId: 'qwen' } }); });
+    expect(result.current.effectiveBinding).toEqual({ providerId: 'lms', modelId: 'qwen' });
+    expect(result.current.nativeCreateBlocked).toBe(false);
+  });
+});

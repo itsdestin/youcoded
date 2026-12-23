@@ -1,6 +1,6 @@
 import { browserToolOf } from '../../shared/browser-types';
 import { ToolCallState } from '../../shared/types';
-import { toolOutcome } from './tool-outcome';
+import { didNotRun, toolOutcome } from './tool-outcome';
 import { isSessionMessage } from '../components/management-labels';
 import { appToolOf } from './app-tool-words';
 
@@ -14,6 +14,8 @@ interface KindPhrasing {
   active: (count: number) => string;
   /** Every item failed or was refused; only kinds whose done words claim a change need it. */
   notDone?: (count: number) => string;
+  /** Every item was refused before it ran; a failed one of these kinds still ran. */
+  refused?: (count: number) => string;
 }
 
 // Friendly MCP server names; unlisted slugs are title-cased.
@@ -34,10 +36,12 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   Bash: {
     done: (n) => (n === 1 ? 'ran a command' : `ran ${n} commands`),
     active: (n) => (n === 1 ? 'running a command' : `running ${n} commands`),
+    refused: (n) => (n === 1 ? "didn't run a command" : `didn't run ${n} commands`),
   },
   Read: {
     done: (n) => (n === 1 ? 'read a file' : `read ${n} files`),
     active: (n) => (n === 1 ? 'reading a file' : `reading ${n} files`),
+    refused: (n) => (n === 1 ? "didn't read a file" : `didn't read ${n} files`),
   },
   // Antigravity reading its own files: not work on the person's files, so no count.
   [OWN_FILES]: { done: () => 'looked in its own files', active: () => 'looking in its own files' },
@@ -60,22 +64,27 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   Grep: {
     done: (n) => (n === 1 ? 'searched the code' : `ran ${n} code searches`),
     active: (n) => (n === 1 ? 'searching the code' : `running ${n} code searches`),
+    refused: () => "didn't search the code",
   },
   Glob: {
     done: (n) => (n === 1 ? 'looked for files' : `ran ${n} file searches`),
     active: (n) => (n === 1 ? 'looking for files' : `running ${n} file searches`),
+    refused: () => "didn't look for files",
   },
   WebSearch: {
     done: (n) => (n === 1 ? 'searched the web' : `ran ${n} web searches`),
     active: (n) => (n === 1 ? 'searching the web' : `running ${n} web searches`),
+    refused: () => "didn't search the web",
   },
   WebFetch: {
     done: (n) => (n === 1 ? 'opened a webpage' : `opened ${n} webpages`),
     active: (n) => (n === 1 ? 'opening a webpage' : `opening ${n} webpages`),
+    refused: (n) => (n === 1 ? "didn't open a webpage" : `didn't open ${n} webpages`),
   },
   Task: {
     done: (n) => (n === 1 ? 'brought in a specialist' : `brought in ${n} specialists`),
     active: (n) => (n === 1 ? 'bringing in a specialist' : `bringing in ${n} specialists`),
+    refused: (n) => (n === 1 ? "didn't bring in a specialist" : `didn't bring in ${n} specialists`),
   },
   AskAgent: {
     done: (n) => (n === 1 ? 'asked another agent' : `asked other agents ${n} times`),
@@ -288,6 +297,12 @@ function capitalize(s: string): string {
   return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
 
+/** A single card's words for a call that was refused before it ran. */
+export function toolRefusedLabel(toolName: string): string {
+  const phrasing = phrasingFor(toolName);
+  return capitalize((phrasing.refused ?? phrasing.notDone)?.(1) ?? "didn't run");
+}
+
 /** The group's verb for a single card ("Ran a command" / "Running a command"); the detail
 *  belongs in the card's detail line. */
 export function toolActionLabel(toolName: string, active: boolean, failed = false): string {
@@ -341,6 +356,11 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
   const namedPhrase = namedKinds.map((k) => {
     const items = buckets.get(k)!;
     const phrasing = phrasingFor(items[0].toolName, k);
+    if (phrasing.refused) {
+      const ran = items.filter((t) => !didNotRun(t));
+      if (!ran.length) return phrasing.refused(items.length);
+      return k === 'Read' ? readDone(ran, tools) : phrasing.done(ran.length);
+    }
     if (k === 'Read') return readDone(items, tools);
     if (!phrasing.notDone) return phrasing.done(items.length);
     // A file kind counts only what went through.

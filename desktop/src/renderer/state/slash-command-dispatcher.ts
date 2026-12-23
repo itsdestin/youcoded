@@ -108,7 +108,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
   // An absolute path is not a command (no command or skill id contains '/'). Only the
   // command word is tested, so path arguments work.
   // Guard: tests/slash-command-dispatcher-filepath.test.ts.
-  if (cmd.includes('/', 1) || isPathLike(trimmed, cmd)) {
+  // A slash with no word ("/ and then…") names no command: it is a message.
+  if (cmd === '/' || cmd.includes('/', 1) || isPathLike(trimmed, cmd)) {
     return { handled: false };
   }
 

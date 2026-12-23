@@ -3,6 +3,7 @@ import { fingerSized } from '../../device';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { type FloorStop } from '../../../shared/types';
 import { Button, Radio, RadioGroup } from '../ui';
+import { rememberableUpdates } from '../../../shared/cc-permission-updates';
 // The card renders the widths this SHARED derivation produced and sends back only
 // which one was chosen — it never builds a rule pattern of its own.
 import { AGY_NO_SITE_CHOICE, agyGrantOptions } from '../../../shared/agy-grant-options';
@@ -22,7 +23,7 @@ import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond'
 
 // Synthetic updatedPermissions payload for a native "Always allow". The native broker's respond() reads "always"
 // purely from a non-empty updatedPermissions array + behavior:allow (it ignores the CONTENTS; the host derives the
-// rule from the tool call), so any single-element marker works. CC asks keep sending their real suggestion string.
+// rule from the tool call), so any single-element marker works. CC asks send back its own rules (cc-permission-updates.ts).
 const NATIVE_ALWAYS_ALLOW = 'native:always-allow';
 
 export function PermissionButtons({ requestId, suggestions, denyListed, command, filePath, chainsHonoured, folderName, toolName, external, specialistName, suppressAlwaysAllow, floorStop, alwaysAllowNote, site, permissionMode, onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, bare = false, noKeyboard = false, custom, onConfirmingChange }: {
@@ -96,9 +97,10 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // Native asks carry no CC permission_suggestions but Always-allow must still be offered. The broker mints
   // `native-${uuid}` request ids, so the prefix is the discriminator. CC stays suggestions-gated.
   const isNative = requestId.startsWith('native-');
-  const hasSuggestions = !!(suggestions?.length);
   // Antigravity: main offers this marker only for an ask it can remember (agy/grants.ts); the choices and the saved rule are native's own.
   const agyGrant = suggestions?.[0] === 'agy:always-allow';
+  const updates = agyGrant ? [suggestions![0]] : rememberableUpdates(suggestions);
+  const hasSuggestions = updates.length > 0;
   const agySites = !suggestions?.includes(AGY_NO_SITE_CHOICE);
   // canAlwaysAllow also gates on noGrantPossible (declared below with the grant
   // options) — see its definition for the one case it removes the button.
@@ -179,11 +181,11 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     <p role="alert" className="text-3xs text-fg-muted leading-relaxed">That answer wasn&apos;t accepted: {failure.refusal}. Pick again and send it again.</p>
   ) : failure || answerUnconfirmed ? <UnconfirmedNote /> : null;
 
-  // The "Always allow" decision: CC sends its first real suggestion; native sends
+  // The "Always allow" decision: CC sends its rules back; native sends
   // the synthetic marker the broker reads as always.
   const alwaysAllowDecision = () =>
     canChooseAdmin ? { decision: { behavior: 'allow' }, adminApprovalScope } : hasSuggestions
-      ? { decision: { behavior: 'allow' }, updatedPermissions: [suggestions![0]], ...(agyGrant ? { grantScope: chosenScope } : {}) }
+      ? { decision: { behavior: 'allow' }, updatedPermissions: updates, ...(agyGrant ? { grantScope: chosenScope } : {}) }
       // A SELECTOR, never a pattern — the session re-derives the rule. Sending a
       // pattern from here would let the renderer write the top precedence layer.
       : { decision: { behavior: 'allow' }, updatedPermissions: [NATIVE_ALWAYS_ALLOW], grantScope: chosenScope };

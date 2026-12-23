@@ -1,5 +1,5 @@
 // Local models → one downloaded (or downloading) model: its state, its buttons and deleting it.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, CARD_LEVEL_2, ProgressBar, Callout, ErrorState, AnchorTip, Dialog, Pill } from './ui';
 import type { DownloadProgress, InstalledLocalModel } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
@@ -57,6 +57,11 @@ export function LocalModelRow({
   const [failedAction, setFailedAction] = useState<'vision' | 'delete' | 'resume' | null>(null);
   // A download failure with no retry button opens a bug report.
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
+  // The confirm buttons open under the row, which can be past the bottom of the panel.
+  const confirmRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (confirming) confirmRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [confirming]);
   // Only complete models have settings.
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Photo-only build: every row registers this name, so only one is `enabled`.
@@ -134,8 +139,6 @@ export function LocalModelRow({
     }
   };
 
-  // Quality tag and plain gloss.
-  const quality = [model.quant, model.quantDescription].filter(Boolean).join(' · ');
 
   // A bar whenever a download is short of its total.
   const showBar = Boolean(live) || (model.status === 'unfinished' && pct != null);
@@ -169,7 +172,8 @@ export function LocalModelRow({
             </Tooltip>
             {subtitle && <p className="text-3xs text-fg-muted">{subtitle}</p>}
             {/* Free to wrap. */}
-            {quality && <p className="text-3xs text-fg-muted">{quality}</p>}
+            {/* The plain words only: the quality code is in the name's tooltip, with the full id. */}
+            {model.quantDescription && <p className="text-3xs text-fg-muted">{model.quantDescription}</p>}
             {/* A line under the name (a third button would squeeze it); outlined, never underlined. */}
             {model.status === 'complete' && model.vision === 'available' && !live && !confirming && !(failedAction === 'vision' && actionError) && (
               <Button variant="secondary" size="sm" onClick={() => void addVision()} disabled={busy} className="mt-1">
@@ -252,7 +256,7 @@ export function LocalModelRow({
 
         {/* The warning names the real size. */}
         {confirming && (
-          <div className="mt-2 space-y-2">
+          <div ref={confirmRef} className="mt-2 space-y-2">
             <Callout tone="danger">
               {model.status === 'complete'
                 ? `This removes the model file (${gb(model.sizeBytes)}) from this computer. Re-downloading it later will take a while.`
