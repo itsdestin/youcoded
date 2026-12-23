@@ -15,6 +15,14 @@ const settle = async (w: FilesWorld): Promise<void> => { await w.quiesce(); awai
 const root = (w: FilesWorld, n: string): string => w.devs.get(n)!.root;
 const record = (w: FilesWorld, n: string): string => path.join(root(w, n), '.youcoded', 'mesh-files', 'here.json');
 
+/** Run `act` while device B is reading the incoming `content` to write it. */
+const during = (w: FilesWorld, content: string, act: () => void): { hit: () => boolean } => {
+  const git = (w.devs.get('B')!.project as unknown as { sgit: { bytes: (a: string[], o?: unknown) => Promise<{ out: Buffer }> } }).sgit;
+  const real = git.bytes.bind(git); let hit = false;
+  git.bytes = async (args, o) => { const out = await real(args, o); if (!hit && args[0] === 'cat-file' && out.out.toString() === content) { hit = true; act(); } return out; };
+  return { hit: () => hit };
+};
+
 describe('a drive mounted inside a project', () => {
   it('writes, records and deletes nothing there while it is out; what others did arrives when it is back', async () => {
     let mounted = true; let drive = '';
@@ -82,12 +90,6 @@ describe('a folder that was copied or put back', () => {
 });
 
 describe('while an update is being written', () => {
-  const during = (w: FilesWorld, content: string, act: () => void): { hit: () => boolean } => {
-    const git = (w.devs.get('B')!.project as unknown as { sgit: { bytes: (a: string[], o?: unknown) => Promise<{ out: Buffer }> } }).sgit;
-    const real = git.bytes.bind(git); let hit = false;
-    git.bytes = async (args, o) => { const out = await real(args, o); if (!hit && args[0] === 'cat-file' && out.out.toString() === content) { hit = true; act(); } return out; };
-    return { hit: () => hit };
-  };
   it.each([['a file that existed', 'v1\n'], ['a new file', null]])('what a person saves then is kept beside the incoming version (%s)', async (_what, before) => {
     const w = await two(); w.write('A', 'seed.txt', 's\n'); if (before) w.write('A', 'doc.txt', before); await settle(w);
     const race = during(w, 'v2 from A\n', () => w.write('B', 'doc.txt', 'B TYPED THIS\n'));
@@ -103,6 +105,47 @@ describe('while an update is being written', () => {
     w.write('A', 'new.txt', 'n\n'); await settle(w);
     expect(done).toBe(true);
     expect(w.read('B', 'new.txt')).toBeNull(); expect(w.read('A', 'new.txt')).toBeNull();
+  }, 600_000);
+});
+
+describe('what is never taken for a deletion', () => {
+  const seen = async (rel: string): Promise<{ dir: string; here: HereRecord }> => {
+    const dir = tmp('here-'); fs.mkdirSync(path.join(dir, 'sub')); fs.writeFileSync(path.join(dir, rel), 'x\n');
+    const here = new HereRecord(dir, path.join(dir, 'here.json')); await here.see([rel]);
+    return { dir, here };
+  };
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a file in a folder that cannot be read', async () => {
+    const { dir, here } = await seen('sub/x.txt'); fs.chmodSync(path.join(dir, 'sub'), 0);
+    try { expect(await here.deleted('sub/x.txt')).toBe(false); } finally { fs.chmodSync(path.join(dir, 'sub'), 0o755); }
+  });
+
+  it.skipIf(process.platform === 'win32')('a file in a folder that was swapped for a shortcut', async () => {
+    const { dir, here } = await seen('sub/x.txt');
+    fs.renameSync(path.join(dir, 'sub'), path.join(dir, 'moved')); fs.mkdirSync(path.join(dir, 'empty')); fs.symlinkSync(path.join(dir, 'empty'), path.join(dir, 'sub'));
+    expect(await here.deleted('sub/x.txt')).toBe(false);
+  });
+
+  const recorded = (w: FilesWorld, rel: string): boolean => rel in (JSON.parse(fs.readFileSync(record(w, 'B'), 'utf8')) as { paths: Record<string, number> }).paths;
+
+  it('a file the app has just set aside (stopped before the new one is written)', async () => {
+    const w = await two(); w.write('A', 'doc.txt', 'v1\n'); await settle(w);
+    let stopped = false;
+    await w.device('B', { crash: (p) => { if (p === 'put:after-aside' && !stopped) { stopped = true; expect(recorded(w, 'doc.txt')).toBe(false); throw new Error('stopped'); } } });
+    const race = during(w, 'v2 from A\n', () => w.write('B', 'doc.txt', 'B TYPED THIS\n'));
+    w.write('A', 'doc.txt', 'v2 from A\n');
+    await expect(settle(w)).rejects.toThrow('stopped');
+    expect(race.hit()).toBe(true); expect(recorded(w, 'doc.txt')).toBe(false);
+    await w.device('B'); await settle(w);
+    for (const n of ['A', 'B']) expect(w.read(n, 'doc.txt')).toBe('v2 from A\n');
+  }, 600_000);
+
+  it('a file the app is about to remove because another device deleted it', async () => {
+    const w = await two(); w.write('A', 'seed.txt', 's\n'); w.write('A', 'gone.txt', 'g\n'); await settle(w);
+    const stillRecorded: boolean[] = [];
+    await w.device('B', { trash: async (f) => { stillRecorded.push(recorded(w, 'gone.txt')); await fs.promises.rm(f); } });
+    w.rm('A', 'gone.txt'); await settle(w);
+    expect(stillRecorded).toEqual([false]);
   }, 600_000);
 });
 

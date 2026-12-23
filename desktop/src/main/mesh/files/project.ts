@@ -430,6 +430,13 @@ export class MeshProject {
     const b = await readFileIfExists(path.join(this.meshDir, 'state.json'));
     this.state = b ? { ...emptyState(), ...(JSON.parse(b.toString('utf8')) as Partial<State>) } : emptyState();
     this.loaded = true;
+    // WHY: with the state lost, which of two names differing only in capitals was left out is still marked in git's index. Choosing afresh could pick the other and write neither
+    if (!b) {
+      const listed = (await this.sgit.run(['ls-files', '-t', '-z'], { workTree: this.root, ok: true })).out.split('\0').filter(Boolean);
+      const spelt = new Map<string, number>(); for (const l of listed) spelt.set(l.slice(2).toLowerCase(), (spelt.get(l.slice(2).toLowerCase()) ?? 0) + 1);
+      const aside = listed.filter((l) => l.startsWith('S ') && spelt.get(l.slice(2).toLowerCase())! > 1).map((l) => l.slice(2));
+      if (aside.length) this.state.aside = aside;
+    }
     // WHY again here: the list is memory only, but the waiting is saved; after a restart the person must still be told why local work is not being sent
     if (this.state.rejoin && !this.state.rejoined) this.noteAttention('history-rebuilt');
     for (const sender of Object.keys(this.state.diverged)) this.noteAttention('diverged', undefined, sender.slice(0, 8));
@@ -531,6 +538,7 @@ export class MeshProject {
     const copy = await this.freeCopyPath(rel);
     await this.here.forget(rel);
     await fs.promises.rename(path.join(this.root, rel), path.join(this.root, copy));
+    this.o.crash?.('put:after-aside');
     return copy;
   }
 
