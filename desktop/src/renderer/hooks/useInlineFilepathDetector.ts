@@ -94,6 +94,26 @@ function pathsUnderRoot(text: string, root: string): FilepathMatch[] {
   return out;
 }
 
+// A bare path right after a space may be the tail of one that began earlier on the line ("~/My Documents/x.pdf");
+// linking it opens a different file. Walks back by the same guess as above: a space continues only into a capital etc.
+const WHOLE_START_RE = /^(?:[a-zA-Z]:|~|\.{1,2}[\\/]|\/)/;
+const EARLIER_START_RE = /^[([{,'"`>]*(?:(?:~|\.{1,2}|[a-zA-Z]:)[\\/]|\/[^\\/]+[\\/])/;
+const CONTINUES_RE = /^(?:[\p{Lu}\p{N}_&-]|\(\d+\))/u;
+
+function isTailOfSpacedPath(text: string, start: number, path: string): boolean {
+  if (text[start - 1] !== ' ' || WHOLE_START_RE.test(path)) return false;
+  const before = text.slice(Math.max(0, start - PATH_MAX_CHARS), start);
+  const words = before.slice(before.lastIndexOf('\n') + 1).trimEnd().split(/ +/);
+  let next = path;
+  for (let i = words.length - 1; i >= 0 && CONTINUES_RE.test(next); i--) {
+    next = words[i];
+    // Punctuation or a closing slash ends a path, and so does a whole file name.
+    if (/[.,;!?:'"`<>|*\\/]$/.test(next)) return false;
+    if (EARLIER_START_RE.test(next)) return !looksLikeExtension(/\.([a-zA-Z0-9]+)$/.exec(next)?.[1] ?? '');
+  }
+  return false;
+}
+
 export function detectFilepaths(text: string, root?: string): FilepathMatch[] {
   // Spaced paths (under the chat's folder, or a whole line) win overlaps, or the plain rule pills a tail of them.
   const under = root ? pathsUnderRoot(text, root) : [];
@@ -117,7 +137,7 @@ export function detectFilepaths(text: string, root?: string): FilepathMatch[] {
     if (firstSegmentIsDomain(p)) continue;
     const start = m.index;
     const end = m.index + m[0].length;
-    if (hitsSpaced(start, end)) continue;
+    if (hitsSpaced(start, end) || isTailOfSpacedPath(text, start, p)) continue;
     out.push({ path: p, start, end });
   }
   // Known extensionless names.
@@ -130,7 +150,7 @@ export function detectFilepaths(text: string, root?: string): FilepathMatch[] {
     const p = m[1];
     const start = m.index;
     const end = m.index + m[0].length;
-    if (firstSegmentIsDomain(p)) continue;
+    if (firstSegmentIsDomain(p) || isTailOfSpacedPath(text, start, p)) continue;
     while (ep < earlier.length && earlier[ep].end <= start) ep++;
     if (ep < earlier.length && earlier[ep].start < end) continue;
     if (lastKnown && start < lastKnown.end && lastKnown.start < end) continue;
