@@ -57,8 +57,9 @@ export function mailParts(url: URL): Array<{ label: string; value: string }> {
  *  because the box scrolls. A line kept encoded still counts its encoded commas. */
 function peopleLine(parts: Array<{ label: string; value: string }>): string | null {
   const counts = ['To', 'Cc', 'Bcc'].map((label) => ({ label, n: parts.filter((p) => p.label === label)
-    // A comma inside a quoted name does not start another person.
-    .flatMap((p) => p.value.replace(/"[^"]*"/g, 'x').split(/,|;|%2C|%3B/i)).filter((a) => a.trim()).length }))
+    // A comma inside a quoted name does not start another person. Quoted text holding an @ is left alone, so stray
+    // quote marks cannot swallow an address and lower the count.
+    .flatMap((p) => p.value.replace(/"[^"@%]*"/g, 'x').split(/,|;|%2C|%3B/i)).filter((a) => a.trim()).length }))
     .filter((c) => c.n > 0);
   const total = counts.reduce((sum, c) => sum + c.n, 0);
   if (total <= 3 && !counts.some((c) => c.label !== 'To')) return null;

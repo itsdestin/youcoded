@@ -29,6 +29,23 @@ describe('a popup under a reading', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close Popup' }));
   });
 
+  it('lets Tab go on to the guided tour bubble, and back', () => {
+    render(
+      <EscCloseProvider>
+        <Dialog open noScreen="test" title="Popup" onClose={() => {}}><button>last</button></Dialog>
+        <div data-guide-bubble=""><button>Next</button></div>
+        <Reading on />
+      </EscCloseProvider>,
+    );
+    screen.getByText('last').focus();
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(document.activeElement).toBe(screen.getByText('Next'));
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close Popup' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByText('Next'));
+  });
+
   it('does not count as covering an overlay', () => {
     let covered = true;
     function Menu() {

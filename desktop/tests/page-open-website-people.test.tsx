@@ -24,6 +24,9 @@ describe('who an email goes to, said before the list', () => {
   it('counts addresses in a line that had to stay encoded', () => {
     expect(summary('mailto:a@x.test?bcc=b@x.test%2Cc@x.test%E2%80%AE')).toBe('To: 1 person · Bcc: 2 people');
   });
+  it('is not talked down by stray quote marks around other addresses', () => {
+    expect(summary('mailto:?bcc=a@x.test%22,evil@y.test,%22b@x.test')).toBe('Bcc: 3 people');
+  });
   it('says nothing for a short email to a few people in To', () => {
     expect(summary('mailto:a@x.test,b@x.test?subject=Hi')).toBeNull();
   });
