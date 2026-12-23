@@ -20,7 +20,7 @@ const PLAN_READ_TOOLS = new Set([
 
 /** Plan mode's refusal, or null when the call may be judged by the ordinary rules. It sits ABOVE
  *  every rule layer: no remembered "Always allow", preset or mode can outrank it. */
-export function planRefusal(tool: string, subject: string | undefined): PermissionDecision | null {
+function planRefusal(tool: string, subject: string | undefined): PermissionDecision | null {
   if (PLAN_READ_TOOLS.has(tool)) return null;
   // A hire's subject starts with its charter (tools/task.ts). No subject = listing, steering or
   // resuming a helper, which is itself held to this same check.

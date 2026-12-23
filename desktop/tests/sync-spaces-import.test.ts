@@ -154,6 +154,15 @@ describe('checkImport', () => {
     expect(await checkImport({ ...c, sourcePath: inside })).toMatch(/already inside your YouCoded folder/);
   });
 
+  it('lets the imported-chats folder be synced, though it sits inside ~/YouCoded', async () => {
+    const c = ctx();
+    const imported = path.join(c.youcodedRoot, 'Imported chats');
+    fs.mkdirSync(path.join(imported, 'ChatGPT'), { recursive: true });
+    expect(await checkImport({ ...c, sourcePath: imported, name: 'Imported chats' })).toBeNull();
+    expect(await checkImport({ ...c, sourcePath: path.join(imported, 'ChatGPT'), name: 'ChatGPT' }))
+      .toMatch(/already inside your YouCoded folder/);
+  });
+
   it('rejects a source that CONTAINS ~/YouCoded (would move the destination into itself)', async () => {
     const c = ctx();
     expect(await checkImport({ ...c, sourcePath: tmp, name: 'everything' })).toMatch(/contains your YouCoded folder/);

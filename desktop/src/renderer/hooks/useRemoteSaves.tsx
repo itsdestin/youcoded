@@ -35,9 +35,9 @@ export function useRemoteSaves<C extends { enabled?: boolean }>(
   return { toggleEnabled, setKeepAwake, enabledNotice: notice('enabled', 'mt-1'), keepAwakeNotice: notice('keepAwake', 'mt-2') };
 }
 
-/** Cleared on the next try and on close. */
+/** Cleared on the next try, on an edit and on close. */
 export function usePasswordFailed(open: boolean) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { setFailed(false); }, [open]);
+  const [failed, setFailed] = useState<{ details?: string } | null>(null);
+  useEffect(() => { setFailed(null); }, [open]);
   return [failed, setFailed] as const;
 }

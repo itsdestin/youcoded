@@ -12,8 +12,8 @@ export const modelsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MODELS_QUANTS, kind: 'handle', handler: ({ repo }, ctx) => ctx.runtime ? ctx.runtime.modelManager.quants(repo) : [] }),
   defineChannel({ name: IPC.MODELS_DOWNLOAD, kind: 'handle', handler: ({ repo, quant }, ctx) => ctx.runtime ? ctx.runtime.modelManager.download(repo, quant) : null }),
   defineChannel({ name: IPC.MODELS_DOWNLOAD_CANCEL, kind: 'handle', handler: ({ downloadId }, ctx) => { ctx.runtime?.modelManager.cancel(downloadId); return true as const; } }),
-  defineChannel({ name: IPC.MODELS_DELETE, kind: 'handle', handler: async ({ id, shownFiles }, ctx) => { await ctx.runtime?.engineManager.deleteModel(id, Array.isArray(shownFiles) ? shownFiles.filter((n): n is string => typeof n === 'string') : undefined); return true as const; } }),
-  defineChannel({ name: IPC.MODELS_INSTALLED, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.engineManager.installedModels() : [] }),
+  defineChannel({ name: IPC.MODELS_DELETE, kind: 'handle', handler: async ({ id, shownFiles }, ctx) => { await ctx.runtime?.modelManager?.cancelFor(id); await ctx.runtime?.engineManager.deleteModel(id, Array.isArray(shownFiles) ? shownFiles.filter((n): n is string => typeof n === 'string') : undefined); return true as const; } }),
+  defineChannel({ name: IPC.MODELS_INSTALLED, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.modelManager.installedModels() : [] }),
   // Resumes from the manifest beside the .partial: no Hugging Face round trip.
   defineChannel({ name: IPC.MODELS_RESUME, kind: 'handle', handler: ({ modelId }, ctx) => ctx.runtime ? ctx.runtime.modelManager.resume(modelId) : { downloadId: '' } }),
   // The STORED settings, so the dialog can also show "Applies after the current reply" and the last load error.
