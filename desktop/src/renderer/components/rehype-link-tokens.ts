@@ -6,9 +6,10 @@ import { detectLinkTokens } from './markdown-linkify';
  * Splits text nodes into URL links and filepath-token chips. Runs in the hast pass so "inside code?" is known, and
  * AFTER rehype-highlight so its spans are split too. Text inside <a> is skipped; code blocks are not.
  */
-export const rehypeLinkTokens: Plugin<[{ filepaths: boolean }], Root> =
+export const rehypeLinkTokens: Plugin<[{ filepaths: boolean; root?: string }], Root> =
   (options) => (tree: Root) => {
   const filepaths = options?.filepaths ?? false;
+  const root = options?.root;
 
   // A hand-written walk: indexOf + splice per match is O(lines^2) on highlighted code.
   const walk = (parent: Parent, inAnchor: boolean, inPre: boolean) => {
@@ -18,7 +19,7 @@ export const rehypeLinkTokens: Plugin<[{ filepaths: boolean }], Root> =
       const node = children[i];
       if (node.type === 'text') {
         // Never nest <a> in <a>.
-        const replacements = inAnchor ? null : splitText(node, inPre, filepaths);
+        const replacements = inAnchor ? null : splitText(node, inPre, filepaths, root);
         if (replacements) {
           if (!out) out = children.slice(0, i);
           for (const r of replacements) out.push(r);
@@ -35,8 +36,8 @@ export const rehypeLinkTokens: Plugin<[{ filepaths: boolean }], Root> =
   walk(tree, false, false);
 };
 
-function splitText(textNode: Text, inPreBlock: boolean, filepaths: boolean): RootContent[] | null {
-  const matches = detectLinkTokens(textNode.value, { filepaths });
+function splitText(textNode: Text, inPreBlock: boolean, filepaths: boolean, root?: string): RootContent[] | null {
+  const matches = detectLinkTokens(textNode.value, { filepaths, root });
   if (matches.length === 0) return null;
   const replacements: RootContent[] = [];
   let cursor = 0;
