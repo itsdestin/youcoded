@@ -1,12 +1,15 @@
-// WHEN this device asks for a chat's side files, and what it knows is still missing. (What they are: list.ts. The transfer: transfer.ts. Placing them safely: apply.ts. Where they are kept:
-// mirror.ts.) Whatever arrives goes into the Mesh's own folder; it is copied into the runtime's folders when the chat is opened, moved or continued on this device.
+// WHEN this device takes a copy of a chat's side files, and what it knows is still missing. (What they are: list.ts. The transfer: transfer.ts. Putting them in place: place.ts.)
+// The Mesh's own folder (`files/<chat>/`) holds the one copy every device serves and restores from, where no runtime's clean-up reaches.
 //
-//  * A computer takes the files of a chat used in the last 30 days after each reply. An older chat waits until it is opened or moved here.
-//  * A phone only learns what there is; it takes the files when the chat is opened or moved there.
-//  * A super-host, and any computer with "keep old chats" on, takes every chat, slowly, one at a time.
-//  * A move calls `fetchSideFiles`. If the person goes on without the files (or the other computer is off) that is remembered, and they are fetched when it is back.
+//  * A chat this device runs: its files are copied into that folder after each reply.
+//  * A chat another device runs: a computer fetches it there after each reply.
+//  * Both only for a chat used in the last 30 days; older ones too on a super-host and any computer with "keep old chats" on. Newest first, one at a time, stopping well before the disk is full.
+//  * A phone only learns what there is elsewhere; it takes the files when the chat is opened or moved there.
+//  * Files arrive in the runtime's folders only when the chat is opened, moved or continued on this device.
+//  * A move calls `fetchSideFiles`. What could not be had is remembered, and fetched from whichever device has it.
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
+import { createHash } from 'node:crypto';
 import { FetchClient, FetchHolder, type ClientOptions, type FetchFrame, type FetchLink } from '../files/fetch';
 import { MAX_SIDE_WANTS, type SideBody, type SideWant } from '../files/fetch-wire';
 import { freeBytesNear } from '../files/fetch-place';
@@ -14,28 +17,32 @@ import { splitChatId } from '../transcript-place';
 import { writeFileDurable } from '../fs-durable';
 import type { ChatRoot } from '../chat-feed';
 import { realClock, type Clock } from '../replicator/ctx';
-import { listSide, isRewritable, validKey, SAFE_SLUG, type SideList } from './list';
-import { packBundle, readListing, type Listed } from './bundle';
-import { chatDir, mirrorList, mirrorRoots, mirrorWhere, newest, place, shaOf } from './mirror';
+import { listSide, entries, isRewritable, validKey, safeFolder, type SideList } from './list';
+import { packBundle, readListing, unpackEach, type Listed } from './bundle';
 import { fetchBundle, DISK_MARGIN, type BundleFailure } from './transfer';
-import { applyBundle, type Where } from './apply';
-import { Lineage, versionOf } from './lineage';
+import { arrive, capture, place, mirrorList, shaOf, statOrNull, type ChatPlace, type Guard, type Recs, type Where, type Winner } from './place';
+import { claudeRunsOutside } from './running';
+import { Lineage, versionOfFile } from './lineage';
 
 const RECENT_MS = 30 * 86_400_000;
 const FILE_MAX = 2 * 1024 * 1024 * 1024;
 const BATCH_BYTES = 256 * 1024 * 1024;
 const SWEEP_MS = 5 * 60_000;
 const SOON_MS = 2_000;
+const STARTING_MS = 60_000;
+/** Copies of this device's own files stop while less than this is free (a tenth of a small disk). */
+const KEEP_FREE = 20 * 1024 * 1024 * 1024;
 
-/** A chat as the control log has it. `stamp` changes after each reply. */
-export interface SideChat { chat: string; host: string | null; stamp: string; lastUsedMs: number }
+/** A chat as the control log has it. `stamp` changes after each reply. `before`: other devices that have run it. */
+export interface SideChat { chat: string; host: string | null; stamp: string; lastUsedMs: number; before?: string[] }
 export interface SideFilesOptions {
-  /** `<mesh>/side`: this device's notes, downloads and set-aside copies. */
+  /** `<mesh>/side`: this device's copies, notes, downloads and set-aside files. */
   dir: string; roots: ChatRoot[]; self: string; link: FetchLink;
   isMember(deviceHex: string): boolean; online(deviceHex: string): boolean; nameOf(deviceHex: string): string | null;
   phone: boolean; superHost(): string | null;
-  /** Is this device's own program for the chat running? Nothing of ours is replaced then. */
+  /** Is this device's own program for the chat running? Nothing in the runtime's folders is written then. */
   running(chat: string): boolean;
+  /** The chats named that are in the Mesh and not deleted (all of them when none is named). */
   chats(only?: string[]): Promise<SideChat[]>;
   /** This device's own file of the chat, or null. */
   fileFor(chat: string): Promise<string | null>;
@@ -43,33 +50,46 @@ export interface SideFilesOptions {
   folderFor(chat: string): Promise<string | null>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
   /** Test seams. */
-  clock?: Clock; pauseMs?: number; client?: Partial<ClientOptions>; freeBytes?: (near: string) => Promise<number>; beforeReplace?: () => void;
+  clock?: Clock; pauseMs?: number; client?: Partial<ClientOptions>; freeBytes?: (near: string) => Promise<number>; beforeWrite?: (dest: string) => unknown;
 }
-export type SideFailure = BundleFailure | 'no-folder' | 'incomplete';
-export type SideResult = { ok: true; files: number; bytes: number } | { ok: false; reason: SideFailure; missing: { files: number; bytes: number } };
-/** For a screen. `missing`: some of the chat's side files are on `fromName`, not here. `unknown`: never asked (an older chat), so it cannot be said either way. */
-export interface SideStatus { state: 'here' | 'missing' | 'unknown'; from: string | null; fromName: string | null; files: number; bytes: number }
+export type SideResult = { ok: true; files: number; bytes: number } | { ok: false; reason: BundleFailure | 'no-folder' | 'incomplete'; missing: { files: number; bytes: number } };
+/** For a screen. `missing`: some of the chat's side files are on `fromName`, not here. `unknown`: never asked (an older chat), so it cannot be said either way.
+ *  `skipped`: files that cannot travel. `diskLow`: this device stopped copying because its disk is nearly full. */
+export interface SideStatus { state: 'here' | 'missing' | 'unknown'; from: string | null; fromName: string | null; files: number; bytes: number; skipped: number; diskLow: boolean }
 
 type Level = 'look' | 'files';
 const RANK: Record<Level, number> = { look: 0, files: 1 };
 interface Note {
-  chat: string; from: string;
+  chat: string; from: string | null;
   /** key -> the holder's [size, time] of the copy taken from it */
   seen: Record<string, [number, number]>;
   missing: { files: number; bytes: number };
-  /** a move or an opening is still owed the files from this device */
+  /** a move, an opening or a takeover is still owed the files of this device */
   wanted?: string;
-  /** key -> [size, time] of the Mesh's copy when it was last put into the runtime's folders */
-  placed?: Record<string, [number, number]>;
+  /** the device that last ran the chat, as far as this device has noticed */
+  ranBy?: string;
+  /** what the runtime's folders last agreed on with the copy here */
+  recs: Recs;
   done?: { stamp: string; level: Level };
+  /** the chat's stamp when this device last copied its own files */
+  captured?: string;
+  skipped?: number; diskLow?: boolean;
 }
-interface Pull { level: Level; /** a move or an opening: remembered until it has been done */ asked?: boolean; /** the move's own step, now: the device it names ran the chat last */ moving?: boolean; signal: AbortSignal; onProgress?: (done: number, total: number) => void }
+interface Pull { level: Level; /** a move or an opening: remembered until it has been done */ asked?: boolean; /** the move's own step: the device it names ran the chat last */ moving?: boolean; signal: AbortSignal; onProgress?: (done: number, total: number) => void }
+
+const chatDir = (chat: string): string => createHash('sha256').update(chat).digest('hex').slice(0, 40);
+const nothing = { files: 0, bytes: 0 };
 
 export class SideFiles {
   readonly #o: SideFilesOptions;
   readonly #holder: FetchHolder;
   readonly #client: FetchClient;
+  readonly #lineage: Lineage;
   readonly #notes = new Map<string, Note | null>();
+  /** one queue per chat: whatever writes its files or its note takes a turn */
+  readonly #queues = new Map<string, Promise<unknown>>();
+  /** chats whose program is about to start */
+  readonly #starting = new Map<string, number>();
   #turn: Promise<unknown> = Promise.resolve();
   #background: AbortController | null = null;
   #waiting = 0;
@@ -79,13 +99,10 @@ export class SideFiles {
   #everything = false;
   readonly #changed = new Set<string>();
   readonly #stop = new AbortController();
-  readonly #lineage: Lineage;
-  readonly #mirrorLineage: Lineage;
 
   constructor(o: SideFilesOptions) {
     this.#o = o;
     this.#lineage = new Lineage(path.join(o.dir, 'lineage'));
-    this.#mirrorLineage = new Lineage(path.join(o.dir, 'lineage-kept'));
     this.#holder = new FetchHolder({
       link: o.link, isMember: o.isMember, online: o.online, home: '', port: { allProjects: () => [] } as never, log: o.log,
       side: { dir: path.join(o.dir, 'out'), pack: (b, file, signal) => this.#pack(b, file, signal) },
@@ -102,7 +119,6 @@ export class SideFiles {
   async start(): Promise<void> {
     // bundles this device prepared before it stopped are made again if asked; half downloads older than a week are not coming back
     await fsp.rm(path.join(this.#o.dir, 'out'), { recursive: true, force: true });
-    await fsp.rm(path.join(this.#o.dir, 'place'), { recursive: true, force: true });
     const incoming = path.join(this.#o.dir, 'in');
     for (const n of await fsp.readdir(incoming).catch(() => [] as string[] /* benign: none yet */)) {
       const st = await fsp.stat(path.join(incoming, n)).catch(() => null /* benign: gone */);
@@ -110,6 +126,7 @@ export class SideFiles {
     }
     const again = (): void => { if (this.#stop.signal.aborted) return; this.#timer = this.#clock.setTimeout(() => { void this.sweep().finally(again); }, SWEEP_MS); };
     again();
+    this.changed();
   }
   /** A chat changed; or (no chat) a device came on, so anything may now be had. */
   changed(chat?: string): void {
@@ -120,7 +137,7 @@ export class SideFiles {
   async stop(): Promise<void> {
     this.#stop.abort('suspend'); this.#background?.abort('suspend');
     this.#timer?.cancel(); this.#soon?.cancel();
-    await this.#sweeping; await this.#turn;
+    await this.#sweeping; await this.#turn; await Promise.all(this.#queues.values());
     await this.#holder.shutdown();
   }
 
@@ -137,7 +154,7 @@ export class SideFiles {
   }
   async status(chat: string): Promise<SideStatus> {
     const note = await this.#note(chat); const [c] = await this.#o.chats([chat]);
-    const say = (state: SideStatus['state'], from: string | null, m = { files: 0, bytes: 0 }): SideStatus => ({ state, from, fromName: from ? this.#o.nameOf(from) : null, files: m.files, bytes: m.bytes });
+    const say = (state: SideStatus['state'], from: string | null, m = nothing): SideStatus => ({ state, from, fromName: from ? this.#o.nameOf(from) : null, files: m.files, bytes: m.bytes, skipped: note?.skipped ?? 0, diskLow: note?.diskLow ?? false });
     const gone = note ? await this.#gone(note) : [];
     if (note && (note.wanted || note.missing.files > 0 || gone.length)) return say('missing', note.wanted ?? note.from, { files: Math.max(note.missing.files, gone.length), bytes: note.missing.bytes + gone.reduce((n, k) => n + note.seen[k][0], 0) });
     const elsewhere = c?.host && c.host !== this.#o.self ? c.host : null;
@@ -145,53 +162,60 @@ export class SideFiles {
     if (elsewhere && note?.done?.stamp !== c.stamp) return say('unknown', elsewhere);
     return say('here', null);
   }
+  /** Files this device took that its own copy no longer has. */
+  async #gone(note: Note): Promise<string[]> {
+    const out: string[] = [];
+    for (const key of Object.keys(note.seen)) if (!(await statOrNull(path.join(this.#mirror(note.chat), key)))) out.push(key);
+    return out;
+  }
 
-  // ---------------------------------------------------------------- the two deliberate asks
+  // ---------------------------------------------------------------- the deliberate asks
   /** THE MOVE'S STEP. Bring everything beside `chat` here from the device `from`, after the chat's own file is placed here and before its program starts. `signal` is "go on without": it
    *  resolves at once, and the files arrive later. It never rejects. */
   fetchSideFiles(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}): Promise<SideResult> { return this.#asked(chat, from, { ...o, moving: true }); }
-  /** The files this device took that are no longer on it anywhere: neither in the Mesh's folder nor in the runtime's. */
-  async #gone(note: Note): Promise<string[]> {
-    const keys = Object.keys(note.seen); if (!keys.length) return [];
-    // WHY the runtime's folders only when something is missing here: listing them looks in every project folder, and this runs for every recent chat every few minutes
-    const kept = await mirrorList(this.#o.dir, note.chat, keys);
-    const out = keys.filter((k) => !kept.has(k)); if (!out.length) return out;
-    const here = await this.#local(note.chat, keys);
-    return out.filter((k) => !here.has(k));
-  }
-  /** Copy what the Mesh keeps of this chat into the runtime's folders (no network). Called before its program starts here; also what brings back what the runtime's clean-up deleted. */
-  async placeHere(chat: string): Promise<void> {
-    const note = await this.#note(chat); if (!note) return;
-    const [c] = await this.#o.chats([chat]);
-    const next: Note = { ...note, placed: { ...note.placed } };
-    await this.#place(next, c?.host !== this.#o.self, c?.host === this.#o.self);
-    const now = await this.#note(chat);
-    await this.#save({ ...(now ?? next), placed: next.placed });
-  }
-  /** How many files could not be put in place (the chat's program is running, no room, ...). */
-  async #place(note: Note, theirsWins: boolean, oursWins: boolean): Promise<number> {
-    const where = await this.#where(note.chat); if (!where) return Object.keys(note.seen).length;
-    const keys = Object.keys(note.seen);
-    note.placed ??= {};
-    return place({
-      dir: this.#o.dir, chat: note.chat, where, placed: note.placed, mirrorLineage: this.#mirrorLineage, signal: this.#stop.signal, freeBytes: this.#o.freeBytes,
-      kept: await mirrorList(this.#o.dir, note.chat, keys), here: await this.#local(note.chat, keys),
-      placing: { chat: note.chat, aside: path.join(this.#o.dir, 'aside', chatDir(note.chat)), lineage: this.#lineage, theirsWins, oursWins, running: () => this.#o.running(note.chat), beforeReplace: this.#o.beforeReplace },
-    });
-  }
   /** A chat was opened on this device. */
   async opened(chat: string): Promise<void> {
     const note = await this.#note(chat); const [c] = await this.#o.chats([chat]);
     const from = note?.wanted ?? (c?.host !== this.#o.self ? c?.host : null);
     if (from) await this.#asked(chat, from, {}); else await this.placeHere(chat);
   }
+  /** The chat's program is about to start here: from now, nothing but that start's own `placeHere` writes beside it. */
+  starting(chat: string): void { this.#starting.set(chat, this.#now() + STARTING_MS); }
+  /** Put what the Mesh keeps of this chat into the runtime's folders. No network. Called before its program starts here; also what brings back what a clean-up deleted.
+   *  `stop`: the time allowed is over; nothing is written after it answers true. */
+  async placeHere(chat: string, stop?: () => boolean): Promise<void> {
+    const [c] = await this.#o.chats([chat]); if (!c) return;
+    await this.#withChat(chat, async () => {
+      const note = await this.#note(chat) ?? this.#fresh(chat);
+      if (this.#owe(c, note)) this.changed(chat);       // continued here before its files were: fetch them, without waiting
+      await this.#place(note, c.host === this.#o.self, () => this.#o.running(chat) || !!stop?.());
+      await this.#save(note);
+    });
+  }
+  /** How many files could not be put in place (the chat's program is running, no room, ...). */
+  async #place(note: Note, runsHere: boolean, blocked: () => boolean): Promise<number> {
+    const keys = [...(await mirrorList(this.#mirror(note.chat), splitChatId(note.chat)!.runtime)).keys()];
+    if (!keys.length) return 0;
+    const where = await this.#where(note.chat); if (!where) return keys.length;
+    const outside = where.runtime === 'claude-code' ? (): Promise<boolean> => claudeRunsOutside(path.dirname(where.root), [where.id, splitChatId(note.chat)!.id]) : undefined;
+    const guard: Guard = { blocked, elsewhere: outside, before: this.#o.beforeWrite };
+    return place(this.#chat(note.chat), where, keys, note.recs, runsHere, guard);
+  }
+  /** A takeover leaves this device owed the files of whoever ran the chat before. Answers whether that is new. */
+  #owe(c: SideChat, note: Note): boolean {
+    if (c.host !== this.#o.self) { if (c.host) note.ranBy = c.host; return false; }
+    const before = note.ranBy && note.ranBy !== this.#o.self ? note.ranBy : c.before?.[0];
+    if (note.ranBy === this.#o.self || !before) return false;
+    note.ranBy = this.#o.self; note.wanted = before;
+    return true;
+  }
   /** A fetch a person is waiting on. */
   #asked(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void; moving?: boolean }): Promise<SideResult> {
     const signal = o.signal ? AbortSignal.any([o.signal, this.#stop.signal]) : this.#stop.signal;
     // WHY the background work gives way: a person is waiting on this one
     this.#background?.abort(); this.#waiting++;
-    const work = this.#inTurn(() => this.#pull(chat, from, { level: 'files', asked: true, moving: o.moving, signal, onProgress: o.onProgress })).finally(() => { this.#waiting--; });
-    const gone = new Promise<SideResult>((res) => { const no = (): void => res({ ok: false, reason: 'cancelled', missing: { files: 0, bytes: 0 } }); if (signal.aborted) no(); else signal.addEventListener('abort', no, { once: true }); });
+    const work = this.#inTurn(async () => { const [c] = await this.#o.chats([chat]); return c ? this.#pull(c, from, { level: 'files', asked: true, moving: o.moving, signal, onProgress: o.onProgress }) : { ok: false as const, reason: 'no-such-chat' as const, missing: nothing }; }).finally(() => { this.#waiting--; });
+    const gone = new Promise<SideResult>((res) => { const no = (): void => res({ ok: false, reason: 'cancelled', missing: nothing }); if (signal.aborted) no(); else signal.addEventListener('abort', no, { once: true }); });
     return Promise.race([work, gone]);
   }
 
@@ -204,77 +228,118 @@ export class SideFiles {
   async #sweepNow(only?: string[]): Promise<void> {
     const keeps = await this.keepsOldChats();
     const chats = (await this.#o.chats(only)).sort((a, b) => b.lastUsedMs - a.lastUsedMs);
+    const pause = (): Promise<void> => new Promise((r) => setTimeout(r, this.#o.pauseMs ?? 500));
     for (const c of chats) {
       if (this.#stop.signal.aborted) return;
-      const note = await this.#note(c.chat);
-      let from: string | null = null; let level: Level = 'files';
-      if (note?.wanted && this.#o.online(note.wanted)) { from = note.wanted; }
-      else if (c.host && c.host !== this.#o.self) {
-        const recent = this.#now() - c.lastUsedMs < RECENT_MS;
-        if (!keeps && !recent) continue;
-        level = !keeps && this.#o.phone ? 'look' : 'files';
-        // WHY looked at although nothing new was said: a file that has vanished from this computer is fetched again without waiting for a reply
-        if (note?.done && note.done.stamp === c.stamp && RANK[note.done.level] >= RANK[level] && !(await this.#gone(note)).length) continue;
-        const superHost = this.#o.superHost();
-        from = this.#o.online(c.host) ? c.host : superHost && superHost !== this.#o.self && this.#o.online(superHost) ? superHost : null;
+      const mine = c.host === this.#o.self; const wide = keeps || this.#now() - c.lastUsedMs < RECENT_MS;
+      let note = await this.#note(c.chat);
+      if (!note && !wide) continue;
+      if (wide && (mine || note)) {
+        const owed = await this.#withChat(c.chat, async () => { note = await this.#note(c.chat) ?? this.#fresh(c.chat); const is = this.#owe(c, note); if (is) await this.#save(note); return is; });
+        // its own files, once per reply
+        if (mine && !owed && note!.captured !== c.stamp && (await this.#capture(c))) await pause();
       }
-      if (!from) continue;
+      let from: string | null = null; let level: Level = 'files';
+      if (note?.wanted) from = note.wanted;
+      else if (c.host && !mine) {
+        if (!wide) continue;
+        level = !keeps && this.#o.phone ? 'look' : 'files';
+        if (note?.done && note.done.stamp === c.stamp && RANK[note.done.level] >= RANK[level] && !(await this.#gone(note)).length) continue;
+        from = c.host;
+      }
+      if (!from || !this.#sources(c, from).length) continue;
       // a person's move or opening goes first
       while (this.#waiting > 0) await this.#turn;
       const ctl = (this.#background = new AbortController());
       const holder = from; const at = level;
-      await this.#inTurn(() => this.#pull(c.chat, holder, { level: at, signal: AbortSignal.any([ctl.signal, this.#stop.signal]) }, c));
+      await this.#inTurn(() => this.#pull(c, holder, { level: at, signal: AbortSignal.any([ctl.signal, this.#stop.signal]) }));
       this.#background = null;
-      await new Promise<void>((r) => setTimeout(r, this.#o.pauseMs ?? 500));
+      await pause();
     }
   }
+  /** This device's runtime folders -> its own copy. True when something had changed. */
+  #capture(c: SideChat): Promise<boolean> {
+    return this.#withChat(c.chat, async () => {
+      const note = await this.#note(c.chat) ?? this.#fresh(c.chat);
+      const where = await this.#where(c.chat);
+      const plans = (await entries(path.join(this.#mirror(c.chat), 'plan'))).map((e) => e.name);
+      const { list, skipped } = await listSide({ chat: c.chat, roots: this.#o.roots, file: await this.#o.fileFor(c.chat), plans });
+      await fsp.mkdir(this.#o.dir, { recursive: true, mode: 0o700 });
+      note.skipped = skipped; note.diskLow = list.size > 0 && (await this.#lowDisk());
+      if (note.diskLow) { await this.#save(note); this.#o.log?.('side-disk-low'); return false; }
+      const tasks = where?.runtime === 'claude-code' ? path.join(path.dirname(where.root), 'tasks', where.id) : null;
+      const n = await capture(this.#chat(c.chat), list, note.recs, c.host === this.#o.self, tasks);
+      note.captured = c.stamp;
+      if (list.size || note.seen) await this.#save(note);
+      return n > 0;
+    });
+  }
+  async #lowDisk(): Promise<boolean> {
+    if (this.#o.freeBytes) return (await this.#o.freeBytes(this.#o.dir)) < KEEP_FREE;
+    const s = await fsp.statfs(this.#o.dir).catch(() => null /* benign: cannot be read: a full disk still fails the write */);
+    return !!s && s.bavail * s.bsize < Math.min(KEEP_FREE, (s.blocks * s.bsize) / 10);
+  }
 
-  // ---------------------------------------------------------------- one chat from one device
+  // ---------------------------------------------------------------- one chat from the devices that have it
   #inTurn<T>(run: () => Promise<T>): Promise<T> { const p = this.#turn.then(run); this.#turn = p.catch(() => undefined /* benign: the caller of this turn gets the failure; this copy only keeps it from blocking the next */); return p; }
-
-  /** Fetch into the Mesh's folder, then, for a move or an opening (now or still owed), put it into the runtime's folders, even when not all of it could be fetched. */
-  async #pull(chat: string, from: string, p: Pull, seenChat?: SideChat): Promise<SideResult> {
-    const old = await this.#note(chat);
-    const note: Note = old ? { ...old, seen: { ...old.seen }, placed: { ...old.placed } } : { chat, from, seen: {}, missing: { files: 0, bytes: 0 } };
-    // WHY written down before anything is asked: a stop, a crash or a device that is off leaves this behind, and the files are fetched later
-    if (p.asked) { note.wanted = from; await this.#save(note); }
-    const c = seenChat ?? (await this.#o.chats([chat]))[0];
-    let result = await this.#fetch(note, from, p, c);
-    if (note.wanted && !this.#stop.signal.aborted) {
-      // WHY who ran it last: a move's own step comes from the device that just ran it; otherwise the control log says which device the chat is on
-      const theirsWins = !!p.moving || c?.host !== this.#o.self;
-      try {
-        const left = await this.#place(note, theirsWins, !theirsWins);
-        if (left && result.ok) result = { ok: false, reason: 'incomplete', missing: { files: left, bytes: 0 } };
-        if (result.ok && p.level !== 'look') delete note.wanted;
-      } catch (e) {
-        this.#o.log?.('side-place-failed', { err: String((e as Error).message).slice(0, 80) });
-        result = { ok: false, reason: 'error', missing: note.missing };
-      }
+  /** WHY a queue per chat: an opening, a background fetch and a copy of our own files would otherwise write the same files and the same note at once. Never held over the network. */
+  #withChat<T>(chat: string, run: () => Promise<T>): Promise<T> {
+    const p = (this.#queues.get(chat) ?? Promise.resolve()).then(run);
+    this.#queues.set(chat, p.catch(() => undefined /* benign: the caller gets the failure; this copy only keeps it from blocking the next */));
+    return p;
+  }
+  /** Who may have the files: the device named, else the one that runs the chat, the super-host, any that ran it. Online ones only. */
+  #sources(c: SideChat, from: string): string[] {
+    return [...new Set([from, c.host, this.#o.superHost(), ...(c.before ?? [])])].filter((d): d is string => !!d && d !== this.#o.self && this.#o.online(d));
+  }
+  /** Fetch into our own copy and, for a move, an opening or a takeover (now or still owed), put it into the runtime's folders, even when not all of it could be had. */
+  async #pull(c: SideChat, from: string, p: Pull): Promise<SideResult> {
+    const chat = c.chat;
+    const note = await this.#withChat(chat, async () => {
+      const n = await this.#note(chat) ?? this.#fresh(chat);
+      // WHY written down before anything is asked: a stop, a crash or a device that is off leaves this behind, and the files are fetched later
+      if (p.asked) { n.wanted = from; await this.#save(n); }
+      return n;
+    });
+    // what is already on this computer is not sent again
+    await this.#capture(c);
+    let result: SideResult = { ok: false, reason: 'offline', missing: note.missing };
+    for (const source of this.#sources(c, from)) {
+      const r = await this.#fetch(note, c, source, p);
+      if (source === from) result = r;
+      if (p.signal.aborted || (r.ok && source === from)) break;
     }
-    await this.#save(note);
+    // WHY not after "go on without": the program is being started at that moment. The files stay owed and are put in place at the next open.
+    if (note.wanted && !this.#stop.signal.aborted && !(p.moving && p.signal.aborted)) {
+      await this.#withChat(chat, async () => {
+        try {
+          // WHY who ran it last: a move's own step comes from the device that just ran it; otherwise the control log says which device the chat is on
+          // the move's own step is part of the start, so the "about to start" mark is not against it
+          const left = await this.#place(note, !p.moving && c.host === this.#o.self, () => this.#o.running(chat) || (!p.moving && (this.#starting.get(chat) ?? 0) > this.#now()));
+          if (left && result.ok) result = { ok: false, reason: 'incomplete', missing: { files: left, bytes: 0 } };
+          if (result.ok && p.level !== 'look') delete note.wanted;
+        } catch (e) {
+          this.#o.log?.('side-place-failed', { err: String((e as Error).message).slice(0, 80) });
+          result = { ok: false, reason: 'error', missing: note.missing };
+        }
+        await this.#save(note);
+      });
+    }
     return result;
   }
-  async #fetch(note: Note, from: string, p: Pull, c: SideChat | undefined): Promise<SideResult> {
-    const chat = note.chat;
-    const fail = (reason: SideFailure): SideResult => ({ ok: false, reason, missing: note.missing });
-    // WHY answered at once: a move with the old computer off must never wait out the retries
-    if (!this.#o.online(from)) return fail('offline');
+  async #fetch(note: Note, c: SideChat, from: string, p: Pull): Promise<SideResult> {
+    const chat = c.chat; const id = splitChatId(chat)!;
+    const fail = (reason: Extract<SideResult, { ok: false }>['reason']): SideResult => ({ ok: false, reason, missing: note.missing });
+    const here = this.#chat(chat);
     try {
       const incoming = path.join(this.#o.dir, 'in');
       const ask = (want?: SideWant[], onProgress?: (d: number, t: number) => void) => fetchBundle({ client: this.#client, dir: incoming, from, chat, want, signal: p.signal, onProgress, freeBytes: this.#o.freeBytes });
       const listed = await ask();
       if (!listed.ok) return fail(listed.reason);
       const listing = await readListing(listed.file); await fsp.rm(listed.file, { force: true });
-      // (the Mesh's own folder: the runtime's project folder is only needed when the files are put in place)
-      const where = mirrorWhere(this.#o.dir, chat);
-      if (!where) return fail('no-folder');
-      const items = listing.items.filter((i) => validKey(where.runtime, i.key));
-      const keys = [...Object.keys(note.seen), ...items.map((i) => i.key)];
-      const [kept, here] = [await mirrorList(this.#o.dir, chat, keys), await this.#local(chat, keys)];
-      // what is on this computer at all: the Mesh's copy, else the runtime's
-      const local: SideList = new Map([...here, ...kept]);
-      // up to date: taken before, unchanged there since, and still in the Mesh's folder (or, for a chat that runs here, in the runtime's)
+      const items = listing.items.filter((i) => validKey(id.runtime, i.key));
+      const local: SideList = await mirrorList(here.mirror, id.runtime);
+      // up to date: taken before, unchanged there since, and still here
       const has = (i: Listed): boolean => { const s = note.seen[i.key]; return !!s && s[0] === i.size && s[1] === i.mtimeMs && local.has(i.key); };
       const needed = items.filter((i) => !has(i));
       const lack = (): { files: number; bytes: number } => {
@@ -297,23 +362,31 @@ export class SideFiles {
           }
           const got = await ask(want, (d) => p.onProgress?.(done + Math.min(d, size), total));
           if (!got.ok) return fail(got.reason);
-          const theirsWins = !!p.moving || from === c?.host;
-          const applied = await applyBundle(got.file, where, {
-            chat, aside: path.join(this.#o.dir, 'aside', chatDir(chat)), lineage: this.#mirrorLineage, theirsWins, oursWins: false, running: () => false, base: (key) => here.get(key)?.file,
+          const win: Winner = p.moving || from === c.host ? 'incoming' : c.host === this.#o.self ? 'ours' : null;
+          let aside = 0;
+          await this.#withChat(chat, async () => {
+            const taken = new Set<string>();
+            await unpackEach(got.file, async (e) => {
+              // one file that cannot be written must not stop the others; it is asked for again later
+              const r = await arrive(here, id.runtime, id.id, e, win).catch(() => 'failed' as const);
+              if (r === 'aside') aside++;
+              if (r !== 'failed') taken.add(e.key);
+              await new Promise<void>((next) => setImmediate(next));
+            });
+            for (const x of batch) if (taken.has(x.item.key)) { note.seen[x.item.key] = [x.item.size, x.item.mtimeMs]; local.set(x.item.key, { file: '', size: x.item.size, mtimeMs: 0 }); }
+            note.missing = lack(); await this.#save(note);
           });
           await fsp.rm(got.file, { force: true });
-          const taken = new Set([...applied.placed, ...applied.same, ...applied.aside]);
-          for (const x of batch) if (taken.has(x.item.key)) { note.seen[x.item.key] = [x.item.size, x.item.mtimeMs]; local.set(x.item.key, { file: '', size: x.item.size, mtimeMs: 0 }); }
-          if (applied.aside.length) this.#o.log?.('side-set-aside', { files: applied.aside.length });
+          if (aside) this.#o.log?.('side-set-aside', { files: aside });
           done += size; p.onProgress?.(done, total);
-          note.missing = lack(); await this.#save(note);
         }
       }
       // the holder says it is missing some itself: this device is not complete either
       if (listing.partial && note.missing.files === 0) note.missing = { files: 1, bytes: 0 };
       const whole = note.missing.files === 0;
-            // WHY only from the chat's own device: another one (the super-host) may be behind it, so the question stays open
-      if (c && from === c.host && (whole || p.level === 'look')) note.done = { stamp: c.stamp, level: p.level };
+      // WHY only from the chat's own device: another one (the super-host) may be behind it, so the question stays open
+      if (from === c.host && (whole || p.level === 'look')) note.done = { stamp: c.stamp, level: p.level };
+      await this.#save(note);
       return whole ? { ok: true, files: needed.length, bytes: needed.reduce((n, i) => n + i.size, 0) } : fail('incomplete');
     } catch (e) {
       this.#o.log?.('side-fetch-failed', { err: String((e as Error).message).slice(0, 80) });
@@ -322,43 +395,52 @@ export class SideFiles {
   }
 
   async #pack(b: SideBody, file: string, signal: AbortSignal): Promise<'no-such-chat' | 'no-room' | null> {
-    if (!splitChatId(b.chat)) return 'no-such-chat';
+    const id = splitChatId(b.chat);
+    const [c] = id ? await this.#o.chats([b.chat]) : [];
+    if (!id || !c) return 'no-such-chat';        // only chats that are in the Mesh and not deleted
+    await this.#capture(c);                      // whatever this device has of it by now
     const note = await this.#note(b.chat);
-    const known = Object.keys(note?.seen ?? {});
-    const c = (await this.#o.chats([b.chat]))[0];
-    const list = await newest(await this.#local(b.chat, known), await mirrorList(this.#o.dir, b.chat, known), b.chat, { runtime: this.#lineage, mirror: this.#mirrorLineage }, c?.host === this.#o.self);
-    const keptRoots = mirrorRoots(this.#o.dir, b.chat).map((r) => r.dir + path.sep);
+    const list = await mirrorList(this.#mirror(b.chat), id.runtime);
+    for (const [key, rec] of Object.entries(note?.recs ?? {})) { const f = list.get(key); if (f && rec.del && rec.v === await versionOfFile(key, f.file)) list.delete(key); }
     if (b.want) {
       const need = b.want.reduce((n, w) => n + Math.max(0, (list.get(w.key)?.size ?? 0) - w.have), 0);
       const free = await (this.#o.freeBytes ?? freeBytesNear)(path.dirname(file)).catch(() => Number.POSITIVE_INFINITY /* benign: unreadable: a full disk still fails the write */);
       if (free < need + DISK_MARGIN) return 'no-room';
     }
-    await packBundle(list, b.want, file, signal, !!note && (!!note.wanted || note.missing.files > 0), (key, bytes) => (keptRoots.some((r) => list.get(key)!.file.startsWith(r)) ? this.#mirrorLineage : this.#lineage).observe(b.chat, key, versionOf(key, bytes)));
+    await packBundle(list, b.want, file, signal, !!note && (!!note.wanted || note.missing.files > 0 || !!note.diskLow), async (key, f) => this.#lineage.observe(b.chat, key, await versionOfFile(key, f)));
     return null;
   }
 
-  async #local(chat: string, known: string[]): Promise<SideList> { return listSide({ chat, roots: this.#o.roots, file: await this.#o.fileFor(chat), known }); }
   async #where(chat: string): Promise<Where | null> {
     const p = splitChatId(chat); if (!p) return null;
     const root = this.#o.roots.find((r) => r.runtime === p.runtime); if (!root) return null;
     const file = await this.#o.fileFor(chat);
     const folder = file ? path.basename(path.dirname(file)) : await this.#o.folderFor(chat);
-    return folder && SAFE_SLUG(folder) ? { runtime: p.runtime, id: file ? path.basename(file, '.jsonl') : p.id, root: root.dir, folder } : null;
+    return folder && safeFolder(folder) ? { runtime: p.runtime, id: file ? path.basename(file, '.jsonl') : p.id, root: root.dir, folder } : null;
   }
+  #mirror(chat: string): string { return path.join(this.#o.dir, 'files', chatDir(chat)); }
+  #chat(chat: string): ChatPlace { return { chat, mirror: this.#mirror(chat), aside: path.join(this.#o.dir, 'aside', chatDir(chat)), lineage: this.#lineage }; }
 
   get #clock(): Clock { return this.#o.clock ?? realClock; }
   #now(): number { return this.#clock.now(); }
   #noteFile(chat: string): string { return path.join(this.#o.dir, 'notes', `${chatDir(chat)}.json`); }
+  /** One object per chat, shared by everyone who changes it, so no change is written over by an older picture. */
+  #fresh(chat: string): Note { const n: Note = { chat, from: null, seen: {}, missing: { files: 0, bytes: 0 }, recs: {} }; this.#notes.set(chat, n); return n; }
   async #note(chat: string): Promise<Note | null> {
     const have = this.#notes.get(chat); if (have !== undefined) return have;
     const read = await fsp.readFile(this.#noteFile(chat), 'utf8').then((s) => JSON.parse(s) as Note).catch(() => null /* benign: none, or unreadable: asked again from the start */);
-    const note = read && read.chat === chat && read.seen && read.missing ? read : null;
+    const now = this.#notes.get(chat); if (now) return now;
+    const note = read && read.chat === chat && read.seen && read.missing ? { ...read, recs: read.recs ?? {} } : null;
     this.#notes.set(chat, note);
     return note;
   }
-  async #save(note: Note): Promise<void> {
-    this.#notes.set(note.chat, { ...note, seen: { ...note.seen } });
-    await fsp.mkdir(path.dirname(this.#noteFile(note.chat)), { recursive: true, mode: 0o700 });
-    await writeFileDurable(this.#noteFile(note.chat), Buffer.from(JSON.stringify(note)));
+  #saving: Promise<unknown> = Promise.resolve();
+  #save(note: Note): Promise<void> {
+    const run = this.#saving.then(async () => {
+      await fsp.mkdir(path.dirname(this.#noteFile(note.chat)), { recursive: true, mode: 0o700 });
+      await writeFileDurable(this.#noteFile(note.chat), Buffer.from(JSON.stringify(note)));
+    });
+    this.#saving = run.catch(() => undefined /* benign: the caller gets the failure */);
+    return run;
   }
 }

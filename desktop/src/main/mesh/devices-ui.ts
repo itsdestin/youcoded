@@ -654,6 +654,8 @@ export class MeshDevicesUi {
   /** Settings and personal records (tags, projects, notes) as the Mesh holds them; see MeshService.setSetting. The app's records bridge (mesh-records-bridge.ts) is the only caller. */
   /** The Mesh's id for the chat a (possibly placed, freshly named) conversation id belongs to. */
   chatKeyFor(kind: 'claude-code' | 'native', conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }
+  /** The app's own resume, before the program starts: a chat that runs here gets its file and the work beside it back. Time-limited, never throws. */
+  restoreBeforeStart(kind: 'claude-code' | 'native', conversationId: string): Promise<void> { return this.#svc.restoreBeforeStart(this.chatKeyFor(kind, conversationId)); }
   /** The permission mode the chat had when it was taken over here, once (MeshService.carriedModeFor). */
   carriedMode(chat: string, peek?: boolean): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat, peek); }
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }

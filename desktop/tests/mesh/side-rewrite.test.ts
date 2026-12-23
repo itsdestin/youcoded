@@ -105,18 +105,25 @@ describe('files rewritten as a whole', () => {
     expect(read(task(b))).toContain('done');
   }, 60_000);
 
-  it('a crash between keeping the old copy and replacing it loses nothing and is finished later', async () => {
+  it('a cut-off between keeping the old copy and replacing it loses nothing, is finished later and leaves no litter', async () => {
     const w = world(); const a = home(); claudeChat(a); const b = home();
-    w.device(A_HEX, a); const B = w.device(B_HEX, b, { beforeReplace: () => { throw new Error('the power went'); } });
-    await B.s.fetchSideFiles(CC_CHAT, A_HEX);                           // first copies: nothing is replaced
-    put(a.claude, `tasks/${CC_ID}/1.json`, '{"status":"done"}');
-    expect((await B.s.fetchSideFiles(CC_CHAT, A_HEX)).ok).toBe(false);
+    w.device(A_HEX, a);
+    // the write that would replace our to-do file never returns: the app is gone at that exact point, and none of its own tidying runs
+    let cut = false; let reached!: () => void; const there = new Promise<void>((r) => { reached = r; });
+    const B = w.device(B_HEX, b, { beforeWrite: (dest) => (cut && dest === task(b) ? (reached(), new Promise<never>(() => undefined)) : undefined) });
+    await B.s.fetchSideFiles(CC_CHAT, A_HEX);
+    put(a.claude, `tasks/${CC_ID}/1.json`, '{"status":"done"}'); cut = true;
+    void B.s.fetchSideFiles(CC_CHAT, A_HEX);
+    await there;
+    open.splice(open.indexOf(B.s), 1);
+    const litter = (): string[] => fs.readdirSync(path.dirname(task(b))).filter((n) => n.includes('.yc-'));
     expect(read(task(b))).toContain('pending');
+    expect(litter().length).toBe(1);
     expect(aside(B.dir)).toEqual(['{"id":"1","status":"pending"}']);
-    await B.s.stop();
     const again = w.device(B_HEX, b, { dir: B.dir });
     await again.s.sweep();
     expect(read(task(b))).toContain('done');
+    expect(litter()).toEqual([]);
     expect(aside(B.dir)).toEqual(['{"id":"1","status":"pending"}']);
   }, 60_000);
 

@@ -64,20 +64,42 @@ describe('side files of a chat that does not run here', () => {
     expect(fs.readFileSync(result(b), 'utf8')).toBe('long result');
   }, 60_000);
 
-  it('a clean-up on the device that runs the chat takes nothing away from any other', async () => {
+  it('the device that runs the chat gets its own files back after a clean-up, and no other device loses or misses any', async () => {
     const w = world(); const a = home(); claudeChat(a); const b = home(); const c = home();
     const A = w.device(A_HEX, a); const B = w.device(B_HEX, b); const C = w.device(C_HEX, c);
-    await B.s.sweep(); await B.s.opened(CC_CHAT);
+    await A.s.sweep();                                                   // after the reply: its own files are copied, nobody has asked for them
     fs.rmSync(path.join(a.projects, PROJECT, CC_ID), { recursive: true }); fs.rmSync(path.join(a.claude, 'tasks'), { recursive: true });
     w.chats[0].stamp = '2';
+    await A.s.sweep();
+    expect((await A.s.status(CC_CHAT)).state).toBe('here');
+    await A.s.opened(CC_CHAT);
+    expect(fs.readFileSync(result(a), 'utf8')).toBe('long result');
+    expect(fs.readFileSync(path.join(a.claude, 'tasks', CC_ID, '1.json'), 'utf8')).toContain('pending');
+    // cleaned up again, and another device that never had them asks
+    fs.rmSync(path.join(a.projects, PROJECT, CC_ID), { recursive: true });
     await B.s.sweep(); await B.s.opened(CC_CHAT);
     expect(fs.readFileSync(result(b), 'utf8')).toBe('long result');
-    expect(fs.readFileSync(path.join(b.claude, 'tasks', CC_ID, '1.json'), 'utf8')).toContain('pending');
-    // and a device that kept them hands them to one that never had them
-    w.l.off.add(A_HEX);
-    expect((await C.s.fetchSideFiles(CC_CHAT, B_HEX)).ok).toBe(true);
-    expect(fs.readFileSync(result(c), 'utf8')).toBe('long result');
-    void A;
+    // the chat's own device is off: the one that kept them is asked, the way the service chooses (a device that ran it)
+    w.l.off.add(A_HEX); w.chats[0].before = [B_HEX];
+    await C.s.sweep();
+    expect(await C.s.opened(CC_CHAT).then(() => fs.readFileSync(result(c), 'utf8'))).toBe('long result');
+  }, 90_000);
+
+  it('a to-do file deleted on purpose stays deleted; a to-do folder the clean-up removed comes back whole', async () => {
+    const w = world(); const a = home(); claudeChat(a); const b = home(); const c = home();
+    put(a.claude, `tasks/${CC_ID}/2.json`, '{"id":"2"}');
+    const A = w.device(A_HEX, a); const B = w.device(B_HEX, b); w.device(C_HEX, c);
+    const tasks = path.join(a.claude, 'tasks', CC_ID); const one = path.join(tasks, '1.json');
+    await A.s.sweep();
+    fs.rmSync(one);                                                      // the program deleted this task; the folder stands
+    await A.s.opened(CC_CHAT); await A.s.placeHere(CC_CHAT);
+    expect(fs.existsSync(one)).toBe(false);
+    await B.s.fetchSideFiles(CC_CHAT, A_HEX);                            // and it is not handed on
+    expect(fs.existsSync(path.join(b.claude, 'tasks', CC_ID, '1.json'))).toBe(false);
+    fs.rmSync(tasks, { recursive: true });                               // the clean-up removes the whole folder
+    await A.s.opened(CC_CHAT);
+    expect(fs.existsSync(path.join(tasks, '2.json'))).toBe(true);
+    expect(fs.existsSync(one), 'deleted on purpose stays deleted even then').toBe(false);
   }, 90_000);
 
   it('a YouCoded chat\'s helpers are kept and placed the same way', async () => {
@@ -91,6 +113,5 @@ describe('side files of a chat that does not run here', () => {
     expect(fs.existsSync(path.join(b.sessions, '-synthetic-project-sub', 'child-2.jsonl'))).toBe(true);
     const ledger = JSON.parse(fs.readFileSync(path.join(b.sessions, PROJECT, 'parent-1.delegations.json'), 'utf8')) as { delegations: Array<{ reportPath: string }> };
     expect(ledger.delegations[0].reportPath).toBe(path.join(b.sessions, PROJECT, 'specialist-reports', 'child-1.report.md'));
-    void put;
   }, 60_000);
 });

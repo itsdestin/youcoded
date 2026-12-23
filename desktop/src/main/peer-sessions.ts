@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-export interface CcSessionFile { name?: string; sessionId?: string; socket?: string }
+export interface CcSessionFile { name?: string; sessionId?: string; socket?: string; /** from the file's own name */ pid?: number }
 
 /** Cap: a stale folder must not make a lookup unbounded. */
 const MAX_FILES = 200;
@@ -20,6 +20,7 @@ export async function readCcSessionFiles(dir = path.join(os.homedir(), '.claude'
       out.push({
         ...(typeof d.name === 'string' && d.name ? { name: d.name } : {}),
         sessionId: d.sessionId,
+        pid: Number(n.slice(0, -5)),
         ...(typeof d.messagingSocketPath === 'string' && d.messagingSocketPath ? { socket: d.messagingSocketPath } : {}),
       });
     } catch { /* benign: a file being rewritten, or not Claude Code's, is skipped; the next read sees it */ }

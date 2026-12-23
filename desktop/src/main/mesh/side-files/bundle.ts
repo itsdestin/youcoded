@@ -22,10 +22,9 @@ export async function readRange(fh: fsp.FileHandle, from: number, to: number, ea
   }
 }
 
-/** A rewritten file is small; past this it is not one we know, and it is left out (the asker then reports it missing). */
-const REWRITTEN_MAX = 64 * 1024 * 1024;
-/** `partial`: this device knows it does not have all of the chat's side files itself. `pastOf`: the versions a rewritten file grew from (lineage.ts). */
-export async function packBundle(list: SideList, want: SideWant[] | undefined, file: string, signal: AbortSignal, partial = false, pastOf?: (key: string, bytes: Buffer) => Promise<string[]>): Promise<void> {
+/** `partial`: this device knows it does not have all of the chat's side files itself. `pastOf`: the versions a rewritten file grew from (lineage.ts). Called on the Mesh's own copies, which are
+ *  only ever replaced by rename or added to at the end. */
+export async function packBundle(list: SideList, want: SideWant[] | undefined, file: string, signal: AbortSignal, partial = false, pastOf?: (key: string, file: string) => Promise<string[]>): Promise<void> {
   const out = await fsp.open(file, 'w', 0o600);
   try {
     let at = 0;
@@ -41,23 +40,14 @@ export async function packBundle(list: SideList, want: SideWant[] | undefined, f
       try {
         const { size } = await src.stat();
         let h = createHash('sha256'); let from = 0;
-        if (isRewritable(w.key)) {
-          if (size > REWRITTEN_MAX) continue;
-          // WHY read once, whole: the version told must be the version of exactly the bytes sent, whatever is being written meanwhile
-          const bytes = await src.readFile();
-          const past = pastOf ? await pastOf(w.key, bytes) : [];
-          await write(`${JSON.stringify({ k: w.key, from: 0, len: bytes.length })}\n`);
-          await write(bytes);
-          await write(`${JSON.stringify({ sha: createHash('sha256').update(bytes).digest('hex'), past })}\n`);
-          continue;
-        }
-        if (w.have > 0 && w.have <= size) {
+        const past = isRewritable(w.key) && pastOf ? await pastOf(w.key, have.file) : undefined;
+        if (!isRewritable(w.key) && w.have > 0 && w.have <= size) {
           await readRange(src, 0, w.have, (b) => h.update(b));
           if (h.copy().digest('hex') === w.sha) from = w.have; else h = createHash('sha256');
         }
         await write(`${JSON.stringify({ k: w.key, from, len: size - from })}\n`);
         await readRange(src, from, size, async (b) => { h.update(b); await write(b); });
-        await write(`${JSON.stringify({ sha: h.digest('hex') })}\n`);
+        await write(`${JSON.stringify({ sha: h.digest('hex'), past })}\n`);
       } finally { await src.close(); }
     }
   } finally { await out.close(); }

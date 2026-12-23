@@ -336,7 +336,7 @@ export class FetchHolder {
   }
 
   private async side(sender: string, b: SideBody): Promise<void> {
-    if (this.repeat(sender, b.id, KIND_FETCH_HEAD)) return;
+    if (this.repeat(sender, b.id, KIND_FETCH_HEAD)) { this.stillWorking(sender, b.id); return; }
     const k = `${sender}:${b.id}`; const ctl = new AbortController();
     const refuse = (reason: HolderRefusal): void => this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: false, reason }));
     // WHY one bundle per asking device: each is up to 256 MB of this disk, and an asker only ever wants one at a time
@@ -586,7 +586,7 @@ export class FetchClient {
     const kind = f.header.kind; const from = f.header.from.toString('hex');
     // WHY the answer is matched on the sender as well as the id: a different device must not be able to answer for the one that was asked
     if (kind === KIND_FETCH_INFO) { const b = parseInfoBody(f.body); this.#infos.get(`${from}:${b.id}`)?.(b); }
-    else if (kind === KIND_FETCH_WORKING) { const b = parseWorkingBody(f.body); if (this.#infos.has(`${from}:${b.id}`)) this.#alive.add(`${from}:${b.id}`); }
+    else if (kind === KIND_FETCH_WORKING) { const b = parseWorkingBody(f.body); if (this.#infos.has(`${from}:${b.id}`) || this.#heads.has(`${from}:${b.id}`)) this.#alive.add(`${from}:${b.id}`); }
     else if (kind === KIND_FETCH_HEAD) { const b = parseHeadBody(f.body); this.#heads.get(`${from}:${b.id}`)?.(b); }
     else if (kind === KIND_FETCH_CHUNK) { const b = parseChunkBody(f.body); this.#chunks.get(`${from}:${b.id}`)?.(b.index, b.bytes); }
   }
@@ -634,10 +634,13 @@ export class FetchClient {
     this.#heads.set(key, (b) => { answer = b; });
     try {
       const deadline = Date.now() + (this.#o.prepareMs ?? 30 * 60_000); let unsent = 0;
-      while (!answer && Date.now() < deadline && !signal?.aborted) {
+      // WHY a side-files question gives up on silence: its holder says "still working" while it works, so one that says nothing is stuck or too old, and must not hold the queue for half an hour
+      let silent = kind === KIND_FETCH_SIDE ? this.#o.askTries ?? 4 : Number.POSITIVE_INFINITY;
+      while (!answer && silent > 0 && Date.now() < deadline && !signal?.aborted) {
         if (!this.send(to, kind, body(id))) { if (++unsent >= 3) return { ok: false, reason: 'offline' }; } else unsent = 0;
         const until = Date.now() + (this.#o.askWaitMs ?? 6000);
         while (!answer && Date.now() < until && !signal?.aborted) await sleep(Math.min(25, until - Date.now()), signal);
+        silent = this.#alive.delete(key) ? this.#o.askTries ?? 4 : silent - 1;
       }
       if (signal?.aborted) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'cancelled' }; }
       const a = answer as HeadBody | null;

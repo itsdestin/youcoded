@@ -25,6 +25,10 @@
     {"file": "sync-spaces/space-manager.ts", "fn": "SpaceManager.loadInitial", "call": "fs.readFileSync", "count": 1, "reason": "startup only: the FIRST read of the small sync-spaces.json state file, made once when startSyncSpaces constructs the manager and asks isEnabled(); every later read is served from memory and every write is async"}
   ],
   "user-rare": [
+    {"file": "mesh/service.ts", "fn": "MeshService.restoreNow", "call": "existsSync", "count": 1, "reason": "the last look before a restored chat file takes its place, in the same turn as the rename, so it never overwrites a file that appeared meanwhile; once per restored chat"},
+    {"file": "mesh/service.ts", "fn": "MeshService.restoreNow", "call": "renameSync", "count": 1, "reason": "the last look before a restored chat file takes its place, in the same turn as the rename, so it never overwrites a file that appeared meanwhile; once per restored chat"},
+    {"file": "mesh/side-files/place.ts", "fn": "swap", "call": "fs.lstatSync", "count": 1, "reason": "the last look and the swap must happen in one turn of the thread, so no program can be started between them; one small call on one file, only when a chat is opened or moved"},
+    {"file": "mesh/side-files/place.ts", "fn": "swap", "call": "fs.renameSync", "count": 1, "reason": "the last look and the swap must happen in one turn of the thread, so no program can be started between them; one small call on one file, only when a chat is opened or moved"},
     {"file": "atomic-write.ts", "fn": "existing", "call": "fs.statSync", "count": 1, "reason": "keeps the mode of the file a settings write replaces; same rare writes as atomicWriteSync"},
     {"file": "atomic-write.ts", "fn": "existing", "call": "fs.realpathSync", "count": 1, "reason": "writes through a symlinked settings file; same rare writes as atomicWriteSync"},
     {"file": "store-file.ts", "fn": "keepDamagedCopy", "call": "fs.mkdirSync", "count": 1, "reason": "only when a settings file is damaged: copies it aside once"},

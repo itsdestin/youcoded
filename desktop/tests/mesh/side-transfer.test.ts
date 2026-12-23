@@ -15,7 +15,7 @@ const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
 function rig(chunkBytes = 256 * 1024) {
   const l = lane(); const h = home(); claudeChat(h); const out = tmp('side-out-'); const into = tmp('side-in-');
   const holder = new FetchHolder({ link: l.link(A_HEX), isMember: () => true, home: h.dir, port: {} as never,
-    side: { dir: out, pack: async (b, file, signal) => { await packBundle(await listSide({ chat: b.chat, roots: h.roots, file: null }), b.want, file, signal); return null; } } });
+    side: { dir: out, pack: async (b, file, signal) => { await packBundle((await listSide({ chat: b.chat, roots: h.roots, file: null })).list, b.want, file, signal); return null; } } });
   const client = new FetchClient({ link: l.link(B_HEX), askWaitMs: 200, pieceWaitMs: 200, pieceTries: 3, chunkBytes });
   l.ends.set(A_HEX, (f) => holder.onFrame(f)); l.ends.set(B_HEX, (f) => client.onFrame(f));
   const ask = (want?: Parameters<typeof fetchBundle>[0]['want'], o: Partial<Parameters<typeof fetchBundle>[0]> = {}) => fetchBundle({ client, dir: into, from: A_HEX, chat: CC_CHAT, want, ...o });
@@ -35,17 +35,17 @@ describe('asking for side files', () => {
     expect(items.map((i) => i.key)).toContain('side/subagents/agent-a1.jsonl');
     const old = Buffer.from('{"a":1}\n');
     put(r.h.projects, `${PROJECT}/${CC_ID}/subagents/agent-a1.jsonl`, Buffer.concat([old, Buffer.from('{"a":2}\n')]));
-    const same = fs.readFileSync(path.join(r.h.projects, PROJECT, CC_ID, 'tool-results', 'toolu_01.txt'));
+    const same = fs.readFileSync(path.join(r.h.projects, PROJECT, CC_ID, 'subagents', 'workflows', 'wf_1', 'journal.jsonl'));
     const b = await r.ask([
       { key: 'side/subagents/agent-a1.jsonl', have: old.length, sha: sha(old) },
-      { key: 'side/tool-results/toolu_01.txt', have: same.length, sha: sha(same) },
+      { key: 'side/subagents/workflows/wf_1/journal.jsonl', have: same.length, sha: sha(same) },
       { key: 'task/1.json', have: 3, sha: sha(Buffer.from('zzz')) },
       { key: 'side/../../escape', have: 0, sha: '' }, { key: 'side/not-there', have: 0, sha: '' },
     ]); if (!b.ok) throw new Error(b.reason);
     const g = await got(b.file);
-    expect(Object.keys(g).sort()).toEqual(['side/subagents/agent-a1.jsonl', 'side/tool-results/toolu_01.txt', 'task/1.json']);
+    expect(Object.keys(g).sort()).toEqual(['side/subagents/agent-a1.jsonl', 'side/subagents/workflows/wf_1/journal.jsonl', 'task/1.json']);
     expect(g['side/subagents/agent-a1.jsonl']).toEqual({ from: old.length, bytes: Buffer.from('{"a":2}\n') });
-    expect(g['side/tool-results/toolu_01.txt'].bytes.length).toBe(0);
+    expect(g['side/subagents/workflows/wf_1/journal.jsonl'].bytes.length).toBe(0);
     expect(g['task/1.json'].from).toBe(0);
   }, 60_000);
 

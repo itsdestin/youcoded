@@ -92,7 +92,7 @@ import { RosterStore } from './roster-store';
 /** How long the relay keeps device-list frames for a device that is off (the relay's own CONTROL_FRAME_TTL_MS). */
 const RELAY_KEEPS_MS = 90 * 24 * 3_600_000;
 import { DeviceSeen } from './device-seen';
-import fs from 'fs';
+import fs, { existsSync, renameSync } from 'fs';
 import { analyseLine, replyEndStep, type ReplyState } from './store/classify';
 import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
@@ -1639,7 +1639,15 @@ export class MeshService {
   }
   /** WHY: the runtime's own clean-up deletes old chat files (Claude Code's `cleanupPeriodDays`); the store still holds every line. Before the app is asked to resume a chat that runs here, its
    *  file is written back where it was, and the work beside it is copied back from the Mesh's own copy (side-files/sync.ts `placeHere`). */
-  private async restoreSweptFiles(chat: string): Promise<void> {
+  /** One restore of a chat at a time (a resume and a move can ask together; both write the same staged file). */
+  readonly #restoring = new Map<string, Promise<void>>();
+  private restoreSweptFiles(chat: string, stop: () => boolean = () => false): Promise<void> {
+    this.#side?.starting(chat);
+    const run = (this.#restoring.get(chat) ?? Promise.resolve()).then(() => this.restoreNow(chat, stop));
+    this.#restoring.set(chat, run.catch(() => undefined /* benign: the caller gets the failure; this copy only keeps it from blocking the next */));
+    return run;
+  }
+  private async restoreNow(chat: string, stop: () => boolean): Promise<void> {
     const rep = this.#rep; const store = this.#repStore; const roots = this.o.chatRoots; const parts = splitChatId(chat);
     if (!rep || !store || !roots?.length || !parts || moveHost()?.hasSession(chat)) return;
     const dec = await this.hostChange.decision(chat); const mv = dec.versions[dec.main];
@@ -1652,17 +1660,28 @@ export class MeshService {
       const dest = known ?? (root && folder ? path.join(root.dir, folder, `${parts.id}.jsonl`) : null);
       if (!own || !dest) return;
       const { local, lines: total } = own;
-      await placeTranscript(fs, dest, async (write) => {
+      // WHY written beside and swapped in here, in one tick: a file that appeared meanwhile (the program started, or another copy arrived) is never written over
+      const staged = path.join(path.dirname(dest), `.${path.basename(dest)}.yc-restore`);
+      await placeTranscript(fs, staged, async (write) => {
         for (let from = 0; from < total; from += 2000) {
           const got = await (store as import('./store').ChatStore).read(local, 0, from, Math.min(total, from + 2000));
           if (got === 'evicted') throw new Error('the chat lines are not on this device (evicted)');
           await write(Buffer.concat(got));
         }
       });
+      if (stop() || moveHost()?.hasSession(chat) || existsSync(dest)) { await fs.unlink(staged); return; }
+      renameSync(staged, dest);
       this.o.log('swept-chat-restored', {});
       await this.#feed?.rebind(chat);
     }
-    await this.#side?.placeHere(chat);
+    await this.#side?.placeHere(chat, stop);
+  }
+  /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only, never longer than `limitMs`, never throws. */
+  async restoreBeforeStart(chat: string, limitMs = 2_000): Promise<void> {
+    const limit = AbortSignal.timeout(limitMs);
+    const late = new Promise<void>((done) => limit.addEventListener('abort', () => done(), { once: true }));
+    // WHY the limit is also asked before every write: past it the program is starting, and nothing may be written under it
+    await Promise.race([this.restoreSweptFiles(chat, () => limit.aborted).catch((cause) => reportFailure({ what: 'put a chat’s files back before resuming it (the resume goes on without)', cause, where: 'mesh.service' })), late]);
   }
   private startChatHereUnchecked(chat: string): Promise<boolean> {
     return this.restoreSweptFiles(chat).catch((cause) => reportFailure({ what: 'put back a chat file the clean-up deleted, before resuming it', cause, where: 'mesh.service' })).then(() => this.ensureSessionHere(chat));
@@ -2669,9 +2688,12 @@ export class MeshService {
   private async sideChats(only?: string[]): Promise<SideChat[]> {
     const hc = this.#hostChange; const ctl = this.#ctl; if (!hc || !ctl) return [];
     const out: SideChat[] = []; let n = 0;
+    // who has run each chat: the writers of its copies
+    const ran = new Map<string, Set<string>>(); const rep = this.#rep;
+    for (const w of rep?.versions() ?? []) { const d = rep!.describe(w); if (d && !d.writer.equals(this.id.deviceId)) (ran.get(d.chatId) ?? ran.set(d.chatId, new Set()).get(d.chatId)!).add(toHex(d.writer)); }
     for (const chat of only ?? (await ctl.chats())) {
-      const dec = await hc.decision(chat); const sum = dec.control.summary;
-      if (!this.#helperCopies.get(chat) && !dec.versions[dec.main]?.deleted) out.push({ chat, host: dec.control.host ?? null, stamp: `${dec.control.host}:${sum?.lines ?? 0}:${sum?.replyEndLines ?? 0}`, lastUsedMs: sum?.lastLineAt ?? 0 });
+      const dec = await hc.decision(chat); const sum = dec.control.summary; const main = dec.versions[dec.main];
+      if (main && !main.deleted && !this.#helperCopies.get(chat)) out.push({ chat, host: dec.control.host ?? null, stamp: `${dec.control.host}:${sum?.lines ?? 0}:${sum?.replyEndLines ?? 0}`, lastUsedMs: sum?.lastLineAt ?? 0, before: [...(ran.get(chat) ?? [])] });
       if (++n % 25 === 0) await new Promise<void>((r) => setImmediate(r));   // (thousands of chats: the thread is shared)
     }
     return out;

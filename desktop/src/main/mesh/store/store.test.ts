@@ -4,7 +4,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
-import { StoreError } from './errors';
 import { ccConversation, cc, nativeConversation, awkward } from '../../../../tests/mesh/support/store/fixtures';
 import { CHAT, V, openWith, refChains, tmpRoot, listFiles } from '../../../../tests/mesh/support/store/testkit';
 import { realFs, type Fs } from './fsio';

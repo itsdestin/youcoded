@@ -403,6 +403,8 @@ export function registerIpcHandlers(
       const elsewhere = await activeMeshUi()?.chatElsewhere(resumed.kind, resumed.id);
       checkWindow();
       if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);
+      await activeMeshUi()?.restoreBeforeStart(resumed.kind, resumed.id);   // local disk only, time-limited, never throws; before anything looks for the chat's file
+      checkWindow();
     }
     if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && !opts.contextNote && opts.provider !== 'shell' && opts.cwd) {
       // WHY the alias first: the chat records the folder as the other device has it; a project copied to this device lives at this device's own place for it (and the chat resumes THERE)

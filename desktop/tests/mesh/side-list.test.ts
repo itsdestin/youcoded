@@ -1,9 +1,9 @@
 // What belongs to a chat, by chat type, from a made-up home.
 import { describe, expect, it } from 'vitest';
 import { listSide, validKey } from '../../src/main/mesh/side-files/list';
-import { CC_CHAT, NATIVE_CHAT, claudeChat, home, nativeChat } from './side-kit';
+import { CC_CHAT, CC_ID, NATIVE_CHAT, PROJECT, claudeChat, home, nativeChat, put } from './side-kit';
 
-const keys = async (chat: string, h: ReturnType<typeof home>): Promise<string[]> => [...(await listSide({ chat, roots: h.roots, file: null })).keys()].sort();
+const keys = async (chat: string, h: ReturnType<typeof home>): Promise<string[]> => [...(await listSide({ chat, roots: h.roots, file: null })).list.keys()].sort();
 
 describe('what belongs to a chat', () => {
   it('a Claude Code chat: its whole side folder (wherever it is), its to-do files and the plans it names', async () => {
@@ -12,7 +12,7 @@ describe('what belongs to a chat', () => {
       'plan/quiet-fox.md',
       'side/something-new/kept.bin',
       'side/subagents/agent-a1.jsonl', 'side/subagents/agent-a1.meta.json', 'side/subagents/workflows/wf_1/agent-b2.jsonl', 'side/subagents/workflows/wf_1/journal.jsonl',
-      'side/tool-results/toolu_01.txt', 'side/tool-results/toolu_02.txt',
+      'side/tool-results/has space.txt', 'side/tool-results/toolu_01.txt', 'side/tool-results/toolu_02.txt',
       'side/workflows/wf_1.json',
       'task/.highwatermark', 'task/1.json',
     ]);
@@ -34,5 +34,14 @@ describe('what belongs to a chat', () => {
     for (const bad of ['helper/../a.jsonl', 'helper/a/b.jsonl', 'helper/a.txt', 'own/providers.json', 'report/a.md', 'side/x', 'task/1.json']) expect(validKey('native', bad), bad).toBe(false);
     for (const ok of ['side/tool-results/toolu_01.txt', 'task/12.json', 'plan/quiet-fox.md']) expect(validKey('claude-code', ok), ok).toBe(true);
     for (const ok of ['helper/child-1.jsonl', 'own/plans.json', 'report/child-1.report.md']) expect(validKey('native', ok), ok).toBe(true);
+  });
+  it('names with spaces and in any language travel; what cannot travel is counted', async () => {
+    const h = home(); claudeChat(h); const side = `${PROJECT}/${CC_ID}/tool-results`;
+    put(h.projects, `${side}/réponse très longue 日本語.txt`, 'x');
+    put(h.projects, `${side}/what?.txt`, 'x'); put(h.projects, `${side}/trailing.`, 'x');
+    put(h.projects, `${PROJECT}/${CC_ID}/a/b/c/d/e/f/deep.txt`, 'x');
+    const r = await listSide({ chat: CC_CHAT, roots: h.roots, file: null });
+    expect(r.list.has('side/tool-results/réponse très longue 日本語.txt')).toBe(true);
+    expect(r.skipped).toBe(3);
   });
 });

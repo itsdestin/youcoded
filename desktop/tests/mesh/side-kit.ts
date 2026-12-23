@@ -27,7 +27,7 @@ export function claudeChat(h: Home): void {
   put(h.projects, `${side}/workflows/wf_1.json`, '{"run":1}');
   put(h.projects, `${side}/tool-results/toolu_01.txt`, 'long result');
   put(h.projects, `${side}/something-new/kept.bin`, 'unknown subfolder');
-  // never part of a chat: hidden files, odd names, links
+  // never part of a chat: hidden files and links
   put(h.projects, `${side}/tool-results/.hidden`, 'x');
   put(h.projects, `${side}/tool-results/has space.txt`, 'x');
   fs.symlinkSync(path.join(h.dir, '.claude'), path.join(h.projects, side, 'tool-results', 'link'));

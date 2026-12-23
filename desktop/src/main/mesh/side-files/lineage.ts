@@ -1,6 +1,7 @@
 // HOW this device knows whether a rewritten file (list.ts isRewritable) may be replaced. Each such file carries the fingerprints of the versions it grew from. They travel with it, so
 // "their copy grew from mine" (mine is untouched since the two matched) is true however many devices it passed through; when neither grew from the other, both were changed.
 import * as fsp from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { writeFileDurable } from '../fs-durable';
@@ -9,7 +10,7 @@ const KEPT = 64;
 type Files = Record<string, { h: string; past: string[] }>;
 
 /** A YouCoded chat's helper notes name each report by the full path on the computer that wrote it: those paths differ by device, so they are not part of the version. */
-export function versionOf(key: string, bytes: Buffer): string {
+function versionOf(key: string, bytes: Buffer): string {
   let same = bytes;
   if (key.endsWith('delegations.json')) {
     try {
@@ -19,6 +20,14 @@ export function versionOf(key: string, bytes: Buffer): string {
     } catch { /* benign: not the shape we know: compared as it is */ }
   }
   return createHash('sha256').update(same).digest('hex').slice(0, 16);
+}
+
+/** The same fingerprint of a file on disk, without holding a large one in memory. */
+export async function versionOfFile(key: string, file: string): Promise<string> {
+  if (key.endsWith('delegations.json')) return versionOf(key, await fsp.readFile(file));
+  const h = createHash('sha256');
+  for await (const b of createReadStream(file)) h.update(b as Buffer);
+  return h.digest('hex').slice(0, 16);
 }
 
 export class Lineage {
