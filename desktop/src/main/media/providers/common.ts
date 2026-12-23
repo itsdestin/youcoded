@@ -1,5 +1,6 @@
 // Shared by the media providers: ONE request, typed failures, never a retry: a timed out or 5xx paid request may have been billed.
-import { MediaAbortError, MediaProviderError } from '../errors';
+import { MediaAbortError, MediaKeyError, MediaProviderError } from '../errors';
+import { isGoogleBadKey } from '../../providers/provider-failure';
 import { readImageInfo } from '../image-size';
 import type { PictureResult } from '../types';
 
@@ -74,8 +75,10 @@ export function describeFailure(status: number, text: string, parsed: any, key: 
   return redact(`HTTP ${status}: ${said}`.slice(0, 1500), key);
 }
 
-export function unknownError(status: number, text: string, parsed: any, key: string): MediaProviderError {
+export function unknownError(service: 'OpenRouter' | 'OpenAI' | 'Google', status: number, text: string, parsed: any, key: string): MediaProviderError {
   const detail = describeFailure(status, text, parsed, key);
+  // Google answers a mistyped key with 400. Not 403: OpenRouter also uses it for moderation.
+  if (status === 401 || (status === 400 && isGoogleBadKey(parsed))) return new MediaKeyError(service, detail);
   return new MediaProviderError('unknown', `The service returned an error (HTTP ${status}).`, detail);
 }
 
@@ -112,11 +115,11 @@ export function mapOpenRouterFailure(failed: number, text: string, parsed: any, 
     const source = parsed?.error?.metadata?.limit_source;
     if (source === 'openrouter_credits') return new MediaProviderError('out-of-credit', 'OpenRouter is out of credit.', detail, OPENROUTER_BILLING_URL);
     if (source === 'openrouter_in_flight_budget') return new MediaProviderError('busy', 'OpenRouter is busy right now.', detail);
-    return unknownError(failed, text, parsed, key);
+    return unknownError('OpenRouter', failed, text, parsed, key);
   }
   if (failed === 429) return new MediaProviderError('busy', 'OpenRouter is busy right now.', detail);
   if (Array.isArray(parsed?.error?.metadata?.reasons)) return new MediaProviderError('refused', 'The request was refused.', detail);
-  return unknownError(failed, text, parsed, key);
+  return unknownError('OpenRouter', failed, text, parsed, key);
 }
 
 /** RESOURCE_EXHAUSTED also means quota or billing: busy only if the message says rate limit. */
@@ -124,7 +127,7 @@ export function mapGoogleFailure(failed: number, text: string, parsed: any, key:
   const detail = describeFailure(failed, text, parsed, key);
   const msg = String(parsed?.error?.message ?? '');
   if (failed === 429 && /rate.?limit|too many requests|requests per minute/i.test(msg)) return new MediaProviderError('busy', 'Google is busy right now.', detail);
-  return unknownError(failed, text, parsed, key);
+  return unknownError('Google', failed, text, parsed, key);
 }
 
 /** Could a later poll get past this? */

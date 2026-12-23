@@ -12,10 +12,10 @@ import { createHash } from 'crypto';
 import type { MediaAskMaker, MediaOutcomeLine } from '../../shared/media-types';
 import { formatMediaLine } from '../../shared/media-outcome';
 import { shortMakerName } from '../../shared/media-names';
-import { MediaAbortError, MediaProviderError } from './errors';
+import { MediaAbortError, MediaProviderError, MediaKeyError } from './errors';
 import { DEFAULT_MAKER_ID, DEFAULT_SOUND_MAKER_ID, clampDuration, estimate, estimateSound, estimateVideo, getMaker, getSoundMaker, getVideoMaker, listMakers, listSoundMakers, listVideoMakers, makerIds, soundMakerIds, videoMakerIds, type Maker, type OrModel, type SoundMaker, type VideoMaker } from './catalog';
 import { choosePayingRow } from './account';
-import { formatUsd } from './format';
+import { formatUsd, localDay } from './format';
 import { readImageInfo } from './image-size';
 import type { PictureAspect, PictureRequest, PictureResult, SoundRequest, SoundResult, VideoJob, VideoProvider, VideoStartRequest } from './types';
 import type { MediaJobs } from './jobs';
@@ -292,7 +292,7 @@ export class MediaRunner {
     const svc = offer.maker.service;
     const row = {
       id: mediaId, chargeId, account: offer.row.id, estimate: offer.est.usd, chatKey, provider: (svc === 'google' ? 'google' : 'openrouter') as VideoProvider, jobId: '', model: offer.maker.model,
-      durationSec: offer.durationSec!, dir, stem: `${now.toISOString().slice(0, 10)} ${shortWords(args.prompt, 'video')}`, maker: offer.maker.label, service: svc, startedAt: now.getTime(),
+      durationSec: offer.durationSec!, dir, stem: `${localDay(now)} ${shortWords(args.prompt, 'video')}`, maker: offer.maker.label, service: svc, startedAt: now.getTime(),
     };
     // A row with no job id before the POST: if the app dies mid-call the next one still shows "may have been charged".
     try { await this.d.jobs.reserve(row); }
@@ -490,7 +490,10 @@ export class MediaRunner {
       switch (e.kind) {
         case 'refused': await this.safeRelease(chatKey, chargeId); return err(`The service refused the request, nothing charged. You may suggest different wording; never retry by yourself.${said}`, { kind: 'refused', charged: 'none' });
         case 'out-of-credit': await this.safeRelease(chatKey, chargeId); return err(`${e.message} Nothing was charged. Billing page: ${e.billingUrl ?? 'the service\'s billing page'}.${said}`, { kind: 'out-of-credit', charged: 'none', billing: svc });
-        case 'not-set-up': await this.safeRelease(chatKey, chargeId); return err(`This account isn't set up for ${offer.maker.label} yet. ${e.message} Nothing was charged.${said}`, { kind: 'not-set-up', charged: 'none', ...(svc === 'openai' ? { verify: 'openai' as const } : {}) });
+        case 'not-set-up': await this.safeRelease(chatKey, chargeId); {
+          const badKey = e instanceof MediaKeyError; // the key, not the account: no verification page fixes it
+          return err(`${badKey ? '' : `This account isn't set up for ${offer.maker.label} yet. `}${e.message} Nothing was charged.${said}`, { kind: 'not-set-up', charged: 'none', ...(!badKey && svc === 'openai' ? { verify: 'openai' as const } : {}) });
+        }
         case 'busy': await this.safeRelease(chatKey, chargeId); return err(`${e.message} Nothing was charged. Try again shortly, only if the user asks.${said}`, { kind: 'busy', charged: 'none' });
         default: {
           // 4xx = rejected, so not billed. Anything else may have been.
@@ -516,7 +519,7 @@ export class MediaRunner {
     // A chat in the home folder must not fill it.
     const dir = path.resolve(req.cwd) === home ? path.join(home, 'Pictures', 'YouCoded') : path.join(path.resolve(req.cwd), 'Generated Media');
     await fs.mkdir(dir, { recursive: true });
-    const stem = `${now.toISOString().slice(0, 10)} ${stemWords}`;
+    const stem = `${localDay(now)} ${stemWords}`;
     let name = '', file = '';
     for (let n = 1; n < 1000; n++) {
       name = `${stem}${n === 1 ? '' : ` (${n})`}.${ext}`;

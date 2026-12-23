@@ -110,6 +110,8 @@ export interface MediaJobFact {
   progress?: number;
   /** Seconds left, worked out from the progress so far. Absent = say nothing about time. */
   etaSec?: number;
+  /** Making only: the service has finished (billed) but the file has not been fetched yet, so there is no Stop. */
+  saving?: boolean;
   reason?: MediaJobReason;
   /** What the service said (failed/cancelled/expired), redacted; goes under Details, never in the headline. */
   detail?: string;
