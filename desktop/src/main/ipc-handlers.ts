@@ -694,8 +694,9 @@ export function registerIpcHandlers(
       // Only this path means "the person closed it": exit and quit also destroy, and must keep it for Welcome back.
       untrackWelcomeBack(sessionId);
     } else if (crashedChats.delete(sessionId)) {
-      // Closing a chat that already crashed: the person is done with it, on every screen still showing it.
-      sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, 0]);
+      // Closing a chat that already crashed: the person is done with it, on every screen still showing it. To every
+      // window: the exit already dropped who owned it, so sendForSession would reach only the leader.
+      send(IPC.SESSION_DESTROYED, sessionId, 0);
       remoteServer?.announceClosed?.(sessionId);
       untrackWelcomeBack(sessionId);
     }
