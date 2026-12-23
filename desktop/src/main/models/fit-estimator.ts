@@ -269,6 +269,7 @@ const ADVICE = "Lower this model's context length in its Settings to shrink this
  * need = model + vision + KV + headroom:
  *   need <= (pool − loaded) × 0.9        → fits
  *   need <= (pool − loaded) + available  → tight (may split GPU + RAM)
+ *   need <= what the computer has in all → tight ("close other apps first")
  *   above                                → too-large (hard block)
  * The split tier matters: `-ngl auto` runs a 12 GB model on an 8 GB card.
  */
@@ -284,11 +285,16 @@ export function estimateFit(input: FitInputs): FitEstimate {
   // Shared memory: the chip's allowance and free RAM are the same bytes, so room is
   // the SMALLER of the two, never the sum, and the only hard ceiling is RAM.
   const room = shared ? Math.min(poolFree, input.availableBytes) : poolFree;
-  const splitCeiling = shared
-    ? Math.max(room, input.totalMemBytes ?? poolFree + input.availableBytes)
-    : input.poolIsDedicatedVram || input.totalMemBytes === undefined
-      ? poolFree + input.availableBytes
-      : Math.min(poolFree + input.availableBytes, input.totalMemBytes);
+  const reachableNow = input.poolIsDedicatedVram || input.totalMemBytes === undefined
+    ? poolFree + input.availableBytes
+    : Math.min(poolFree + input.availableBytes, input.totalMemBytes);
+  // "Too large" is about the machine, not this minute: what other apps hold comes back when they close, so it
+  // is judged on totals. Without a total, only what is reachable now is known.
+  const splitCeiling = input.totalMemBytes === undefined
+    ? (shared ? Math.max(room, poolFree + input.availableBytes) : reachableNow)
+    : shared ? Math.max(room, input.totalMemBytes)
+      : input.poolIsDedicatedVram ? input.poolBytes + input.totalMemBytes
+        : input.totalMemBytes;
 
   const tierFor = (n: number): FitEstimate['fit'] => {
     if (n <= room * 0.9) return 'fits';
@@ -303,8 +309,10 @@ export function estimateFit(input: FitInputs): FitEstimate {
   const clamped = fit === 'too-large' && tierFor(base) !== 'too-large';
   if (clamped) fit = 'tight';
 
+  // Inside what the machine has, but not while other apps hold it.
+  const shortNow = fit === 'tight' && !clamped && !shared && need > reachableNow;
   // Don't claim "splits" when only the clamp rescued it.
-  const splits = fit === 'tight' && need > poolFree && !clamped;
+  const splits = fit === 'tight' && need > poolFree && !clamped && !shortNow;
   return {
     fit,
     label: clamped ? 'Will be tight — lower its context length' : labelFor(fit, input.poolIsGpu, splits),
@@ -323,7 +331,7 @@ export function estimateFit(input: FitInputs): FitEstimate {
         loadedBytes: input.loadedBytes,
         roomBytes: room,
         ...(input.totalMemBytes !== undefined ? { totalBytes: input.totalMemBytes } : {}),
-        why: whyFor({ fit, clamped, splits, shared, poolIsGpu: input.poolIsGpu, need, room, poolFree, available: input.availableBytes, ceiling: splitCeiling, contextLength: input.contextLength, needIsUpperBound: input.kvIsUpperBound === true }),
+        why: whyFor({ fit, clamped, splits, shortNow, shared, poolIsGpu: input.poolIsGpu, need, room, poolFree, available: input.availableBytes, ceiling: splitCeiling, contextLength: input.contextLength, needIsUpperBound: input.kvIsUpperBound === true }),
       },
     },
   };
@@ -331,7 +339,7 @@ export function estimateFit(input: FitInputs): FitEstimate {
 
 /** Explanation for the fit pill, written beside the tiers so they cannot disagree. */
 function whyFor(f: {
-  fit: FitEstimate['fit']; clamped: boolean; splits: boolean; shared: boolean; poolIsGpu: boolean;
+  fit: FitEstimate['fit']; clamped: boolean; splits: boolean; shortNow: boolean; shared: boolean; poolIsGpu: boolean;
   need: number; room: number; poolFree: number; available: number; ceiling: number; contextLength: number;
   needIsUpperBound: boolean;
 }): string {
@@ -351,8 +359,8 @@ function whyFor(f: {
   if (f.splits && f.poolIsGpu) {
     return `${needs}, more than the graphics chip's ${g(f.poolFree)}, so the rest runs on the main processor, which is slower.`;
   }
-  // Shared memory: name whichever of chip share or free memory is the limit.
-  if (f.shared && f.available < f.poolFree) {
+  // Short right now, or shared memory where free memory rather than the chip's share is the limit.
+  if (f.shortNow || (f.shared && f.available < f.poolFree)) {
     return `${needs} and only ${g(f.available)} is free right now. Closing other apps frees more.`;
   }
   // Name what holds the room; don't say "close to" when the need is past it.

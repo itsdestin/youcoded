@@ -52,7 +52,7 @@ export function ChatNoticeBody({ line, buttons, details }: NoticeBody) {
         {!details && row}
       </div>
       {details && (
-        <FoldRow title="Details" flush>
+        <FoldRow title="Details">
           <p className="text-2xs text-fg-2 font-mono whitespace-pre-wrap break-all select-text">{details}</p>
         </FoldRow>
       )}

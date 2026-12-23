@@ -77,6 +77,8 @@ function cardFor(kind: string | null | undefined, code: string | null | undefine
   switch (kind) {
     case 'temporary': {
       if (code === 'load-busy') return plain("The local engine wasn't ready. The app tried again.", ['switch-model', 'try-again']);
+      // Main's sentence names the closed app; it gave up in seconds.
+      if (code === 'local-app-closed') return plain(words, ['switch-model', 'try-again']);
       // Retried only twice, so no "about a minute".
       if (code === 'unfinished') return plain(`${who} didn't finish answering. The app tried again.`, ['switch-model', 'try-again']);
       const line = code === 'local-unreachable' ? `${localDown(providerType)}.`
