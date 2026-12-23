@@ -103,3 +103,17 @@ it('a reopened setup tells the app it is not a new install', async () => {
     expect(done).toHaveBeenCalledWith(true);
   } finally { vi.useRealTimers(); }
 });
+
+describe('signing in again on an existing install', () => {
+  const line = 'Your sign-in ended. Sign in again to keep chatting.';
+
+  it('says why the sign-in screen is back', async () => {
+    await view({ reopened: true });
+    expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it('says nothing of the kind to someone setting up for the first time', async () => {
+    await view({});
+    expect(screen.queryByText(line)).toBeNull();
+  });
+});
