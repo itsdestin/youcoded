@@ -9,7 +9,9 @@ const src = readFileSync(join(__dirname, '..', 'src', 'renderer', 'components', 
 
 describe('session drawer editing keeps clear of the keyboard', () => {
   it('lifts the Save/Cancel row by --kb-offset', () => {
-    expect(src).toMatch(/bottom: 'calc\(2\.25rem \+ var\(--kb-offset, 0px\)\)'/);
+    // The row sits at least 2.25rem (36px) up, higher when a strip under the file is taller, then above the keyboard.
+    expect(src).toMatch(/const floatBottom = Math\.max\(36, footerHeight\);/);
+    expect(src).toMatch(/bottom: `calc\(\$\{floatBottom\}px \+ var\(--kb-offset, 0px\)\)`/);
   });
   it('pads the content pane by --kb-offset while editing', () => {
     expect(src).toMatch(/editState\.editing \? \{ paddingBottom: 'var\(--kb-offset, 0px\)' \}/);
