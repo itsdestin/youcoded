@@ -13,9 +13,12 @@ export function commandLines(command: string): string[] {
 /** What `commandUnits` cannot follow: a cut inside one of these would read as a command of its own. */
 const UNREADABLE = /(?:^|[\s;&|(])(?:case|select|function)\s|\{\s|\[\[|<</;
 
-/** The same cuts, with each loop or `if` kept in one piece; `null` when that cannot be told apart. */
+/** The command with its comments gone, one part a line: an apostrophe in a comment must not read as a quote. */
+export const withoutComments = (command: string): string => (command.includes('<<') ? null : cutLines(command, false)?.join('\n')) ?? command;
+
+/** The same cuts without the comments, each loop or `if` kept in one piece; `null` when that cannot be told apart. */
 export function commandUnits(command: string): string[][] | null {
-  const lines = UNREADABLE.test(command) ? null : cutLines(command);
+  const lines = UNREADABLE.test(command) ? null : cutLines(command, false);
   if (!lines) return null;
   const units: string[][] = [];
   let depth = 0;
@@ -28,7 +31,7 @@ export function commandUnits(command: string): string[][] | null {
   return depth === 0 ? units : null;
 }
 
-function cutLines(command: string): string[] | null {
+function cutLines(command: string, comments = true): string[] | null {
   const lines: string[] = [];
   let line = '';
   let quote = '';
@@ -43,7 +46,7 @@ function cutLines(command: string): string[] | null {
     // A comment runs to the end of its line, whatever it holds.
     if (c === '#' && (i === 0 || /[\s;&|(]/.test(command[i - 1]))) {
       const end = command.indexOf('\n', i);
-      line += command.slice(i, end < 0 ? undefined : end);
+      if (comments) line += command.slice(i, end < 0 ? undefined : end);
       if (end < 0) break;
       i = end - 1;
       continue;

@@ -18,9 +18,10 @@ export interface CommandSteps {
 
 /** More parts than this is a script, not a list. */
 const MOST_STEPS = 60;
+const middleCut = (p: string) => (p.length > 56 ? `${p.slice(0, 16)}…${p.slice(-39)}` : p);
 /** The whole path: where something is moved to is the point of moving it. */
-const whole = (p: string) => (/^[.~/]*$/.test(p) ? place(p) : short(p.replace(/\/+$/, '')));
-const OUTSIDE = /(?:^|[\s"'=>:])(?:~|\/(?!dev\/null)|\.\.(?:[/\s]|$)|\$\{?HOME|[A-Za-z]:[\\/])/;
+const whole = (p: string) => (/^[.~/]*$/.test(p) ? place(p) : middleCut(p.replace(/\/+$/, '')));
+const OUTSIDE = /(?:^|[\s"'=>:])(?:~|\/(?!dev\/null)|\.\.(?:[/\s]|$)|\$\{?[A-Z_]{2}|[A-Za-z]:[\\/])|\/\.\.\//;
 const lower = (s: string) => s.replace(/^./, (c) => c.toLowerCase());
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const SCRIPT = /^[\w./~-]+\.(?:py|m?js|cjs|m?ts|sh|rb|pl|php)$/;
@@ -41,7 +42,8 @@ function simple([program, ...args]: string[], counted: boolean): string | null {
     case 'ls': return counted && names.length <= 1 && only(/^-\w+$/) ? `Count the files in ${names.length ? place(names[0]) : 'this folder'}` : null;
     case 'cp': case 'mv':
       if (names.length !== 2 || !only(/^-[rRafnpv]+$/)) return null;
-      return names[0] === '/dev/null' ? `Empty ${whole(names[1])}` : `${program === 'cp' ? 'Copy' : 'Move'} ${whole(names[0])} to ${whole(names[1])}`;
+      if (names[0] === '/dev/null') return `Empty ${whole(names[1])}`;
+      return whole(names[0]) === whole(names[1]) ? null : `${program === 'cp' ? 'Copy' : 'Move'} ${whole(names[0])} to ${whole(names[1])}`;
     case 'cd': return names.length === 1 && args.length === 1 ? `Go to ${place(names[0])}` : null;
     case 'sleep': return args.length === 1 && /^\d+$/.test(args[0]) ? `Wait ${plural(Number(args[0]), 'second')}` : null;
     case 'echo': case 'printf': return 'Show a message';
@@ -93,20 +95,20 @@ function sayUnit(unit: string[]): string {
   }
   const over = /^for \w+ in (.+)$/.exec(unit[0]);
   const things = over && unit.at(-1) === 'done' ? each(over[1]) : null;
-  if (!things) return commandGist(unit.join('; '));
-  const body = commandGist(unit.slice(1, -1).map((l) => l.replace(/^do\s+/, '')).join('; '));
+  if (!things) return commandGist(unit.join('\n'));
+  const body = commandGist(unit.slice(1, -1).map((l) => l.replace(/^do\s+/, '')).join('\n'));
   return `${body} ${/^Run \S+$/.test(body) ? 'on' : 'for'} ${things}`;
 }
 
 /** Null when there is only one thing to say, or the command cannot be cut up without misleading. */
 export function commandSteps(command: string): CommandSteps | null {
   if (command.length > 8000) return null;
-  const units = commandUnits(command)?.filter((u) => !(u.length === 1 && u[0].startsWith('#')));
+  const units = commandUnits(command);
   if (!units) return null;
   const moves = units.filter((u) => /^cd\s/.test(u[0]));
   const to = moves.length === 1 && moves[0] === units[0] && units[0].length === 1 ? words(units[0][0]) : null;
   const folder = to?.length === 2 && !/^-|^[.~/]*$/.test(to[1]) && !vague(to[1]) ? place(to[1]) : undefined;
-  const steps = (folder ? units.slice(1) : units).map((u) => ({ words: sayUnit(u), command: u.join('; ') }));
+  const steps = (folder ? units.slice(1) : units).map((u) => ({ words: sayUnit(u), command: u.join('\n') }));
   if (steps.length < 2 || steps.length > MOST_STEPS) return null;
   return { steps, folder, reachesOut: steps.some((s) => OUTSIDE.test(s.command)) };
 }

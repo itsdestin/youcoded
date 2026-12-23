@@ -5,20 +5,20 @@ import { CopyButton } from '../CopyButton';
 import { ChevronIcon } from '../Icons';
 import { ShellText } from './ShellText';
 
-export function AskSteps({ steps, command }: { steps: ReadonlyArray<CommandStep & { danger: string | null }>; command: string }) {
+export function AskSteps({ steps, worst, command }: { steps: ReadonlyArray<CommandStep & { danger: string | null }>; /** The one to have in view first. */ worst?: CommandStep; command: string }) {
   const [open, setOpen] = useState(false);
   const listRef = useRef<HTMLOListElement>(null);
-  // A risky step past the fold is brought into view: nobody should agree to it unseen.
+  // The riskiest step, past the fold, is brought into view: nobody should agree to it unseen.
   useLayoutEffect(() => {
     const list = listRef.current;
-    const risky = list?.querySelector<HTMLElement>('[data-risky]');
+    const risky = list?.querySelector<HTMLElement>('[data-worst]');
     if (list && risky && risky.offsetTop + risky.offsetHeight > list.clientHeight) list.scrollTop = risky.offsetTop - list.clientHeight / 2;
   }, []);
   return (
     <div className="ask-panel ask-steps py-1.5 text-fg" data-testid="ask-steps">
       <ol ref={listRef} className="relative scroll-mask-y max-h-72 overflow-y-auto" tabIndex={0} aria-label="What this command does">
         {steps.map((s, i) => (
-          <li key={i} className="ask-step" data-risky={s.danger !== null || undefined}>
+          <li key={i} className="ask-step" data-risky={s.danger !== null || undefined} data-worst={s === worst || undefined}>
             <span className="step-gutter text-fg-muted select-none" aria-hidden="true">{i + 1}</span>
             <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{s.words}</span>
           </li>

@@ -21,7 +21,7 @@ const MAX_NAME = 40;
 export const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 /** `.` and `..` name a folder only by where they stand. */
 export const place = (p: string) => ({ '.': 'this folder', '..': 'the folder above this one' })[p.replace(/\/+$/, '')] ?? short(base(p));
-export const vague = (p: string) => /\/\.{1,2}\/*$/.test(p);
+export const vague = (p: string) => /\/\.{1,2}\/*$|[^/.]\/+\.\.\//.test(p);
 export const short = (s: string) => (s.length > MAX_NAME ? `${s.slice(0, MAX_NAME - 1)}…` : s);
 const flagsIn = (args: string[], allowed: RegExp) => args.filter((a) => a.startsWith('-')).every((a) => allowed.test(a));
 const plain = (args: string[]) => args.filter((a) => !a.startsWith('-'));

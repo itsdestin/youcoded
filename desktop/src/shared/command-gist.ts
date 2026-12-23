@@ -1,7 +1,7 @@
 // What a command does in general words ("Search files, read files and run a Python script"), for one command-title.ts
 // does not know and the assistant did not describe. It names kinds of work, never a target, and everything it does not
 // recognise is said to be run: it may be vague, but it leaves no part out.
-import { commandLines } from './command-lines';
+import { commandLines, withoutComments } from './command-lines';
 
 const GROUPS: Array<[phrase: string, programs: string]> = [
   ['delete files', 'rm rmdir unlink shred'],
@@ -101,7 +101,8 @@ function phrasesOf(piece: string): string[] {
 }
 
 /** Never empty: "Run a command" when nothing in it says more. */
-export function commandGist(command: string): string {
+export function commandGist(written: string): string {
+  const command = withoutComments(written);
   // A document typed into a command is its input, not more commands, unless the shell runs part of it first.
   const text = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n([\s\S]*?)\n\s*\2(?=\n|$)/g, (all, quote: string, _end, after: string, body: string, at: number) => {
     const before = command.slice(command.lastIndexOf('\n', at) + 1, at);

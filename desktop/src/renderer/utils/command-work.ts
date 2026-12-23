@@ -35,7 +35,7 @@ function workOf(line: string): CommandWork | null {
   if (NOTHING_RAN.test(line)) return null;
   const kind = WORK.find(([, shape]) => shape.test(line))?.[0] ?? null;
   // A trial run, or taking something down, is not pushing it.
-  return kind === 'push' && / (?:-[a-z]*[nd][a-z]*|--delete)(?= |$)| :\S/.test(line) ? null : kind;
+  return kind === 'push' && / (?:-[a-z]*[nd][a-z]*|--d[a-z-]*)(?= |$)| :\S/.test(line) ? null : kind;
 }
 
 /** Whether a finished push or install worked. The command's own success only says so when nothing after it could hide
@@ -44,9 +44,17 @@ function worked(kind: CommandWork, lines: readonly string[], command: string, ou
   const proof = WORKED[kind];
   if (!proof) return true;
   if (kind === 'push' && NOT_PUSHED.test(output)) return false;
-  const line = lines.find((l) => workOf(bare(l)) === kind)!;
-  const after = command.slice(command.lastIndexOf(line) + line.length);
-  return !/[|;\n]/.test(line + after.trimEnd()) || proof.test(output);
+  // Found in order: the same words can stand again in a later message or comment.
+  let end = 0;
+  let after = '';
+  let piped = false;
+  for (const line of lines) {
+    end = command.indexOf(line, end) + line.length;
+    if (workOf(bare(line)) === kind) { after = command.slice(end); piped ||= line.includes('|'); }
+  }
+  if (!piped && !/[;\n]/.test(after.trimEnd())) return true;
+  // A fetch prints the same kind of line, so a push beside one needs its own heading too.
+  return proof.test(output) && (kind !== 'push' || !/\bgit\b.*\b(?:fetch|pull|remote update)\b/s.test(command) || /^To \S/m.test(output));
 }
 
 /** The kinds of work in one command, each once. Empty for one this does not know, or that never ran. */

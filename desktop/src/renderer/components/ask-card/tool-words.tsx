@@ -79,7 +79,7 @@ function explained(command: string): { title: string; where?: string; thing: Rea
   const steps = read.steps.map((s) => ({ ...s, danger: dangerClause(s.command) }));
   const leads = steps.filter((s) => s.danger !== null).sort((a, b) => cost(a.danger!) - cost(b.danger!));
   if (!leads.length && dangerClause(command) !== null) return null;
-  return { title: leads.length ? stepsTitle(leads, steps) : commandGist(command), where: read.folder && `It ${read.reachesOut ? 'starts' : 'all happens'} in the ${read.folder} folder.`, thing: <AskSteps steps={steps} command={command} /> };
+  return { title: leads.length ? stepsTitle(leads, steps) : commandGist(command), where: read.folder && `It ${read.reachesOut ? 'starts' : 'all happens'} in the ${read.folder} folder.`, thing: <AskSteps steps={steps} worst={leads[0]} command={command} /> };
 }
 
 export function toolWords(tool: ToolCallState, cwd?: string): AskWords {

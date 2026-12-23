@@ -31,6 +31,10 @@ describe('the one line over a reply’s steps', () => {
     expect(after('git push origin master 2>&1 | tail -1', 'hint: See the note')).toBe('Edited a file and ran a command');
     expect(after('git push origin master 2>&1 | tail -1', '   1234567..89abcde  master -> master')).toBe('Edited a file and pushed to master');
     expect(after('false && git push; echo done', 'done')).toBe('Edited a file and ran a command');
+    expect(after('git fetch && git rebase origin/master && git push 2>&1 | tail -1', '   1234567..89abcde  master -> origin/master\nhint: no')).toBe('Edited a file and ran a command');
+    expect(after('false && git push; echo "skipped git push"', 'skipped git push')).toBe('Edited a file and ran a command');
+    expect(after('false && git push; echo ok # git push', 'ok')).toBe('Edited a file and ran a command');
+    expect(after('git push --dry origin master', 'ok')).toBe('Edited a file and ran a command');
     expect(after('npm install 2>&1 | tail -3', 'npm ERR! code E404')).toBe('Edited a file and ran a command');
     expect(after('npm install 2>&1 | tail -3', 'added 12 packages in 2s')).toBe('Edited a file and installed packages');
     expect(after('npm run build 2>&1 | tail -20', 'error TS2304')).toBe('Edited a file and ran the build');
