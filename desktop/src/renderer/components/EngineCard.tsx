@@ -108,6 +108,10 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   const [setupOpen, setSetupOpen] = useState(false);
   const [prereqs, setPrereqs] = useState<EnginePrereqs | null>(null);
   const [copied, setCopied] = useState(false);
+  // What the last look at this computer said, inside the set-up box where the button is.
+  const [looking, setLooking] = useState(false);
+  const [stillMissing, setStillMissing] = useState(false);
+  const [checkError, setCheckError] = useState<{ message: string; retry: () => void } | null>(null);
   // Its own error: the card-wide one renders far above the Run-in-terminal button.
   const [terminalError, setTerminalError] = useState<string | null>(null);
   // The context object doubles as the report dialog's open flag.
@@ -153,28 +157,26 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
       setSetupOpen(next);
       if (next) {
         setPrereqs(null);
-        try { setPrereqs(await window.claude.engine.prereqs(opt.backend)); }
-        catch (e: any) {
-          const retry = async () => {
-            setError(null);
-            try { setPrereqs(await window.claude.engine.prereqs(opt.backend)); }
-            catch (e2: any) { setError({ message: plainMessage(e2), retry: () => void retry() }); }
-          };
-          setError({ message: plainMessage(e), retry: () => void retry() });
-        }
+        await lookAgain(opt.backend, false);
       }
       return;
     }
     await run(() => window.claude.models.setBackend(opt.backend));
   };
 
-  const recheck = async (backend: string) => {
+  // `asked` = the person pressed Check again, so an unchanged answer is said rather than looking like a dead button.
+  const lookAgain = async (backend: string, asked: boolean) => {
+    setLooking(true); setStillMissing(false); setCheckError(null);
     try {
       const p = await window.claude.engine.prereqs(backend);
       setPrereqs(p);
+      if (!asked) return;
       if (p.satisfied) { setSetupOpen(false); await run(() => window.claude.models.setBackend(backend)); }
-    } catch (e: any) { setError({ message: plainMessage(e), retry: () => void recheck(backend) }); }
+      else setStillMissing(true);
+    } catch (e: any) { setCheckError({ message: plainMessage(e), retry: () => void lookAgain(backend, asked) }); }
+    finally { setLooking(false); }
   };
+  const recheck = (backend: string) => lookAgain(backend, true);
 
   const copyCommand = async (cmd: string) => {
     if (!(await copyText(cmd))) { announceFailed('copy'); return; }
@@ -285,7 +287,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
               </span>
             )}
           >
-            {!prereqs && <p className="text-fg-muted">Checking this computer…</p>}
+            {!prereqs && !checkError && <p className="text-fg-muted">Checking this computer…</p>}
             {prereqs && !prereqs.satisfied && prereqs.command && (
               <div className="space-y-2">
                 <p className="text-fg-muted">
@@ -301,8 +303,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                   <Button size="sm" disabled={busy} onClick={() => void openTerminalWithCommand(prereqs.command!)}>
                     Run in terminal
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy}>
-                    Check again
+                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy || looking}>
+                    {looking ? 'Checking…' : 'Check again'}
                   </Button>
                 </div>
                 {terminalError && <FieldError as="p">{terminalError}</FieldError>}
@@ -323,12 +325,14 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                   <Button size="sm" variant="secondary" onClick={() => void window.claude.shell.openExternal(prereqs.docsUrl)}>
                     Open AMD&rsquo;s guide
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy}>
-                    Check again
+                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy || looking}>
+                    {looking ? 'Checking…' : 'Check again'}
                   </Button>
                 </div>
               </div>
             )}
+            {stillMissing && <p className="mt-1.5 text-fg-muted">Still not found.</p>}
+            {checkError && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={checkError.message} onRetry={checkError.retry} />}
             {prereqs?.satisfied && <p>Everything is in place — switching…</p>}
           </Callout>
         )}
