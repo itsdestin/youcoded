@@ -23,7 +23,7 @@ import { spend, withinLimit } from '../../../shared/work-limit';
 export type BashProtectedVerdict = 'write' | 'check' | 'unread';
 interface Ctx { cwd: string; shellCwd?: string; home: string }
 /** What stays the same for one whole command. `seen` holds each word's answer, `folders` where each folder really is. */
-interface Run extends Ctx { homes: string[]; reading: Reading; places: WildcardPlaces; onTheWay: WildcardPlaces; dotglob: boolean; seen: Map<string, boolean>; folders: Map<string, string | null> }
+interface Run extends Ctx { homes: string[]; reading: Reading; places: WildcardPlaces; onTheWay: WildcardPlaces; dotglob: boolean; seen: Map<string, boolean>; folders: Map<string, string | null>; climbs: boolean }
 /** Where the shell may be. The first is the folder as typed; the others are what a wildcard in a `cd` could stand for. Empty: unknown. */
 type Folders = readonly string[];
 
@@ -160,7 +160,9 @@ function analyse(source: string, startBase: Folders, ctx: Run, found: { write: b
    *  `cd`) still asks when the command's text names a control folder. */
   const unresolved = (w: { value: string; tilde: boolean }): boolean =>
     resolve(w).length === 0 || /[$`]/.test(expandHome(w.value, w.tilde, ctx.home)); // also `$PWD/x`: this only ever adds a question
-  const isControlFolder = (folder: string) => judged(`folder ${folder}`, () => isProtectedConfigDir(folder, ctx.cwd, ctx.homes));
+  // WHY `climbs`: an automation's own work folder does not count as a control folder, but a program given
+  // "../../jobs.json" in its own code would reach one unseen, so a command with ".." gets no such pass.
+  const isControlFolder = (folder: string) => judged(`folder ${folder}`, () => isProtectedConfigDir(folder, ctx.climbs ? path.parse(ctx.cwd).root : ctx.cwd, ctx.homes));
   const markDir = () => { if (bases.some(isControlFolder)) found.inProtectedDir = true; };
 
   const run = (fed: boolean): void => {
@@ -284,7 +286,7 @@ function judgeProtectedConfig(command: string, ctx: Ctx): BashProtectedVerdict |
   const found = { write: false, check: false, inProtectedDir: false };
   const homes = homeForms(ctx.cwd);
   const run: Run = {
-    ...ctx, homes, places, reading: 'plain', dotglob: /dotglob|GLOBIGNORE/.test(command), seen: new Map(), folders: new Map(),
+    ...ctx, homes, places, climbs: command.includes('..'), reading: 'plain', dotglob: /dotglob|GLOBIGNORE/.test(command), seen: new Map(), folders: new Map(),
     onTheWay: { anywhere: onTheWayTo(PROTECTED_PLACES).map((place) => ({ place })), fixed: onTheWayTo(places.fixed ?? []) },
   };
   for (const reading of readingsOf(command, process.platform !== 'win32')) {
