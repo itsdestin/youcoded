@@ -1166,9 +1166,6 @@
   "renderer/components/DeliverablesCard.tsx": {
     "SentLinkTile": 1
   },
-  "renderer/components/FolderSwitcher.tsx": {
-    "FolderSwitcher": 1
-  },
   "renderer/components/HelpPopup.tsx": {
     "writeTipsArmed": 1
   },
