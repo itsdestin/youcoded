@@ -74,6 +74,8 @@ export interface FollowMoveDeps {
   /** Carry this window's typed-but-unsent text to the chat's new view (the tab `openChat` made); called BEFORE `destroyOld`. Nothing is sent. */
   carryDraft?: (toSessionId: string) => void;
   destroyOld: () => void;
+  /** The tab the move was asked from. */
+  oldSessionId?: string;
   shown: () => boolean;
   tries?: number; gapMs?: number;
   /** True once the person closed the move's popup/pill or started a newer move of this chat: the retries stop and nothing more is opened or closed. */
@@ -102,7 +104,9 @@ export async function followMove(d: FollowMoveDeps, moved?: { chatId: string }):
   // WHY the typed-but-unsent text moves BEFORE the old tab closes (two-computer run 10: it was lost with the tab): the box that held it keeps it, now in the chat's new view. Nothing is sent.
   if (opened.sessionId) { try { d.carryDraft?.(opened.sessionId); } catch (cause) { reportFailure({ what: 'keep the typed text for the moved chat', cause, where: 'MoveChat.followMove', show: 'log-only' }); } }
   // WHY the old copy is closed only after the new one is open: a failed open leaves the person's only view of the chat in place.
-  d.destroyOld();
+  // WHY not when the new view has the old tab's id (a built-in chat keeps one id on every computer): closing "the old copy" closed the chat's only tab
+  // (an already-shown tab is swapped in by the app's own hand-over notice)
+  if (!opened.alreadyShown && !(opened.sessionId && opened.sessionId === d.oldSessionId)) d.destroyOld();
   if (d.shown()) d.onDone();
 }
 
@@ -165,6 +169,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     // A chat that ran here ends here, cleanly, before the window shows the other device's copy; a chat watched from a third device just closes its watch (ipc/session.ts).
     carryDraft: (to) => { window.dispatchEvent(new CustomEvent('youcoded:carry-draft', { detail: { from: sessionId, to } })); },
     destroyOld: () => { void window.claude.session.destroy(sessionId); },
+    oldSessionId: sessionId,
     shown: () => alive.current,
     onMoveFailed: (failure) => {
       if (alive.current) setStep({ kind: 'failed', failure, again: 'move' });

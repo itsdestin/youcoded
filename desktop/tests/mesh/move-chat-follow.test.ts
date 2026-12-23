@@ -33,6 +33,13 @@ describe('a typed-but-unsent draft on a move away (run 10)', () => {
 });
 
 describe('following a move', () => {
+  // a built-in chat keeps one id on every computer, so the new view IS the old tab; and two presses at once let the app's own open get there first
+  it.each([['the new view has the old tab\'s id', async () => ({ ok: true as const, sessionId: 'chat-1' })], ['a tab of the chat is already there', async () => ({ ok: false as const, reason: 'id-clash' })]])('closes nothing when %s', async (_n, openChat) => {
+    const d = deps({ openChat: vi.fn(openChat), oldSessionId: 'chat-1' });
+    await followMove(d);
+    expect(d.destroyOld).not.toHaveBeenCalled();
+    expect(d.onOpenFailed).not.toHaveBeenCalled();
+  });
   it('opens the chat on the other device and closes the old copy even when the popup is already gone', async () => {
     const d = deps();
     await followMove(d);
