@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import BrailleSpinner from './BrailleSpinner';
 import { Button } from './ui';
 import { ChatNoticeBubble } from './ChatNoticeBubble';
@@ -203,11 +203,20 @@ export function ProviderSignInCard({ provider, keyExpired, neverSignedIn, onPast
 
 /** No internet, confirmed by the app's own check. */
 export function NoInternetNotice({ onRetry }: { onRetry?: () => void }) {
+  // Offline, the retry fails at once and this same card returns: the pause shows the press was taken.
+  const [checking, setChecking] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const press = () => {
+    setChecking(true);
+    timer.current = setTimeout(() => { setChecking(false); onRetry?.(); }, RETRY_PAUSE_MS);
+  };
   return (
     <ChatNoticeBubble tone="danger" line="No internet connection."
-      buttons={onRetry ? <Button size="sm" onClick={onRetry}>Try again</Button> : undefined} />
+      buttons={onRetry ? <Button size="sm" onClick={press} disabled={checking}>{checking ? 'Checking…' : 'Try again'}</Button> : undefined} />
   );
 }
+const RETRY_PAUSE_MS = 800;
 
 /**
  * Claude Code's connection-error reply on the latest turn. The app checks the
