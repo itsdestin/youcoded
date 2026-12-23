@@ -1836,15 +1836,12 @@ export class MeshService {
     const r = await this.largeFiles(at.o.space.root);
     return { folder: at.o.space.root, rel: within(at.o.space.root, file), rows: r ?? [] };
   }
-  async largeFile(what: 'get' | 'stop' | 'delete', folder: string, rel: string): Promise<boolean> {
+  async largeFile(what: 'get' | 'stop', folder: string, rel: string): Promise<boolean> {
     const at = this.#files?.projectAt(folder);
     if (!at) return false;
     const id = at.o.projectId;
     if (what === 'get') return this.#files!.large.get(id, rel);
-    if (what === 'stop') return this.#files!.large.stopOne(id, rel);
-    const done = await at.deleteMissing(rel);
-    await this.#files!.large.refresh(id);
-    return done;
+    return this.#files!.large.stopOne(id, rel);
   }
   projectShared(folder: string | null): boolean { return !!folder && this.#sharedFolders.has(folder); }
   // ---------------------------------------------------------------- project files over the mesh (design 5.7): engine only, no screen, no setting

@@ -66,7 +66,6 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_PROJECT_FILES, kind: 'handle', remoteAllowed: false, handler: ({ folder }) => live((ui) => ui.projectFiles(String(folder ?? '')), OFF) }),
   defineChannel({ name: IPC.MESH_PROJECT_FILE_GET, kind: 'handle', remoteAllowed: false, handler: ({ folder, path: file }) => live((ui) => ui.projectFile('get', String(folder ?? ''), String(file ?? '')), { ok: false }) }),
   defineChannel({ name: IPC.MESH_PROJECT_FILE_STOP, kind: 'handle', remoteAllowed: false, handler: ({ folder, path: file }) => live((ui) => ui.projectFile('stop', String(folder ?? ''), String(file ?? '')), { ok: false }) }),
-  defineChannel({ name: IPC.MESH_PROJECT_FILE_DELETE, kind: 'handle', remoteAllowed: false, handler: ({ folder, path: file }) => live((ui) => ui.projectFile('delete', String(folder ?? ''), String(file ?? '')), { ok: false }) }),
   // "Restore deleted files": window-only like the rest. With the Mesh off: an empty list / a named "off".
   defineChannel({ name: IPC.MESH_TRASH_LIST, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.trashList(), { ok: true as const, projects: [] }) }),
   defineChannel({ name: IPC.MESH_TRASH_RESTORE, kind: 'handle', remoteAllowed: false, handler: ({ ids }) => live((ui) => ui.trashRestore(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []), OFF) }),

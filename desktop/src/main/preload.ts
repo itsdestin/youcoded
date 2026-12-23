@@ -1117,7 +1117,6 @@ contextBridge.exposeInMainWorld('claude', {
     projectFiles: (req: { folder: string }) => ipcRenderer.invoke(IPC.MESH_PROJECT_FILES, req),
     getProjectFile: (req: { folder: string; path: string }) => ipcRenderer.invoke(IPC.MESH_PROJECT_FILE_GET, req),
     stopProjectFile: (req: { folder: string; path: string }) => ipcRenderer.invoke(IPC.MESH_PROJECT_FILE_STOP, req),
-    deleteProjectFile: (req: { folder: string; path: string }) => ipcRenderer.invoke(IPC.MESH_PROJECT_FILE_DELETE, req),
     trashList: () => ipcRenderer.invoke(IPC.MESH_TRASH_LIST, {}),
     batteryExemptionStatus: () => ipcRenderer.invoke(IPC.MESH_BATTERY_EXEMPTION_STATUS, {}),
     batteryAskShown: () => ipcRenderer.invoke(IPC.MESH_BATTERY_ASK_SHOWN, {}),

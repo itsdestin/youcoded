@@ -2321,7 +2321,6 @@ export function installShim(): void {
       projectFiles: (req: { folder: string }) => invoke('mesh:project-files', req).then((r: any) => (r && typeof r === 'object' && 'ok' in r ? r : { ok: false, failure: { reason: 'off' } }), () => ({ ok: false, failure: { reason: 'off' } })),
       getProjectFile: (req: { folder: string; path: string }) => invoke('mesh:project-file-get', req).then((r: any) => ({ ok: r?.ok === true }), () => ({ ok: false })),
       stopProjectFile: (req: { folder: string; path: string }) => invoke('mesh:project-file-stop', req).then((r: any) => ({ ok: r?.ok === true }), () => ({ ok: false })),
-      deleteProjectFile: (req: { folder: string; path: string }) => invoke('mesh:project-file-delete', req).then((r: any) => ({ ok: r?.ok === true }), () => ({ ok: false })),
       trashList: () => invoke('mesh:trash-list', {}).then((r: any) => (r && typeof r === 'object' && 'ok' in r ? r : { ok: true, projects: [] }), () => ({ ok: true, projects: [] })),
       batteryExemptionStatus: () => invoke('mesh:battery-exemption-status', {}).then((r: any) => (r && typeof r.available === 'boolean' ? r : { available: false, on: false }), () => ({ available: false, on: false })),
       batteryAskShown: () => invoke('mesh:battery-ask-shown', {}).then((r: any) => ({ shown: r?.shown === true }), () => ({ shown: true /* a visiting browser is never asked */ })),

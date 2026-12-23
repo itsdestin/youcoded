@@ -573,9 +573,9 @@ export class MeshDevicesUi {
       return r ? { ok: true, files: r } : { ok: false, failure: { reason: 'not-synced' } };
     } catch (cause) { reportFailure({ what: 'list the files of a project that are not on this device', cause, where: 'mesh.projectFiles' }); return { ok: false, failure: { reason: 'error' } }; }
   }
-  async projectFile(what: 'get' | 'stop' | 'delete', folder: string, file: string): Promise<{ ok: boolean }> {
+  async projectFile(what: 'get' | 'stop', folder: string, file: string): Promise<{ ok: boolean }> {
     try { return { ok: await this.#svc.largeFile(what, folder, file) }; }
-    catch (cause) { reportFailure({ what: 'fetch, stop or delete a file that is not on this device', cause, where: 'mesh.projectFile' }); return { ok: false }; }
+    catch (cause) { reportFailure({ what: 'fetch or stop a file that is not on this device', cause, where: 'mesh.projectFile' }); return { ok: false }; }
   }
   /** For assistants: the files of the project holding `file` that are not here. Never throws: an assistant's read or start must not fail over this. */
   async missingAt(file: string): ReturnType<MeshService['missingAt']> {
