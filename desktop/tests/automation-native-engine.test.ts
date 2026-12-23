@@ -218,6 +218,21 @@ describe('native engine', () => {
     expect(existsSync(path.join(root, 'runs', 'one', 'r1.jsonl'))).toBe(true);
   });
 
+  it('a run stopped while its "run that step again?" question is up sends the model nothing', async () => {
+    mkdirSync(path.join(root, 'runs', 'one'), { recursive: true });
+    const ev = (type: string, data: unknown, i: number) => JSON.stringify({ type, sessionId: 'r1', uuid: `u${i}`, timestamp: i, data });
+    writeFileSync(path.join(root, 'runs', 'one', 'r1.jsonl'), [
+      ev('user-message', { text: 'do it' }, 1),
+      ev('tool-use', { toolUseId: 't2', toolName: 'Bash', toolInput: { command: 'mail -s hi sam' } }, 2),
+    ].join('\n'));
+    const { deps, seen } = fakeDeps(async () => {});
+    let stop = () => {};
+    const handle = nativeEngine(deps)(runOf(job(), { resume: true, ask: async () => { stop(); return { allow: false, note: 'This run has been stopped.' }; } }));
+    stop = handle.stop;
+    await expect(handle.done).rejects.toThrow('stopped');
+    expect(seen.sent).toBeUndefined();
+  });
+
   it('gives a run the page tools for its linked pages only, and refuses any other page', async () => {
     const linked = job({
       links: [{ kind: 'page', id: 'personal:money', name: 'Money' }, { kind: 'page', id: 'personal:gone', name: 'Gone' }],
