@@ -376,7 +376,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   const editRef = useRef<ActiveArtifactHandle>(null);
   useFileVersionsScreen(editRef, (id) => dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }));
   useOfficeEditScreen(editRef, (id) => dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }), allArtifacts.map((a) => a.id));
-  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean; banner?: boolean }>({ isEditable: false, editing: false });
+  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean; banner?: boolean; bannerHeight?: number }>({ isEditable: false, editing: false });
   const [commentsState, setCommentsState] = useState<CommentsHeaderState>({ available: false, active: false, count: 0, paneVisible: false, actionsRight: 8, actionsWidth: 240, paneLeft: 256, actionsBottom: 36 });
   // The floating buttons stand on the strip under the file, which can wrap onto more lines.
   const [footerEl, setFooterEl] = useState<HTMLDivElement | null>(null);
@@ -389,7 +389,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   }, [footerEl]);
   // A bar over the foot of the file (Large file, View only) takes the buttons' spot: stand above it.
   const floatBottom = Math.max(36, footerHeight);
-  const bannerLift = editState.banner ? 68 : 0;
+  // 68 clears a one-line bar; a wrapped one (phone width) is taller.
+  const bannerLift = editState.banner ? Math.max(68, (editState.bannerHeight ?? 0) + 22) : 0;
   // Entering Comments mode folds the file list away however it was entered
   // (the Comments button, clicking a highlight, a sent pill) — the floating
   // comment actions share Edit's hide-while-the-list-is-open rule, so with the
