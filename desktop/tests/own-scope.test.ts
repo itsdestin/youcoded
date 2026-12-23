@@ -10,6 +10,13 @@ const COMMAND = 'echo $' + '{HOME} $$'; // text a shell expands, which systemd-r
 beforeEach(() => { vi.resetModules(); execFile.mockReset(); });
 
 describe.skipIf(process.platform !== 'linux')('own scope', () => {
+  it('gives the terminal path the same fixed description', async () => {
+    answer(null);
+    const { probeOwnScope, ownScopePrefix } = await import('../src/main/own-scope');
+    await probeOwnScope();
+    expect(ownScopePrefix()).toContain('--description=YouCoded command');
+  });
+
   it('wraps a command once systemd has run one, passing its arguments through untouched', async () => {
     answer(null);
     const { probeOwnScope, inOwnScope } = await import('../src/main/own-scope');
@@ -18,6 +25,8 @@ describe.skipIf(process.platform !== 'linux')('own scope', () => {
     expect(cmd).toBe('/usr/bin/systemd-run');
     // Without this flag systemd-run itself expands ${VAR} and $$ inside the command.
     expect(args).toContain('--expand-environment=no');
+    // Without a description the command line, secrets and all, is kept in the system journal.
+    expect(args).toContain('--description=YouCoded command');
     expect(args.slice(args.indexOf('--') + 1)).toEqual(['/bin/bash', '-c', COMMAND]);
   });
 

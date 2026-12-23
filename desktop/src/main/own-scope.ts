@@ -7,7 +7,8 @@ import path from 'path';
 const SYSTEMD_RUN = '/usr/bin/systemd-run';
 // --expand-environment=no: systemd-run would otherwise rewrite ${VAR} and $$ inside the command.
 // OOMPolicy=continue: one killed command must not take the rest of its chat with it.
-const PREFIX = ['--user', '--scope', '--quiet', '--collect', '--expand-environment=no', '-p', 'OOMPolicy=continue', '--'];
+// --description: without it systemd writes the whole command line (which may hold a key) into the system journal.
+const PREFIX = ['--user', '--scope', '--quiet', '--collect', '--expand-environment=no', '--description=YouCoded command', '-p', 'OOMPolicy=continue', '--'];
 
 let available = false;
 
