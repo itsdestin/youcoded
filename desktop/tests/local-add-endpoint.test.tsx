@@ -24,7 +24,8 @@ it('adding once shows the provider below, without a second click or a reopen', a
     capabilities: {},
     native: { supported: true },
     providers: { list: vi.fn(async () => [...rows]), upsert, test: vi.fn(async () => ({ ok: true, message: 'Connected.' })) },
-    models: { detectEndpoints: vi.fn(async () => [{ kind: 'ollama', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', modelCount: 2, alreadyAdded: false }]) },
+    // As main answers: added when a saved provider has this address.
+    models: { detectEndpoints: vi.fn(async () => [{ kind: 'ollama', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', modelCount: 2, alreadyAdded: rows.length > 0 }]) },
   };
   render(<LocalModelsBlock />);
   fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
@@ -37,4 +38,9 @@ it('adding once shows the provider below, without a second click or a reopen', a
   expect(await screen.findByText('Added — manage it below.')).toBeInTheDocument();
   expect(await screen.findByRole('button', { name: 'Remove' })).toBeInTheDocument();
   expect(invalidate).toHaveBeenCalled();
+  // Removed below: detecting again offers it again.
+  rows.length = 0;
+  fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
+  expect(await screen.findByRole('button', { name: 'Add as endpoint' })).toBeEnabled();
+  expect(screen.queryByText('Added — manage it below.')).toBeNull();
 });

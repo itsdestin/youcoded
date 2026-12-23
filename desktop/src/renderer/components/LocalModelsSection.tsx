@@ -36,7 +36,6 @@ const APP_NAME: Record<DetectedEndpoint['kind'], string> = {
 function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
   const [hits, setHits] = useState<DetectedEndpoint[] | null>(null);
   const [detecting, setDetecting] = useState(false);
-  const [added, setAdded] = useState<Record<string, boolean>>({});
   const [addError, setAddError] = useState<Record<string, string>>({});
   // A second press while the first is saving would add the same app twice.
   const [adding, setAdding] = useState<Record<string, boolean>>({});
@@ -58,9 +57,10 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
         baseUrl: hit.baseUrl,
         enabled: true,
       });
-      setAdded((prev) => ({ ...prev, [hit.baseUrl]: true }));
       invalidateProviderTypeCache();
       onAdded?.();
+      // Main's answer is the only "Added": a copy kept here would outlive a removal below.
+      await detect();
     } catch (e) {
       setAddError((prev) => ({ ...prev, [hit.baseUrl]: plainMessage(e, 'Could not add this endpoint.') }));
     } finally {
@@ -89,7 +89,7 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
         ) : (
           <div className="space-y-2 mt-2">
             {hits.map((hit) => {
-              const isAdded = hit.alreadyAdded || added[hit.baseUrl];
+              const isAdded = hit.alreadyAdded;
               return (
                 <div key={hit.baseUrl} className={`${CARD_LEVEL_2} px-3 py-2.5`}>
                   <div className="flex items-center justify-between gap-3">
