@@ -114,7 +114,7 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
   // verified below exactly like any receiver's (signature, chain from a trusted base, then append). Nothing else can put lines past a writer's head, because the writer signs only what it holds.
   if (iAmWriter && end > head.lines) ctx.bump('writer-restored-from-peer');
   // 3. never park: a batch that starts past my head is dropped and the missing lines are asked for
-  if (b.from > head.lines) { ctx.bump('lines-ahead-dropped'); await ctx.want(wire, peer); return; }
+  if (b.from > head.lines) { ctx.bump('lines-ahead-dropped'); await ctx.want(wire, peer, { urgent: true }); return; }
   // 4. the chain over these lines from a trusted starting value must equal the signed value
   let base: Buffer; let baseIsMine = false;
   // WHY the base is ALWAYS read from my own store (review 4 gap round, found by the self-fork schedules): the old shortcut took the chain value the previous batch from this device ended at. That value came from a

@@ -7,7 +7,7 @@ import { rememberAttachmentPreview } from './utils/remote-attachment-previews';
 import { decodeBinaryFrame } from '../shared/binary-frame';
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
 import type { VoiceReadiness } from '../shared/voice-types';
-import { isAndroidAppPage } from './android-page';
+import { isAndroidAppPage, phoneOs } from './android-page';
 import { isConnectionAllowed, TAILSCALE_ONLY_MESSAGE } from '../shared/cleartext-hosts';
 import type { RemoteBridge } from '../shared/backend-contract';
 import { TABLE_ERROR_FLAG } from '../shared/table-error-flag';
@@ -397,6 +397,9 @@ let preservePlatform = false;
 const VOICE_REMOTE_REASON =
   'Voice typing is off while you are connected to another computer. '
   + "Disconnect to use this phone's microphone.";
+
+/** A large file is copied before the app answers. */
+const SAVE_TIMEOUT_MS = 30 * 60_000;
 
 /** The Android app on its own bridge. Both halves matter: `!targetUrl` alone is also true of a plain browser
  * tab, where the mic must not appear. */
@@ -2021,6 +2024,12 @@ export function installShim(): void {
       download: async (absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }) => {
         const res = await invoke('artifacts:download', { absolutePath, ...opts });
         if (!res || res.ok !== true || typeof res.url !== 'string') return res;
+        // WHY not a browser download on the phone alone: the page cannot say when one ends. The app reads the same
+        // link from its own backend (so the same rules decide) and streams it into Downloads.
+        if (isAndroidLocal() && phoneOs() === 'android') {
+          const saved = await invokeAndroidHost('android:save-download', { url: `${localBridgeUrl().replace(/^ws/, 'http')}${res.url}` }, SAVE_TIMEOUT_MS);
+          return { ...res, name: saved?.name ?? res.name };
+        }
         const url = absoluteHostUrl(res.url);
         openAsDownload(url, typeof res.name === 'string' ? res.name : '');
         return { ...res, url };
