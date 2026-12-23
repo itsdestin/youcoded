@@ -1943,7 +1943,8 @@ export class NativeSessionHost extends EventEmitter {
     // Before the not-live return: an orphan kept by an earlier takeover has no live entry but must still be killed.
     if (!opts.keepShells) this.shells.release(sessionId);
     if (!entry) return;
-    if (this.holdsDelivery(sessionId)) this.holdWaiting(sessionId, entry); // closed before its turn ended: still kept
+    // WHY whatever the reason it closes: a waiting message lives only in this entry, so closing without keeping it loses it
+    this.holdWaiting(sessionId, entry);
     if (entry.parentSessionId) this.childrenOf.get(entry.parentSessionId)?.delete(sessionId);
     this.specialistMetaByChildId.delete(sessionId);
     // Cancel pending asks before the stream goes.

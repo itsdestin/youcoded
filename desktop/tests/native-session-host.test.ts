@@ -2171,6 +2171,14 @@ describe('NativeSessionHost', () => {
       await vi.waitFor(() => expect(words()).toEqual([['second', true]]));
     });
 
+    it('a message waiting when the chat is closed mid-reply is there, not sent, when it is opened again', async () => {
+      host.send(id, 'first');
+      host.send(id, 'second');
+      await host.destroy(id);
+      expect(await host.resume(id, root)).toBe(true);
+      await vi.waitFor(() => expect(words()).toEqual([['second', true]]));
+    });
+
     it('a message still waiting when the chat is handed away is kept, not sent', async () => {
       host.send(id, 'first');
       host.send(id, 'second');
