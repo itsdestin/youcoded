@@ -412,7 +412,8 @@ export const artifactsChannels: MainChannelDef[] = [
         // Copy the original's mode: a fresh temp file would drop the executable bit or privacy.
         const origMode = await fs.promises.stat(realPath).then((s) => s.mode & 0o7777).catch(() => null); // benign: no original file yet, keep default mode
         await fs.promises.writeFile(tmpPath, newContent, 'utf8');
-        if (origMode !== null) await fs.promises.chmod(tmpPath, origMode);
+        // benign: a network or FUSE folder can refuse chmod; the mode was only being kept (as atomic-write.ts).
+        if (origMode !== null) await fs.promises.chmod(tmpPath, origMode).catch(() => {});
         await renameReplacing(tmpPath, realPath);
       } catch (e) {
         try { await fs.promises.unlink(tmpPath); } catch { /* already gone */ }
