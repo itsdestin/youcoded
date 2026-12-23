@@ -88,7 +88,7 @@ export interface HolderOptions {
   freeBytes?: (near: string) => Promise<number>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
   /** Set ONLY for the holder of a chat's side files (mesh/side-files): it then answers `side`, `get` and `end` and nothing else (the project holder answers the rest). `pack` writes one bundle to `file`. */
-  side?: { dir: string; pack(body: SideBody, file: string, signal: AbortSignal): Promise<HolderRefusal | null> };
+  side?: { dir: string; pack(body: SideBody, file: string, signal: AbortSignal, asker: string): Promise<HolderRefusal | null> };
 }
 interface Transfer { sender: string; req: string; /** null: a side-files bundle, never kept after a transfer (it is made again, byte for byte, from the files) */ project: MeshProject | null; file: string; total: number; sha: Buffer; tip: string; count: number; timer: ReturnType<typeof setTimeout> | null; ctl: AbortController }
 
@@ -357,7 +357,7 @@ export class FetchHolder {
     try {
       for (const [other, t] of [...this.#transfers]) if (t.sender === sender) await this.drop(other);
       await fs.promises.mkdir(this.#o.side!.dir, { recursive: true, mode: 0o700 });
-      const no = await this.#o.side!.pack(b, file, ctl.signal);
+      const no = await this.#o.side!.pack(b, file, ctl.signal, sender);
       if (no) { await fs.promises.rm(file, { force: true }); return refuse(no); }
       const total = (await fs.promises.stat(file)).size;
       const sha = await sha256OfFile(file, ctl.signal);
