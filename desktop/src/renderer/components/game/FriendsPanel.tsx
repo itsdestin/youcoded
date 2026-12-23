@@ -6,6 +6,7 @@ import { useAccount } from '../../state/account-context';
 import { statusLabel, type FriendRowData, type SocialState } from './friends-data';
 import { useFriends } from './useFriends';
 import { useScrollFade } from '../../hooks/useScrollFade';
+import { useClockText } from '../../hooks/useSecondsTick';
 import { Button, CARD_LEVEL_1, Callout, ChevronDown, Dialog, ErrorState, FieldError, InputGroup, LoadingState, Menu, MenuRadioItem, Pill, PillButton, SectionLabel } from '../ui';
 import { workbenchFriendsOpen } from '../../workbench-mode';
 import { useScreenOpen } from '../../shoot-mode';
@@ -181,6 +182,8 @@ function PeopleList({ f, known }: { f: ReturnType<typeof useFriends>; known: boo
   // Photo-only: shoot opens the details popup by name.
   useScreenOpen('chat/games/friend', () => { if (first) setFocus(first); });
 
+  // "Last seen 5m ago" counts up while you watch: re-renders only when one of the lines changes.
+  useClockText(true, (now) => f.merged.map((r) => statusLabel(r, now)).join('|'));
   const listRef = useRef<HTMLUListElement>(null);
   useScrollFade(listRef);
   const people = f.incoming.length + f.merged.length + f.outgoing.length;

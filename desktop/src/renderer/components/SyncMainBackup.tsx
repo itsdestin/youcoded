@@ -21,6 +21,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   const [countTab, setCountTab] = useState<'dev' | 'proj' | 'conv'>('dev');
   // null = not loaded; the count tab and its list share one fetch.
   const [devices, setDevices] = useState<DeviceRow[] | null>(null);
+  const [devicesFailed, setDevicesFailed] = useState(false);
   // For the Conversations count and list (there is no count call). Seeded from the module cache; null means never
   // loaded.
   const [conversations, setConversations] = useState<PastSession[] | null>(conversationsCache);
@@ -123,7 +124,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   useEffect(() => { handleSpacesEnableRef.current = handleSpacesEnable; }, [handleSpacesEnable]);
 
   // A screen without the handler gets an empty list. Returns the list too: handleRemoveDevice checks the fresh one.
-  const loadDevices = useCallback(async (): Promise<DeviceRow[]> => {
+  const loadDevices = useCallback(async (): Promise<DeviceRow[] | null> => {
     const fn = (window as any).claude?.syncSpaces?.listDevices;
     if (typeof fn !== 'function') { setDevices([]); return []; }
     try {
@@ -131,8 +132,14 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
       // A handler can exist and still answer { ok:false } rather than a list, which would crash .map().
       const rows = Array.isArray(list) ? list : [];
       setDevices(rows);
+      setDevicesFailed(false);
       return rows;
-    } catch { setDevices([]); return []; }
+    } catch (e) {
+      // Keep what is on screen: a failed refresh is not an empty list.
+      console.warn('[sync] device list could not be read:', e);
+      setDevicesFailed(true);
+      return null;
+    }
   }, []);
   const handleRenameDevice = useCallback(async (id: string, name: string) => {
     const fn = (window as any).claude?.syncSpaces?.renameDevice;
@@ -161,6 +168,8 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
     // The handler's own reason if any; never guess one.
     if (!res?.ok) return res?.error || 'Could not remove this device.';
     // ok:true is not proof: a peer's sync can bring the row back. Trust the refetched list, and claim no cause.
+    // A list that could not be re-read proves nothing either way.
+    if (after === null) return 'Couldn\u2019t refresh the list to check that this device is gone.';
     if (after.some(d => d.id === id)) return 'This device is still listed. The remove did not take.';
     return null;
   }, [loadDevices]);
@@ -199,7 +208,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
 
   return {
     spacesStatus, statusError, refreshSpacesStatus, spacesError, githubStatus, enabling, spacesSyncing, showConnectGithub, setShowConnectGithub,
-    showSyncDetails, setShowSyncDetails, countTab, setCountTab, devices, conversations, visibleSpaceEvents,
+    showSyncDetails, setShowSyncDetails, countTab, setCountTab, devices, devicesFailed, loadDevices, conversations, visibleSpaceEvents,
     handleGithubConnected, handleSpacesEnable, handleRenameDevice, handleRemoveDevice, runSpacesSyncNow,
   };
 }
@@ -207,7 +216,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
 export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMainBackup>; status: SyncStatus | null }) {
   const {
     spacesStatus, statusError, refreshSpacesStatus, spacesError, githubStatus, enabling, spacesSyncing, setShowConnectGithub, showSyncDetails,
-    setShowSyncDetails, countTab, setCountTab, devices, conversations, visibleSpaceEvents,
+    setShowSyncDetails, countTab, setCountTab, devices, devicesFailed, loadDevices, conversations, visibleSpaceEvents,
     handleSpacesEnable, handleRenameDevice, handleRemoveDevice, runSpacesSyncNow,
   } = main;
   // An error counts only until a later 'synced' for the same space (sync-dot-state.ts).
@@ -288,7 +297,8 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
 
   // Count tabs only when enabled & healthy (not off/setup/error/waiting).
   const showTabs = hk === 'synced' || hk === 'syncing';
-  const devCount = devices?.length ?? 0;
+  // No number over a list that could not be read: "0 Devices" would claim it is empty.
+  const devCount = devicesFailed && !devices ? null : devices?.length ?? 0;
   const projCount = ((spacesStatus?.spaces ?? []) as any[]).filter(s => s.kind === 'project').length;
   const convCount = conversations?.length ?? 0;
   const tabDefs = [
@@ -420,13 +430,13 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
                     onClick={() => setCountTab(t.key)}
                     className={`inline-flex items-baseline gap-1.5 rounded-full px-3 py-1 text-2xs transition-colors ${active ? 'bg-accent text-on-accent border border-accent' : 'bg-inset border border-edge-dim text-fg-dim hover:text-fg-2'}`}
                   >
-                    <span className="font-bold text-xs">{t.count}</span> {t.word}
+                    {t.count !== null && <span className="font-bold text-xs">{t.count}</span>}{t.count !== null && ' '}{t.word}
                   </button>
                 );
               })}
             </div>
             <div role="tabpanel">
-              {countTab === 'dev' && <DevicesTab devices={devices} onRename={handleRenameDevice} onRemove={handleRemoveDevice} syncInProgress={status?.syncInProgress ?? false} lastSyncByDevice={status?.lastSyncByDevice} lastSyncEpoch={status?.lastSyncEpoch ?? null} />}
+              {countTab === 'dev' && <DevicesTab devices={devices} loadFailed={devicesFailed} onReload={() => void loadDevices()} onRename={handleRenameDevice} onRemove={handleRemoveDevice} syncInProgress={status?.syncInProgress ?? false} lastSyncByDevice={status?.lastSyncByDevice} lastSyncEpoch={status?.lastSyncEpoch ?? null} />}
               {countTab === 'proj' && (() => {
                 const projects = ((spacesStatus?.spaces ?? []) as any[]).filter(s => s.kind === 'project');
                 if (projects.length === 0) return <p className="text-2xs text-fg-muted">Turn on sync for a project folder to add it here.</p>;
