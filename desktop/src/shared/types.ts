@@ -1144,6 +1144,8 @@ export interface PastSession {
   device?: string;
   /** Project folder not on THIS device: Resume disabled. */
   missingProject?: boolean;
+  /** The chat was written here and its folder has since been moved, renamed or deleted. */
+  folderGone?: boolean;
   /** Folder is here but the transcript has not synced into ~/.claude/projects yet: Resume disabled. */
   notSyncedYet?: boolean;
   /** Model of the last turn, from the store record; pre-fills the resume selector. */

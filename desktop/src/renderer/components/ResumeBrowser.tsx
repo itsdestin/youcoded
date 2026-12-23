@@ -193,6 +193,7 @@ interface PastSession {
   // True when the conversation's project folder is not on THIS device (synced
   // in from elsewhere). Resume is disabled — there's no cwd to resume into.
   missingProject?: boolean;
+  folderGone?: boolean;
   // True when the folder IS here but the transcript hasn't been materialized
   // into ~/.claude/projects yet (sync in flight). Resume is disabled too —
   // distinct flag so the note can say so accurately.
@@ -1291,7 +1292,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
             no Resume button?", asked at the moment it is asked. */}
         {s.missingProject ? (
           <div className="px-3 py-2.5 text-2xs text-fg-muted">
-            Project folder not on this device — you can read this conversation, but it has to be resumed where its folder lives.
+            {s.folderGone
+              ? `The folder this chat was in (${s.projectPath.split(/[\\/]/).filter(Boolean).pop()}) is gone. You can still read the chat; put the folder back to resume it.`
+              : 'Project folder not on this device — you can read this conversation, but it has to be resumed where its folder lives.'}
           </div>
         ) : (<>
         {/* No folder chip: the header card at the top of the sheet already names the folder. */}
