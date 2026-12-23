@@ -84,10 +84,11 @@ async function cannotWrite(folder: string): Promise<string> {
     : `${folder} isn't there any more, so the download stopped. If it is on a removable drive, plug it back in and try again.`;
 }
 
-/** Node's code, or what `tar` says when it runs out. */
+/** Node's code, or what `tar` says when it runs out. Follows `cause`: a full disk may arrive wrapped. */
 export function isDiskFull(e: unknown): boolean {
-  const err = e as { code?: string; stderr?: unknown; message?: string } | null;
-  return err?.code === 'ENOSPC' || /ENOSPC|No space left on device|not enough space/i.test(`${err?.stderr ?? ''} ${err?.message ?? ''}`);
+  const err = e as { code?: string; stderr?: unknown; message?: string; cause?: unknown } | null;
+  return err?.code === 'ENOSPC' || /ENOSPC|No space left on device|not enough space/i.test(`${err?.stderr ?? ''} ${err?.message ?? ''}`)
+    || (err?.cause !== undefined && isDiskFull(err.cause));
 }
 
 /** Set by an attempt that failed in a way worth trying again. */

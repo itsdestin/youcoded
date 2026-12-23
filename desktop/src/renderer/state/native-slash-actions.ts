@@ -13,7 +13,7 @@ import { clearChatNotice } from './chat-notice-store';
 import { refusedWhileDisconnected } from './not-connected';
 import { announceFailed } from '../utils/announce';
 import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, raiseCommandNotHere, browseSkillsAction } from './raise-notice';
-import { busyWith, notRunning, NOTHING_TO_COMPACT, NOTHING_OLDER_TO_SUMMARISE, MESSAGE_UNSURE, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed, commandUnreadable } from '../utils/notice-words';
+import { busyWith, notRunning, NOTHING_TO_COMPACT, NOTHING_OLDER_TO_SUMMARISE, MESSAGE_UNSURE, MESSAGES_WAITING, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed, commandUnreadable } from '../utils/notice-words';
 
 // Only these two failure reasons have their own sentence. Can't-do-now refusals are strip
 // notices; a failed compact or clear is a card in the chat. Never guess a cause
@@ -180,6 +180,7 @@ async function runNativeSkill(
   switch (result.reason) {
     case 'not-a-skill': raiseNotice(sessionId, 'warn', 'skill-not-a-skill', NOT_AN_INSTALLED_SKILL, { actions: [browseSkillsAction()] }); return false;
     case 'turn-in-flight': raiseBusy(sessionId, 'skill-busy', busyWith('start a skill'), { getSession, stop: () => stopTurn(sessionId) }); return false;
+    case 'messages-waiting': raiseNotice(sessionId, 'warn', 'skill-waiting', MESSAGES_WAITING); return false;
     case 'not-live': raiseNotRunning(sessionId, 'skill-not-live', notRunning('run the skill in'), getSession); return false;
   }
   // Clear this failure notice when a retry succeeds; the key spares any newer one.
