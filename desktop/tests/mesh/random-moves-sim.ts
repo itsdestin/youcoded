@@ -246,7 +246,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     if (reason === 'error' && !fault && !dead.size && !lagged.size && live().every(online) && !live().some((x) => app[x].fault)) breaksNow('unnamed-error', `${what} answers "something went wrong" with everyone online`);
   };
   /** What the app asks before it sends: is this chat held there (being moved away)? A held message is refused and stays in the box, so it was never sent. */
-  const held = (d: string): boolean => dev[d].svc.sendHeld(CHAT) !== null;   // '' is a refusal too
+  const held = (d: string): boolean => as(d, () => dev[d].svc.sendHeld(CHAT)) !== null;   // '' is a refusal too
   const append = async (d: string, lines: Buffer[]): Promise<void> => { fs.appendFileSync(app[d].file!, Buffer.concat(lines)); await as(d, () => dev[d].svc.chatFeedPoke()); };
   const lagged = new Set<string>();
   /** Devices whose copy stayed open from before pairing, though the chat ended up on another. */
@@ -297,7 +297,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       for (const m of inMain) if (!main.has(m) && !(cut && unclosed.has(m))) breaksNow('left-main', `${m} was in the main chat and is no longer: ${shown}`);
       if (!cut) for (const m of written) if (!main.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'closing-lines-left-behind' : 'not-in-main', `${m.id}, nothing was ever cut off, yet: ${shown}`);
       // (a program started before the chat went elsewhere and came back does not know the turns written there)
-      if (app[d].open && host === d && app[d].file) { const has = new Set(marksOf(fs.readFileSync(app[d].file!, 'utf8'))); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
+      if (app[d].open && host === d && app[d].file && !held(d)) { const has = new Set(marksOf(fs.readFileSync(app[d].file!, 'utf8'))); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
       // (a session that WILL not end cannot be helped: what is promised then is that nothing is taken and it takes no new messages)
       if (app[d].open && host && host !== d && app[d].fault === 'old-stuck' && !held(d)) breaksNow('stuck-session-takes-messages', `${d} cannot end its old session and still lets messages into it`);
       if (app[d].open && host && host !== d && app[d].fault !== 'old-stuck' && !(extra.has(d) && held(d))) breaksNow('runs-what-it-does-not-own', `${d} runs the chat, its list says ${host} owns it`);
@@ -434,8 +434,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         for (const x of live().filter((y) => online(y))) for (const m of marksOf(await mainOf(x))) if (written.find((w) => w.id === m)?.on === x) had.add(m);
         const r = await drive(d, `Continue here on ${d}`, async () => {
           const res = await new MeshDevicesUi(dev[d].svc).continueHere({ chatId: CHAT });
-          // the window then resumes the chat where the answer says
-          if (res.ok && !res.started && !app[d].open) { const f = chatFiles(d).find((x) => path.basename(x) === `${res.sessionId}.jsonl`); if (f) await resume(d, f); }
+          // the window then resumes the chat where the answer says (a copy left open from pairing is replaced)
+          if (res.ok && !res.started && (!app[d].open || extra.has(d) || held(d))) { const f = chatFiles(d).find((x) => path.basename(x) === `${res.sessionId}.jsonl`); if (f) await resume(d, f); }
           return res;
         });
         trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r).slice(0, 120)}`);
@@ -582,6 +582,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       claim = null;   // (asked of the device that runs it, after everyone agreed)
       await settle(); trace?.(`--- moved ${host} to ${to}`); await show();
       if (!app[to].open || app[host!]?.open) breaksNow('refused-for-ever', `the move to ${to} said ok, but it runs on ${live().filter((d) => app[d].open).join(',') || 'nobody'}`);
+      // (a copy left open from pairing that the chat then moved onto asks "Continue this chat here?" once, and is restarted)
+      if (held(to) && extra.has(to)) { await step({ k: 'continue', d: live().indexOf(to), settle: true }, true); await settle(); if (broke) throw broke; }
       if (held(to)) breaksNow('refused-for-ever', `all online and quiet, but ${to}, which runs the chat, still refuses messages`);
       await step({ k: 'say', d: live().indexOf(to), settle: true });
       await settle(); if (broke) throw broke; trace?.(`--- said on ${to}`); await show(); await check(true);

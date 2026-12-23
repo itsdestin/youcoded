@@ -458,6 +458,8 @@ export class MeshService {
   /** Chats this device has just stopped hosting whose own session has not been ended yet: their placed file still stands for the chat until the hand-over has ended it. */
   /** Chats this device's log says another device runs, or that need "Continue here" first: a session of one open here takes no message, however it was started. */
   readonly #shut = new Set<string>();
+  /** Chats placed here in a NEW file while a session had them open: that session writes a file nothing reads, so it asks first (and is then restarted). */
+  readonly #oldSession = new Set<string>();
   readonly #endOwed = new Set<string>();   // chats this device stopped hosting whose session it has not yet been told to end (noteHostRow)
   readonly #leaving = new Set<string>();
   /** Does the control log say the chat runs on THIS device (or is it being handed away right now)? */
@@ -657,7 +659,7 @@ export class MeshService {
     this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#mover = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
-    this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear(); this.#shut.clear();
+    this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
     this.roster.flagged.clear();
     this.keys.forget();
@@ -1308,6 +1310,7 @@ export class MeshService {
       this.#hostResult.set(chat, r);
       if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); this.o.log('host-place-waiting', {}); return; }
       this.#hostWaiting.delete(chat); this.#hostSettled.set(chat, key);
+      if (r.outcome === 'placed' && r.beside && this.openHere(chat)) this.#oldSession.add(chat);
       if ((r.outcome === 'placed' || r.outcome === 'already-placed') && r.beside) {
         await this.#chatFile.record(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'), chat, r.file, this.now());
       }
@@ -1834,7 +1837,7 @@ export class MeshService {
   }
   releaseContinue(chat: string, held: MoveHold | null): void { this.#mover?.letGo(chat, held); }
   /** May a session of `chat` open here take a message? null = yes; a device's name = no, it is being moved there; '' = no. Every send path asks, and answers loudly with the text kept. */
-  sendHeld(chat: string): string | null { return this.removedHere() ? null : this.#mover?.sendHeld(chat) ?? (this.#shut.has(chat) ? '' : null); }
+  sendHeld(chat: string): string | null { return this.removedHere() ? null : this.#mover?.sendHeld(chat) ?? (this.#shut.has(chat) || (this.#oldSession.has(chat) && this.chatInUse(chat)) ? '' : null); }
   /** Ask `deviceHex` to take `chat` over (or, with `check`, only whether it could). */
   async moveChatTo(deviceHex: string, chat: string, check = false, model?: string): Promise<MoveOutcome> {
     if (!this.#mover) return { ok: false, reason: 'error', notes: [] };
@@ -2473,6 +2476,7 @@ export class MeshService {
     }
     if (hits.size !== 1) return;
     const chat = [...hits][0];
+    this.#oldSession.delete(chat);   // a restarted session: it writes a file that is followed
     if (!this.runsHere(chat) || this.#chatFile.fileFor(chat) === file) return;
     await this.bindChatFile(chat, file);
   }

@@ -144,8 +144,10 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     const src0 = own ?? theirs;
     const prefixOfChat = !!src0 && src0.lines >= probe.lines && (probe.lines === 0 || (await d.store.hashAt(src0.local, 0, probe.lines)) === probe.hash);
     if (prefixOfChat && probe.torn === 0 && (await isWritable(existing))) {
-      if (d.inUse?.(chat)) return { outcome: 'waiting', why: 'the chat is open on this device; its older file is not replaced under it' };
-      mode = 'replace';
+      // WHY beside and not "wait" while a session has it open: that session would hold it for ever ("still arriving" on every press)
+      if (!d.inUse?.(chat)) mode = 'replace';
+      else if (d.aliasDir) mode = 'beside';
+      else return { outcome: 'waiting', why: 'the chat is open on this device; its older file is not replaced under it' };
     } else if (d.aliasDir) mode = 'beside';
     else return { outcome: 'kept-own-file', file: existing, why: 'differs' };
   }
