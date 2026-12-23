@@ -80,6 +80,7 @@
     "zod": "^4.5.4"
   },
   "devDependencies": {
+    "app-builder-lib": "^26.15.3",
     "@ai-sdk/provider": "^4.0.8",
     "@shadcn/lint": "^0.1.0",
     "@tailwindcss/postcss": "^4.3.3",
