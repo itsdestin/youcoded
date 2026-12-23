@@ -118,18 +118,22 @@ export function collapseExcessImageParts(history: ModelMessage[], max: number): 
   });
 }
 
-// Each shrunk picture in a user message with its "downscaled" note, matched by the size it was shown at (in order,
-// for equal sizes). The first part is the person's own words, never a note.
+// Each shrunk picture in a user message with its "downscaled" note, matched by the size it was shown at, in order.
+// A size shared with an unshrunk picture cannot be told apart, so it matches nothing. content[0] is the person's words.
 function downscaledParts(content: any[]): Map<unknown, { part: unknown; label: string }> {
   const notes = content.slice(1).flatMap((part) => {
     const n = part?.type === 'text' ? parseImageNote(part.text) : null;
-    return n?.kind === 'downscaled' ? [{ part, n }] : [];
+    return n?.kind === 'downscaled' ? [{ part, label: n.label, size: `${n.shownWidth}x${n.shownHeight}` }] : [];
+  });
+  const pictures = content.flatMap((part) => {
+    const d = part?.type === 'file' && Buffer.isBuffer(part.data) ? imageDimensions(part.data) : null;
+    return d ? [{ part, size: `${d.width}x${d.height}` }] : [];
   });
   const found = new Map<unknown, { part: unknown; label: string }>();
-  for (const p of content) {
-    const dims = p?.type === 'file' && Buffer.isBuffer(p.data) ? imageDimensions(p.data) : null;
-    const i = dims ? notes.findIndex(({ n }) => n.shownWidth === dims.width && n.shownHeight === dims.height) : -1;
-    if (i >= 0) { const [hit] = notes.splice(i, 1); found.set(p, { part: hit.part, label: hit.n.label }); }
+  for (const { part, size } of pictures) {
+    const same = pictures.filter((p) => p.size === size);
+    const its = notes.filter((n) => n.size === size);
+    if (its.length === same.length) found.set(part, its[same.findIndex((p) => p.part === part)]);
   }
   return found;
 }

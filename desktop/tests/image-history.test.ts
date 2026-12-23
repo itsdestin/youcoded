@@ -95,6 +95,12 @@ describe('a shrunk picture that is then left out keeps one note, not two', () =>
     }
   });
 
+  it('a size shared with a picture that was never shrunk is left unmatched rather than given its name', () => {
+    const content = (collapseExcessImageParts([{ role: 'user', content: [{ type: 'text', text: 'see' }, png(400, 200), png(400, 200), shrunkNote('second.png', 400, 200)] }] as any[], 1)![0] as any).content;
+    expect(content).toContainEqual(shrunkNote('second.png', 400, 200));
+    expect(content.at(-1).text).not.toContain('second.png');
+  });
+
   it('over the picture count: the same', () => {
     const content = (collapseExcessImageParts(history(), 1)![0] as any).content;
     expect(content.map((p: any) => parseImageNote(p.text ?? '')?.kind).filter(Boolean)).toEqual(['unavailable', 'unavailable']);
