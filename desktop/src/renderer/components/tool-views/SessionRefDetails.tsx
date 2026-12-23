@@ -44,6 +44,7 @@ export default function SessionRefDetails({ conversation: c, open, onClose, onTa
             name={name}
             onRename={namingApi() ? () => setRenaming(true) : undefined}
             lastActive={c.lastActive}
+            chat={{ sessionId: c.id, provider: c.provider, projectSlug: c.projectSlug }}
             appliedIds={new Set(meta.tags)}
             onToggleTag={(id, next) => { setEdited(true); void meta.toggleTag(id, next); }}
             registry={registry}
