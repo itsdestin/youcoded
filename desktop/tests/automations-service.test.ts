@@ -1,5 +1,5 @@
 // The automations service: the schedule check, what a page may start, and deleting a page's automations.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -112,8 +112,8 @@ describe('automations service', () => {
   it('a screen cannot set the counts the app keeps itself, and every change reaches the screens', async () => {
     await svc.save(job({ runsToday: 99, usage: { dollars: 50, tokens: 9 } }));
     expect((await svc.list())[0]).toMatchObject({ runsToday: 0, usage: { dollars: 0, tokens: 0 }, next: 'Today at 7:00' });
-    await settle();
-    expect(sent.at(-1)!.map((j) => j.id)).toEqual(['one']);
+    // The list is read from disk before it is sent: wait for the send, not for a number of turns.
+    await vi.waitFor(() => expect(sent.at(-1)?.map((j) => j.id)).toEqual(['one']));
   });
 
   it('remembers when it last checked, so a time that passed while the app was closed is noticed at the next open', async () => {
