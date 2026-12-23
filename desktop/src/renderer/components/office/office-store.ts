@@ -444,11 +444,12 @@ export function markCopied(path: string, folder: string): void {
 const COPIED_NOTE_MS = 8_000;
 /** Save As wrote (or failed) a separate file: say so; the document itself is not saved. A failure does not fade. */
 const noteSeq: Record<string, number> = {};
-export function markNote(path: string, note: string, opts: { failed?: boolean } = {}): void {
+export function markNote(path: string, note: string, opts: { failed?: boolean; stays?: boolean } = {}): void {
   // Numbered so an earlier note's timer cannot clear a later one.
   const seq = (noteSeq[path] = (noteSeq[path] ?? 0) + 1);
   setSave(path, { ...saveStateFor(path), note, noteFailed: opts.failed });
-  if (!opts.failed) setTimeout(() => { if (noteSeq[path] === seq) clearNote(path); }, COPIED_NOTE_MS);
+  // `stays`: news the person may not be looking for, so it must still be there when they look.
+  if (!opts.failed && !opts.stays) setTimeout(() => { if (noteSeq[path] === seq) clearNote(path); }, COPIED_NOTE_MS);
 }
 export function clearNote(path: string): void {
   if (saves[path]?.note) setSave(path, { ...saves[path], note: undefined, noteFailed: undefined });

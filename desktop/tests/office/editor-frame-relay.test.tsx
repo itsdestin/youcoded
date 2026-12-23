@@ -977,6 +977,8 @@ describe('a change made outside Office to the open file', () => {
     await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(2));
     expect(bridge.close).toHaveBeenCalledWith('t1');
     expect(bridge.invoke).toHaveBeenCalledWith('t1', 'recovery_discard', {});
+    // The words on screen changed under the person, so the strip says why.
+    expect(saveStateFor(FILE.path).note).toBe('Updated: this file was changed outside Office.');
   });
 
   it('leaves a document with unsaved typing alone, and its save still goes to the file', async () => {
