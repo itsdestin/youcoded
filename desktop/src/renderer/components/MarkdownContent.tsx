@@ -361,7 +361,7 @@ const mdComponents = {
     return (
       <code className={className} {...props}>
         <FrozenFenceHead line={node?.position?.start.line} />
-        {children}
+        <FenceTail line={node?.position?.start.line}>{children}</FenceTail>
       </code>
     );
   },
@@ -425,6 +425,16 @@ const FrozenFenceContext = createContext<FrozenFence | null>(null);
 function FrozenFenceHead({ line }: { line: number | undefined }) {
   const frozen = useContext(FrozenFenceContext);
   return <>{frozen && frozen.line === line ? frozen.node : null}</>;
+}
+
+/**
+ * What react-markdown drew inside <code>. Remounted as ONE piece when a chunked fence closes: patched instead, React
+ * slots thousands of new spans in one by one beside their new siblings, which takes quadratic time. The <pre> stays,
+ * so its sideways scroll does too.
+ */
+function FenceTail({ line, children }: { line: number | undefined; children: React.ReactNode }) {
+  const frozen = useContext(FrozenFenceContext);
+  return <React.Fragment key={frozen && frozen.line === line ? 'tail' : 'whole'}>{children}</React.Fragment>;
 }
 
 /** Copy for a code block: any finished head plus the text react-markdown drew. Nothing when the block is empty. */
