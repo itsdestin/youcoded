@@ -669,9 +669,9 @@ native.clear#2 | invoke native:clear {"sessionId":{"sessionId":"s","id":"i","toE
 native.compact#0 | invoke native:compact {"sessionId":"<undefined>","focus":"<undefined>"} | = | = | =
 native.compact#1 | invoke native:compact {"sessionId":"s0","focus":"s1"} | = | = | =
 native.compact#2 | invoke native:compact {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"focus":{"raw":true}} | = | = | =
-native.continueTurn#0 | send native:continue-turn {"sessionId":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
-native.continueTurn#1 | send native:continue-turn {"sessionId":"s0"} | "<undefined>" | "<undefined>" | "<undefined>"
-native.continueTurn#2 | send native:continue-turn {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | "<undefined>" | "<undefined>" | "<undefined>"
+native.continueTurn#0 | invoke native:continue-turn {"sessionId":"<undefined>"} | = | = | =
+native.continueTurn#1 | invoke native:continue-turn {"sessionId":"s0"} | = | = | =
+native.continueTurn#2 | invoke native:continue-turn {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 native.getContextPreferences | invoke native:get-context-preferences  | = | = | =
 native.getPermissionMode#0 | invoke native:get-permission-mode {"sessionId":"<undefined>"} | = | = | =
 native.getPermissionMode#1 | invoke native:get-permission-mode {"sessionId":"s0"} | = | = | =

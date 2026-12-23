@@ -1431,8 +1431,9 @@ interface ClaudeApi {
     interrupt: (sessionId: string) => void;
     // Stalled-turn Retry — fire-and-forget, same shape as interrupt above.
     retry: (sessionId: string) => void;
-    /** Try again / Keep going on an ENDED turn: runs again, no new message; ignored mid-turn. */
-    continueTurn: (sessionId: string) => void;
+    /** Try again / Keep going on an ENDED turn: runs again, no new message. False = refused (starting or mid-turn);
+     *  undefined = never sent. */
+    continueTurn: (sessionId: string) => Promise<boolean | undefined>;
     // User /compact: a coded result so a refusal can be explained: turn-in-flight | nothing-to-compact |
     // summary-failed | not-live | error.
     compact: (sessionId: string, focus?: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;

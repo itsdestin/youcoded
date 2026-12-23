@@ -1050,7 +1050,7 @@ contextBridge.exposeInMainWorld('claude', {
     send: (sessionId: string, text: string, attachments?: string[], sendId?: string) => ipcRenderer.invoke(IPC.NATIVE_SEND, { sessionId, text, attachments, sendId }),
     interrupt: (sessionId: string) => ipcRenderer.send(IPC.NATIVE_INTERRUPT, { sessionId }),
     retry: (sessionId: string) => ipcRenderer.send(IPC.NATIVE_RETRY, { sessionId }),
-    continueTurn: (sessionId: string) => ipcRenderer.send(IPC.NATIVE_CONTINUE_TURN, { sessionId }),
+    continueTurn: (sessionId: string) => ipcRenderer.invoke(IPC.NATIVE_CONTINUE_TURN, { sessionId }),
     onSessionContext: (cb: (e: { sessionId: string; context: unknown }) => void) => {
       const handler = (_e: IpcRendererEvent, event: { sessionId: string; context: unknown }) => cb(event);
       ipcRenderer.on(IPC.NATIVE_SESSION_CONTEXT, handler);

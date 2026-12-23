@@ -169,7 +169,7 @@ export const nativeChannels: MainChannelDef[] = [
   } }),
   defineChannel({ name: IPC.NATIVE_RETRY, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.retryStalledStep(sessionId); } }),
   // Try again / Keep going; the host refuses unless idle.
-  defineChannel({ name: IPC.NATIVE_CONTINUE_TURN, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.continueTurn(sessionId); } }),
+  defineChannel({ name: IPC.NATIVE_CONTINUE_TURN, kind: 'handle', handler: ({ sessionId }, ctx) => ctx.runtime?.nativeHost.continueTurn(sessionId) ?? false }),
   defineChannel({ name: IPC.NATIVE_STARTUP_ACTION, kind: 'handle', handler: ({ sessionId, attemptId, action }, ctx) => {
     const host = ctx.runtime?.nativeHost;
     const ok = host?.startupAction(sessionId, attemptId, action) ?? false;
