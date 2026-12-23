@@ -105,6 +105,43 @@ describe('draft recovery', () => {
   });
 });
 
+// The disk copy of a file edit is for the NEXT run of the app. Within one run every window keeps its own.
+describe('file edits on disk and more than one window', () => {
+  const run = (at: number) => { (window as { ycRunStartedAt?: number }).ycRunStartedAt = at; };
+  afterEach(() => { delete (window as { ycRunStartedAt?: number }).ycRunStartedAt; });
+  const anotherWindow = () => sessionStorage.clear();
+  const type = (text: string) => { writeRecoveryDraft('file:x', { text, mtimeMs: 1 }); flushRecoveryDrafts(); };
+
+  it('does not hand one window the typing of another that is still open', () => {
+    run(Date.now());
+    type('A is typing');
+    anotherWindow();
+    expect(readRecoveryDraft('file:x')).toBeNull();
+    clearRecoveryDraft('file:x'); // B cancels its own edit: A's copy for the next run stays
+    run(Date.now() + 60_000);
+    expect(readRecoveryDraft('file:x')?.text).toBe('A is typing');
+  });
+
+  it('offers it after a restart, until it is saved or discarded', () => {
+    run(Date.now());
+    type('left over');
+    anotherWindow();
+    vi.advanceTimersByTime(1000);
+    run(Date.now());
+    expect(readRecoveryDraft('file:x')?.text).toBe('left over');
+    clearRecoveryDraft('file:x');
+    expect(readRecoveryDraft('file:x')).toBeNull();
+  });
+
+  it('never leaves an older copy to come back when the newest one cannot be kept', () => {
+    type('older');
+    type('n'.repeat(2_300_000));
+    anotherWindow();
+    vi.resetModules();
+    expect(window.localStorage.length).toBe(0);
+  });
+});
+
 describe('flush does not re-parse the other stored drafts', () => {
   it('reads each other draft\'s age without JSON.parse of its text, and evicts the same way', () => {
     // Three big stored drafts from "other" sessions.

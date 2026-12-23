@@ -1,5 +1,6 @@
 // A stop signal (logout, shutdown, kill, Ctrl+C) means leave now: save and exit. It is not a quit a person can
-// answer, so it skips the unsaved-files question and never installs an update; recovery copies hold the typing.
+// answer, so it skips the unsaved-files question and never installs an update. Office and text-file typing has
+// recovery copies; a project's context file, unsaved page data and very large text files do not yet.
 import { liftGpuCrashLimit } from './quit-gpu-limit';
 
 type Signal = 'SIGTERM' | 'SIGINT' | 'SIGHUP';

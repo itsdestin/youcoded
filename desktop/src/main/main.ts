@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, webContents, dialog, net } from 'electron';
+import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, session, webContents, dialog, net } from 'electron';
 import { survivingMainWindow } from './surviving-main-window';
 import { useFetchForNetworkCheck } from './network-check';
 import { documentPrintService } from './office/html-to-pdf';
@@ -806,6 +806,8 @@ function shutdownApp(): Promise<void> {
 }
 
 async function runShutdown(): Promise<void> {
+  // Recovery copies of typing live in the window's storage: ask for them on disk now.
+  try { session?.defaultSession.flushStorageData(); } catch { /* benign: Chromium also writes them on its own */ }
   // WHY first: from here on, an automation run whose program ends was cut off by the app closing, not failed,
   // so it stays resumable and is not recorded as failed (AutomationRunner.beginQuit).
   try { getAutomationsService()?.beginQuit(); } catch { /* benign: no automations service yet, so there is no run to protect */ }
