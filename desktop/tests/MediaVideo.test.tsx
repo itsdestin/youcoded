@@ -24,6 +24,8 @@ let media: any;
 const draw = () => render(<MediaResults tools={[tool()]} sessionId="s1" />);
 
 beforeEach(() => {
+  // A cleared charge is remembered on the device: without this one test hides the next one's line (CI's Node 22).
+  window.localStorage?.clear();
   platform.openInOs = true; platform.phoneApp = false; resetMediaJobs(); clearMediaCache();
   (URL as any).createObjectURL = vi.fn(() => 'blob:video-0'); (URL as any).revokeObjectURL = vi.fn();
   media = {
