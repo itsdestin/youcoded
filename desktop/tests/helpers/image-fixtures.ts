@@ -12,10 +12,11 @@ export function pngHeader(w: number, h: number): Buffer {
   return b;
 }
 /** SOI, `leadingSegments` 102-byte APP1 segments, then SOF0 — SOF must be found past them. */
-export function jpegHeader(w: number, h: number, leadingSegments = 0): Buffer {
+export function jpegHeader(w: number, h: number, leadingSegments = 0, sampling: number[] = [0x22, 0x11, 0x11]): Buffer {
   const parts: Buffer[] = [Buffer.from([0xff, 0xd8])];
   for (let i = 0; i < leadingSegments; i++) { const seg = Buffer.alloc(102); seg[0] = 0xff; seg[1] = 0xe1; seg.writeUInt16BE(100, 2); parts.push(seg); }
-  parts.push(Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, h >> 8, h & 255, w >> 8, w & 255, 0x03]));
+  // `sampling` is each component's factors; the default is an ordinary camera photo.
+  parts.push(Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, h >> 8, h & 255, w >> 8, w & 255, sampling.length, ...sampling.flatMap((f, i) => [i + 1, f, 0])]));
   return Buffer.concat(parts);
 }
 export function gifHeader(w: number, h: number): Buffer {
