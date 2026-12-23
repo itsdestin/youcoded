@@ -1,5 +1,7 @@
 // The four naming channels' bodies (table entries in ipc/session.ts). A `sessionId` is a live desktop id or
 // a saved conversation id; storeIdOf resolves the first and passes the second through.
+import fs from 'fs';
+import path from 'path';
 import type { ModelBinding } from '../shared/provider-types';
 import type { NativeRuntime } from './create-runtime';
 import { checkNamingModel } from './naming-model-check';
@@ -15,9 +17,11 @@ export interface NamingOpsDeps {
   isShell: (sessionId: string) => boolean;
   /** Paint a new name on every screen, under the DESKTOP id the rows are keyed by. */
   onRenamed: (desktopId: string, name: string) => void;
+  /** ~/.claude/topics: Claude Code's terminal status line reads a chat's name from here. */
+  topicDir: string;
 }
 
-export function createSessionNamingOps({ runtime, storeIdOf, isShell, onRenamed }: NamingOpsDeps) {
+export function createSessionNamingOps({ runtime, storeIdOf, isShell, onRenamed, topicDir }: NamingOpsDeps) {
   const { namingSettings, modelCatalog, providerRegistry, sessionNamer, queueTitle, publishNamingMode } = runtime;
 
   const get = async () => {
@@ -62,6 +66,17 @@ export function createSessionNamingOps({ runtime, storeIdOf, isShell, onRenamed 
     return { title: name, manual };
   };
 
+  // Without this the status line keeps the old automatic name: it never reads the app's store.
+  const writeTopic = async (claudeId: string, name: string) => {
+    if (!/^[\w-]+$/.test(claudeId)) return; // the id comes from a screen and becomes a file name
+    try {
+      await fs.promises.mkdir(topicDir, { recursive: true });
+      await fs.promises.writeFile(path.join(topicDir, `topic-${claudeId}`), `${name}\n`);
+    } catch {
+      // benign: the name is saved; only the terminal's status line stays behind
+    }
+  };
+
   const rename = async (sessionId: string, title: string) => {
     // A terminal has no conversation: a stored name would become a Resume row that can never be opened.
     if (isShell(sessionId)) {
@@ -83,6 +98,7 @@ export function createSessionNamingOps({ runtime, storeIdOf, isShell, onRenamed 
         if (!res.ok) return res;
         onRenamed(sessionId, res.name);
         emitConversationMetaChanged();
+        if (provider === 'claude') await writeTopic(resolved, res.name);
         return { ok: true, name: res.name };
       } catch (e: any) {
         return { ok: false, error: e?.message || 'The name was not saved.' };
