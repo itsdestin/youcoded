@@ -815,7 +815,8 @@ export async function finishCopy(file: string, orig: { mode: number; uid: number
       if (bytesRead < 4 || head.toString('latin1') !== want) throw userError(MSG.notADocument);
     }
     if (orig) {
-      await fh.chmod(orig.mode & 0o7777);
+      // benign: a network or FUSE folder can refuse chmod; the mode was only being kept (as atomic-write.ts).
+      await fh.chmod(orig.mode & 0o7777).catch(() => {});
       // Best effort: keep owner/group.
       const uid = process.getuid?.();
       if (uid !== undefined) await fh.chown(uid === 0 ? orig.uid : uid, orig.gid).catch(() => {});

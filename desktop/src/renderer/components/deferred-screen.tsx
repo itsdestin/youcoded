@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ComponentType } from 'react';
 import ErrorBoundary from './ErrorBoundary';
 import { ErrorState } from './ui';
 import { CODE_NOT_LOADED } from '../utils/code-not-loaded';
+import { reloadAfterOfficeSave } from './office/office-store';
 
 /** What every deferred screen also takes; a crash is contained to the screen. */
 interface ScreenSafety {
@@ -20,12 +21,14 @@ interface ScreenSafety {
 
 export type DeferredScreen<P> = ComponentType<P & { load: boolean } & ScreenSafety> & { preload(): void };
 
-/** WHY ask first: over the network, reloading while the computer is unreachable swaps the running app for the
+/** The one reload for a piece of the app that did not load: Office documents save first.
+ *  WHY ask first: over the network, reloading while the computer is unreachable swaps the running app for the
  *  browser's own error page. Not asked for a page from disk, which cannot be unreachable. */
-function reloadIfReachable(): void {
-  if (!/^https?:$/.test(location.protocol)) { location.reload(); return; }
+export function reloadIfReachable(): void {
+  const reload = () => reloadAfterOfficeSave(() => location.reload());
+  if (!/^https?:$/.test(location.protocol)) { reload(); return; }
   fetch(location.href.split('#')[0], { cache: 'no-store' }).then(
-    (r) => { if (r.ok) location.reload(); },
+    (r) => { if (r.ok) reload(); },
     () => { /* benign: still unreachable; the card stays, and says to check the connection */ },
   );
 }
