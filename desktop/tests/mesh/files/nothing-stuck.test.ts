@@ -33,3 +33,16 @@ describe('one file or folder the other devices could not take', () => {
     expect(survey.issues).toEqual([]);
   }, 600_000);
 });
+
+describe('trouble that ends by itself', () => {
+  it('is kept from the screens unless it lasts; what needs a person is shown at once', async () => {
+    const w = new FilesWorld(['A', 'B']); const told = vi.fn(); await w.device('A', { onAttention: told });
+    const p = w.devs.get('A')!.project;
+    for (const r of ['large-deletion', 'file-kept-changing', 'transfer-stopped', 'history-rebuilt', 'repair-postponed']) p.noteAttention(r);
+    p.noteAttention('file-over-limit', 'v.mp4');
+    expect(p.attentionNow().map((a) => a.reason)).toEqual(['file-over-limit']);
+    expect(told).toHaveBeenCalledTimes(1);
+    w.tick += 2 * 3600 / 2;   // two hours later, none of them over
+    expect(p.attentionNow()).toHaveLength(6);
+  }, 600_000);
+});

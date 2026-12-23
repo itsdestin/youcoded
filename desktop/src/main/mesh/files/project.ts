@@ -170,6 +170,11 @@ const ACK_MIN_MS = 250; const ACK_LATE_MS = 250;
 const MERGE_BLOCK_MAX_MS = 30_000;
 /** The longest a large deletion is held back, however the folder keeps changing underneath it (the hold compared only counts, so constant churn restarted it for ever). */
 const BRAKE_MAX_MS = 10 * 60_000;
+/** Things that end by themselves: a screen hears of one only once it has lasted this long (the first word of the reason code). Anything not listed is shown at once. */
+const SHOWN_ONLY_AFTER_MS: Record<string, number> = {
+  'large-deletion': 15 * 60_000, 'file-kept-changing': 15 * 60_000, 'transfer-stopped': 30 * 60_000,
+  'history-rebuilt': 30 * 60_000, 'repair-postponed': 60 * 60_000, 'update-never-arrived': 60 * 60_000,
+};
 /** A stopped transfer is cut again after this long without the receiver's hello (the watcher's slow round brings the call). */
 const STOPPED_RETRY_MS = 5 * 60_000;
 
@@ -532,13 +537,23 @@ export class MeshProject {
     return now - this.mergeBlockedSince >= MERGE_BLOCK_MAX_MS;
   }
   /** What needs the person's attention, for a screen to read later (review S2): a reason code, the file when there is one, and when. Memory only; no sentence. */
-  private readonly attention = new Map<string, { reason: string; path?: string; device?: string; at: number }>();
+  private readonly attention = new Map<string, { reason: string; path?: string; device?: string; at: number; since: number }>();
   // WHY a callback on a real change only: the screens ask again when the list changes (service.onProjectAttention); a repeat of the same note must not wake them.
   /** `device` (the first 8 hex digits of another device's id) is for entries about a device, never a file: screens must not show it as a file name. */
-  noteAttention(reason: string, file?: string, device?: string): void { const k = `${reason}|${file ?? device ?? ''}`; const had = this.attention.has(k); this.attention.set(k, { reason, ...(file ? { path: file } : {}), ...(device ? { device } : {}), at: had ? this.attention.get(k)!.at : Date.now() }); if (!had) this.o.onAttention?.(); }
+  noteAttention(reason: string, file?: string, device?: string): void {
+    const k = `${reason}|${file ?? device ?? ''}`; if (this.attention.has(k)) return;
+    this.attention.set(k, { reason, ...(file ? { path: file } : {}), ...(device ? { device } : {}), at: Date.now(), since: this.now() });
+    const wait = SHOWN_ONLY_AFTER_MS[reason];
+    if (wait === undefined) { this.o.onAttention?.(); return; }
+    // WHY a timer: nothing else changes when the wait ends, and the screens only look again when told
+    setTimeout(() => { if (!this.ackStopped && this.attention.has(k)) this.o.onAttention?.(); }, wait).unref?.();
+  }
   clearAttention(reasonPrefix: string, file?: string): void { let n = 0; for (const k of [...this.attention.keys()]) if (k.startsWith(reasonPrefix) && (file === undefined || k.endsWith(`|${file}`))) { this.attention.delete(k); n++; } if (n) this.o.onAttention?.(); }
   /** The list as it is now, with no look at the folder or the history (status() runs git, which fails while the folder is away). */
-  attentionNow(): Array<{ reason: string; path?: string; device?: string; at: number }> { return [...this.attention.values()]; }
+  attentionNow(): Array<{ reason: string; path?: string; device?: string; at: number }> {
+    const t = this.now();
+    return [...this.attention.values()].filter((a) => t - a.since >= (SHOWN_ONLY_AFTER_MS[a.reason] ?? 0)).map(({ since: _since, ...a }) => a);
+  }
   /** `transfer-stopped` is shown exactly while some outgoing transfer is stopped (it clears itself when the transfer is dropped or restarted). */
   private syncStoppedAttention(): void { if ([...this.out.values()].some((t) => t.stopped)) this.noteAttention('transfer-stopped'); else this.clearAttention('transfer-stopped'); }
   private readonly overReported = new Set<string>();
@@ -1181,7 +1196,7 @@ export class MeshProject {
     await this.loadState();
     return {
       refused: { ...this.state.refused }, diverged: { ...this.state.diverged }, head: await this.head(), peers: { ...this.state.peerHeads },
-      attention: [...this.attention.values()], leftOut: [...(this.state.leftOut ?? [])],
+      attention: [...this.attention.values()].map(({ since: _since, ...a }) => a), leftOut: [...(this.state.leftOut ?? [])],
     };
   }
 
