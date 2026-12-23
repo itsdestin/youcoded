@@ -18,6 +18,16 @@ const MAX_BODY = 60 * 1024 * 1024;
 
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+/** Runs first in the editor page. Finishes a half-typed cell before a save is judged; gives slides the whole screen. */
+const PHONE_SCRIPT = `(function(){
+  function find(w){ try { var a=(w.Asc&&w.Asc.editor)||w.editor; if(a&&a.asc_registerCallback) return a; for(var i=0;i<w.frames.length;i++){var r=find(w.frames[i]); if(r) return r;} } catch(e){} return null; }
+  window.addEventListener('message',function(e){ var t=e.data&&e.data.type; if(e.source!==window.parent||(t!=='yc:office-journal'&&t!=='yc:office-save')) return;
+    var a=find(window); if(a&&a.asc_closeCellEditor) try{a.asc_closeCellEditor();}catch(x){} });
+  var n=0, timer=setInterval(function(){ var a=find(window); if(++n>400) clearInterval(timer);
+    if(!window.__ycDrawn||!a) return; clearInterval(timer);
+    if(a.ShowThumbnails&&a.asc_ShowNotes) try{ a.ShowThumbnails(false); a.asc_ShowNotes(false); window.dispatchEvent(new Event('resize')); }catch(x){} },150);
+})();`;
+
 async function answer(token: string, door: Door, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://door');
   const cookie = `yco${door.port}`;
@@ -27,6 +37,7 @@ async function answer(token: string, door: Door, req: http.IncomingMessage, res:
   const chunks: Buffer[] = [];
   let size = 0;
   if (req.method === 'POST') for await (const c of req) { size += (c as Buffer).length; if (size > MAX_BODY) { res.writeHead(413).end(); return; } chunks.push(c as Buffer); }
+  if (url.pathname === '/yc-phone.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end(PHONE_SCRIPT); return; }
   const answered = await handler(new Request(`office://${token}${url.pathname}${url.search}`, {
     method: req.method === 'POST' ? 'POST' : 'GET',
     ...(req.method === 'POST' ? { body: Buffer.concat(chunks), headers: { 'content-type': req.headers['content-type'] ?? 'application/octet-stream' } } : {}),
@@ -34,6 +45,7 @@ async function answer(token: string, door: Door, req: http.IncomingMessage, res:
   const headers: Record<string, string> = {};
   answered.headers.forEach((v, k) => { headers[k] = v; });
   let body: Buffer = Buffer.from(await answered.arrayBuffer());
+  if (url.pathname === '/index.html') body = Buffer.from(body.toString('utf8').replace('<head>', '<head><script src="yc-phone.js"></script>'));
   const fixed = answered.status === 200 && req.method === 'GET' && !/^\/(asc\/|upload\/|yc-settings|yc-fonts|index\.html$)/.test(url.pathname);
   if (fixed) headers['cache-control'] = 'private, max-age=86400';
   if (/javascript|css|html|json|svg|plain/.test(headers['content-type'] ?? '') && body.length > 2048 && /gzip/.test(String(req.headers['accept-encoding'] ?? ''))) {

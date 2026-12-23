@@ -319,8 +319,20 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if ((s.dirty || s.failed) && !s.saving && !s.requested) requestSave();
     });
   };
-  const flushRef = useRef(flush);
-  flushRef.current = flush;
+  // TRIAL, phone: a half-typed cell is no change yet, so the editor finishes it before the flush judges.
+  const phoneFlush = async (capMs?: number): Promise<FlushResult> => {
+    if (isRemoteMode() && originRef.current && phaseRef.current === 'open') {
+      await new Promise<void>((resolve) => {
+        const done = () => { clearTimeout(cap); journalWaiters.current = journalWaiters.current.filter((w) => w !== done); resolve(); };
+        const cap = setTimeout(done, 1_500);
+        journalWaiters.current.push(done);
+        post({ type: 'yc:office-journal' });
+      });
+    }
+    return flush(capMs);
+  };
+  const flushRef = useRef(phoneFlush);
+  flushRef.current = phoneFlush;
     /** Ask the editor to save now. True only when it handed bytes over for THIS request; marking
    *  dirty makes a save already under way follow up, since its bytes may predate the newest typing. */
   const handOver = async (): Promise<boolean> => {
