@@ -378,10 +378,12 @@ function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, s
   const duplicate = useCallback(function dup(f: OfficeFile) {
     setError(null);
     const failed = (message: string) => setError({ message, retry: () => dup(f) });
-    void (officeBridge()?.duplicate?.(f.path) ?? Promise.resolve(null)).then(
-      (r) => { if (!r) failed("Office couldn't make a copy of this file."); else if (!r.ok) failed(r.message); else onChanged(); },
-      () => failed("Office couldn't make a copy of this file."),
-    );
+    void (async () => {
+      // Main copies what is on disk, so typing not yet autosaved goes there first (as rename does).
+      if (!(await flushOffice(f.path)).ok) { failed("Your latest changes couldn't be saved, so no copy was made."); return; }
+      const r = await officeBridge()?.duplicate?.(f.path);
+      if (!r) failed("Office couldn't make a copy of this file."); else if (!r.ok) failed(r.message); else onChanged();
+    })().catch(() => failed("Office couldn't make a copy of this file."));
   }, [onChanged, setError]);
   const ask = useMemo(() => (canAsk ? (f: OfficeFile) => { askAbout(f); asked.current?.(); } : undefined), [canAsk]);
   return useMemo(() => ({ open: onOpen, rename, duplicate, ask }), [onOpen, rename, duplicate, ask]);

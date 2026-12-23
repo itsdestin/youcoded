@@ -128,3 +128,22 @@ describe('the quit warning for an Office file that will not save', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
+
+describe('Make a copy of a file with unsaved typing', () => {
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])('saves it first (saved: %s), and copies nothing that could be older', async (saved, copies) => {
+    const duplicate = vi.fn(async () => ({ ok: true as const, file: FILE }));
+    withOffice({ status: vi.fn(async () => ({ ...READY, recent: [FILE] })), duplicate } as Partial<OfficeBridge>);
+    let done!: () => void;
+    registerFlush(FILE.path, () => new Promise((r) => { done = () => r(saved ? { ok: true } : { ok: false, message: 'no' }); }));
+    render(<OfficeView />);
+    fireEvent.contextMenu(await screen.findByRole('button', { name: 'plan.docx' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Make a copy/ }));
+    expect(duplicate).not.toHaveBeenCalled();
+    await act(async () => { done(); });
+    expect(duplicate).toHaveBeenCalledTimes(copies);
+    expect(screen.queryByText("Your latest changes couldn't be saved, so no copy was made.") === null).toBe(saved);
+  });
+});
