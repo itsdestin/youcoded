@@ -33,6 +33,8 @@ export function usePageAssistant(page: PageSummary | null) {
   const [chats, setChats] = useState<PageAssistantChat[]>([]);
   // A slow start for page A must not land on page B: every async step checks it is still the same request.
   const epoch = useRef(0);
+  /** The request now starting a chat, so a second open() does not start another. */
+  const starting = useRef<{ page: string; epoch: number } | null>(null);
 
   // WHY during the render, not in an effect: PageHost opens the chat from an effect in the same commit, and it must
   // not read the last page's chat as this one's (that left the next page on "Starting the chat" for good).
@@ -46,6 +48,10 @@ export function usePageAssistant(page: PageSummary | null) {
     setChats([]);
   }
   useEffect(() => { epoch.current += 1; }, [pageId]);
+  const pageRef = useRef(pageId);
+  pageRef.current = pageId;
+  /** The request whose chat list is on its way, so a second press does not start a second chat. */
+  const listing = useRef(-1);
 
   const show = useCallback((id: string) => {
     if (pageId) shownChat.set(pageId, id);
@@ -59,13 +65,14 @@ export function usePageAssistant(page: PageSummary | null) {
   const refreshChats = useCallback(async (): Promise<PageAssistantChat[]> => {
     if (!pageId) return [];
     const list = (await bridge()?.assistantChats?.(pageId).catch(() => [])) ?? []; // benign: no chat list shows the empty state
-    setChats(list);
+    if (pageRef.current === pageId) setChats(list);
     return list;
   }, [pageId]);
 
   const startNew = useCallback(async () => {
     if (!pageId) return;
     const mine = ++epoch.current;
+    starting.current = { page: pageId, epoch: mine };
     setStatus('starting');
     setError(null);
     try {
@@ -97,6 +104,7 @@ export function usePageAssistant(page: PageSummary | null) {
   const resume = useCallback(async (chat: PageAssistantChat) => {
     if (!pageId || !chat.conversationId) return;
     const mine = ++epoch.current;
+    starting.current = { page: pageId, epoch: mine };
     setStatus('starting');
     setError(null);
     let held = false;
@@ -130,7 +138,9 @@ export function usePageAssistant(page: PageSummary | null) {
     if (chat.live && chat.sessionId) { epoch.current += 1; show(chat.sessionId); return; }
     // AGY-SILENT-DEFAULT: only the built-in assistant needs a model asked for before reopening.
     if (chat.provider !== 'native') { await resume(chat); return; }
+    const mine = epoch.current;
     const rows = await window.claude.session.browse().catch(() => []) as Array<{ sessionId: string; projectSlug?: string; projectPath?: string; provider?: string }>; // benign: no conversation list means nothing to match; a new chat is started instead
+    if (mine !== epoch.current) return;
     const row = rows.find((r) => r.sessionId === chat.conversationId);
     if (row?.projectSlug && row.projectPath) {
       window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: {
@@ -141,16 +151,23 @@ export function usePageAssistant(page: PageSummary | null) {
 
   /** Open the page's chat: the one still running, else its last saved Claude Code or Antigravity one, else a new one. */
   const open = useCallback(async () => {
-    if (!pageId || status === 'starting') return;
-    if (sessionId && status === 'ready') return;
+    // Read from the page's own record, not this render's state: just after a page switch that is still the last page's.
+    if (!pageId || shownChat.has(pageId)) return;
+    if (status === 'starting' && starting.current?.page === pageId && starting.current.epoch === epoch.current) return;
+    const mine = epoch.current;
+    if (listing.current === mine) return;
+    listing.current = mine;
     const list = await refreshChats();
+    // The page was left (or another chat asked for) while the list was on its way.
+    if (mine !== epoch.current) return;
+    listing.current = -1;
     const live = list.find((c) => c.live && c.sessionId);
     if (live?.sessionId) { show(live.sessionId); return; }
     const last = list[0];
     // AGY-SILENT-DEFAULT: as above.
     if (last?.conversationId && last.provider !== 'native') { await resume(last); return; }
     await startNew();
-  }, [pageId, status, sessionId, refreshChats, show, resume, startNew]);
+  }, [pageId, status, refreshChats, show, resume, startNew]);
 
   /** The chat shown was closed (its tab, or it ended): the next open finds the page's chats again. */
   const forget = useCallback((id: string) => {

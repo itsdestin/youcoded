@@ -14,6 +14,7 @@ import type { AutomationSummary } from '../../../shared/automation-types';
 import { AnchorTip, Button, Callout, Chip, EmptyState, ErrorState, LoadingState, Pill, Toggle, Tooltip } from '../ui';
 import { ChipRow } from '../marketplace/FactChips';
 import { ScreenMark } from '../../shoot-mode';
+import { announceFailed } from '../../utils/announce';
 import { automationsBridge, handToBuilder, publishAutomations, refreshAutomations, useAutomations, useBuilderDraft } from './use-automations';
 import { OUTCOME, scheduleWords } from './automation-words';
 import { AutomationDetails, JobGlyph, blankAutomation, type DetailsTab } from './AutomationDetails';
@@ -126,7 +127,8 @@ const AutomationCard = React.memo(function AutomationCard({ job, onOpen }: { job
   const last = job.lastRun;
   const setEnabled = async (on: boolean) => {
     const b = automationsBridge();
-    if (b) publishAutomations(await b.setEnabled(job.id, on));
+    try { if (b) publishAutomations(await b.setEnabled(job.id, on)); }
+    catch (e) { announceFailed(on ? 'turn on the automation' : 'pause the automation', e); }
   };
   return (
     <div

@@ -245,18 +245,19 @@ export class UsageService {
     const hourKeys = hourStarts.map(String);
     const dayKeys = dayStarts.map(dayKey);
 
-    const used = new Set<string>();
-    for (const data of [turns, claude]) {
-      for (const k of hourKeys) Object.keys(data.hours[k] ?? {}).forEach((m) => used.add(m));
-      for (const k of dayKeys) Object.keys(data.days[k] ?? {}).forEach((m) => used.add(m));
-    }
+    // Copied before the names are looked up: counting goes on meanwhile, and a model that arrives then has none.
+    const copy = (keys: string[], field: 'hours' | 'days') =>
+      keys.map((k) => [turns, claude].map((d): Record<string, UsageCounts> => ({ ...d[field][k] })));
+    const hourMaps = copy(hourKeys, 'hours');
+    const dayMaps = copy(dayKeys, 'days');
+    const used = new Set([...hourMaps, ...dayMaps].flat().flatMap((m) => Object.keys(m)));
     const about = await this.describe(used);
 
-    const entries = (maps: Array<Record<string, UsageCounts> | undefined>): UsageEntry[] => {
+    const entries = (maps: Array<Record<string, UsageCounts>>): UsageEntry[] => {
       // Two ids of one model (dated and undated) are one row.
       const rows = new Map<string, UsageEntry>();
       for (const map of maps) {
-        for (const [key, c] of Object.entries(map ?? {})) {
+        for (const [key, c] of Object.entries(map)) {
           const { provider } = parseBucketKey(key);
           const { label, pricing } = about.get(key)!;
           const estimate = PLAN_VENDOR[provider] && pricing
@@ -276,8 +277,8 @@ export class UsageService {
       return [...rows.values()];
     };
 
-    const hours: UsageSlot[] = hourStarts.map((start, i) => ({ start, entries: entries([turns.hours[hourKeys[i]], claude.hours[hourKeys[i]]]) }));
-    const days: UsageSlot[] = dayStarts.map((start, i) => ({ start, entries: entries([turns.days[dayKeys[i]], claude.days[dayKeys[i]]]) }));
+    const hours: UsageSlot[] = hourStarts.map((start, i) => ({ start, entries: entries(hourMaps[i]) }));
+    const days: UsageSlot[] = dayStarts.map((start, i) => ({ start, entries: entries(dayMaps[i]) }));
     return { since: turns.since, hours, days, limits: this.limitSeries(turns), ...(scanned ? {} : { stillReading: true }) };
   }
 

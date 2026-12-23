@@ -87,7 +87,7 @@ export function flushRecoveryDrafts(): void {
     try {
       const store = storeFor(key);
       const record = JSON.stringify({ v: 1, at: Date.now(), draft });
-      if (record.length > MAX_CHARS) continue;
+      if (record.length > MAX_CHARS) continue; // stays pending, as does a refused write: readers must not get an older copy
       const older: Array<{ key: string; at: number; size: number }> = [];
       for (let i = 0; i < store.length; i++) {
         const k = store.key(i);
@@ -104,7 +104,7 @@ export function flushRecoveryDrafts(): void {
         size -= removed.size;
       }
       store.setItem(key, record);
+      pending.delete(key);
     } catch { /* quota/private mode: keep the existing in-memory editor behavior */ }
   }
-  pending.clear();
 }

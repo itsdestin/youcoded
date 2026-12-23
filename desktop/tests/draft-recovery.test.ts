@@ -110,4 +110,16 @@ describe('flush does not re-parse the other stored drafts', () => {
     expect(storedAt('not json')).toBe(0);
     expect(storedAt('')).toBe(0);
   });
+
+  it('a draft that could not be saved stays readable, not the older copy left in storage', () => {
+    writeRecoveryDraft('composer:full', { text: 'older' });
+    flushRecoveryDrafts();
+    const set = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    writeRecoveryDraft('composer:full', { text: 'newer' });
+    flushRecoveryDrafts();
+    expect(readRecoveryDraft('composer:full')?.text).toBe('newer');
+    set.mockRestore();
+    clearRecoveryDraft('composer:full');
+    expect(readRecoveryDraft('composer:full')).toBeNull();
+  });
 });

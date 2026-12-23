@@ -46,8 +46,9 @@ interface PageChatPaneProps {
   /** Hides the pane; the chat keeps its place and carries on (Destin: an X "reads as end chat permanently"). */
   onHide: () => void;
   /** Put back as one step (PageHost): the open page's waiting save is written and its saves stop before the
-   *  version's files are written; afterwards the page is loaded afresh when something was put back. */
-  beforePutBack?: () => Promise<void>;
+   *  version's files are written; afterwards the page is loaded afresh when something was put back. Answers
+   *  false when changes are still unsaved, and then nothing is put back. */
+  beforePutBack?: () => Promise<boolean | void>;
   afterPutBack?: (changed: boolean) => void;
   /** This chat's permission mode and the press that moves to the next one: the status bar's own chip, for this
    *  chat (Destin, 2026-11-10 review deck). Absent while there is no chat, or where the app cannot tell. */
@@ -191,7 +192,7 @@ const CHANGE_WORDS: Record<NonNullable<PageVersion['change']>, string> = {
  *  (Destin, Undo round K-which: "it should just work like any other typical version history menu and let me resume
  *  from any of the checkpoints"): putting one back first saves what is there, so the page you had stays in the list.
  *  Versions that equal the page as it is now are left out: putting one back would change nothing. */
-function PageVersionsList({ page, onClose, beforePutBack, afterPutBack }: { page: PageSummary; onClose: () => void; beforePutBack?: () => Promise<void>; afterPutBack?: (changed: boolean) => void }) {
+function PageVersionsList({ page, onClose, beforePutBack, afterPutBack }: { page: PageSummary; onClose: () => void; beforePutBack?: () => Promise<boolean | void>; afterPutBack?: (changed: boolean) => void }) {
   // WHY on the app's Escape stack: it sits over the chat, so one Esc closes the list and leaves the chat open
   // (shoot's Escape check caught the list and the whole page closing together).
   useEscClose(true, onClose);
@@ -206,7 +207,13 @@ function PageVersionsList({ page, onClose, beforePutBack, afterPutBack }: { page
   useEffect(() => { void load(); }, [load]);
   const putBack = async (at: number) => {
     setBusy(at);
-    await beforePutBack?.();
+    // WHY stop: an unsaved change is in no version, and its retry would later overwrite what was just put back.
+    if (await beforePutBack?.() === false) {
+      afterPutBack?.(false);
+      setBusy(null);
+      setState({ kind: 'failed', message: 'Your latest changes are not saved yet, so nothing was put back.' });
+      return;
+    }
     const r = await pagesBridge()?.restoreVersion?.(page.id, at).catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : String(e) }));
     // WHY always called, even on failure: it lets the page save again.
     afterPutBack?.(!!r?.ok);

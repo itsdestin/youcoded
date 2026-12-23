@@ -14,6 +14,7 @@ import { onePaneLayout } from '../../device';
 import { isWorkbenchDocument, isWorkbenchMode, workbenchPageChat, workbenchScreenFrame } from '../../workbench-mode';
 import { ChatIcon } from '../Icons';
 import { PageChatPane } from './PageChatPane';
+import { blockedWords, PageBlockedNotice, useNoticeHeight } from './page-blocked';
 import type { PermissionMode } from '../../../shared/types';
 import type { NativePermissionMode } from '../../../shared/permission-types';
 import { usePageAssistant } from './use-page-assistant';
@@ -64,7 +65,7 @@ import {
   PAGE_DATA_MESSAGE, PAGE_DATA_SET_MESSAGE, PAGE_ESC_MESSAGE, PAGE_FETCH_MESSAGE, PAGE_FETCH_RESULT_MESSAGE,
   PAGE_CHATS_MESSAGE, PAGE_CHATS_RESULT_MESSAGE, PAGE_PROGRAM_MESSAGE, PAGE_PROGRAM_RESULT_MESSAGE,
   PAGE_PLAID_MESSAGE, PAGE_PLAID_RESULT_MESSAGE, PAGE_FILES_MESSAGE, PAGE_FILES_RESULT_MESSAGE,
-  PAGE_OPEN_MESSAGE, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
+  PAGE_OPEN_MESSAGE, PAGE_BLOCKED_MESSAGE, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { pagesBridge } from './pages-bridge';
@@ -289,11 +290,21 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   }, [openPageMissing, dispatch]);
 
   const [load, setLoad] = useState<Load>({ state: 'loading' });
+  /** The words for a pop-up or download the open page just had dropped. */
+  const [blocked, setBlocked] = useState<string | null>(null);
   // Session-local; not persisted.
   const [railCollapsed, setRailCollapsed] = useState(false);
   // The page's assistant (pages-finish step 3 design): closed until its round button opens it; the
   // workbench can open it on load for a picture (workbenchPageChat).
-  const [chatOpen, setChatOpen] = useState(() => workbenchPageChat().openOnLoad);
+  // WHY per page: a chat opened on one page must not open, and start a conversation, on the next one gone to.
+  const [chatOpenBy, setChatOpenBy] = useState<Record<string, boolean>>({});
+  const chatOpen = chatOpenBy[pageId ?? ''] ?? workbenchPageChat().openOnLoad;
+  const chatPageRef = useRef(pageId);
+  chatPageRef.current = pageId;
+  const setChatOpen = useCallback((next: boolean) => {
+    const page = chatPageRef.current ?? '';
+    setChatOpenBy((by) => ({ ...by, [page]: next }));
+  }, []);
   // Only a confirmed first run (not loading or error) replaces the list. Office does not count.
   const emptyPages = pageId === null && load.state === 'idle' && loaded && !failed && ownPages.length === 0;
   const asideShown = open && !pageFocus && (!emptyPages || pages.some((p) => p.home.kind === 'builtin'));
@@ -319,7 +330,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [reloadTick, setReloadTick] = useState(0);
   const beforePutBack = useCallback(async () => {
     putBackPageRef.current = pageId;
-    if (pageId !== null) await savePageNow(pageId);
+    if (pageId === null) return true;
+    await savePageNow(pageId);
+    return !unsavedPageData(pageId);
   }, [pageId]);
   const afterPutBack = useCallback((changed: boolean) => {
     putBackPageRef.current = null;
@@ -351,6 +364,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     void refreshPages();
     if (pageId === null || pageId === OFFICE_PAGE_ID || pageId === AUTOMATIONS_PAGE_ID) { setLoad({ state: 'idle' }); return; }
     let cancelled = false;
+    setBlocked(null);
     setLoad({ state: 'loading' });
     const bridge = pagesBridge();
     if (!bridge) {
@@ -393,6 +407,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       }
       if (d.type === PAGE_ESC_MESSAGE) { dismissTop(); return; }
       if (d.type === PAGE_OPEN_MESSAGE) { requestOpenRef.current(d.url); return; }
+      if (d.type === PAGE_BLOCKED_MESSAGE) {
+        const { kind, text } = d as { kind?: unknown; text?: unknown };
+        setBlocked(blockedWords(kind, text));
+        return;
+      }
       if (d.type === PAGE_SESSION_START_MESSAGE) {
         // Checked HERE, not trusted from the bootstrap (page code can post this itself): needs an
         // approved `session` line and a sane message.
@@ -630,7 +649,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const chatInfo = chatSession ?? assistant.chats.find((c) => c.sessionId === chatSessionId);
   // Edit in chat (Page settings, the library): the page opens with its assistant open.
   const pageChatAsk = useArtifactSelector((s) => s.pageChatAsk);
-  useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk]);
+  useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk, setChatOpen]);
   const { forget: forgetAssistant } = assistant;
   // Keep my changes (pages sharing slice 5): "Update and keep my changes" opens this page's chat with the assistant's opening message
   // WAITING in the message box (never sent for the person), and Keep this version / Put back wait above the box.
@@ -643,7 +662,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
   const [keepMessage, setKeepMessage] = useState<{ pageId: string; text: string } | null>(null);
   const [draftTick, setDraftTick] = useState(0);
-  const onKeepChanges = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
+  const onKeepChanges = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpenBy((by) => ({ ...by, [summary.id]: true })); };
   useEffect(() => {
     // Only into that page's own chat: the update can finish after another page is shown.
     if (!keepMessage || !chatSessionId || keepMessage.pageId !== pageId) return;
@@ -653,7 +672,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const bannerShown = usePageBannerShown(summary?.id ?? null);
   // WHY the room: the banner sits across the top of the page's pane; one line on a computer, more on a phone where its words wrap.
   const bannerInset = bannerShown && load.state === 'ready' && !awaitingApproval ? (phoneLayout ? 84 : 52) : 0;
-  const frameInset = bannerInset + (saveProblem ? noticeHeight : 0);
+  // A save that failed outranks a dropped pop-up; either one takes room above the page instead of covering it.
+  const blockedShown = !saveProblem && load.state === 'ready' ? blocked : null;
+  const frameInset = bannerInset + (saveProblem || blockedShown ? noticeHeight : 0);
   // WHY a ref and only [chatOpen, page] as triggers: `open` changes with the chat's status, and re-running on that
   // would retry a failed start by itself, over and over; a failure waits for Try again.
   const openAssistantRef = useRef(assistant.open);
@@ -662,13 +683,14 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   useEffect(() => { if (chatOpen && assistantPageId && !isWorkbenchMode()) void openAssistantRef.current(); }, [chatOpen, assistantPageId]);
   // The chat was closed in the main window (its tab) or ended: let it go, so the next open finds the page's
   // chats again. WHY "seen, then gone": a new chat reaches this list a moment after it starts.
-  const seenChat = useRef<string | null>(null);
+  // Every chat seen, not only the last: one page's chat can be closed while another page is on screen.
+  const seenChats = useRef(new Set<string>());
   useEffect(() => {
     const id = assistant.sessionId;
     if (!id || !sessions) return;
-    if (sessions.some((s) => s.id === id)) { seenChat.current = id; return; }
-    if (seenChat.current === id) { seenChat.current = null; forgetAssistant(id); setChatOpen(false); }
-  }, [sessions, assistant.sessionId, forgetAssistant]);
+    if (sessions.some((s) => s.id === id)) { seenChats.current.add(id); return; }
+    if (seenChats.current.delete(id)) { forgetAssistant(id); setChatOpen(false); }
+  }, [sessions, assistant.sessionId, forgetAssistant, setChatOpen]);
   // Closing a page stops its approved program.
   const runsPrograms = open && load.state === 'ready' && !awaitingApproval && !!loadedPage?.connections?.some((c) => c.kind === 'program' && c.approved);
   const programFrame = load.state === 'ready' ? load.doc : null;
@@ -876,6 +898,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           )}
           {open && <>
           {saveProblem && <PageSaveNotice problem={saveProblem} top={bannerInset} onDiscard={discardSave} onHeight={setNoticeHeight} />}
+          {blockedShown && <PageBlockedNotice words={blockedShown} top={bannerInset} onHeight={setNoticeHeight} onDismiss={() => setBlocked(null)} />}
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && !listOnTop && <ScreenMark name="pages" />}
           {load.state === 'ready' && pageId && <ScreenMark name={`pages/${pageFocus ? 'focus' : 'page'}/${pageId}`} />}
           {load.state === 'idle' && !loaded && <LoadingState what="pages" />}
@@ -1004,15 +1027,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
 function PageSaveNotice({ problem, top, onDiscard, onHeight }: { problem: SaveProblem; top: number; onDiscard: (pageId: string) => void; onHeight: (px: number) => void }) {
   const text = `Latest changes to “${problem.name}” are not saved. ${problem.message}`;
   const copy = { label: 'Copy unsaved data', onClick: () => copyUnsavedPageData(problem.pageId) };
-  // The words wrap differently on every width, so the room it needs is measured.
-  const boxRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = boxRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => onHeight(el.offsetHeight));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [onHeight]);
+  const boxRef = useNoticeHeight(onHeight);
   return (
     <div ref={boxRef} className="absolute inset-x-0 z-10 p-3" style={{ top }}>
       {/* Solid behind the see-through tint: it can still lie over a built-in screen. */}

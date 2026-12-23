@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button, CARD_LEVEL_2, ProgressBar, Callout, ErrorState, AnchorTip, Dialog, Pill } from './ui';
 import type { DownloadProgress, InstalledLocalModel } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
+import { announceFailed } from '../utils/announce';
 import { stripSplitSuffix } from '../../shared/gguf-split';
 import { useScreenOpen } from '../shoot-mode';
 import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
@@ -198,7 +199,7 @@ export function LocalModelRow({
               )}
               {live ? (
                 // "Pause" because every byte is kept; no Delete, which looks alike but loses them.
-                <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(live.downloadId)}>
+                <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(live.downloadId).catch((e) => announceFailed('pause the download', e))}>
                   Pause
                 </Button>
               ) : (

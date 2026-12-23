@@ -136,6 +136,7 @@ import { MarketplaceProvider } from './state/marketplace-context';
 import ThemeShareSheet from './components/ThemeShareSheet';
 import ShareSheet from './components/ShareSheet';
 import { PageCreateDialog, usePageCreate, THEME_NEW_CHAT } from './components/pages/PageCreateDialog';
+import { takeExitChoice } from './state/declined-exit';
 import { setGlobalShortcutsBlocked } from './utils/shortcut-gate';
 
 import type { SkillEntry, PermissionMode, CommandEntry, SessionProvider, PastSession } from '../shared/types';
@@ -765,7 +766,9 @@ function AppInner() {
       forgetAgySide(id); // WHY: a resumed Antigravity chat reuses this id and must not show this one's commands/mode/usage
       // A chat that crashed or could not start stays, to say so and offer a way back. A shell tab's code is only its last
       // command's, and a chat the person is closing just goes. A refused reopening goes too: its past chat takes over.
-      const crashed = exitCode !== 0 && !refused ? registry.get().sessions.find((s) => s.id === id) : undefined;
+      // So does one whose person chose "No, exit".
+      const declined = takeExitChoice(id);
+      const crashed = exitCode !== 0 && !refused && !declined ? registry.get().sessions.find((s) => s.id === id) : undefined;
       if (crashed && crashed.provider !== 'shell' && !isPending(`close:${id}`)) {
         const messages = chatStore.getState().get(id)?.timeline ?? [];
         const talked = !!crashed.resumeSessionId || messages.some((e) => e.kind === 'user');
@@ -2422,6 +2425,15 @@ function AppInner() {
                 and --top-chrome-height is published. */}
             <div className="chrome-glass chrome-glass--bare" />
             <div aria-hidden className="chrome-outline chrome-outline--bare" />
+            {/* A page's chat never takes the screen, so it can be the only chat open. Its cards (folder trust) are
+                answered against its terminal, so those are mounted here too, unseen. */}
+            <div aria-hidden className="absolute inset-0 invisible pointer-events-none">
+              {sessions.map((s) => (
+                <ErrorBoundary key={s.id} name="Terminal">
+                  <SessionTerminal sessionId={s.id} provider={s.provider} visible={false} />
+                </ErrorBoundary>
+              ))}
+            </div>
             <div ref={headerRef} className="chrome-wrapper bg-canvas">
               <BareHeaderBar
                 settingsOpen={settingsOpen}
@@ -2600,7 +2612,8 @@ function AppInner() {
         load={screensReady || artifactState.projectViewOpen}
         // Project view homes to the focused conversation's folder on every open.
         activeSessionCwd={currentSession?.cwd}
-        onNewConversation={(cwd) => { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); createSession(cwd, false); }}
+        // The same form as every other new chat, on this project: never a model nobody chose.
+        onNewConversation={(cwd) => setPageCreate({ title: 'Start a conversation', subtitle: 'Pick which model to talk to.', initialInput: '', cwd })}
         // Project View closes first, as it always has, so whatever the resume
         // shows (the chat, a take-over prompt) is not under it.
         onResumeConversation={(...args) => { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); return handleResumeSession(...args); }}

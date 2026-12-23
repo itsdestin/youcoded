@@ -141,13 +141,14 @@ function adopt(old: string, dest: string, isInstalled: (name: string) => boolean
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     const src = path.join(from, entry.name);
     const target = path.join(to, entry.name);
-    if (isDir(target)) {
-      if (downloaded || fs.statSync(src).mtimeMs <= fs.statSync(target).mtimeMs) continue;
-      keepCopySync(target, entry.name);
-    } else if (downloaded && !isInstalled(entry.name)) continue;
+    const here = isDir(target);
+    if (here && (downloaded || fs.statSync(src).mtimeMs <= fs.statSync(target).mtimeMs)) continue;
+    if (!here && downloaded && !isInstalled(entry.name)) continue;
     const partial = path.join(to, `.partial-${entry.name}`);
     fs.rmSync(partial, { recursive: true, force: true });
     copyTreeSync(src, partial);
+    // Set aside only once the newer copy is whole, so a full disk leaves the plugin that was there.
+    if (here) keepCopySync(target, entry.name);
     fs.renameSync(partial, target);
     taken.push(entry.name);
   }
