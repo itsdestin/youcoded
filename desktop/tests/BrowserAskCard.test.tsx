@@ -73,6 +73,7 @@ describe('Browser ask card', () => {
     for (const [name, answer] of [['Always allow', 'allow_always'], ['Yes', 'allow_chat'], ['No', 'no']] as const) {
       const b = show(site);
       fireEvent.click(screen.getByRole('button', { name }));
+      if (name === 'No') fireEvent.click(screen.getByRole('button', { name: 'Say no' }));
       await waitFor(() => expect(b.bridge.answer).toHaveBeenLastCalledWith('s1', 'p1', answer));
       cleanup();
     }
@@ -103,6 +104,7 @@ describe('Browser ask card', () => {
     for (const [name, answer] of [['Always allow', 'allow_always'], ['Yes', 'once'], ['No', 'no']] as const) {
       const b = show(form);
       fireEvent.click(screen.getByRole('button', { name }));
+      if (name === 'No') fireEvent.click(screen.getByRole('button', { name: 'Say no' }));
       await waitFor(() => expect(b.bridge.answer).toHaveBeenLastCalledWith('s1', 'p7', answer));
       cleanup();
     }

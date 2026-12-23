@@ -13,7 +13,7 @@ import { usePermissionRespond, UnconfirmedNote } from '../tool-card/use-permissi
 import { useMediaFile } from './media-file';
 import { costText, formatUsd, limitSentence, limitText, LIMIT_LABEL, makerName, makerOptionLabel, NO_HIGHER_LIMIT, noticeText } from './media-copy';
 
-type Decision = { decision?: { behavior?: string }; allowForChat?: boolean };
+type Decision = { decision?: { behavior?: string; note?: string }; allowForChat?: boolean };
 
 const CHATGPT_URL = 'https://chatgpt.com';
 
@@ -43,7 +43,7 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
   const custom = useMemo(() => ({
     answer: (d: Decision): Promise<boolean> => {
       const deny = d?.decision?.behavior === 'deny';
-      if (deny) return send({ askId: ask.id, choice: 'decline' });
+      if (deny) return send({ askId: ask.id, choice: 'decline', ...(d.decision?.note ? { note: d.decision.note } : {}) });
       if (ask.kind === 'limit') {
         // The button is off with nothing picked; this is a backstop, never a silent decline.
         return newLimit === undefined ? Promise.resolve(false) : send({ askId: ask.id, choice: 'approve', newLimit });
@@ -71,7 +71,7 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
         !!ask.edit && { name: 'Changing', value: <EditThumb sessionId={sessionId} edit={ask.edit} /> },
         // A picture from outside the project is about to leave this computer: show where it lives.
         outside && !!ask.edit?.folder && { name: 'From', value: `Outside this project: ${ask.edit.folder}` },
-        makers.length > 1 ? { name: 'Made by', value: <Select size="sm" options={makers.map((m) => ({ value: m.id, label: makerOptionLabel(m) }))} value={makerId} onChange={setMakerId} aria-label="Who makes it" /> }
+        makers.length > 1 ? { name: 'Made by', value: <Select plain options={makers.map((m) => ({ value: m.id, label: makerOptionLabel(m), chosen: makerName(m) }))} value={makerId} onChange={setMakerId} menuClassName="min-w-64" aria-label="Who makes it" /> }
           : !!maker && { name: 'Made by', value: makerName(maker) },
         !!maker && { name: 'Cost', value: costText(maker) },
         // No Allow for this chat on an outside picture: main asks for every such file anyway.
@@ -85,7 +85,7 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
           // Money is never spent by a stray key.
           noKeyboard suppressAlwaysAllow
           custom={limit ? { ...custom, no: 'Stop', yes: 'Raise limit and continue', yesDisabled: options.length === 0 }
-            : { ...custom, ...(outside ? {} : { chat: 'Allow for this chat' }) }}
+            : { ...custom, note: true, ...(outside ? {} : { chat: 'Allow for this chat' }) }}
         />
       </ApprovalGroup>
     );

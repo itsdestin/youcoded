@@ -42,7 +42,7 @@ describe('grant width — what the card sends', () => {
     openConfirm();
     expect(respondToPermission).not.toHaveBeenCalled();
     const kinds = screen.getAllByRole('menuitem');
-    expect(kinds[0].textContent).toMatch(/^This exact command/);
+    expect(kinds[0].textContent).toMatch(/^Always, this command/);
     fireEvent.click(kinds[0]);
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
     expect(respondToPermission.mock.calls[0][1]).toMatchObject({ grantScope: 'exact' });
@@ -51,7 +51,7 @@ describe('grant width — what the card sends', () => {
   it('sends grantScope "wide" when the wider option is picked', async () => {
     renderAsk('npm run build');
     openConfirm();
-    fireEvent.click(screen.getByText('Any npm run command'));
+    fireEvent.click(screen.getByText('Always, any npm run command'));
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
     expect(respondToPermission.mock.calls[0][1]).toMatchObject({ grantScope: 'wide' });
   });
@@ -98,10 +98,10 @@ describe('grant width — what the card shows', () => {
     expect(screen.getByText(/deleting or force-pushing the branch/)).toBeTruthy();
   });
 
-  it('states what an ordinary grant will not cover', () => {
+  it('shows under each kind the words it will remember', () => {
     renderAsk('npm run build');
     openConfirm();
-    expect(screen.getAllByText(/chained onto another one/).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Always, this commandnpm run build', 'Always, any npm run commandnpm run …']);
   });
 
   it('does not warn about deleting files on a command that is not deny-listed', () => {
@@ -197,7 +197,7 @@ describe('grant width — surfaces that must not change', () => {
 
 // Card #66(k): under PowerShell a saved "this website only" rule never applies, so the card must not offer it.
 describe('a download when commands run through PowerShell', () => {
-  const site = 'Always allow downloads from example.com only';
+  const site = 'Always, downloads from example.com only';
   it('offers the website choice elsewhere', () => {
     renderAsk('curl -o a.zip https://example.com/a.zip', { chainsHonoured: true });
     openConfirm();

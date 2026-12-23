@@ -381,6 +381,11 @@ export function createFileMocks(ctx: MockContext) {
       const abs = filePath.startsWith('/') ? filePath : `${root}/${filePath.replace(/^\.\//, '')}`;
       const rows = filesIn(projectRoot);
       const hit = rows.find((r) => (r.kind === 'internal' ? `${root}/${r.path}` : r.absolutePath) === abs);
+      // The file the edit requests change, so their lines get their real numbers.
+      if (!hit && abs === `${root}/src/components/Header.tsx`) {
+        return { ok: true, artifact: { id: 'edit-ask-header', path: 'src/components/Header.tsx', kind: 'internal',
+          lastModified: new Date().toISOString(), status: 'active', versions: [], comments: [], tags: [] } };
+      }
       if (hit) return { ok: true, artifact: hit };
       // A pretend file beside a fixture row; the real host answers outside-project and the renderer records
       // it, but with no recorder here the record is answered directly.

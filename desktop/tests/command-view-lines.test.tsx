@@ -41,7 +41,7 @@ const COMMANDS = [
   'sleep 5 & rm x',
   'npm run \\\n  build && ls',
   'echo `ls; pwd` && ls',
-  'echo ${x#y} && ls',
+  'echo $' + '{x#y} && ls',
   'echo "never closed && rm x',
   "echo $'it\\'s; x' && rm y",
   'find . -exec rm {} \\; && ls',

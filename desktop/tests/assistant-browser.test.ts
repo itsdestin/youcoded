@@ -840,6 +840,19 @@ describe('browser call lifecycle', () => {
   });
 });
 
+describe('a No with a note', () => {
+  it('keeps what the person wrote for the step that was waiting, once', async () => {
+    const service = lifecycleService();
+    try {
+      const waiting = service.ask('s', { kind: 'final', message: 'Buy?' }, { timeoutMs: 1000 });
+      service.answerPrompt('s', service.openPrompt('s')!.id, 'no', 'Find a cheaper one');
+      expect(await waiting).toBe('no');
+      expect(service.takeNoNote('s')).toBe('Find a cheaper one');
+      expect(service.takeNoNote('s')).toBeUndefined();
+    } finally { await service.dispose(); }
+  });
+});
+
 describe('completed browser handoffs', () => {
   it.each(['done', 'cant'] as const)('consumes a late %s answer only once and only for its message', async (answer) => {
     vi.useFakeTimers(); const service = lifecycleService();

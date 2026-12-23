@@ -408,6 +408,7 @@ export const SAMPLE_SVG =
   '</svg>';
 
 export const CONTENT: Record<string, string> = {
+  'edit-ask-header': "import { Link } from './Link';\n\nconst links = ['Recipes', 'Shopping', 'About'];\n\ninterface Props {\n  user: string;\n}\n\nexport function Header({ user }: Props) {\n  return (\n    <header className=\"top\">\n      <h1>Home</h1>\n    </header>\n  );\n}\n",
   // SVG renders as an image but is editable, so its text is fetched too; without an entry here the viewer
   // says the file is gone.
   'a-sent-diagram': SAMPLE_SVG,

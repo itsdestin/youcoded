@@ -56,6 +56,8 @@ export function UnifiedDiff({
   structuredPatch,
   fill,
   placeUnknown = false,
+  bare = false,
+  drawText,
 }: {
   oldStr: string;
   newStr: string;
@@ -65,6 +67,10 @@ export function UnifiedDiff({
   fill?: boolean;
   /** Where in the file these lines sit is not known: no line numbers, which would be made up. */
   placeUnknown?: boolean;
+  /** The host already draws the box: no frame, and the row tint alone marks a change. */
+  bare?: boolean;
+  /** Colours a line's text; every character must stay. */
+  drawText?: (text: string) => React.ReactNode;
 }) {
   // Only small comparisons run here; large ones run off-thread, even while collapsed.
   const background = !(structuredPatch && structuredPatch.length > 0) && !canDiffInline(oldStr, newStr);
@@ -123,7 +129,7 @@ export function UnifiedDiff({
 
   return (
     <>
-      <div className={DIFF_FRAME}>
+      <div className={bare ? undefined : DIFF_FRAME}>
       <div
         ref={boxRef}
         // Only the expanded box scrolls; collapsed and fill draw exactly what fits.
@@ -132,8 +138,9 @@ export function UnifiedDiff({
         {drawn.map((row, idx) => {
           const showSeparator = hunkBoundaries.has(idx);
           const lineNum = placeUnknown ? '' : row.kind === 'del' ? String(row.oldN) : String(row.newN);
-          const rowClass =
-            row.kind === 'del'
+          const rowClass = bare
+            ? row.kind === 'del' ? 'ask-diff-del' : row.kind === 'add' ? 'ask-diff-add' : ''
+            : row.kind === 'del'
               ? 'bg-red-400/10 border-l-[3px] border-red-500'
               : row.kind === 'add'
                 ? 'bg-green-400/10 border-l-[3px] border-green-400'
@@ -157,7 +164,7 @@ export function UnifiedDiff({
                   {lineNum}
                 </span>
                 <span className={`w-4 select-none shrink-0 ${glyphClass}`}>{glyph}</span>
-                <span className={`py-0.5 pr-2 whitespace-pre-wrap [overflow-wrap:anywhere] min-w-0 flex-1 ${textClass}`}>{row.text || ' '}</span>
+                <span className={`py-0.5 pr-2 whitespace-pre-wrap [overflow-wrap:anywhere] min-w-0 flex-1 ${textClass}`}>{row.text ? drawText?.(row.text) ?? row.text : ' '}</span>
               </div>
             </React.Fragment>
           );

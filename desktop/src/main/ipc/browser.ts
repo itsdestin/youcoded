@@ -1,5 +1,6 @@
 // The Browser's channels. They are desktopOnly (bar the card answer): the browser runs on this computer.
 // Frames go only to windows watching that conversation, never broadcast; state changes go to every window.
+import { cleanNote } from '../../shared/declined-result';
 import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import type { BrowserCapture, BrowserFrame, BrowserInfo, BrowserInputEvent, BrowserSessionState, MyChromeCheck, PromptAnswer } from '../../shared/browser-types';
@@ -161,7 +162,7 @@ export const browserChannels: MainChannelDef[] = [
       if (!ANSWERS.includes(answer)) throw new TypeError('Unknown answer');
       const client = getBrowserClient();
       if (!client.alive) return false;
-      return client.command<boolean>({ cmd: 'answer', sessionId: str(payload.sessionId, 'sessionId'), promptId: str(payload.promptId, 'promptId'), answer });
+      return client.command<boolean>({ cmd: 'answer', sessionId: str(payload.sessionId, 'sessionId'), promptId: str(payload.promptId, 'promptId'), answer, note: cleanNote(payload.note) });
     },
   }),
   defineChannel({

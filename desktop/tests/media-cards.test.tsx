@@ -39,7 +39,7 @@ describe('the money card, drawn from the fact', () => {
     draw(approve);
     expect(screen.getByText('A quiet valley')).toBeInTheDocument();
     expect(screen.getByText('Make this picture?')).toBeInTheDocument();
-    expect(screen.getAllByText('Nano Banana 2.1, from Google · about $0.03').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Nano Banana 2.1, from Google').length).toBeGreaterThan(0);
     expect(screen.getByText('About $0.03, charged to your Google account')).toBeInTheDocument();
     for (const b of ['Yes', 'Allow for this chat', 'No']) expect(screen.getByRole('button', { name: b })).toBeInTheDocument();
     expect(screen.getByText('Up to $5.00 if you allow it for this chat')).toBeInTheDocument();
@@ -57,7 +57,9 @@ describe('the money card, drawn from the fact', () => {
     cleanup(); answer.mockClear();
     draw(approve);
     fireEvent.click(screen.getByRole('button', { name: 'No' }));
-    await waitFor(() => expect(answer).toHaveBeenCalledWith({ askId: 'ma_1', choice: 'decline' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'What to do instead' }), { target: { value: 'Draw it' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Say no' }));
+    await waitFor(() => expect(answer).toHaveBeenCalledWith({ askId: 'ma_1', choice: 'decline', note: 'Draw it' }));
   });
   it('an answer that main says is already taken is not an error (another window answered first)', async () => {
     answer.mockResolvedValue({ ok: false, error: 'no such ask' });
@@ -129,6 +131,7 @@ describe('R1: an answer that did not take must not look dead', () => {
     answer.mockRejectedValueOnce(new Error('socket closed'));
     draw(approve);
     fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Say no' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t confirm your answer/i);
   });
 });
@@ -180,10 +183,10 @@ describe('the limit card', () => {
 describe('R13: the same ask with a new price', () => {
   it('the maker list follows a price update that arrives on the same ask', () => {
     const r = draw(approve);
-    expect(screen.getAllByText('Nano Banana 2.1, from Google · about $0.03').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Nano Banana 2.1, from Google').length).toBeGreaterThan(0);
     const updated = { ...approve, makers: [{ ...makers[0], priceUsd: 0.05 }, makers[1]] };
     r.rerender(<ChatProvider><MediaAskCard sessionId="s1" ask={updated} /></ChatProvider>);
-    expect(screen.getAllByText('Nano Banana 2.1, from Google · about $0.05').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/About \$0\.05/).length).toBeGreaterThan(0);
     expect(screen.getByText(/^About \$0\.05, charged to/)).toBeInTheDocument();
   });
   it('a maker picked by the person stays picked when the prices change', () => {

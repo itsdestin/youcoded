@@ -11,6 +11,8 @@ import { mergeClasses } from './Button';
 export type SelectOption = {
   value: string;
   label: string;
+  /** What the closed control says, where the list needs more to choose by. */
+  chosen?: string;
   disabled?: boolean;
 };
 
@@ -30,6 +32,8 @@ export type SelectProps = {
   escapeHost?: boolean;
   /** On a `bg-inset` card, where the default field fill is invisible: the model picker's fill. */
   onCard?: boolean;
+  /** In a row that is already a surface: the words and the arrow, no box of its own. */
+  plain?: boolean;
 };
 
 export function Select({
@@ -43,6 +47,7 @@ export function Select({
   menuClassName = '',
   escapeHost = false,
   onCard = false,
+  plain = false,
   'aria-label': ariaLabel,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
@@ -213,10 +218,10 @@ export function Select({
         onClick={() => setOpen((v) => !v)}
         onKeyDown={onKeyDown}
         // The caller's classes merge over the trigger's defaults, or `w-full` beats `w-32`.
-        className={fieldClasses(size, mergeClasses(`flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}${onCard ? ' bg-well border-edge' : ''}`, className))}
+        className={plain ? mergeClasses('flex w-fit max-w-full items-center gap-2 text-left text-fg cursor-pointer rounded-sm coarse-hit disabled:opacity-50', className) : fieldClasses(size, mergeClasses(`flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}${onCard ? ' bg-well border-edge' : ''}`, className))}
       >
         <span className={`truncate ${selected ? '' : 'text-fg-muted'}`}>
-          {selected?.label ?? placeholder}
+          {selected?.chosen ?? selected?.label ?? placeholder}
         </span>
         <ChevronDown className="w-3 h-3 shrink-0 text-fg-muted" />
       </button>

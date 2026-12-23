@@ -347,12 +347,17 @@ async function settle(page: Page): Promise<void> {
 }
 
 /** Answer → result wording shared by every ask, so declined and unanswered read differently. */
-function askOutcome(answer: PromptAnswer | 'cancelled' | 'timeout', what: string): RunResult | null {
+function askOutcome(env: RunnerEnv, sid: string, answer: PromptAnswer | 'cancelled' | 'timeout', what: string): RunResult | null {
   // `what` can carry page text, so it goes in the untrusted frame too.
   const framed = (t: string) => err(wrapUntrusted('browser', t));
   if (answer === 'timeout') return framed(`The user didn't answer the request to ${what}. It was NOT done. Don't retry it — ask them in chat. (The Browser's questions show only in the app on the computer, so they may be away from it or using a phone.)`);
   if (answer === 'cancelled') return framed(`The request to ${what} was withdrawn (the browser stopped or the tabs closed). It was NOT done.`);
-  if (answer === 'no') return framed(`The user declined: they don't want you to ${what}. It was NOT done. Don't retry it.`);
+  if (answer === 'no') {
+    const declined = framed(`The user declined: they don't want you to ${what}. It was NOT done. Don't retry it.`);
+    const note = env.service.takeNoNote(sid);
+    // Outside the untrusted frame: these are the person's own words.
+    return note ? { ...declined, text: `${declined.text}\nThe user wrote: ${note}` } : declined;
+  }
   return null;
 }
 
@@ -411,7 +416,7 @@ async function navigate(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'Browser
         message: `The assistant wants to open a page on this computer or your home network (${key}).`,
       }, { timeoutMs: Math.min(ASK_WAIT_MS, remaining(ctx) - 3000), signal: ctx.signal });
       checkpoint(ctx);
-      const out = askOutcome(answer, `open ${key}`);
+      const out = askOutcome(env, sid, answer, `open ${key}`);
       if (out) { if (answer !== 'cancelled') env.policy.refuse(refKey); return out; }
       env.policy.grantLocal(sid, key);
     }
@@ -427,7 +432,7 @@ async function navigate(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'Browser
       message: `The assistant wants to open ${host} in your Chrome, where you're signed in.`,
     }, { timeoutMs: Math.min(ASK_WAIT_MS, remaining(ctx) - 3000), signal: ctx.signal });
     checkpoint(ctx);
-    const out = askOutcome(answer, `open ${host} in their Chrome`);
+    const out = askOutcome(env, sid, answer, `open ${host} in their Chrome`);
     if (out) { if (answer !== 'cancelled') env.policy.refuse(refKey); return out; }
     env.policy.grantNav(sid, host);
     env.policy.grantSite(sid, host);
@@ -517,7 +522,7 @@ async function act(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserAct'>
         message: prefs.useMyChrome ? `Let the assistant submit a form on ${where} in your Chrome, where you're signed in?` : `Let the assistant submit a form on ${where}?`,
       }, { timeoutMs: Math.min(ASK_WAIT_MS, remaining(ctx) - 3000), signal: ctx.signal });
       checkpoint(ctx);
-      const out = askOutcome(answer, `submit a form on ${host}`);
+      const out = askOutcome(env, sid, answer, `submit a form on ${host}`);
       if (out) { if (answer !== 'cancelled') env.policy.refuse(refKey); return out; }
       env.policy.grantSite(sid, host); // sending a form implies the site, for this chat only (as a final step does)
       // WHY its own store: this never adds the site to the click/type list or any list of sites the assistant may visit.
@@ -528,7 +533,7 @@ async function act(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserAct'>
         message: `The assistant wants to ${verb} on ${where}.`,
       }, { timeoutMs: Math.min(ASK_WAIT_MS, remaining(ctx) - 3000), signal: ctx.signal });
       checkpoint(ctx);
-      const out = askOutcome(answer, `${verb} on ${host}`);
+      const out = askOutcome(env, sid, answer, `${verb} on ${host}`);
       if (out) { if (answer !== 'cancelled') env.policy.refuse(refKey); return out; }
       env.policy.grantSite(sid, host); // allowing a final step implies the site
     } else if (!env.policy.siteGranted(sid, host) && !(prefs.alwaysAllowedSites.includes(host) && !prefs.useMyChrome)) {
@@ -539,7 +544,7 @@ async function act(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserAct'>
           : `Let the assistant click and type on ${where}?`,
       }, { timeoutMs: Math.min(ASK_WAIT_MS, remaining(ctx) - 3000), signal: ctx.signal });
       checkpoint(ctx);
-      const out = askOutcome(answer, `click and type on ${host}`);
+      const out = askOutcome(env, sid, answer, `click and type on ${host}`);
       if (out) { if (answer !== 'cancelled') env.policy.refuse(refKey); return out; }
       env.policy.grantSite(sid, host);
       if (answer === 'allow_always' && !prefs.useMyChrome) await env.settings.allowSite(host);

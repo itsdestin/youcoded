@@ -4,6 +4,7 @@ import { AGY_NO_SITE_CHOICE, agyGrantOptions } from '../../../shared/agy-grant-o
 import { bashGrantOptions } from '../../../shared/bash-grant-shapes';
 import { rememberableUpdates } from '../../../shared/cc-permission-updates';
 import { editGrantChoices, isFileEditTool } from '../../../shared/edit-grants';
+import type { PermissionRule } from '../../../shared/permission-types';
 import type { FloorStop } from '../../../shared/types';
 
 /** The native broker reads "always" from any non-empty list. */
@@ -13,6 +14,9 @@ export interface AlwaysChoice {
   id: string;
   label: string;
   limits: string;
+  /** The short menu entry, over `parts` or `short`. */
+  menu?: string;
+  short?: string;
   /** What will be remembered, one line each. */
   parts?: string[];
   /** A lone choice: the confirm card's title, the button when it is not "Always allow", and what it covers. */
@@ -48,6 +52,8 @@ export function alwaysChoices({ isNative, suggestions, command, filePath, toolNa
       const exact = o.scope === 'exact';
       return {
         id: o.scope, label: exact ? 'This exact command' : o.label, limits: o.limits, parts: o.parts,
+        menu: exact ? 'Always, this command' : `Always, ${o.label.replace(/^Always allow /, '').replace(/^[AE](?=ny|ach)/, (c) => c.toLowerCase())}`,
+        short: exact ? command : o.parts ? undefined : wideWords(o.rule),
         question: exact ? `Always allow this exact command${where}?` : /^Always allow/.test(o.label) ? `${o.label}${where}?` : undefined,
         covers: `Always allow covers ${exact ? 'this exact command' : o.label.replace(/^Always allow /, '')}${where}. ${o.limits}`,
         decision: pick(o.scope),
@@ -57,12 +63,17 @@ export function alwaysChoices({ isNative, suggestions, command, filePath, toolNa
   if (isFileEditTool(toolName) && typeof filePath === 'string') {
     if (external || floorStop) return [];
     const forChat: AlwaysChoice[] = isNative && !specialistName
-      ? [{ id: 'chat', label: 'Allow for this chat', limits: 'Edits in this project until the chat ends.', decision: { ...allow, allowEditsForChat: true } }]
+      ? [{ id: 'chat', label: 'Allow for this chat', limits: 'Edits in this project until the chat ends.', menu: 'Edits in this chat', short: 'Any file in this project', decision: { ...allow, allowEditsForChat: true } }]
       : [];
-    const saved = editGrantChoices(filePath).map((o) => ({ id: o.scope, label: o.label, limits: o.limits, decision: pick(o.scope) }));
+    const saved = editGrantChoices(filePath).map((o) => ({ id: o.scope, label: o.label, limits: o.limits, menu: o.scope === 'exact' ? 'Always, this file' : `Always, ${o.label.replace(/^F/, 'f')}`, short: o.scope === 'exact' ? filePath : 'Not its sub-folders', decision: pick(o.scope) }));
     if (forChat.length + saved.length > 0) return [...forChat, ...saved];
   }
   return [{ id: 'exact', label: 'Always allow', limits: '', covers: toolName === 'WebFetch' ? `Always allow covers it${where}.` : '', decision: pick('exact') }];
+}
+
+/** A saved command pattern as the menu shows it: `npm run …`. */
+function wideWords(rule: PermissionRule): string | undefined {
+  return rule.match === 'download-host' ? undefined : rule.pattern?.replace(/\s*\*$/, ' …');
 }
 
 /** What one of Claude Code's rules lets through. */

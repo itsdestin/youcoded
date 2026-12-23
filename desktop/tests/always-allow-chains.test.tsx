@@ -162,12 +162,12 @@ describe('the card follows the ask, not a guess', () => {
   afterEach(cleanup);
   it('shows the choice when the host says chains are honoured', () => {
     open(tool({ chainsHonoured: true }));
-    expect(screen.getByText('Each part on its own')).toBeTruthy();
+    expect(screen.getByText('Always, each part on its own')).toBeTruthy();
   });
   it('hides it when the host did not say so (PowerShell, an older peer, a replay)', () => {
     (window as any).claude = { session: { respondToPermission: vi.fn().mockResolvedValue(true) }, remote: { broadcastAction: vi.fn() } };
     render(<ChatProvider><ToolCard tool={tool({})} sessionId="s1" /></ChatProvider>);
-    expect(screen.queryByText('Each part on its own')).toBeNull();
+    expect(screen.queryByText('Always, each part on its own')).toBeNull();
     expect(screen.getByText(/^Always allow covers this exact command in this project\./)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     expect(screen.queryByRole('menuitem')).toBeNull();

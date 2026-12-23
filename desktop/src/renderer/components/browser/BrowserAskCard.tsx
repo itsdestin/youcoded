@@ -54,17 +54,19 @@ export function browserCardCopy(p: BrowserPrompt): Copy {
 }
 
 /** The four permission asks: our words, and the answer goes to the browser instead of the session's permission socket. */
-function BrowserPermission({ sessionId, prompt: p, answer }: { sessionId: string; prompt: BrowserPrompt; answer: (a: PromptAnswer) => Promise<void> }) {
+function BrowserPermission({ sessionId, prompt: p, answer }: { sessionId: string; prompt: BrowserPrompt; answer: (a: PromptAnswer, note?: string) => Promise<void> }) {
   const host = p.host ?? '';
   const copy = browserCardCopy(p);
   // What "Yes" means differs: a form or final step is one time; a site or home address covers the chat.
   const yes: PromptAnswer = p.kind === 'form' || p.kind === 'final' ? 'once' : 'allow_chat';
   const canAlways = (p.kind === 'site' || p.kind === 'form') && p.allowAlways !== false && !!host;
   const custom = useMemo(() => ({
+    note: true,
     answer: async (d: object): Promise<boolean> => {
-      const { decision, updatedPermissions } = d as { decision?: { behavior?: string }; updatedPermissions?: unknown };
+      const { decision, updatedPermissions } = d as { decision?: { behavior?: string; note?: string }; updatedPermissions?: unknown };
       const remember = Array.isArray(updatedPermissions) && updatedPermissions.length > 0;
-      await answer(decision?.behavior === 'deny' ? 'no' : remember ? 'allow_always' : yes);
+      if (decision?.behavior === 'deny') await answer('no', decision.note);
+      else await answer(remember ? 'allow_always' : yes);
       return true;
     },
   }), [answer, yes]);
@@ -116,9 +118,9 @@ export function useChatBrowserPrompt(sessionId: string): string | null {
  */
 export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId, prompt: p }: { sessionId: string; prompt: BrowserPrompt }) {
   const [sending, setSending] = useState(false);
-  const answer = useCallback(async (a: PromptAnswer) => {
+  const answer = useCallback(async (a: PromptAnswer, note?: string) => {
     setSending(true);
-    try { await bridge().answer(sessionId, p.id, a); } finally { setSending(false); }
+    try { await bridge().answer(sessionId, p.id, a, ...(note ? [note] as const : [])); } finally { setSending(false); }
   }, [p.id, sessionId]);
   if (p.kind === 'site' || p.kind === 'form' || p.kind === 'final' || p.kind === 'local') {
     return <BrowserPermission key={p.id} sessionId={sessionId} prompt={p} answer={answer} />;
@@ -169,10 +171,10 @@ const BrowserAskCard = memo(function BrowserAskCard({ sessionId, inPanel, held =
   const [sending, setSending] = useState(false);
   const prompt = state?.prompt ?? null;
 
-  const answer = useCallback(async (a: PromptAnswer) => {
+  const answer = useCallback(async (a: PromptAnswer, note?: string) => {
     if (!prompt) return;
     setSending(true);
-    try { await bridge().answer(sessionId, prompt.id, a); } finally { setSending(false); }
+    try { await bridge().answer(sessionId, prompt.id, a, ...(note ? [note] as const : [])); } finally { setSending(false); }
   }, [prompt, sessionId]);
 
   const openWindow = useCallback(async () => {

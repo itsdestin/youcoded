@@ -56,7 +56,7 @@ describe('Antigravity permission card', () => {
     renderCard(ask(['agy:always-allow']));
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     expect(respond).not.toHaveBeenCalled(); // first the card asks how much to allow, as a native one does
-    fireEvent.click(await screen.findByRole('menuitem', { name: /^This exact command/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Always, this command/ }));
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
     expect(respond.mock.calls[0][1]).toMatchObject({ decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'], grantScope: 'exact' });
   });
@@ -64,7 +64,7 @@ describe('Antigravity permission card', () => {
   it('offers the same widths as a native card: the command\'s, and "only this file" or its folder; the choice travels with the answer', async () => {
     renderCard({ ...ask(['agy:always-allow']), input: { command: 'git log --oneline' } } as ToolCallState);
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
-    fireEvent.click(await screen.findByText('Any git log command'));
+    fireEvent.click(await screen.findByText('Always, any git log command'));
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' })); // the confirm step's own button
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
     expect(respond.mock.calls[0][1]).toMatchObject({ updatedPermissions: ['agy:always-allow'], grantScope: 'wide' });
@@ -72,7 +72,7 @@ describe('Antigravity permission card', () => {
     renderCard({ ...ask(['agy:always-allow']), toolName: 'Write', input: { file_path: '/work/p/src/a.ts', content: 'x' } } as ToolCallState);
     expect(screen.queryByRole('button', { name: /Allow for this chat/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
-    expect(await screen.findByText('Only this file')).toBeInTheDocument();
+    expect(await screen.findByText('Always, this file')).toBeInTheDocument();
   });
 
   it('does not offer "this website only" when main says it would not apply on that computer', async () => {

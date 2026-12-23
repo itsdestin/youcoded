@@ -147,9 +147,7 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
     : 'border border-edge';
   // select-none: the title row is chrome. The compact-skill header is a <div>, so globals.css's <button> rule
   // does not cover it. The body stays selectable.
-  const headerClass = step
-    ? 'step-head hover:bg-inset/50 transition-colors select-none'
-    : isCompactSkill
+  const headerClass = isCompactSkill
     ? 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left select-none'
     : 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left hover:bg-inset/50 transition-colors select-none';
   const headerContent = (
@@ -214,7 +212,7 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
       {staticHeader ? (
         <div className={isCompactSkill ? headerClass : step ? 'step-head select-none' : 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left select-none'}>{headerContent}</div>
       ) : (
-        <button onClick={toggleExpanded} aria-expanded={expanded} className={headerClass}>
+        <button onClick={toggleExpanded} aria-expanded={expanded} className={step ? 'step-head hover:bg-inset/50 transition-colors select-none' : headerClass}>
           {headerContent}
         </button>
       )}

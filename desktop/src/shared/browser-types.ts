@@ -180,7 +180,7 @@ export interface BrowserChannelTypes {
   'browser:watch': { request: { sessionId: string }; response: boolean };
   'browser:unwatch': { request: { sessionId: string }; response: boolean };
   'browser:frame-ack': { request: { sessionId: string }; response: void };
-  'browser:answer': { request: { sessionId: string; promptId: string; answer: PromptAnswer }; response: boolean };
+  'browser:answer': { request: { sessionId: string; promptId: string; answer: PromptAnswer; note?: string }; response: boolean };
   'browser:open-window-for-handoff': { request: { sessionId: string }; response: boolean };
   'browser:set-show-window': { request: { show: boolean }; response: BrowserInfo };
   'browser:update-settings': { request: BrowserSettingsPatch; response: BrowserInfo };
@@ -205,7 +205,7 @@ export interface BrowserBridge {
   watch: (sessionId: string) => Promise<boolean>;
   unwatch: (sessionId: string) => Promise<boolean>;
   ackFrame: (sessionId: string) => void;
-  answer: (sessionId: string, promptId: string, answer: PromptAnswer) => Promise<boolean>;
+  answer: (sessionId: string, promptId: string, answer: PromptAnswer, note?: string) => Promise<boolean>;
   openWindowForHandoff: (sessionId: string) => Promise<boolean>;
   setShowWindow: (show: boolean) => Promise<BrowserInfo>;
   updateSettings: (patch: BrowserSettingsPatch) => Promise<BrowserInfo>;

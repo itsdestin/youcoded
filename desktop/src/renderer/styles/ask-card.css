@@ -24,6 +24,9 @@
 .ask-panel { border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); font-size: 13px; line-height: 1.45; }
 .ask-panel .tapered-rule, .step-box .tapered-rule { margin: 0 10px; flex-shrink: 0; }
 
+/* A changed line in a request: the tint alone, edge to edge. */
+.ask-diff-del { background: color-mix(in srgb, #d04455 18%, transparent); }
+.ask-diff-add { background: color-mix(in srgb, #2aa561 18%, transparent); }
 .ask-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 /* No and Yes wrap together, so they keep their places when a long third button takes a line of its own. */
 .ask-foot-pair { display: flex; flex: 2 1 auto; gap: 8px; }

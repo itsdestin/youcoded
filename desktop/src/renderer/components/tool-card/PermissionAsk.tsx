@@ -38,7 +38,7 @@ export interface PermissionAskProps {
   /** The card around the buttons. Absent inside a helper's own card, which already shows the request. */
   card?: AskWords;
   /** A request that is not a tool call (the browser's, a picture's): its own answer route and button words. */
-  custom?: { yes?: string; no?: string; yesDisabled?: boolean; chat?: string; answer: (decision: object) => Promise<unknown> };
+  custom?: { yes?: string; no?: string; yesDisabled?: boolean; chat?: string; /** Its answer can carry what the person writes with a No. */ note?: boolean; answer: (decision: object) => Promise<unknown> };
   toolName?: string;
   command?: string;
   /** An outside agent's command: it colours the card, and no rule is ever offered for it. */
@@ -121,7 +121,7 @@ export function PermissionAsk(props: PermissionAskProps) {
     await respond(() => (custom ? custom.answer(decision) : window.claude.session.respondToPermission(requestId, decision)));
   }, [place, onAnswerNow, respond, custom, requestId]);
   const yes = () => void send(ALLOW);
-  const hasNote = !custom && !noNote && !requestId.startsWith('agy:');
+  const hasNote = (!custom || custom.note === true) && !noNote && !requestId.startsWith('agy:');
   const no = () => { if (hasNote) setStep('note'); else void send(DENY); };
   const sayNo = () => {
     const said = note.trim();
@@ -271,9 +271,9 @@ export function PermissionAsk(props: PermissionAskProps) {
           <Menu open={menuOpen} onOpenChange={setMenuOpen} label="Always allow" className="ask-menu" trigger={leadButton}>
             {lead.menu.map((c) => (
               <MenuItem key={c.id} disabled={responding} onSelect={() => void send(c.decision)}>
-                <span className="block text-fg break-words">{c.label}</span>
+                <span className="block text-fg break-words">{c.menu ?? c.label}</span>
                 {c.parts?.map((p) => <span key={p} className="block font-mono text-fg-2 break-all">{p}</span>)}
-                <span className="block text-2xs leading-snug text-fg-dim">{c.limits}</span>
+                {c.short && <span className={`block text-2xs leading-snug text-fg-dim line-clamp-2 ${command || c.id === 'exact' ? 'font-mono break-all' : ''}`}>{c.short}</span>}
               </MenuItem>
             ))}
           </Menu>
