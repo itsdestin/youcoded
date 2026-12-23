@@ -13,10 +13,14 @@ object Notifier {
     private const val CHANNEL_ID = "assistant"
     private var nextId = 100
 
+    /** Brings the open app forward. Without these flags Android stacks a second copy, loading from scratch. */
+    fun openApp(context: Context): Intent = Intent(context, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
     fun show(context: Context, title: String, body: String) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Assistant updates", NotificationManager.IMPORTANCE_DEFAULT))
-        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(context, 0, openApp(context), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(context, CHANNEL_ID)
             .setContentTitle(title.ifBlank { "YouCoded" })
             .setContentText(body)

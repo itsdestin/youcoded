@@ -11,6 +11,10 @@ import {
   type DraftFileStatus, type UnsavedEdit,
 } from '../state/unsaved-editors';
 
+// Main forgets the held quit/close.
+const dismiss = () => { clearQuitRefused(); window.claude?.office?.dismissPrompt?.(); };
+const noHint = () => () => {};
+
 // memo: the shell re-renders on every session switch and would rebuild this closed dialog.
 export const UnsavedBeforeQuit = React.memo(function UnsavedBeforeQuit() {
   const { quitRefused: r } = useOfficeAlerts();
@@ -45,8 +49,6 @@ export const UnsavedBeforeQuit = React.memo(function UnsavedBeforeQuit() {
   // empty-list effect must not quit before that.
   const discarding = useRef(false);
   const discard = () => { discarding.current = true; void discardUnsaved(listed).then(() => { discarding.current = false; proceed(); }); };
-  // Main forgets the held quit/close.
-  const dismiss = () => { clearQuitRefused(); window.claude?.office?.dismissPrompt?.(); };
   // A save still running keeps its file listed, so n is not 0 then.
   const allSaved = r !== null && n === 0;
   useEffect(() => { if (allSaved && !discarding.current) proceed(); }, [allSaved]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -130,6 +132,7 @@ async function saveRow(e: UnsavedEdit, o: { force?: boolean; confirmed?: boolean
 function UnsavedRow({ edit: e, status, onRetry }: { edit: UnsavedEdit; status: DraftFileStatus | undefined; onRetry: () => void }) {
   useRowVersion();
   const st = rowStates.get(e) ?? null;
+  const why = useSyncExternalStore(e.hint?.subscribe ?? noHint, e.hint?.get ?? (() => undefined));
   const askDiscard = () => setRow(e, { kind: 'confirm-discard', back: st });
   const btn = (label: string, onClick: () => void, variant: 'primary' | 'secondary' | 'danger' = 'secondary', disabled = false) => (
     <Button variant={variant} size="sm" onClick={onClick} disabled={disabled}>{label}</Button>
@@ -141,7 +144,8 @@ function UnsavedRow({ edit: e, status, onRetry }: { edit: UnsavedEdit; status: D
     hint = 'Page data that could not be saved';
     control = btn('Copy unsaved data', e.copyData);
   } else if (!e.parked) {
-    hint = 'Open in this window — save it there';
+    hint = why ?? 'Open in this window — save it there';
+    if (e.review) control = btn('Open', () => { dismiss(); e.review!(); });
   } else if (st?.kind === 'confirm-discard') {
     notice = { tone: 'warning', text: 'Discard your changes to this file?', actions: <>{btn('Cancel', () => setRow(e, st.back))}{btn('Discard', () => { setRow(e, null); e.discard(); }, 'danger')}</> };
   } else if (status === 'protected' || st?.kind === 'protected') {

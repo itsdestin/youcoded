@@ -100,3 +100,38 @@ describe('the folder lists', () => {
     expect(screen.getByText('/cmd7')).toBeInTheDocument();
   });
 });
+
+describe('files pulled in with @ lines', () => {
+  const imported = {
+    userInstructions: { path: FILE, truncated: false },
+    globalInstructionFiles: [{ path: FILE, truncated: false }, { path: '/home/me/system/global.md', truncated: true, importedBy: FILE }],
+  };
+  const project = {
+    projectInstructionFiles: [
+      { path: '/w/CLAUDE.md', truncated: false, skippedImports: [{ path: '/home/me/notes/private-plan.md', reason: 'outside' as const }, { path: '/w/.env', reason: 'private' as const }] },
+      { path: '/w/docs/style.md', truncated: false, importedBy: '/w/CLAUDE.md' },
+    ],
+  };
+
+  it('lists an imported file under the file that asked for it, and counts it when it was shortened', async () => {
+    show(imported);
+    expect(screen.getByText('global.md')).toBeInTheDocument();
+    expect(screen.getByText('Imported by CLAUDE.md · Shortened to fit this model')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(screen.getByText('Not everything fit')).toBeInTheDocument();
+  });
+
+  it('says what was not imported and why', () => {
+    show(project, 'Project context');
+    expect(screen.getByText('Imported by CLAUDE.md')).toBeInTheDocument();
+    expect(screen.getByText('Read before every chat in this project')).toBeInTheDocument();
+    expect(screen.getByText('private-plan.md')).toBeInTheDocument();
+    expect(screen.getByText('Not imported: it is outside this project’s folder')).toBeInTheDocument();
+    expect(screen.getByText('Not imported: it can hold passwords or keys')).toBeInTheDocument();
+  });
+
+  it('does not call the rules full when a line was left out', () => {
+    show(project, 'Overview');
+    expect(screen.queryByText(/this project’s full rules/)).toBeNull();
+  });
+});

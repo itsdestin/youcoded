@@ -24,6 +24,7 @@ import { createConversationQueueActions } from '../../state/conversation-queue-a
 import { showRoutineToast } from '../../state/floating-notices';
 import { announce, announceFailed } from '../../utils/announce';
 import { takeOpenRouterKeyRequest } from '../../openrouter-key-request';
+import { OPEN_TERMINAL_VIEW_EVENT } from '../../utils/open-terminal-view';
 import type { SessionChatState } from '../../state/chat-types';
 import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
 import { withReason } from '../../utils/ipc-error';
@@ -142,10 +143,13 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   // Ask first, as the main window does, unless "Don't show again" is set (one stored setting for both).
   const [closePromptFor, setClosePromptFor] = useState<string | null>(null);
   const destroySession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
+  const chatStore = useChatStore();
   const closeSession = useCallback((id: string) => {
-    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !closeStops(statuses.get(id))) destroySession(id);
+    // Waiting messages are lost with the chat, and work is cut off, so it asks even with "Don't show again" on.
+    const chat = chatStore.getState().get(id);
+    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chat?.queuedMessages.length && !closeStops(statuses.get(id), chat?.isThinking)) destroySession(id);
     else setClosePromptFor(id);
-  }, [destroySession, statuses]);
+  }, [destroySession, chatStore, statuses]);
   // These screens exist only in the main window, so the buddy brings it up with that screen open.
   const openResume = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'resume' }); }, []);
   const openModelPicker = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'model' }); }, []);
@@ -155,6 +159,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     window.addEventListener('youcoded:open-model-providers', openProviders);
     return () => window.removeEventListener('youcoded:open-model-providers', openProviders);
   }, [openProviders]);
+  // A card's "Open terminal view": there is no terminal here, so the main window opens it.
+  useEffect(() => {
+    const open = () => { void window.claude.buddy?.openMain?.({ show: 'terminal' }); };
+    window.addEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+    return () => window.removeEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+  }, []);
 
   // Escape closes the window unless something inside used it.
   useEffect(() => {
@@ -174,7 +184,6 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
 
   // The same blocked-send gate as App.tsx: never type into a Claude Code menu. With no terminal
   // here, the toast's terminal action opens the main window.
-  const chatStore = useChatStore();
   const chatStateRef = useRef<Map<string, SessionChatState>>(chatStore.getState());
   useEffect(() => {
     chatStateRef.current = chatStore.getState();
@@ -252,7 +261,8 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         <CloseChatPrompt
           chatId={closePromptFor}
           name={sessions.find((s) => s.id === closePromptFor)?.name}
-          stops={closePromptFor ? closeStops(statuses.get(closePromptFor)) : undefined}
+          stops={closePromptFor ? closeStops(statuses.get(closePromptFor), chatStore.getState().get(closePromptFor)?.isThinking) : undefined}
+          waitingMessages={closePromptFor ? chatStore.getState().get(closePromptFor)?.queuedMessages.length : 0}
           onDismiss={() => setClosePromptFor(null)}
           onClose={destroySession}
         />

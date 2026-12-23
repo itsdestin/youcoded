@@ -183,3 +183,18 @@ describe('grant width — surfaces that must not change', () => {
     expect(screen.queryByText(/whichever branch/)).toBeNull();
   });
 });
+
+// Card #66(k): under PowerShell a saved "this website only" rule never applies, so the card must not offer it.
+describe('a download when commands run through PowerShell', () => {
+  const site = 'Always allow downloads from example.com only';
+  it('offers the website choice elsewhere', () => {
+    renderAsk('curl -o a.zip https://example.com/a.zip', { chainsHonoured: true });
+    openConfirm();
+    expect(screen.getByText(site)).toBeTruthy();
+  });
+  it('offers only the exact command under PowerShell', () => {
+    renderAsk('curl -o a.zip https://example.com/a.zip', { chainsHonoured: false });
+    openConfirm();
+    expect(screen.queryByText(site)).toBeNull();
+  });
+});

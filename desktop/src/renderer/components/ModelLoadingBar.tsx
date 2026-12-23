@@ -18,6 +18,8 @@ interface Props {
   loadedBytes: number | null;
   /** No byte measurement here (Windows, macOS): past load time on this machine; fills by time. */
   loadExpectedMs?: number | null;
+  /** Why it is not loaded, when that was not to save memory (the engine died, a load failed). */
+  unloadReason?: string | null;
   /** Loaded at least once this session; gates Reload so a first load never flashes it. */
   everResident: boolean;
   isThinking: boolean;
@@ -48,7 +50,7 @@ const ETA_MIN_PCT = 5;
 // forwardRef: ChatView measures this strip to lift .jump-to-bottom above it. The ref is on the
 // absolutely positioned root: a static wrapper would measure 0.
 const ModelLoadingBar = React.forwardRef<HTMLDivElement, Props>(function ModelLoadingBar(
-  { modelState, modelInfo, loadedBytes, loadExpectedMs, everResident, isThinking, onReload },
+  { modelState, modelInfo, loadedBytes, loadExpectedMs, unloadReason, everResident, isThinking, onReload },
   ref,
 ) {
   const notResident = modelState === 'sleeping' || modelState === 'unloaded';
@@ -159,7 +161,7 @@ const ModelLoadingBar = React.forwardRef<HTMLDivElement, Props>(function ModelLo
           </div>
         ) : (
           <div className="flex items-center justify-center gap-3">
-            <span className="text-sm text-fg-muted">Model unloaded to save memory.</span>
+            <span className="text-sm text-fg-muted min-w-0">{unloadReason || 'Model unloaded to save memory.'}</span>
             <Button size="sm" onClick={() => onReload(modelInfo.modelId)} className="shrink-0">
               Reload model
             </Button>

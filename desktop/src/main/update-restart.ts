@@ -19,8 +19,37 @@ export interface RestartDeps {
   quitForUpdate: (untrack: string[], installsAtExit: boolean) => void;
 }
 
+/** "Restart now" after a setting that needs one: the same question about open chats, then an ordinary restart. */
+export function createRestartNow(deps: Pick<RestartDeps, 'allSessionIds' | 'ask' | 'shuttingDown'> & {
+  restart: (untrack: string[]) => void;
+}): (from?: number) => Promise<void> {
+  let running: Promise<void> | null = null;
+
+  async function run(from?: number): Promise<void> {
+    if (deps.shuttingDown()) return;
+    const count = deps.allSessionIds().length;
+    let reopen = true;
+    if (count > 0) {
+      const answer = await deps.ask(count, from);
+      if (!answer.close) return;
+      reopen = !!answer.reopen;
+    }
+    // A quit that began meanwhile is not turned into a restart.
+    if (deps.shuttingDown()) return;
+    deps.restart(reopen ? [] : deps.allSessionIds());
+  }
+
+  return (from) => {
+    if (!running) running = run(from).finally(() => { running = null; });
+    return running;
+  };
+}
+
 export function createRestartToUpdate(deps: RestartDeps): (from?: number) => Promise<RestartResult> {
   let running: Promise<RestartResult> | null = null;
+  // A Linux package is in place as soon as its installer succeeds. If unsaved files then hold the quit, the next
+  // press only has to restart: installing again answers "already running".
+  let packageInstalled = false;
 
   async function finishInteractive(result: UpdateLaunchResult, untrack: () => string[]): Promise<RestartResult> {
     if (!result.success) throw new UpdateInstallError(result.error, result.output);
@@ -37,8 +66,8 @@ export function createRestartToUpdate(deps: RestartDeps): (from?: number) => Pro
     if (deps.shuttingDown()) return { restarting: false };
     const svc = deps.service();
     // Checks come BEFORE any question: a pulled release must not cost a prompt.
-    const plan = await svc.planRestart();
-    if (plan.kind === 'none') return { restarting: false };
+    const plan = packageInstalled ? null : await svc.planRestart();
+    if (plan?.kind === 'none') return { restarting: false };
 
     const count = deps.allSessionIds().length;
     let reopen = true;
@@ -52,9 +81,12 @@ export function createRestartToUpdate(deps: RestartDeps): (from?: number) => Pro
     // Read AFTER the answer: chats may have moved or started.
     const untrack = () => (reopen ? [] : deps.allSessionIds());
 
+    if (!plan) { deps.quitForUpdate(untrack(), false); return { restarting: true }; }
     if (plan.kind === 'interactive' || plan.kind === 'linux-package') {
       // The password or system prompt happens here.
-      return finishInteractive(await svc.launchInteractive(), untrack);
+      const done = await finishInteractive(await svc.launchInteractive(), untrack);
+      if (plan.kind === 'linux-package' && done.restarting) packageInstalled = true;
+      return done;
     }
     if (plan.macPassword) {
       const started = await svc.startMacRootHelper();

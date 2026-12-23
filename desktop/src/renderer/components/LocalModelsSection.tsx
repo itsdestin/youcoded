@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import EngineCard from './EngineCard';
 import { ModelFoldersCard } from './ModelFoldersCard';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, FieldError } from './ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, FieldError } from './ui';
 import type { DetectedEndpoint } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
 import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
@@ -36,15 +36,22 @@ const APP_NAME: Record<DetectedEndpoint['kind'], string> = {
 function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
   const [hits, setHits] = useState<DetectedEndpoint[] | null>(null);
   const [detecting, setDetecting] = useState(false);
-  const [added, setAdded] = useState<Record<string, boolean>>({});
+  // A search that failed is not the same as one that found nothing.
+  const [failed, setFailed] = useState(false);
   const [addError, setAddError] = useState<Record<string, string>>({});
   // A second press while the first is saving would add the same app twice.
   const [adding, setAdding] = useState<Record<string, boolean>>({});
 
   const detect = async () => {
     setDetecting(true);
+    setFailed(false);
     try { setHits(await window.claude.models.detectEndpoints() as DetectedEndpoint[]); }
-    catch { setHits([]); }
+    catch (e) {
+      console.warn('[local-apps] search failed:', e);
+      // Rows already found stay; a "none found" line beside the failure would contradict it.
+      setHits((prev) => (prev?.length ? prev : null));
+      setFailed(true);
+    }
     finally { setDetecting(false); }
   };
 
@@ -58,9 +65,13 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
         baseUrl: hit.baseUrl,
         enabled: true,
       });
-      setAdded((prev) => ({ ...prev, [hit.baseUrl]: true }));
       invalidateProviderTypeCache();
       onAdded?.();
+      // Marked at once, so a failed re-check can't empty the list or offer to add it twice. Main's answer then
+      // replaces this: a copy kept here would outlive a removal below.
+      setHits((prev) => prev && prev.map((h) => h.baseUrl === hit.baseUrl ? { ...h, alreadyAdded: true } : h));
+      // benign: the row already says Added
+      await window.claude.models.detectEndpoints().then((next) => setHits(next as DetectedEndpoint[]), () => {});
     } catch (e) {
       setAddError((prev) => ({ ...prev, [hit.baseUrl]: plainMessage(e, 'Could not add this endpoint.') }));
     } finally {
@@ -83,13 +94,17 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
         </Button>
       </div>
 
+      {failed && (
+        <ErrorState className="mt-2" variant="inline" message={'Couldn\u2019t look for other model apps.'} onRetry={() => void detect()} />
+      )}
+
       {hits !== null && (
         hits.length === 0 ? (
           <p className="text-2xs text-fg-muted mt-2 px-1">No other local model apps found running.</p>
         ) : (
           <div className="space-y-2 mt-2">
             {hits.map((hit) => {
-              const isAdded = hit.alreadyAdded || added[hit.baseUrl];
+              const isAdded = hit.alreadyAdded;
               return (
                 <div key={hit.baseUrl} className={`${CARD_LEVEL_2} px-3 py-2.5`}>
                   <div className="flex items-center justify-between gap-3">

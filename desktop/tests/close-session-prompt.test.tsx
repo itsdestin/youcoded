@@ -228,3 +228,14 @@ describe('closing a chat that is busy', () => {
     expect(screen.queryByText(/Closing stops it/)).toBeNull();
   });
 });
+
+describe('CloseSessionPrompt for a terminal', () => {
+  // Nothing of a terminal is saved, but its tab can still be renamed from here.
+  it('keeps the rename pencil and offers no note or tags', async () => {
+    mockWindowClaude({ tags: [], note: '', supported: false, unsupportedReason: 'Terminals are not saved.', renamable: true });
+    mount();
+    expect(await screen.findByRole('button', { name: 'Rename fix chat scroll stick' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add a note/ })).toBeNull();
+    expect(screen.queryByPlaceholderText('Search or create a tag…')).toBeNull();
+  });
+});

@@ -23,7 +23,7 @@ import type {
   PageConnection, PageConnectionStatus, PageDocument, PageHome, PageIcon,
   PageEdit, PageLoadFailure, PageRefreshState, PageSaveResult, PageSummary,
 } from '../../shared/pages-types';
-import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY } from '../../shared/pages-types';
+import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY, AUTOMATIONS_PAGE_SUMMARY } from '../../shared/pages-types';
 
 /** A folder as the card shows it: `~/Pictures/Family` under home, else as stored. */
 export function homeRelative(folder: string): string {
@@ -75,6 +75,9 @@ export interface PagesStoreDeps {
   /** Whether the built-in Office page is listed (add-on installed). PageHost closes a page the list does
    *  not carry. Remote clients get the row and hide it. */
   officeListed?: () => Promise<boolean>;
+  /** Whether the built-in Automations page is listed: true wherever the app runs automations. This list is the
+   *  only way into that screen. */
+  automationsListed?: boolean;
   /** Finish or roll back a page update that was cut short (page-swap.ts). Asked once per page folder per run of the
    *  app, before the page is read, so a half-swapped page is never listed or opened. */
   recoverSwap?: (pageId: string, dir: string) => Promise<unknown>;
@@ -128,6 +131,7 @@ export class PagesStore {
     const builtins: PageSummary[] = (await this.deps.officeListed?.().catch(() => false))
       ? [{ ...OFFICE_PAGE_SUMMARY, pinned: ctx.pinned.has(OFFICE_PAGE_ID) }]
       : [];
+    if (this.deps.automationsListed) builtins.push({ ...AUTOMATIONS_PAGE_SUMMARY, pinned: ctx.pinned.has(AUTOMATIONS_PAGE_SUMMARY.id) });
     const out: PageSummary[] = [...builtins];
     const next = new Map<string, Located>();
     let incomplete = false;
@@ -528,8 +532,9 @@ export class PagesStore {
   }
 
   async setPinned(id: string, pinned: boolean): Promise<PageSummary[]> {
-    // The built-in Office page has no folder, but pins like any page when it is listed.
+    // The built-in pages have no folder, but pin like any page when they are listed.
     const pinnable = (await this.locate(id)) !== null
+      || (id === AUTOMATIONS_PAGE_SUMMARY.id && !!this.deps.automationsListed)
       || (id === OFFICE_PAGE_ID && !!(await this.deps.officeListed?.().catch(() => false)));
     if (pinnable) {
       const target = this.pinsPath();

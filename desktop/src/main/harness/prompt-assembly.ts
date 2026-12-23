@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
+import { gitWouldOpenInstallWindow, noGitError } from '../git/mac-git-stub';
 import type { PromptVariant } from './capability-profile';
 import { variantOverlay } from './prompts/variants';
 import { fitProjectInstructions } from './injection/injection-budget';
@@ -55,7 +56,10 @@ const execFileP = promisify(execFile);
 
 // The same <env> git line as the sync form, byte for byte, with git run off the main thread.
 export async function gitSnapshotAsync(cwd: string): Promise<string> {
-  const run = async (args: string[]) => (await execFileP('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, windowsHide: true })).stdout.trim();
+  const run = async (args: string[]) => {
+    if (await gitWouldOpenInstallWindow()) throw noGitError();
+    return (await execFileP('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, windowsHide: true })).stdout.trim();
+  };
   // Only exit 128 means no repository.
   try { await run(['rev-parse', '--is-inside-work-tree']); }
   catch (e) { return probeSaysNoRepo(e) ? NOT_A_REPO : GIT_UNKNOWN; }

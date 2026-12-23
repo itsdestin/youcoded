@@ -150,7 +150,10 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
       case 'open': {
         // The person's own choice of address: a home-network one is granted for this chat without a card; a
         // never-openable one is still refused.
-        if (c.dialog) { service.answerDialog(c.sessionId, c.dialog.id, c.dialog.ok); return { ok: true }; }
+        if (c.dialog?.closeTab) { await service.closeAskingTab(c.sessionId, c.dialog.id); return { ok: true }; }
+        if (c.dialog) { service.answerDialog(c.sessionId, c.dialog.id, c.dialog.ok, c.dialog.text); return { ok: true }; }
+        if (c.cancelDownload !== undefined) { await service.cancelDownload(c.sessionId, c.cancelDownload); return { ok: true }; }
+        if (c.pick) { await service.pickOption(c.sessionId, c.pick.id, c.pick.index); return { ok: true }; }
         if (c.zoom !== undefined) { service.setZoom(c.sessionId, c.zoom === 'auto' ? null : c.zoom / 100); return { ok: true }; }
         if (c.tab) {
           try { await service.personTab(c.sessionId, c.tab, c.index); return { ok: true }; } catch (err) { return { ok: false, error: `That didn't work: ${firstLine(err)}` }; }

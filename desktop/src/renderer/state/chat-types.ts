@@ -293,11 +293,15 @@ export interface SessionChatState {
   modelLoadedBytes: number | null;
   /** While loading with no byte measurement: past loads' duration here (ms). */
   modelLoadExpectedMs: number | null;
+  /** Why an unloaded model is not in memory when it was not to save memory. */
+  modelUnloadReason?: string | null;
   /** The model has been fully loaded once. Separates "slept after use" (offer Reload) from
    *  "first load not finished" (show loading, never a reload prompt). */
   modelEverResident: boolean;
   /** Paged history: `cursor` fetches the next older page; `loading` allows one request at a time. */
-  history: { cursor: PageCursor | null; hasMore: boolean; loading: boolean; hydrated?: boolean; failed?: boolean };
+  history: { cursor: PageCursor | null; hasMore: boolean; loading: boolean; hydrated?: boolean; failed?: boolean;
+    /** A reopened chat's history failed to load and is being asked for again by itself. */
+    retrying?: boolean };
   /** Transcript line uuids already applied: the dedup key for user and assistant text, which a
    *  crash reload delivers twice (replay and live). Native deltas each get a fresh uuid. */
   seenUuids: Set<string>;
@@ -421,6 +425,8 @@ export type ChatAction =
       attachments?: string[];
       sendId: string;
       note: 'unsure' | 'not-sent';
+      /** 'queue': the host's queue may hold it, and claims the bubble by id. */
+      sendTransport?: 'queue';
     }
   | {
       // `unsure`, `not-sent`, or null (received: no note).
@@ -557,6 +563,7 @@ export type ChatAction =
       sizeBytes: number | null;
       loadedBytes?: number | null;
       loadExpectedMs?: number | null;
+      unloadReason?: string | null;
     }
   | {
       // Native only: a provider or stream failure ended the turn ('session-error' transcript event).
@@ -886,7 +893,7 @@ export type ChatAction =
     }
   // Paged history: a page is fetched when the top of the list scrolls into view.
   | { type: 'HISTORY_PAGE_REQUESTED'; sessionId: string }
-  | { type: 'HISTORY_PAGE_FAILED'; sessionId: string; /** A reopened chat's history could not be read. */ lost?: boolean }
+  | { type: 'HISTORY_PAGE_FAILED'; sessionId: string; /** A reopened chat's history could not be read. */ lost?: boolean; /** ...and is about to be asked for again. */ retrying?: boolean }
   | {
       type: 'HISTORY_PAGE_LOADED';
       sessionId: string;
@@ -1033,6 +1040,7 @@ interface SerializedSessionChatState {
   modelInfo?: { modelId: string; sizeBytes: number | null } | null;
   modelLoadedBytes?: number | null;
   modelLoadExpectedMs?: number | null;
+  modelUnloadReason?: string | null;
   modelEverResident?: boolean;
   seenUuids?: string[];
   // Serialized so a same-origin reload keeps its rows.
@@ -1085,6 +1093,7 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         modelInfo: s.modelInfo,
         modelLoadedBytes: s.modelLoadedBytes,
         modelLoadExpectedMs: s.modelLoadExpectedMs,
+        modelUnloadReason: s.modelUnloadReason,
         modelEverResident: s.modelEverResident,
         seenUuids: Array.from(s.seenUuids),
         queuedMessages: s.queuedMessages,
@@ -1145,6 +1154,7 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       modelInfo: ser.modelInfo ?? null,
       modelLoadedBytes: ser.modelLoadedBytes ?? null,
       modelLoadExpectedMs: ser.modelLoadExpectedMs ?? null,
+      modelUnloadReason: ser.modelUnloadReason ?? null,
       modelEverResident: ser.modelEverResident ?? false,
       seenUuids: new Set(ser.seenUuids ?? []),
       queuedMessages: ser.queuedMessages ?? [],

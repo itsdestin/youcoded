@@ -28,9 +28,14 @@ export function readFolders(file: string = foldersFilePath()): SavedFolder[] {
   try { return readFoldersForUpdate(file); } catch { return []; }
 }
 
+/** Undefined = first use (no list yet, or a damaged one set aside). `[]` = the person emptied it. */
+export function readSavedList(file: string = foldersFilePath()): SavedFolder[] | undefined {
+  return readStoreFile<SavedFolder[]>(file, Array.isArray);
+}
+
 /** For anything that writes the list back: throws if it cannot be read right now. */
 export function readFoldersForUpdate(file: string = foldersFilePath()): SavedFolder[] {
-  return readStoreFile<SavedFolder[]>(file, Array.isArray) ?? [];
+  return readSavedList(file) ?? [];
 }
 
 // Atomic, because the dev instance and the built app share ~/.claude. There is no lock: two

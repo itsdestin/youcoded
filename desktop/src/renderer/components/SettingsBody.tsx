@@ -137,11 +137,12 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
           open={showHelp}
           onClose={() => setShowHelp(false)}
           onShowMeAround={phoneApp ? undefined : onShowMeAround}
-          onOpenBug={() => { setShowHelp(false); setReportContext({}); }}
-          onOpenContribute={() => { setShowHelp(false); setShowContribute(true); }}
+          onOpenBug={() => setReportContext({})}
+          onOpenContribute={() => setShowContribute(true)}
         />
-        <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
-        <ContributePopup open={showContribute} onClose={() => setShowContribute(false)} />
+        {/* A new conversation started from either popup closes Help: nothing to come back to. */}
+        <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} onChatStarted={() => setShowHelp(false)} />
+        <ContributePopup open={showContribute} onClose={() => setShowContribute(false)} onChatStarted={() => setShowHelp(false)} />
 
         {/* No physical keyboard on touch screens. */}
         {!prefersTouchInput() && (<>

@@ -37,6 +37,15 @@ vi.mock('child_process', async (importOriginal) => {
   };
 });
 
+// The tools a Windows computer may lack: each test says what is there.
+const tools = { git: true, gitInstall: { success: true } as { success: boolean; error?: string }, installs: 0, node: null as string | null, shell: { cmd: '/bin/bash', args: ['-c'], label: 'bash' } };
+vi.mock('../src/main/prerequisite-installer', () => ({
+  detectGit: async () => ({ installed: tools.git }),
+  installGit: async () => { tools.installs++; return tools.gitInstall; },
+  nodeRefusal: async () => tools.node,
+}));
+vi.mock('../src/main/harness/tools/bash', () => ({ detectShell: () => tools.shell, getShell: () => tools.shell }));
+
 let home: string;
 let realHome: string | undefined;
 let realUserProfile: string | undefined;
@@ -47,6 +56,7 @@ let clearWorkspaceSetupStatus: typeof import('../src/main/dev-tools')['clearWork
 beforeEach(async () => {
   runs.length = 0;
   failOn = null;
+  Object.assign(tools, { git: true, gitInstall: { success: true }, installs: 0, node: null, shell: { cmd: '/bin/bash', args: ['-c'], label: 'bash' } });
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-managed-'));
   // WHY $HOME and not a spy on os.homedir: the module namespace is not configurable
   // under ESM, so vi.spyOn(os, 'homedir') throws. On POSIX os.homedir() reads $HOME,
@@ -132,6 +142,50 @@ describe('setting up a managed development workspace', () => {
     expect((await workspaceSetupStatus()).state).toBe('failed');
     clearWorkspaceSetupStatus();
     expect((await workspaceSetupStatus()).state).toBe('idle');
+  });
+});
+
+describe('a computer missing a tool setup needs', () => {
+  const cloned = () => runs.filter(r => r[1] === 'clone').length;
+
+  it('installs Git first when there is none', async () => {
+    tools.git = false;
+    expect((await setupManagedWorkspace(() => {})).ok).toBe(true);
+    expect(tools.installs).toBe(1);
+    expect(cloned()).toBe(1);
+  });
+
+  it.each([
+    ['Git cannot be installed', () => { tools.git = false; tools.gitInstall = { success: false, error: 'no network' }; }],
+    ['Node cannot be installed', () => { tools.node = 'Node.js is needed to set up YouCoded and couldn\'t be installed: no network'; }],
+    ['there is no bash', () => { tools.shell = { cmd: 'powershell.exe', args: ['-Command'], label: 'PowerShell' }; }],
+  ])('stops before the 1 GB download when %s', async (_name, arrange) => {
+    arrange();
+    const r = await setupManagedWorkspace(() => {});
+    expect(r).toMatchObject({ ok: false, step: 'tools' });
+    expect(cloned()).toBe(0);
+    expect(await workspaceSetupStatus()).toMatchObject({ state: 'failed', step: 'tools' });
+  });
+
+  // Windows: the Git that is there has its bash beside it, not on PATH.
+  it('runs setup with the shell the app found, not a bare "bash"', async () => {
+    tools.shell = { cmd: '/opt/Git/bin/bash.exe', args: ['-c'], label: 'bash (Git Bash)' };
+    await setupManagedWorkspace(() => {});
+    expect(runs.find(r => r[1] === 'setup.sh')?.[0]).toBe('/opt/Git/bin/bash.exe');
+  });
+
+  // Windows line endings in setup.sh would stop bash.
+  it('downloads the code with its line endings left alone', async () => {
+    await setupManagedWorkspace(() => {});
+    expect(runs.find(r => r[1] === 'clone')?.slice(2, 4)).toEqual(['-c', 'core.autocrlf=false']);
+  });
+
+  it('says whether the download or the setup after it failed', async () => {
+    failOn = 'clone';
+    expect(await setupManagedWorkspace(() => {})).toMatchObject({ ok: false, step: 'download' });
+    clearWorkspaceSetupStatus();
+    failOn = 'setup.sh';
+    expect(await setupManagedWorkspace(() => {})).toMatchObject({ ok: false, step: 'setup' });
   });
 });
 

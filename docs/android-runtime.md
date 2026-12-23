@@ -30,6 +30,8 @@ Android app (one APK)
   refuse it). Capability gating of desktop-only features on the phone is P4 of the plan.
 - **Phone-only calls** never go over the socket: `invokeAndroidHost` (`desktop/src/renderer/android-local-bridge.ts`)
   ↔ `HostJsBridge.kt`. The two lists are pinned equal by `desktop/tests/android-host-channels.test.ts`.
+- **Share out** (`runtime/ShareOut.kt`, page call `android:share-file`): the phone's own files leave the app only when
+  the person taps Share — an ordinary file in the Projects folder (no hidden or key files), as a one-off copy.
 - **Share → YouCoded** (`ShareActivity.kt`): copies what another app shares into `files/tmp/attachments` (content links
   only, never YouCoded's own providers; limits in `ShareIntake.kt`), holds it in memory until the page asks
   (`android:take-shared`), and the page puts it in a message box, never sending it. A page connected to a computer
@@ -123,7 +125,7 @@ The runtime build currently requires a **Linux x64 host**: `build-runtime.sh` do
 Read aloud has three voices the person picks per device (Settings -> Assistant -> Read-aloud voice): **This device** (the device's own speech engine,
 whatever its quality), **YouCoded basic** (KittenTTS, on a computer only; Kokoro was dropped 2026-12-21) and **Cloud** (paid). The first one is spoken by the *app that hosts the page*, so
 the phone apps answer three host calls. The page side is `desktop/src/renderer/components/read-aloud/device-voice.ts`; the Android side is
-`PhoneVoice.kt` (TextToSpeech). **The iOS app answers the same calls with `AVSpeechSynthesizer`** (no type string or payload below is Android-specific),
+`PhoneVoice.kt` (TextToSpeech). **The iOS app answers the same calls with `AVSpeechSynthesizer`** (`ios/YouCoded/PhoneVoice.swift`; no type string or payload below is Android-specific),
 through the same `window.YouCodedHost.invoke(id, type, payloadJson, token)` / `window.__youcodedHost.reply|event` pair. Where there is no host (the computer,
 a browser, iPhone Safari) the page uses `window.speechSynthesis` itself and these calls are never made.
 

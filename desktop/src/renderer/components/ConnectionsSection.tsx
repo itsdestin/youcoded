@@ -4,6 +4,7 @@ import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, CloseButton, EmptyState, E
 import { deviceNoun } from '../platform';
 import { plainMessage } from '../utils/ipc-error';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 
 // Settings → Assistant settings → Connections: tool connections (MCP) the assistant can use.
 // Cards, add form and remove confirm follow the provider cards (ProvidersSection.tsx).
@@ -12,11 +13,11 @@ const api = () => window.claude.mcp;
 
 export const CONNECTIONS_INFO = {
   label: 'What is a connection?',
-  body: 'A connection gives the assistant tools from another service or program (sometimes called an MCP server). The service sees whatever the assistant sends it. Claude Code chats get these too, and ask for their own sign-in. A saved key or value is also written, unencrypted, to Claude Code\'s settings file on your computer.',
+  body: 'A connection gives the assistant tools from another service or program (sometimes called an MCP server). The service sees whatever the assistant sends it. Claude Code chats get these too, and ask for their own sign-in. A saved key or value is kept encrypted on your computer, so Claude Code outside YouCoded can use it only while YouCoded is open.',
 };
 
 /** Said where a key or value is typed, not only behind the info button. */
-const KEY_COPY = "Claude Code's settings file on your computer gets a copy of it, not encrypted.";
+const KEY_COPY = 'Saved encrypted on your computer.';
 
 export default function ConnectionsSection() {
   // The phone's own backend: there is nothing to manage here.
@@ -329,6 +330,9 @@ function ConnectionForm({ initial, startProgram, programsAllowed, onCancel, onSa
   const [program, setProgram] = useState(initial?.program ?? '');
   const [args, setArgs] = useState((initial?.args ?? []).join('\n'));
   const [env, setEnv] = useState((initial?.env ?? []).map((e) => ({ name: e.name, value: '', saved: e.set })));
+  const typed = JSON.stringify([label, address, key, removeKey, program, args, env]);
+  const [typedAtStart] = useState(typed);
+  useUnsavedText(typed !== typedAtStart);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

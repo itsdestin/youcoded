@@ -19,6 +19,10 @@ export interface UnsavedEdit {
   parked?: { available(): Promise<DraftFileStatus>; save(o?: ParkedSaveOptions): Promise<ParkedSaveResult> };
   /** Page data that could not be saved (pages/page-saves.ts): nothing to save it to, so it can be copied. */
   copyData?: () => void;
+  /** Office: go to the document (it has no Save button, so the quit prompt offers this instead). */
+  review?(): void;
+  /** Office: why it is not saved yet, kept current. */
+  hint?: { subscribe(onChange: () => void): () => void; get(): string };
   /** Office's resolves once main dropped its recovery journal. */
   discard(): void | Promise<void>;
 }

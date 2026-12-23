@@ -4,9 +4,16 @@ import { networkOnlineNow } from '../../hooks/useNetworkOnline';
 import type { ReactNode } from 'react';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { plainMessage } from '../../utils/ipc-error';
+import type { DevSetupStep } from '../../../shared/dev-types';
 import { ContributionWalkthrough } from './ContributionWalkthrough';
 
 type Phase = 'idle' | 'setting-up' | 'ready' | 'failed' | 'open-failed';
+
+const FAILED_AT: Record<DevSetupStep, string> = {
+  tools: 'The tools it needs couldn’t be set up, so nothing was downloaded.',
+  download: 'The download didn’t finish. Nothing was left behind, so trying again starts cleanly.',
+  setup: 'The code downloaded, but setting it up didn’t finish. Nothing was left behind, so trying again downloads it again.',
+};
 
 /**
  * A ticket handed over from "Let your assistant try to fix it". `initialInput` starts the new
@@ -14,8 +21,10 @@ type Phase = 'idle' | 'setting-up' | 'ready' | 'failed' | 'open-failed';
  */
 export type ContributionHandover = { title: string; kind: 'bug' | 'feature'; initialInput: string; onStarted: () => void };
 
-export function ContributePopup({ open, onClose, handover, screen = 'settings/development/contribute' }: {
+export function ContributePopup({ open, onClose, handover, onChatStarted, screen = 'settings/development/contribute' }: {
   open: boolean; onClose: () => void; handover?: ContributionHandover;
+  /** A new conversation opened from here. */
+  onChatStarted?: () => void;
   /** Opened from a ticket, this is the ticket flow's next step, so the photo-only build marks it
    *  as the ticket screen's state (screens/settings.ts). */
   screen?: string;
@@ -25,6 +34,7 @@ export function ContributePopup({ open, onClose, handover, screen = 'settings/de
   const online = networkOnlineNow();
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState('');
+  const [failedAt, setFailedAt] = useState<DevSetupStep>('download');
   const [path, setPath] = useState('');
 
   // Setup runs in the main process and survives closing this dialog ("you can close this"), so the
@@ -42,6 +52,7 @@ export function ContributePopup({ open, onClose, handover, screen = 'settings/de
         if (!live || s.state === 'idle') return;
         setPath(s.path ?? '');
         setError(s.error ?? '');
+        setFailedAt(s.step ?? 'download');
         setPhase(s.state === 'running' ? 'setting-up' : s.state);
         if (s.state === 'running') timer = setTimeout(read, 1000);
       }).catch(() => {/* a status read that fails leaves the normal start screen */});
@@ -59,7 +70,7 @@ export function ContributePopup({ open, onClose, handover, screen = 'settings/de
       if (r.ok && handover) { setPath(r.path); await openProject(r.path); return; }
       if (r.ok) { setPath(r.path); setPhase('ready'); }
       // The reason comes from the failed operation, never a guess (docs/error-message-standards.md).
-      else { setError(r.error); setPhase('failed'); }
+      else { setError(r.error); setFailedAt(r.step ?? 'download'); setPhase('failed'); }
     } catch (e: unknown) {
       // Without the catch a rejection leaves the progress state up for ever.
       // plainMessage: the bridge's raw `remote-unsupported: <channel>` means nothing to anyone.
@@ -79,6 +90,7 @@ export function ContributePopup({ open, onClose, handover, screen = 'settings/de
     try {
       await window.claude.dev.openSessionIn(handover ? { cwd: at, initialInput: handover.initialInput } : { cwd: at });
       if (handover) { void window.claude.dev.clearSetupStatus?.().catch(() => {}); handover.onStarted(); return; }
+      onChatStarted?.();
       dismiss();
     } catch (e: unknown) {
       // Its own phase: 'failed' would retry setup and clone a second ~1GB workspace.
@@ -154,7 +166,7 @@ export function ContributePopup({ open, onClose, handover, screen = 'settings/de
           {back && <Button size="sm" variant="secondary" onClick={onClose}>Back to ticket</Button>}
           <Button size="sm" onClick={setup}>Try again</Button>
         </>}>{online
-          ? 'The download didn’t finish. Nothing was left behind, so trying again starts cleanly.'
+          ? FAILED_AT[failedAt]
           : 'This computer isn’t connected to a network, so the download couldn’t start.'}</Callout>
       </div>}
 
