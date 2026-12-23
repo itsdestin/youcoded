@@ -849,3 +849,25 @@ describe('typing an address with an input method', () => {
     expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', address: 'にほん' });
   });
 });
+
+describe('Cut on the page', () => {
+  async function cut(selected: string, clipboardWorks: boolean) {
+    const b = installBrowserBridge();
+    b.bridge.selection.mockResolvedValue(selected);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => { if (!clipboardWorks) throw new Error('denied'); }) } });
+    document.execCommand = vi.fn(() => false);
+    setBrowserState(browserState());
+    render(<BrowserPanel sessionId="s1" />);
+    fireEvent.keyDown(screen.getByRole('application'), { key: 'x', code: 'KeyX', ctrlKey: true });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    return b.bridge.input.mock.calls.some(([, ev]) => (ev as { key?: string }).key === 'Delete');
+  }
+  it('deletes only what reached the clipboard', async () => {
+    expect(await cut('words', true)).toBe(true);
+  });
+  it('keeps the text when copying failed, and when the highlight was shortened', async () => {
+    expect(await cut('words', false)).toBe(false);
+    cleanup();
+    expect(await cut('x'.repeat(200_000), true)).toBe(false);
+  });
+});

@@ -331,7 +331,8 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
   // Copy, cut and paste between the page and the computer's clipboard.
   const copy = useCallback(async (): Promise<string> => {
     const text = await bridge().selection(sessionId).catch(() => '');
-    if (text && !(await copyText(text))) announceFailed('copy');
+    // '' when nothing reached the clipboard, so Cut does not then delete the only copy.
+    if (text && !(await copyText(text))) { announceFailed('copy'); return ''; }
     return text;
   }, [sessionId]);
   const paste = useCallback(() => {
@@ -463,7 +464,8 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
     if (ev === 'copy') { void copy(); return; }
     if (ev === 'cut') {
       // The highlight is removed only once it is safely on the clipboard.
-      void copy().then((text) => { if (text) send({ type: 'key', key: 'Delete' }); });
+      // A highlight at the copy's size limit was shortened: deleting it would lose the rest.
+      void copy().then((text) => { if (text && text.length < 200_000) send({ type: 'key', key: 'Delete' }); });
       return;
     }
     send(ev);
