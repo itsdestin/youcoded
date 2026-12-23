@@ -94,6 +94,11 @@ export type KeepChangesAnswer =
   | { ok: true; pending?: boolean; restoreAt?: number; checks?: { ok: boolean; problems: string[]; notCarriedOver: string[] } }
   | PageShareFailure;
 
+/** The notes for the assistant that came with someone else's page. `none` = nothing to ask (the person's own page,
+ *  or no notes). `changed` = waiting again because they differ from the ones last answered. */
+export interface PageNotes { state: 'none' | 'waiting' | 'allowed' | 'declined'; changed: boolean; text: string; hash: string }
+export type PageNotesAnswer = ({ ok: true } & PageNotes) | PageShareFailure;
+
 /** Every pageshare:* row. The push `pageshare:update-changed` is not a row (it has no request). */
 export interface PageShareChannelTypes {
   'pageshare:prepare': { request: { pageId: string }; response: PrepareAnswer };
@@ -110,6 +115,8 @@ export interface PageShareChannelTypes {
   'pageshare:listing': { request: { pageId: string }; response: ListingAnswer };
   'pageshare:update-apply': { request: { pageId: string; choice: UpdateChoiceRequest; contentId?: string }; response: UpdateApplyAnswer };
   'pageshare:keep-changes': { request: { pageId: string; action: KeepChangesAction }; response: KeepChangesAnswer };
+  'pageshare:notes': { request: { pageId: string }; response: PageNotesAnswer };
+  'pageshare:answer-notes': { request: { pageId: string; allow: boolean; hash: string }; response: { ok: true } | PageShareFailure };
 }
 
 /** What `window.claude.pageShare` offers, in a window and on a phone alike. */
@@ -128,6 +135,9 @@ export interface PageShareBridge {
   listing(pageId: string): Promise<ListingAnswer>;
   updateApply(pageId: string, choice: UpdateChoiceRequest, contentId?: string): Promise<UpdateApplyAnswer>;
   keepChanges(pageId: string, action: KeepChangesAction): Promise<KeepChangesAnswer>;
+  notes(pageId: string): Promise<PageNotesAnswer>;
+  /** `hash` is the one `notes` gave: an answer about notes that have changed since is refused. */
+  answerNotes(pageId: string, allow: boolean, hash: string): Promise<{ ok: true } | PageShareFailure>;
   /** The list of pages with a newer version available changed. */
   onUpdateChanged(cb: (list: UpdateChangedEntry[]) => void): () => void;
 }

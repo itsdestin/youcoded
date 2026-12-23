@@ -50,6 +50,7 @@ import { PageShareButton } from './sharing/PageSharing';
 import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, useKeepPending } from './sharing/PageUpdates';
 // WHY: lets a design drawing (photo-only build) fill the strip above the chat's message box; null in the real app.
 import { useDrawnTray } from './sharing/share-drawing-tray';
+import { PageNotesStrip, usePageNotes } from './sharing/PageNotes';
 import { writeComposerDraft } from '../composer-draft-recovery';
 import { AddPageButton } from './sharing/PageAdd';
 import { PageSettingsDialog } from './PageSettings';
@@ -611,6 +612,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [keepBump, setKeepBump] = useState(0);
   const [keepPending, setKeepPending] = useKeepPending(open && summary ? summary.id : null, keepBump);
   const drawnTray = useDrawnTray();
+  // The notes that came with someone else's page, asked about above the message box (PageNotes.tsx).
+  const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
   const [keepMessage, setKeepMessage] = useState<string | null>(null);
   const [draftTick, setDraftTick] = useState(0);
   const onKeepChanges = (message: string) => { setKeepMessage(message); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
@@ -903,7 +906,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
               onHide={() => setChatOpen(false)}
-              tray={keepPending ? <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} /> : drawnTray ?? undefined}
+              tray={<>
+                <PageNotesStrip control={pageNotes} sessionId={chatSessionId} onNewChat={() => { void assistant.startNew(); }} />
+                {keepPending ? <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} /> : drawnTray}
+              </>}
               beforePutBack={beforePutBack} afterPutBack={afterPutBack}
               permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
               className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}

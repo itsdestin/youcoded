@@ -7,6 +7,7 @@
 //
 // Which state the practice page starts in: `?shareState=none|link|public|public-changed|link-changed|not-yours` (default none).
 // `?shareState=loading` never answers (the loading part's picture); `?shareState=failed` answers with the real failure main gives.
+// Notes that came with a page: `?shareNotes=waiting|changed|declined|allowed` (default: none, the person's own page).
 // Which pages have an update: `?shareUpdate=plain|changed` makes the practice page "Money" have one.
 // Pictures of the undrawn Share states: `?sharePublishFail=<code>` fails only the publish step; `?shareStall=prepare` never finishes
 // preparing; `?shareBig=1` makes the copy too large; `?shareEntries=none` gives a page with no entries.
@@ -20,6 +21,7 @@ import type { PageShareBridge, ShareStateAnswer, UpdateChangedEntry } from '../.
 const MONEY = 'page-money';
 const LINK = 'https://gist.github.com/destin/4f2a9c61b7e0d3a85c19f2e6';
 const LISTING = 'https://youcoded.ai/pages/destin/money';
+const NOTES_SAMPLE = 'Bills are listed with their due day. Keep amounts in dollars.\n\nWhen someone says they paid a bill, mark it paid.';
 const FAILS: Record<string, string> = {
   NO_GITHUB: 'GitHub is not connected, or its sign-in expired.',
   OFFLINE: 'Could not reach GitHub. Check your connection and try again.',
@@ -47,7 +49,14 @@ export function createPageShareMock(search: string = typeof location !== 'undefi
   const listeners = new Set<(l: UpdateChangedEntry[]) => void>();
   let n = 0;
 
+  const asked = q.get('shareNotes');
+  let notes: 'none' | 'waiting' | 'allowed' | 'declined' = asked === 'changed' ? 'waiting' : asked === 'waiting' || asked === 'allowed' || asked === 'declined' ? asked : 'none';
+
   return {
+    async notes() {
+      return { ok: true as const, state: notes, changed: asked === 'changed' && notes === 'waiting', text: notes === 'none' ? '' : NOTES_SAMPLE, hash: notes === 'none' ? '' : 'sha256:sample' };
+    },
+    async answerNotes(_pageId: string, allow: boolean) { notes = allow ? 'allowed' : 'declined'; return { ok: true as const }; },
     async prepare() {
       if (q.get('shareStall') === 'prepare') return new Promise<never>(() => {});
       return failure() ?? {
