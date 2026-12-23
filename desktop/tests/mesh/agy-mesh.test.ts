@@ -21,7 +21,7 @@ import { chatIdOf } from '../../src/renderer/components/mesh/session-chat';
 import { nativeStoreSlug } from '../../src/main/slug-encoding';
 import type { PastSession } from '../../src/shared/types';
 import type { MeshChatFact } from '../../src/shared/mesh-devices-types';
-import { MESH_CHAT_KINDS, travellingKind, writtenByYouCoded } from '../../src/shared/mesh-chat-kind';
+import { MESH_CHAT_KINDS, phoneCannotRun, travellingKind, writtenByYouCoded } from '../../src/shared/mesh-chat-kind';
 
 const host = () => makeMeshHostApp({
   runtime: () => null, isLive: () => true,
@@ -132,6 +132,11 @@ describe('the kind of a chat', () => {
 });
 
 describe('whether a device can take an Antigravity chat', () => {
+  it('is never a phone, which can still take the other kinds', () => {
+    expect(['android', 'ios', 'phone', 'linux', 'win32', 'darwin'].map((p) => phoneCannotRun(p, 'antigravity'))).toEqual([true, true, true, false, false, false]);
+    expect([phoneCannotRun('android', 'native'), phoneCannotRun('android', 'claude-code')]).toEqual([false, false]);
+  });
+
   const host = (over: Partial<MoveHostDeps> = {}) => makeMoveHost({ modelsFor: async () => ({ provider: 'antigravity', native: [], claude: [] }), claudeSignIn: async () => 'signed-out', talkOnlyDir: async () => os.tmpdir(), ...over } as unknown as MoveHostDeps);
   const chat = { chat: 'antigravity:a1', cwd: os.tmpdir(), runtime: 'antigravity' as const, model: 'gemini-pro', provider: null };
 

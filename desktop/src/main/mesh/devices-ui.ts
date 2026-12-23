@@ -536,7 +536,8 @@ export class MeshDevicesUi {
         if (m.startsWith('chat-too-big')) return fail('chat-too-big');
         if (m.startsWith('signed-out')) return fail('signed-out');
         if (m.startsWith('claude-missing')) return fail('claude-missing');
-        return fail('error');
+        const agy = /^agy-(?:missing|signed-out|notice)(?=:)/.exec(m)?.[0] as MeshFailure['reason'] | undefined;
+        return fail(agy ?? 'error');
       }
     }
     if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);

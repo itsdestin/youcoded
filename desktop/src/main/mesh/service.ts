@@ -2910,11 +2910,11 @@ export class MeshService {
   onLogStart(cb: () => void): () => void { this.#logStartListeners.add(cb); return () => { this.#logStartListeners.delete(cb); }; }
   onRecordChange(cb: (key: string) => void): () => void { this.#recordListeners.add(cb); return () => { this.#recordListeners.delete(cb); }; }
   /** "Resume conversation" on another version of a chat: it becomes a chat of its own on this device (version-resume.ts), and leaves the original's list. */
-  async resumeVersion(chat: string, version: string): Promise<{ ok: true; chat: string; cwd: string; runtime: 'claude-code' | 'native'; model: string | null } | { ok: false; why: 'chat-not-found' | 'project-missing' | 'not-here' }> {
+  async resumeVersion(chat: string, version: string): Promise<{ ok: true; chat: string; cwd: string; runtime: MeshChatKind; model: string | null } | { ok: false; why: 'chat-not-found' | 'project-missing' | 'not-here' }> {
     const row = (await this.chats(chat)).find((r) => r.chatId === chat);
     const v = row?.versions.find((x) => x.version === version);
     const root = this.o.chatRoots?.find((r) => r.runtime === row?.runtime);
-    if (!row || row.deleted || !v || version === row.mainVersion || !root || (row.runtime !== 'claude-code' && row.runtime !== 'native')) return { ok: false, why: 'chat-not-found' };
+    if (!row || row.deleted || !v || version === row.mainVersion || !root) return { ok: false, why: 'chat-not-found' };
     // never a half-arrived copy as if it were the whole
     if (v.lines === 0 || (v.behindBy > 0 && (v.state === 'pulling' || v.state === 'refilling'))) return { ok: false, why: 'not-here' };
     const cwd = (row.project ? await this.localProjectFolder(row.project) : null) ?? null;

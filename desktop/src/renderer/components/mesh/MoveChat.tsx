@@ -249,6 +249,14 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const pickModel = refuses === 'model-missing' && step.kind === 'ask' && !!step.facts && byKind(step.facts.runtime, { 'claude-code': true, native: false, antigravity: false });
   const lines = step.kind === 'ask' ? moveLines(situation) : [];
   const main = toHere ? M.here : M.to(target.name);
+  // Antigravity missing or signed out HERE: its notice and button replace this popup
+  const agyHere = toHere && (asked === 'agy-signed-out' || asked === 'agy-missing') ? asked : null;
+  useEffect(() => {
+    if (!agyHere) return;
+    reportContinueFailure({ reason: agyHere }, 'MoveChat.antigravity');
+    onClose();
+  }, [agyHere]); // eslint-disable-line react-hooks/exhaustive-deps -- once per answer; onClose is new on every render
+  if (agyHere) return null;
   // The offer replaces this popup while it is up; every way out of it (Cancel, done, a refusal) also closes this popup.
   if (offer) {
     return <TalkOnlyOfferFlow target={offer} onClose={onClose} sessionId={sessionId}

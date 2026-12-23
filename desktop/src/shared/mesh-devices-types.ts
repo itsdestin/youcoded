@@ -222,7 +222,7 @@ export interface MeshSecondVersion { version: string; deviceName?: string; updat
  */
 /** A message typed on this device for a chat that left it before the message went. */
 export interface MeshUnsentRow { id: string; /** what the row shows */ content: string; /** what would be sent */ text: string; attachments: string[]; timestamp: number; uncertain?: true }
-export interface MeshResumeVersionRequest { chatId: string; version: string }
+interface MeshResumeVersionRequest { chatId: string; version: string }
 export interface MeshUnsentRequest { version: string; /** forget this one */ drop?: string }
 
 export interface MeshChatFact {

@@ -4,6 +4,7 @@
 //   * WatchStrip: the thin StatusStrip above the message box (dot, one short line, button at the right) the way "isn't downloaded yet · Resume download" is drawn;
 //     "Continue here" opens the same confirmation the device chip uses (MoveDialog).
 // WHY lazy: mesh-gate.tsx loads this file only when the Mesh is on, so a person with it off loads none of it (review F9).
+import { meshKindOf, phoneCannotRun } from '../../../shared/mesh-chat-kind';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Button, Menu, MenuRadioItem, StatusStrip } from '../ui';
 import { useWatchState, type WatchState } from '../../state/watch-state';
@@ -50,7 +51,7 @@ const pairedWithOthers = (rows: MeshDeviceRow[] | null): boolean => !!rows && ro
  * WHY the shared `Menu` (T-3b: "the highlight on the device rows looks janky/inconsistent with other menus. look at corner margins"): the rows, the hover, the chosen row and the panel's
  * margins are the shared ones, not a drawing of our own. It opens ABOVE the chip (`side="up"`): the bar is at the foot of the window.
  */
-export function DeviceChip({ sessionId }: { sessionId: string | null }) {
+export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; runtime?: string }) {
   const watch = useWatchState(sessionId);
   const [open, setOpen] = useState(false);
   const rows = useDevices(`${watch?.state ?? ''}|${open}`); // WHY `open`: opening the menu asks again, so a device that came on or went off since the chip was drawn is shown as it is now
@@ -65,7 +66,8 @@ export function DeviceChip({ sessionId }: { sessionId: string | null }) {
   const off = watch?.state === 'host-offline';
   // WHY the shared rule: the Resume rows name devices the same way ("This computer" for this device, "(offline)" beside a device that is off).
   const label = deviceLabel({ name, isThis: !watch, offline: off });
-  const paired = rows!.filter((d) => !d.pending);
+  // a device that cannot run this chat is not a choice (the one it runs on stays, chosen)
+  const paired = rows!.filter((d) => !d.pending && (d.id === host?.id || !phoneCannotRun(d.platform, meshKindOf(runtime))));
   return (
     <>
       <Menu open={open} onOpenChange={setOpen} side="up" label={M.menuLabel} className="min-w-56"
@@ -170,7 +172,8 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   useScreenOpen('chat/talk-offer', () => { setAtConfirm(false); if (version) setOffer({ version }); });
   useScreenOpen('chat/project-copy', () => { setAtConfirm(true); if (version) setOffer({ version }); });
   const wrap = (node: React.ReactNode) => <>{signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}<div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} sessionId={sessionId} />{moving && thisDevice && rows && <MoveDialog sessionId={sessionId} watch={watch} devices={rows} target={thisDevice} onClose={() => setMoving(false)} />}</>;
-  const button = <Button variant="primary" size="sm" className="shrink-0" disabled={!thisDevice} onClick={() => setMoving(true)}>{T.continueHere}</Button>;
+  // no button at all where this device cannot run the chat: the strip then only says what happened
+  const button = watch.stays ? undefined : <Button variant="primary" size="sm" className="shrink-0" disabled={!thisDevice} onClick={() => setMoving(true)}>{T.continueHere}</Button>;
 
   const s = watch.state;
   // A message that did not go because the device dropped is the most specific thing to say, so it speaks before the general "is offline".
