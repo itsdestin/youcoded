@@ -173,6 +173,12 @@ describe('add: Create your own', () => {
 });
 
 describe('add: suggested automations', () => {
+  it('a draft that cannot be saved is reported; the page is still added and Add does not fail', async () => {
+    const d = mk({ saveAutomationDraft: async () => { throw new Error('disk full'); } });
+    const r = await addPage(d, { inspectId: stage(d), owner: 'door', mode: 'add', tickedAutomations: [0] });
+    expect(r.automations).toEqual({ created: [], problems: [expect.stringContaining('Weekly check')] });
+  });
+
   it('creates drafts only for the ticked suggestions, each switched off and linked to the page', async () => {
     const d = mk();
     const r = await addPage(d, { inspectId: stage(d), owner: 'door', mode: 'add', tickedAutomations: [1] });

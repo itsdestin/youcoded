@@ -31,4 +31,8 @@ describe('a file dropped on the terminal', () => {
     expect(typedPath('C:\\Users\\Sam\\a b.txt', true)).toBe('"C:\\Users\\Sam\\a b.txt"');
     expect(typedPath('C:\\x\\$(calc).txt', true)).toBe("'C:\\x\\$(calc).txt'");
   });
+
+  it('quotes a backslash in a Mac or Linux file name, which a shell would swallow', () => {
+    expect(typedPath('/home/sam/a\\b.txt', false)).toBe("'/home/sam/a\\b.txt'");
+  });
 });

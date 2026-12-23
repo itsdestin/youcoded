@@ -31,6 +31,19 @@ beforeEach(() => {
 afterEach(() => { cleanup(); resetNativeStartups(); vi.unstubAllGlobals(); });
 
 describe('InputBar recovery — draft without submission', () => {
+  it('adds to another chat\'s newest saved draft, not an older copy the box still holds', () => {
+    const wrap = (id: string) => <ChatProvider><SkillProvider><InputBar sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+    const view = render(wrap('two-boxes-a'));
+    fireEvent.change(screen.getByPlaceholderText('Message your assistant...'), { target: { value: 'first words' } });
+    view.rerender(wrap('two-boxes-b'));
+    // A second box (the chat beside a page) goes on typing in the first chat.
+    writeRecoveryDraft('composer:two-boxes-a', { text: 'first words and more', attachments: [] });
+    flushRecoveryDrafts();
+    act(() => { addToStoredDraft('two-boxes-a', { text: 'kept', attachments: [] }); });
+    flushRecoveryDrafts();
+    expect(readRecoveryDraft('composer:two-boxes-a')?.text).toBe('kept\n\nfirst words and more');
+  });
+
   it('keeps typed text and files unsent until the host publishes startup readiness', () => {
     setNativeStartup('startup-test', { phase: 'connecting', attemptId: 'a', hostId: 'h', generation: 1, revision: 1 });
     render(<ChatProvider><SkillProvider><InputBar sessionId="startup-test" provider="native" initialInput="keep my draft" initialAttachments={['/project/attachment.txt']} /></SkillProvider></ChatProvider>);
