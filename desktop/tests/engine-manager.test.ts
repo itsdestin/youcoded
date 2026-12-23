@@ -963,6 +963,47 @@ describe('EngineManager — on a temp home', () => {
       return { calls, fetchImpl };
     }
 
+    it('switching graphics support waits for the reply that is streaming before stopping the engine', async () => {
+      plantInstall('vulkan');
+      const mgr = new EngineManager(home, userData, 9999, { configApplyPollMs: 5 });
+      stubDownload(mgr, { devices: [ROCM_DEVICE] });
+      stubBoots(mgr);
+      let streaming = true;
+      (mgr as any).supervisor = { busy: () => streaming, stop: async () => {}, status: () => 'running' };
+      (mgr as any).supervisorBinary = 'the-old-build';
+      const seen: string[] = [];
+      mgr.on('install-progress', (p: { kind: string }) => seen.push(p.kind));
+      const boot = vi.mocked((mgr as any).verifyBoot);
+      const done = mgr.setBackend('rocm').catch(() => {});
+      await vi.waitFor(() => expect(seen).toContain('waiting'));
+      expect(boot).not.toHaveBeenCalled();
+      streaming = false;
+      await vi.waitFor(() => expect(boot).toHaveBeenCalled());
+      await done;
+    });
+
+    it('while an update waits for a reply, the model list and local requests keep the running engine', async () => {
+      // The revealed build is already what currentInstall() names, so any ordinary caller used to stop the busy one.
+      plantInstall('vulkan');
+      const mgr = new EngineManager(home, userData, 9999, { configApplyPollMs: 5 });
+      stubDownload(mgr, { devices: [ROCM_DEVICE] });
+      stubBoots(mgr);
+      let streaming = true;
+      const stop = vi.fn(async () => {});
+      (mgr as any).supervisor = { busy: () => streaming, stop, status: () => 'running', listModels: async () => [], ensureRunning: async () => 'url' };
+      (mgr as any).supervisorBinary = 'the-old-build';
+      const seen: string[] = [];
+      mgr.on('install-progress', (p: { kind: string }) => seen.push(p.kind));
+      const done = mgr.install().catch(() => {});
+      await vi.waitFor(() => expect(seen).toContain('waiting'));
+      await mgr.liveModels();
+      await mgr.catalogModels();
+      await mgr.registryHook().ensureRunning();
+      expect(stop).not.toHaveBeenCalled();
+      streaming = false;
+      await done;
+    });
+
     it('a build that lists no matching device is thrown away, and the sentence names what it DID report', async () => {
       plantInstall('vulkan');
       const mgr = new EngineManager(home, userData, 9999);
@@ -2212,21 +2253,15 @@ describe('a new engine is never swapped in under a reply', () => {
     expect((mgr as any).supervisorBinary).toBe('/old');
   });
 
-  it('testing a new engine waits for the reply to finish, saying so, then says it is checking', async () => {
-    const mgr = new EngineManager(home, userData, 9999, { configApplyPollMs: 1 });
-    let asked = 0;
-    const busy = () => ++asked < 4;
-    Object.assign(mgr as any, { supervisor: { busy }, supervisorBinary: '/old' });
+  it('testing a new engine says it is checking', async () => {
+    const mgr = new EngineManager(home, userData, 9999);
     const seen: string[] = [];
     mgr.on('install-progress', (p) => seen.push(p.kind));
-    let busyAtSwap: number | null = null;
     vi.spyOn(mgr as any, 'rebuildSupervisor').mockImplementation(async () => {
-      busyAtSwap = asked;
       (mgr as any).supervisor = { ensureRunning: async () => '' };
     });
     await (mgr as any).verifyBoot(plant('cpu'));
-    expect(busyAtSwap).toBe(4);
-    expect(seen).toEqual(['waiting', 'checking']);
+    expect(seen).toEqual(['checking']);
   });
 
   // Opening the model picker during the test used to rebuild to the old engine and stop the one being tried.

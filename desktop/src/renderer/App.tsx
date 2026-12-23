@@ -37,9 +37,10 @@ import WallpaperBackdrop from './components/WallpaperBackdrop';
 import { PhoneFirstSessionFrame, phoneNoChatYet } from './components/header/phone-first-session';
 import { announceSwitch, announceNoSession, noteSwitchIntent, switchKindOf } from './state/switch-marks';
 import { markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer } from './state/chat-notice-store';
-import { raiseNotice, raiseCommandNotHere } from './state/raise-notice';
+import { raiseCommandNotHere } from './state/raise-notice';
 import { commandRunsByName } from './utils/drawer-availability';
-import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
+import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE } from './utils/notice-words';
+import { sayPickRefused } from './state/refused-pick';
 import { sendClaudeCommand } from './state/claude-control';
 import { createConversationQueueActions } from './state/conversation-queue-actions';
 import { SessionTerminal } from './components/SessionTerminal';
@@ -150,7 +151,7 @@ import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
 import FloatingNotices from './components/FloatingNotices';
 import { showRoutineToast, showNeedsYou, closeNeedsYou } from './state/floating-notices';
-import { plainMessage } from './utils/ipc-error';
+import { plainMessage, withReason } from './utils/ipc-error';
 import type { ScreenNoticeData } from './components/ScreenNotice';
 import { BugReportPopup } from './components/development/BugReportPopup';
 import { AgyStartError } from './components/AgyStartError';
@@ -177,6 +178,7 @@ import HandlePrompt from './components/HandlePrompt';
 import { MarketplaceStatsProvider } from './state/marketplace-stats-context';
 import { ThemeBg } from './components/ThemeBg';
 import { RootErrorBoundary } from './components/RootErrorBoundary';
+import { WindowStrip } from './components/WindowStrip';
 import ThemeEffects from './components/ThemeEffects';
 import { ZoomOverlay } from './components/ZoomOverlay';
 import RemoteUnsupportedNotice from './components/RemoteUnsupportedNotice';
@@ -944,7 +946,7 @@ function AppInner() {
     // WHY: session:created may precede the attempt's admitted reply. Its
     // unlocated first page must not consume the receiver's one locator read.
     // A phone fills only what it watches (useRemoteWatch fills the one on screen when it is chosen); every other conversation is not sent to it.
-    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && unansweredRef.current.get(s.id)?.shown !== false) void loadFirstPage(s.id);
+    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && unansweredRef.current.get(s.id)?.shown !== false) void loadFirstPage(s.id, s.resumeSessionId ? { resumed: true } : undefined);
   }, [sessions, sessionListLoaded, loadFirstPage, firstPages]);
 
   // A window that reloaded while a past chat was reopening: the message that was waiting goes back ahead of that chat's unsent draft, and when
@@ -1149,8 +1151,7 @@ function AppInner() {
 
       // Guarded send first: a bubble added for a refused send would stay pending forever.
       if (!guardedPtySend(sessionId, `${entry.name}\r`)) {
-        // guardedPtySend says nothing for a native chat, so say it here.
-        commandNotHere(sessionId, entry.name);
+        sayPickRefused('command', sessionId, registry.find(sessionId)?.provider, (id) => chatStore.getState().get(id), () => commandNotHere(sessionId, entry.name));
         return;
       }
       dispatch({
@@ -1182,8 +1183,7 @@ function AppInner() {
       // Send first, guarded (pending-prompt gate) — dispatching the bubble for
       // a refused send would leave a stale pending entry in the timeline.
       if (!guardedPtySend(sessionId, outgoing.ptyText + '\r')) {
-        // A native chat has no terminal and nothing yet runs a skill's plain-language prompt: say so.
-        raiseNotice(sessionId, 'warn', 'skill-cant-start-native', SKILL_CANT_START_NATIVE);
+        sayPickRefused('skill', sessionId, registry.find(sessionId)?.provider, (id) => chatStore.getState().get(id), () => commandNotHere(sessionId, skill.prompt.trim()));
         return;
       }
       dispatch({
@@ -1404,7 +1404,7 @@ function AppInner() {
     // shared/session-create-args.ts adjusts what a native or Claude chat needs. The screen changes on the tap, not on the answer.
     setStartingSession(true);
     setStartFailed(null);
-    const startArgs: typeof startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset];
+    const startArgs: typeof startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset, initialInput];
     startArgsRef.current = startArgs;
     let info: any;
     try {
@@ -1607,7 +1607,8 @@ function AppInner() {
         raiseResumeNotice(text, { tone: 'error', stay: true, ...(action ? { retry: action.onClick, retryLabel: action.label } : {}) });
         return true;
       } }, claudeSessionId);
-      else raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true, retry: () => again() });
+      // The reason when there is one (not synced yet, folder not here ...): without it "Try again" may be pressed forever.
+      else raiseResumeNotice(withReason('resume this conversation', err), { tone: 'error', stay: true, retry: () => again() });
       return null;
     }).then((info) => {
       // The ONE end of every reopening, whatever was reopened and from where. Not opened: the past chat has its words back.
@@ -1642,7 +1643,7 @@ function AppInner() {
         window.claude?.detach?.openDetached?.({ sessionId: nativeSession.id });
       }
       // Hydrate the chat view from disk — the most recent page only.
-      void loadFirstPage(nativeSession.id);
+      void loadFirstPage(nativeSession.id, { resumed: true });
       return true;
     }
 
@@ -1667,7 +1668,7 @@ function AppInner() {
       if (launchInNewWindow && !agySession.reused) {
         window.claude?.detach?.openDetached?.({ sessionId: agySession.id });
       }
-      void loadFirstPage(agySession.id);
+      void loadFirstPage(agySession.id, { resumed: true });
       return true;
     }
 
@@ -2040,7 +2041,7 @@ function AppInner() {
   const openOpenTasksPopup = useCallback(() => setOpenTasksPopupOpen(true), []);
   const openTasksCounts = useMemo(() => sessionId ? { running: openTasks.counts.running, pending: openTasks.counts.pending } : undefined, [sessionId, openTasks.counts.running, openTasks.counts.pending]);
   // Stable references on purpose — see the hook for what an inline arrow costs.
-  const chatViewProps = useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions });
+  const chatViewProps = useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, firstPages });
   // Chat view only: after the user's own switch the message box takes focus (hook explains).
   const noteUserSwitch = useFocusComposerAfterSwitch(sessionId, currentViewMode, () => inputBarRef.current?.focusAfterSwitch());
   const handleSelectSession = useCallback((id: string) => {
@@ -2112,7 +2113,7 @@ function AppInner() {
     // Change 24: bg-canvas, not a stock near-black. This paints before the app
     // chrome mounts, so on Light/Crème the old bg-gray-950 was a black flash.
     // WHY a loading line (webkit-code W2): this was an empty box, so a slow phone showed a blank screen for several seconds.
-    return <div className="flex-1 flex items-center justify-center bg-canvas"><LoadingState what="YouCoded" /></div>;
+    return <div className="relative flex-1 flex items-center justify-center bg-canvas"><WindowStrip /><LoadingState what="YouCoded" /></div>;
   }
 
   // First-run mode — show setup UI instead of normal app

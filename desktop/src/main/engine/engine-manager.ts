@@ -170,6 +170,7 @@ export class EngineManager extends EventEmitter {
   ) {
     super();
     this.folderIndex = opts.folderIndex ?? new ModelFolderIndex();
+    this.swapWait = { pollMs: opts.configApplyPollMs ?? 1_000, maxMs: opts.configApplyMaxWaitMs ?? 10 * 60_000 };
     this.settingsApply = new SettingsApply({
       busy: () => this.supervisor?.busy() ?? false,
       // Per model: busy() is engine-wide, and a chat tab holds its model open without any request.
@@ -192,6 +193,7 @@ export class EngineManager extends EventEmitter {
   // The index is IN MEMORY. Hot paths (preset writer, the 10 s model poll, spawnConfig) read it synchronously
   // and never touch a drive; only refreshFolders() does: single-flight, per-folder time-boxed, capped per caller.
   private readonly folderIndex: ModelFolderIndex;
+  private readonly swapWait: { pollMs: number; maxMs: number };
   /** External sections the preset file was last written with; ensureServable rewrites only when they differ. */
   private writtenExternalSig = '[]';
 
@@ -893,6 +895,7 @@ export class EngineManager extends EventEmitter {
     const installed = await this.acquisition.install(asset, onProgress, { beforeReveal });
     try {
       this.trying = true;
+      await this.waitForReplyBeforeSwap(installed, onProgress);
       await this.verifyBoot(installed);
       return installed;
     } catch (bootErr) {
@@ -1002,20 +1005,18 @@ export class EngineManager extends EventEmitter {
    *  so listing models cannot stop the build under test or test the old one in its place. */
   private trying = false;
 
-  /** Swapping stops the old engine, which would cut a reply off. Bounded like a settings apply, so a stream that
-   *  never ends cannot hold an update for the whole session. */
-  private async waitForReply(installed: InstalledEngine): Promise<void> {
-    if (this.supervisorBinary === installed.binaryPath || !this.supervisor?.busy?.()) return;
-    this.onInstallProgress({ kind: 'waiting' });
-    const deadline = Date.now() + (this.opts.configApplyMaxWaitMs ?? 10 * 60_000);
-    while (this.supervisor?.busy?.() && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, this.opts.configApplyPollMs ?? 1_000));
-    }
+  /** Booting a different binary stops the running engine, so let a streaming reply finish first. Bounded like a
+   *  saved setting (settings-apply.ts): a stream that never releases its hold cannot block the install for good. */
+  private async waitForReplyBeforeSwap(installed: InstalledEngine, onProgress: (p: EngineInstallProgress) => void): Promise<void> {
+    const busy = (): boolean => this.supervisorBinary !== installed.binaryPath && (this.supervisor?.busy() ?? false);
+    if (!busy()) return;
+    onProgress({ kind: 'waiting' });
+    const deadline = Date.now() + this.swapWait.maxMs;
+    while (busy() && Date.now() < deadline) await new Promise((r) => setTimeout(r, this.swapWait.pollMs));
   }
 
   /** Boot once and wait for /health. The engine is LEFT RUNNING (idle shutdown reaps it). */
   private async verifyBoot(installed: InstalledEngine): Promise<void> {
-    await this.waitForReply(installed);
     this.onInstallProgress({ kind: 'checking' });
     await this.rebuildSupervisor(installed, true);
     await this.supervisor!.ensureRunning();
@@ -1465,6 +1466,7 @@ export class EngineManager extends EventEmitter {
 
     // 2. It boots. From here until the verdict, nothing else may swap the engine.
     this.trying = true;
+    await this.waitForReplyBeforeSwap(installed, onProgress);
     try {
       await this.verifyBoot(installed);
     } catch (bootErr) {

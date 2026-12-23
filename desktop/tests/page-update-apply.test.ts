@@ -118,6 +118,14 @@ describe('update on an untouched copy', () => {
     expect(await listedLine('work')).toMatchObject({ approved: false });
   });
 
+  // The page chat then asks "The notes for the assistant changed", not as if the page were new.
+  it('remembers which notes were last answered when an update brings different ones', async () => {
+    await install(V2SAME, { ...rec1, contentId: V2SAME.contentId, notes: 'allowed', notesHash: 'sha256:the-ones-read' });
+    serve = buildPackage({ id: 'money-3f9a2c', name: 'Money', version: 3, pageHtml: '<h1>three</h1>', pageMd: 'new notes', pageJson: { name: 'Money' }, programs: {} });
+    await run('update');
+    expect(await readRecord(dir)).toMatchObject({ notes: 'withheld', notesHash: 'sha256:the-ones-read' });
+  });
+
   it('a page.md that arrives with an update stays withheld from the assistant until allowed', async () => {
     await install(V2SAME, { ...rec1, contentId: V2SAME.contentId });
     const V3 = buildPackage({ id: 'money-3f9a2c', name: 'Money', version: 3, pageHtml: '<h1>three</h1>', pageMd: 'new notes',

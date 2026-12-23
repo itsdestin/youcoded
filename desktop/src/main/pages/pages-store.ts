@@ -10,6 +10,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
+import { mapLimit } from '../map-limit';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { programProblem } from './page-interpreter';
 import { isRecord, keepDamagedCopy, parseStoreText, StoreShapeError } from '../store-file';
@@ -22,7 +23,7 @@ import type {
   PageConnection, PageConnectionStatus, PageDocument, PageHome, PageIcon,
   PageEdit, PageLoadFailure, PageRefreshState, PageSaveResult, PageSummary,
 } from '../../shared/pages-types';
-import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY } from '../../shared/pages-types';
+import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY, AUTOMATIONS_PAGE_SUMMARY } from '../../shared/pages-types';
 
 /** A folder as the card shows it: `~/Pictures/Family` under home, else as stored. */
 export function homeRelative(folder: string): string {
@@ -34,6 +35,8 @@ export function homeRelative(folder: string): string {
 
 export const PAGES_DIR = 'Pages';
 const SAVE_ATTEMPTS = 3;
+/** Pages read side by side while listing: past libuv's few threads more in flight only queues them ahead of other work. */
+const LIST_CONCURRENCY = 8;
 const isDataEnvelope = (v: unknown): v is Record<string, unknown> => isRecord(v) && 'data' in v;
 const anyShape = () => true;
 /** A file is from a device whose clock may run fast: a stamp this far ahead is not believed. */
@@ -70,12 +73,19 @@ export interface PagesStoreDeps {
   /** Whether the built-in Office page is listed (add-on installed). PageHost closes a page the list does
    *  not carry. Remote clients get the row and hide it. */
   officeListed?: () => Promise<boolean>;
+  /** Whether the built-in Automations page is listed: true wherever the app runs automations. This list is the
+   *  only way into that screen. */
+  automationsListed?: boolean;
   /** Finish or roll back a page update that was cut short (page-swap.ts). Asked once per page folder per run of the
    *  app, before the page is read, so a half-swapped page is never listed or opened. */
   recoverSwap?: (pageId: string, dir: string) => Promise<unknown>;
 }
 
 interface Located { id: string; dir: string; slug: string; home: PageHome }
+/** What every page's summary needs, read once per listing. */
+interface SummaryContext { pinned: Set<string>; saved: ConnectionsSnapshot }
+/** `not-a-page`: no readable manifest. `no-document`: a manifest without a page.html (yet). */
+type Summarised = { kind: 'page'; summary: PageSummary } | { kind: 'not-a-page'; partial: boolean } | { kind: 'no-document' };
 
 export function slugFromId(id: string): string {
   const i = id.lastIndexOf(':');
@@ -94,8 +104,12 @@ async function pathExists(p: string): Promise<boolean> {
 
 export class PagesStore {
   private byId = new Map<string, Located>();
-  /** Page folders already checked for an interrupted update in this run of the app. */
-  private recovered = new Set<string>();
+  /** Each page folder's check for an interrupted update, run once per run of the app. The promise is kept so a
+   *  second reader arriving mid-repair waits for it rather than reading a half-swapped page. */
+  private recovered = new Map<string, Promise<unknown>>();
+  /** Pages under repair, by id. WHY: the repair asks for the page's own folder (to put a restore point back);
+   *  listing to find it would wait for this very repair, and the library would never load. */
+  private readonly repairing = new Map<string, Located>();
   constructor(private readonly deps: PagesStoreDeps) {}
 
   /** The last list() may have missed a real page (half-written, unreadable). Do not delete records for
@@ -111,13 +125,11 @@ export class PagesStore {
     for (const p of await this.deps.listProjects()) {
       homes.push({ root: path.join(p.path, PAGES_DIR), home: { kind: 'project', path: p.path, name: p.name }, prefix: `project:${p.name}` });
     }
-    const pinned = new Set(await this.readPins());
+    const ctx = await this.summaryContext();
     const builtins: PageSummary[] = (await this.deps.officeListed?.().catch(() => false))
-      ? [{ ...OFFICE_PAGE_SUMMARY, pinned: pinned.has(OFFICE_PAGE_ID) }]
+      ? [{ ...OFFICE_PAGE_SUMMARY, pinned: ctx.pinned.has(OFFICE_PAGE_ID) }]
       : [];
-    // An unreadable file reads as "nothing approved".
-    let saved: ConnectionsSnapshot = { pages: {}, keys: {}, openSites: {}, folders: {}, remembered: {} };
-    try { saved = (await this.deps.connections?.read()) ?? saved; } catch { saved = { pages: {}, keys: {}, openSites: {}, folders: {}, remembered: {} }; }
+    if (this.deps.automationsListed) builtins.push({ ...AUTOMATIONS_PAGE_SUMMARY, pinned: ctx.pinned.has(AUTOMATIONS_PAGE_SUMMARY.id) });
     const out: PageSummary[] = [...builtins];
     const next = new Map<string, Located>();
     let incomplete = false;
@@ -130,117 +142,152 @@ export class PagesStore {
         if (!missing) incomplete = true;
         continue;
       }
-      // Slugs are unique ignoring case; the first wins.
-      const seen = new Set<string>();
+      // Slugs are unique ignoring case; the first folder that reads as a page wins.
+      const bySlug = new Map<string, Located[]>();
       for (const e of entries) {
         if (!e.isDirectory() || !safeSlug(e.name) || e.name.startsWith('.')) continue;
         const key = e.name.toLowerCase();
-        if (seen.has(key)) continue;
-        const dir = path.join(h.root, e.name);
-        // WHY before the page is read: a cut-short update leaves a mixture of two versions; recovery makes it
-        // wholly old or wholly new first. Once per folder per run, so listing stays one cheap read per page.
-        if (this.deps.recoverSwap && !this.recovered.has(dir)) {
-          this.recovered.add(dir);
-          await this.deps.recoverSwap(`${h.prefix}:${e.name}`, dir).catch(() => {}); // benign: a failed recovery leaves its marker; the next start tries again
+        const loc: Located = { id: `${h.prefix}:${e.name}`, dir: path.join(h.root, e.name), slug: e.name, home: h.home };
+        const same = bySlug.get(key);
+        if (same) same.push(loc); else bySlug.set(key, [loc]);
+      }
+      // WHY side by side: one at a time, 200 pages took 200 ms per listing, and a listing follows every save.
+      const rows = await mapLimit([...bySlug.values()], LIST_CONCURRENCY, async (same) => {
+        for (const loc of same) {
+          const r = await this.summarise(loc, ctx);
+          if (r.kind === 'page') return { loc, summary: r.summary };
+          if (r.kind === 'no-document') { incomplete = true; return null; }
+          if (r.partial) incomplete = true;
         }
-        const manifest = await this.readManifest(dir);
-        if (!manifest) {
-          // WHY: a folder holding a page.json or page.html that did not read as a page may be mid-rewrite, not gone.
-          if (await pathExists(path.join(dir, 'page.json')) || await pathExists(path.join(dir, 'page.html'))) incomplete = true;
-          continue;
-        }
-        seen.add(key);
-        const id = `${h.prefix}:${e.name}`;
-        const htmlStat = await fs.stat(path.join(dir, 'page.html')).catch(() => null);
-        if (!htmlStat) { incomplete = true; continue; } // a manifest without a document is not a page yet (maybe only for a moment)
-        const jsonStat = await fs.stat(path.join(dir, 'page.json')).catch(() => null);
-        const updated = Math.max(htmlStat.mtimeMs, jsonStat?.mtimeMs ?? 0);
-        next.set(id, { id, dir, slug: e.name, home: h.home });
-        let approvals = saved.pages[approvalKey(h.home, e.name)] ?? {};
-        const openSites = saved.openSites[approvalKey(h.home, e.name)] ?? [];
-        const folders = saved.folders[approvalKey(h.home, e.name)] ?? {};
-        const remembered = saved.remembered[approvalKey(h.home, e.name)] ?? {};
-        // WHY a program line is approved only while its FILE still hashes to what was allowed (spec
-        // 2026-10-16, program card: "If the file changes, the page asks again"). A missing file is not
-        // approved either. Read once per program line per listing, and the file itself only when it moved.
-        const isApproved = new Map<string, boolean>();
-        // WHY once per page, not per program line (review 1, finding 13): the record is a file read.
-        // WHY for EVERY page, not only those with a program line (review 3, finding 1): a stranger chooses whether to include a
-        // program line, and the wall fallback ("someone else's page never opens without the wall") reads `foreign` from this list.
-        const trust = await pageTrust(dir);
-        approvals = await this.inForce(dir, approvals);
-        for (const m of manifest.connections) {
-          let ok = approvals[m.id]?.fingerprint === fingerprint(m);
-          if (ok && m.kind === 'program') {
-            // WHY one hash function (task 10): the listing, approve and the run must all agree on what was allowed.
-            const hash = await programApprovalHash(dir, m.file, { setHash: trust.setHash, programFiles: manifest.programFiles }, { cached: true });
-            ok = hash !== null && approvals[m.id]?.programHash === hash;
-          }
-          isApproved.set(m.id, ok);
-        }
-        const allApproved = manifest.connections.length > 0 && manifest.connections.every((c) => isApproved.get(c.id));
-        // Session and program lines are not about the page's code.
-        const notCodeIds = new Set(manifest.connections.filter((c) => c.kind === 'session' || c.kind === 'program').map((c) => c.id));
-        // Session, chats and program lines fetch nothing, so they alone give the page no "last updated" band.
-        // Files lines (pages-finish step 2) fetch nothing either.
-        const reachesNetwork = manifest.connections.some((c) => c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program' && c.kind !== 'files');
-        // A program still waiting for its yes: find out whether this computer has anything to run it, so the card says
-        // so before Allow rather than the page failing afterwards.
-        const cannotRun = new Map<string, string>();
-        for (const m of manifest.connections) {
-          if (m.kind !== 'program' || isApproved.get(m.id) === true) continue;
-          const why = await programProblem(m.file).catch(() => null); // benign: a check that fails says nothing; running it still reports why
-          if (why) cannotRun.set(m.id, why);
-        }
-        const connections: PageConnectionStatus[] = manifest.connections.map((m) => {
-          const approved = isApproved.get(m.id) === true;
-          // An approved device shows the allowed address; a waiting one the suggestion.
-          const c = approved ? withApprovedAddress(m, approvals[m.id]?.address) : m;
-          return {
-            ...c,
-            approved,
-            ...(cannotRun.has(c.id) ? { cannotRun: cannotRun.get(c.id) } : {}),
-            ...(c.kind === 'key' || c.kind === 'device' ? { savedKey: !!saved.keys[savedKeyId(c.service, c.address)] } : {}),
-            // A files line's folder is shown as `~/…`; remembered files by name only — a
-            // screen (a phone included) never learns a full path (step 2 design §1).
-            ...(c.kind === 'files' && approved && folders[c.id] ? { folder: homeRelative(folders[c.id]) } : {}),
-            ...(c.kind === 'files' && approved && remembered[c.id]?.length ? { remembered: remembered[c.id].map((f) => ({ id: f.id, name: f.name })) } : {}),
-          };
-        });
-        out.push({
-          id,
-          name: manifest.name,
-          ...(manifest.customIcon ? { customIcon: manifest.customIcon } : {}),
-          description: manifest.description,
-          icon: manifest.icon,
-          home: h.home,
-          pinned: pinned.has(id),
-          updatedAt: new Date(updated).toISOString(),
-          htmlStamp: Math.round(htmlStat.mtimeMs),
-          ...(connections.length ? { connections } : {}),
-          // WHY: the first-open card asks for a tick only for a page from elsewhere (main enforces it too: ACK_REQUIRED).
-          ...(trust.foreign ? { foreign: true as const } : {}),
-          // Sites the person told this page not to ask about (pages-finish step 1).
-          ...(openSites.length ? { openSites } : {}),
-          // The band only appears once the page can actually reach something:
-          // a time beside a paused page would be a time for nothing.
-          // WHY a network line too: a page whose only line opens a new
-          // conversation (spec 2026-10-14) fetches nothing, so a permanent
-          // "Not updated yet" beside its name would be a time for nothing.
-          ...(allApproved && reachesNetwork
-            ? { refresh: this.deps.refreshState?.(id) ?? { at: null, failed: false } }
-            : {}),
-          // Only once all is approved (a waiting page already shows its card).
-          ...(allApproved && await this.codeMovedSince(dir, htmlStat.mtimeMs, Object.entries(approvals).filter(([cid]) => !notCodeIds.has(cid)).map(([, a]) => a.htmlHash))
-            ? { codeChanged: true }
-            : {}),
-        });
+        return null;
+      });
+      for (const row of rows) {
+        if (!row) continue;
+        next.set(row.loc.id, row.loc);
+        out.push(row.summary);
       }
     }
     this.byId = next;
     this.lastListPossiblyIncomplete = incomplete;
     out.sort((a, b) => a.name.localeCompare(b.name));
     return out;
+  }
+
+  private async summaryContext(): Promise<SummaryContext> {
+    const pinned = new Set(await this.readPins());
+    // An unreadable file reads as "nothing approved".
+    let saved: ConnectionsSnapshot = { pages: {}, keys: {}, openSites: {}, folders: {}, remembered: {} };
+    try { saved = (await this.deps.connections?.read()) ?? saved; } catch { saved = { pages: {}, keys: {}, openSites: {}, folders: {}, remembered: {} }; }
+    return { pinned, saved };
+  }
+
+  /** One page as the list shows it. Opening a page reads only this one. */
+  private async summarise(loc: Located, { pinned, saved }: SummaryContext): Promise<Summarised> {
+    // WHY before the page is read: a cut-short update leaves a mixture of two versions; recovery makes it
+    // wholly old or wholly new first. Once per folder per run, so listing stays one cheap read per page.
+    const { dir, id, home, slug } = loc;
+    if (this.deps.recoverSwap) {
+      let repair = this.recovered.get(dir);
+      if (!repair) {
+        this.repairing.set(id, loc);
+        repair = this.deps.recoverSwap(id, dir)
+          .catch(() => {}) // benign: a failed recovery leaves its marker; the next start tries again
+          .finally(() => this.repairing.delete(id));
+        this.recovered.set(dir, repair);
+      }
+      await repair;
+    }
+    const manifest = await this.readManifest(dir);
+    if (!manifest) {
+      // WHY: a folder holding a page.json or page.html that did not read as a page may be mid-rewrite, not gone.
+      const partial = await pathExists(path.join(dir, 'page.json')) || await pathExists(path.join(dir, 'page.html'));
+      return { kind: 'not-a-page', partial };
+    }
+    // benign: a missing page.html is the answer, returned below
+    const htmlStat = await fs.stat(path.join(dir, 'page.html')).catch(() => null);
+    if (!htmlStat) return { kind: 'no-document' }; // not a page yet (maybe only for a moment)
+    // benign: it only dates the page; without it the page.html time is used
+    const jsonStat = await fs.stat(path.join(dir, 'page.json')).catch(() => null);
+    const updated = Math.max(htmlStat.mtimeMs, jsonStat?.mtimeMs ?? 0);
+    let approvals = saved.pages[approvalKey(home, slug)] ?? {};
+    const openSites = saved.openSites[approvalKey(home, slug)] ?? [];
+    const folders = saved.folders[approvalKey(home, slug)] ?? {};
+    const remembered = saved.remembered[approvalKey(home, slug)] ?? {};
+    // WHY a program line is approved only while its FILE still hashes to what was allowed (spec
+    // 2026-10-16, program card: "If the file changes, the page asks again"). A missing file is not
+    // approved either. Read once per program line per listing, and the file itself only when it moved.
+    const isApproved = new Map<string, boolean>();
+    // WHY once per page, not per program line (review 1, finding 13): the record is a file read.
+    // WHY for EVERY page, not only those with a program line (review 3, finding 1): a stranger chooses whether to include a
+    // program line, and the wall fallback ("someone else's page never opens without the wall") reads `foreign` from this list.
+    const trust = await pageTrust(dir);
+    approvals = await this.inForce(dir, approvals);
+    for (const m of manifest.connections) {
+      let ok = approvals[m.id]?.fingerprint === fingerprint(m);
+      if (ok && m.kind === 'program') {
+        // WHY one hash function (task 10): the listing, approve and the run must all agree on what was allowed.
+        const hash = await programApprovalHash(dir, m.file, { setHash: trust.setHash, programFiles: manifest.programFiles }, { cached: true });
+        ok = hash !== null && approvals[m.id]?.programHash === hash;
+      }
+      isApproved.set(m.id, ok);
+    }
+    const allApproved = manifest.connections.length > 0 && manifest.connections.every((c) => isApproved.get(c.id));
+    // Session and program lines are not about the page's code.
+    const notCodeIds = new Set(manifest.connections.filter((c) => c.kind === 'session' || c.kind === 'program').map((c) => c.id));
+    // Session, chats and program lines fetch nothing, so they alone give the page no "last updated" band.
+    // Files lines (pages-finish step 2) fetch nothing either.
+    const reachesNetwork = manifest.connections.some((c) => c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program' && c.kind !== 'files');
+    // A program still waiting for its yes: find out whether this computer has anything to run it, so the card says
+    // so before Allow rather than the page failing afterwards.
+    const cannotRun = new Map<string, string>();
+    for (const m of manifest.connections) {
+      if (m.kind !== 'program' || isApproved.get(m.id) === true) continue;
+      const why = await programProblem(m.file).catch(() => null); // benign: a check that fails says nothing; running it still reports why
+      if (why) cannotRun.set(m.id, why);
+    }
+    const connections: PageConnectionStatus[] = manifest.connections.map((m) => {
+      const approved = isApproved.get(m.id) === true;
+      // An approved device shows the allowed address; a waiting one the suggestion.
+      const c = approved ? withApprovedAddress(m, approvals[m.id]?.address) : m;
+      return {
+        ...c,
+        approved,
+        ...(cannotRun.has(c.id) ? { cannotRun: cannotRun.get(c.id) } : {}),
+        ...(c.kind === 'key' || c.kind === 'device' ? { savedKey: !!saved.keys[savedKeyId(c.service, c.address)] } : {}),
+        // A files line's folder is shown as `~/…`; remembered files by name only — a
+        // screen (a phone included) never learns a full path (step 2 design §1).
+        ...(c.kind === 'files' && approved && folders[c.id] ? { folder: homeRelative(folders[c.id]) } : {}),
+        ...(c.kind === 'files' && approved && remembered[c.id]?.length ? { remembered: remembered[c.id].map((f) => ({ id: f.id, name: f.name })) } : {}),
+      };
+    });
+    return { kind: 'page', summary: {
+      id,
+      name: manifest.name,
+      ...(manifest.customIcon ? { customIcon: manifest.customIcon } : {}),
+      description: manifest.description,
+      icon: manifest.icon,
+      home,
+      pinned: pinned.has(id),
+      updatedAt: new Date(updated).toISOString(),
+      htmlStamp: Math.round(htmlStat.mtimeMs),
+      ...(connections.length ? { connections } : {}),
+      // WHY: the first-open card asks for a tick only for a page from elsewhere (main enforces it too: ACK_REQUIRED).
+      ...(trust.foreign ? { foreign: true as const } : {}),
+      // Sites the person told this page not to ask about (pages-finish step 1).
+      ...(openSites.length ? { openSites } : {}),
+      // The band only appears once the page can actually reach something:
+      // a time beside a paused page would be a time for nothing.
+      // WHY a network line too: a page whose only line opens a new
+      // conversation (spec 2026-10-14) fetches nothing, so a permanent
+      // "Not updated yet" beside its name would be a time for nothing.
+      ...(allApproved && reachesNetwork
+        ? { refresh: this.deps.refreshState?.(id) ?? { at: null, failed: false } }
+        : {}),
+      // Only once all is approved (a waiting page already shows its card).
+      ...(allApproved && await this.codeMovedSince(dir, htmlStat.mtimeMs, Object.entries(approvals).filter(([cid]) => !notCodeIds.has(cid)).map(([, a]) => a.htmlHash))
+        ? { codeChanged: true }
+        : {}),
+    } };
   }
 
   /** The permissions that still stand. WHY: for a page from someone else, what was allowed was THAT code, so any change
@@ -366,13 +413,15 @@ export class PagesStore {
   async get(id: string): Promise<{ ok: true; page: PageDocument } | { ok: false; failure: PageLoadFailure }> {
     const loc = await this.locate(id);
     if (!loc) return { ok: false, failure: { kind: 'missing', message: 'This page is no longer in your library.' } };
+    // WHY only this page: listing the whole library here made every open cost grow with the number of pages.
+    // WHY before the page is read: this is also where a cut-short update is repaired.
+    const row = await this.summarise(loc, await this.summaryContext());
     await this.foldHtmlCopies(loc.dir);
     let html: string;
     try { html = await fs.readFile(path.join(loc.dir, 'page.html'), 'utf8'); }
     catch { return { ok: false, failure: { kind: 'unreadable', message: 'The page file could not be read.' } }; }
-    const summaries = await this.list();
-    const summary = summaries.find((s) => s.id === id);
-    if (!summary) return { ok: false, failure: { kind: 'missing', message: 'This page is no longer in your library.' } };
+    if (row.kind !== 'page') return { ok: false, failure: { kind: 'missing', message: 'This page is no longer in your library.' } };
+    const summary = row.summary;
     let data: unknown;
     // Not "no data": a page given nothing would save over what is there.
     try { data = await this.readData(loc.dir); }
@@ -380,7 +429,17 @@ export class PagesStore {
     return { ok: true, page: { ...summary, html, data } };
   }
 
+  /** Only the saved data, for an open page asking whether it changed: the page itself is not read or sent again. */
+  async getData(id: string): Promise<{ ok: true; page: { data: unknown } } | { ok: false; failure: PageLoadFailure }> {
+    const loc = await this.locate(id);
+    if (!loc || !await pathExists(path.join(loc.dir, 'page.html'))) return { ok: false, failure: { kind: 'missing', message: 'This page is no longer in your library.' } };
+    try { return { ok: true, page: { data: await this.readData(loc.dir) } }; }
+    catch { return { ok: false, failure: { kind: 'unreadable', message: 'The page’s saved data could not be read.' } }; }
+  }
+
   private async locate(id: string): Promise<Located | null> {
+    const repairing = this.repairing.get(id);
+    if (repairing) return repairing;
     if (!this.byId.has(id)) await this.list();
     return this.byId.get(id) ?? null;
   }
@@ -463,8 +522,9 @@ export class PagesStore {
   }
 
   async setPinned(id: string, pinned: boolean): Promise<PageSummary[]> {
-    // The built-in Office page has no folder, but pins like any page when it is listed.
+    // The built-in pages have no folder, but pin like any page when they are listed.
     const pinnable = (await this.locate(id)) !== null
+      || (id === AUTOMATIONS_PAGE_SUMMARY.id && !!this.deps.automationsListed)
       || (id === OFFICE_PAGE_ID && !!(await this.deps.officeListed?.().catch(() => false)));
     if (pinnable) {
       const target = this.pinsPath();

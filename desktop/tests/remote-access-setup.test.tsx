@@ -40,6 +40,7 @@ function claude(remote: Record<string, any> = {}, defaults?: Record<string, any>
     providers: { list: async () => [], catalog: async () => [] },
     models: { installed: async () => [], curated: async () => [], onDownloadProgress: () => () => {} },
     folders: { list: async () => [] },
+    tts: { onEvent: () => () => {}, status: async () => undefined },
     search: { list: async () => [] },
     engine: { onStatus: () => () => {} },
   };

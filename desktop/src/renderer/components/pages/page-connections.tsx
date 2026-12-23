@@ -4,7 +4,7 @@
 // stop, never "read-only"/"safe" for an outside service; the whole internet gets its own blunt
 // line; Remove "stops future use", never "revokes".
 import React, { useState } from 'react';
-import type { PageConnection, PageConnectionStatus, PageKeyPart, PageSummary, PagesBridge } from '../../../shared/pages-types';
+import type { PageConnection, PageConnectionStatus, PageKeyPart, PageSummary } from '../../../shared/pages-types';
 import { PLAID_SERVICE, plaidAddress } from '../../../shared/pages-types';
 import { getCapabilities, isAndroid, isRemoteMode } from '../../platform';
 import { isWorkbenchMode } from '../../workbench-mode';
@@ -13,10 +13,7 @@ import { Button, CARD_LEVEL_2, Callout, ConsentRow, ErrorState, FieldError, Sect
 import { PageGlyph } from './page-icons';
 import { cleanDeviceAddress, deviceAddressProblem } from '../../../shared/page-device-address';
 import { publishPages } from './use-pages';
-
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
+import { pagesBridge as bridge } from './pages-bridge';
 
 /** Keys, programs and folders are set up on the computer only. WHY Android too: the app's own page on the phone reaches
  *  its backend the way a paired phone does, so main refuses a key or a program from it; the card must not offer them.
@@ -131,7 +128,7 @@ function allFilesMeans(c: Extract<PageConnection, { kind: 'files' }>): string[] 
 /** The plain words for what a service recipe allows, each once, in the order the
  *  recipe lists them (several method + path pairs may share one sentence). Empty
  *  for a line with no recipe list. */
-function doesOf(c: PageConnection): string[] {
+export function doesOf(c: PageConnection): string[] {
   const rules = c.kind === 'key' || c.kind === 'public' ? c.allow ?? [] : [];
   return [...new Set(rules.map((r) => r.does))];
 }

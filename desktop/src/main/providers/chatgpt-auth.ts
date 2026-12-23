@@ -17,6 +17,7 @@ import { randomBytes as nodeRandomBytes, randomUUID } from 'crypto';
 import { SECRET_STORAGE_UNAVAILABLE_MESSAGE } from './secret-storage-errors';
 import type { CatalogModel } from '../../shared/provider-types';
 import type { ChatGptAccountStatus, ChatGptUsage, ChatGptUsageWindow } from '../../shared/chatgpt-types';
+import type { ChatGptUsageExtras } from '../../shared/usage-types';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
 import type { SecretsStore } from './secrets-store';
 import {
@@ -116,6 +117,8 @@ export interface ChatGptAccountFile {
   plan: string;
   blocked?: { reason: string; at: string };
   usage?: ChatGptUsage & { at: string };
+  /** Extra credits and per-model limits from the last usage poll (usage view). */
+  usageExtras?: ChatGptUsageExtras;
   models?: { rows: CatalogModel[]; at: string; format?: number };
   // Durable identity for OpenAI continuation state, new on every sign-in (`generation` restarts per
   // process). Optional: older rows lack it.
@@ -490,6 +493,18 @@ export class ChatGptAuth {
     const other = (u.other ?? []).filter((w) => windowIsLive(w, now));
     if (other.length) out.other = other;
     return Object.keys(out).length ? out : null;
+  }
+
+  /** Extra credits and per-model limits, minus limits that have reset. Null when ChatGPT reported neither. */
+  extrasForStatus(): ChatGptUsageExtras | null {
+    const x = this.account?.usageExtras;
+    if (!x || !this.isSignedIn()) return null;
+    const modelLimits = x.modelLimits?.filter((w) => windowIsLive(w, this.now()));
+    const out: ChatGptUsageExtras = {
+      ...(x.credits ? { credits: x.credits } : {}),
+      ...(modelLimits?.length ? { modelLimits } : {}),
+    };
+    return out.credits || out.modelLimits ? out : null;
   }
 
   // ----- the sign-in round --------------------------------------------------
@@ -1161,7 +1176,7 @@ export class ChatGptAuth {
     await this.mutate((cur) => {
       if (!cur || generation !== this.generation) return null;
       const usage = { ...toChatGptUsage(parsed), at: new Date(this.now()).toISOString() };
-      return { ...cur, usage, ...(parsed.plan ? { plan: parsed.plan } : {}) };
+      return { ...cur, usage, ...(parsed.extras ? { usageExtras: parsed.extras } : {}), ...(parsed.plan ? { plan: parsed.plan } : {}) };
     });
   }
 

@@ -265,3 +265,12 @@ describe('quit install and Restart to update', () => {
     expect(install).toHaveBeenCalledWith(true, expect.any(Function));
   });
 });
+
+it('a restart untracks the chats the person did not want back, only once the gate lets it go on', async () => {
+  requestRestart(vi.fn(), ['a']);
+  await gatedQuit(deps(false).d);
+  expect(takeUntrackForTeardown()).toEqual([]);
+  requestRestart(vi.fn(), ['a']);
+  await gatedQuit(deps(true).d);
+  expect(takeUntrackForTeardown()).toEqual(['a']);
+});

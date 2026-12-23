@@ -1,3 +1,4 @@
+import { markUnfinished } from '../unfinished-reply';
 import { ChatAction, ChatState, createSessionChatState, deserializeChatState } from '../chat-types';
 import { addTurnUsage } from '../session-totals';
 import { stopRunningBackground, stopRunningCommands } from '../cc-background';
@@ -85,6 +86,14 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       return next;
     }
 
+    // History only: a saved reply that never finished.
+    case 'NATIVE_REPLY_UNFINISHED': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      next.set(action.sessionId, markUnfinished(session, action.kind));
+      return next;
+    }
+
     // Provider/stream failure: override endTurn()'s reset AFTER the spread.
     case 'NATIVE_SESSION_ERROR': {
       const session = next.get(action.sessionId);
@@ -104,6 +113,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
         errorMessage: action.message,
         errorCode: action.errorCode ?? null,
         errorKind: action.errorKind ?? null,
+        errorFrom: action.errorFrom,
       });
       return next;
     }

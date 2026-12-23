@@ -30,7 +30,8 @@ export function usePhoneSessionActions<S extends { id: string }>(a: {
   // A lost answer on a live connection is settled like a reconnect.
   useEffect(() => { registerPendingResume(refill); return () => registerPendingResume(null); }, [refill]);
 
-  const closeNow = useCallback((id: string, name?: string) => closeSession({
+  // A chat that crashed while its close question was up has nothing left to destroy.
+  const closeNow = useCallback((id: string, name?: string) => (registry.get().ended.has(id) ? removeSessionLocally(id) : closeSession({
     id, name,
     destroy: () => window.claude.session.destroy(id),
     list: () => window.claude.session.list(),
@@ -42,7 +43,7 @@ export function usePhoneSessionActions<S extends { id: string }>(a: {
       return () => setSessionId((cur) => (cur === moved ? id : cur));
     },
     finish: () => removeSessionLocally(id),
-  }), [removeSessionLocally, setSessionId, registry]);
+  })), [removeSessionLocally, setSessionId, registry]);
 
   /** True when this is a phone and the change was taken over. */
   const cycleNativeNow = useCallback((sid: string, from: string, to: NativePermissionMode): boolean => setNativeModeNow({
@@ -53,8 +54,8 @@ export function usePhoneSessionActions<S extends { id: string }>(a: {
     readHost: () => (window as any).claude.native.getPermissionMode(sid),  // in preload and the shim, not the renderer's Window type
   }), [registry]);
 
-  const cycleClaudeNow = useCallback((sid: string, from: string, to: PermissionMode): boolean => cycleClaudeModeNow({
-    sessionId: sid, from, to,
+  const cycleClaudeNow = useCallback((sid: string, from: string, to: PermissionMode, refused: () => boolean): boolean => cycleClaudeModeNow({
+    sessionId: sid, from, to, refused,
     read: () => registry.get().permissionModes.get(sid),
     write: (m) => registry.dispatch({ type: 'permissionMode', id: sid, mode: m as PermissionMode | 'unknown' }),
     sendKey: () => window.claude.session.sendInput(sid, '\x1b[Z'),

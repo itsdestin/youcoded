@@ -79,23 +79,26 @@ function OptionFold<T extends string>({ subject, about, value, onChange, options
       title={<span className="flex items-baseline gap-3 min-w-0"><span className="shrink-0">{subject}</span><span className="flex-1 min-w-0 truncate text-right font-normal text-fg-muted">{now?.short}</span></span>}>
       <div className="flex flex-col gap-2">
         <div className="text-xs text-fg-muted">{about}</div>
-        <RadioGroup options={options.map((o) => o.value)} value={value} onChange={(v) => onChange(v as T)} aria-label={subject} className="flex flex-col gap-1.5">
-          {options.map((o) => (
-            <React.Fragment key={o.value}>
-            <button type="button" onClick={() => onChange(o.value)}
-              className={`${CARD_LEVEL_2} flex items-start gap-2 text-left px-3 py-2 state-layer${value === o.value ? ' border-accent' : ''}`}>
-              <Radio checked={value === o.value} onChange={() => onChange(o.value)} className="mt-0.5" aria-label={o.label} />
-              <span className="flex flex-col gap-0.5 min-w-0">
-                <span className="text-sm text-fg">{o.label}</span>
-                <span className="text-2xs text-fg-2 flex gap-1.5"><span aria-hidden="true" className="w-2 shrink-0 text-center">+</span><span>{o.pro}</span></span>
-                <span className="text-2xs text-fg-muted flex gap-1.5"><span aria-hidden="true" className="w-2 shrink-0 text-center">−</span><span>{o.con}</span></span>
-              </span>
-            </button>
-            {/* WHY here (UX review U8): the chosen option's own field (a time, other instructions) sat under ALL the
-                options, far from the one it belongs to. */}
-            {value === o.value && children}
-            </React.Fragment>
-          ))}
+        <RadioGroup options={options.map((o) => o.value)} value={value} onChange={(v) => onChange(v as T)} aria-label={subject}>
+          {/* The spacing sits on its own box: the group primitive owns none. */}
+          <div className="flex flex-col gap-1.5">
+            {options.map((o) => (
+              <React.Fragment key={o.value}>
+              <button type="button" onClick={() => onChange(o.value)}
+                className={`${CARD_LEVEL_2} flex items-start gap-2 text-left px-3 py-2 state-layer${value === o.value ? ' border-accent' : ''}`}>
+                <Radio checked={value === o.value} onChange={() => onChange(o.value)} className="mt-0.5" aria-label={o.label} />
+                <span className="flex flex-col gap-0.5 min-w-0">
+                  <span className="text-sm text-fg">{o.label}</span>
+                  <span className="text-2xs text-fg-2 flex gap-1.5"><span aria-hidden="true" className="w-2 shrink-0 text-center">+</span><span>{o.pro}</span></span>
+                  <span className="text-2xs text-fg-muted flex gap-1.5"><span aria-hidden="true" className="w-2 shrink-0 text-center">−</span><span>{o.con}</span></span>
+                </span>
+              </button>
+              {/* WHY here (UX review U8): the chosen option's own field (a time, other instructions) sat under ALL the
+                  options, far from the one it belongs to. */}
+              {value === o.value && children}
+              </React.Fragment>
+            ))}
+          </div>
         </RadioGroup>
       </div>
     </FoldRow>

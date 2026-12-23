@@ -219,9 +219,31 @@ describe('the stopped card says what is wrong', () => {
 
   it('a full disk asks for space', async () => {
     m.checkDiskSpace.mockReturnValue({ sufficient: false, availableMB: 20 });
+    m.detectGit.mockResolvedValue({ installed: false });
     const fr = new FirstRunManager();
     await fr.run();
     expect(stoppedSentence(fr.getState())).toBe('Not enough free space. Free up about 500 MB, then try again.');
+    expect(m.installGit).not.toHaveBeenCalled();
+  });
+
+  it('a full disk with nothing to install still offers the ways to sign in', async () => {
+    m.checkDiskSpace.mockReturnValue({ sufficient: false, availableMB: 20 });
+    const fr = await atSignIn();
+    expect(fr.getState().currentStep).toBe('AUTHENTICATE');
+    expect(fr.getState().lastError).toBeUndefined();
+  });
+
+  it('a full disk stops the Claude Code download that signing in with Claude needs, and Try again repeats it', async () => {
+    m.checkDiskSpace.mockReturnValue({ sufficient: false, availableMB: 20 });
+    m.detectClaude.mockResolvedValue({ installed: false });
+    const fr = await atSignIn();
+    await fr.handleOAuthLogin();
+    expect(m.installClaude).not.toHaveBeenCalled();
+    expect(stoppedSentence(fr.getState())).toBe('Not enough free space. Free up about 500 MB, then try again.');
+    m.checkDiskSpace.mockReturnValue({ sufficient: true, availableMB: 10_000 });
+    m.installClaude.mockResolvedValue({ success: true });
+    await fr.retry();
+    expect(m.installClaude).toHaveBeenCalledTimes(1);
   });
 
   it('cancelling while Claude Code installs leaves no failure card if the install then fails', async () => {
@@ -246,14 +268,11 @@ it('a reopened setup says so, and keeps saying so after a relaunch', async () =>
   expect(new FirstRunManager().getState().reopened).toBe(true);
 });
 
-// The setup card's Download on a model already on disk answers with one 'done' and no 'downloading'.
-describe('a setup download that was already on disk', () => {
-  it('finishes setup', async () => {
+describe('Download pressed for a model already on the computer', () => {
+  it('finishes setup on the lone "done" the downloader sends', async () => {
     const fr = await atSignIn();
-    await fr.handleSetupDownloadProgress(
-      { downloadId: 'd', repo: 'o/M-GGUF', quant: 'Q4_K_M', state: 'done', receivedBytes: 5, totalBytes: 5, currentPart: 1, parts: 1 },
-      { models: { curatedList: async () => [] }, engine: { installed: () => true, install: async () => {} } } as any,
-    );
-    expect(fr.getState().authMode).toBe('local');
+    const deps = { models: { curatedList: async () => [] }, engine: { installed: () => true, install: vi.fn() } };
+    await fr.handleSetupDownloadProgress({ downloadId: 'd', repo: 'org/model', quant: 'Q4', state: 'done', receivedBytes: 1, totalBytes: 1 } as any, deps as any);
+    expect(fr.getState()).toMatchObject({ currentStep: 'COMPLETE', setupProvider: 'local' });
   });
 });

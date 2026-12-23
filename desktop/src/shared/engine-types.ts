@@ -82,7 +82,7 @@ export type EngineInstallProgress =
   | { kind: 'download'; receivedBytes: number; totalBytes: number | null }
   | { kind: 'verify' }
   | { kind: 'unpack' }
-  /** A reply is being written; the new engine is tried after it. */
+  /** Downloaded; the swap waits for the reply now streaming, which stopping the engine would cut off. */
   | { kind: 'waiting' }
   /** The new engine is starting (and, on a switch, loading a model). Can take minutes. */
   | { kind: 'checking' }
