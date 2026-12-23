@@ -304,7 +304,7 @@ export class MeshDevicesUi {
    */
   /** Lines [from, to) of one stored copy, for that preview. */
   readonly copyLines = (version: string, from: number, to: number): Promise<Buffer[]> => this.#svc.chatLines(version, from, to);
-  async previewSource(kind: MeshChatKind, conversationId: string, hasFile: boolean, copy?: string): Promise<{ version: string; lines: number; project: string | null } | { waiting: 'arriving' | 'away' } | null> {
+  async previewSource(kind: MeshChatKind, conversationId: string, hasFile: boolean, copy?: string, olderPage = false): Promise<{ version: string; lines: number; project: string | null } | { waiting: 'arriving' | 'away' } | null> {
     const svc = this.#svc;
     if (!svc.inSet()) return null;
     const chat = this.chatKeyFor(kind, conversationId);
@@ -314,7 +314,10 @@ export class MeshDevicesUi {
     if (copy === undefined && hasFile && row.hostDevice === self) return null;
     const version = copy !== undefined ? row.versions.find((v) => v.version === copy)
       : row.versions.find((v) => v.version === row.mainVersion) ?? row.versions.find((v) => v.writer === row.hostDevice) ?? row.versions[0];
-    const fact = chatFacts([{ ...row, deleted: false }], { self, online: new Set(await svc.devicesOnline()), names: new Map() })[0];
+    const online = new Set(await svc.devicesOnline());
+    const fact = chatFacts([{ ...row, deleted: false }], { self, online, names: new Map() })[0];
+    // a named copy that is still filling must not open as if it were whole (an older page continues one already shown)
+    if (copy !== undefined && !olderPage && version && version.behindBy > 0 && (version.state === 'pulling' || version.state === 'refilling')) return { waiting: version.heldBy.some((d) => online.has(d)) ? 'arriving' : 'away' };
     if (copy === undefined && fact && fact.contents !== 'here') return { waiting: fact.contents };
     // no lines of it here: nothing to read from the Mesh (a file, if there is one, is what there is)
     if (!version || version.state === 'not-copied-yet' || version.lines === 0) return null;
