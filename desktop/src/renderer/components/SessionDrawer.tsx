@@ -12,7 +12,7 @@ import { clampDrawerWidth, applyDrawerWidthVar } from '../state/drawer-width';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useProjectWatch } from '../hooks/useProjectWatch';
 import { useGitFileStatus } from '../hooks/useGitFileStatus';
-import { useMissingArtifacts, refreshMissingArtifacts } from '../hooks/useMissingArtifacts';
+import { useMissingArtifacts, refreshMissingArtifacts, checkableArtifactIds } from '../hooks/useMissingArtifacts';
 import { gitFooterState } from '../utils/git-footer';
 import { ActiveArtifactView, type ActiveArtifactHandle, type CommentsHeaderState } from './artifact-views/ActiveArtifactView';
 import { MenuIcon } from './context-menu/menu-icons';
@@ -51,7 +51,7 @@ import { SessionDetails } from './tags/SessionDetails';
 import { useScrollFade } from '../hooks/useScrollFade';
 import './ui/Dialog.css';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
-import { officeHeaderAction, useOfficeEditScreen } from './office/use-office-edit-screen';
+import { officeHeaderAction, useOfficeEditScreen, useOfficeVersions } from './office/use-office-edit-screen';
 import { PanelIcon as Ic, PanelIconButton as IconBtn } from './panel-icon-button';
 import { ArtifactListItem, statusInfo, lastModifiedInSession, fileNameOf, baseName, extOf, formatSize } from './session-drawer/file-row';
 
@@ -279,12 +279,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // Orphans (files gone from disk) are folded into the same "deleted" state as explicit delete versions. The
   // verdict lives in a project-scoped shared cache that is never cleared before its replacement arrives, so the
   // list is settled on the first frame (hooks/useMissingArtifacts.ts).
-  // DISCOVERED (on-disk) records are excluded: their id is a relative path, so checkExistence would wrongly
-  // report them missing.
-  const checkableIds = useMemo(
-    () => allArtifacts.filter((a) => !(a as any).discovered).map((a) => a.id),
-    [allArtifacts]
-  );
+  const checkableIds = useMemo(() => checkableArtifactIds(allArtifacts), [allArtifacts]);
   const { missingIds: orphanIds, known: orphansKnown } =
     useMissingArtifacts(cwd || null, checkableIds);
   // Opening the drawer re-verifies disk state even when the id set has not
@@ -495,6 +490,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     if (absolutePath) window.claude.shell?.showItemInFolder?.(absolutePath);
   }, [absolutePath]);
 
+  const officeVersions = useOfficeVersions(active ? absolutePath : null, () => { retryRead(); setListRetry((n) => n + 1); });
+
   // Open the file with the OS default app (HTML→browser, .docx→Word, etc.) —
   // the right action for formats the in-app viewer can't fully render. Desktop
   // only (shell.openPath); the button is gated on canOpenInOs like Reveal.
@@ -552,11 +549,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   }, [orphansKnown]);
   const listSettling = !!cwd && !orphansKnown && !holdExpired && checkableIds.length > 0;
 
-  // Collapse the list once the user actually engages the previewed artifact:
-  // a click into the content pane or a scroll within it. Scroll is captured
-  // (third arg true) because the real scroll happens on an inner overflow
-  // container, and scroll events don't bubble. Wheel covers the case where the
-  // user spins the wheel before the scroll position moves.
+  // Collapse the list once the person engages the previewed file: a click, wheel or swipe. Not 'scroll':
+  // viewers scroll themselves (a PDF keeps its page when the pane narrows), which closed the list at once.
   useEffect(() => {
     if (!listOpen) return;
     const node = contentRef.current;
@@ -564,11 +558,11 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     const close = () => setListOpen(false);
     node.addEventListener('mousedown', close);
     node.addEventListener('wheel', close, { passive: true });
-    node.addEventListener('scroll', close, true);
+    node.addEventListener('touchmove', close, { passive: true });
     return () => {
       node.removeEventListener('mousedown', close);
       node.removeEventListener('wheel', close);
-      node.removeEventListener('scroll', close, true);
+      node.removeEventListener('touchmove', close);
     };
   }, [listOpen]);
 
@@ -1047,6 +1041,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
           />
         )}
         {active && editState.versions && <IconBtn title="Earlier versions" glyph={<HistoryGlyph className="w-4 h-4" />} onClick={() => editRef.current?.openVersions()} />}
+        {officeVersions.open && <IconBtn title="Earlier versions" glyph={<HistoryGlyph className="w-4 h-4" />} onClick={officeVersions.open} />}
+        {officeVersions.dialog}
         {active && fileExit() && <IconBtn name={fileExit() === 'Share' ? 'share' : 'download'} title={fileExit()!} onClick={handleDownload} />}
         {active && <IconBtn name={copiedPath ? 'check' : 'copypath'} title={copiedPath ? 'Copied' : 'Copy path'} onClick={handleCopyPath} />}
         {active && canOpenInOs && <IconBtn title="Reveal in folder" glyph={<RevealFolderIc />} onClick={handleReveal} />}
@@ -1196,7 +1192,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   {/* After sending, leave Comments mode so the chat and the sent message are in view; in an expanded
                       pane the send happens out of sight and the button seems dead. */}
                   {/* Same comment location as the open file's own panel (comment-target.ts). */}
-                  <CommentsFloatingActions {...commentTargetFor(active, projectRoot)} beforeSend={() => editRef.current?.toggleComments()} />
+                  <CommentsFloatingActions {...commentTargetFor(active, projectRoot)} beforeSend={() => editRef.current?.showChat()} />
                 </div>
               )}
               {active && (

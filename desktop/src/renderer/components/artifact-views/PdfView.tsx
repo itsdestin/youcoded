@@ -12,6 +12,7 @@ import { ZoomPill } from '../ui';
 import { Loupe, ZOOM_RUNGS } from './zoom';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { PdfPageNumber } from './PdfPageNumber';
+import { useNarrowByRef } from '../../hooks/use-container-narrow';
 import { onPdfPageRequest, takePdfPage } from './pdf-page-request';
 
 /** The base render scale: 100% on the zoom pill. */
@@ -41,6 +42,8 @@ export function PdfView({ absolutePath, artifactId, findBarOpen }: ArtifactViewP
 
 function PdfPages({ bytes, absolutePath, artifactId, findBarOpen }: { bytes: Uint8Array; absolutePath: string; artifactId?: string; findBarOpen?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  // Too narrow for the page counter and zoom control side by side (the file list open beside the chat).
+  const narrow = useNarrowByRef(rootRef, 290);
   // The page at the top of the view, and a page still waiting to be jumped to.
   const [current, setCurrent] = useState(1);
   const goalRef = useRef<number | null>(null);
@@ -182,7 +185,7 @@ function PdfPages({ bytes, absolutePath, artifactId, findBarOpen }: { bytes: Uin
         ))}
       </div>
 
-      {numPages > 1 && <PdfPageNumber page={current} count={numPages} onJump={jumpTo} />}
+      {numPages > 1 && <PdfPageNumber page={current} count={numPages} onJump={jumpTo} below={narrow && !findBarOpen} />}
 
       <ZoomPill
         // Same corner and find-bar dodge as the image viewer.
@@ -228,7 +231,8 @@ function PdfPage({ doc, version, index, scale, fitWidth, scroller, onSized }: {
   useEffect(() => {
     const el = canvasRef.current;
     if (typeof IntersectionObserver === 'undefined' || !el) return;
-    const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { root: scroller.current, rootMargin: '100% 0px' });
+    // One batch can hold "gone" then "here"; only the newest is true.
+    const io = new IntersectionObserver((es) => setNear(es[es.length - 1].isIntersecting), { root: scroller.current, rootMargin: '100% 0px' });
     io.observe(el);
     return () => io.disconnect();
   }, [scroller]);

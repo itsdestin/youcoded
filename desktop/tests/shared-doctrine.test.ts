@@ -108,3 +108,13 @@ describe('sharedDoctrine — capability assumption', () => {
     expect(sharedDoctrine({ ...FULL, tools: false, batching: false })).not.toContain('Assume you can do');
   });
 });
+
+describe('what the app can do for the person', () => {
+  it.each([false, true])('tells the root session where to send them (compact: %s)', (compact) => {
+    const d = sharedDoctrine({ ...FULL, compact });
+    expect(d).toContain('Settings → Help & feedback');
+    expect(d).toContain('New assistant: Settings → Assistant settings → Your assistants');
+    expect(d).toContain('#page=');
+    expect(sharedDoctrine({ ...FULL, compact, audience: 'parent' })).not.toContain('Help & feedback');
+  });
+});

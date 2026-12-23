@@ -260,6 +260,11 @@ describe('OpenRouter credit held by requests still running', () => {
 });
 
 describe('a model app that is really not listening', () => {
+  it('names the service as the person added it when the address does not say which app', () => {
+    const refused = { url: 'http://192.168.1.5:1234/v1', cause: { code: 'ECONNREFUSED' } };
+    expect(closedLocalAppLine(refused, 'openai-compatible', 'Test Cloud')).toBe("Couldn't reach Test Cloud. Check that it is running, then Try again.");
+  });
+
   it('is recognised from the error the SDK and Node actually throw', async () => {
     const server = createServer();
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));

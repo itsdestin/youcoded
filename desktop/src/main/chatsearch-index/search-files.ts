@@ -5,7 +5,7 @@ import { decodeTurnLine } from './index-format';
 import { turnsPath } from './index-store';
 import { createContentMatcher } from './search-core';
 import type { ChatsearchProvider } from '../../shared/chatsearch-refs';
-import type { ContentHit } from '../../shared/content-search-types';
+import type { ContentHit, PartialContentHit } from '../../shared/content-search-types';
 
 const LANES: ChatsearchProvider[] = ['claude', 'native', 'antigravity'];
 const CHUNK_BYTES = 4 * 1024 * 1024;
@@ -15,7 +15,7 @@ export async function searchTurnFiles(
   dir: string,
   query: string,
   opts: { chunkBytes?: number } = {},
-): Promise<{ hits: ContentHit[]; files: number }> {
+): Promise<{ hits: ContentHit[]; partials?: PartialContentHit[]; files: number }> {
   const matcher = createContentMatcher(query);
   let files = 0;
   if (!matcher) return { hits: [], files };
@@ -45,5 +45,6 @@ export async function searchTurnFiles(
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
   }
-  return { hits: matcher.results(), files };
+  const partials = matcher.partials();
+  return { hits: matcher.results(), ...(partials.length ? { partials } : {}), files };
 }

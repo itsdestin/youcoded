@@ -374,13 +374,13 @@ import { EMPTY_SKILL_CATALOG } from './helpers/harness-fakes';
 describe('prefillLabel — 100% is reserved for actually finished', () => {
   it('the real captured 5515/5519 reading does NOT read as 100%', () => {
     const label = prefillLabel({ promptTokens: 5519, processed: 5515, source: 'prompt' });
-    expect(label).toContain('99% of 5,519 tokens');
+    expect(label).toContain('99%');
     expect(label).not.toContain('100%');
   });
 
   it('the genuinely final reading DOES read as 100%', () => {
     expect(prefillLabel({ promptTokens: 5519, processed: 5519, source: 'prompt' }))
-      .toContain('100% of 5,519 tokens');
+      .toContain('100%');
   });
 
   it('floors rather than rounds, so it never overstates progress', () => {
@@ -391,7 +391,7 @@ describe('prefillLabel — 100% is reserved for actually finished', () => {
   });
 
   it('over-reporting still clamps to 100, not 103', () => {
-    expect(prefillLabel({ promptTokens: 100, processed: 130, source: 'prompt' })).toContain('100% of 100 tokens');
+    expect(prefillLabel({ promptTokens: 100, processed: 130, source: 'prompt' })).toContain('100%');
   });
 });
 

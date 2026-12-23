@@ -70,6 +70,12 @@ export class AcceptedHistoryCapture {
     this.commit(attempt, (e) => e.kind === 'text');
   }
 
+  /** A retried attempt's text that was kept after all; its events were read before it was abandoned. */
+  acceptKept(uuids: string[]): void {
+    this.accepted.push(...uuids);
+    this._revision++;
+  }
+
   // Call before acceptAttempt consumes the deltas.
   attemptOrigins(attempt: AttemptId, textOnly = false): string[] {
     return (this.pending.get(attempt) ?? [])

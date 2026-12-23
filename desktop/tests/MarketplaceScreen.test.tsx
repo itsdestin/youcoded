@@ -166,6 +166,17 @@ describe('MarketplaceScreen', () => {
     } finally { resetHiddenMakersForTests(); }
   });
 
+  // Built-in themes alone are not a catalog: "All 6 / Themes 6" above an empty page is a count of nothing.
+  it('shows no counts above an offline page that has nothing to list', async () => {
+    vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    (window as any).claude.skills.listMarketplace.mockResolvedValue([]);
+    (window as any).claude.theme.marketplace.list.mockResolvedValue([{ slug: 'midnight', name: 'Midnight', isBuiltin: true }]);
+    await renderScreen();
+    expect(screen.getByText('Nothing is saved to browse offline yet.')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /^Themes/ }).textContent).toBe('Themes');
+    expect(screen.getByRole('tab', { name: /^All/ }).textContent).toBe('All');
+  });
+
   // Card #134: failed community totals hid every install/like chip with no word; one notice says so.
   it('says when the install and like counts could not load, with Try again', async () => {
     statsState.value.error = 'HTTP 503';

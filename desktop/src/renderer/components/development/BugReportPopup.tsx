@@ -11,6 +11,7 @@ import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { networkOnlineNow } from '../../hooks/useNetworkOnline';
 import { deviceNoun, getCapabilities, isRemoteMode } from '../../platform';
 import { ContributePopup } from './ContributePopup';
+import { readableLog } from '../../utils/readable-log';
 
 // A failure is not a phase: it renders on the review step with the draft intact, so retrying costs nothing.
 type Phase = 'draft' | 'review' | 'sending' | 'sent' | 'opened' | 'handed-over';
@@ -105,7 +106,7 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
     if (!on || logText) return;
     setLogsBusy(true);
     try {
-      setLogText(await window.claude.dev.logTail(200));
+      setLogText(readableLog(await window.claude.dev.logTail(200)));
     } catch (e: unknown) {
       setLogText('');
       setLogsError(plainMessage(e, 'The recent logs could not be read, so none are attached.'));
@@ -289,7 +290,7 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
       </FoldRow>}
       {isBug && logs && <FoldRow title="Recent logs" description={logsBusy ? 'Reading recent logs…' : logsError ? logsError : logLines ? `${logLines} lines — open to read or remove anything private` : 'No recent log lines were found.'} open={openPiece === 'logs'} onToggle={toggle('logs')}>
         {/* Filled by logTail. */}
-        <Textarea id="report-logs" aria-label="Logs to review" className="w-full h-24" value={logText} onChange={e => setLogText(e.target.value)} placeholder={logsBusy ? 'Reading recent logs…' : 'No recent log lines were found.'} />
+        <Textarea id="report-logs" aria-label="Logs to review" className="w-full h-72" value={logText} onChange={e => setLogText(e.target.value)} placeholder={logsBusy ? 'Reading recent logs…' : 'No recent log lines were found.'} />
       </FoldRow>}
       {attachments && filesNotice}
     </div>
@@ -388,7 +389,7 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
 
       {phase === 'handed-over' && <>
         {summaryCard({ tone: 'neutral', text: 'Not sent' },
-          <p>Your assistant is working on a fix in a new conversation. Nothing was sent to GitHub — you can still send this ticket.</p>)}
+          <p>Your assistant is working on {isBug ? 'a fix' : 'your feature'} in a new conversation. Nothing was sent to GitHub — you can still send this ticket.</p>)}
       </>}
 
     </div>

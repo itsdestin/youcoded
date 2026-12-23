@@ -34,6 +34,18 @@ describe('AttentionBanner — provider-config Open settings jump', () => {
     expect(onOpenProviderSettings).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['Test Cloud is disabled in Assistant settings → Local models.', 'local'],
+    ['Test Cloud is disabled in Assistant settings → Cloud providers.', undefined],
+  ])('opens the settings tab the card names (%s)', (message, page) => {
+    const onOpenProviderSettings = vi.fn();
+    const { container } = render(
+      <AttentionBanner state="error" errorMessage={message} errorCode="not-set-up" errorKind="account" providerType="openai-compatible" onOpenProviderSettings={onOpenProviderSettings} />
+    );
+    fireEvent.click(openSettingsButton(container)!);
+    expect(onOpenProviderSettings.mock.calls[0]?.[0]).toBe(page);
+  });
+
   it('does NOT show the button for a generic runtime error', () => {
     const { container } = render(
       <AttentionBanner state="error" errorMessage={RUNTIME_ERROR} onOpenProviderSettings={vi.fn()} />

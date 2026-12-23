@@ -1167,8 +1167,10 @@ export interface PastSession {
   branch?: string;
   /** When it began (ms), from its Conversation Store record. */
   created?: number;
-  /** Set only by `session:browse` with `includeOpen`: this conversation is open right now (a page's chat list). */
+  /** Set only by `session:browse` with `includeOpen`: this conversation is open right now. */
   open?: boolean;
+  /** With `open`: the id of the chat showing it, to switch to. */
+  openSessionId?: string;
 }
 
 // IPC channel names live in backend-contract.ts.
