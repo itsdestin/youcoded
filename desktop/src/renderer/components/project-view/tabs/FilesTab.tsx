@@ -100,6 +100,11 @@ import { HistoryGlyph } from '../../office/office-icons';
 import { FolderIcon as FolderCardIcon, DocIcon, ImageIcon, SheetIcon, CodeGlyphIcon, GridViewIcon, ListViewIcon } from '../icons';
 import { ChevronIcon, ChatIcon } from '../../Icons';
 import { EmptyState, ErrorState, SectionLabel } from '../../ui';
+import { plainMessage } from '../../../utils/ipc-error';
+import { openFile as openInComputer } from '../../../utils/open-file';
+import { ContentFindBar } from '../../ContentFindBar';
+import { getViewer, isCodeEditorViewer } from '../../artifact-views/RendererRegistry';
+import { useEscClose } from '../../../hooks/use-esc-close';
 import { TabHeading } from '../TabHeading';
 import { useScrollFade } from '../../../hooks/useScrollFade';
 import { useOfficeHeaderAction } from '../../office/use-office-edit-screen';
@@ -225,7 +230,8 @@ function FilesTabImpl({
         if (gen !== allGen.current) return;
         setAllLoading(false);
         if (res && res.ok) { setArtifacts(res.files ?? res.artifacts ?? []); setTruncated(!!res.truncated); }
-        else { setArtifacts([]); setTruncated(false); }
+        // A refusal is a failure too, never an empty project.
+        else { setArtifacts([]); setTruncated(false); setAllError(typeof res?.error === 'string' ? res.error : ''); }
       })
       .catch((err: any) => {
         if (gen !== allGen.current) return;
@@ -406,8 +412,13 @@ function FilesTabImpl({
   // settles to no hits.
   const [contentHits, setContentHits] = useState<RankableHit[]>([]);
   const [contentTruncated, setContentTruncated] = useState(false);
+  // A line too long to search was passed over; searching again would pass over it again.
+  const [contentSkipped, setContentSkipped] = useState(false);
   // Queued or in flight: holds the no-results state.
   const [contentSearching, setContentSearching] = useState(false);
+  // Why the search inside files failed outright; '' when no reason was given.
+  const [contentError, setContentError] = useState<string | null>(null);
+  const [contentAttempt, setContentAttempt] = useState(0);
   // Groups start collapsed, and a new query collapses them again.
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   useEffect(() => { setExpandedGroups(new Set()); }, [search]);
@@ -418,7 +429,7 @@ function FilesTabImpl({
     return next;
   });
   // Line to reveal once the overlay opens.
-  const [pendingReveal, setPendingReveal] = useState<{ id: string; line: number } | null>(null);
+  const [pendingReveal, setPendingReveal] = useState<{ id: string; line: number; query: string } | null>(null);
   // A hit on a file outside the capped list still opens via this stand-in record.
   const [syntheticHit, setSyntheticHit] = useState<ArtifactRecord | null>(null);
   useEffect(() => {
@@ -427,24 +438,33 @@ function FilesTabImpl({
     if (!q || q.length < 2 || !getCapabilities().contentSearch) {
       setContentHits([]);
       setContentTruncated(false);
+      setContentSkipped(false);
       setContentSearching(false);
+      setContentError(null);
       return;
     }
     let cancelled = false;
     // In-flight BEFORE the debounce, so no-results never flashes.
     setContentSearching(true);
+    setContentError(null);
     const t = setTimeout(() => {
       Promise.resolve(window.claude.artifacts.searchContent?.(project.path, q))
         .then((res: any) => {
           if (cancelled) return;
           setContentHits(res?.ok ? (res.hits ?? []) : []);
           setContentTruncated(!!res?.truncated);
+          setContentSkipped(!!res?.skippedLongLines);
           setContentSearching(false);
+          if (res?.ok === false) setContentError(String(res.error ?? ''));
         })
-        .catch(() => { if (!cancelled) { setContentHits([]); setContentTruncated(false); setContentSearching(false); } });
+        .catch((e) => {
+          if (cancelled) return;
+          setContentHits([]); setContentTruncated(false); setContentSkipped(false); setContentSearching(false);
+          setContentError(plainMessage(e, ''));
+        });
     }, 300);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [search, project.path]);
+  }, [search, project.path, contentAttempt]);
 
   const openContentHit = (hit: RankableHit) => {
     const rec = artifacts.find((a) => a.path.replace(/\\/g, '/') === hit.path);
@@ -452,7 +472,7 @@ function FilesTabImpl({
     if (!rec) {
       setSyntheticHit({ id, path: hit.path, kind: 'internal', discovered: true } as any);
     }
-    setPendingReveal({ id, line: hit.line });
+    setPendingReveal({ id, line: hit.line, query: search.trim() });
     dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId: PV_SESSION, artifactId: id });
   };
 
@@ -526,13 +546,20 @@ function FilesTabImpl({
     return () => io.disconnect();
   }, [needNextPage, pageSentinel, narrowViewport, isList, loadedCount]);
   // Content hits not already shown as name matches.
+  // Matches inside files obey the same filters as the files themselves (not the name match).
   const contentRows = useMemo(
-    () => dedupeContentHits(contentHits, new Set(flatResults.map((a) => a.path.replace(/\\/g, '/')))),
-    [contentHits, flatResults],
+    () => dedupeContentHits(
+      contentHits.filter((h) => (showHidden || !isHiddenPath(h.path)) && (types.size === 0 || types.has(fileTypeGroup(h.path)))),
+      new Set(flatResults.map((a) => a.path.replace(/\\/g, '/'))),
+    ),
+    [contentHits, flatResults, types, showHidden],
   );
+  // Failed, or stopped at a limit with nothing found: neither may read as "no matches".
+  const contentUnfinished = searching && !contentSearching
+    && (contentError !== null || (contentTruncated && contentRows.length === 0));
   // Nothing matched anywhere and nothing is in flight: one empty state with a way out.
   const noSearchResults = searching && flatResults.length === 0 && contentRows.length === 0
-    && !contentSearching && !allLoading;
+    && !contentSearching && !allLoading && !contentUnfinished && allError === null;
   const segments = currentDir ? currentDir.split('/') : [];
 
   // One file card.
@@ -787,7 +814,7 @@ function FilesTabImpl({
         </div>
       )}
       {/* The type-filter's empty line; search uses the EmptyState below. */}
-      {!loading && flat && !searching && flatResults.length === 0 && (
+      {!loading && flat && !searching && flatResults.length === 0 && allError === null && (
         <p className="text-sm text-fg-muted">Nothing matches the current filters.</p>
       )}
       {emptyHere && (
@@ -830,12 +857,27 @@ function FilesTabImpl({
               {flatHasMore && (isList
                 ? <div key="list" ref={flatSentinelRef} className="h-px shrink-0" aria-hidden />
                 : <div key="grid" ref={flatSentinelRef} className="col-span-full h-px" aria-hidden />)}
-              {searching && !noSearchResults && (() => {
+              {contentUnfinished && (
+                <div className={`${fullW} min-w-0`}>
+                  <ErrorState
+                    mode="recoverable"
+                    message={contentError === null
+                      ? 'The search inside files didn’t finish, so it may have missed matches.'
+                      : contentError ? `Couldn’t search inside files: ${contentError}` : 'Couldn’t search inside files.'}
+                    onRetry={() => setContentAttempt((n) => n + 1)}
+                  />
+                </div>
+              )}
+              {/* No Try again: the same line would be passed over again. */}
+              {searching && !contentSearching && contentSkipped && !contentUnfinished && contentRows.length === 0 && (
+                <p className={`${fullW} text-2xs text-fg-muted px-0.5`}>Some very long lines weren’t searched.</p>
+              )}
+              {searching && !noSearchResults && !(contentUnfinished && contentRows.length === 0) && (() => {
                 const rows = contentRows;
                 // Group and sort BEFORE capping, so the biggest groups survive.
                 const all = groupContentHits(rows);
                 const { groups, shownRows, capped: displayCapped } = capGroups(all, MAX_CONTENT_ROWS);
-                const capped = contentTruncated || displayCapped;
+                const capped = contentTruncated || contentSkipped || displayCapped;
                 return (
                   <div className={`${fullW} min-w-0`}>
                     {/* Padding on a wrapper: SectionLabel takes no restyling. */}
@@ -926,6 +968,7 @@ function FilesTabImpl({
           project={project}
           artifactDispatch={dispatch}
           initialLine={pendingReveal?.id === activeArtifact.id ? pendingReveal.line : undefined}
+          initialQuery={pendingReveal?.id === activeArtifact.id ? pendingReveal.query : undefined}
           onInitialLineConsumed={() => setPendingReveal(null)}
         />
       )}
@@ -948,10 +991,12 @@ interface DetailProps {
   artifactDispatch: React.Dispatch<ArtifactAction>;
     /** Reveal this 1-indexed line once content loads; consumed once so a reopen does not re-jump. */
   initialLine?: number;
+  /** The words that were searched for, to show them in viewers with no line numbers. */
+  initialQuery?: string;
   onInitialLineConsumed?: () => void;
 }
 
-function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initialLine, onInitialLineConsumed }: DetailProps) {
+function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initialLine, initialQuery, onInitialLineConsumed }: DetailProps) {
   // Shared read lifecycle: a slow read shows a placeholder, not "no longer on disk".
   const { content, setContent, contentInfo, contentState, retryRead, applyDiskRead } =
     useArtifactContent(project.path, artifact.id, artifact.path);
@@ -981,20 +1026,42 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
 
   // Jump once, after content resolved (revealLine retries while the editor chunk loads).
   const revealedRef = useRef(false);
-  useEffect(() => { revealedRef.current = false; }, [artifact.id]);
+  // Find in this file: null = closed. A code editor has its own panel and jumps by line instead.
+  const [find, setFind] = useState<string | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const codeViewer = isCodeEditorViewer(getViewer(artifact.path, { textHint: contentInfo ? contentInfo.binary === false : undefined }));
+  useEffect(() => { revealedRef.current = false; setFind(null); }, [artifact.id]);
+  // Raised by Ctrl+F: a bar opened from a search result is already up without the keyboard.
+  const [findFocus, setFindFocus] = useState(0);
   useEffect(() => {
     if (revealedRef.current || initialLine == null || content === null) return;
     revealedRef.current = true;
-    viewRef.current?.revealLine(initialLine);
+    if (codeViewer) viewRef.current?.revealLine(initialLine);
+    else if (initialQuery) setFind(initialQuery);
     onInitialLineConsumed?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content, initialLine, artifact.id]);
+
+  // Ctrl/Cmd+F searches the open file (the chat behind stands down while Projects is open).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || (e.key !== 'f' && e.key !== 'F')) return;
+      e.preventDefault();
+      if (viewRef.current?.openFind?.()) return;
+      setFind((q) => q ?? '');
+      setFindFocus((n) => n + 1);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  // Registered above the overlay's own entry, so Escape closes the search before the file.
+  useEscClose(find !== null, () => setFind(null));
 
   // Can this screen open files in the computer's apps.
   const canOpenInOs = getCapabilities().openInOs;
   const handleReveal = () => window.claude.shell?.showItemInFolder?.(absPath);
   // OS default app, for formats the viewer renders poorly or not at all.
-  const handleOpenExternal = () => window.claude.shell?.openPath?.(absPath);
+  const handleOpenExternal = () => openInComputer(absPath);
   const office = useOfficeHeaderAction(absPath, dispatch, () => viewRef.current?.cancelEdit());
   // Project and record go along with the path.
   const handleDownload = () => { void downloadFile(absPath, { projectRoot: project.path, artifactId: artifact.id }); };
@@ -1114,9 +1181,15 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     <ProjectDetailOverlay title={filename} onClose={handleClose} tools={tools} meta={meta}>
       {unsavedDialog}
       {/* The viewer scrolls itself. */}
-      <div className="h-full min-h-0">
+      <div className="relative h-full min-h-0">
+        {find !== null && (
+          <ContentFindBar containerRef={contentRef} resetKey={artifact.id} initialQuery={find} focusRequest={findFocus} onClose={() => setFind(null)} />
+        )}
+        {/* The searched area, apart from the bar so it cannot match itself. */}
+        <div ref={contentRef} className="h-full min-h-0">
         <ActiveArtifactView
           ref={viewRef}
+          findBarOpen={find !== null}
           artifact={artifact}
           content={content}
           contentInfo={contentInfo}
@@ -1133,6 +1206,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           // Ask Your Assistant leaves Projects for the chat.
           commentsActionsInPane={askInPane}
         />
+        </div>
       </div>
     </ProjectDetailOverlay>
   );

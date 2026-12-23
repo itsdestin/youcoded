@@ -32,6 +32,9 @@ export function describeReadError(error: unknown, code?: unknown): string {
   if (error === 'not-a-file') {
     return 'YouCoded can’t show this because it isn’t an ordinary file.';
   }
+  if (error === 'permission-denied') {
+    return 'This computer didn’t allow YouCoded to read this file.';
+  }
   if (error === 'artifact-not-found') {
     return 'This file could not be resolved inside the project.';
   }

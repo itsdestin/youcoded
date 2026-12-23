@@ -1,4 +1,6 @@
 // Clipboard keys for the terminal view. tests/terminal-key-handler.test.ts.
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 import { isRemoteMode } from '../platform';
 
 // The slice of xterm's Terminal used here, so tests can fake it.
@@ -21,8 +23,8 @@ export function createTerminalKeyHandler(terminal: ClipboardTerminal): (e: Keybo
     if (!mod || e.shiftKey || e.altKey) return true;
     const key = e.key.toLowerCase();
     if (key === 'c' && terminal.hasSelection()) {
-      // Highlight gone once copied, so the next Ctrl+C stops the program instead of copying again.
-      navigator.clipboard.writeText(terminal.getSelection()).then(() => terminal.clearSelection()).catch(() => {});
+      // Highlight gone once copied, so the next Ctrl+C stops the program instead of copying again. A failed copy keeps it.
+      void copyText(terminal.getSelection()).then((ok) => { if (ok) terminal.clearSelection(); else announceFailed('copy'); });
       return false;
     }
     if (key === 'v') {
