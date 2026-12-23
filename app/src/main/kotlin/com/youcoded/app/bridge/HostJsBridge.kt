@@ -35,6 +35,8 @@ class HostJsBridge(
         fun ensureMicPermission(done: (Boolean?) -> Unit)
         /** Show the system file picker (several files, any type); call [done] with the chosen content URIs (empty: cancelled). */
         fun pickFiles(done: (List<android.net.Uri>) -> Unit)
+        /** Show the system "save as" box and write [text] there; [done] gets whether it was saved, or why it could not be. */
+        fun saveTextFile(name: String, text: String, done: (saved: Boolean, error: String?) -> Unit)
         /** Whether the page has an overlay open (the back button closes it) or not (back leaves the app). */
         fun setBackStackEmpty(empty: Boolean)
     }
@@ -138,6 +140,12 @@ class HostJsBridge(
                         }
                         reply(id, JSONObject().put("paths", paths))
                     }
+                }
+            }
+            // "Save as document": the page builds the words; only the app can put a file where the person chooses.
+            "android:save-text-file" -> main.post {
+                ui.saveTextFile(p.optString("name", "Chat.md"), p.optString("text")) { saved, error ->
+                    if (error != null) reply(id, null, error) else reply(id, JSONObject().put("saved", saved))
                 }
             }
             // What another app shared (ShareActivity), once. `url` lets a page connected to a computer read the bytes.
@@ -252,7 +260,7 @@ class HostJsBridge(
         /** Every type [invoke] answers. Pinned against the shim by desktop/tests/android-host-channels.test.ts. */
         val TYPES = listOf(
             "android:get-about", "android:get-paired-devices",
-            "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
+            "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-text-file",
             "android:tailscale-status", "android:open-tailscale", "android:share-file",
             "android:take-pending-session", "android:take-shared", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
             "speech:status", "speech:speak", "speech:stop",

@@ -57,8 +57,8 @@ describe('parsePorcelainV2', () => {
     expect(r.files).toEqual([
       // staged:false is load-bearing: an unmerged index entry cannot be
       // committed, so it must not count toward the repo-wide staged count.
-      { path: 'f.txt', staged: false, unstaged: true, untracked: false, kind: 'conflicted' },
-      { path: 'sp ace.txt', staged: false, unstaged: true, untracked: false, kind: 'conflicted' },
+      { path: 'f.txt', staged: false, unstaged: true, untracked: false, kind: 'conflicted', markers: true },
+      { path: 'sp ace.txt', staged: false, unstaged: true, untracked: false, kind: 'conflicted', markers: true },
     ]);
   });
 });

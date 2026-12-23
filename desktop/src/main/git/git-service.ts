@@ -3,10 +3,10 @@
 import fs from 'fs';
 import path from 'path';
 import { shell } from 'electron';
-import { execGit, resolveRepoRoot } from './git-exec';
+import { execGit, resolveRepoRoot, MAX_BUFFER } from './git-exec';
 import {
   parsePorcelainV2, parseNumstat, parseLogRecords, parseUnifiedDiff,
-  countsFromHunks, synthesizeAddHunk,
+  countsFromHunks, synthesizeAddHunk, parseCachedNameStatus,
 } from './porcelain';
 import type {
   GitFileStatusResult, GitFileReviewResult, GitCommitFileDiffResult,
@@ -14,6 +14,10 @@ import type {
 } from '../../shared/git-types';
 
 export const LOG_PAGE = 20;
+// A commit runs the project's own checks (hooks: tests, linting), which can take far longer than a git command.
+const COMMIT_TIMEOUT_MS = 10 * 60_000;
+// The patch is parsed: the person's colour, external-diff and textconv settings would empty or garble it.
+const PLAIN_PATCH = ['--no-color', '--no-ext-diff', '--no-textconv'];
 const MAX_UNTRACKED_BYTES = 1024 * 1024; // beyond this, show as binary-style stub
 
 // WHY: NUL-delimit metadata as well as --numstat paths; control characters
@@ -76,6 +80,23 @@ async function readNewText(abs: string): Promise<string | null> {
 async function worktreeAddCounts(abs: string): Promise<GitFileCounts> {
   const text = await readNewText(abs);
   return text === null ? { added: 0, removed: 0 } : countsFromHunks([synthesizeAddHunk(text)]);
+}
+
+const hasConflictMarkers = (text: string) => /^(<<<<<<<|>>>>>>>)/m.test(text);
+
+// A both-changed file whose markers are gone was resolved by hand, so including it is safe. But only if git
+// wrote markers at all: for a `-merge` or `binary` file, a binary other side or a failed merge driver it leaves
+// your own version untouched, and committing that would silently drop theirs. AUTO_MERGE is the file exactly as
+// git left it. Anything that cannot be checked (binary, oversized, unreadable, no AUTO_MERGE) stays in conflict.
+async function resolvedByHand(repoRoot: string, rel: string, abs: string): Promise<boolean> {
+  try {
+    const stat = await fs.promises.lstat(abs);
+    if (!stat.isFile() || stat.size > MAX_BUFFER) return false;
+    const bytes = await fs.promises.readFile(abs);
+    if (bytes.subarray(0, 8000).includes(0) || hasConflictMarkers(bytes.toString('utf8'))) return false;
+    const asGitLeftIt = await execGit(repoRoot, ['cat-file', 'blob', `AUTO_MERGE:${rel}`]);
+    return asGitLeftIt.code === 0 && hasConflictMarkers(asGitLeftIt.stdout);
+  } catch { return false; }
 }
 
 // One run at a time per file: an answer costs three git processes, and spawning them blocks the main process.
@@ -142,22 +163,30 @@ export async function gitFileReview(
 ): Promise<GitFileReviewResult> {
   const base: Omit<GitFileReviewResult, 'ok' | 'error'> = {
     isRepo: false, branch: null, uncommitted: null, log: [], hasMore: false, stagedCount: 0,
+    unmerged: [], mergeReady: false,
   };
   const loc = await locate(projectRoot, relPath);
   if (loc === 'outside') return fail<GitFileReviewResult>(base, 'path-outside-project');
   if (!loc) return { ok: true, ...base };
   const { repoRoot, abs, rel, realProject } = loc;
 
-  // Whole-repo status: branch + this file's entry + the repo-wide staged count
-  // (the commit button label counts everything a commit would include).
-  const status = await execGit(repoRoot, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all']);
+  // Branch and this file's entry only: a whole-repo status walks every untracked file, which in a large
+  // repository (a home folder under git) is slow or never finishes.
+  const status = await execGit(repoRoot, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--', rel]);
   if (status.code !== 0) return fail<GitFileReviewResult>(base, errText(status));
   const parsed = parsePorcelainV2(status.stdout);
   const entry = parsed.files.find((f) => f.path === rel) ?? null;
-  const stagedCount = parsed.files.filter((f) => f.staged).length;
+  // Repo-wide: the commit button counts everything a commit would include.
+  const cached = await execGit(repoRoot, ['diff', '--cached', '--name-status', '-z', '-M']);
+  if (cached.code !== 0) return fail<GitFileReviewResult>(base, errText(cached));
+  const { stagedCount, unmerged } = parseCachedNameStatus(cached.stdout);
+  // A merge resolved to what was already here has nothing staged, yet still needs its commit.
+  const mergeReady = stagedCount === 0 && unmerged.length === 0
+    && (await execGit(repoRoot, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])).code === 0;
 
   let uncommitted: GitUncommitted | null = null;
   if (entry) {
+    const conflicted = entry.kind === 'conflicted' && !(entry.markers && await resolvedByHand(repoRoot, rel, abs));
     // cat-file -e answers "does HEAD have a copy of this file?" — false for
     // untracked, staged-new AND unborn-HEAD repos, which all render as pure
     // additions (there is nothing to diff against).
@@ -167,24 +196,25 @@ export async function gitFileReview(
       const text = await readNewText(abs);
       const hunks = text === null ? [] : [synthesizeAddHunk(text)];
       const binary = text === null; // shown as the "no line diff" stub
-      uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: entry.untracked, inHead: false, binary, conflicted: entry.kind === 'conflicted' };
+      uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: entry.untracked, inHead: false, binary, conflicted };
     } else {
-      const diff = await execGit(repoRoot, ['diff', 'HEAD', '--', rel]);
+      const diff = await execGit(repoRoot, ['diff', ...PLAIN_PATCH, 'HEAD', '--', rel]);
       // A diff too large to read is a "no line diff" stub: history and Revert must still be reachable.
       if (diff.code !== 0 && !diff.tooLarge) return fail<GitFileReviewResult>(base, errText(diff));
       const { hunks, binary } = diff.tooLarge ? { hunks: [], binary: true } : parseUnifiedDiff(diff.stdout);
-      uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: false, inHead: true, binary, conflicted: entry.kind === 'conflicted' };
+      uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: false, inHead: true, binary, conflicted };
     }
   }
 
   const skip = opts?.logSkip ?? 0;
-  // One extra record tells whether a next page exists.
+  // One extra record tells whether a next page exists. Earlier pages are sliced off here, not with --skip:
+  // under --follow git counts skipped commits of ALL files, so a later page barely moves on.
   const log = await execGit(repoRoot, [
-    'log', '--follow', `--max-count=${LOG_PAGE + 1}`, `--skip=${skip}`,
+    'log', '--follow', `--max-count=${skip + LOG_PAGE + 1}`,
     `--pretty=format:${LOG_FORMAT}`, '--numstat', '-z', '--', rel,
   ]);
   // git log exits 0 with empty output for a path with no commits (e.g. untracked)
-  const rawEntries = log.code === 0 ? parseLogRecords(log.stdout) : [];
+  const rawEntries = log.code === 0 ? parseLogRecords(log.stdout).slice(skip) : [];
   // Git's paths are repo-relative; the renderer wants project-relative. Deliberately not filtered for
   // escaping the project root: gitCommitFileDiff checks at fetch time.
   const toProjectRel = (p: string) => path.relative(realProject, path.resolve(repoRoot, p)).split(path.sep).join('/');
@@ -197,7 +227,7 @@ export async function gitFileReview(
 
   return {
     ok: true, isRepo: true, branch: parsed.branch,
-    uncommitted, log: entries.slice(0, LOG_PAGE), hasMore, stagedCount,
+    uncommitted, log: entries.slice(0, LOG_PAGE), hasMore, stagedCount, unmerged, mergeReady,
   };
 }
 
@@ -209,7 +239,7 @@ export async function gitCommitFileDiff(
   if (loc === 'outside') return { ok: false, error: 'path-outside-project', hunks: [], binary: false };
   if (!loc) return { ok: false, error: 'not-a-git-repository', hunks: [], binary: false };
   if (!/^[0-9a-f]{4,40}$/i.test(sha)) return { ok: false, error: 'invalid-sha', hunks: [], binary: false };
-  const args = ['show', sha, '--format='];
+  const args = ['show', ...PLAIN_PATCH, sha, '--format='];
   // -M with both paths: otherwise a rename shows as the whole file added. If prevPath does not locate, show
   // the add side rather than fail.
   let paired = false;
@@ -280,8 +310,9 @@ export async function gitCommit(projectRoot: string, message: string, relPath?: 
     repoRoot = await resolveRepoRoot(projectRoot);
   }
   if (!repoRoot) return { ok: false, error: 'not-a-git-repository' };
-  const r = await execGit(repoRoot, ['commit', '-m', message]);
-  return r.code === 0 ? { ok: true } : { ok: false, error: r.stderr.trim() || r.stdout.trim() || `git exited with code ${r.code}` };
+  const r = await execGit(repoRoot, ['commit', '-m', message], { timeoutMs: COMMIT_TIMEOUT_MS });
+  if (r.code === 0) return { ok: true };
+  return { ok: false, error: r.stderr.trim() || r.stdout.trim() || `git exited with code ${r.code}`, ...(r.timedOut ? { timedOut: true as const } : {}) };
 }
 
 export async function gitDiscard(projectRoot: string, relPath: string): Promise<GitOpResult> {
