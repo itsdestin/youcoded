@@ -566,7 +566,7 @@ export class MeshDevicesUi {
   /** "Resume conversation" on another version: the new chat, and what the window needs to open it. */
   async resumeSecondVersion(chatId: string, version: string): Promise<MeshContinueResult> {
     const r = await this.#svc.resumeVersion(chatId, version);
-    if (!r.ok) return { ok: false, failure: { reason: r.why === 'not-here' ? 'error' : r.why } };
+    if (!r.ok) return { ok: false, failure: { reason: r.why === 'not-here' ? 'chat-arriving' : r.why } };
     return { ok: true, sessionId: r.chat.slice(r.chat.indexOf(':') + 1), resume: { projectSlug: defaultProjectFolder(r.runtime, r.cwd)!, projectPath: r.cwd, provider: providerOfKind(r.runtime), model: r.model } };
   }
 

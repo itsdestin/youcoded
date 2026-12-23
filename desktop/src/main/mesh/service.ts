@@ -2924,7 +2924,9 @@ export class MeshService {
     const listed = await stillListed(row.flags, row.runtime, v, (from, to) => this.chatLines(version, from, to));
     const newId = derivedId(version, String(doneLines(row.flags, version).at(listed ? -1 : -2) ?? 0));
     const newChat = `${row.runtime}:${newId}`;
-    const title = row.title === null ? null : versionName(row.title, (await this.chats()).filter((c) => c.chatId !== newChat && !c.deleted).map((c) => c.title));
+    // a chat nobody named goes by what the list shows for it
+    const name = row.title ?? (await this.fallbackTitleOf(chat, v.lines)) ?? 'Untitled';
+    const title = versionName(name, (await this.chats()).filter((c) => c.chatId !== newChat && !c.deleted).map((c) => c.title));
     await writeResumedChat({
       runtime: row.runtime, oldChat: chat, oldIds: this.localIdsOf(chat), oldFile: this.#chatFile.fileFor(chat) ?? (await findChatFile(this.o.chatFs ?? realFs, this.o.chatRoots!, chat)),
       newId, title, lines: await this.chatLines(version, 0, v.lines), root, folder, cwd: { from: row.project, to: cwd }, sideDir: path.join(this.dir, 'side'),
@@ -2936,7 +2938,7 @@ export class MeshService {
     const model = (await this.#modelChoices.get(chat)) ?? row.model; const provider = await this.#providers.get(chat);
     if (model) await this.#modelChoices.set(newChat, model);
     if (provider) await this.#providers.set(newChat, provider);
-    if (title !== null) await this.renameChat(newChat, title);
+    await this.renameChat(newChat, title);
     await this.flagChat(chat, doneFlag(version, v.lines), true);
     return { ok: true, chat: newChat, cwd, runtime: row.runtime, model };
   }
