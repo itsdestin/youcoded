@@ -66,7 +66,7 @@ import {
   PAGE_DATA_MESSAGE, PAGE_DATA_SET_MESSAGE, PAGE_ESC_MESSAGE, PAGE_FETCH_MESSAGE, PAGE_FETCH_RESULT_MESSAGE,
   PAGE_CHATS_MESSAGE, PAGE_CHATS_RESULT_MESSAGE, PAGE_PROGRAM_MESSAGE, PAGE_PROGRAM_RESULT_MESSAGE,
   PAGE_PLAID_MESSAGE, PAGE_PLAID_RESULT_MESSAGE, PAGE_FILES_MESSAGE, PAGE_FILES_RESULT_MESSAGE,
-  PAGE_OPEN_MESSAGE, PAGE_BLOCKED_MESSAGE, PAGE_COPY_MESSAGE, PAGE_COPY_RESULT_MESSAGE, MAX_PAGE_COPY, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
+  PAGE_OPEN_MESSAGE, PAGE_BLOCKED_MESSAGE, PAGE_COPY_MESSAGE, PAGE_COPY_RESULT_MESSAGE, MAX_PAGE_COPY, PAGE_COPY_KEY, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { pagesBridge } from './pages-bridge';
@@ -426,10 +426,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         const answer = (ok: boolean) => {
           try { source.postMessage({ type: PAGE_COPY_RESULT_MESSAGE, id, result: { ok } }, '*'); } catch { /* benign: the frame went away */ }
         };
-        const text = (d as { text?: unknown }).text;
-        // Only from a real press in THIS page (checked here too: page code can post on its own).
+        const { text, key } = d as { text?: unknown; key?: unknown };
+        // Only from the bootstrap (which saw a press in the page), from THIS page, with it still in front.
         const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
-        if (typeof text !== 'string' || text.length > MAX_PAGE_COPY || !ua?.isActive || document.activeElement !== frameRef.current) { answer(false); return; }
+        if (key !== PAGE_COPY_KEY || typeof text !== 'string' || text.length > MAX_PAGE_COPY || !ua?.isActive || document.activeElement !== frameRef.current) { answer(false); return; }
         void copyText(text).then(answer, () => answer(false));
         return;
       }

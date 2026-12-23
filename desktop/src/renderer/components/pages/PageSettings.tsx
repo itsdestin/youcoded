@@ -108,7 +108,7 @@ function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSumm
           <div className="text-base font-semibold text-fg leading-snug break-words">{page.name}</div>
           <div className="flex items-center gap-1.5 overflow-x-auto scroll-mask-x">
             <Chip>{homeWords(page)}</Chip>
-            <Chip>{list.length === 0 ? 'Reaches nothing outside' : list.length === 1 ? 'Reaches 1 thing' : `Reaches ${list.length} things`}</Chip>
+            {!page.broken && <Chip>{list.length === 0 ? 'Reaches nothing outside' : list.length === 1 ? 'Reaches 1 thing' : `Reaches ${list.length} things`}</Chip>}
           </div>
           {page.description && <div className="text-xs text-fg-muted leading-relaxed">{page.description}</div>}
         </div>
@@ -122,6 +122,9 @@ function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSumm
       )}
       </div>
 
+      {/* WHY not for a page whose page.json is damaged: what it asks for is unknown, so "reaches nothing" would be
+          invented, and there is nothing sound to share. */}
+      {!page.broken && <>
       <section className="flex flex-col gap-2">
         <SectionLabel>What it can reach</SectionLabel>
         <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-2`}>
@@ -168,6 +171,7 @@ function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSumm
       </section>
 
       <div ref={shareTop}>{drawnSharing ?? sharing}</div>
+      </>}
       {/* Where the entries live, said plainly: it is what a private page is judged by. */}
       <div className="text-xs text-fg-muted leading-relaxed" data-page-entries-kept>
         What this page saves is kept in its folder on your computer. Sync and backup copy it too, if you use them.

@@ -9,7 +9,7 @@ import { render, act, waitFor, fireEvent } from '@testing-library/react';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
 import { PageHost } from '../src/renderer/components/pages/PageHost';
-import { prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
+import { PAGE_COPY_KEY, prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
 import type { PageConnectionStatus } from '../src/shared/pages-types';
 
 const snapshot = vi.hoisted(() => ({ current: { pages: [] as any[], loaded: true, failed: false } }));
@@ -186,11 +186,13 @@ describe('copy, script errors and Not now', () => {
     const answers: any[] = [];
     vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation((m: any) => { if (m?.type === 'youcoded:copy:result') answers.push(m.result); });
     frame.focus();
-    say({ type: 'youcoded:copy', id: 'w1', text: 'on its own' });
+    say({ type: 'youcoded:copy', id: 'w1', text: 'on its own', key: PAGE_COPY_KEY });
     pressed(true);
     frame.focus();
-    say({ type: 'youcoded:copy', id: 'w2', text: 'invoice' });
-    await waitFor(() => expect(answers).toEqual([{ ok: false }, { ok: true }]));
+    // Page code posting on its own has no key, even right after the person pressed something in the app.
+    say({ type: 'youcoded:copy', id: 'w2', text: 'on its own' });
+    say({ type: 'youcoded:copy', id: 'w3', text: 'invoice', key: PAGE_COPY_KEY });
+    await waitFor(() => expect(answers).toEqual([{ ok: false }, { ok: false }, { ok: true }]));
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText).toHaveBeenCalledWith('invoice');
     view.unmount();

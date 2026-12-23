@@ -35,6 +35,9 @@ export const PAGE_COPY_MESSAGE = 'youcoded:copy';
 export const PAGE_COPY_RESULT_MESSAGE = 'youcoded:copy:result';
 /** The longest text a page may put on the clipboard. */
 export const MAX_PAGE_COPY = 1_000_000;
+/** Carried by every copy request from the bootstrap, which sends one only after a press inside the page.
+ *  WHY: the app's own check also passes on the click that opened the page, so it cannot tell that alone. */
+export const PAGE_COPY_KEY = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('');
 /** Host → page: the refresh button. */
 export const PAGE_REFRESH_MESSAGE = 'youcoded:refresh';
 /** Page → host: `youcoded.fetch`, with its own request id. */
@@ -143,6 +146,17 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
   var BLOCKED = ${JSON.stringify(PAGE_BLOCKED_MESSAGE)};
   var COPY = ${JSON.stringify(PAGE_COPY_MESSAGE)};
   var COPY_RESULT = ${JSON.stringify(PAGE_COPY_RESULT_MESSAGE)};
+  var COPY_KEY = ${JSON.stringify(PAGE_COPY_KEY)};
+  // Out of the page before any of its own code runs, so nothing there can read the key; and the parent window and the
+  // press flag are taken now, before the page can stand something else in their place.
+  try { document.currentScript.remove(); } catch (e) {}
+  var hostWindow = parent;
+  var pressed = function () { return false; };
+  try {
+    var userPress = window.navigator.userActivation;
+    var flag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(userPress), 'isActive');
+    pressed = flag && flag.get ? flag.get.bind(userPress) : function () { return userPress.isActive; };
+  } catch (e) {}
   var SESSION = ${JSON.stringify(PAGE_SESSION_START_MESSAGE)};
   var SESSION_RESULT = ${JSON.stringify(PAGE_SESSION_START_RESULT_MESSAGE)};
   var MAX_PROMPT = ${MAX_PAGE_SESSION_PROMPT};
@@ -211,11 +225,10 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
     var nav = window.navigator;
     var writeText = function (text) {
       return new Promise(function (resolve, reject) {
-        var ua = nav.userActivation;
-        if (!ua || !ua.isActive) { reject(new Error('Copying works only when the person presses something on the page.')); return; }
+        if (!pressed()) { reject(new Error('Copying works only when the person presses something on the page.')); return; }
         var id = 'w' + (++seq);
         waiting[id] = { resolve: resolve, reject: reject, copy: true };
-        try { parent.postMessage({ type: COPY, id: id, text: String(text) }, '*'); }
+        try { hostWindow.postMessage({ type: COPY, id: id, text: String(text), key: COPY_KEY }, '*'); }
         catch (e) { delete waiting[id]; reject(new Error('This page could not reach YouCoded.')); }
       });
     };

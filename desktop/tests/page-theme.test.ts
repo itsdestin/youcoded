@@ -2,7 +2,7 @@
 // OUR shell must always win over the page's author: the policy, theme and bootstrap cannot be moved,
 // commented out or faked, and the bootstrap only believes the host.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
+import { PAGE_COPY_KEY, prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
 
 const THEME = ':root { --canvas: #fff; }';
 const KIT = 'body { margin: 0; }';
@@ -687,5 +687,14 @@ describe('what the sandbox would drop in silence', () => {
       ['youcoded:blocked', 'print', ''],
       ['youcoded:blocked', 'error', 'Uncaught ReferenceError: draw is not defined'],
     ]);
+  });
+});
+
+describe('the copy request', () => {
+  it('carries the app’s key, and its script takes itself out of the page before the page’s own code runs', () => {
+    const doc = prepareHostedDocument('<p>x</p>', '', '');
+    expect(doc).toContain(JSON.stringify(PAGE_COPY_KEY));
+    expect(doc.indexOf('document.currentScript.remove()')).toBeGreaterThan(-1);
+    expect(doc.indexOf('document.currentScript.remove()')).toBeLessThan(doc.indexOf('<p>x</p>'));
   });
 });
