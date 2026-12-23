@@ -106,7 +106,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['artifacts:search-content'], apis: [], capability: 'contentSearch', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: 'A browser has no search of its own and the computer does not offer it one yet.' },
   { id: 'change-files', name: 'Add, rename, save or remove a project\'s files and records', group: 'Chat, files and projects',
-    channels: ['artifacts:append-version', 'artifacts:rename', 'artifacts:remove-record', 'artifacts:save', 'artifacts:import-file', 'artifacts:include-external', 'artifacts:exclude', 'artifacts:delete-project', 'project:write-context-file'],
+    channels: ['artifacts:append-version', 'artifacts:rename', 'artifacts:remove-record', 'artifacts:save', 'artifacts:import-file', 'artifacts:include-external', 'artifacts:exclude', 'artifacts:delete-project', 'artifacts:versions', 'artifacts:restore-version', 'project:write-context-file'],
     apis: [], capability: 'projectWrites', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: true,
     note: 'A browser can read a project but not change it.' },
   { id: 'git-review', name: 'See and commit a file\'s Git changes', group: 'Chat, files and projects',
