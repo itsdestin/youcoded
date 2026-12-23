@@ -1,30 +1,42 @@
-// Where marketplace plugins live: a folder the app owns, ~/.youcoded/marketplace/plugins.
+// Where marketplace plugins live: a folder the app owns, ~/.youcoded/marketplace/claude-code.
 //
-// WHY not Claude Code's marketplace folder (where they used to be): Claude Code owns it and may
-// re-clone it, taking every plugin with it. Claude Code instead reads our folder as a "directory"
-// marketplace, in place (checked against 2.1.353: it lists "Read from: <our folder>"). It refuses a
-// plugin folder that is a LINK, so the files are here and the OLD address holds the link: hook
-// commands and skill texts that hard-code it, and older app versions, keep working.
+// WHY not Claude Code's marketplace folder (where they used to be): Claude Code owns it, and
+// `claude plugin marketplace update` downloads it afresh, deleting every plugin in it. The WHOLE
+// folder moves, and its old address becomes one link to it. Measured on Claude Code 2.1.170-2.1.356:
+//  - it refuses a single plugin folder that is a link, so a link per plugin fails as soon as anything
+//    (YouCoded 1.3.6 does) points the marketplace back at the old address;
+//  - through one link for the whole folder it loads everything, from either address;
+//  - from 2.1.300 it will not download into a link that leads outside its own folder; 2.1.250 and
+//    older swap the link for a download and leave our files be (adopt() then takes the folder back).
+// Older apps read, install and remove in place through the link (1.3.6's command list alone skips it).
 //
-// Undo: move plugins/* back over the links and delete home.json.
+// Undo: delete the link and move the folder back.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { atomicWriteSync } from './atomic-write';
 import { keepCopySync, marketplaceHome } from './plugin-files';
+import { isRecord, readStoreFile } from './store-file';
 
 /** Claude Code's folder for our marketplace: the plugins' home before the move. */
 export function legacyMarketplaceRoot(): string {
   return path.join(os.homedir(), '.claude', 'plugins', 'marketplaces', 'youcoded');
 }
 
-const marker = () => path.join(marketplaceHome(), 'home.json');
+function movedMarketplaceRoot(): string {
+  return path.join(marketplaceHome(), 'claude-code');
+}
 
+const lstat = (p: string): fs.Stats | null => { try { return fs.lstatSync(p); } catch { return null; } };
+const isDir = (p: string): boolean => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+
+// The folder only ever appears whole (renamed into place), so its presence is the record of the move.
 export function hasMoved(): boolean {
-  return fs.existsSync(marker());
+  return isDir(movedMarketplaceRoot());
 }
 
 export function marketplaceRoot(): string {
-  return hasMoved() ? marketplaceHome() : legacyMarketplaceRoot();
+  return hasMoved() ? movedMarketplaceRoot() : legacyMarketplaceRoot();
 }
 
 export function pluginsRoot(): string {
@@ -37,118 +49,162 @@ export function pluginPathAliases(dir: string): string[] {
   return path.resolve(dir) === old ? [dir] : [dir, old];
 }
 
-const lstat = (p: string): fs.Stats | null => { try { return fs.lstatSync(p); } catch { return null; } };
+function leadsTo(link: string, dir: string): boolean {
+  try { return fs.realpathSync(link) === fs.realpathSync(dir); } catch { return false; }
+}
 
-/** Leaves the old address pointing at the plugin. No-op before the move or over a real folder. */
-export function linkOldAddress(id: string): void {
-  if (!hasMoved()) return;
-  const old = path.join(legacyMarketplaceRoot(), 'plugins', id);
-  if (lstat(old)) return;
+function makeLink(to: string, at: string): void {
+  fs.mkdirSync(path.dirname(at), { recursive: true });
+  // 'junction' needs no administrator rights on Windows; ignored elsewhere.
+  try { fs.symlinkSync(to, at, 'junction'); }
+  catch (e) { if (!leadsTo(at, to)) throw e; } // another copy of the app made it first
+}
+
+/** A relative link that leaves the folder would point somewhere else once the folder moves: make it
+ *  absolute first. Same target either way, so stopping here changes nothing. */
+function pinOutsideLinks(root: string, dir = root): void {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) pinOutsideLinks(root, p);
+    if (!entry.isSymbolicLink()) continue;
+    const target = fs.readlinkSync(p);
+    const to = path.resolve(dir, target);
+    if (path.isAbsolute(target) || to === root || to.startsWith(root + path.sep)) continue;
+    const next = `${p}.yc-link`;
+    fs.rmSync(next, { force: true });
+    fs.symlinkSync(to, next, isDir(p) ? 'junction' : 'file'); // junction: no administrator rights on Windows
+    fs.renameSync(next, p);
+  }
+}
+
+const copyTree = (from: string, to: string) =>
+  fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+
+/** The move when the two folders are on different disks: copy whole, then swap the old one for the link. */
+function copyAndLink(old: string, dest: string): void {
+  const partial = `${dest}.partial`;
+  fs.rmSync(partial, { recursive: true, force: true });
   try {
-    fs.mkdirSync(path.dirname(old), { recursive: true });
-    // 'junction' needs no administrator rights on Windows; ignored elsewhere.
-    fs.symlinkSync(path.join(pluginsRoot(), id), old, 'junction');
+    copyTree(old, partial);
+    fs.renameSync(partial, dest);
   } catch (e) {
-    console.warn(`[plugin-home] could not link the old address for ${id}: ${String(e)}`);
+    fs.rmSync(partial, { recursive: true, force: true }); // a full disk must not stay full
+    throw e;
   }
-}
-
-/** Removes the link only, never a real folder. */
-export function unlinkOldAddress(id: string): void {
-  const old = path.join(legacyMarketplaceRoot(), 'plugins', id);
-  if (lstat(old)?.isSymbolicLink()) fs.rmSync(old, { force: true });
-}
-
-function linksWork(): boolean {
-  const dir = marketplaceHome();
-  const probe = path.join(dir, `.link-probe-${process.pid}`);
+  const aside = path.join(path.dirname(old), `.youcoded-moved-${Date.now()}`);
   try {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.symlinkSync(dir, probe, 'junction');
-    fs.rmSync(probe, { force: true });
-    return true;
-  } catch {
-    return false;
+    fs.renameSync(old, aside);
+    makeLink(dest, old);
+  } catch (e) {
+    // Back to exactly where it started. If even that fails, `dest` stays and next launch takes `old` in.
+    if (lstat(aside)) fs.renameSync(aside, old);
+    fs.rmSync(dest, { recursive: true, force: true });
+    throw e;
   }
+  try { fs.rmSync(aside, { recursive: true, force: true }); }
+  catch (e) { console.warn(`[plugin-home] the old copy could not be removed: ${String(e)}`); }
 }
 
-function moveDir(from: string, to: string): void {
+function moveAndLink(old: string, dest: string): void {
+  pinOutsideLinks(fs.realpathSync(old));
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
   try {
-    fs.renameSync(from, to);
+    fs.renameSync(old, dest); // one step: everything moves or nothing does
   } catch (e: any) {
-    // Only another disk is worth copying: a file in use (Windows) would leave a half-deleted original.
+    // Only another disk is worth copying: a file in use (Windows) just means try next launch.
     if (e?.code !== 'EXDEV') throw e;
-    // Dot names are never listed as plugins, so neither a partial copy nor the remnant can be mistaken for one.
-    const partial = path.join(path.dirname(to), `.partial-${path.basename(to)}`);
-    fs.rmSync(partial, { recursive: true, force: true });
-    fs.cpSync(from, partial, { recursive: true, verbatimSymlinks: true });
-    const done = path.join(path.dirname(from), `.moved-${path.basename(from)}-${Date.now()}`);
-    fs.renameSync(from, done);
-    fs.renameSync(partial, to);
-    fs.rmSync(done, { recursive: true, force: true });
+    copyAndLink(old, dest);
+    return;
   }
+  try {
+    makeLink(dest, old);
+  } catch (e) {
+    fs.renameSync(dest, old); // no link, no move
+    throw e;
+  }
+}
+
+interface PluginList { plugins: Array<{ name: string }>; [k: string]: unknown }
+const readList = (root: string) => readStoreFile<PluginList>(path.join(root, '.claude-plugin', 'marketplace.json'), (v) => isRecord(v) && Array.isArray(v.plugins));
+
+/** Something made a real folder at the old address again (Claude Code's "marketplace remove", then an
+ *  older app installing). Its plugins are taken in, the newer copy of each winning, and the folder is
+ *  set aside whole. Safe to stop anywhere and run again. */
+function adopt(old: string, dest: string, isInstalled: (name: string) => boolean): void {
+  // A git folder is Claude Code's own fresh download of the whole marketplace (2.1.250 and older swap
+  // the link for one): everything in it is newer and none of it is the person's, so it never wins and
+  // never adds a plugin they had not installed.
+  const downloaded = fs.existsSync(path.join(old, '.git'));
+  pinOutsideLinks(fs.realpathSync(old));
+  const from = path.join(old, 'plugins');
+  const to = path.join(dest, 'plugins');
+  fs.mkdirSync(to, { recursive: true });
+  const taken: string[] = [];
+  for (const entry of isDir(from) ? fs.readdirSync(from, { withFileTypes: true }) : []) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const src = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+    if (isDir(target)) {
+      if (downloaded || fs.statSync(src).mtimeMs <= fs.statSync(target).mtimeMs) continue;
+      keepCopySync(target, entry.name);
+    } else if (downloaded && !isInstalled(entry.name)) continue;
+    const partial = path.join(to, `.partial-${entry.name}`);
+    fs.rmSync(partial, { recursive: true, force: true });
+    copyTree(src, partial);
+    fs.renameSync(partial, target);
+    taken.push(entry.name);
+  }
+  const older = readList(old);
+  const list = readList(dest) ?? (older && { ...older, plugins: [] });
+  if (older && list) {
+    for (const entry of older.plugins) {
+      const at = list.plugins.findIndex((p) => p.name === entry.name);
+      if (at < 0 && isDir(path.join(to, entry.name))) list.plugins.push(entry);
+      else if (at >= 0 && taken.includes(entry.name)) list.plugins[at] = entry;
+    }
+    fs.mkdirSync(path.join(dest, '.claude-plugin'), { recursive: true });
+    atomicWriteSync(path.join(dest, '.claude-plugin', 'marketplace.json'), JSON.stringify(list, null, 2));
+  }
+  keepCopySync(old, 'old-marketplace-folder');
+  makeLink(dest, old);
 }
 
 /**
- * Moves every plugin still at the old address. Safe to run at every launch and to kill at any point:
- * each plugin is either at the old address or linked from it. Also picks up what an older app version
- * wrote there since. `complete` is false when a plugin could not be moved; before the first full move
- * the others are then put back, because Claude Code refuses a linked folder in the old marketplace.
+ * Leaves the plugins in the app's folder with the old address linked to it. Safe to run at every launch
+ * and to kill at any point. False when that could not be done; the plugins then stay where they are and
+ * it is tried again next launch.
  */
-export function movePlugins(): { moved: string[]; complete: boolean } {
-  const oldDir = path.join(legacyMarketplaceRoot(), 'plugins');
-  const newDir = path.join(marketplaceHome(), 'plugins');
-  if (!linksWork()) return { moved: [], complete: false };
-  fs.mkdirSync(newDir, { recursive: true });
-  const moved: string[] = [];
-  let complete = true;
-  let names: fs.Dirent[] = [];
-  try { names = fs.readdirSync(oldDir, { withFileTypes: true }); } catch { /* nothing there yet */ }
-  for (const entry of names) {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-    const from = path.join(oldDir, entry.name);
-    const to = path.join(newDir, entry.name);
-    try {
-      // Both exist: an older app reinstalled it. The newer of the two stays; the other is kept aside.
-      if (fs.existsSync(to)) {
-        if (fs.statSync(from).mtimeMs > fs.statSync(to).mtimeMs) { keepCopySync(to, entry.name); moveDir(from, to); }
-        else keepCopySync(from, entry.name);
-      } else {
-        moveDir(from, to);
-      }
-      fs.symlinkSync(to, from, 'junction');
-      moved.push(entry.name);
-    } catch (e) {
-      complete = false;
-      console.warn(`[plugin-home] could not move ${entry.name}: ${String(e)}`);
+export function moveMarketplace(isInstalled: (name: string) => boolean): boolean {
+  const old = legacyMarketplaceRoot();
+  const dest = movedMarketplaceRoot();
+  try {
+    const at = lstat(old);
+    if (at?.isSymbolicLink()) {
+      if (leadsTo(old, dest)) return true;
+      const target = path.resolve(fs.readlinkSync(old));
+      // A dead link naming our folder under ANOTHER home (~/.claude copied to a new computer or user) is
+      // ours too: left there, every install would fail on it.
+      const stale = target !== dest && !isDir(old)
+        && target.endsWith(path.sep + path.join('.youcoded', 'marketplace', 'claude-code'));
+      // Any other link is someone's own (a dotfiles folder): not ours to move.
+      if (target !== dest && !stale) return false;
+      fs.mkdirSync(dest, { recursive: true }); // our link, its folder missing
+      if (stale) { keepCopySync(old, 'dead-link'); makeLink(dest, old); }
+    } else if (!at) {
+      // Nothing installed yet, the link was removed, or a kill fell between the move and the link.
+      const made = !isDir(dest);
+      if (made) fs.mkdirSync(dest, { recursive: true });
+      try { makeLink(dest, old); } catch (e) { if (made) fs.rmdirSync(dest); throw e; }
+    } else if (!at.isDirectory()) {
+      return false;
+    } else if (isDir(dest)) {
+      adopt(old, dest, isInstalled);
+    } else {
+      moveAndLink(old, dest);
     }
+    return true;
+  } catch (e) {
+    console.warn(`[plugin-home] the plugins stay where they are for now: ${String(e)}`);
+    return false;
   }
-  // Also links a kill between move and link left out.
-  if (!complete && !hasMoved()) {
-    for (const entry of fs.readdirSync(newDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-      const from = path.join(oldDir, entry.name);
-      try {
-        if (lstat(from)?.isSymbolicLink()) fs.rmSync(from, { force: true });
-        if (!lstat(from)) moveDir(path.join(newDir, entry.name), from);
-      } catch (e) {
-        console.warn(`[plugin-home] could not put ${entry.name} back: ${String(e)}`);
-      }
-    }
-  }
-  return { moved, complete };
-}
-
-/** An older app's Remove deletes only the link (and its own records). Such a folder is set aside, or
- *  its hooks would come back. `known` is every plugin id some list still names. */
-export function setAsideRemoved(known: Set<string>): void {
-  const root = path.join(marketplaceHome(), 'plugins');
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith('.') || known.has(entry.name)) continue;
-    if (!lstat(path.join(legacyMarketplaceRoot(), 'plugins', entry.name))) keepCopySync(path.join(root, entry.name), entry.name);
-  }
-}
-
-export function markMoved(): void {
-  if (!hasMoved()) fs.writeFileSync(marker(), JSON.stringify({ version: 1, movedAt: new Date().toISOString() }));
 }

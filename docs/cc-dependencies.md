@@ -267,6 +267,11 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Depends on:** Exact file format of (a) `~/.claude/settings.json` `enabledPlugins` entry key shape `"<id>@<marketplace>": true`, (b) `~/.claude/plugins/installed_plugins.json` v2 entry schema with absolute `installPath`, (c) `~/.claude/plugins/known_marketplaces.json`, (d) `~/.claude/plugins/marketplaces/<marketplace>/.claude-plugin/marketplace.json`
 - **Break symptom:** Installed plugins invisible to CC loader; skill marketplace installs report success but `/reload-plugins` shows "0 new plugins".
 
+### Marketplace folder moved out of Claude Code's, one link at the old address
+- **Files:** `desktop/src/main/plugin-home.ts`
+- **Depends on:** (measured 2.1.170-2.1.356) a plugin folder that is itself a link is REFUSED ("does not stay inside its marketplace directory"), for a `directory` and a `github` source alike; a marketplace folder that is one link, holding real plugin folders, loads from either address; `plugin marketplace update` re-clones (deleting every plugin) a `github` entry's real folder inside `~/.claude/plugins/marketplaces`; on the link it refuses from 2.1.300 on, while 2.1.170-2.1.250 swap the link for a clone and keep the linked files (the move then takes that folder back in without letting it replace anything); a `directory` source is read in place; `marketplace remove` deletes the link only.
+- **Break symptom:** every marketplace plugin shows "failed to load", or vanishes after a marketplace update. Check with `claude plugin list` under a throwaway HOME.
+
 ### MCP configuration schema
 - **Files:** `desktop/src/main/mcp-reconciler.ts`
 - **Depends on:** CC's MCP-server configuration schema in `~/.claude/mcp.json` or `~/.claude/settings.json` (server entries with `command`, `args`, `env`, and any transport/scope fields owned by Claude Code)
