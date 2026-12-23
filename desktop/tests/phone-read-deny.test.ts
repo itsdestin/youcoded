@@ -144,11 +144,12 @@ describe('the deny list itself', () => {
     '/home/u/p/id_rsa_work', '/home/u/p/id_ed25519.bak', '/home/u/p/ID_RSA',
     '/home/u/.gemini/oauth_creds.json', '/home/u/.codex/auth.json', '/home/u/.librewolf/a.default/logins.json', '/home/u/snap/firefox/common/.mozilla/firefox/a/key4.db',
     '/home/u/.local/share/kwalletd/kdewallet.kwl', '/home/u/p/release.jks', '/home/u/Downloads/Chrome Passwords.csv', '/home/u/passwords.txt', '/home/u/bitwarden_encrypted_export_2026.json', '/home/u/.config/.wrangler/config/default.toml',
-    '/home/u/.ssh.bak/config', '/home/u/.aws.old/credentials', '/home/u/p/secrets.yaml', '/home/u/p/client_secret_1.json', '/home/u/p/AuthKey_AB12.p8', '/home/u/.cache/huggingface/token', '/home/u/.cache/huggingface/stored_tokens', '/home/u/.huggingface/token',
+    '/home/u/.ssh.bak/config', '/home/u/.aws.old/credentials', '/home/u/p/secrets.yaml', '/home/u/p/client_secret_1.json', '/home/u/p/AuthKey_AB12.p8', '/home/u/key-backup.asc', '/home/u/mail.gpg', '/home/u/.bitcoin/wallet.dat', '/home/u/.config/Signal/config.json',
+    '/home/u/.var/app/com.slack.Slack/config/a.json', '/home/u/snap/discord/1/b.json', '/home/u/Library/Application Support/Bitwarden/data.json', '/home/u/.cache/huggingface/token', '/home/u/.cache/huggingface/stored_tokens', '/home/u/.huggingface/token',
     '/home/u/.netlify/config.json', '/home/u/Library/Preferences/netlify/config.json', '/home/u/p/server.ppk', '/home/u/p/prod.env', '/home/u/p/.env-local', '/home/u/.netrc.bak', '/home/u/p/.env.bak',
   ])('refuses %s', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(true); });
   it.each(['/home/u/p/notes.md', '/home/u/p/.env.example', '/home/u/p/.environment', '/home/u/p/src/keys.ts', '/home/u/p/id_rsa.pub', '/home/u/p/id_ed25519_work.pub', '/home/u/p/.github/workflows/a.yml', '/home/u/p/gitconfig.md',
-    '/home/u/p/example.env', '/home/u/p/prod.env.example', '/home/u/p/environment.ts', '/home/u/p/auth.json', '/home/u/p/notes.md.bak', '/home/u/p/keystore.md', '/home/u/p/talk.key.pdf', '/home/u/p/password-reset.md', '/home/u/p/game.p8', '/home/u/p/reset-password.json', '/home/u/p/huggingface/tokenizer.json', '/home/u/p/netlify/config.json', '/home/u/p/v1.2/notes.md', '/home/u/p/secrets.md'])(
+    '/home/u/p/example.env', '/home/u/p/prod.env.example', '/home/u/p/environment.ts', '/home/u/p/auth.json', '/home/u/p/notes.md.bak', '/home/u/p/keystore.md', '/home/u/p/talk.key.pdf', '/home/u/p/password-reset.md', '/home/u/p/game.p8', '/home/u/p/slack/bot.ts', '/home/u/.bashrc', '/home/u/.config/app/signal.ts', '/home/u/p/reset-password.json', '/home/u/p/huggingface/tokenizer.json', '/home/u/p/netlify/config.json', '/home/u/p/v1.2/notes.md', '/home/u/p/secrets.md'])(
     'serves %s', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(false); });
 });
 

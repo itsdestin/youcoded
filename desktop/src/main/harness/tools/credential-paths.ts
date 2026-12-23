@@ -172,15 +172,17 @@ const APP_DATA_FOLDER = /^(?:\.config|library\/application support|appdata\/(?:r
 /** What a chat shows from inside it. */
 const APP_DATA_SHOWN = /^(?:\.config|library\/application support|appdata\/(?:roaming|local))\/youcoded[^/]*\/(?:no folder|image-cache|queue-files)(?:\/|$)/;
 /** Where programs keep their own data; a browser's sign-in files count under any of them, listed browser or not. */
-const PROGRAM_DATA = /^(?:\.config|\.var\/app|\.mozilla|library\/application support|appdata)\//;
+const PROGRAM_DATA = /^(?:\.config|\.var\/app|snap|\.mozilla|library\/application support|appdata)\//;
+/** Password and private-message apps, by their folder there (`Signal`, `com.slack.Slack`); a project of the same name is unaffected. */
+const PRIVATE_APP = /(?:^|\.)(?:1password|keepassxc|bitwarden|signal|slack|discord)(?: desktop| cli)?$/;
 /** Leftover and backup copies: `marketplace-auth.json.2403.tmp`, `.claude.json.backup`. */
 const PHONE_DENY_COPIES = [...APP_SECRET_BASENAMES, '.credentials.json', 'youcoded-remote.json', '.remote-devices.json'].map((b) => `${b}.`);
 /** Saved passwords and sign-ins, whichever program's folder they sit in. */
 const PHONE_ONLY_BASENAMES = new Set([
   'logins.json', 'key3.db', 'key4.db', 'signons.sqlite', 'cookies.sqlite', 'login data', 'oauth_creds.json',
-  '.s3cfg', '.my.cnf', 'secring.gpg',
+  '.s3cfg', '.my.cnf', 'wallet.dat',
 ]);
-const PHONE_ONLY_EXTENSIONS = ['.kdb', '.kwl', '.jks', '.keystore', '.ppk', '.ovpn'];
+const PHONE_ONLY_EXTENSIONS = ['.kdb', '.kwl', '.jks', '.keystore', '.ppk', '.ovpn', '.gpg', '.asc'];
 const PHONE_ONLY_FOLDERS = ['/share/kwalletd/', '/.wrangler/config/'];
 const PHONE_ONLY_FILES = [
   '/.codex/auth.json', '/opencode/auth.json', '/.cache/huggingface/token', '/.cache/huggingface/stored_tokens', '/.huggingface/token',
@@ -214,7 +216,7 @@ export function isPhoneDeniedPath(canonical: string, home: string): boolean {
   if (c.startsWith(`${h}/`)) {
     const rel = c.slice(h.length + 1);
     if (APP_DATA_FOLDER.test(rel) && !APP_DATA_SHOWN.test(rel)) return true;
-    if (PROGRAM_DATA.test(rel) && (BROWSER_CRED_BASENAMES.has(base) || parts.includes('local storage'))) return true;
+    if (PROGRAM_DATA.test(rel) && (BROWSER_CRED_BASENAMES.has(base) || parts.includes('local storage') || parts.some((seg) => PRIVATE_APP.test(seg)))) return true;
   }
   return PHONE_ONLY_FOLDERS.some((dir) => c.includes(dir)) || PHONE_ONLY_FILES.some((file) => c.endsWith(file));
 }
