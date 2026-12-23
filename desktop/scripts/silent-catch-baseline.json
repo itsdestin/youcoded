@@ -114,7 +114,7 @@
     "run": 1
   },
   "main/chatsearch-index/index-service.ts": {
-    "refreshFromLiveState": 2
+    "refreshFromLiveState": 1
   },
   "main/chatsearch-index/index-store.ts": {
     "acquireBuildLock": 1

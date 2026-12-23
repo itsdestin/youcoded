@@ -259,6 +259,12 @@ buddy.show#1 | invoke buddy:show {"style":"s0"} | = | = | =
 buddy.show#2 | invoke buddy:show {"style":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 buddy.toggleChat | invoke buddy:toggle-chat  | = | = | =
 buddy.toggleChatSize | invoke buddy:toggle-chat-size  | = | = | =
+chatImport.cancel | invoke chat-import:cancel  | = | = | =
+chatImport.pick | invoke chat-import:pick  | = | = | =
+chatImport.progress | invoke chat-import:progress  | = | = | =
+chatImport.run#0 | invoke chat-import:run {"filePath":"<undefined>","dryRun":"<undefined>"} | = | = | =
+chatImport.run#1 | invoke chat-import:run {"filePath":"s0","dryRun":"s1"} | = | = | =
+chatImport.run#2 | invoke chat-import:run {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"dryRun":{"raw":true}} | = | = | =
 chatgpt.cancelSignIn | invoke chatgpt:cancel-sign-in  | = | = | =
 chatgpt.signIn | invoke chatgpt:sign-in  | = | = | =
 chatgpt.signOut | invoke chatgpt:sign-out  | = | = | =
@@ -269,6 +275,9 @@ chatsearch.read#2 | invoke chatsearch:read {"sessionId":"s","id":"i","toEnd":tru
 chatsearch.resolve#0 | invoke chatsearch:resolve {"shortIds":"<undefined>"} | = | = | =
 chatsearch.resolve#1 | invoke chatsearch:resolve {"shortIds":"s0"} | = | = | =
 chatsearch.resolve#2 | invoke chatsearch:resolve {"shortIds":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+chatsearch.search#0 | invoke chatsearch:search {"query":"<undefined>"} | = | = | =
+chatsearch.search#1 | invoke chatsearch:search {"query":"s0"} | = | = | =
+chatsearch.search#2 | invoke chatsearch:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 claudeCode.cancelSignIn | invoke claude-code:cancel-sign-in  | = | = | =
 claudeCode.install | invoke claude-code:install  | = | = | =
 claudeCode.signIn | invoke claude-code:sign-in  | = | = | =

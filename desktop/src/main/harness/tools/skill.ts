@@ -66,7 +66,15 @@ export function createSkillTool(catalog: SkillCatalog, maxChars?: number): Nativ
     moreHint: 'load a narrower or different skill instead, or ask the user to split this oversized SKILL.md into smaller skills',
     async execute(args: SkillArgs, ctx: ToolContext): Promise<ToolResultPayload> {
       try {
-        const skill = catalog.load(args.skill);
+        let skill: ReturnType<SkillCatalog['load']>;
+        try {
+          skill = catalog.load(args.skill);
+        } catch (err: any) {
+          // Installed or written since the chat started. The tool's own list stays as sent, so the prompt is not re-read.
+          if (err?.name !== 'SkillNotFound' || !catalog.refresh) throw err;
+          await catalog.refresh();
+          skill = catalog.load(args.skill);
+        }
         // Repeat guard, keyed by the resolved id. The session forgets the set wherever
         // history is cut, like servedReads. Not isError: models retry errors.
         if (ctx.servedSkills?.has(skill.id)) {
