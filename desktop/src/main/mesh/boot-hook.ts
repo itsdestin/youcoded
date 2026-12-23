@@ -248,7 +248,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
     const { MeshDevicesUi } = await import('./devices-ui');
     const { setActiveMeshUi } = await import('./active');
-    const ui = new MeshDevicesUi(svc);
+    const ui = new MeshDevicesUi(svc, { changed: () => tell?.() });
     setActiveMeshUi(ui);
     const { pushToWindows } = await import('./active');
     // WHY here: tags, projects and notes are kept in step between devices by the Mesh now (the old Personal-folder sync is stopped or push-only after the switch-over). The bridge writes what arrives into the app's own files and sends local edits;

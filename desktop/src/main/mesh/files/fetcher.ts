@@ -2,7 +2,7 @@
 //
 // WHAT THE PERSON GETS (owner decisions, 2026-12-10): one action; a confirmation (facts()) that says what is missing, what stays behind, and the room needed against the room free; real
 // "MB of MB" progress; if the only device with the project is off, the action is unavailable (`holder-offline`); an import never overwrites an existing path (`destination-exists`);
-// secrets and generated or huge folders never travel; copies that do not match are never guessed between (`copies-differ`).
+// secrets and generated or huge folders never travel; where devices' copies differ, one is picked by a fixed rule (findHolder) and the rest arrives by syncing.
 //
 // THE ORDER, and why each step is where it is:
 //   1. probe every device that is on (fetch.ts): who has this chat's project, and how big is it.
@@ -50,6 +50,7 @@ export type FetchEvent =
 
 /** Everything the confirmation shows. `enough` is false when the room free is less than the room needed. */
 export interface FetchFacts {
+  /** a folder is already where the copy would go: the person is asked whether it is the same project */ existing?: boolean;
   holder: string; holderName: string | null; project: string; name: string; destination: string; /** the folder as the other device has it (what the chat records) */ sourceFolder: string; tip: string;
   files: number; bytes: number; historyBytes: number; stays: Stay[]; staysTotal: number; staysCut: boolean;
   needBytes: number; freeBytes: number; enough: boolean;
@@ -68,6 +69,8 @@ export interface FetcherPort {
   tempProject(root: string, projectId: string): MeshProject;
   /** Switch on continuous two-way sync for the finished folder. */
   registerSync(folder: string, projectId: string): Promise<void>;
+  /** "Same project": sync the folder that is already there and join the other history with no common base (nothing replaced, nothing deleted). `done` = the other side has been taken in; `leave` undoes the registration. */
+  joinExisting?(folder: string, projectId: string): Promise<{ done(): Promise<boolean>; leave(): Promise<void> }>;
   /** The folders this device already syncs as projects (a copy may never land inside one or around one). */
   syncedFolders(): string[];
   /** Put a reason code on the project's list of sync problems (the folder is the finished copy). */
@@ -142,11 +145,13 @@ export class ProjectFetcher {
     if (overlapsProject(destination, this.#o.port.syncedFolders())) return fail('inside-another-project');
     let state;
     try { state = await destinationState(destination); } catch (e) { return fail(cannotOrError(e)); }
-    if (state === 'exists') return fail('destination-exists');
+    // WHY a real folder only: it can be the same project (the person is asked). A file or a link there is simply in the way
+    const existing = state === 'exists' && (await fs.promises.lstat(destination).then((s) => s.isDirectory(), () => false /* benign: gone again */));
+    if (state === 'exists' && !existing) return fail('destination-exists');
     const freeBytes = await (this.#o.freeBytes ?? freeBytesNear)(destination);
     const needBytes = bytesNeeded({ bytes: info.bytes!, historyBytes: info.historyBytes! });
     return { ok: true, facts: {
-      holder, holderName: this.#o.port.nameOf(holder), project: info.project!, name: info.name!, destination, sourceFolder: info.folder!, tip: info.tip!, files: info.files!, bytes: info.bytes!, historyBytes: info.historyBytes!,
+      ...(existing ? { existing } : {}), holder, holderName: this.#o.port.nameOf(holder), project: info.project!, name: info.name!, destination, sourceFolder: info.folder!, tip: info.tip!, files: info.files!, bytes: info.bytes!, historyBytes: info.historyBytes!,
       stays: info.stays ?? [], staysTotal: info.staysTotal ?? 0, staysCut: info.staysCut === true, needBytes, freeBytes, enough: freeBytes >= needBytes, approx: info.approx === true,
     } };
   }
@@ -179,15 +184,18 @@ export class ProjectFetcher {
 
   // ---------------------------------------------------------------- the action
   /** Start the copy. Refusals that can be known up front come back now (with numbers); the rest arrive as events for the returned job. */
-  async start(chat: string): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
+  async start(chat: string, answer?: 'combine' | 'apart'): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
     if ([...this.#jobs.values()].some((j) => j.chat === chat)) return fail('busy');
     const f = await this.facts(chat);
     if (!f.ok) return f;
     if ([...this.#jobs.values()].length >= 1) return fail('busy');   // WHY one at a time: each is a whole copy of a project on this disk and one download on this link
     // WHY not on an estimate: the other device has not shared the project yet, so its size is a guess; the real check with the real file size comes before anything is downloaded
     if (!f.facts.enough && !f.facts.approx) return fail('not-enough-space', { needBytes: f.facts.needBytes, freeBytes: f.facts.freeBytes });
+    // WHY a start with no answer is refused: only a person's answer may combine two folders, or make a second one
+    if (f.facts.existing && !answer) return fail('destination-exists');
+    const facts = f.facts.existing && answer === 'apart' ? { ...f.facts, existing: false, destination: await freeName(f.facts.destination, f.facts.holderName) } : f.facts;
     const job = randomBytes(8).toString('hex'); const ctl = new AbortController();
-    this.launch(job, chat, f.facts, ctl, {});
+    this.launch(job, chat, facts, ctl, {});
     return { ok: true, job };
   }
   /**
@@ -198,7 +206,7 @@ export class ProjectFetcher {
     const told = { v: false };
     const entry: Job = { job, chat, ctl, done: Promise.resolve() };
     this.#jobs.set(job, entry);
-    entry.done = this.run(job, chat, facts, ctl, { ...o, told })
+    entry.done = (facts.existing ? this.combine(job, chat, facts, ctl) : this.run(job, chat, facts, ctl, { ...o, told }))
       .catch((cause) => {
         reportFailure({ what: 'finish copying a project from another device', cause, where: 'mesh.fetch' });
         if (!told.v && !(ctl.signal.aborted && ctl.signal.reason === 'suspend')) { told.v = true; try { this.#o.emit({ type: 'failed', job, failure: { reason: 'error' } }); } catch (c2) { reportFailure({ what: 'tell the window a project copy failed', cause: c2, where: 'mesh.fetch' }); } }
@@ -208,6 +216,45 @@ export class ProjectFetcher {
         // WHY guarded: a throw here would be an unhandled rejection AND leave the rest of the queue waiting for ever
         try { this.startNextQueued(); } catch (cause) { reportFailure({ what: 'start the next waiting project copy', cause, where: 'mesh.fetch' }); }
       });
+  }
+  /**
+   * "Yes, the same project". WHY the folder is remembered only once the two ARE combined: an app that restarts before then has nothing half-registered and nothing
+   * half-shown: the chat still says its project is missing, and pressing it asks the same question again. Nothing is lost either way (an empty-base join never deletes).
+   */
+  private async combine(job: string, chat: string, f: FetchFacts, ctl: AbortController): Promise<void> {
+    const emit = (e: FetchEvent): void => { try { this.#o.emit(e); } catch (cause) { reportFailure({ what: 'tell the window how copying a project is going', cause, where: 'mesh.fetch' }); } };
+    const failed = (failure: FetchFailure): void => emit({ type: 'failed', job, failure });
+    const dest = f.destination;
+    this.progress(job, 'preparing', 0, 0, emit);
+    // WHY a begin that is released at once: it is the request that makes the other device start sharing its folder (its person's opt-in is the press here)
+    const b = await this.#o.client.begin(f.holder, f.project, chat, ctl.signal);
+    if (!b.ok) return failed(ctl.signal.aborted ? { reason: 'cancelled' } : b.reason === 'offline' || b.reason === 'no-answer' ? { reason: 'holder-offline' } : this.fromBegin(b.reason, b.need, b.free, b.why));
+    this.#o.client.release(f.holder, b.id);
+    if (ctl.signal.aborted) return failed({ reason: 'cancelled' });
+    let joined: Awaited<ReturnType<NonNullable<FetcherPort['joinExisting']>>>;
+    try {
+      if (!this.#o.port.joinExisting) throw new Error('joining an existing folder is not available');
+      const at = await this.#o.ids.folderOf(f.project);
+      if (at && path.resolve(at) !== path.resolve(dest)) throw new Error('this device already keeps that project somewhere else');
+      joined = await this.#o.port.joinExisting(dest, f.project);
+    } catch (cause) {
+      reportFailure({ what: 'combine a folder with the same project from another device', cause, where: 'mesh.fetch' });
+      return failed({ reason: 'error' });
+    }
+    while (!(await joined.done())) {
+      if (ctl.signal.aborted) {
+        if (ctl.signal.reason === 'suspend') return;
+        await joined.leave();
+        return failed({ reason: 'cancelled' });
+      }
+      const on = await this.#o.port.isOnline(f.holder);
+      emit({ type: 'progress', job, phase: on ? 'checking' : 'waiting', bytesDone: 0, bytesTotal: 0, holderName: this.#o.port.nameOf(f.holder) });
+      await new Promise<void>((r) => { const t = setTimeout(r, this.#o.retryMs ?? 2000); ctl.signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
+    }
+    let syncing = true;
+    try { await this.#o.ids.adopt(f.project, dest); await this.#o.ids.alias(f.sourceFolder, dest); }
+    catch (cause) { syncing = false; reportFailure({ what: 'remember a folder that was just combined with the same project (it is asked about again)', cause, where: 'mesh.fetch' }); }
+    emit({ type: 'done', job, folder: dest, syncing, held: [] });
   }
   private startNextQueued(): void {
     if (this.#stopping || this.#jobs.size > 0) return;
@@ -688,6 +735,12 @@ async function resetUnpacked(temp: string, job: string): Promise<void> {
   const files = path.join(hidden, 'mesh-files');
   for (const n of await fs.promises.readdir(files).catch(() => [] as string[] /* benign: nothing there */)) if (n !== `fetch-${job}.bundle`) await fs.promises.rm(path.join(files, n), { recursive: true, force: true });
 }
+/** Where "keep both" puts the copy: "website (from Phone)", then "website (from Phone) 2", never a place something is at. */
+async function freeName(dest: string, holderName: string | null): Promise<string> {
+  const base = `${dest} (from ${(holderName ?? 'another device').replace(/[\\/:*?"<>|\x00-\x1f]/g, '-')})`;
+  for (let n = 1; ; n++) { const at = n === 1 ? base : `${base} ${n}`; if ((await destinationState(at)) !== 'exists') return at; }
+}
+
 /** The folder made for a copy may be removed again only when it is provably an ancestor of the destination and inside this device's home folder (the journal is a file on disk; its word alone is not enough). */
 function safeMadeParent(madeParent: string | null, dest: string, home: string): string | null {
   if (!madeParent) return null;

@@ -27,6 +27,9 @@ class World {
   queue: Array<{ from: Dev; to?: string; kind: string; body: CborValue }> = [];
   dropAll = false;
   frames = 0;
+  /** A send queue that has not left yet: durable frames are taken but never confirmed. */
+  stuck = false;
+  durable: string[] = [];
   async add(name: string, dir?: string): Promise<Dev> {
     const t = dir ? null : await tmpRoot('mesh-control-');
     if (t) cleanups.push(t.cleanup);
@@ -69,7 +72,7 @@ class Dev {
       link: {
         follow: (g) => { this.#group = g; },
         sendLive: (a) => { this.#group = a.group; this.w.queue.push({ from: this, to: a.to?.toString('hex'), kind: a.kind, body: a.body }); return true; },
-        sendDurable: async (a) => { this.#group = a.group; this.w.queue.push({ from: this, to: a.to?.toString('hex'), kind: a.kind, body: a.body }); return { counter: 1 }; },
+        sendDurable: async (a) => { this.#group = a.group; this.w.durable.push(a.kind); if (this.w.stuck) await new Promise(() => { /* never leaves */ }); this.w.queue.push({ from: this, to: a.to?.toString('hex'), kind: a.kind, body: a.body }); return { counter: 1 }; },
       },
     });
     await this.log.start();
@@ -577,3 +580,26 @@ async function headGroup(d: Dev): Promise<string> {
   // the group a device follows (what the service would route by): read it back from the link the device was given
   return (d as unknown as { groupSeen(m: { body: CborValue }): string }).groupSeen({ body: null });
 }
+
+describe('catching up many chats', () => {
+  it('answers many chats in few messages, and does not queue an answer again while it still waits to leave', async () => {
+    const w = new World(); const a = await w.add('A'); await w.add('B');
+    for (let i = 0; i < 300; i++) await a.log.rename(`synthetic:many-${i}`, `name ${i}`);
+    w.queue.length = 0; w.durable.length = 0;
+    w.stuck = true;
+    await a.log.announce(); await w.pump();
+    const first = w.durable.filter((k) => k === 'ctl.entries').length;
+    expect(first).toBeGreaterThan(0);
+    expect(w.durable.length).toBeLessThanOrEqual(6); // 300 chats
+    await a.log.announce(); await w.pump();
+    await a.log.announce(); await w.pump();
+    expect(w.durable.length).toBe(first);
+  }, 60_000);
+  it('carries every name across', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    for (let i = 0; i < 300; i++) await a.log.rename(`synthetic:many-${i}`, `name ${i}`);
+    w.queue.length = 0;
+    await w.sync();
+    for (const i of [0, 150, 299]) expect((await b.log.row(`synthetic:many-${i}`)).title).toBe(`name ${i}`);
+  }, 60_000);
+});

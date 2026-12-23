@@ -14,6 +14,7 @@ import { useState } from 'react';
 import { CARD_LEVEL_1, CARD_LEVEL_2 } from '../ui';
 import type { MeshDeviceRow, MeshFailure, MeshHoldings, MeshHosting, MeshRemovePreview, MeshStaleOffer } from '../../../shared/mesh-devices-types';
 import { switchWords, agoText, combineIntroFor, failureWords, directWords, holdingsText, kindLabel, repairWords, W } from './mesh-words';
+import { formatBytes } from '../../../shared/format-bytes';
 
 const Gear = () => (
   <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
@@ -102,9 +103,9 @@ export function DirectRow({ enabled, busy, onToggle }: { enabled: boolean; busy:
 }
 
 /** "Save old chats in full" (computers) and "Enable cloud caching?" (one value for every device): drawn like the same-wifi switch. */
-export function SwitchRow({ kind, enabled, busy, onToggle }: { kind: 'cache' | 'old'; enabled: boolean; busy: boolean; onToggle: () => void }) {
+export function SwitchRow({ kind, enabled, busy, bytes, onToggle }: { kind: 'cache' | 'old'; enabled: boolean; busy: boolean; bytes?: number; onToggle: () => void }) {
   const title = kind === 'cache' ? switchWords.cacheTitle : switchWords.oldTitle;
-  return <SettingRow variant="item" title={title} description={kind === 'cache' ? switchWords.cacheBody : switchWords.oldBody} control={<Toggle enabled={enabled} disabled={busy} label={title} onToggle={onToggle} />} />;
+  return <SettingRow variant="item" title={title} description={kind === 'cache' ? switchWords.cacheBody : switchWords.oldBody(bytes ? formatBytes(bytes, { trimZero: true, kbDecimals: 0 }) : undefined)} control={<Toggle enabled={enabled} disabled={busy} label={title} onToggle={onToggle} />} />;
 }
 
 /** The small window before the computer's own network question (design-2 S-5): only Windows and Mac ask one. */

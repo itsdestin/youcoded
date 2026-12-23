@@ -7,9 +7,9 @@
 //  * A phone only learns what there is elsewhere; it takes the files when the chat is opened or moved there.
 //  * Files arrive in the runtime's folders only when the chat is opened, moved or continued on this device.
 //  * A move calls `fetchSideFiles`. What could not be had is remembered, and fetched from whichever device has it.
+import { sideChatDir } from '../old-chats-size';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { createHash } from 'node:crypto';
 import { FetchClient, FetchHolder, type ClientOptions, type FetchFrame, type FetchLink } from '../files/fetch';
 import { MAX_SIDE_WANTS, type SideBody, type SideWant } from '../files/fetch-wire';
 import { freeBytesNear } from '../files/fetch-place';
@@ -90,7 +90,6 @@ interface Note {
 }
 interface Pull { level: Level; /** a move or an opening: remembered until it has been done */ asked?: boolean; /** the move's own step: the device it names ran the chat last */ moving?: boolean; signal: AbortSignal; onProgress?: (done: number, total: number) => void }
 
-const chatDir = (chat: string): string => createHash('sha256').update(chat).digest('hex').slice(0, 40);
 const nothing = { files: 0, bytes: 0 };
 
 export class SideFiles {
@@ -507,12 +506,12 @@ export class SideFiles {
     const folder = file ? path.basename(path.dirname(file)) : await this.#o.folderFor(chat);
     return folder && safeFolder(folder) ? { runtime: p.runtime, id: file ? path.basename(file, '.jsonl') : p.id, root: root.dir, folder } : null;
   }
-  #mirror(chat: string): string { return path.join(this.#o.dir, 'files', chatDir(chat)); }
-  #chat(chat: string): ChatPlace { return { cleaned: this.#cleaned, copiesOnly: this.#o.copiesOnly, chat, mirror: this.#mirror(chat), aside: path.join(this.#o.dir, 'aside', chatDir(chat)), lineage: this.#lineage }; }
+  #mirror(chat: string): string { return path.join(this.#o.dir, 'files', sideChatDir(chat)); }
+  #chat(chat: string): ChatPlace { return { cleaned: this.#cleaned, copiesOnly: this.#o.copiesOnly, chat, mirror: this.#mirror(chat), aside: path.join(this.#o.dir, 'aside', sideChatDir(chat)), lineage: this.#lineage }; }
 
   get #clock(): Clock { return this.#o.clock ?? realClock; }
   #now(): number { return this.#clock.now(); }
-  #noteFile(chat: string): string { return path.join(this.#o.dir, 'notes', `${chatDir(chat)}.json`); }
+  #noteFile(chat: string): string { return path.join(this.#o.dir, 'notes', `${sideChatDir(chat)}.json`); }
   /** One object per chat, shared by everyone who changes it, so no change is written over by an older picture. */
   #fresh(chat: string): Note { const n: Note = { chat, from: null, seen: {}, missing: { files: 0, bytes: 0 }, recs: {} }; this.#notes.set(chat, n); return n; }
   async #note(chat: string): Promise<Note | null> {

@@ -28,5 +28,7 @@ describe('mesh wire protocol: app copy vs Worker file', () => {
     expect(limits.MAX_KNOWN_KEYS).toBe(shared.MAX_KNOWN_KEYS);
     expect(limits.ROSTER_MAX_PER_SIGNER).toBe(shared.ROSTER_MAX_PER_SIGNER);
     expect(roster.MAX_ENTRIES_PER_DEVICE).toBe(shared.ROSTER_MAX_PER_SIGNER);
+    // every key writing its whole allowance still leaves the log short of the line where only removals are taken
+    expect(limits.MAX_KNOWN_KEYS * limits.ROSTER_MAX_PER_SIGNER).toBeLessThan(roster.MAX_ROSTER_ENTRIES - roster.ROSTER_REMOVE_RESERVE);
   });
 });

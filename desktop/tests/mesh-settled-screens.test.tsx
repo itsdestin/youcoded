@@ -2,15 +2,18 @@
 // The screens of mesh deck rounds 3 to 5. What is proved is behaviour: each screen appears only when the engine's field says so, the buttons call the
 // engine with the right arguments, and nothing is drawn from a missing field.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 const signIn = vi.hoisted(() => vi.fn());
+vi.mock('../src/renderer/components/SessionPreviewPane', () => ({ default: ({ version }: { version?: string }) => <div>copy {version}</div> }));
 vi.mock('../src/renderer/state/provider-sign-in-store', async (orig) => ({ ...(await orig<object>()), startSignIn: signIn }));
 
 import { MeshDevicesRow } from '../src/renderer/components/mesh/DevicesFlow';
 import DeviceNotices from '../src/renderer/components/mesh/DeviceNotices';
 import { StuckStrip } from '../src/renderer/components/mesh/StuckStrip';
+import { SecondVersion } from '../src/renderer/components/mesh/SecondVersion';
+import { versionWords } from '../src/renderer/components/mesh/mesh-words';
 import { syncDotFor } from '../src/renderer/components/sync-dot-state';
 import type { MeshBridge, MeshDeviceRow, MeshNotice, MeshState } from '../src/shared/mesh-devices-types';
 
@@ -53,6 +56,15 @@ describe('the two switches on Devices', () => {
     await waitFor(() => expect(screen.getByRole('switch', { name: /cloud caching/i })).toHaveAttribute('aria-checked', 'false'));
     fireEvent.click(screen.getByRole('switch', { name: /old chats/i }));
     await waitFor(() => expect(calls).toContainEqual(['old', true]));
+  });
+  it('the old-chats line gives the stored size, and no size at all with nothing stored', async () => {
+    current = state({ keepOldChats: true });
+    await openDevices();
+    expect(screen.queryByText(/Uses about/)).toBeNull();
+    cleanup();
+    current = state({ keepOldChats: true, keepOldChatsBytes: 240_000_000 });
+    await openDevices();
+    expect(screen.getByText(/Uses about 240 MB\./)).toBeInTheDocument();
   });
   it('a phone never gets the old-chats switch', async () => {
     (window as unknown as { __PLATFORM__?: string }).__PLATFORM__ = 'android';
@@ -118,5 +130,46 @@ describe('the "Sync is turned off" mark', () => {
   it('is not drawn for a paired device, and is for one on its own', () => {
     expect(syncDotFor('/a', status)).not.toBeNull();
     expect(syncDotFor('/a', { ...(status as object), meshPaired: true } as never)).toBeNull();
+  });
+});
+
+describe('the other versions of a chat', () => {
+  const versions = [{ version: 'bb', deviceName: 'Desktop' }, { version: 'cc', deviceName: 'Phone' }];
+  const draw = (n: number) => render(<SecondVersion versions={versions.slice(0, n)} chatId="claude-code:x" provider="claude" id="x" title="t" name="t" />);
+  const open = () => fireEvent.click(screen.getByRole('button', { name: /of t$/ }));
+  const withMethods = () => Object.assign(window.claude.mesh!, {
+    resumeSecondVersion: async (c: string, v: string) => { calls.push(['resume', c, v]); return { ok: true as const }; },
+    deleteSecondVersion: async (c: string, v: string) => { calls.push(['delete', c, v]); return { ok: true as const }; },
+  });
+  beforeEach(() => { (window as unknown as { claude: unknown }).claude = { mesh: { ...bridge } }; });
+
+  it('words the popup for one version or for several', () => {
+    draw(1); open();
+    expect(screen.getByRole('dialog', { name: versionWords.title })).toHaveTextContent(versionWords.popup);
+    cleanup(); draw(2); open();
+    expect(screen.getByRole('dialog', { name: versionWords.titleSeveral })).toHaveTextContent(versionWords.popupSeveral);
+  });
+  it('offers only reading when the host can neither resume nor delete', () => {
+    draw(1); open();
+    expect(screen.queryByRole('button', { name: versionWords.resume })).toBeNull();
+    expect(screen.queryByRole('button', { name: versionWords.remove })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: versionWords.read }));
+    expect(screen.getByText('copy bb')).toBeInTheDocument();
+  });
+  it('deletes only after the confirm window, and the version leaves the list', async () => {
+    withMethods(); draw(2); open();
+    const phone = () => screen.getByRole('group', { name: 'Phone' });
+    fireEvent.click(within(phone()).getByRole('button', { name: versionWords.remove }));
+    expect(calls).toEqual([]);
+    fireEvent.click(screen.getAllByRole('button', { name: versionWords.remove }).at(-1)!);
+    await waitFor(() => expect(calls).toEqual([['delete', 'claude-code:x', 'cc']]));
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Phone' })).toBeNull());
+  });
+  it('resumes from the read view, and the button goes when no version is left', async () => {
+    withMethods(); draw(1); open();
+    fireEvent.click(screen.getByRole('button', { name: versionWords.read }));
+    fireEvent.click(screen.getByRole('button', { name: versionWords.resume }));
+    await waitFor(() => expect(calls).toEqual([['resume', 'claude-code:x', 'bb']]));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /of t$/ })).toBeNull());
   });
 });

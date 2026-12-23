@@ -14,8 +14,12 @@ import path from 'path';
 import { runProcess } from '../../proc-runner/proc-runner';
 import { SAFE_GIT_OVERRIDES } from '../../sync-spaces/git-transport';
 
-/** The first git version with the fixes for CVE-2024-32002 and its sisters (design 5.7, "Symlinks and gitlinks"). */
-export const MIN_GIT_VERSION: readonly [number, number, number] = [2, 45, 1];
+/**
+ * The oldest git that has every option used here (`GIT_CONFIG_GLOBAL`, `rev-list --no-commit-header`); Ubuntu 22.04 ships it.
+ * WHY not the version that fixed CVE-2024-32002: that attack needs submodules or links, which no incoming history may hold
+ * (inbound.ts, core.symlinks=false), and Linux systems fix it without raising the number, so a number check refused patched gits.
+ */
+export const MIN_GIT_VERSION: readonly [number, number, number] = [2, 34, 0];
 
 /** Keys that start a program or change how files are read, forced to a harmless value on EVERY carrier call.
  *  A test plants each one in the repository's config and asserts no program starts. */
@@ -74,6 +78,12 @@ export function versionAtLeast(v: readonly number[], min: readonly number[]): bo
   return true;
 }
 
+/** Set once the installed git is known to be older than 2.36, which does not know `core.fsync`. */
+let flushByOldName = false;
+/** What an older git needs so that a new object is on the disk before anything names it, as `core.fsync` does from 2.36 on. Empty on newer ones, which warn about the old name. */
+export const oldGitFlush = (): string[] => (flushByOldName ? ['-c', 'core.fsyncObjectFiles=true'] : []);
+export function noteGitVersion(v: readonly number[] | null): void { flushByOldName = v !== null && !versionAtLeast(v, [2, 36, 0]); }
+
 export class CarrierGit {
   constructor(private readonly o: { gitDir: string; cwd: string; timeoutMs?: number }) {}
   get gitDir(): string { return this.o.gitDir; }
@@ -86,7 +96,7 @@ export class CarrierGit {
       '-c', `core.attributesFile=${os.devNull}`, '-c', `core.excludesFile=${os.devNull}`,
       '-c', 'diff.external=', '-c', 'core.autocrlf=false', '-c', 'core.symlinks=false',
       '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'core.untrackedCache=false',
-      '-c', 'core.fsync=committed', '-c', 'core.fsyncMethod=batch',
+      '-c', 'core.fsync=committed', '-c', 'core.fsyncMethod=batch', ...oldGitFlush(),
       // WHY off on Windows only: git there refuses to put a name Windows cannot write into the index at all, which would refuse the whole update again. The files are still
       // never written (skip-worktree), and the names this guard exists for (.git look-alikes) are refused by inbound.ts before git sees them.
       ...(process.platform === 'win32' ? ['-c', 'core.protectNTFS=false'] : []),
@@ -161,7 +171,9 @@ export async function installedGitVersion(): Promise<[number, number, number] | 
   const g = new CarrierGit({ gitDir: path.join(os.tmpdir(), 'no-such-git-dir'), cwd: os.tmpdir() });
   // `git --version` needs no repository: GIT_DIR pointing nowhere is harmless for it.
   const r = await g.run(['--version'], { ok: true });
-  return parseGitVersion(r.out);
+  const v = parseGitVersion(r.out);
+  noteGitVersion(v);
+  return v;
 }
 
 /** What `<git dir>/info/attributes` must say. WHY: that file outranks every `.gitattributes` in the project's tree, which is written by whoever
