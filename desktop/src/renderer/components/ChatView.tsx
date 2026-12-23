@@ -75,6 +75,7 @@ function askCardInView(container: HTMLElement): boolean {
 import { useSessionPreviewListener } from '../hooks/useSessionPreviewListener';
 import { helperAsksOf } from '../utils/specialist-cards';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { globalShortcutsBlocked } from '../utils/shortcut-gate';
 import { useBrowserExpanded } from '../state/browser-store';
 import { continueTurn, summariseAndContinue, restartEngineAndContinue } from '../state/native-slash-actions';
 import { HistoryTopMarker } from './HistoryTopMarker';
@@ -606,7 +607,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       // Projects and a page cover the chat (App marks its column): a search box opened under them is never seen.
       // A page's own chat pane is beside the page, so only what is over the screen covers it.
       const inPagePane = !!scrollContainerRef.current?.closest('[data-page-chat]');
-      if (inPagePane ? popupOpen({ coveringOnly: true, aboveScreen: true }) : document.querySelector('[data-screen-open="true"]')) return;
+      // On a phone nothing carries that mark, so the chat under an open page asks the page's shortcut block.
+      if (inPagePane ? popupOpen({ coveringOnly: true, aboveScreen: true })
+        : globalShortcutsBlocked() || document.querySelector('[data-screen-open="true"]')) return;
       const drawer = document.querySelector('.framed-shell .drawer-pane');
       // The drawer owns find while pointed at, or typed in with a file open (its list alone has no search).
       if (drawer && (drawer.matches(':hover') || document.activeElement?.closest('.drawer-pane [data-find-owner]'))) return;
