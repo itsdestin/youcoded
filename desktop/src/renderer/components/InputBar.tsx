@@ -368,7 +368,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // The compact boxes (a page's chat pane) sit beside the main one and do not speak for the window.
   const draftOfRef = useRef(draftOf);
   draftOfRef.current = draftOf;
-  useEffect(() => (compact ? undefined : offerMovingDraft((id) => draftOfRef.current(id))), [compact]);
+  useEffect(() => (compact ? undefined : offerMovingDraft((id) => draftOfRef.current(id), (id, words, files) => returnToDraftRef.current(id, words, files))), [compact]);
   /** A draft about to be changed. For the chat on screen that is the box's own words as of this moment: two changes can land between
    *  renders, and what the box shows may carry words still being heard, which must not be written in. */
   const draftToChange = (id: string): { text: string; attachments: string[] } =>

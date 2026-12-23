@@ -191,3 +191,19 @@ describe('Enter submits setup’s two text fields', () => {
     expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:11434', 'http://localhost:11434');
   });
 });
+
+describe('a cancelled sign-in whose install is still finishing', () => {
+  it('leaves Try again usable for the sign-in that failed after it', async () => {
+    const api = await view({
+      lastError: 'nope',
+      prerequisites: [
+        { name: 'claude', displayName: 'Claude Code', status: 'installing' },
+        { name: 'auth', displayName: 'Sign in', status: 'failed' },
+      ],
+    });
+    const again = screen.getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    expect(again.disabled).toBe(false);
+    fireEvent.click(again);
+    expect(api.retry).toHaveBeenCalled();
+  });
+});

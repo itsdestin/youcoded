@@ -1,5 +1,5 @@
-// remote-wall.ts — how a phone's browser, and the Android app on its own backend, reach the walled-off address
-//. Its own module so remote-shim.ts stays inside its line budget.
+// remote-wall.ts — how a phone's browser, and the Android app on its own backend, reach the walled-off address.
+// Its own module so remote-shim.ts stays inside its line budget.
 //
 // WHAT: the host answers `wall:open` with a path (`/w/<token>`) and the port of its second listener. The frame's address is
 // that path on the SAME host name the app page itself came from, at the wall's port. A different port is a different origin,

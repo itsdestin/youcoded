@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { useEffect, useRef } from 'react';
 import { usePageAssistant } from '../src/renderer/components/pages/use-page-assistant';
-import { PageUpdateBanner } from '../src/renderer/components/pages/sharing/PageUpdates';
+import { PageUpdateBanner, useKeepPending } from '../src/renderer/components/pages/sharing/PageUpdates';
 import { pageAutomationStates } from '../src/renderer/components/pages/page-automations-host';
 import type { PageSummary } from '../src/shared/pages-types';
 import type { AutomationSummary } from '../src/shared/automation-types';
@@ -41,6 +41,31 @@ describe('the update notice on the next page', () => {
     view.rerender(<PageUpdateBanner pageId="personal:two" name="Two" onKeepChanges={() => {}} />);
     await screen.findByText('A new version of Two is available.');
     expect(screen.queryByText('The first page could not be updated.')).toBeNull();
+  });
+});
+
+describe('the keep-my-changes controls', () => {
+  const bridge = (pending: () => Promise<unknown>) => { (window as unknown as { claude: unknown }).claude = { pageShare: { keepChanges: pending } }; };
+
+  it('stay up while the computer is asked again, after "Update and keep my changes"', async () => {
+    bridge(() => new Promise(() => {}));
+    const { result, rerender } = renderHook(({ bump }) => useKeepPending('personal:one', bump), { initialProps: { bump: 0 } });
+    act(() => { result.current[1](true); });
+    rerender({ bump: 1 });
+    expect(result.current[0]).toBe(true);
+  });
+
+  it('never show on the next page, and a late press from the last page does not take the next page’s down', async () => {
+    bridge(async () => ({ ok: true, pending: true }));
+    const { result, rerender } = renderHook(({ id }) => useKeepPending(id, 0), { initialProps: { id: 'personal:one' } });
+    await waitFor(() => expect(result.current[0]).toBe(true));
+    const doneOnOne = result.current[1];
+    bridge(() => new Promise(() => {}));
+    rerender({ id: 'personal:two' });
+    expect(result.current[0]).toBe(false);
+    act(() => { result.current[1](true); });
+    act(() => { doneOnOne(false); });
+    expect(result.current[0]).toBe(true);
   });
 });
 

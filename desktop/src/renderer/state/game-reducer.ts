@@ -202,6 +202,9 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         lobbyNotice: action.notice ?? state.lobbyNotice,
       };
 
+    case 'CLEAR_LOBBY_NOTICE':
+      return { ...state, lobbyNotice: null };
+
     case 'CHALLENGE_RECEIVED':
       // Opens the panel so a challenge is seen even when it is closed.
       return {

@@ -104,7 +104,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
         <Button
           onClick={press}
-          disabled={creating || nb.nativeCreateBlocked || form.folderMissing}
+          disabled={creating || form.createBlocked}
           variant={willSkip ? 'danger' : 'primary'}
           size={size}
           className="w-full"

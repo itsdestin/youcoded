@@ -212,6 +212,14 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
   // at all for a solo game, which has no opponent to have a record with.
   useMatchReport(state, openGame?.kind === 'versus' ? openGame.id : null);
 
+  // A lobby notice ("That game is already full.") is about the game it happened in.
+  const lobbyFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openGame) return;
+    if (lobbyFor.current && lobbyFor.current !== openGame.id) dispatch({ type: 'CLEAR_LOBBY_NOTICE' });
+    lobbyFor.current = openGame.id;
+  }, [openGame, dispatch]);
+
   // Which client is live. Leaving has to reach the RIGHT room — calling Connect
   // 4's leaveGame while a chess game is open would leave the player seated at a
   // board nobody is watching.

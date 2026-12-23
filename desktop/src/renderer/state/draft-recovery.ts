@@ -1,4 +1,5 @@
 import { remotePlaceHost } from './remote-place';
+import { isRemoteMode } from '../platform';
 
 interface RecoveryDraft { text: string; attachments?: string[]; mtimeMs?: number | null; name?: string }
 const PREFIX = 'youcoded-draft-v1:';
@@ -10,6 +11,12 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
 const keyFor = (key: string) => `${PREFIX}${encodeURIComponent(remotePlaceHost())}:${key}`;
 
+// An unsent message survives the app being closed or killed, so on the app's own screen it is kept on disk
+// (this computer only, cleared on send, gone after 7 days). Everything else, and a browser reaching the app
+// from somewhere else, only has to outlive the window reloading.
+const storeFor = (full: string): Storage =>
+  (full.slice(PREFIX.length).split(':')[1] === 'composer' && !isRemoteMode() ? window.localStorage : window.sessionStorage);
+
 function valid(value: unknown): value is RecoveryDraft {
   if (!value || typeof value !== 'object') return false;
   const d = value as RecoveryDraft;
@@ -19,17 +26,17 @@ function valid(value: unknown): value is RecoveryDraft {
     && (d.name === undefined || typeof d.name === 'string');
 }
 
-/** Per-window storage survives the renderer; nothing is shared with another window or sent. */
+/** Nothing here is ever sent anywhere. */
 export function readRecoveryDraft(key: string): RecoveryDraft | null {
   try {
     const full = keyFor(key);
     const queued = pending.get(full);
     if (queued) return queued;
-    const raw = window.sessionStorage.getItem(full);
+    const raw = storeFor(full).getItem(full);
     if (!raw || raw.length > MAX_CHARS) return null;
     const record = JSON.parse(raw);
     if (record.v === 1 && typeof record.at === 'number' && Date.now() - record.at <= MAX_AGE && valid(record.draft)) return record.draft;
-    window.sessionStorage.removeItem(full);
+    storeFor(full).removeItem(full);
   } catch { /* denied or damaged storage must not stop editing */ }
   return null;
 }
@@ -38,7 +45,7 @@ export function readRecoveryDraft(key: string): RecoveryDraft | null {
 export function recoveryDraftIds(prefix: string): string[] {
   const full = keyFor(prefix);
   const keys = new Set(pending.keys());
-  try { for (let i = 0; i < window.sessionStorage.length; i++) keys.add(window.sessionStorage.key(i) ?? ''); } catch { /* benign: denied storage holds no drafts, so only what is still in memory counts */ }
+  try { const store = storeFor(full); for (let i = 0; i < store.length; i++) keys.add(store.key(i) ?? ''); } catch { /* benign: denied storage holds no drafts, so only what is still in memory counts */ }
   return [...keys].filter((k) => k.startsWith(full)).map((k) => k.slice(full.length));
 }
 
@@ -46,7 +53,7 @@ export function clearRecoveryDraft(key: string): void {
   try {
     const full = keyFor(key);
     pending.delete(full); // a delayed write must not resurrect a cleared draft
-    window.sessionStorage.removeItem(full);
+    storeFor(full).removeItem(full);
   } catch { /* editing still works without browser storage */ }
 }
 
@@ -76,7 +83,7 @@ export function flushRecoveryDrafts(): void {
   timer = undefined;
   for (const [key, draft] of pending) {
     try {
-      const store = window.sessionStorage;
+      const store = storeFor(key);
       const record = JSON.stringify({ v: 1, at: Date.now(), draft });
       if (record.length > MAX_CHARS) continue;
       const older: Array<{ key: string; at: number; size: number }> = [];
