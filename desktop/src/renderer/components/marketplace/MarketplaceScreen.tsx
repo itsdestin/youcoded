@@ -12,7 +12,7 @@ import MarketplaceFilterBar, {
 } from "./MarketplaceFilterBar";
 import { catalogType, isInstallableSource } from "../../../shared/catalog-types";
 import MarketplaceRail from "./MarketplaceRail";
-import { startsAWord } from './search-match';
+import { matchesName, startsAWord } from './search-match';
 import MarketplaceCard from "./MarketplaceCard";
 import MarketplaceGrid from "./MarketplaceGrid";
 import MarketplaceDetailOverlay, { type DetailTarget } from "./MarketplaceDetailOverlay";
@@ -349,7 +349,7 @@ export default function MarketplaceScreen({
       if (filter.job && !topics.jobs.includes(filter.job)) return false;
       if (filter.area && !topics.areas.includes(filter.area)) return false;
       if (q) {
-        if (!startsAWord(`${s.displayName} ${s.description} ${s.tagline || ""}`, q)) return false;
+        if (!matchesName(s.displayName, q) && !startsAWord(`${s.description} ${s.tagline || ""}`, q)) return false;
       } else if (filter.audience !== "all" && filter.job !== "Coding tools" && topics.coding !== (filter.audience === "coding")) {
         if (filter.audience === "everyday") otherAudience += 1;
         return false;
@@ -362,7 +362,7 @@ export default function MarketplaceScreen({
       if (picksOnly && !pickSlugs.has(t.slug)) return false;
       if (filter.job || filter.area) return false; // themes have no topics
       if (q) {
-        if (!startsAWord(`${t.name} ${t.description || ""}`, q)) return false;
+        if (!matchesName(t.name, q) && !startsAWord(t.description || "", q)) return false;
       } else if (filter.audience === "coding") return false;
       return true;
     };
@@ -387,7 +387,7 @@ export default function MarketplaceScreen({
   const open = (t: DetailTarget) => setDetail(t);
   // Weak results: nothing is NAMED what was typed, so the matches are only mentions in descriptions.
   const askQuery = onAskAssistant ? filter.query.trim() : '';
-  const weak = !!askQuery && !filtered.list.some((i) => startsAWord(i.kind === 'skill' ? i.entry.displayName : i.entry.name, askQuery));
+  const weak = !!askQuery && !filtered.list.some((i) => matchesName(i.kind === 'skill' ? i.entry.displayName : i.entry.name, askQuery));
   const askInstead = (outcome: string) => (
     <div className="flex justify-center">
       <Button variant="secondary" size="sm" onClick={() => onAskAssistant?.({

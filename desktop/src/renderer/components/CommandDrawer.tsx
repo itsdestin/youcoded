@@ -172,9 +172,9 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
   }, [drawerCommands, effectiveQuery, isSearching, provider]);
 
   // "/" alone: the person's commands (their own and their plugins'), not the long built-in list.
-  const bareCommands = useMemo(() => (!searchMode || isSearching ? [] : drawerCommands
+  const bareCommands = useMemo(() => (!searchMode || isSearching || categoryFilter || favoritesOnly ? [] : drawerCommands
     .filter((c) => c.source === 'filesystem' && commandOfferedIn(c, provider))
-    .sort((a, b) => a.name.localeCompare(b.name))), [drawerCommands, searchMode, isSearching, provider]);
+    .sort((a, b) => a.name.localeCompare(b.name))), [drawerCommands, searchMode, isSearching, categoryFilter, favoritesOnly, provider]);
 
   // Arrows, Enter and Tab typed in the message box work this list (InputBar hands them over through filterStore).
   // The best NAME match is outlined and Tab takes it; typing arguments (a space) is not choosing. Enter takes a match

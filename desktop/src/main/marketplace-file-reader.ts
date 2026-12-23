@@ -98,6 +98,13 @@ export async function readComponent(
   fetchIndex: () => Promise<SkillEntry[]>,
 ): Promise<ReadComponentResult> {
   const { pluginId, kind, name } = args;
+  // No plugin means the person's own skill, named by its folder. A plain name only, as this is joined into a path.
+  // Never matched by name alone: a store plugin of the same name would show their file as its own.
+  if (!pluginId) {
+    const own = path.join(os.homedir(), '.claude', 'skills', name, 'SKILL.md');
+    if (kind !== 'skill' || /[\\/]|^\./.test(name) || !(await exists(own))) throw new Error(`Skill not found: ${name}`);
+    return { content: await fs.promises.readFile(own, 'utf8'), source: 'local', path: own };
+  }
   const relatives = relativePathsFor(kind, name);
 
   // Local first: works offline.
@@ -110,12 +117,6 @@ export async function readComponent(
         return { content, source: 'local', path: hit };
       }
     }
-  }
-
-  // The person's own skill: its folder name is its id. A plain name only, as this is joined into a path.
-  if (kind === 'skill' && pluginId === name && !/[\\/]|^\./.test(name)) {
-    const own = path.join(os.homedir(), '.claude', 'skills', name, 'SKILL.md');
-    if (await exists(own)) return { content: await fs.promises.readFile(own, 'utf8'), source: 'local', path: own };
   }
 
   const index = await fetchIndex();

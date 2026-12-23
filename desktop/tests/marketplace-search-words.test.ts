@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { startsAWord } from '../src/renderer/components/marketplace/search-match';
+import { matchesName, startsAWord } from '../src/renderer/components/marketplace/search-match';
 
 describe('Marketplace search', () => {
   it('matches from the start of a word only', () => {
@@ -9,6 +9,10 @@ describe('Marketplace search', () => {
     expect(startsAWord('mcvpkg manager', 'cv')).toBe(false);
     expect(startsAWord('Presumes nothing', 'resume')).toBe(false);
     expect(startsAWord('Edit .env files', '.env')).toBe(true);
+  });
+  it('finds part of a name once three letters are typed', () => {
+    expect(matchesName('Gmail', 'mail')).toBe(true);
+    expect(matchesName('mcvpkg', 'cv')).toBe(false);
   });
   // The screen's own filter must use it (the screen test needs the whole provider stack).
   it('is what the screen filters with', () => {

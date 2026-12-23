@@ -281,7 +281,10 @@ function SkillDetail({
   const [fileTarget, setFileTarget] = useState<FileViewerTarget | null>(null);
   const pagePart = useDrawnSlot('plugin-page');
   const offlineInstall = useOfflineInstall();
-  const [confirming, setConfirming] = useState(false);
+  // Held by id: a link on the page can move to another item while the question is up.
+  const [asked, setAsked] = useState<string | null>(null);
+  const confirming = asked === entry.id;
+  const setConfirming = (on: boolean) => setAsked(on ? entry.id : null);
   // Their own skill is not a listing: nothing to vote on, comment on, share or copy.
   const own = isOwnSkill(entry);
   const unsupportedOn = useUnsupportedOn(entry);
@@ -303,7 +306,7 @@ function SkillDetail({
       <RemoveConfirm
         message={own
           ? `Remove "${what}"? You made this one.${entry.skillDir ? ' Its folder moves to the trash.' : ''}`
-          : `Uninstall "${what}"? You can install it again from the Marketplace.`}
+          : turnedOff ? `Remove "${what}"?` : `Uninstall "${what}"? You can install it again from the Marketplace.`}
         label={own || turnedOff ? 'Remove' : 'Uninstall'}
         onCancel={() => setConfirming(false)}
         onConfirm={() => { setConfirming(false); onUninstall(); }}
@@ -480,13 +483,19 @@ function OwnInstructions({ entry, onChange }: { entry: SkillEntry; onChange(): v
     setError(null);
     const read = window.claude?.marketplace?.readComponent;
     if (!read) { setError('Files can’t be viewed on this device.'); return; }
-    read({ pluginId: entry.id, kind: 'skill', name: entry.id }).then(
+    // An empty plugin asks for the person's own skill folder.
+    read({ pluginId: '', kind: 'skill', name: entry.id }).then(
       (res: any) => {
         if (cancelled) return;
         if (typeof res?.content === 'string') setText(res.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, ''));
         else setError(res?.error || 'The file came back empty.');
       },
-      (e: unknown) => { if (!cancelled) setError(plainMessage(e, 'The file could not be read.')); },
+      (e: unknown) => {
+        if (cancelled) return;
+        // A browser is not sent files: no retry would ever work there.
+        if (String(e).includes('remote-unsupported')) setText('You can read what it says in the app on your computer.');
+        else setError(plainMessage(e, 'The file could not be read.'));
+      },
     );
     return () => { cancelled = true; };
   }, [entry.id, fromPrompt, attempt]);
@@ -623,7 +632,9 @@ function ThemeDetail({
   const [likeCount, setLikeCount] = useState(likes);
   useEffect(() => { setLikeCount(likes); }, [likes]);
 
-  const [confirming, setConfirming] = useState(false);
+  const [asked, setAsked] = useState<string | null>(null);
+  const confirming = asked === entry.slug;
+  const setConfirming = (on: boolean) => setAsked(on ? entry.slug : null);
   // A locally built theme has no marketplace copy: deleting is permanent.
   const confirmCopy = entry.isLocal
       ? `Permanently delete "${entry.name}"? This theme was built locally — there's no marketplace copy, so the files will be removed forever and can't be recovered.`

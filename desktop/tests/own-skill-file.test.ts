@@ -18,6 +18,10 @@ describe('reading your own skill', () => {
     const dir = path.join(home, '.claude', 'skills', 'weekly');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'SKILL.md'), 'List my week.');
-    await expect(readComponent({ pluginId: 'weekly', kind: 'skill', name: 'weekly' }, async () => [])).resolves.toMatchObject({ content: 'List my week.', source: 'local' });
+    await expect(readComponent({ pluginId: '', kind: 'skill', name: 'weekly' }, async () => [])).resolves.toMatchObject({ content: 'List my week.', source: 'local' });
+  });
+  it('only for no plugin, so a store plugin of the same name never shows it; and never outside that folder', async () => {
+    await expect(readComponent({ pluginId: 'weekly', kind: 'skill', name: 'weekly' }, async () => [])).rejects.toThrow();
+    await expect(readComponent({ pluginId: '', kind: 'skill', name: '../skills/weekly' }, async () => [])).rejects.toThrow('Skill not found');
   });
 });

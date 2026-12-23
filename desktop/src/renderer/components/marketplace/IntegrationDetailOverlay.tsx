@@ -80,8 +80,9 @@ export function IntegrationDetailOverlay({
       {/* The installer only records errors from install(), so the action is install again. */}
       {s.error && !s.installed && !unavailable && <InstallFailed name={item.displayName} message={s.error} onRetry={() => { void onInstall(); }} />}
       {s.error && (s.installed || unavailable) && <Callout tone="danger">{s.error}</Callout>}
+      {/* No "one step left": nothing records that setup finished, so this stays after it has. */}
       {finishes && s.installed && !s.connected && !unavailable && (
-        <Callout tone="info" title="Installed — one step left">
+        <Callout tone="info">
           Finish setup opens a chat where your assistant does the rest with you.
           {isRemoteMode() && ' If it asks you to sign in, that page opens on your computer.'}
         </Callout>
