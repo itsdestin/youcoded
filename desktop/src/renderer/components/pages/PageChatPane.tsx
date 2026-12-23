@@ -1,5 +1,5 @@
 // The page's assistant, floating over an open page (pages-finish step 3: decisions 2026-11-02, layout rounds 1-5,
-// Undo round step3f; build design youcoded-dev/docs/active/specs/2026-11-05-pages-step3-build.md §E). One view for
+// Undo round step3f). One view for
 // asking, changing and redesigning; it replaces Edit in chat. Which chat it holds is use-page-assistant.ts's job.
 //
 // WHY the main window's own ChatView and InputBar, compact: the buddy's small window already proved

@@ -1,5 +1,4 @@
-// page-chats-store.ts — which chats belong to which page, for the page's assistant (pages-finish step 3; build
-// design youcoded-dev/docs/active/specs/2026-11-05-pages-step3-build.md, section A).
+// page-chats-store.ts — which chats belong to which page, for the page's assistant.
 //
 // A page chat is an ordinary chat (it shows in the session strip and in Resume under its project); this file
 // only remembers that it was started for a page, so the page can reopen its last chat and list its earlier

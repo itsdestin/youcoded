@@ -642,7 +642,7 @@ export interface PagesBridge {
 /** Pinned pages shown in the header; small because packSessions() competes for that width. */
 export const MAX_PINNED_PAGES = 4;
 
-// ── The page's assistant (pages-finish step 3; build design docs/active/specs/2026-11-05-pages-step3-build.md) ──
+// ── The page's assistant ──
 
 /** One chat that belongs to a page, newest first in `pages:assistant-chats`. `conversationId` is the saved
  *  conversation (what Resume reopens); `live` is true while its program runs, with `sessionId` its id. */

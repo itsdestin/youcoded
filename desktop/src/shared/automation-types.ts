@@ -5,8 +5,7 @@
 // job store, schedules, hidden runs, spend) is built only after Destin approves the screens. Until
 // then only the workbench fake answers `window.claude.automations` (dev/workbench/mock-only.ts).
 //
-// Every per-job setting below is Destin's: the step 4 questions deck
-// (docs/active/design/2026-10-24-pages-finish/pages-finish-step4.questions.answers.json) answered
+// Every per-job setting below is Destin's: the questions deck answered
 // almost every behaviour with "set per job", each with a sensible default.
 
 import type { PageIcon } from './pages-types';
