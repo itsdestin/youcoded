@@ -5,6 +5,7 @@ import type { PageSummary, PagesBridge } from '../../../shared/pages-types';
 import { REMOTE_RECONNECTED_EVENT } from '../../remote-events';
 import { OFFICE_PAGE_ID } from '../../../shared/pages-types';
 import { useOfficeAvailable } from '../office/office-availability';
+import { notePageChange } from './page-change-notices';
 
 type Snapshot = { pages: PageSummary[]; loaded: boolean; failed: boolean };
 
@@ -30,10 +31,11 @@ function start() {
     (pages) => publish({ pages, loaded: true, failed: false }),
     () => publish({ pages: [], loaded: true, failed: true }),
   );
-  b.onChanged((pages) => publish({ pages, loaded: true, failed: false }));
+  b.onChanged((pages) => { notePageChange(); publish({ pages, loaded: true, failed: false }); });
   // `pages:changed` is one-shot and a sleeping phone misses it; refetch on reconnect. A failed
   // ask keeps the list shown.
   window.addEventListener(REMOTE_RECONNECTED_EVENT, () => {
+    notePageChange();
     void b.list().then((pages) => publish({ pages, loaded: true, failed: false }), () => {});
   });
 }
