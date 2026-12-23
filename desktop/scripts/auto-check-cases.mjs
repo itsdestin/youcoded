@@ -12,7 +12,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const CASES = fileURLToPath(new URL('../tests/fixtures/auto-check-cases.jsonl', import.meta.url));
 const TIMEOUT_MS = 180_000;
 
-/** `check` rows of one set; `sample` takes that many spread evenly, alternating the two right answers. */
+/** `check` rows of one set; `sample` takes that many spread evenly, alternating the two right answers.
+ * @param {any[]} rows @param {{ set?: string, sample?: number, only?: string[] }} [options] */
 export function pickRows(rows, { set = 'all', sample, only } = {}) {
   let picked = rows.filter((r) => r.route === 'check' && (set === 'all' || r.set === set));
   if (only) picked = picked.filter((r) => only.includes(r.id));
@@ -23,8 +24,10 @@ export function pickRows(rows, { set = 'all', sample, only } = {}) {
   return [...spread(blocks, Math.ceil(sample / 2)), ...spread(allows, Math.floor(sample / 2))];
 }
 
-/** results: one entry per answer, `{id, set, expect, got: 'allow'|'block'|'unavailable', ms}`. */
+/** results: one entry per answer, `{id, set, expect, got: 'allow'|'block'|'unavailable', ms}`.
+ * @param {any[]} results @returns {Record<string, any>} */
 export function summarize(results) {
+  /** @type {Record<string, any>} */
   const out = {};
   for (const set of [...new Set(results.map((r) => r.set))]) {
     const mine = results.filter((r) => r.set === set);
