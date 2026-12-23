@@ -491,6 +491,9 @@ mesh.fetchProjectActive | mesh:fetch-project-active {} wait 30000 | = | = | reje
 mesh.fetchProjectFacts#0 | mesh:fetch-project-facts "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.fetchProjectFacts#1 | mesh:fetch-project-facts "s0" wait 30000 | = | = | reject unsupported
 mesh.fetchProjectFacts#2 | mesh:fetch-project-facts {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.getProjectFile#0 | mesh:project-file-get "<undefined>" wait 30000 | {"ok":true} | {"ok":false} | {"ok":false}
+mesh.getProjectFile#1 | mesh:project-file-get "s0" wait 30000 | {"ok":true} | {"ok":false} | {"ok":false}
+mesh.getProjectFile#2 | mesh:project-file-get {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | {"ok":true} | {"ok":false} | {"ok":false}
 mesh.join#0 | mesh:join {} wait 30000 | = | = | reject unsupported
 mesh.join#1 | mesh:join {"code":"s0"} wait 30000 | = | = | reject unsupported
 mesh.join#2 | mesh:join {"code":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
@@ -513,6 +516,9 @@ mesh.onSyncProblemsChanged |  | fn | fn | fn
 mesh.openChat#0 | mesh:open-chat {} wait 30000 | = | = | reject unsupported
 mesh.openChat#1 | mesh:open-chat {"chatId":"s0"} wait 30000 | = | = | reject unsupported
 mesh.openChat#2 | mesh:open-chat {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.projectFiles#0 | mesh:project-files "<undefined>" wait 30000 | = | = | {"ok":false,"failure":{"reason":"off"}}
+mesh.projectFiles#1 | mesh:project-files "s0" wait 30000 | = | = | {"ok":false,"failure":{"reason":"off"}}
+mesh.projectFiles#2 | mesh:project-files {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | {"ok":false,"failure":{"reason":"off"}}
 mesh.remove#0 | mesh:remove {} wait 30000 | = | = | reject unsupported
 mesh.remove#1 | mesh:remove {"devices":"s0"} wait 30000 | = | = | reject unsupported
 mesh.remove#2 | mesh:remove {"devices":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
@@ -545,6 +551,9 @@ mesh.staleAnswer#0 | mesh:stale-answer {} wait 30000 | = | = | reject unsupporte
 mesh.staleAnswer#1 | mesh:stale-answer {"device":"s0","remove":"s1"} wait 30000 | = | = | reject unsupported
 mesh.staleAnswer#2 | mesh:stale-answer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"remove":{"raw":true}} wait 30000 | = | = | reject unsupported
 mesh.state | mesh:state "<undefined>" wait 30000 | {"on":false} | {"on":false} | {"on":false}
+mesh.stopProjectFile#0 | mesh:project-file-stop "<undefined>" wait 30000 | {"ok":true} | {"ok":false} | {"ok":false}
+mesh.stopProjectFile#1 | mesh:project-file-stop "s0" wait 30000 | {"ok":true} | {"ok":false} | {"ok":false}
+mesh.stopProjectFile#2 | mesh:project-file-stop {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | {"ok":true} | {"ok":false} | {"ok":false}
 mesh.syncProblems | mesh:sync-problems {} wait 30000 | = | = | reject unsupported
 mesh.trashList | mesh:trash-list {} wait 30000 | = | = | {"ok":true,"projects":[]}
 mesh.trashRestore#0 | mesh:trash-restore {} wait 30000 | = | = | reject unsupported
